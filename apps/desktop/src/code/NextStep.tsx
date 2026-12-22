@@ -13,7 +13,7 @@
 import "./nextstep.css";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
-import { Chip } from "@manut/ui-kit";
+import { Banner, Button, Chip } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
 import { Composer } from "../chat/parts/Composer";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
@@ -25,6 +25,7 @@ import type { Bot } from "../lib/protocol";
 import { ASK_MODE, modeLabel, modesOf } from "../sessions/controls";
 import { agentLabel, asksFirst, chatAgents, draftAgent, draftFolder, folderChoices, folderName, offeredAgents, parentPath, tildePath, type AgentId, type AgentInfo, type Recent } from "../sessions/agents";
 import { getSessions, useSessions } from "../sessions/sessions";
+import { pathKey, useGoneFolders } from "../sessions/folders";
 import { ChatWay, sessionAccountSuffix, type ChatWayAgent } from "../sessions/SessionsSection";
 import { AgentMark } from "../sessions/AgentMark";
 import { agentSignedOut } from "../sessions/signedOut";
@@ -32,10 +33,11 @@ import { getHost } from "../sessions/host";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { worktreeSettings } from "../lib/worktrees";
 import { MenuIcon } from "../sidebar/menuIcons";
+import { useStore } from "../state/store";
 import { setLevel, updateKitProjects, useKitProject } from "./project";
 import { projectName } from "./kitAsks";
 import { useCodePreferences } from "./codeVisitState";
-import { folderLabels } from "./folderLabels";
+import { folderLabels, isAppScratchFolder, simpleFolderLabel } from "./folderLabels";
 
 /** The box's own key: its unsent text is kept as any chat's is (app/drafts.ts), so it outlasts a visit to another page. */
 export const NEXT_BOX = "agent:next-step";
@@ -168,7 +170,7 @@ export function NextStepView({
 }
 
 /** What the chips show: the folder, the branch a lane starts from there (null while it is read, "" for a folder that is not a
- *  repository), whether Start from the remote is on, the agent with its words and its level. */
+ *  repository), whether Start from the remote is on, the agent with its words and its level, plus Simple-view location metadata. */
 export interface NextChips {
   folder: string;
   home: string | null;
@@ -178,6 +180,10 @@ export interface NextChips {
   agentWord: string;
   level: { mode: string | null; word: string };
   kitLevel: KitLevel;
+  scratch?: string | null;
+  machine?: string;
+  unavailable?: boolean;
+  unavailableKind?: "gone" | "missing" | "failed" | null;
 }
 
 /** The chips in the box's row: the agent, which opens the + menu's Chat with Kit rows to pick another (nothing starts), and its
@@ -242,6 +248,38 @@ export function NextToolsView({ c, agents, onAgent, onKitLevel }: { c: NextChips
   );
 }
 
+/** Pure unavailable-location banner for the Code box: explains why the current folder cannot be used and offers one action to pick another. */
+export function NextLocationUnavailable({
+  kind,
+  machine,
+  onChoose,
+}: {
+  kind?: "gone" | "missing" | "failed" | null;
+  machine: string;
+  onChoose: () => void;
+}) {
+  const why =
+    kind === "failed"
+      ? t("sessions.locationPickFailed")
+      : kind === "missing"
+        ? t("sessions.locationMissing", { machine })
+        : t("sessions.locationUnavailable", { machine });
+  return (
+    <Banner
+      tone="warn"
+      testId="next-location-unavailable"
+      say={why}
+      action={
+        <Button onClick={onChoose} testId="next-change-location">
+          {t("sessions.changeLocation")}
+        </Button>
+      }
+    >
+      {why}
+    </Banner>
+  );
+}
+
 /** The line under the box: the folder a lane is made from (a menu of the recent folders, Choose folder… and home, as the + menu's
  *  chip), then the branch it starts from, read only. In the Simple view (`simple`) the folder is its name alone, in the chip and in its
  *  menu, with two folders of one name told apart by the folder each is in (folderLabels.ts), and the branch is not drawn: that view
@@ -252,8 +290,10 @@ export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: 
   const choices = folderChoices(recent, c.home);
   // with no path to tell them apart, the Simple view names two folders of one name by the folder each is in
   const labels = simple ? folderLabels([...(c.folder ? [c.folder] : []), ...choices.recent]) : null;
-  const label = (cwd: string) => labels?.get(cwd) ?? folderName(cwd);
+  const label = (cwd: string) => (simple ? simpleFolderLabel(cwd, labels, c.scratch) : folderName(cwd));
   const name = c.folder ? label(c.folder) : t("sessions.findingHome");
+  const machine = c.machine || t("sessions.machineThis");
+  const isScratch = !!c.folder && isAppScratchFolder(c.folder, c.scratch);
   const row = (cwd: string, label: string, testid: string, path = true) => {
     const on = cwd === c.folder;
     return (
@@ -280,51 +320,65 @@ export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: 
   };
   const branchTip = c.branch ? `${t("nextstep.branchTip", { branch: c.branch })}${c.remote ? ` ${t("nextstep.branchRemote", { branch: c.branch })}` : ""}` : t("nextstep.noBranchTip");
   return (
-    <div className="ss-ctx next-ctx" data-testid="next-context">
-      <span className="ss-chip-w">
-        <button
-          type="button"
-          className="ss-chip"
-          title={simple ? undefined : c.folder || undefined}
-          aria-label={`${t("sessions.folder")}: ${name}`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          // not disabled with no folder: when the scratch folder could not be made, the menu is how the person picks one
-          onClick={() => setOpen((v) => !v)}
-          data-testid="next-folder"
-        >
-          <Icon name="folder" />
-          <span className="ss-chip-n">{name}</span>
-          <ChevronDown />
-        </button>
-        <Popover open={open} onClose={close} side="bottom" align="left" width={280} label={t("sessions.folder")} className="ss-dpop">
-          <div data-testid="next-folder-menu">
-            {choices.recent.length > 0 && <div className="ss-h">{t("sessions.recent")}</div>}
-            {choices.recent.map((cwd) => row(cwd, label(cwd), "next-recent"))}
-            {choices.recent.length > 0 && <div className="ss-sep" />}
-            <button
-              type="button"
-              className="ss-item"
-              onClick={() => {
-                setOpen(false);
-                onChoose();
-              }}
-              data-testid="next-choose"
-            >
-              <span className="ss-ic" aria-hidden="true">
-                <Icon name="search" />
-              </span>
-              <span className="ss-n">{t("sessions.choose")}</span>
-            </button>
-            {choices.home && row(choices.home, t("sessions.home"), "next-home", false)}
-          </div>
-        </Popover>
-      </span>
-      {!simple && c.folder && c.branch !== null && (
-        <span className="ss-chip ro next-branch" title={branchTip} data-testid="next-branch" data-branch={c.branch}>
-          <Icon name="git-branch" />
-          <span className="ss-chip-n">{c.branch ? t("nextstep.branch", { branch: c.branch }) : t("nextstep.noBranch")}</span>
+    <div className="next-foot-wrap">
+      <div className="ss-ctx next-ctx" data-testid="next-context">
+        <span className="ss-chip-w">
+          <button
+            type="button"
+            className="ss-chip"
+            title={simple ? undefined : c.folder || undefined}
+            aria-label={`${t("sessions.folder")}: ${name}`}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            // not disabled with no folder: when the workspace folder is unavailable, the menu is how the person picks one
+            onClick={() => setOpen((v) => !v)}
+            data-testid="next-folder"
+          >
+            <Icon name="folder" />
+            <span className="ss-chip-n">{name}</span>
+            <ChevronDown />
+          </button>
+          <Popover open={open} onClose={close} side="bottom" align="left" width={280} label={t("sessions.folder")} className="ss-dpop">
+            <div data-testid="next-folder-menu">
+              {choices.recent.length > 0 && <div className="ss-h">{t("sessions.recent")}</div>}
+              {choices.recent.map((cwd) => row(cwd, label(cwd), "next-recent"))}
+              {choices.recent.length > 0 && <div className="ss-sep" />}
+              <button
+                type="button"
+                className="ss-item"
+                onClick={() => {
+                  setOpen(false);
+                  onChoose();
+                }}
+                data-testid="next-choose"
+              >
+                <span className="ss-ic" aria-hidden="true">
+                  <Icon name="search" />
+                </span>
+                <span className="ss-n">{t("sessions.choose")}</span>
+              </button>
+              {choices.home && row(choices.home, t("sessions.home"), "next-home", false)}
+            </div>
+          </Popover>
         </span>
+        {(simple || c.machine) && (
+          <span className="ss-chip ro next-machine" data-testid="next-machine">
+            <Icon name="monitor" />
+            <span className="ss-chip-n">{machine}</span>
+          </span>
+        )}
+        {!simple && c.folder && c.branch !== null && (
+          <span className="ss-chip ro next-branch" title={branchTip} data-testid="next-branch" data-branch={c.branch}>
+            <Icon name="git-branch" />
+            <span className="ss-chip-n">{c.branch ? t("nextstep.branch", { branch: c.branch }) : t("nextstep.noBranch")}</span>
+          </span>
+        )}
+      </div>
+      {c.unavailable && <NextLocationUnavailable kind={c.unavailableKind} machine={machine} onChoose={onChoose} />}
+      {simple && !c.unavailable && c.folder && (
+        <p className="next-loc-details" data-testid="next-location-details">
+          {isScratch ? t("sessions.simpleScratchExplain", { machine }) : t("sessions.simpleFolderExplain", { folder: name, machine })}
+        </p>
       )}
     </div>
   );
@@ -386,17 +440,30 @@ export function chipsAtStart(kept: KeptChips, root: string, words: boolean): { f
 export function NextStep({ root, simple = false, nothing = false, focus = true }: { root: string; simple?: boolean; nothing?: boolean; focus?: boolean }) {
   const ss = useSessions();
   const accounts = useAccounts();
+  const goneFolders = useGoneFolders();
+  const workspace = useStore().shops.current ?? "";
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
   }, [ss.agents]);
   // the folder the person chose in the chip, until the page shows another project, and the agent picked: both come back with unsent words
   const [start] = useState(() => chipsAtStart(keptChips, root, !emptyNow()));
   const [chosen, setChosen] = useState<string | null>(start.folder);
+  const [pickFailed, setPickFailed] = useState(false);
+  // Generation counter for async folder picks so unmount or workspace switch drops any late answer.
+  const pickGen = useRef(0);
+  useEffect(() => {
+    pickGen.current += 1;
+    setPickFailed(false);
+    return () => {
+      pickGen.current += 1;
+    };
+  }, [workspace]);
   const shownRoot = useRef(root);
   useEffect(() => {
     if (shownRoot.current === root) return;
     shownRoot.current = root;
     setChosen(null);
+    setPickFailed(false);
   }, [root]);
   const folder = chosen ?? (root || draftFolder(ss.recent, ss.scratch));
   const [picked, setPicked] = useState<AgentId | null>(start.agent);
@@ -420,8 +487,46 @@ export function NextStep({ root, simple = false, nothing = false, focus = true }
   const account = agent ? sessionAccountSuffix(accounts.groups, agent) : "";
   const bot: Bot = { name: NEXT_BOX, display_name: word || t("nextstep.kit"), is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const loading = ss.agents === null;
-  const ready = !loading && !!agent && !!folder;
-  const chips: NextChips | null = agent ? { folder, home: ss.home, branch, remote: !!folder && worktreeSettings(folder).remote, agent, agentWord: word, level: nextLevel(agent, project.level), kitLevel: project.level } : null;
+  const machine = t("sessions.machineThis");
+  const folderGone = !!folder && goneFolders.includes(pathKey(folder));
+  const locationMissing = !loading && !folder;
+  const unavailable = pickFailed || folderGone || locationMissing;
+  const unavailableKind = pickFailed ? "failed" : folderGone ? "gone" : locationMissing ? "missing" : null;
+  const ready = !loading && !!agent && !!folder && !folderGone;
+  const chips: NextChips | null = agent
+    ? {
+        folder,
+        home: ss.home,
+        branch,
+        remote: !!folder && worktreeSettings(folder).remote,
+        agent,
+        agentWord: word,
+        level: nextLevel(agent, project.level),
+        kitLevel: project.level,
+        scratch: ss.scratch,
+        machine,
+        unavailable,
+        unavailableKind,
+      }
+    : null;
+  const chooseFolder = async () => {
+    const mine = ++pickGen.current;
+    setPickFailed(false);
+    try {
+      const got = await getSessions().pickFolder(folder || ss.home || "");
+      if (pickGen.current !== mine) return;
+      if (got) setChosen(got);
+    } catch {
+      if (pickGen.current === mine) setPickFailed(true);
+    }
+  };
+  const offlineText = loading
+    ? t("sessions.findingHome")
+    : folderGone
+      ? t("sessions.locationUnavailable", { machine })
+      : !folder
+        ? t("sessions.locationMissing", { machine })
+        : t("ss.way.chatNone");
   const box = (
     <Composer
       key={`${NEXT_BOX}:${seed}`}
@@ -429,10 +534,10 @@ export function NextStep({ root, simple = false, nothing = false, focus = true }
       autoFocus={focus}
       running={false}
       offline={!ready}
-      offlineText={loading || !folder ? t("sessions.findingHome") : t("ss.way.chatNone")}
+      offlineText={offlineText}
       onSend={(text) => {
         // the lane's chat opens in front at once, so the box goes before it could save its emptied text: the draft is cleared here
-        if (agent && startNextLane(getSessions(), { agent, folder, text, account })) setDraft(NEXT_BOX, "");
+        if (ready && agent && startNextLane(getSessions(), { agent, folder, text, account })) setDraft(NEXT_BOX, "");
       }}
       onStop={() => undefined}
       steers={false}
@@ -452,8 +557,11 @@ export function NextStep({ root, simple = false, nothing = false, focus = true }
           <NextFootView
             c={chips}
             recent={ss.recent}
-            onFolder={setChosen}
-            onChoose={() => void getSessions().pickFolder(folder || ss.home || "").then((got) => got && setChosen(got))}
+            onFolder={(cwd) => {
+              setPickFailed(false);
+              setChosen(cwd);
+            }}
+            onChoose={() => void chooseFolder()}
             simple={simple}
           />
         ) : undefined
