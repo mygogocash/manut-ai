@@ -942,6 +942,61 @@ textarea.k-in {
   }
 }
 
+/* ---- Two-step and cancelable hold-to-confirm (item #1152, UX B01) --------------------------------------------------- */
+.k-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.k-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.k-confirm-hold {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.k-confirm-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: color-mix(in srgb, var(--aui-on-primary) 22%, transparent);
+  pointer-events: none;
+}
+.k-confirm-hold[data-phase="holding"] .k-confirm-fill {
+  transform: scaleX(1);
+  animation: var(--anim-fill);
+}
+.k-confirm-hold[data-phase="held_ready"] .k-confirm-fill {
+  transform: scaleX(1);
+  background: color-mix(in srgb, var(--aui-on-primary) 32%, transparent);
+}
+.k-confirm-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.k-confirm-armed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.k-confirm-step,
+.k-confirm-cancel {
+  flex: none;
+}
+.k-confirm-status {
+  margin: 0;
+}
+
 /* ---- Reduced motion: motion.css ends every move at once; this says what the still frame looks like ---------------- */
 @media (prefers-reduced-motion: reduce) {
   /* the skeleton stands as plain blocks */
