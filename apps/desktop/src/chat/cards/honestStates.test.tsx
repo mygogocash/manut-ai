@@ -251,6 +251,53 @@ describe("refused send on the card with Copy the text", () => {
     });
     expect(copyBtn.textContent).toBe("Select the text to copy");
   });
+
+  it("shows and copies revised words instead of stale copyText when a send fails after Change", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    const store = setupStoreWith([
+      makeAsk({
+        id: "approval-r-rev",
+        request_id: "r-rev",
+        words: "Old pre-edit words.",
+        copyText: "Old pre-edit words.",
+        revision: 1,
+      }),
+    ]);
+
+    store.dispatch({
+      type: "approval.revised",
+      bot: "buddy",
+      request_id: "r-rev",
+      revision: 2,
+      words: "Revised owner-approved words.",
+      command: "Send on LINE: “Revised owner-approved words.”",
+    });
+    store.dispatch({
+      type: "approval.resolved",
+      bot: "buddy",
+      request_id: "r-rev",
+      choice: "once",
+      delivery: "failed",
+      sendFailed: "Didn't send. LINE refused it. Nothing was sent.",
+      resolvedAt: AT,
+    });
+
+    const settledItem = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    expect(settledItem.copyText).toBe("Revised owner-approved words.");
+
+    act(() => root.render(<Cards bot="buddy" item={settledItem} />));
+    expect(host.querySelector('[data-testid="card-command"]')?.textContent).toBe("Revised owner-approved words.");
+    expect(host.querySelector('[data-testid="card-command"]')?.textContent).not.toContain("Old pre-edit words.");
+
+    const copyBtn = host.querySelector<HTMLButtonElement>('[data-testid="card-copy-text"]')!;
+    await act(async () => {
+      copyBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith("Revised owner-approved words.");
+  });
 });
 
 describe("settled timestamps and phone or link wording", () => {
@@ -422,6 +469,68 @@ describe("member and recipient naming and middle clipping", () => {
     expect(Array.from(clipped).length).toBeLessThanOrEqual(20);
     expect(clipped.startsWith("คุณมะลิ")).toBe(true);
     expect(clipped.endsWith("99887766")).toBe(true);
+  });
+
+  it("masks secrets in member and recipient across display text, title tooltip, and polite live announcements", () => {
+    const secret = "sk-live-secret9876543210abcdef";
+    const store = setupStoreWith([
+      makeAsk({
+        id: "approval-r-sec",
+        request_id: "r-sec",
+        member: `Nam token=${secret}`,
+        recipient: `https://hook.example.com/?token=${secret}`,
+      }),
+    ]);
+    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+
+    act(() => root.render(<Cards bot="buddy" item={item} />));
+
+    const memberEl = host.querySelector<HTMLElement>('[data-testid="card-member"]')!;
+    const recEl = host.querySelector<HTMLElement>('[data-testid="card-recipient"]')!;
+    const liveEl = host.querySelector<HTMLElement>('[data-testid="card-live"]')!;
+    expect(memberEl.textContent).not.toContain(secret);
+    expect(recEl.textContent).not.toContain(secret);
+    expect(recEl.title).not.toContain(secret);
+    expect(liveEl.textContent).not.toContain(secret);
+
+    // Settlement liveSentTo announcement also masks secrets in the recipient.
+    const sentItem: ApprovalItem = { ...item, resolved: "once", delivery: "sent", resolvedAt: AT };
+    act(() => root.render(<Cards bot="buddy" item={sentItem} />));
+    expect(host.querySelector<HTMLElement>('[data-testid="card-live"]')!.textContent).not.toContain(secret);
+
+    // RefusedSendCard also masks secrets in member, recipient, title, and reason.
+    const failedItem: ApprovalItem = {
+      ...item,
+      resolved: "once",
+      delivery: "failed",
+      sendFailed: `Didn't send. Refused token=${secret}`,
+      resolvedAt: AT,
+    };
+    act(() => root.render(<Cards bot="buddy" item={failedItem} />));
+    expect(host.querySelector<HTMLElement>('[data-testid="card-member"]')!.textContent).not.toContain(secret);
+    expect(host.querySelector<HTMLElement>('[data-testid="card-recipient"]')!.textContent).not.toContain(secret);
+    expect(host.querySelector<HTMLElement>('[data-testid="card-recipient"]')!.title).not.toContain(secret);
+    expect(host.querySelector<HTMLElement>('[data-testid="card-send-failed-reason"]')!.textContent).not.toContain(secret);
+
+    // Clearing optional metadata on a re-emitted open non-shop approval drops prior stale fields.
+    act(() =>
+      store.dispatch({
+        type: "event",
+        now: AT + 1_000,
+        ev: {
+          event: "approval.request",
+          bot: "buddy",
+          request_id: "r-sec",
+          title: item.title,
+          command: item.command,
+          choices: item.choices,
+        },
+      }),
+    );
+    const updated = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    expect(updated.member).toBeUndefined();
+    expect(updated.recipient).toBeUndefined();
+    expect(updated.copyText).toBeUndefined();
   });
 });
 

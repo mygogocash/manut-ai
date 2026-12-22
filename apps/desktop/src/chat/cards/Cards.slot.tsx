@@ -104,6 +104,11 @@ function settledText(bot: string, item: ApprovalItem): string {
   return [origin, base, when].filter(Boolean).join(" · ");
 }
 
+/** Masks secret tokens and reveals hidden or bidi control characters before rendering approval metadata (item 363). */
+function shownMeta(text: string): string {
+  return revealHidden(maskSecrets(text));
+}
+
 /** Settled card shown when a provider refused to send after approval (item 363): names the refusal, keeps the unsent text copyable, and never retries or re-offers approval buttons. */
 function RefusedSendCard({
   item,
@@ -127,12 +132,15 @@ function RefusedSendCard({
     };
   }, []);
 
-  // Mask secrets before display or clipboard write so a refused send never exposes keys.
-  const rawUnsent = item.copyText ?? item.words;
+  // Prefer revised words when present so a Change edit never falls back to stale initial copyText, and mask secrets before display or copy.
+  const rawUnsent = item.words ?? item.copyText;
   const unsentText = rawUnsent !== undefined ? maskSecrets(rawUnsent) : item.command ? (item.whole ? revealHidden(maskSecrets(item.command)) : maskCommand(item.command)) : "";
   const shownUnsent = unsentText ? revealHidden(unsentText) : "";
+  const safeMember = item.member ? shownMeta(item.member) : "";
+  const safeRecipient = item.recipient ? shownMeta(item.recipient) : "";
+  const safeReason = item.sendFailed ? shownMeta(item.sendFailed) : "";
   const when = typeof item.resolvedAt === "number" && Number.isFinite(item.resolvedAt) && item.resolvedAt > 0 ? dayTime(item.resolvedAt) : "";
-  const reasonLine = when ? `${item.sendFailed} · ${when}` : (item.sendFailed ?? "");
+  const reasonLine = when ? `${safeReason} · ${when}` : safeReason;
   const copyLabel = copyState === "done" ? t("copy.done") : copyState === "failed" ? t("copy.failed") : t("card.copyText");
 
   const showCopy = (next: "done" | "failed", mine: number) => {
@@ -163,14 +171,14 @@ function RefusedSendCard({
           {shop}
         </div>
       )}
-      {item.member && (
+      {safeMember && (
         <div className="card-member" data-testid="card-member">
-          {t("card.fromMember", { member: revealHidden(item.member) })}
+          {t("card.fromMember", { member: safeMember })}
         </div>
       )}
-      {item.recipient && (
-        <div className="card-recipient" data-testid="card-recipient" title={revealHidden(item.recipient)}>
-          {t("card.toRecipient", { recipient: clipMiddle(revealHidden(item.recipient)) })}
+      {safeRecipient && (
+        <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
+          {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
         </div>
       )}
       <div className="card-title">{title}</div>
@@ -414,6 +422,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const answeredHereRef = useRef(false);
   const wasOpenRef = useRef(isOpen);
 
+  const safeMember = item.member ? shownMeta(item.member) : "";
+  const safeRecipient = item.recipient ? shownMeta(item.recipient) : "";
+
   // Polite live announcements for newly arriving cards and settlements (item 363; flows/approvals.md).
   // Kept empty on initial render so SSR markup and historical settled cards never emit redundant text.
   const [liveMsg, setLiveMsg] = useState("");
@@ -422,13 +433,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (announcedArrival.current || !isOpen) return;
     announcedArrival.current = true;
     const msg =
-      item.member && item.recipient
-        ? t("card.liveArrivedFromTo", { member: revealHidden(item.member), recipient: clipMiddle(revealHidden(item.recipient)), title })
-        : item.member
-          ? t("card.liveArrivedFrom", { member: revealHidden(item.member), title })
+      safeMember && safeRecipient
+        ? t("card.liveArrivedFromTo", { member: safeMember, recipient: clipMiddle(safeRecipient), title })
+        : safeMember
+          ? t("card.liveArrivedFrom", { member: safeMember, title })
           : t("card.liveArrived", { title });
     setLiveMsg(msg);
-  }, [isOpen, item.member, item.recipient, title]);
+  }, [isOpen, safeMember, safeRecipient, title]);
 
   // Move focus before paint when an active card closes, and announce the settlement politely.
   useLayoutEffect(() => {
@@ -437,9 +448,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (!justClosed) return;
     const announcement = item.resolved
       ? item.sendFailed
-        ? item.sendFailed
-        : item.delivery === "sent" && item.recipient
-          ? t("card.liveSentTo", { recipient: clipMiddle(revealHidden(item.recipient)) })
+        ? shownMeta(item.sendFailed)
+        : item.delivery === "sent" && safeRecipient
+          ? t("card.liveSentTo", { recipient: clipMiddle(safeRecipient) })
           : settledText(bot, item)
       : item.expired
         ? expiredLabel(item)
@@ -472,7 +483,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       return;
     }
     focusIfLost(resolvedLine.current);
-  }, [isOpen, item, bot, resolved, changing]);
+  }, [isOpen, item, bot, resolved, changing, safeRecipient]);
 
   const liveRegion = (
     <span ref={liveRef} className="card-vh" role="status" aria-live="polite" aria-atomic="true" data-testid="card-live">
@@ -614,14 +625,14 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {shop}
           </div>
         )}
-        {item.member && (
+        {safeMember && (
           <div className="card-member" data-testid="card-member">
-            {t("card.fromMember", { member: revealHidden(item.member) })}
+            {t("card.fromMember", { member: safeMember })}
           </div>
         )}
-        {item.recipient && (
-          <div className="card-recipient" data-testid="card-recipient" title={revealHidden(item.recipient)}>
-            {t("card.toRecipient", { recipient: clipMiddle(revealHidden(item.recipient)) })}
+        {safeRecipient && (
+          <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
+            {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
           </div>
         )}
         <div className="card-title">{title}</div>

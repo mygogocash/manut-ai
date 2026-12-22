@@ -543,7 +543,14 @@ function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undef
  *  an older or repeated revision (a replay, or an event that arrives after the reply that already applied it) changes nothing. */
 function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }): ApprovalItem {
   if (item.resolved || item.expired || item.revision === undefined || next.revision <= item.revision) return item;
-  return { ...item, revision: next.revision, words: next.words, command: next.command };
+  // Keep copyText aligned with revised words so a refused send after Change copies the edited text, not the initial draft.
+  return {
+    ...item,
+    revision: next.revision,
+    words: next.words,
+    command: next.command,
+    ...(item.copyText !== undefined ? { copyText: next.words } : {}),
+  };
 }
 
 function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: number): AppState {
@@ -563,19 +570,23 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       if (ev.shop && !known.resolved && !known.expired) {
         return withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i)));
       }
-      if (!known.resolved && !known.expired && (ev.member !== known.member || ev.recipient !== known.recipient || ev.copy_text !== known.copyText)) {
+      const nextMember = ev.member || undefined;
+      const nextRecipient = ev.recipient || undefined;
+      const nextCopyText = ev.copy_text;
+      if (!known.resolved && !known.expired && (nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
         return withItems(
           c,
-          c.items.map((i) =>
-            i === known
-              ? {
-                  ...known,
-                  ...(ev.member ? { member: ev.member } : {}),
-                  ...(ev.recipient ? { recipient: ev.recipient } : {}),
-                  ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
-                }
-              : i,
-          ),
+          c.items.map((i) => {
+            if (i !== known) return i;
+            // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
+            const { member: _member, recipient: _recipient, copyText: _copyText, ...baseKnown } = known;
+            return {
+              ...baseKnown,
+              ...(nextMember ? { member: nextMember } : {}),
+              ...(nextRecipient ? { recipient: nextRecipient } : {}),
+              ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
+            };
+          }),
         );
       }
       return c;
