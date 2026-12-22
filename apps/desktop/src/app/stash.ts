@@ -14,11 +14,12 @@
 // T3 Code (pingdotgg/t3code, commit e75534b3e5658002b9a47c7881fa1efef9797fbd, MIT) keeps a stash of prompts with their
 // pictures (`promptStashStore.ts`); its idea is reimplemented here against the app's own files and boxes.
 import { useSyncExternalStore } from "react";
+import { MAX_FILES } from "../chat/parts/attachFiles";
 import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
 import { cutDraft } from "./draftCut";
-import { isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "./draftScope";
+import { draftGen, isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "./draftScope";
 import { getDraft, setDraft } from "./drafts";
 import { changes } from "../lib/changes";
 
@@ -240,6 +241,8 @@ export function undoLetGo(): void {
 export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string; shop?: string }, now = Date.now()): Promise<Stashed | null> {
   // before the first await: a draft is kept for the workspace it was set aside in, even when another is shown by the time its files are saved
   const shop = shopOf(d.shop);
+  // and for the session it was set aside in: one that a deliberate sign-out ended while the files were saved keeps nothing (item 377)
+  const gen = draftGen();
   const text = cutDraft(d.text);
   const outs = d.files ?? [];
   if (!text.trim() && !outs.length) return null;
@@ -247,12 +250,23 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   const kept: DraftFile[] = [];
   try {
     for (const f of outs) {
-      const path = await files().saveFile(folder!, f.name, bytesOf(await (f.readOriginal ?? f.read)()));
+      // a sign-out while the last file was saved: no other file is read
+      if (draftGen() !== gen) break;
+      const bytes = bytesOf(await (f.readOriginal ?? f.read)());
+      // and one while this file was read: its bytes are not saved, so nothing of the ended session is written after its cleanup ran
+      if (draftGen() !== gen) break;
+      const path = await files().saveFile(folder!, f.name, bytes);
       kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {
     removeFolder(folder);
     throw e;
+  }
+  // The sign-out's cleanup ran while the files were read or saved: the copies of those saved go, after the last save has ended, and nothing
+  // joins the list. A save either ends in `kept` or throws above, so with none kept no folder was made, and none is asked to be removed.
+  if (draftGen() !== gen) {
+    if (kept.length) removeFolder(folder);
+    return null;
   }
   // None known when it began means the workspace that has taken what was filed under none since, if one has: that happens once, so an entry
   // filed under none now would be listed by no workspace (draftScope.ts `shopOf`).
@@ -342,8 +356,10 @@ export function takeHanded(key: string, shop?: string): Stashed | null {
 }
 
 /** Files handed to chat `key`'s box as they are, with nothing saved on disk: a snapshot's picture of a window (item 104,
- *  computer/snapshot.ts). The box takes them once, as it takes a draft's files. */
-const loose = new Map<string, File[]>();
+ *  computer/snapshot.ts). Each file carries a monotonic hand-off sequence number so merging unfiled and workspace queues on
+ *  adoption keeps the newest `MAX_FILES` files in actual hand-off order. The box takes them once, as it takes a draft's files. */
+let looseSeq = 0;
+const loose = new Map<string, { file: File; seq: number }[]>();
 
 // Files handed to a box while none was known go to the first workspace learnt with the rest of what was filed under none (draftScope.ts):
 // the box that takes them opens after, and names that workspace. One handed since to the same chat in that workspace is newer, so it stays.
@@ -362,11 +378,12 @@ onAdopt((shop) => {
     const to = slotOf(slot, shop);
     if (!newest.has(to)) newest.set(to, id);
   }
-  for (const [slot, files] of [...loose]) {
-    if (!isUnfiled(slot)) continue;
-    loose.delete(slot);
-    const to = slotOf(slot, shop);
-    loose.set(to, [...files, ...(loose.get(to) ?? [])]);
+  // Replay in waiting order so moving a box does not make it the newest. Two slots merging into one sort by per-file `seq`.
+  const waiting = [...loose];
+  loose.clear();
+  for (const [slot, items] of waiting) {
+    const to = isUnfiled(slot) ? slotOf(slot, shop) : slot;
+    queueFiles(to, items);
   }
 });
 
@@ -378,10 +395,16 @@ export const MAX_LOOSE_BOXES = 20;
 
 /** Hands `files` to chat `key`'s box in `shop` (the open workspace when none is named: a caller that waited before it hands them names the
  *  workspace it began in). At most `MAX_LOOSE_BOXES` boxes wait: a box with no files waiting that would be one more takes the place of the
- *  box that has waited longest. */
+ *  box that has waited longest. Each box keeps its newest MAX_FILES files in hand-off order. */
 export function handLoose(key: string, files: readonly File[], shop?: string): void {
   if (!files.length) return;
-  const slot = slotOf(key, shop);
+  queueFiles(
+    slotOf(key, shop),
+    files.map((file) => ({ file, seq: ++looseSeq })),
+  );
+}
+
+function queueFiles(slot: string, items: readonly { file: File; seq: number }[]): void {
   const waiting = loose.get(slot);
   if (!waiting) {
     for (const [oldest] of loose) {
@@ -389,7 +412,8 @@ export function handLoose(key: string, files: readonly File[], shop?: string): v
       loose.delete(oldest);
     }
   }
-  loose.set(slot, [...(waiting ?? []), ...files]);
+  const merged = [...(waiting ?? []), ...items].sort((a, b) => a.seq - b.seq);
+  loose.set(slot, merged.slice(-MAX_FILES));
 }
 
 /** The files handed to chat `key`'s box as they are, once. */
@@ -397,7 +421,7 @@ export function takeLoose(key: string, shop?: string): File[] {
   const slot = slotOf(key, shop);
   const f = loose.get(slot) ?? [];
   loose.delete(slot);
-  return f;
+  return f.map((e) => e.file);
 }
 
 /** A taken draft's files as files a box can hold, read back from their saved copies. A file that cannot be read is named in `missing`.
@@ -458,6 +482,23 @@ export function intoChat(store: { dispatch(a: { type: "ui.draft"; bot: string; t
   setDraft(key, text);
   handFiles(key, e);
   store.dispatch({ type: "ui.draft", bot: key, text });
+}
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): every workspace's Drafts list, the draft each let go and its Undo, the drafts handed
+ *  to a chat and not taken yet, the ones a box took and has not let go of, and the files that wait in memory for a box all go, and the
+ *  saved copies of every one of them are removed. The list is written empty at once, so a restart lists none. A removal the host refuses
+ *  leaves a folder on disk until the startup sweep (sessions.ts `pruneFiles`), which keeps only the folders `draftFolders` names: none now. */
+export function forgetStash(): void {
+  for (const timer of dropTimers.values()) clearTimeout(timer);
+  dropTimers.clear();
+  const gone = [...list, ...dropped.values(), ...handed.values(), ...inBoxes];
+  dropped.clear();
+  handed.clear();
+  inBoxes.clear();
+  newest.clear();
+  loose.clear();
+  set([]);
+  for (const folder of new Set(gone.flatMap((e) => (e.folder ? [e.folder] : [])))) removeFolder(folder);
 }
 
 /** Tests: start again from what storage holds, with nothing handed and nothing let go. */

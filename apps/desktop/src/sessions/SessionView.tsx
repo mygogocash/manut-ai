@@ -374,6 +374,11 @@ function LaneSplit({
       onFocus={(e) => {
         focusInOwnerPreview.current = !!(e.target as Element).closest('[data-testid="owner-preview-pane"]');
       }}
+      onBlur={(e) => {
+        if (e.relatedTarget instanceof Node && !(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-testid="owner-preview-pane"]'))) {
+          focusInOwnerPreview.current = false;
+        }
+      }}
     >
       <LaneSplitView
         view={view}
@@ -965,7 +970,7 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
   );
 }
 
-/** Move focus to an enabled header control when the terminal moves away, or to its moved-terminal placeholder. */
+/** Move focus to an enabled header control when a terminal or lane moves away, or to its moved placeholder. */
 export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): void {
   const headerBtn = toggle?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)");
   if (headerBtn) {
@@ -974,7 +979,7 @@ export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): voi
   }
   toggle
     ?.closest("header")
-    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-terminal-moved"] button:not(:disabled)')
+    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-moved"] button:not(:disabled), [data-testid="session-terminal-moved"] button:not(:disabled)')
     ?.focus();
 }
 
@@ -1209,7 +1214,18 @@ export function SessionView() {
         {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
         {/* when the owner's preview pane is hidden or unavailable, a live preview's state and Stop still show in the header */}
-        {ownerHead && <OwnerHeaderPreview chatKey={chatKey!} dir={rec.lane?.dir || null} away={laneAway} />}
+        {ownerHead && (
+          <OwnerHeaderPreview
+            chatKey={chatKey!}
+            dir={rec.lane?.dir || null}
+            away={laneAway}
+            onStopFocus={() => {
+              const toggle = ownerPreviewToggleRef.current;
+              if (toggle && !toggle.disabled) toggle.focus();
+              else focusTerminalAwayFallback(toggle);
+            }}
+          />
+        )}
         {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
         {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">

@@ -20,7 +20,7 @@ import type { MissionOps } from "../runtime/mission";
 import type { MakeShopOps } from "../runtime/makeShop";
 import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
-import type { RoutineOps } from "../runtime/routines";
+import type { RoutineLastRun, RoutineOps, RoutinePausedReason, RunProgress } from "../runtime/routines";
 import type { UpdateOps } from "../runtime/updates";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
 
@@ -193,6 +193,16 @@ export interface Routine {
   /** The zone `schedule` is read in, when it is a routine of a shop's team or a schedule of its own (kept in a time zone of its
    *  own). Left out for a job that runs on this computer's clock, which needs no zone said. */
   time_zone?: string;
+  /** Why the routine was turned off automatically (item 365: `"member_removed"` when its team member left). */
+  paused_reason?: RoutinePausedReason | null;
+  /** True when the routine itself is switched on but held by Pause everyone on the team (item 365). */
+  paused_with_everyone?: boolean;
+  /** True when a run of this routine currently has an open ask waiting for the owner in Needs you (item 365). */
+  waiting_for_you?: boolean;
+  /** Partial delivery progress for the newest run when it sent some and not all (item 365: "2 of 3 sent"). */
+  last_progress?: RunProgress | null;
+  /** Up to the newest 10 runs of this routine, newest first (item 365; API keeps 30). */
+  recent_runs?: RoutineLastRun[];
 }
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";

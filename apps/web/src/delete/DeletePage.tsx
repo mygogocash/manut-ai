@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type DeletionView } from "../api";
+import { ApiError, useApiSetup, type DeletionLifetimeHours, type DeletionRequester, type DeletionView } from "../api";
 import { formatClock } from "../format";
 import { ActionButton, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
 import { linkLocale } from "../ui/locale";
@@ -44,6 +44,8 @@ export function DeletePage({
   const online = useOnline();
   const [phase, setPhase] = useState<Phase>("loading");
   const [view, setView] = useState<DeletionView | null>(null);
+  const [expiredBy, setExpiredBy] = useState<DeletionRequester | undefined>(undefined);
+  const [expiredLifetimeHours, setExpiredLifetimeHours] = useState<DeletionLifetimeHours | undefined>(undefined);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [alreadyAnswered, setAlreadyAnswered] = useState(false);
@@ -56,6 +58,8 @@ export function DeletePage({
   useEffect(() => {
     let cancelled = false;
     setPhase("loading");
+    setExpiredBy(undefined);
+    setExpiredLifetimeHours(undefined);
     api.getDeletion(token).then(
       (next) => {
         if (cancelled) return;
@@ -63,7 +67,12 @@ export function DeletePage({
         setPhase("ready");
       },
       (err: unknown) => {
-        if (!cancelled) setPhase(phaseOf(err));
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 410) {
+          setExpiredBy(err.deletionRequestedBy);
+          setExpiredLifetimeHours(err.deletionLifetimeHours);
+        }
+        setPhase(phaseOf(err));
       },
     );
     return () => {
@@ -104,7 +113,11 @@ export function DeletePage({
           return;
         }
       }
-      if (err.status === 410) return setPhase("linkExpired");
+      if (err.status === 410) {
+        setExpiredBy(err.deletionRequestedBy ?? view?.requestedBy);
+        setExpiredLifetimeHours(err.deletionLifetimeHours ?? view?.lifetimeHours);
+        return setPhase("linkExpired");
+      }
       if (err.status === 404) return setPhase("invalid");
     }
     // The answer may or may not have landed. Ask before letting the owner press again; a second press is safe
@@ -165,7 +178,7 @@ export function DeletePage({
     title = s.linkExpiredTitle;
     card = (
       <LinkCard key="link-expired" title={s.linkExpiredTitle}>
-        <p>{s.linkExpiredBody}</p>
+        <p>{expiredLinkCopy(s, expiredBy, expiredLifetimeHours)}</p>
       </LinkCard>
     );
   } else if (view) {
@@ -188,6 +201,24 @@ export function DeletePage({
       {card}
     </LinkPage>
   );
+}
+
+/// Replacement wording for a 410 link_expired response. Only an operator-originated confirmation points solely to the
+/// Manut AI team; for owner-originated or unattributed links, the page holds no session and cannot verify that the visitor
+/// still has a linked owner account and verified email for Settings (for example, when the console reused a pending
+/// owner confirmation after an owner unlink), so it keeps the Manut AI team route available alongside Settings.
+function expiredLinkCopy(
+  s: DeleteStrings,
+  who: DeletionRequester | undefined,
+  lifetimeHours: DeletionLifetimeHours | undefined,
+): string {
+  if (who === "operator") {
+    if (lifetimeHours === 24) return s.operatorLinkExpiredBody;
+    return s.operatorLinkExpiredBodyUnknown;
+  }
+  if (lifetimeHours === 1) return s.linkExpiredBody;
+  if (lifetimeHours === 24) return s.linkExpiredBody24;
+  return s.linkExpiredBodyUnknown;
 }
 
 function phaseOf(err: unknown): Phase {
@@ -255,25 +286,34 @@ function viewCard(
         ),
       };
     }
-    case "declined":
+    case "declined": {
+      const byOperator = view.requestedBy === "operator";
       return {
         title: s.keptTitle,
         card: (
           <LinkCard key="kept" title={s.keptTitle} tag={<span className="tag">{s.keptTag}</span>}>
-            <p className="hint">{s.keptHint}</p>
+            <p className="hint">{byOperator ? s.operatorKeptHint : s.keptHint}</p>
             {answeredAt}
           </LinkCard>
         ),
       };
-    case "expired":
+    }
+    case "expired": {
+      const title = view.lifetimeHours === 1
+        ? s.expiredTitle
+        : view.lifetimeHours === 24
+          ? s.expiredTitle24
+          : s.unknownExpiredTitle;
+      const hint = view.requestedBy === "operator" ? s.operatorExpiredHint : s.expiredHint;
       return {
-        title: s.expiredTitle,
+        title,
         card: (
-          <LinkCard key="expired" title={s.expiredTitle} tag={<span className="tag">{s.expiredTag}</span>}>
-            <p className="hint">{s.expiredHint}</p>
+          <LinkCard key="expired" title={title} tag={<span className="tag">{s.expiredTag}</span>}>
+            <p className="hint">{hint}</p>
           </LinkCard>
         ),
       };
+    }
   }
 }
 
@@ -302,9 +342,14 @@ function AskCard({
   const nameId = `${id}-name`;
   const helpId = `${id}-help`;
   const offlineId = `${id}-offline`;
+  const intro = view.requestedBy === "owner"
+    ? s.intro
+    : view.requestedBy === "operator"
+      ? s.operatorIntro
+      : s.unknownIntro;
   return (
     <LinkCard title={s.title(view.shopName)} tag={<span className="tag">{s.kindTag}</span>}>
-      <p>{s.intro}</p>
+      <p>{intro}</p>
       <div>
         <p className="lc-strong">{s.whatGoes}</p>
         <ul>

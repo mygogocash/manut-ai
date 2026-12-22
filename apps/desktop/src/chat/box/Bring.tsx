@@ -11,6 +11,7 @@ import { getHost } from "../../sessions/host";
 import { agentLabel, folderName, type AgentInfo, type SessionRec } from "../../sessions/agents";
 import { pickTitle } from "../../sessions/titles";
 import { Icon } from "../../ui/icons";
+import { draftEpoch, draftGen } from "../../app/draftScope";
 import { carry, type Scope } from "./carry";
 import { appReader } from "./contextReader";
 import { bringContext, refKey, type ThreadRef } from "./threadContext";
@@ -43,9 +44,16 @@ export function bringRows(s: AppState & Actions, sessions: { list: readonly Sess
 }
 
 /** Bring `ref`'s context into chat `key`'s box, read through the app's own store, sessions and shell. Null when the chip was
- *  added, else the line the box shows. */
-export const bringInto = (key: string, scope: Scope, ref: ThreadRef): Promise<string | null> =>
-  bringContext(ref, { key, scope }, appReader({ store: getStore(), sessions: getSessions(), host: getHost() }), carry);
+ *  added, else the line the box shows. A deliberate sign-out while the chat is read clears the box it was for (item 377), so the chip
+ *  then joins no box, and the box made after the sign-out never shows the signed-out person's chat. */
+export const bringInto = (key: string, scope: Scope, ref: ThreadRef): Promise<string | null> => {
+  const gen = draftGen();
+  // The reader looks up the source's scope again after reading. A switch can change it even for the same chat key.
+  const epoch = draftEpoch();
+  return bringContext(ref, { key, scope }, appReader({ store: getStore(), sessions: getSessions(), host: getHost() }), (k, chip) =>
+    draftGen() === gen && draftEpoch() === epoch ? carry(k, chip) : null,
+  ).then((line) => (draftGen() === gen && draftEpoch() === epoch ? line : null));
+};
 
 /** The list over the box. `rows` reads the chats for what is typed. */
 export function BringPicker({ rows, onPick, onClose }: { rows: (query: string) => BringRow[]; onPick: (ref: ThreadRef) => void; onClose: () => void }) {

@@ -20,6 +20,10 @@
 /// - An unknown link, a removed one, a deleted shop's, and any link while the switch is off all answer the same 404, so
 ///   nothing tells them apart.
 ///
+/// A page published from something the team made names that item and its version (`source`, item 1132a), so the owner's list
+/// can say which item and which version each link opens. The owner's list and a publish's answer carry it; the public read never
+/// does, and the audit entry still names the link by its id alone.
+///
 /// Skill links (item 84) are the same links, store, host, limit and headers, for a third kind: a bundle of skills, each a name
 /// and its text files, published after the desktop showed the person every file. Their own switch, `skillLinks`, stands beside
 /// `artifactLinks`: a bundle is published and read only while both are on, so the operator can allow pages and not skills.
@@ -31,6 +35,7 @@
 import {
   artifactBytes,
   isArtifactKind,
+  isArtifactSource,
   isArtifactTitle,
   isPageKind,
   MAX_ARTIFACT_BYTES,
@@ -171,10 +176,9 @@ export async function artifactsRoute(request: Request, url: URL, env: ArtifactEn
   if (request.method === "POST") {
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-    // The session names the shop and the owner. Nothing in the body may, so a body with any other field is refused. A bundle
-    // of skills carries `skills` where a page carries `text`.
-    const fields = opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : removing ? ["id", "approval"] : isRecord(parsed.value) && parsed.value.kind === "skills" ? ["title", "kind", "skills"]
-      : ["title", "kind", "text"];
+    // The session names the shop and the owner. Nothing in the body may, so a body with any other field is refused.
+    const fields = opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : removing ? ["id", "approval"]
+      : publishFields(parsed.value);
     if (!isRecord(parsed.value) || !hasExactly(parsed.value, fields)) {
       return json({ error: "invalid_request" }, 400);
     }
@@ -225,11 +229,25 @@ export async function artifactsRoute(request: Request, url: URL, env: ArtifactEn
   return json({ error: "artifacts_unavailable" }, 503);
 }
 
-/// Why a publish's fields cannot be a page or a bundle, or null: a title the list can show, a kind it knows, and text that is not
-/// empty, or skills `skillsRefusal` takes; either not over `MAX_ARTIFACT_BYTES` as stored (a bundle's whole manifest).
+/// The fields a publish's body has, exactly: a bundle of skills carries `skills` where a page carries `text`, and either may carry
+/// `source` (item 1132a), so that `publishRefusal` answers a bundle with one as the shop's object does, 400 `invalid_source`.
+function publishFields(value: unknown): readonly string[] {
+  if (!isRecord(value)) return [];
+  const fields = value.kind === "skills" ? ["title", "kind", "skills"] : ["title", "kind", "text"];
+  return Object.hasOwn(value, "source") ? [...fields, "source"] : fields;
+}
+
+/// Why a publish's fields cannot be a page or a bundle, or null: a title the list can show, a kind it knows, a source, when there
+/// is one, on a page and one `isArtifactSource` takes (400 `invalid_source`), and text that is not empty, or skills `skillsRefusal`
+/// takes; either not over `MAX_ARTIFACT_BYTES` as stored (a bundle's whole manifest). The source is checked where the shop's object
+/// checks it, after the title and the kind, so both answer a body the same way.
 function publishRefusal(body: Record<string, unknown>): Response | null {
   if (!isArtifactTitle(body.title)) return json({ error: "invalid_title" }, 400);
   if (!isArtifactKind(body.kind)) return json({ error: "invalid_kind" }, 400);
+  // A bundle of skills is the person's own skills, never something the team made, so it never has a source.
+  if (Object.hasOwn(body, "source") && (body.kind === "skills" || !isArtifactSource(body.source))) {
+    return json({ error: "invalid_source" }, 400);
+  }
   if (body.kind === "skills") {
     const refused = skillsRefusal(body.skills);
     if (refused) return json({ error: "invalid_skills", ...refused }, 400);

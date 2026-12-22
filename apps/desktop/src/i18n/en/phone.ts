@@ -68,6 +68,7 @@ export const phone = {
   "phone.set.textSmall": "Small",
   "phone.set.textNormal": "Medium",
   "phone.set.textLarge": "Large",
+  "phone.set.textLargest": "Largest",
   "phone.set.language": "Language",
   "phone.set.budget": "Budget",
   "phone.set.budgetUsed": "Used this month",

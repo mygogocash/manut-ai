@@ -17,7 +17,9 @@ import {
   type DeletedShop,
   type Deleting,
   type DeletionGoes,
+  type DeletionLifetimeHours,
   type DeletionRequest,
+  type DeletionRequester,
   type DeletionState,
   type DeletionView,
   type SharedChatView,
@@ -277,6 +279,8 @@ type FakeConfirmation = {
   shopName: string;
   goes: DeletionGoes;
   expiresAt: string;
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
   status: "pending" | "decided" | "withdrawn";
   approved?: boolean;
   decidedAt?: string;
@@ -764,6 +768,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       shopName: shop.name,
       goes: goesOf(shop.tenant)!,
       expiresAt: iso(at + DAY_MS),
+      requestedBy: "operator",
+      lifetimeHours: 24,
       status: "pending",
     };
     db.confirmations.push(confirmation);
@@ -789,6 +795,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       goes: state === "deleted" ? confirmation.goes : (goesOf(confirmation.tenant) ?? confirmation.goes),
       state,
       expiresAt: confirmation.expiresAt,
+      ...(confirmation.requestedBy ? { requestedBy: confirmation.requestedBy } : {}),
+      ...(confirmation.lifetimeHours !== undefined ? { lifetimeHours: confirmation.lifetimeHours } : {}),
     };
     if (confirmation.decidedAt) view.decidedAt = confirmation.decidedAt;
     return view;
@@ -834,10 +842,18 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   function confirmationByToken(token: string): FakeConfirmation {
     // The sample of a phone with no connection: the page's own client answers this way when its request never arrives.
     if (token === DEMO_DELETION_TOKENS.offline) throw new ApiError(0, "network");
+    if (token === DEMO_DELETION_TOKENS.expiredLink) {
+      throw new ApiError(410, "link_expired", undefined, { deletionRequestedBy: "owner", deletionLifetimeHours: 1 });
+    }
     if (db.expiredTokens.includes(token)) throw new ApiError(410, "link_expired");
     const confirmation = db.confirmations.find((c) => c.token === token);
     if (!confirmation) throw new ApiError(404, "link_invalid");
-    if (now() >= Date.parse(confirmation.expiresAt)) throw new ApiError(410, "link_expired");
+    if (now() >= Date.parse(confirmation.expiresAt)) {
+      throw new ApiError(410, "link_expired", undefined, {
+        ...(confirmation.requestedBy ? { deletionRequestedBy: confirmation.requestedBy } : {}),
+        ...(confirmation.lifetimeHours !== undefined ? { deletionLifetimeHours: confirmation.lifetimeHours } : {}),
+      });
+    }
     return confirmation;
   }
 
@@ -924,7 +940,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       db.memory[tenant] = result.state;
       audit(tenant, PRACTICE_OPERATOR, action, { factId: result.fact.id });
     }
-    return result.fact;
+    return factView(result.fact);
+  }
+
+  /// A fact as the API answers it (item 378): one whose words look like they hold a password or a PIN, a card number or a full
+  /// ID number, kept from before memory refused such words, carries `notUsed` with the reason, added on the way out, so what
+  /// is kept never changes by a read.
+  function factView(fact: Fact): Fact {
+    const reason = shopMemory.notUsedReason(fact);
+    return reason ? { ...fact, notUsed: reason } : fact;
   }
 
   /// A shop's people: only its owner for a shop that was never given any.
@@ -1572,7 +1596,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = memoryTenant(tenant);
-        return { tenant: shop, ...shopMemory.exportFacts(memoryOf(shop)) };
+        const kept = shopMemory.exportFacts(memoryOf(shop));
+        return { tenant: shop, ...kept, facts: kept.facts.map(factView) };
       }),
 
     rememberFact: (input) =>
@@ -2602,7 +2627,9 @@ function seed(at: number): FakeDb {
       token: DEMO_DELETION_TOKENS[key],
       shopName: shop.name,
       goes: shop.goes,
-      expiresAt: later(24 * 60),
+      expiresAt: later(60),
+      requestedBy: "owner",
+      lifetimeHours: 1,
       ...state,
     };
     const record: FakeDeletionRecord = {
@@ -3265,12 +3292,13 @@ function sampleMemory(at: number): MemoryState {
 }
 
 /// One first-week question as the API answers it: its answer's words read from what the team knows, null once the owner
-/// had the team forget them.
+/// had the team forget them, and `notUsed` when the team keeps that fact but does not use it (item 378), as the API adds it.
 function questionView(question: FakeQuestion, facts: readonly Fact[]): ShopQuestion {
   if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
   const fact = facts.find((candidate) => candidate.id === question.factId);
+  const reason = fact ? shopMemory.notUsedReason(fact) : null;
   return { id: question.id, text: question.text,
-    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" } };
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "", ...(reason ? { notUsed: reason } : {}) } };
 }
 
 /// The three shop templates as the API serves them from `@manut/shop-templates` (`GET /v1/admin/templates`), copied for

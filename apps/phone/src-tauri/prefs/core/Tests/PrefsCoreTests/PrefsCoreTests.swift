@@ -84,6 +84,7 @@ final class PrefsCoreTests: XCTestCase {
       let prefs = try PrefsCodec.decodeStrict("{\"theme\":\"\(theme.rawValue)\"}")
       XCTAssertEqual(prefs.theme, theme)
     }
+    XCTAssertEqual(Set(MobileTextSize.allCases), [.small, .medium, .large, .largest])
     for size in MobileTextSize.allCases {
       let prefs = try PrefsCodec.decodeStrict("{\"textSize\":\"\(size.rawValue)\"}")
       XCTAssertEqual(prefs.textSize, size)

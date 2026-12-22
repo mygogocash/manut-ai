@@ -12,10 +12,10 @@ import type { CloudSearchHit, CloudSearchOpens, CloudSearchOutcome, CloudSearchS
 export type Theme = "light" | "dark" | "system";
 export const THEMES: readonly Theme[] = ["light", "dark", "system"];
 
-/** The three steps the prefs store keeps (prefsSchema.ts `MOBILE_TEXT_SIZES`), which the kit's type scale reads from
+/** The four steps the prefs store keeps (prefsSchema.ts `MOBILE_TEXT_SIZES`), which the kit's type scale reads from
  *  `html[data-text]` (packages/ui-kit/type-scale.css). */
-export type TextSize = "small" | "medium" | "large";
-export const TEXT_SIZES: readonly TextSize[] = ["small", "medium", "large"];
+export type TextSize = "small" | "medium" | "large" | "largest";
+export const TEXT_SIZES: readonly TextSize[] = ["small", "medium", "large", "largest"];
 
 /** The phone's look, as a store holds it (item 335c's non-secret prefs; item 339 hands it to the host). `set` changes
  *  some of it and keeps the rest. Nothing in it is a secret, a chat or a query. */

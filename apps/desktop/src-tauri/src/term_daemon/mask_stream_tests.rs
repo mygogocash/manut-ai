@@ -246,6 +246,19 @@ fn a_key_block_is_masked_a_line_at_a_time() {
     assert_eq!(m.feed(b"QUJDREVGR0hJSktMTU5PUA==\r\n", t0), b"QUJDREVGR0hJSktMTU5PUA==\r\n");
 }
 
+/// A body line with blanks after its base64, which most PEM readers ignore, keeps the block open (CodeRabbit on #1092): it is
+/// masked whole, blanks and all, and so is the body line after it. Refused, it ended the block, and both showed.
+#[test]
+fn a_body_line_padded_with_blanks_keeps_the_key_block_open() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let _ = m.feed(b"-----BEGIN RSA PRIVATE KEY-----\r\n", t0);
+    let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+    let padded = String::from_utf8(m.feed(format!("{body}   \r\n").as_bytes(), t0)).unwrap();
+    assert_eq!(padded, format!("{}\r\n", "•".repeat(body.len() + 3)));
+    let next = String::from_utf8(m.feed(format!("{body}\r\n").as_bytes(), t0)).unwrap();
+    assert_eq!(next, format!("{}\r\n", "•".repeat(body.len())));
+}
+
 /// No more than HOLD_BYTES is held: a longer run goes out in its batch, masked as a flush masks it.
 #[test]
 fn no_more_than_hold_bytes_is_held() {

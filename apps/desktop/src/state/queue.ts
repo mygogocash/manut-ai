@@ -18,8 +18,9 @@ export function editBack(text: string, typed: string): string {
 }
 
 export type QueueAction =
-  /** The head goes out now: no longer held, moved to the end of the timeline, its turn awaited. */
-  | { type: "queue.take"; bot: string; id: string; now: number }
+  /** The head goes out now: no longer held, moved to the end of the timeline, its turn awaited. `leaving`: the app sends it from here,
+   *  and has not handed it over yet (the row's `leaving`). */
+  | { type: "queue.take"; bot: string; id: string; now: number; leaving?: boolean }
   /** Send now / a refused steer: this one goes out next. */
   | { type: "queue.front"; bot: string; id: string }
   /** Delete, or Edit (the text goes back to the composer). */
@@ -31,7 +32,10 @@ export type QueueAction =
   /** Send, on a steer whose answer never came: it goes out next as a normal message. */
   | { type: "queue.resend"; bot: string; id: string }
   /** A send whose turn never started (Hermes ran no turn for it): stop waiting on it. */
-  | { type: "queue.idle"; bot: string; id: string };
+  | { type: "queue.idle"; bot: string; id: string }
+  /** A message a deliberate sign-out stopped on its way out (item 377): its row had left the queue, so `drafts.cleared` could not drop it.
+   *  It goes as Delete takes one, and the chat stops waiting for its turn. */
+  | { type: "queue.unsent"; bot: string; id: string };
 
 const toEnd = (c: Chat, id: string, patch: (m: MessageItem) => MessageItem): Chat => {
   const row = c.items.find((i): i is MessageItem => i.kind === "user" && i.id === id);
@@ -72,11 +76,11 @@ export function consumeSteers(c: Chat, ids: string[]): Chat {
 }
 
 /** The person's last row that went out (not held, not failed, not a steer left waiting for Send / Delete, not one still being
- *  prepared for the agent). */
+ *  prepared for the agent or on its way to it before the hand-over). */
 export function lastSent(c: Chat): MessageItem | undefined {
   for (let k = c.items.length - 1; k >= 0; k--) {
     const i = c.items[k];
-    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown && !i.preparing) return i;
+    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown && !i.preparing && !i.leaving) return i;
   }
   return undefined;
 }
@@ -117,7 +121,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
   switch (a.type) {
     case "queue.take": {
       if (!queue.includes(a.id)) return c;
-      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, ts: a.now / 1000 }));
+      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, ts: a.now / 1000, ...(a.leaving ? { leaving: true } : {}) }));
       return { ...moved, queue: without, pendingTurn: a.id };
     }
     case "queue.front":
@@ -164,6 +168,19 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
     }
     case "queue.idle":
       return c.pendingTurn === a.id ? { ...c, pendingTurn: null } : c;
+    case "queue.unsent": {
+      // Its words are the signed-out person's and never went, so the row goes wherever it is, with nothing offered to send again. The
+      // answer kept above it stays above the next row, as for `queue.drop`.
+      const row = c.items.some((i) => i.kind === "user" && i.id === a.id);
+      if (!row && c.pendingTurn !== a.id && !queue.includes(a.id)) return c;
+      const moved = c.turn?.before === a.id ? patchTurn(c, (t) => ({ ...t, before: nextBefore(c, a.id) })) : c;
+      return {
+        ...(row ? withItems(moved, moved.items.filter((i) => !(i.kind === "user" && i.id === a.id))) : moved),
+        queue: without,
+        ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
+        ...(c.steering === a.id ? { steering: null } : {}),
+      };
+    }
   }
 }
 

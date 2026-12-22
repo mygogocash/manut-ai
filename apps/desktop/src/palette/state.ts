@@ -23,6 +23,24 @@ export function restoreFocus(el: Focusable | null): boolean {
   return true;
 }
 
+/** Finds a safe enabled fallback control outside the closing palette when the recorded opener was removed from the page. */
+function fallbackFocusTarget(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const preferred = [
+    '[data-testid="composer"]:not([disabled])',
+    '[data-testid="menu-search"]:not([disabled])',
+    'main[tabindex="-1"]',
+    'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  ];
+  for (const selector of preferred) {
+    for (const candidate of document.querySelectorAll<HTMLElement>(selector)) {
+      if (candidate.closest('[data-testid="palette-backdrop"], [inert], [hidden], [aria-hidden="true"]')) continue;
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export const paletteOpen = () => open;
 
 /** Open the palette, remembering what had the focus. `active` is that element (the page's active element by default). */
@@ -35,14 +53,16 @@ export function openPalette(active: Focusable | null = typeof document === "unde
   tell();
 }
 
-/** Close it and, unless told not to, give the focus back to where it was. */
+/** Close it and, unless told not to, give the focus back to where it was (or to a safe enabled control if the opener left). */
 export function closePalette(opts: { restore?: boolean } = {}): void {
   if (!open) return;
   open = false;
   const back = from;
   from = null;
   tell();
-  if (opts.restore !== false) restoreFocus(back);
+  if (opts.restore !== false && !restoreFocus(back)) {
+    fallbackFocusTarget()?.focus();
+  }
 }
 
 /** ⌘K: open when closed, close when open. */

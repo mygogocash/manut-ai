@@ -49,8 +49,10 @@ const MAX_BODY_BYTES = 64 * 1024;
 /// The most routines a shop keeps. Far above what a small shop schedules, and it keeps the one record small.
 // @public The web routine contract tests read this declaration by name from the raw source.
 export const MAX_ROUTINES = 50;
-/// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
-const RUNS_KEPT = 30;
+/// Runs kept per routine in storage. The audit log keeps every run's outcome for longer.
+export const RUNS_KEPT = 30;
+/// Runs exposed when opening a routine (item 365, docs/design/redesign/flows/more.md: last 10 runs).
+export const RECENT_RUNS_LIMIT = 10;
 /// How long a press of Run it again may be answered, measured from the `pressedAt` its client sent with it. A press older
 /// than this is refused `press_expired` before anything else is read, and its record is kept at least this long, so every
 /// press inside its time is either the same press (answered from its record) or a new one, and none starts a job twice
@@ -88,6 +90,12 @@ export const PRESS_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM: AuditActor = { kind: "system" };
 
+/// Why a routine was turned off automatically rather than paused by hand (item 365).
+export type RoutinePausedReason = "member_removed";
+
+/// Partial delivery progress for a run that sent to several recipients (item 365: "2 of 3 sent").
+export type RunProgress = { sent: number; total: number };
+
 export type StoredRoutine = {
   id: string;
   name: string;
@@ -99,6 +107,9 @@ export type StoredRoutine = {
   member: WorkerMember;
   /// Off: its runs are skipped and say so. A template's routines start this way.
   paused: boolean;
+  /// Set when the system turned the routine off (for example, when its team member was removed), so the app says why
+  /// it is off. Cleared when the owner switches the routine back on.
+  pausedReason?: RoutinePausedReason;
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
@@ -174,6 +185,8 @@ export type RoutineRun = {
   member: WorkerMember;
   /// The job's task, for a run that started one.
   taskId?: string;
+  /// Partial delivery progress when a run sent to several recipients (item 365).
+  progress?: RunProgress;
   /// When the run was last written.
   at: string;
   /// The owner's press that started it (Run it again, item 237t), so the same press sent twice answers this run and
@@ -343,9 +356,15 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
     const kv = storage.kv;
     if (route === "GET /routines") {
       const state = readState(kv, tenant);
-      const lastRuns = state.routines.flatMap((routine) =>
-        [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: 1 })].map(([, run]) => run));
-      return json({ ...state, lastRuns });
+      const recentRuns: Record<string, RoutineRun[]> = {};
+      const lastRuns: RoutineRun[] = [];
+      for (const routine of state.routines) {
+        const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: RECENT_RUNS_LIMIT })]
+          .map(([, run]) => run);
+        recentRuns[routine.id] = runs;
+        if (runs[0]) lastRuns.push(runs[0]);
+      }
+      return json({ ...state, lastRuns, recentRuns });
     }
     if (route === "GET /routines/face") {
       const member = url.searchParams.get("member");
@@ -358,7 +377,18 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
     if (route === "GET /routines/runs") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
-      return json({ runs: [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run) });
+      const rawLimit = url.searchParams.get("limit");
+      let limit: number | undefined;
+      if (rawLimit !== null) {
+        if (!/^\d{1,3}$/.test(rawLimit)) return json({ error: "invalid_request" }, 400);
+        const parsed = Number(rawLimit);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > RUNS_KEPT) return json({ error: "invalid_request" }, 400);
+        limit = parsed;
+      }
+      const listOptions = limit === undefined
+        ? { prefix: keys.runs(tenant, routineId), reverse: true }
+        : { prefix: keys.runs(tenant, routineId), reverse: true, limit };
+      return json({ runs: [...kv.list<RoutineRun>(listOptions)].map(([, run]) => run) });
     }
     // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
     // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
@@ -402,22 +432,26 @@ type Write = (kv: SyncKvStorage, tenant: string, body: Record<string, unknown>, 
 const ok = (body: unknown): Answer => ({ status: 200, body });
 const refuse = (status: number, error: string): Answer => ({ status, body: { error } });
 
-/// A routine as a change answers it: with the team and its latest run, which its view needs.
+/// A routine as a change answers it: with the team, its latest run and up to `RECENT_RUNS_LIMIT` recent runs.
 function changed(kv: SyncKvStorage, tenant: string, state: RoutineState, routine: StoredRoutine): Answer {
-  const [latest] = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: 1 })];
-  return ok({ routine, team: state.team, lastRun: latest ? latest[1] : null });
+  const recentRuns = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: RECENT_RUNS_LIMIT })]
+    .map(([, run]) => run);
+  return ok({ routine, team: state.team, lastRun: recentRuns[0] ?? null, recentRuns });
 }
 
-/// A change to one routine: the routine named by `routineId`, changed by `change`, which answers the new routine, or
-/// the same object when nothing changed (then nothing is written and nothing is logged).
-function changeRoutine(action: "routine.paused" | "routine.resumed", change: (routine: StoredRoutine) => StoredRoutine): Write {
+/// A change to one routine: the routine named by `routineId`, changed by `change`, which answers the new routine, a
+/// refusal when the change cannot happen (for example resuming a routine whose member is off the team), or the same
+/// object when nothing changed (then nothing is written and nothing is logged).
+function changeRoutine(action: "routine.paused" | "routine.resumed",
+  change: (routine: StoredRoutine, state: RoutineState) => StoredRoutine | Answer): Write {
   return (kv, tenant, body, actor) => {
     if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     const index = state.routines.findIndex((routine) => routine.id === body.routineId);
     const before = state.routines[index];
     if (!before) return refuse(404, "not_found");
-    const after = change(before);
+    const after = change(before, state);
+    if ("status" in after) return after;
     if (after === before) return changed(kv, tenant, state, before);
     state.routines[index] = after;
     kv.put(keys.state(tenant), state);
@@ -533,8 +567,18 @@ const WRITES: Readonly<Record<string, Write>> = {
     return changed(kv, tenant, state, routine);
   },
 
-  "POST /routines/pause": changeRoutine("routine.paused", (routine) => routine.paused ? routine : { ...routine, paused: true }),
-  "POST /routines/resume": changeRoutine("routine.resumed", (routine) => routine.paused ? { ...routine, paused: false } : routine),
+  "POST /routines/pause": changeRoutine("routine.paused", (routine) => {
+    if (routine.paused) return routine;
+    const { pausedReason: _cleared, ...rest } = routine;
+    return { ...rest, paused: true };
+  }),
+  "POST /routines/resume": changeRoutine("routine.resumed", (routine, state) => {
+    // A routine whose member is not on the team stays off until that member is added back (item 365).
+    if (!memberOn(state.team, routine.member)) return refuse(409, "member_off");
+    if (!routine.paused) return routine;
+    const { pausedReason: _cleared, ...rest } = routine;
+    return { ...rest, paused: false };
+  }),
 
   /// `{ routineId, role, grantedBy, nowMs }`: the owner turns on night order-status replies without asking on one reply
   /// routine (item 237j). approval-core's `grantAllowance` decides it, so a helper (`role`), a routine that does not reply
@@ -775,8 +819,9 @@ const WRITES: Readonly<Record<string, Write>> = {
   }),
 
   /// `{ member, approval, owner, ownerSessionHash? }`: the member leaves the team, only with a yes for exactly this member,
-  /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted: its routines stay
-  /// and skip their runs as `member_off` until the owner adds it again, and its past work stays where it is.
+  /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted, and its past work
+  /// stays where it is; any enabled routine owned by the removed member turns off automatically with `pausedReason:
+  /// "member_removed"` in the same transaction so the app displays why it is off (item 365).
   "POST /routines/team/remove": (kv, tenant, body, actor) => withOwner(kv, tenant, body, (owner, now) => {
     if (!isMember(body.member) || typeof body.approval !== "string") return refuse(400, "invalid_request");
     const member = body.member;
@@ -795,8 +840,19 @@ const WRITES: Readonly<Record<string, Write>> = {
       ...(nextAddIds && Object.keys(nextAddIds).length > 0 ? { addIds: nextAddIds } : {}),
       members: membersWith(state.team, member, false),
     };
+    // Turn off the removed member's enabled routines atomically with the removal so they never keep running and skipping
+    // as `member_off`, while routines the owner already paused by hand keep their own paused state.
+    const disabledRoutines: string[] = [];
+    state.routines = state.routines.map((routine) => {
+      if (routine.member !== member || routine.paused) return routine;
+      disabledRoutines.push(routine.id);
+      return { ...routine, paused: true, pausedReason: "member_removed" };
+    });
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
+    for (const routineId of disabledRoutines) {
+      audit(kv, tenant, actor, { action: "routine.paused", subject: { routineId }, reason: "member_removed", outcome: "ok" });
+    }
     return ok({ team: state.team });
   }),
 
@@ -917,10 +973,20 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ outcome: "settled", run } satisfies ClaimAnswer);
   },
 
-  /// `{ routineId, instant, status, reason?, taskId?, nowMs }`: how a claimed run's job ended. A run that already
-  /// ended is answered as it is, so a retried finish changes nothing.
+  /// `{ routineId, instant, status, reason?, taskId?, progress?, nowMs }`: how a claimed run's job ended. A run that
+  /// already ended is answered as it is, so a retried finish changes nothing.
   "POST /routines/finish": (kv, tenant, body) => {
-    const { routineId, instant, status, reason, taskId, nowMs } = body;
+    const { routineId, instant, status, reason, taskId, progress, nowMs } = body;
+    let cleanProgress: RunProgress | undefined;
+    if (progress !== undefined) {
+      if (!isRecord(progress) || !Object.keys(progress).every((key) => key === "sent" || key === "total") ||
+          typeof progress.sent !== "number" || typeof progress.total !== "number" ||
+          !Number.isSafeInteger(progress.sent) || !Number.isSafeInteger(progress.total) ||
+          progress.total < 1 || progress.sent < 0 || progress.sent > progress.total) {
+        return refuse(400, "invalid_request");
+      }
+      cleanProgress = { sent: progress.sent, total: progress.total };
+    }
     if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(instant) || !isTime(nowMs) ||
         !(status === "done" || status === "failed" || status === "skipped") ||
         !(reason === undefined || (typeof reason === "string" && CODE.test(reason))) ||
@@ -931,7 +997,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     const run = kv.get<RoutineRun>(key);
     if (!run) return refuse(404, "not_found");
     if (run.status !== "running") return ok({ run });
-    const ended: RoutineRun = { ...run, status, ...(reason ? { reason } : {}), ...(taskId ? { taskId } : {}), at: iso(nowMs) };
+    const ended: RoutineRun = { ...run, status, ...(reason ? { reason } : {}), ...(taskId ? { taskId } : {}),
+      ...(cleanProgress ? { progress: cleanProgress } : {}), at: iso(nowMs) };
     kv.put(key, ended);
     auditPutSync(kv, tenant, { actor: SYSTEM, action: "routine.ran", subject: { routineId, ...(taskId ? { taskId } : {}) },
       outcome: status, ...(reason ? { reason } : {}) }, "routine.ran");

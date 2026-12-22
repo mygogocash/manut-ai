@@ -2,7 +2,8 @@
 // rule, reading a sent message back into its parts, and the chips kept across a restart and cleared by a send.
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resetDraftShop, setDraftShop, slotOf } from "../../app/draftScope";
 import { rowsOf } from "../activity/diffLayout";
 import { pickedLines } from "../activity/diffNote";
 import { Bubble } from "../parts/Bubble";
@@ -183,6 +184,63 @@ describe("a sent message read back", () => {
 });
 
 describe("kept by chat", () => {
+  afterEach(resetDraftShop);
+
+  it("keeps separate chips through a switch and restart, with coding chats shared and mismatched chips still refused", () => {
+    setDraftShop("a");
+    const a = noteChip("one", "", { shop: "a" })!;
+    const b = noteChip("two", "", { shop: "b" })!;
+    carry("buddy", a);
+    carry("agent:s", a);
+    setDraftShop("b");
+    expect(getCarried("buddy")).toEqual([]);
+    expect(getCarried("agent:s")).toEqual([a]);
+    carry("buddy", b);
+    carry("buddy", a);
+    setCarryStorage(mem);
+    expect(goes(getCarried("buddy"), { shop: "b" })).toEqual([b]);
+    expect(withCarried("", getCarried("buddy"), { shop: "b" })).toBe(noteBlock(b));
+    setDraftShop("a");
+    expect(getCarried("buddy")).toEqual([a]);
+  });
+
+  it.each([true, false])("files old chips by named shop or first workspace only, even if already known (%s)", (known) => {
+    const own = noteChip("already here", "", { shop: "a" })!;
+    const old = noteChip("before", "", {})!;
+    const other = noteChip("elsewhere", "", { shop: "b" })!;
+    mem.setItem(CARRY_KEY, JSON.stringify({ buddy: [old, other], [slotOf("buddy", "a")]: [own] }));
+    if (known) setDraftShop("a");
+    setCarryStorage(mem);
+    if (!known) expect(getCarried("buddy")).toEqual([old]);
+    setDraftShop("a");
+    expect(getCarried("buddy")).toEqual([own, old]);
+    expect(JSON.parse(mem.getItem(CARRY_KEY)!)).not.toHaveProperty("buddy");
+    resetDraftShop();
+    setDraftShop("b");
+    setCarryStorage(mem);
+    expect(getCarried("buddy")).toEqual([other]);
+  });
+
+  it("does not let a plain key address a different workspace's slot", () => {
+    setDraftShop("a");
+    carry("buddy", noteChip("one", "", {})!);
+    const slot = slotOf("buddy");
+    resetDraftShop();
+    expect(getCarried(slot)).toEqual([]);
+    setCarried(slot, []);
+    setDraftShop("a");
+    expect(getCarried("buddy")).toHaveLength(1);
+  });
+
+  it("keeps scoped chips first and applies the note limit and id check during adoption", () => {
+    const notes = Array.from({ length: NOTES_MAX + 1 }, (_, i) => noteChip(String(i), "", {}, String(i))!);
+    const own = slotOf("buddy", "a");
+    mem.setItem(CARRY_KEY, JSON.stringify({ [own]: notes.slice(0, -2), buddy: notes.slice(-3) }));
+    setCarryStorage(mem);
+    setDraftShop("a");
+    expect(getCarried("buddy")).toEqual(notes.slice(0, NOTES_MAX));
+  });
+
   let mem: Mem;
   beforeEach(() => {
     mem = new Mem();

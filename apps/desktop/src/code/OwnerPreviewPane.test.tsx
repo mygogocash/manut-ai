@@ -6,6 +6,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getStore } from "../state/store";
 import { LANGS, setLang, t } from "../i18n";
 import { exitRun, linesRun, NOT_STARTED, refusedRun, startedRun, startingRun, stoppingRun, waitedRun, type PreviewProject } from "./previewRun";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
@@ -419,6 +420,123 @@ describe("OwnerPreviewPane live lifecycle, safety, races, and keyboard accessibi
     await act(async () => root.unmount());
   });
 
+  it("preserves busy state and blocks duplicate launch across close and reopen while startPreview is in flight", async () => {
+    let resolveStartRead!: (p: PreviewProject) => void;
+    let reads = 0;
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: vi.fn(async (): Promise<PreviewProject> => {
+        reads++;
+        if (reads === 1) return PROJECT;
+        return new Promise<PreviewProject>((r) => {
+          resolveStartRead = r;
+        });
+      }),
+      start: vi.fn(async () => 1),
+      stop: vi.fn(async () => "stopping" as const),
+      open: vi.fn(async () => undefined),
+    };
+    setPreviewTestHooks({ host });
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    const root = createRoot(div);
+
+    await act(async () => {
+      root.render(createElement(OwnerPreviewPane, { chatKey: "agent:s-reopen", laneDir: DIR, title: "Order form", onClose: vi.fn() }));
+      await flush();
+    });
+
+    // Click Start preview -> startPreview is now awaiting its fresh read.
+    await act(async () => {
+      div.querySelector<HTMLButtonElement>('[data-testid="owner-preview-start"]')!.click();
+    });
+
+    // Close and reopen the pane while startPreview is still awaiting read.
+    await act(async () => {
+      root.render(null);
+    });
+    await act(async () => {
+      root.render(createElement(OwnerPreviewPane, { chatKey: "agent:s-reopen", laneDir: DIR, title: "Order form", onClose: vi.fn() }));
+      await flush();
+    });
+
+    // Reopened pane keeps the Start button busy and ignores another press.
+    const reopenedStart = div.querySelector<HTMLButtonElement>('[data-testid="owner-preview-start"]')!;
+    expect(reopenedStart.getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      reopenedStart.click();
+    });
+
+    await act(async () => {
+      resolveStartRead(PROJECT);
+      await flush();
+    });
+    expect(host.start).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.unmount());
+  });
+
+  it("drops workspace 1's late startPreview when shops.current switches to workspace 2 before it settles", async () => {
+    let resolveStartRead!: (p: PreviewProject) => void;
+    let reads = 0;
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: vi.fn(async (): Promise<PreviewProject> => {
+        reads++;
+        if (reads === 1) return PROJECT;
+        if (reads === 2) {
+          return new Promise<PreviewProject>((r) => {
+            resolveStartRead = r;
+          });
+        }
+        return PROJECT;
+      }),
+      start: vi.fn(async () => 1),
+      stop: vi.fn(async () => "stopping" as const),
+      open: vi.fn(async () => undefined),
+    };
+    setPreviewTestHooks({ host });
+    const store = getStore();
+    store.dispatch({ type: "shops", list: [], current: "ws-1", left: [] });
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    const root = createRoot(div);
+
+    try {
+      await act(async () => {
+        root.render(createElement(OwnerPreviewPane, { chatKey: "agent:s-ws", laneDir: DIR, title: "Order form", onClose: vi.fn() }));
+        await flush();
+      });
+
+      // Start preview in workspace 1; startPreview awaits its fresh read.
+      await act(async () => {
+        div.querySelector<HTMLButtonElement>('[data-testid="owner-preview-start"]')!.click();
+      });
+
+      // Switch to workspace 2 before workspace 1's startPreview settles.
+      await act(async () => {
+        store.dispatch({ type: "shops", list: [], current: "ws-2", left: [] });
+        await flush();
+      });
+
+      // Workspace 1's late read settles: no server launches and workspace 2's UI remains idle.
+      await act(async () => {
+        resolveStartRead(PROJECT);
+        await flush();
+      });
+      expect(host.start).not.toHaveBeenCalled();
+      expect(div.querySelector('[data-testid="owner-preview-pane"]')?.getAttribute("data-phase")).toBe("idle");
+      expect(div.querySelector('[data-testid="owner-preview-start"]')?.getAttribute("aria-busy")).toBeNull();
+    } finally {
+      await act(async () => {
+        store.dispatch({ type: "shops", list: [], current: null, left: [] });
+        root.unmount();
+      });
+    }
+  });
+
   it("drops a late read from a previous lane when switching between two lanes", async () => {
     let resolveFirst!: (p: typeof PROJECT) => void;
     const host: PreviewHost = {
@@ -492,5 +610,69 @@ describe("OwnerPreviewToggle and OwnerHeaderPreview", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
     await act(async () => root.unmount());
+  });
+
+  it("moves focus to the Preview toggle before header Stop unmounts itself when the pane is hidden", async () => {
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: vi.fn(async () => PROJECT),
+      start: vi.fn(async (_dir, _argv, _pkg, _env, onEvent) => {
+        onEvent({ event: "lines", lines: [`  Local:   ${URL}`] });
+        return 7;
+      }),
+      stop: vi.fn(async () => "stopping" as const),
+      open: vi.fn(async () => undefined),
+    };
+    setPreviewTestHooks({ host });
+    const { startPreview } = await import("./previewStore");
+    await startPreview("agent:s4", DIR, []);
+    // Hide the pane while the preview is running so OwnerHeaderPreview shows the header Stop button.
+    setOwnerPreviewOpen("agent:s4", false);
+
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    const root = createRoot(div);
+    let toggleEl: HTMLButtonElement | null = null;
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            "div",
+            null,
+            createElement(OwnerHeaderPreview, {
+              chatKey: "agent:s4",
+              dir: DIR,
+              away: false,
+              onStopFocus: () => toggleEl?.focus(),
+            }),
+            createElement(OwnerPreviewToggle, {
+              chatKey: "agent:s4",
+              away: false,
+              buttonRef: (el) => {
+                toggleEl = el;
+              },
+            }),
+          ),
+        );
+      });
+
+      const stopBtn = div.querySelector<HTMLButtonElement>('[data-testid="owner-preview-stop"]')!;
+      expect(stopBtn).not.toBeNull();
+      await act(async () => stopBtn.focus());
+      expect(document.activeElement).toBe(stopBtn);
+
+      await act(async () => {
+        stopBtn.click();
+        await flush();
+      });
+
+      expect(host.stop).toHaveBeenCalledWith(7);
+      // Stop button unmounted when phase became stopping, and focus moved to the enabled Preview toggle.
+      expect(div.querySelector('[data-testid="owner-preview-stop"]')).toBeNull();
+      expect(document.activeElement).toBe(toggleEl);
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 });

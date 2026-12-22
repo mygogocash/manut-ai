@@ -196,8 +196,19 @@ describe("rows, each only where it works now", () => {
     expect([...theme.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Light", "Dark", "System"]);
     fireEvent.click(within(theme).getByText("Dark"));
     expect(set).toHaveBeenLastCalledWith({ theme: "dark" });
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Large"));
+    const textSize = screen.getByRole("radiogroup", { name: "Text size" });
+    expect([...textSize.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Small", "Medium", "Large", "Largest"]);
+    fireEvent.click(within(textSize).getByText("Large"));
     expect(set).toHaveBeenLastCalledWith({ textSize: "large" });
+    fireEvent.click(within(textSize).getByText("Largest"));
+    expect(set).toHaveBeenLastCalledWith({ textSize: "largest" });
+    const sizeButtons = within(textSize).getAllByRole("radio");
+    sizeButtons[1]!.focus();
+    set.mockClear();
+    fireEvent.keyDown(sizeButtons[1]!, { key: "End" });
+    expect(document.activeElement).toBe(sizeButtons[3]);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenLastCalledWith({ textSize: "largest" });
   });
 
   it("offers pure black only while the screen is dark", () => {

@@ -10,10 +10,12 @@
 //   shop's session. Only the owner reads or changes links: a shop the person helps at is refused `owner_only` with nothing sent,
 //   and a person in no shop `no_shop`.
 // - What the API would refuse is refused here first by the same rules (src/runtime/artifacts.ts), and a publish is sent as exactly
-//   `{ title, kind, text }`. A removal opens `{ id, title }`, settles the owner's answer, then consumes `{ id, approval }`.
+//   `{ title, kind, text }`, with `source: { made, at }` (`at` in milliseconds) when its ask named the made item the page came
+//   from (item 1132a), that ask's own source and no other. A removal opens `{ id, title }`, settles the owner's answer, then
+//   consumes `{ id, approval }`.
 // - What the API answers is read field by field. A link this build cannot read whole makes the list unreadable, rather than leave
-//   it out. Nothing the person published is kept here: the page holds the list, and no text, title or link reaches the saved read
-//   of the shop, an event or a log.
+//   it out; a link with no `source` (any made before item 1132a) is whole without one. Nothing the person published is kept here:
+//   the page holds the list, and no text, title or link reaches the saved read of the shop, an event or a log.
 // - A bundle of skills (item 84) also needs Settings › Artifacts › Allow sharing skills by link (`skills_off` otherwise, nothing
 //   sent). It is held to the bundle rules again before it is sent, a key in any file included (src/runtime/skillBundle.ts), and
 //   sent as exactly `{ title, kind: "skills", skills }`. Publishing one is on the Artifacts page, so it needs both switches; the
@@ -27,8 +29,10 @@ import {
   MAX_ARTIFACTS,
   shareBody,
   shareRefusal,
+  sourceOk,
   type ArtifactLink,
   type ArtifactOps,
+  type ArtifactSource,
   type Publishing,
 } from "../artifacts";
 import { OpError } from "../opError";
@@ -46,8 +50,17 @@ const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const PUBLISHING: readonly Publishing[] = ["on", "feature_disabled", "artifact_origin_not_configured"];
 
-/** One link of the API's answer, its time in seconds, or null when this build cannot read it whole. A link must be the API's own
- *  https address. */
+/** A link's source as the API answers it, its time from milliseconds to seconds (item 1132a), or null when it is not one: an id by
+ *  the rule a publish keeps (`sourceOk`) and a time of whole milliseconds from 0. Any other field of it is not read. */
+function decodeSource(v: unknown): ArtifactSource | null {
+  if (!isObj(v) || typeof v.at !== "number" || !Number.isSafeInteger(v.at) || v.at < 0) return null;
+  const source = { made: v.made, at: v.at / 1000 };
+  return sourceOk(source) ? source : null;
+}
+
+/** One link of the API's answer, its times in seconds, or null when this build cannot read it whole. A link must be the API's own
+ *  https address. A link with no `source`, as every one made before item 1132a, is whole without one; one whose source cannot be
+ *  read is not whole. */
 export function decodeLink(v: unknown): ArtifactLink | null {
   if (!isObj(v) || typeof v.id !== "string" || v.id === "" || typeof v.title !== "string" || v.title === "") return null;
   if (!(ARTIFACT_KINDS as readonly unknown[]).includes(v.kind)) return null;
@@ -59,7 +72,10 @@ export function decodeLink(v: unknown): ArtifactLink | null {
     if (typeof v.url !== "string" || !v.url.startsWith("https://")) return null;
     url = v.url;
   }
-  return { id: v.id, title: v.title, kind: v.kind as ArtifactLink["kind"], bytes, createdAt: createdAt / 1000, url };
+  const source = v.source === undefined ? undefined : decodeSource(v.source);
+  if (source === null) return null;
+  return { id: v.id, title: v.title, kind: v.kind as ArtifactLink["kind"], bytes, createdAt: createdAt / 1000, url,
+    ...(source ? { source } : {}) };
 }
 
 /** `GET /v1/artifacts`, or null when the answer is not one or any link in it cannot be read. An API from before skill links says
@@ -137,6 +153,7 @@ const REFUSED: Record<string, () => string> = {
   invalid_title: () => t("art.err.title"),
   invalid_kind: () => t("art.err.kind"),
   invalid_text: () => t("art.err.empty"),
+  invalid_source: () => t("art.err.source"),
   skills_off: () => t("skl.err.switchedOff"),
   invalid_skills: () => t("skl.err.invalid"),
 };

@@ -37,7 +37,7 @@ import { memberName } from "../lib/lead";
 import type { Action } from "./reducer";
 import { createStore, type Actions, type Store } from "./createStore";
 
-export { BUBBLE_STYLES, CHAT_WIDTHS, FONT_CHOICES, PALETTES, MENU_PAGES, isMenuPage } from "./types";
+export { BUBBLE_STYLES, CHAT_WIDTHS, FONT_CHOICES, PALETTES, TEXT_SIZES, MENU_PAGES, isMenuPage } from "./types";
 export type {
   PanelTabId, Step, Turn, SubagentRow, Fanout, MessageItem, SentFile, OutFile, ActivityItem, AskExpiry, ApprovalItem,
   ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, ThreadLinkItem,
@@ -109,10 +109,10 @@ export function getStore(): Store {
       notifySessionEvent(ev, state);
     },
     onWatchMissed: notifyWatchMissed,
-    onAction: (a, state) => {
+    onAction: (a, state, prev) => {
       soundOf(a, state, appSounds());
-      // a message just sent joins the prompt history every chat box walks (item 248)
-      learnPrompt(a, state);
+      // a message just sent joins the prompt history every chat box walks (item 248), and one a sign-out took leaves it (item 377)
+      learnPrompt(a, state, prev);
     },
     onSettled: () => appSounds().settle(),
     resume: () => {

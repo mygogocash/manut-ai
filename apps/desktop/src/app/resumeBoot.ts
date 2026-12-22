@@ -264,6 +264,41 @@ export function saveResumeNow(): void {
   writeSnapshot();
 }
 
+/** `snap` with none of its draft parts: no drafts, no marks, no unsent files' words, no other workspace's boxes. The workspace it names
+ *  stays, as it holds no words and says only which workspace was open. */
+function withoutDrafts<T extends ResumeSnap>(snap: T): T {
+  const { leftOut: _l, unsent: _u, others: _o, ...rest } = snap;
+  return { ...rest, drafts: {} } as T;
+}
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): the restart snapshot keeps no draft from before it. The draft parts leave the copy
+ *  kept here for a team that is empty (`previous`, which `snapshot` would otherwise write again) and the copy in storage, at once and before
+ *  the page is live too, and a live page then writes a whole new snapshot, so a quit in the next moment brings none of them back. Every other
+ *  field of the stored copy is left as it was: the sessions, the view, and the marker of a machine update. */
+export function forgetResumeDrafts(): void {
+  if (previous) previous = withoutDrafts(previous);
+  let stored: unknown = null;
+  try {
+    stored = JSON.parse(raw() ?? "null");
+  } catch {
+    // one that cannot be read is read as none by a boot too
+  }
+  if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+    try {
+      localStorage.setItem(RESUME_KEY, JSON.stringify(withoutDrafts(stored as ResumeSnap)));
+    } catch {
+      // A copy that takes less room than the one it replaces does not run out of room, so this storage refuses writes: the copy goes whole
+      // rather than keep its drafts for the next boot. Refused as well, it stays as it was.
+      try {
+        localStorage.removeItem(RESUME_KEY);
+      } catch {
+        /* nothing more can be done with a storage that refuses both */
+      }
+    }
+  }
+  if (live) saveResumeNow();
+}
+
 function schedule(): void {
   if (!live || timer) return;
   timer = setTimeout(() => {

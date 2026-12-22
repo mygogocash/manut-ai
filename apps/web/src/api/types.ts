@@ -1,4 +1,4 @@
-import type { Fact } from "@manut/shop-memory";
+import type { Fact as KeptFact } from "@manut/shop-memory";
 
 /// The shapes in docs/pilot-api.md, word for word. Both sides build to that file, so a change here starts
 /// there. Times are ISO 8601 strings in UTC; money is integer satang. A fact's times are the one exception: epoch
@@ -49,14 +49,24 @@ export type SharedChatView = {
   messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
 };
 
+/// Who asked for a workspace deletion: the owner from Settings or account deletion, or the Manut AI team from the
+/// console. Omitted when attribution is unknown (legacy superseded records or older API responses).
+export type DeletionRequester = "owner" | "operator";
+
+/// The link lifetime bucket in hours (1 hour for Settings mailed links, 24 hours for console or account-deletion
+/// confirmations). Omitted when unknown.
+export type DeletionLifetimeHours = 1 | 24;
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
-/// the shop held when the operator asked.
+/// the shop held when the request opened.
 export type DeletionView = {
   shopName: string;
   goes: DeletionGoes;
   state: DeletionState;
   expiresAt: string;
   decidedAt?: string;
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
 };
 
 /// A shop's latest deletion request, as the shop list carries it. The link is re-minted on each read at the same
@@ -267,11 +277,13 @@ export type ShopTemplate = {
 };
 
 /// One first-week question and its answer as the team now knows it: the owner's fact, whose words are null once the
-/// owner had the team forget it.
+/// owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it, because its
+/// words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number (item 378): the
+/// kind, as on `Fact`, never the words.
 export type ShopQuestion = {
   id: string;
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: string } | null;
 };
 export type ShopQuestions = { tenant: string; template: string | null; questions: ShopQuestion[] };
 export type NewAnswer = { tenant: string; questionId: string; text: string };
@@ -389,8 +401,11 @@ export type AuditQuery = { before?: string; limit?: number };
 
 /// What Buddy's team knows about a shop (docs/pilot-api.md, "Memory"). The facts, where each came from and the owner's
 /// say over them are `@manut/shop-memory`'s own shapes, so the console, the practice-mode fake and the API cannot
-/// disagree about them.
-export type { Fact, FactSource } from "@manut/shop-memory";
+/// disagree about them. The API adds `notUsed` on the way out to a fact the team keeps but does not use for its words (item
+/// 378: kept before memory refused words that look like a password or a PIN, a card number or a full ID number), naming the
+/// reason; it is never stored. Any value there, a reason this console does not know included, means the fact is not used.
+export type Fact = KeptFact & { notUsed?: string };
+export type { FactSource } from "@manut/shop-memory";
 
 /// Every fact the team holds for the shop, waiting ones included and oldest first, and how many texts it was told to
 /// forget. The fingerprints of those are never sent.
@@ -1223,6 +1238,10 @@ export interface PilotApi {
 export type ApiErrorDetails = {
   /// The settled deletion page, on a 409 `already_decided` from a deletion link.
   deletionView?: DeletionView;
+  /// Who requested the deletion link, on a 410 `link_expired` from a deletion link.
+  deletionRequestedBy?: DeletionRequester;
+  /// The deletion link's real lifetime bucket in hours, on a 410 `link_expired` from a deletion link.
+  deletionLifetimeHours?: DeletionLifetimeHours;
   /// What a deletion could not wipe, on a 500 `wipe_incomplete`.
   failed?: string[];
   /// When and by whom a shop was deleted, on a 404 `tenant_deleted`. `deletedBy` is null for a service token.
@@ -1249,6 +1268,8 @@ export class ApiError extends Error {
   readonly code: string;
   readonly view: ApprovalView | undefined;
   readonly deletionView: DeletionView | undefined;
+  readonly deletionRequestedBy: DeletionRequester | undefined;
+  readonly deletionLifetimeHours: DeletionLifetimeHours | undefined;
   readonly failed: string[] | undefined;
   readonly deletedAt: string | undefined;
   readonly deletedBy: string | null | undefined;
@@ -1265,6 +1286,8 @@ export class ApiError extends Error {
     this.code = code;
     this.view = view;
     this.deletionView = details.deletionView;
+    this.deletionRequestedBy = details.deletionRequestedBy;
+    this.deletionLifetimeHours = details.deletionLifetimeHours;
     this.failed = details.failed;
     this.deletedAt = details.deletedAt;
     this.deletedBy = details.deletedBy;

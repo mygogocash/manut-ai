@@ -37,6 +37,7 @@ export const acct: Record<keyof typeof en, string> = {
   "acct.err.offline": "응답이 오지 않았어요. 삭제가 시작됐다면 다시 누르면 마무리돼요.",
   "acct.err.failed": "지금은 계정을 삭제할 수 없었어요. 아무것도 삭제하지 않았어요. 잠시 뒤 다시 시도하세요.",
   "acct.err.signedOut": "로그아웃되었어요. 계정을 삭제하려면 다시 로그인하세요.",
+  "acct.err.ended": "삭제를 요청한 계정이 삭제됐어요. 응답이 오기 전에 이 Mac에서 그 계정의 로그인이 이미 끝났기 때문에, 이 Mac의 다른 것은 바뀌지 않았어요.",
   "acct.done": "계정을 삭제했어요.",
   "acct.doneShops": "함께 삭제한 것: {shops}.",
   "acct.doneLeft": "이제 {shops}의 도우미가 아니에요.",

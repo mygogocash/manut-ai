@@ -80,7 +80,8 @@ export function dropHeld(key: string): void {
   publish();
 }
 
-/** Tests: forget everything held. */
+/** Forget everything held: the notes are words not yet in any box, so a deliberate sign-out takes them with what was half done (item 377,
+ *  app/signOutClear.ts), and tests start again with none. */
 export function resetHeld(): void {
   held.clear();
   stop();

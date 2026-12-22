@@ -150,15 +150,15 @@
 
   /* text size (Settings > Appearance), the Chat and Type boards' sizes as the default ("medium"). The person's own
      message and the box: the board's "Ask and message" (15px / 1.5). An answer: its "Reading" (the serif, 17px /
-     1.65), with its headings one step up the scale (20px) and its inline code a step under it (14px). The other two
-     sizes move every one of them one step down or up the scale (small, large below). */
+     1.65), with its headings one step up the scale (20px) and its inline code a step under it (14px). The other three
+     sizes move every one of them down or up the scale (small, large, largest below). */
   --fs-msg: 15px;
   --lh-msg: 1.5;
   --fs-read: 17px;
   --lh-read: 1.65;
   --fs-read-h: 20px;
   --fs-read-code: 14px;
-  /* a line of the box's text: 20px at the board's 15px and at Small; Large below */
+  /* a line of the box's text: 20px at the board's 15px and at Small; Large and Largest below */
   --lh-box: 20px;
   /* the space above and below the box's text, which the textarea and its mirror (parts/skills.css) share: the mirror draws the
      $skill pills, and they sit on the textarea's text only while both have the same padding */
@@ -266,6 +266,15 @@
   --fs-read: 20px;
   --fs-read-h: 20px;
   --fs-read-code: 15px;
+}
+/* Largest (125%, item 326c): scales message and reading text beside --ui-scale: 1.25 so chat messages, answers, inline
+   code and composer lines stay proportionate above Large while keeping headings below the 28px figure size. */
+[data-text="largest"] {
+  --fs-msg: 19px;
+  --lh-box: 26px;
+  --fs-read: 21px;
+  --fs-read-h: 25px;
+  --fs-read-code: 18px;
 }
 
 /* the interface font the person chose (Settings › Appearance › Font, item 99e). "system" is the default above. Geist and

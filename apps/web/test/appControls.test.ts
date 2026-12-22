@@ -9,6 +9,8 @@ import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { customizeApi, readBudget, scheduledApi } from "../src/app/controls";
 import { appEn as en } from "@manut/mobile-ui";
+import { FACT_NOT_USED_REASONS } from "@manut/mobile-ui/shell";
+import { NOT_USED_REASONS } from "@manut/shop-memory";
 
 const OWNER = PRACTICE_SHOPS[0]!.id;
 const HELPER = PRACTICE_SHOPS[1]!.id;
@@ -204,6 +206,31 @@ describe("Scheduled's reader and writer", () => {
     }
   });
 
+  it("answers a removal one step at a time: a second answer or removal while the first is on its way is refused with nothing sent", async () => {
+    const routine = { id: "r1", name: "Morning summary", when: "", paused: false, next: null, night: null, window: null };
+    const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+      options: [{ id: "remove", label: "Remove", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+      detail: { action: "routine.remove", tenant: "pilot:a", routineId: "r1", name: "Morning summary" } } };
+    const yes = { decision: { requestId: "ask", optionId: "remove", seenRevision: 1, decidedBy: "owner-fon", role: "owner", decidedAt: 1 } };
+    let answer: (a: WebAnswer) => void = () => {};
+    const { api, calls } = recording((call) => (call.route === "POST /v1/web/routines/removal" ? ok(open) : new Promise<WebAnswer>((resolve) => {
+      answer = resolve;
+    })));
+    const scheduled = scheduledApi(api, "pilot:a");
+    const asked = await scheduled.openRemoval(routine);
+    const ask = asked.ok ? asked.value : (undefined as never);
+    const first = scheduled.decideRemoval(ask, true);
+    expect(await scheduled.decideRemoval(ask, true)).toEqual({ ok: false, code: "approval_consumed" });
+    answer(ok(yes));
+    expect(await first).toEqual({ ok: true, value: null });
+    const removing = scheduled.remove("r1", ask);
+    expect(await scheduled.remove("r1", ask)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(await scheduled.decideRemoval(ask, false)).toEqual({ ok: false, code: "approval_required" });
+    answer(ok({ removed: "r1" }));
+    expect(await removing).toEqual({ ok: true, value: "r1" });
+    expect(calls.map((c) => c.route)).toEqual(["POST /v1/web/routines/removal", "POST /v1/web/routines/removal/decision", "POST /v1/web/routines/remove"]);
+  });
+
   it("refuses a decision that is not the owner's yes for this ask", async () => {
     let step = 0;
     const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
@@ -246,6 +273,25 @@ describe("Customize's reader and writer", () => {
       ["f4", "waiting"], ["f5", "waiting"], ["f6", "waiting"]]);
   });
 
+  it("reads the API's word that a fact is kept but not used, in any state, and a reason it does not know as not used (item 378)", async () => {
+    const fact = (id: string, status: unknown, notUsed?: unknown) =>
+      ({ id, text: `Fact ${id}`, status, source: { kind: "owner" }, updatedAt: 1, ...(notUsed === undefined ? {} : { notUsed }) });
+    const { api } = recording(() => ok({ facts: [fact("f1", "confirmed"), fact("f2", "confirmed", "looks_like_password"),
+      fact("f3", "stale", "looks_like_card_number"), fact("f4", "waiting", "looks_like_id_number"), fact("f5", "overruled", "looks_like_bank_account"),
+      fact("f6", "confirmed", null), fact("f7", "disputed", 7)] }));
+    const list = await customizeApi(api, OWNER, WORDS).list();
+    expect(list.ok && list.value.map((f) => [f.id, f.status, f.notUsed])).toEqual([
+      ["f1", "confirmed", null], ["f2", "confirmed", "looks_like_password"], ["f3", "waiting", "looks_like_card_number"],
+      ["f4", "waiting", "looks_like_id_number"], ["f5", "waiting", "other"], ["f6", "confirmed", null], ["f7", "waiting", "other"],
+    ]);
+  });
+
+  it("reads it on a change's answer too, and names the same reasons as the package the API uses", async () => {
+    const { api } = recording(() => ok({ id: "f2", text: "Door PIN 4821", status: "confirmed", source: { kind: "owner" }, updatedAt: 1, notUsed: "looks_like_password" }));
+    expect(await customizeApi(api, OWNER, WORDS).confirm("f2")).toMatchObject({ ok: true, value: { id: "f2", notUsed: "looks_like_password" } });
+    expect([...FACT_NOT_USED_REASONS]).toEqual([...NOT_USED_REASONS]);
+  });
+
   it("remembers, confirms and corrects, and says the API's refusals as codes", async () => {
     const customize = customizeApi(await practice(), OWNER, WORDS);
     const made = await customize.remember("We deliver on Sundays.");
@@ -259,7 +305,7 @@ describe("Customize's reader and writer", () => {
   it("gives each remembered fact its own id even after a forget shrinks the list", async () => {
     const api = await practice();
     const customize = customizeApi(api, OWNER, WORDS);
-    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false };
+    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     await customize.remember("Fact A.");
     const ask = await customize.openForget(f1);
     const asked = ask.ok ? ask.value : (undefined as never);
@@ -272,7 +318,7 @@ describe("Customize's reader and writer", () => {
 
   it("refuses a forget whose fact was corrected after the approval named it", async () => {
     const customize = customizeApi(await practice(), OWNER, WORDS);
-    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false };
+    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     const ask = await customize.openForget(f1);
     const asked = ask.ok ? ask.value : (undefined as never);
     await customize.decideForget(asked, true);
@@ -300,8 +346,8 @@ describe("Customize's reader and writer", () => {
     const api = await practice();
     const spy = vi.spyOn(api, "webShop");
     const customize = customizeApi(api, OWNER, WORDS);
-    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false };
-    const f2 = { id: "f2", text: "Free delivery above 500 baht inside Chiang Mai.", status: "confirmed" as const, source: "", corrected: false };
+    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
+    const f2 = { id: "f2", text: "Free delivery above 500 baht inside Chiang Mai.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     const ask = await customize.openForget(f1);
     const asked = ask.ok ? ask.value : (undefined as never);
     const sentBefore = spy.mock.calls.length;
@@ -323,7 +369,7 @@ describe("Customize's reader and writer", () => {
   });
 
   it("does not take an ask for other words, another fact or another workspace as the person's", async () => {
-    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false };
+    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     const request = (detail: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
       request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
         options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
@@ -342,8 +388,36 @@ describe("Customize's reader and writer", () => {
     }
   });
 
+  it("answers an ask one step at a time: a second answer or forget while the first is on its way is refused with nothing sent", async () => {
+    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
+    const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+      options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+      detail: { action: "memory.forget", tenant: "pilot:a", shopName: "x", factId: "f1", text: f.text } } };
+    const yes = { decision: { requestId: "ask", optionId: "remove", seenRevision: 1, decidedBy: "owner-fon", role: "owner", decidedAt: 1 } };
+    // The yes and the forget wait until the test answers them.
+    let answer: (a: WebAnswer) => void = () => {};
+    const { api, calls } = recording((call) => (call.route === "POST /v1/web/memory/removal" ? ok(open) : new Promise<WebAnswer>((resolve) => {
+      answer = resolve;
+    })));
+    const customize = customizeApi(api, "pilot:a", WORDS);
+    const asked = await customize.openForget(f);
+    const ask = asked.ok ? asked.value : (undefined as never);
+    const first = customize.decideForget(ask, true);
+    expect(await customize.decideForget(ask, true)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(await customize.decideForget(ask, false)).toEqual({ ok: false, code: "approval_consumed" });
+    answer(ok(yes));
+    expect(await first).toEqual({ ok: true, value: null });
+    const forgetting = customize.forget(f, ask);
+    expect(await customize.forget(f, ask)).toEqual({ ok: false, code: "approval_consumed" });
+    // Nor is the ask answered again while its forget is on its way.
+    expect(await customize.decideForget(ask, false)).toEqual({ ok: false, code: "approval_required" });
+    answer(ok({ id: "f1" }));
+    expect(await forgetting).toEqual({ ok: true, value: null });
+    expect(calls.map((c) => c.route)).toEqual(["POST /v1/web/memory/removal", "POST /v1/web/memory/removal/decision", "POST /v1/web/memory/forget"]);
+  });
+
   it("does not take a decision that is not the owner's yes for this ask", async () => {
-    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false };
+    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     let step = 0;
     const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
       options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],

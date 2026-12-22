@@ -4,6 +4,7 @@ import { startHiddenMark } from "../app/hidden";
 import { App } from "../app/App";
 import { getSessions } from "../sessions/sessions";
 import { bootResume } from "../app/resumeBoot";
+import { startSignOutClear } from "../app/signOutClear";
 import { startTermLinks } from "../sessions/termLinkOpen";
 import { startChatLinks } from "../chat/chatLinkOpen";
 import { startTermShare } from "../sessions/termShare";
@@ -43,6 +44,10 @@ export function startMain(): void {
   // is one more such fact: decided any later, it would turn a person who has not used Code into a developer the moment their first
   // lane began. It reads this Mac's own storage only, so it waits on nothing.
   codeView();
+
+  // A sign-out the person chooses clears what they left half done on this computer (item 377), from whichever screen they press it on, so
+  // the cleanup is taken on before any screen exists.
+  startSignOutClear();
 
   // A reload keeps the shell (and any agent the last page started) alive: stop those before any UI exists.
   void getSessions().reset();

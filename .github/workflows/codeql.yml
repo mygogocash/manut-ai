@@ -33,14 +33,14 @@ jobs:
       fail-fast: false
       matrix:
         # CodeQL supports Rust editions 2021 and 2024 (src-tauri is 2021) with build mode `none`.
-        # Rust's source analysis needs more memory than the other languages (ticket 490, 5 Dec 2026).
+        # All three languages run on free GitHub-hosted ubuntu-latest runners (4 vCPU / 16 GB RAM, 20-job cap; 22 Dec 2026).
         include:
           - language: actions
-            os: depot-ubuntu-24.04
+            os: ubuntu-latest
           - language: javascript-typescript
-            os: depot-ubuntu-24.04-4
+            os: ubuntu-latest
           - language: rust
-            os: depot-ubuntu-24.04-8
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
       # their system libraries. Without them, part of the desktop app's code would go unanalysed.
       - if: matrix.language == 'rust'
         uses: ./.github/actions/tauri-linux-deps
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           # CodeQL reads all three languages from source; nothing is built.
@@ -57,6 +57,6 @@ jobs:
           # The default queries plus the wider security set: the app holds credentials and moves money, so a few
           # more alerts to triage are worth the extra coverage.
           queries: security-extended
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}

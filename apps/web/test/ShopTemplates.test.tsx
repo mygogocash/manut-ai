@@ -133,4 +133,67 @@ describe("a workspace's first week", () => {
     fireEvent.click(within(second).getByRole("button", { name: "Save answer" }));
     expect((await within(second).findByRole("alert")).textContent).toMatch(/already knows exactly this/);
   });
+
+  // Item 378: an answer whose fact the team keeps but does not use, because its words, kept before item 364, look like they
+  // hold a password (a made-up door code), as the API answers it. The console says it is answered and kept, not used, with the
+  // reason, never shows it as what the team knows, and never holds its words.
+  it("says an answer the team keeps but does not use is answered and kept, not used, with the reason, and shows none of its words", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    const api = fakeApi();
+    await api.createShop({ name: "Northlight Studio Two", ownerName: "Fon", template: "handmade" });
+    const read = api.getQuestions.bind(api);
+    vi.spyOn(api, "getQuestions").mockImplementation(async (tenant) => {
+      const questions = await read(tenant);
+      return { ...questions, questions: questions.questions.map((question, index) => (index > 0 ? question : { ...question,
+        answer: { factId: "f9", text: "The back door code is 4821", answeredAt: "2026-11-01T03:00:00.000Z", notUsed: "looks_like_password" } })) };
+    });
+    renderWithApi(<OpsConsole />, api);
+
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(nav).findByRole("button", { name: "Northlight Studio Two" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
+    const list = await screen.findByRole("list", { name: "First-week questions" });
+    const [first, second] = within(list).getAllByRole("listitem");
+    expect(within(first!).getByText("What is your price list?")).toBeTruthy();
+    expect(within(first!).getByText("Answered")).toBeTruthy();
+    expect(within(first!).getByText("Kept, not used. Its words are not shown in this console.")).toBeTruthy();
+    expect(within(first!).getByText("It looks like it holds a password or a PIN. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.")).toBeTruthy();
+    // It is answered, so there is no box to answer it again; the next question is still open.
+    expect(within(first!).queryByRole("textbox")).toBeNull();
+    expect(within(second!).getByLabelText("Fon's answer")).toBeTruthy();
+    // The words are nowhere on the page: not drawn, not in an attribute.
+    expect(document.body.innerHTML).not.toMatch(/4821|door code/);
+  });
+
+  // Item 378's review: a reason this console does not know (a newer API's), or one that is not words at all, still means the
+  // team keeps the answer but does not use it. The row says so with the reason it can give, never shows the answer as used, and
+  // holds none of its words.
+  it("says an answer whose reason it cannot read is kept, not used, for a reason it can't show, and shows none of its words", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    const api = fakeApi();
+    await api.createShop({ name: "Northlight Studio Three", ownerName: "Fon", template: "handmade" });
+    const read = api.getQuestions.bind(api);
+    const odd = ["looks_like_bank_account", 7 as unknown as string];
+    const words = ["The back door code is 4821", "Card 4111 1111 1111 1111 for deposits"];
+    vi.spyOn(api, "getQuestions").mockImplementation(async (tenant) => {
+      const questions = await read(tenant);
+      return { ...questions, questions: questions.questions.map((question, index) => (index > 1 ? question : { ...question,
+        answer: { factId: `f${index + 8}`, text: words[index]!, answeredAt: "2026-11-01T03:00:00.000Z", notUsed: odd[index]! } })) };
+    });
+    renderWithApi(<OpsConsole />, api);
+
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(nav).findByRole("button", { name: "Northlight Studio Three" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
+    const list = await screen.findByRole("list", { name: "First-week questions" });
+    const [first, second, third] = within(list).getAllByRole("listitem");
+    for (const row of [first!, second!]) {
+      expect(within(row).getByText("Answered")).toBeTruthy();
+      expect(within(row).getByText("Kept, not used. Its words are not shown in this console.")).toBeTruthy();
+      expect(within(row).getByText("The team still keeps it but doesn't use it, for a reason this console can't show.")).toBeTruthy();
+      expect(within(row).queryByRole("textbox")).toBeNull();
+    }
+    expect(within(third!).getByLabelText("Fon's answer")).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(/4821|4111|door code|deposits/);
+  });
 });

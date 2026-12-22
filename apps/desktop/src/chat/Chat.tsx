@@ -16,6 +16,7 @@ import { chatScope } from "./box/scope";
 import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
+import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
@@ -89,12 +90,15 @@ export function Chat() {
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
           onStop={() => void s.interrupt()}
           after={
-            bot.name === BUDDY && !helped ? (
-              <FirstRunAskCard
-                where="chat"
-                onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
-              />
-            ) : undefined
+            <>
+              {bot.name === BUDDY && !helped && (
+                <FirstRunAskCard
+                  where="chat"
+                  onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+                />
+              )}
+              <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
+            </>
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
