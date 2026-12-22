@@ -36,8 +36,9 @@ async function setup(page: Page, view: View) {
 }
 
 /** A Claude Code session in the project, running as a chat, started with `first`. */
-const startIn = (page: Page, first: string) =>
-  page.evaluate(
+const startIn = async (page: Page, first: string) => {
+  await page.waitForFunction(() => Boolean((window as any).__manutSessions));
+  return page.evaluate(
     async ([root, text]) => {
       const s = (window as any).__manutSessions;
       await s.loadAgents();
@@ -48,6 +49,7 @@ const startIn = (page: Page, first: string) =>
     },
     [ROOT, first],
   );
+};
 const openSession = (page: Page, id: string) =>
   page.evaluate(async (i) => {
     const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { openSession(id: string): void } } };

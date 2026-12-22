@@ -53,6 +53,11 @@ export interface GatheredLane {
   error: string;
   /** Its files and tests, drawn under the answer. */
   detail: ReactNode;
+  /** Stable comparison option letter (`A`, `B`, ...) and short lane ID (UX E10, #1124). */
+  optionLetter?: string;
+  laneShortId?: string;
+  selected?: boolean;
+  accessRevoked?: boolean;
 }
 
 /** What Compare in a chat last did, as the block says it. */
@@ -71,6 +76,10 @@ export interface GatheredProps {
   onCompare: () => void;
   picker: ReactNode;
   note: CompareNote | null;
+  /** Explicit user selection of one comparison option (never automatic). */
+  onSelect?: (id: string) => void;
+  /** Optional inspectable unsent handoff preview for the explicitly chosen lane. */
+  handoff?: ReactNode;
 }
 
 const WHY: Record<Exclude<AnswerState, "answered">, "gathered.none" | "gathered.working" | "gathered.waiting" | "gathered.failed"> = {
@@ -129,10 +138,11 @@ export function LaneDetail({ id, files, more, tests }: { id: string; files: Gath
   );
 }
 
-export function GatheredView({ lanes, onAnswer, onCompare, picker, note }: GatheredProps) {
+export function GatheredView({ lanes, onAnswer, onCompare, picker, note, onSelect, handoff }: GatheredProps) {
   const tl = tally(lanes.map((l) => l.state));
   const ids = comparable(lanes);
   const firstWaiting = lanes.find((l) => l.state === "waiting");
+  const hasOptions = lanes.some((l) => Boolean(l.optionLetter));
   return (
     <div className="gt" data-testid="gt">
       <div className="gt-head">
@@ -154,6 +164,12 @@ export function GatheredView({ lanes, onAnswer, onCompare, picker, note }: Gathe
           {picker}
         </span>
       </div>
+      {hasOptions && !handoff && (
+        <p className="mut gt-nowinner" data-testid="gt-no-winner">
+          {t("side.compare.noWinner")}
+        </p>
+      )}
+      {handoff}
       {note && (
         <div className="gt-note" role="status" data-testid="gt-note">
           {note.lines.map((l, i) => (
@@ -168,11 +184,29 @@ export function GatheredView({ lanes, onAnswer, onCompare, picker, note }: Gathe
       )}
       <div className="gt-body" data-testid="gt-body" style={{ "--gt-n": lanes.length } as React.CSSProperties}>
         {lanes.map((l) => (
-          <section key={l.id} className="gt-lane" aria-label={t("gathered.laneLabel", { agent: l.agent })} data-testid={`gt-lane-${l.id}`} data-state={l.state}>
+          <section
+            key={l.id}
+            className="gt-lane"
+            aria-label={t("gathered.laneLabel", { agent: l.agent })}
+            data-testid={`gt-lane-${l.id}`}
+            data-state={l.state}
+            data-option={l.optionLetter || undefined}
+            data-selected={l.selected ? "true" : undefined}
+          >
             <header className="gt-h">
+              {l.optionLetter && (
+                <span className="gt-opt" data-testid={`gt-opt-${l.id}`} data-option={l.optionLetter}>
+                  {t("side.compare.option", { letter: l.optionLetter })}
+                </span>
+              )}
               <AgentMark agent={l.agentId} size={16} />
               <span className="gt-agent">{l.agent}</span>
               <span className="mut gt-model">{l.model || t("several.own")}</span>
+              {l.laneShortId && (
+                <span className="mut mono gt-id" data-testid={`gt-id-${l.id}`}>
+                  {t("side.compare.laneId", { id: l.laneShortId })}
+                </span>
+              )}
             </header>
             {l.state === "answered" ? (
               <>
@@ -191,6 +225,22 @@ export function GatheredView({ lanes, onAnswer, onCompare, picker, note }: Gathe
                   </button>
                 )}
               </p>
+            )}
+            {onSelect && l.optionLetter && (
+              <div className="gt-card-acts">
+                <button
+                  type="button"
+                  className="btn"
+                  aria-pressed={!!l.selected}
+                  disabled={!!l.accessRevoked}
+                  onClick={() => onSelect(l.id)}
+                  data-testid={`gt-choose-${l.id}`}
+                >
+                  {l.selected
+                    ? t("side.compare.chosen", { letter: l.optionLetter })
+                    : t("side.compare.choose", { letter: l.optionLetter })}
+                </button>
+              </div>
             )}
           </section>
         ))}
@@ -215,7 +265,17 @@ function LaneFiles({ id, chatKey, dir }: { id: string; chatKey: string; dir: str
 export type GatheredInput = Omit<GatheredLane, "state" | "detail"> & { status: Parameters<typeof answerState>[0]["status"]; chatKey: string; dir: string | null };
 
 /** The block for the lanes of a job. `onAnswer` brings a lane's column forward. */
-export function Gathered({ inputs, onAnswer }: { inputs: GatheredInput[]; onAnswer: (id: string) => void }) {
+export function Gathered({
+  inputs,
+  onAnswer,
+  onSelect,
+  handoff,
+}: {
+  inputs: GatheredInput[];
+  onAnswer: (id: string) => void;
+  onSelect?: (id: string) => void;
+  handoff?: ReactNode;
+}) {
   const store = useStore();
   useSessions();
   const [picking, setPicking] = useState(false);
@@ -229,6 +289,10 @@ export function Gathered({ inputs, onAnswer }: { inputs: GatheredInput[]; onAnsw
     answer: i.answer,
     error: i.error,
     detail: <LaneFiles id={i.id} chatKey={i.chatKey} dir={i.dir} />,
+    ...(i.optionLetter ? { optionLetter: i.optionLetter } : {}),
+    ...(i.laneShortId ? { laneShortId: i.laneShortId } : {}),
+    ...(i.selected ? { selected: true } : {}),
+    ...(i.accessRevoked ? { accessRevoked: true } : {}),
   }));
   const rows = useCallback(
     (query: string) => {
@@ -242,7 +306,17 @@ export function Gathered({ inputs, onAnswer }: { inputs: GatheredInput[]; onAnsw
     setNote(await compareInto(target, comparable(lanes)));
   };
   const picker = picking ? <BringPicker rows={rows} onPick={(r) => void bring(r)} onClose={() => setPicking(false)} /> : null;
-  return <GatheredView lanes={lanes} onAnswer={onAnswer} onCompare={() => (setNote(null), setPicking(true))} picker={picker} note={note} />;
+  return (
+    <GatheredView
+      lanes={lanes}
+      onAnswer={onAnswer}
+      onCompare={() => (setNote(null), setPicking(true))}
+      picker={picker}
+      note={note}
+      onSelect={onSelect}
+      handoff={handoff}
+    />
+  );
 }
 
 /** Opens a chat the person picked, as the rows of History and the Lanes band open one. */

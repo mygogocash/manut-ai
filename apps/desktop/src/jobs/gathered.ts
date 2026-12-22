@@ -55,3 +55,6 @@ export function comparable(lanes: readonly { id: string; state: AnswerState }[])
   const ids = lanes.filter((l) => l.state === "answered").map((l) => l.id);
   return ids.length >= 2 ? ids.slice(0, THREADS_MAX) : [];
 }
+
+/** Whether a lane's answer state means its output cannot be handed off yet (never guessed or fabricated). */
+export const isAnswerUnavailable = (state: AnswerState): boolean => state !== "answered";

@@ -23,6 +23,7 @@ import { LaneDot } from "../code/LaneDot";
 import { finishedWords, laneMarkOf, markWords } from "../code/laneMark";
 import { laneKey, LaneMore, laneStoresNow, useLaneStores } from "../code/Lanes";
 import { t } from "../i18n";
+import { getCompareOptionMap, useCompareOptionMap, type LaneCompareBadge } from "../jobs/compareOptions";
 import { Icon } from "../ui/icons";
 import { menuLanesFrom, type LaneGroup } from "./laneGroups";
 import { settledWhy } from "./RowMenu";
@@ -45,13 +46,26 @@ export interface MenuLanesProps {
 /** One lane's row: its state's dot, its pin when pinned, its title, the state's words for a screen reader, and its More menu. A lane
  *  that was not looked at has its title in weight 600 and a quiet line saying when it finished, which a settled lane's reason takes
  *  the place of. `now` writes that time. */
-function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lanes"][number] } & Pick<MenuLanesProps, "onOpen" | "marks"> & { open: boolean; now: number }) {
+function LaneMenuRow({
+  lane,
+  open,
+  onOpen,
+  marks,
+  now,
+  compareBadge,
+}: { lane: LaneGroup["lanes"][number] } & Pick<MenuLanesProps, "onOpen" | "marks"> & {
+  open: boolean;
+  now: number;
+  compareBadge?: LaneCompareBadge;
+}) {
   const { row, place, helper } = lane;
   const mark = marks[laneKey(row)];
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
   const words = markWords(lm);
   const why = place === "settled" ? settledWhy(mark) : null;
   const finished = finishedWords(lm.notLooked, row.finishedAt, now);
+  // Keep helper tasks strictly separate from comparison option badges.
+  const badge = helper ? undefined : compareBadge;
   return (
     <li
       className={`rec-li lane-li${place === "normal" ? "" : ` ${place}`}${helper ? " helper" : ""}${lm.notLooked ? " unread" : ""}`}
@@ -64,15 +78,36 @@ function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lane
       data-testid={`menu-lane-${row.id}`}
     >
       {/* dragged onto an open chat's box, the lane brings its context, as its row in the band does (item 97) */}
-      <button type="button" className="rec" aria-current={open ? "true" : undefined} title={`${row.title} · ${words}${finished ? ` · ${finished}` : ""}`} onClick={() => onOpen(row.id)} {...dragRef({ kind: "session", id: row.id })} data-testid="menu-lane">
+      <button
+        type="button"
+        className="rec"
+        aria-current={open ? "true" : undefined}
+        title={`${badge ? `${t("side.compare.option", { letter: badge.letter })}${badge.selected ? ` (${t("side.compare.selectedTag")})` : ""} · ` : ""}${row.title} · ${words}${finished ? ` · ${finished}` : ""}`}
+        onClick={() => onOpen(row.id)}
+        {...dragRef({ kind: "session", id: row.id })}
+        data-testid="menu-lane"
+      >
         <LaneDot mark={lm} testId="menu-lane-mark" />
         {place === "pinned" && (
           <span className="rec-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="menu-lane-pin">
             <Icon name="pin" />
           </span>
         )}
+        {badge && (
+          <span
+            className="rec-opt"
+            data-testid={`menu-lane-opt-${row.id}`}
+            data-option={badge.letter}
+            data-selected={badge.selected ? "true" : "false"}
+          >
+            {t("side.compare.option", { letter: badge.letter })}
+          </span>
+        )}
         {row.title}
-        <span className="vh">, {words}{lm.notLooked ? `, ${t("lane.notLooked")}` : ""}</span>
+        <span className="vh">
+          {badge?.selected ? `, ${t("side.compare.selectedTag")}` : ""}, {words}
+          {lm.notLooked ? `, ${t("lane.notLooked")}` : ""}
+        </span>
         {why && (
           <span className="rec-why" data-testid="menu-lane-why">
             {why}
@@ -92,6 +127,7 @@ function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lane
 
 /** Each project's lanes: its name in the menu's quiet heading, then its lanes. */
 export function MenuLanesView({ groups, open, onOpen, marks, now = Date.now() }: MenuLanesProps) {
+  const optionMap = getCompareOptionMap();
   return (
     <>
       {groups.map((g) => (
@@ -102,7 +138,15 @@ export function MenuLanesView({ groups, open, onOpen, marks, now = Date.now() }:
           {/* the rows arrive once a session and slide when one is pinned or settled, as Recent's do (lib/firstPaint.ts) */}
           <ul className="sb-recent sb-lanes" aria-label={t("menu.lanesIn", { project: g.name })} data-arrive={`menu-lanes:${g.project}`} data-arrive-rows=".rec-li" data-flip-list data-testid="menu-lanes" data-project={g.project}>
             {g.lanes.map((l) => (
-              <LaneMenuRow key={l.row.id} lane={l} open={l.row.id === open} onOpen={onOpen} marks={marks} now={now} />
+              <LaneMenuRow
+                key={l.row.id}
+                lane={l}
+                open={l.row.id === open}
+                onOpen={onOpen}
+                marks={marks}
+                now={now}
+                compareBadge={optionMap.get(l.row.id)}
+              />
             ))}
           </ul>
         </Fragment>
@@ -116,6 +160,8 @@ export function MenuLanesView({ groups, open, onOpen, marks, now = Date.now() }:
 export function useMenuLanes(on: boolean, shown = true): { groups: LaneGroup[]; marks: RowMarks } {
   const stores = useLaneStores();
   const marks = useRowMarks();
+  // Subscribe here (not in pure MenuLanesView) so sidebar option badges re-render on selection changes while keeping MenuLanesView hook-free.
+  useCompareOptionMap();
   const picked = useCodeProject();
   const groups = on ? menuLanesFrom(stores, marks, picked, Date.now()) : [];
   const ports = useLanePorts(shown && groups.length > 0);
