@@ -401,6 +401,11 @@ export interface Actions {
   moveBot(bot: string, to: number): void;
   /** Open the bot's chat and scroll to / focus one of its ask cards. */
   jumpToAsk(bot: string, id: string, options?: { readonly button?: boolean }): Promise<void>;
+  /** Needs you's Try again (item 362): reads again what the page could not read, so the asks waiting in it reach the page. The team list when it
+   *  never was read; then each online listed member whose chat was never read or whose read failed; then the profiles outside the list.
+   *  Settles when those reads have. Resolves true when the team list is read and the workspace did not change meanwhile. A read that fails
+   *  fails as it always did (`botsRead`, a chat's `openError`), and nothing is answered or sent. */
+  rereadAsks(): Promise<boolean>;
   /** Show terminal session `id` in the main column; null goes back to the selected bot's chat. */
   /** Shows session `id` (null: none). A lane that is in the second window is taken to by bringing that window forward, and main stays where it
    *  is, unless `automatic`: main's own change of view after something it did (the next session once one closes) is no person's request
@@ -1153,6 +1158,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
+      // A read from an earlier workspace or superseded switch never writes its failure into the workspace shown now (CodeRabbit rules 1 and 5).
       if (shopChangedSince(movesAtSend, shopAtSend)) return;
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       dispatch({ type: "chat.failed", bot, message: errText(e) });
@@ -1165,16 +1171,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
-   *  One peek per bot per shop move (`shopMoves`): a peek sent after a move does not wait on one sent before it, whose answer is dropped. */
+   *  One peek per bot per shop move (`shopMoves`): a peek sent after a move does not wait on one sent before it, while a
+   *  held peek still counts missed watch rows if a refused switch settled back on the same displayed workspace (`shownShopEpoch`). */
   const peeking = new Map<string, number>();
   const peekAsks = async (bot: string) => {
+    const at = shownShopEpoch;
     const movesAtSend = shopMoves;
     if (peeking.get(bot) === movesAtSend) return;
     peeking.set(bot, movesAtSend);
     const shopAtSend = state.shops.current;
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
-      if (shopChangedSince(movesAtSend, shopAtSend)) return;
+      if (shownShopEpoch !== at || (shopAtSend !== null && state.shops.current !== shopAtSend) || switching !== null) return;
       catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
@@ -1385,6 +1393,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
    *  while the op was out is a move too. */
   let shopMoves = 0;
+  // A refused switch still invalidates team writes, but the visible chats keep their pending reads until the shop actually changes.
+  let shownShopEpoch = 0;
   /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
    *  that answers after it is dropped. */
   let listsAsked = 0;
@@ -1532,6 +1542,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
     shopMoves += 1;
+    shownShopEpoch += 1;
     dispatch({ type: "shop.switched" });
     // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
     dispatch({ type: "threads.loading", on: true });
@@ -2464,6 +2475,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+    },
+    async rereadAsks() {
+      // The workspace the reads were asked in: one that changed meanwhile has its own start, and this one's answers are not its asks.
+      const at = shownShopEpoch;
+      if (state.botsRead !== "read") await reloadBots();
+      if (shownShopEpoch !== at || state.botsRead !== "read") return false;
+      // The start reads only the online members' chats, and a failed read marks its chat loaded, so what is read again is the chat with no
+      // read yet or an error left by one (a string, even an empty one: an error that carried no words is still a failed read).
+      const unread = (name: string) => !state.chats[name]?.loaded || typeof state.chats[name]?.openError === "string";
+      await Promise.allSettled([
+        ...selectSidebarBots(state).filter((b) => online(b) && unread(b.name)).map((b) => loadChat(b.name)),
+        ...selectUnlisted(state).filter((b) => !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
+      ]);
+      return shownShopEpoch === at;
     },
     openSession(id, options) {
       // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane

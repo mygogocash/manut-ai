@@ -15,4 +15,12 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.workflow": "Workflow",
   "needs.workflowAsk": "Step {step} of {steps} asks you: {text} Open its lane to read it; Go on or End the run is on the workflow's card in Settings › Workflows.",
   "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
+  // Needs you's states (item 362): while it loads, when it could not load, many waiting at once, a deleted chat, and the day's count
+  "needs.loading": "待機中のものを読み込んでいます。",
+  "needs.loadError": "待機中のものを読み込めませんでした。",
+  "needs.retrying": "再試行しています…",
+  "needs.waiting": "{n} 件待機中",
+  "needs.groupName": "{who}、{n} 件待機中",
+  "needs.deletedChat": "削除されたチャットから",
+  "needs.answeredToday": "今日は {n} 件に回答しました",
 };

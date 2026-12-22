@@ -6,6 +6,7 @@
 // Asia/Kolkata, Asia/Saigon and Asia/Ho_Chi_Minh), and the platform does not always fold them into one, so two zones are the same
 // when they show the same offset from UTC across a whole year. The year is sampled, not just now, so a zone that merely shares
 // today's offset (a daylight-saving one in winter) is not taken for one that always has it.
+import { DEFAULT_TIME_ZONE } from "@manut/format";
 import { t } from "../i18n";
 
 /** What a test sets to stand in for this computer's zone: a zone name, or null to read the platform's again. */
@@ -117,4 +118,13 @@ export function zoneNote(zone: string | null | undefined, nowMs = Date.now()): s
 export function withZone(words: string, zone: string | null | undefined, nowMs = Date.now()): string {
   const note = zoneNote(zone, nowMs);
   return note === null ? words : t("zone.with", { words, zone: note });
+}
+
+/** Whose clock a workspace's day is told on (item 362: Needs you's "You answered 5 today" counts from this clock's midnight). A shop
+ *  has the shop's zone, and no shop record keeps one, so it is the packages' default for a shop, Bangkok (docs/decisions/333b-daily-summary.md:
+ *  "No shop record keeps a zone; the pilot's shops are in Thailand"). A workspace with no shop (Practice, a local team) is this
+ *  computer's own, and Bangkok only when the platform does not say. When a workspace comes to record its own zone, this is the one
+ *  place that reads it. */
+export function workspaceZone(shop: string | null | undefined): string {
+  return shop ? DEFAULT_TIME_ZONE : (computerZone() ?? DEFAULT_TIME_ZONE);
 }

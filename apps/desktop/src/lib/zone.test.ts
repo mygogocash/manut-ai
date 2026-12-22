@@ -1,8 +1,9 @@
 // Whose clock a routine's time is on: named when, and only when, it is not this computer's. No test here depends on the zone of
 // the machine it runs on: the computer's zone is pinned each time (src/testSetup.ts pins Bangkok for every other test).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_TIME_ZONE } from "@manut/format";
 import { setLang } from "../i18n";
-import { MAX_ZONE_FORMATTERS, computerZone, pinComputerZone, withZone, zoneName, zoneNote } from "./zone";
+import { MAX_ZONE_FORMATTERS, computerZone, pinComputerZone, withZone, workspaceZone, zoneName, zoneNote } from "./zone";
 
 /** Sunday 22 November 2026, 10:00 in Bangkok: winter in the north, summer in the south. */
 const NOW = Date.UTC(2026, 10, 22, 3, 0);
@@ -109,5 +110,29 @@ describe("how a zone is named", () => {
     expect(withZone("Every day at 09:00", "+05:30", NOW)).toBe("Every day at 09:00 (GMT+5:30)");
     expect(zoneNote("Invalid/Zone_0", NOW)).toBeNull();
     expect(zoneName("Etc/GMT-7", NOW)).toBe("GMT+7");
+  });
+});
+
+describe("whose clock a workspace's day is told on (item 362)", () => {
+  it("is Bangkok's for a shop, whatever zone this computer is in: no shop record keeps a zone, and the pilot's shops are in Thailand", () => {
+    pinComputerZone("America/New_York");
+    expect(workspaceZone("shop-a")).toBe("Asia/Bangkok");
+    expect(DEFAULT_TIME_ZONE).toBe("Asia/Bangkok");
+  });
+
+  it("is this computer's own for a workspace with no shop, and Bangkok only when the platform does not say", () => {
+    pinComputerZone("Europe/London");
+    expect(workspaceZone(null)).toBe("Europe/London");
+    expect(workspaceZone(undefined)).toBe("Europe/London");
+    // an empty id is no shop
+    expect(workspaceZone("")).toBe("Europe/London");
+    // no zone to read: the platform says none
+    const platform = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "" } as Intl.ResolvedDateTimeFormatOptions);
+    try {
+      pinComputerZone(null);
+      expect(workspaceZone(null)).toBe("Asia/Bangkok");
+    } finally {
+      platform.mockRestore();
+    }
   });
 });
