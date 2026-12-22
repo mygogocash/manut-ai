@@ -7,6 +7,7 @@
 // notes live only until this run ends: nothing about them is kept on disk, since the lane they wait for may never be made, and
 // the person sees how many wait and can drop them.
 import { carry, addCarried, type NoteChip } from "../chat/box/carry";
+import { recordReviewNote } from "../code/reviewNotes";
 import { changes } from "../lib/changes";
 import { getSessions } from "../sessions/sessions";
 import { getStore } from "../state/store";
@@ -46,7 +47,9 @@ export function settleHeld(): void {
     if (!rec || !box) continue;
     held.delete(key);
     // the box takes up to NOTES_MAX notes; a held list is held to the same cap, so none is lost here
-    for (const chip of h.chips) carry(box, chip);
+    for (const chip of h.chips) {
+      if (carry(box, chip) === null) recordReviewNote(box, chip, { kind: "code", rev: chip.anchorRev });
+    }
     getStore().actions.openSession(rec.id);
   }
   stop();
@@ -71,6 +74,17 @@ export function holdNote(row: BoardRow, chip: NoteChip): "notes" | null {
   unwatch ??= getSessions().subscribe(settleHeld);
   publish();
   return null;
+}
+
+/** Remove a single held note from `key`'s waiting list before a lane is made (UX E04, #1118). */
+export function removeHeldNote(key: string, chipId: string): void {
+  const was = held.get(key);
+  if (!was) return;
+  const next = was.chips.filter((c) => c.id !== chipId);
+  if (next.length) held.set(key, { row: was.row, chips: next });
+  else held.delete(key);
+  stop();
+  publish();
 }
 
 /** Drop what waits for `key`'s lane. */
