@@ -532,6 +532,33 @@ export function undoLocalSendAfterPendingExplicit(localId: string, opts?: { keep
   if (emitted) emit();
 }
 
+/** Whether `localId`'s pending explicit dismissal was just matched/bound during `reconcilePendingExplicitChatgptOffers`
+ *  or already carries a persisted/in-memory `boundScope` retry target. */
+export function isLocalPendingMatchedOrBound(localId: string, matchedKeys?: ReadonlySet<string>): boolean {
+  const dismissedSelf = dismissedLocalPendingEntries.get(localId);
+  if (!dismissedSelf?.entry) return false;
+  const key = pendingEntryKey(dismissedSelf.entry);
+  if (matchedKeys?.has(key) || pendingRetryTarget.has(key)) return true;
+  return readPendingExplicit().some((e) => matchesPendingEntryIdentity(e, dismissedSelf.entry!) && e.boundScope !== undefined);
+}
+
+/** Releases in-memory tracking for a local send confirmed delivered during `chat.opened` without decrementing `afterCount`
+ *  on earlier unanchored pending entries or dropping an active `boundScope` retry target. */
+export function confirmLocalSendDelivered(localId: string): void {
+  trackedLocalSendsAfterPending.delete(localId);
+  heldDismissedExplicit.delete(localId);
+  const dismissedSelf = dismissedLocalPendingEntries.get(localId);
+  if (dismissedSelf?.entry) {
+    const key = pendingEntryKey(dismissedSelf.entry);
+    const stillBound =
+      pendingRetryTarget.has(key) ||
+      readPendingExplicit().some((e) => matchesPendingEntryIdentity(e, dismissedSelf.entry!) && e.boundScope !== undefined);
+    if (!stillBound) dismissedLocalPendingEntries.delete(localId);
+  } else if (dismissedSelf) {
+    dismissedLocalPendingEntries.delete(localId);
+  }
+}
+
 /** Reconciles an in-memory dismissal of an unhydrated `local-N` message onto its durable runtime id when history hydration
  *  replaces the local row (`applyOpened`), persisting the durable scope so dismissal survives reloads and workspace switches.
  *  Immediately retires the matching `pendingExplicit` entry on success, or persists `boundScope` onto it if durable storage fails. */
@@ -592,14 +619,17 @@ function findClosestUndismissed(
 /** Matches hydrated durable runtime user messages on `chat.opened` against pending pre-hydration dismissals persisted before
  *  a reload using positional `(afterDurableId, occurrenceAfter)` anchoring for loaded chats and tail-relative `afterCount`
  *  indexing for unloaded chats, promoting each matched durable runtime id into `manut.chatgptOffer.dismissed` and consuming
- *  the pending entry. Never matches ephemeral `local-N` sends so a fresh send after restart never collides. */
+ *  the pending entry. Never matches ephemeral `local-N` sends so a fresh send after restart never collides. Returns the set
+ *  of `pendingEntryKey` values that were matched to a real durable message (consumed or bound with `boundScope`, not retired
+ *  as ambiguous). */
 export function reconcilePendingExplicitChatgptOffers(
   shop: string | null,
   chat: string,
   messages: readonly { id: string; role: string; text: string; ts: number }[],
-): void {
+): Set<string> {
+  const matchedKeys = new Set<string>();
   const cur = readPendingExplicit();
-  if (cur.length === 0 || messages.length === 0) return;
+  if (cur.length === 0 || messages.length === 0) return matchedKeys;
   const durableUsers: { id: string; hash: string; ts: number }[] = [];
   for (const m of messages) {
     if (
@@ -617,7 +647,7 @@ export function reconcilePendingExplicitChatgptOffers(
       durableUsers.push({ id: m.id, hash: hashPromptText(m.text), ts: m.ts });
     }
   }
-  if (durableUsers.length === 0) return;
+  if (durableUsers.length === 0) return matchedKeys;
 
   const shopKey = shop ?? "";
   const nextRemaining: PendingExplicitEntry[] = [];
@@ -632,6 +662,7 @@ export function reconcilePendingExplicitChatgptOffers(
     if (boundScope !== undefined) {
       // Previously matched to boundScope when writing manut.chatgptOffer.dismissed failed: only retry persisting boundScope
       // so the retained fingerprint can never match a second identical message within ±120s (even across restarts).
+      matchedKeys.add(pKey);
       if (persistDismissedExplicit(boundScope)) {
         mutated = true;
         pendingRetryTarget.delete(pKey);
@@ -686,6 +717,7 @@ export function reconcilePendingExplicitChatgptOffers(
       nextRemaining.push(p);
       continue;
     }
+    matchedKeys.add(pKey);
     const targetScope = explicitOfferScope(shop, chat, target.id);
     if (persistDismissedExplicit(targetScope)) {
       mutated = true;
@@ -699,6 +731,7 @@ export function reconcilePendingExplicitChatgptOffers(
     writePendingExplicit(nextRemaining);
     emit();
   }
+  return matchedKeys;
 }
 
 /** Marks that a live (non-hydrated, non-replay) assistant result completed in `{ shop, chat }` during this run, so
@@ -915,8 +948,9 @@ function isEligibleUserMessage(item: ChatItem | undefined): item is MessageItem 
 }
 
 /** Computes the positional anchor (`afterDurableId`, `occurrenceAfter`) for `targetId` inside `items`, ignoring other
- *  still-held rows (which have not been sent to the server yet). When `opts.asAppended` is true (e.g. a steer moving
- *  after every already-sent row per `queue.ts`), scans all non-held user rows across `items` except `targetId` itself. */
+ *  still-held non-`steerUnknown` rows (which have not been sent to the server yet). When `opts.asAppended` is true (e.g.
+ *  a steer moving after every already-sent row per `queue.ts`), scans all sent or `steerUnknown` user rows across `items`
+ *  except `targetId` itself. */
 export function computePendingAnchor(
   items: readonly ChatItem[] | undefined,
   targetId: string,
@@ -956,7 +990,7 @@ export function computePendingAnchor(
 
 /** Returns the newest non-seeded user message in a chat timeline along with its positional anchor (`afterDurableId` and
  *  `occurrenceAfter`), used to detect and unambiguously reconcile explicit ChatGPT import requests across reloads.
- *  Ignores preceding `held` rows (which are not on the server yet) when computing `occurrenceAfter`. */
+ *  Ignores preceding still-held non-`steerUnknown` rows (which are not on the server yet) when computing `occurrenceAfter`. */
 export function latestChatUserMessage(
   items: readonly ChatItem[] | undefined,
   chatLoaded = true,

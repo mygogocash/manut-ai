@@ -328,7 +328,7 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
           const paired: Cell = {
             count: prev.count + 1,
             nonErrored: prev.nonErrored + (localItem.error ? 0 : 1),
-            sumLocalIdx: prev.sumLocalIdx + (i - 1),
+            sumLocalIdx: prev.sumLocalIdx + (localItem.error ? 0 : i - 1),
             cost: prev.cost + Math.abs(candItem.ts - localItem.ts),
             sumIdx: prev.sumIdx + (j - 1),
           };
