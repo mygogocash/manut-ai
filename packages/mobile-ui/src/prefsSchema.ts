@@ -9,7 +9,7 @@
 export const MOBILE_THEMES = ["system", "light", "dark"] as const;
 export type MobileTheme = (typeof MOBILE_THEMES)[number];
 
-export const MOBILE_TEXT_SIZES = ["small", "medium", "large"] as const;
+export const MOBILE_TEXT_SIZES = ["small", "medium", "large", "largest"] as const;
 export type MobileTextSize = (typeof MOBILE_TEXT_SIZES)[number];
 
 export const PINNABLE_TABS = [

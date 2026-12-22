@@ -4,7 +4,7 @@
 // keeps the routine only when the owner adds the card (`routine.create`), and runs it (`routine.run`), whose sends ask the owner
 // through approval-core as any run's do.
 import { lang, locale, t } from "../i18n";
-import { MAX_WORDS, runReasonWords, type RoutineLastRun, type RoutineProposal, type RoutineRow } from "../runtime/routines";
+import { MAX_WORDS, runReasonWords, type RoutineLastRun, type RoutineProposal, type RoutineRow, type RunProgress } from "../runtime/routines";
 import { unavailable } from "./load";
 
 // ---- the words and their card -------------------------------------------------------------------------------------------
@@ -145,13 +145,28 @@ export function runTime(at: number, zone?: string): string {
   return new Intl.DateTimeFormat(tag, { timeZone: zone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at * 1000));
 }
 
+/** Partial delivery progress text ("2 of 3 sent") when a run sent some and not all; null otherwise. */
+export function partialProgressText(progress: RunProgress | null | undefined): string | null {
+  if (!progress || !Number.isSafeInteger(progress.sent) || !Number.isSafeInteger(progress.total)) return null;
+  if (progress.total < 1 || progress.sent <= 0 || progress.sent >= progress.total) return null;
+  return t("routines.last.partial", { sent: progress.sent, total: progress.total });
+}
+
 /** A routine's last run as its row says it: the words, whether it went badly (Failed, Missed, or the read failed), and the job See
- *  the run opens. Never ran and could not be read are two lines; a row the runtime keeps no runs for (a schedule) has none. */
+ *  the run opens. Partial delivery progress ("2 of 3 sent") is shown whenever a run sent some and not all. Never ran and could not
+ *  be read are two lines; a row the runtime keeps no runs for (a schedule) has none. */
 export function lastRunLine(lastRun: RoutineRow["lastRun"], zone?: string): { text: string; bad: boolean; job: string | null } | null {
   if (lastRun === undefined) return null;
   if (lastRun === null) return { text: t("routines.last.never"), bad: false, job: null };
   if (lastRun === "unknown") return { text: t("routines.last.unknown"), bad: true, job: null };
   const when = runTime(lastRun.at, zone);
+  if (partialProgressText(lastRun.progress) !== null && lastRun.progress) {
+    return {
+      text: t("routines.last.partialAt", { sent: lastRun.progress.sent, total: lastRun.progress.total, when }),
+      bad: lastRun.status === "failed",
+      job: lastRun.job,
+    };
+  }
   const why = (lastRun.reason && runReasonWords(lastRun.reason)) || t("routines.run.why.other");
   const text =
     lastRun.status === "done" ? t("routines.last.done", { when })

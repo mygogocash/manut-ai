@@ -52,6 +52,24 @@ export interface RoutineAsk {
   readonly revision: number;
 }
 
+/** The reasons the API names for keeping a fact it does not use (item 378, `NOT_USED_REASONS` in `@manut/shop-memory`, which this
+ *  package does not depend on, so the web's tests check the two lists agree): words that look like they hold a password or a PIN,
+ *  a card number or a full ID number, kept from before memory refused such words (item 364). */
+export const FACT_NOT_USED_REASONS = ["looks_like_password", "looks_like_card_number", "looks_like_id_number"] as const;
+
+/** Why Manut keeps a fact but does not use it, whatever its state: one of the API's reasons, or `other` for a reason this build
+ *  does not know, which is still never shown as used. */
+export type FactNotUsed = (typeof FACT_NOT_USED_REASONS)[number] | "other";
+
+const NOT_USED: ReadonlySet<unknown> = new Set(FACT_NOT_USED_REASONS);
+
+/** The API's `notUsed` on a fact, as Customize reads it: null when it names none, a reason this build knows as itself, and `other`
+ *  for anything else it sends, so a fact the API holds back is never shown as used because this build cannot read why. */
+export function notUsedOf(v: unknown): FactNotUsed | null {
+  if (v === undefined || v === null) return null;
+  return NOT_USED.has(v) ? (v as FactNotUsed) : "other";
+}
+
 /** One thing Manut remembers. `source` is already in words (where it came from). */
 export interface FactItem {
   readonly id: string;
@@ -59,6 +77,9 @@ export interface FactItem {
   readonly status: "confirmed" | "waiting";
   readonly source: string;
   readonly corrected: boolean;
+  /** Why Manut keeps this fact but does not use it (item 378); null when nothing in its words holds it back. Such a fact is shown
+   *  with the reason and only Forget, whatever its status. */
+  readonly notUsed: FactNotUsed | null;
 }
 
 /** The ask a Forget opens: the API's own request, named by its id and the revision the person was shown. */
@@ -86,9 +107,11 @@ export interface ControlsHost {
   readonly customize?: CustomizeApi;
 }
 
-/** The facts as Customize lists them: what waits for the person's OK first, then the rest, each group in the order read. */
+/** The facts as Customize lists them: what waits for the person's OK first, then the rest, then what Manut keeps but does not use
+ *  (item 378), each group in the order read. */
 export function orderedFacts(facts: readonly FactItem[]): FactItem[] {
-  return [...facts.filter((f) => f.status === "waiting"), ...facts.filter((f) => f.status === "confirmed")];
+  const used = facts.filter((f) => f.notUsed === null);
+  return [...used.filter((f) => f.status === "waiting"), ...used.filter((f) => f.status === "confirmed"), ...facts.filter((f) => f.notUsed !== null)];
 }
 
 /** The most characters a fact takes (docs/pilot-api.md, "Memory": 1 to 280). */

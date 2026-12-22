@@ -1,14 +1,21 @@
 import { MAX_TEXT } from "@manut/shop-memory";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, useApi, type Fact, type Memory, type Shop } from "../api";
-import { isCustomerFact, withoutCustomerWords } from "./console/redact";
+import { isCustomerFact, notUsedReasonOf, withoutCustomerWords, withoutNotUsedWords } from "./console/redact";
 import { useLoad } from "./useLoad";
-import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W } from "./words";
+import { confirmErrorText, errorText, factSourceText, forgetAskNotUsedText, isAuthError, memoryErrorText, memoryWords as W, notUsedText } from "./words";
 
 /// The Memory page: what Buddy's team knows about one shop, as the API keeps it (`GET /v1/admin/memory`), laid out as
 /// the design canvas's "Customize: memory and routines" board. "What your team knows" lists each fact with where it came
 /// from (said once, on the band) and Correct and Forget on it; "Waiting for your OK" lists what a customer said, tinted and
 /// tagged "Not confirmed"; "Tell Buddy something to remember" is a box for the owner's own words.
+///
+/// A fact the team keeps but does not use for its words (item 378: kept before memory refused words that look like a password or a
+/// PIN, a card number or a full ID number) is in "Kept, not used", whatever its state, never with what the team knows or what
+/// waits. Its words are never shown here: the loader drops them (`withoutNotUsedWords`), as it drops what a customer said, since
+/// they are the owner's to see on the owner's own screens. Its row says a fact is kept there, where it came from, the reason, a
+/// "Not used" tag and only Forget, which the operator relays by the fact's id as any Forget. The API names the reason
+/// (`notUsed`); the console never works it out.
 ///
 /// What a customer said is not shown: the console holds no message text and no customer's name. A fact from a customer's chat comes
 /// out of the loader with its words and its chat emptied (`withoutCustomerWords`), and its row says only that a customer said
@@ -16,7 +23,9 @@ import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorTe
 /// owner's say over words they cannot read.
 ///
 /// The owner has no account in the pilot, so the operator relays the owner's word, and the page says so. Forget asks once
-/// more in its row, because the words are gone for good once it is answered. One change runs at a time: every button
+/// more in its row, because the words are gone for good once it is answered. Its question takes the focus on its Keep it, Escape
+/// or Keep it closes it and gives the focus back to the Forget that opened it, and a row that is forgotten hands the focus to the
+/// row beside it, or to the Remember box when it was the only one in its list. One change runs at a time: every button
 /// waits while one is on its way, so a double press sends one request, and a fact that is already gone answers
 /// not_found and the list is read again. The shop is chosen on the page, starting from the one in the side menu, so the
 /// page stays open while the operator looks through several shops.
@@ -24,6 +33,12 @@ import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorTe
 const TELL = "tell";
 
 type Notice = { place: "known" | "tell"; text: string };
+
+type Group = "known" | "waiting" | "notUsed";
+
+/// Why the API says the team keeps a fact but does not use it (item 378), or null when it says nothing (`notUsedReasonOf`, the
+/// rule the loader drops the words by, so a fact listed as not used never has its words held).
+const notUsedOf = (fact: Fact): string | null => notUsedReasonOf(fact.notUsed);
 
 /// Newest first, the order the console lists things in. Facts made at one moment keep the later id first.
 function newestFirst(facts: Fact[]): Fact[] {
@@ -48,7 +63,8 @@ export function MemoryView({ shops, tenant: chosen, onForget }: {
   const api = useApi();
   const [tenant, setTenant] = useState(() => chosen ?? shops?.[0]?.tenant ?? "");
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
-  const memory = useLoad(shop ? () => api.getMemory(shop.tenant).then(withoutCustomerWords) : null, `memory:${shop?.tenant ?? ""}`);
+  const memory = useLoad(shop ? () => api.getMemory(shop.tenant).then(withoutCustomerWords).then(withoutNotUsedWords) : null,
+    `memory:${shop?.tenant ?? ""}`);
 
   // Keeps the chosen shop while the list still has it; one deleted meanwhile gives way to the first.
   useEffect(() => {
@@ -125,8 +141,10 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
   const running = useRef(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const confirmed = newestFirst(memory.facts.filter((fact) => fact.status === "confirmed"));
-  const waiting = newestFirst(memory.facts.filter((fact) => fact.status === "waiting"));
+  const used = memory.facts.filter((fact) => notUsedOf(fact) === null);
+  const confirmed = newestFirst(used.filter((fact) => fact.status === "confirmed"));
+  const waiting = newestFirst(used.filter((fact) => fact.status === "waiting"));
+  const notUsed = newestFirst(memory.facts.filter((fact) => notUsedOf(fact) !== null));
 
   /// One change. On success the list is read again and `done` is said where the operator is looking; when it did not
   /// happen, why is said in the row it was for (in `say`'s words), and a fact that is already gone also reads the list again.
@@ -161,7 +179,7 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
   const remember = (text: string) =>
     change(TELL, () => api.rememberFact({ tenant: shop.tenant, text }), { place: "tell", text: W.remembered });
 
-  const row = (fact: Fact, group: "known" | "waiting") => (
+  const row = (fact: Fact, group: Group) => (
     <FactRow
       key={fact.id}
       fact={fact}
@@ -215,6 +233,20 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
         </section>
       )}
 
+      {notUsed.length > 0 && (
+        <section aria-labelledby="memory-not-used" style={sectionStyle}>
+          <div className="band">
+            <h2 id="memory-not-used" className="h2" style={{ fontSize: 13, color: "inherit" }}>
+              {W.notUsedTitle}
+            </h2>
+            <span>{W.notUsedNote}</span>
+          </div>
+          <ul aria-label={W.notUsedLabel} style={listStyle}>
+            {notUsed.map((fact) => row(fact, "notUsed"))}
+          </ul>
+        </section>
+      )}
+
       <RememberForm
         busy={busy}
         error={errors[TELL]}
@@ -235,10 +267,12 @@ function Said({ text }: { text: string }) {
 
 /// One fact, as the board draws it: its words in medium weight with where it came from under them, and what the operator
 /// can do with it for the owner on the right. A known fact has Correct and Forget as quiet links, and Correct opens its
-/// words in place; a waiting fact is tinted and tagged "Not confirmed", with "It's true" and Forget. Forget asks once more.
+/// words in place; a waiting fact is tinted and tagged "Not confirmed", with "It's true" and Forget; a fact the team does not
+/// use (item 378) shows no words, says why under where it came from, is tagged "Not used" and has only Forget. Forget asks once
+/// more.
 function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, onForget }: {
   fact: Fact;
-  group: "known" | "waiting";
+  group: Group;
   ownerName: string;
   busy: string | null;
   error: string | undefined;
@@ -250,9 +284,21 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
   const [draft, setDraft] = useState(fact.text);
   // Once Forget is answered the row says so and shows nothing of the words, until the list is read again and drops it.
   const [gone, setGone] = useState(false);
+  // Where the focus goes once the row is drawn again: the question's Keep it when it opens or its Forget is refused, and the
+  // Forget that opened it when it closes unanswered. It waits for the render that enables that button, since a disabled button
+  // takes no focus (as ShopDataTab's form does).
+  const [focusNext, setFocusNext] = useState<"keep" | "opener" | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const rowRef = useRef<HTMLLIElement>(null);
   const textId = `fact-${fact.id}`;
   const working = busy === fact.id;
   const locked = busy !== null;
+  useEffect(() => {
+    if (locked || focusNext === null) return;
+    (focusNext === "keep" ? keepButton.current : opener.current)?.focus();
+    setFocusNext(null);
+  }, [focusNext, locked]);
   const trimmed = draft.trim();
   const length = [...trimmed].length;
   const tooLong = length > MAX_TEXT;
@@ -263,6 +309,14 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
   } as const;
   // A quiet link is a button that looks like one, so a locked one shows it.
   const quiet = { opacity: locked ? 0.5 : undefined } as const;
+  // Why the team does not use the fact, said under it and named by its Forget to a screen reader (item 378).
+  const reason = group === "notUsed" ? notUsedOf(fact) : null;
+  const whyId = `${textId}-why`;
+  const why = reason !== null && (
+    <div id={whyId} className="mut" style={{ fontSize: 13, overflowWrap: "anywhere" }}>
+      {notUsedText(reason)}
+    </div>
+  );
   if (gone) {
     return (
       <li className="rowl" style={frame}>
@@ -270,10 +324,24 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
       </li>
     );
   }
-  // What a customer said: no words, no chat and nothing to do with it (see the top of this file).
+  // What a customer said: no words, no chat and nothing to do with it (see the top of this file). One the team does not use
+  // says why, which names a kind of thing and never the words.
+  if (isCustomerFact(fact) && reason !== null) {
+    return (
+      <li className="rowl" style={frame} tabIndex={-1}>
+        <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+          <div className="mut">{W.customerNotUsed}</div>
+          {why}
+        </div>
+        <span className="tag" style={{ background: "var(--bg)" }}>
+          {W.notUsedTag}
+        </span>
+      </li>
+    );
+  }
   if (isCustomerFact(fact)) {
     return (
-      <li className="rowl" style={frame}>
+      <li className="rowl" style={frame} tabIndex={-1}>
         <div className="grow mut" style={{ minWidth: 0 }}>
           {W.customerFact(group === "known", ownerName)}
         </div>
@@ -291,8 +359,35 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
     if (await onCorrect(trimmed)) setMode("view");
   }
 
+  function askForget() {
+    setFocusNext("keep");
+    setMode("forget");
+  }
+
+  function keepIt() {
+    setFocusNext("opener");
+    setMode("view");
+  }
+
+  async function forgetIt() {
+    if (!(await onForget())) {
+      // Refused: the question stays, with why above it, and its Keep it takes the focus back once nothing waits.
+      setFocusNext("keep");
+      return;
+    }
+    // A row no longer on the page went with its shop's board (another shop was picked while the Forget was on its way): the
+    // page now drawn is another shop's, whose Remember box has the same id, so a late answer moves no focus there.
+    const row = rowRef.current;
+    if (!row?.isConnected) return;
+    // Forgotten: the focus goes to the row beside it first, since this row's buttons go once it says so.
+    const near = (row.nextElementSibling ?? row.previousElementSibling) as HTMLElement | null;
+    (near ?? document.getElementById("memory-new"))?.focus();
+    setGone(true);
+  }
+
+  // A row takes the focus (never by Tab) when the row beside it is forgotten, so the focus is not lost with that row.
   return (
-    <li className="rowl" style={frame}>
+    <li className="rowl" style={frame} ref={rowRef} tabIndex={-1}>
       <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
         {mode === "correct" ? (
           <>
@@ -310,6 +405,11 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
               {W.tellHelp(length)}
             </div>
           </>
+        ) : group === "notUsed" ? (
+          // The words were dropped in the loader (`withoutNotUsedWords`): what stands in their place says so.
+          <div id={textId} className="mut" style={{ overflowWrap: "anywhere" }}>
+            {W.notUsedHidden}
+          </div>
         ) : (
           <div id={textId} style={{ fontWeight: 500, overflowWrap: "anywhere" }}>
             {fact.text}
@@ -324,24 +424,27 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
         <div className="mut" style={{ fontSize: 13, overflowWrap: "anywhere" }}>
           {factSourceText(fact.source, ownerName)}
         </div>
+        {why}
         {error && (
           <div className="banner err" role="alert">
             <span className="grow">{error}</span>
           </div>
         )}
         {mode === "forget" && (
-          <div className="banner warn">
-            <span className="grow">{W.forgetAsk(ownerName)}</span>
-            <button
-              type="button"
-              className="btn danger"
-              disabled={locked}
-              aria-busy={working ? true : undefined}
-              onClick={() => void onForget().then((done) => done && setGone(true))}
-            >
+          // Escape closes the question unanswered, as Keep it does, but not while its Forget is on its way.
+          <div
+            className="banner warn"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || locked) return;
+              event.preventDefault();
+              keepIt();
+            }}
+          >
+            <span className="grow">{reason !== null ? forgetAskNotUsedText(reason, ownerName) : W.forgetAsk(ownerName)}</span>
+            <button type="button" className="btn danger" disabled={locked} aria-busy={working ? true : undefined} onClick={() => void forgetIt()}>
               {W.forgetYes}
             </button>
-            <button type="button" className="btn ghost" disabled={locked} onClick={() => setMode("view")}>
+            <button ref={keepButton} type="button" className="btn ghost" disabled={locked} onClick={keepIt}>
               {W.forgetNo}
             </button>
           </div>
@@ -378,7 +481,17 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           >
             {W.confirm}
           </button>
-          <button type="button" className="btn" disabled={locked} aria-describedby={textId} onClick={() => setMode("forget")}>
+          <button ref={opener} type="button" className="btn" disabled={locked} aria-describedby={textId} onClick={askForget}>
+            {W.forget}
+          </button>
+        </>
+      )}
+      {mode === "view" && group === "notUsed" && (
+        <>
+          <span className="tag" style={{ background: "var(--bg)" }}>
+            {W.notUsedTag}
+          </span>
+          <button ref={opener} type="button" className="btn" disabled={locked} aria-describedby={`${textId} ${whyId}`} onClick={askForget}>
             {W.forget}
           </button>
         </>
@@ -398,7 +511,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           >
             {W.correct}
           </button>
-          <button type="button" className="lk" style={quiet} disabled={locked} aria-describedby={textId} onClick={() => setMode("forget")}>
+          <button ref={opener} type="button" className="lk" style={quiet} disabled={locked} aria-describedby={textId} onClick={askForget}>
             {W.forget}
           </button>
         </>

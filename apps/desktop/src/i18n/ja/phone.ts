@@ -65,6 +65,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.set.textSmall": "小",
   "phone.set.textNormal": "標準",
   "phone.set.textLarge": "大",
+  "phone.set.textLargest": "特大",
   "phone.set.language": "言語",
   "phone.set.budget": "予算",
   "phone.set.budgetUsed": "今月の使用額",

@@ -6,8 +6,9 @@
 // so its row says `null` for both and the page shows nothing about them.
 import { describeTrigger, type ActionKind, type Trigger } from "@manut/routine-rules";
 import { t } from "../../i18n";
-import type { RoutineLastRun, RoutineRow } from "../routines";
-import type { ShopSchedule, ShopSnapshot, TeamRoutine, TeamRun } from "./shop";
+import { RECENT_RUNS_LIMIT, type RoutineLastRun, type RoutineRow, type RunProgress } from "../routines";
+import { isAsk } from "./approvals";
+import type { ShopSchedule, ShopSnapshot, ShopTask, TeamRoutine, TeamRun } from "./shop";
 
 /** The kinds of work `@manut/routine-rules` knows, as its `ActionKind` names them. */
 const ACTION_KINDS: readonly ActionKind[] = ["brief", "draft", "reply", "send", "pay", "delete"];
@@ -32,9 +33,47 @@ function whenOf(s: ShopSchedule): string {
   return words || t("rt.whenUnknown");
 }
 
-/** A team routine as the Routines list shows it: the API's words and its next run, exact. A kind of work this build does not
- *  know is `null`, so the page claims nothing about it. */
-export function teamRoutineRow(r: TeamRoutine): RoutineRow {
+/** Context from the shop snapshot that enriches a team routine row with live team-pause, waiting-for-you and delivery-progress state (item 365). */
+export interface RoutineRowContext {
+  teamPaused?: boolean;
+  waitingTasks?: ReadonlySet<string>;
+  tasks?: readonly ShopTask[];
+}
+
+/** Derives partial delivery progress ("2 of 3 sent") for a run: uses what the API reported first, otherwise counts confirmed vs
+ *  total actions on the run's task when some (but not all) actions succeeded. Never guesses from a single-action task. */
+export function runProgressOf(run: TeamRun, tasks?: readonly ShopTask[]): RunProgress | null {
+  if (run.progress && run.progress.total > 0 && run.progress.sent > 0 && run.progress.sent < run.progress.total) {
+    return run.progress;
+  }
+  if (!run.taskId || !tasks) return null;
+  const task = tasks.find((one) => one.id === run.taskId);
+  if (!task || task.actions.length < 2) return null;
+  const total = task.actions.length;
+  const sent = task.actions.filter((a) => a.state === "confirmed").length;
+  return sent > 0 && sent < total ? { sent, total } : null;
+}
+
+/** Whether any run of this routine currently has an open ask waiting for the owner in Needs you. */
+export function routineWaitingForYou(r: TeamRoutine, waitingTasks?: ReadonlySet<string>): boolean {
+  if (!waitingTasks || waitingTasks.size === 0) return false;
+  if (r.lastRun && r.lastRun !== "unknown" && r.lastRun.taskId && waitingTasks.has(r.lastRun.taskId)) return true;
+  return (r.recentRuns ?? []).some((run) => run.taskId !== null && waitingTasks.has(run.taskId));
+}
+
+/** A team routine as the Routines list shows it: the API's words, its next run, its last 10 runs and its honest live states.
+ *  A kind of work this build does not know is `null`, so the page claims nothing about it. */
+export function teamRoutineRow(r: TeamRoutine, ctx?: RoutineRowContext): RoutineRow {
+  const pausedWithEveryone = !r.paused && (ctx?.teamPaused !== undefined ? ctx.teamPaused : r.pausedWithEveryone === true);
+  const lastRun = r.lastRun === undefined ? "unknown" : lastRunRow(r.lastRun, ctx?.tasks);
+  const recentRuns =
+    r.recentRuns !== undefined
+      ? r.recentRuns.slice(0, RECENT_RUNS_LIMIT).map((one) => lastRunRow(one, ctx?.tasks) as RoutineLastRun)
+      : lastRun === null
+        ? []
+        : lastRun === "unknown"
+          ? undefined
+          : [lastRun];
   return {
     id: r.id,
     name: r.name || t("rt.untitled"),
@@ -42,22 +81,28 @@ export function teamRoutineRow(r: TeamRoutine): RoutineRow {
     action: ACTION_KINDS.find((kind) => kind === r.action) ?? null,
     asksFirst: r.asksFirst,
     enabled: !r.paused,
-    next: !r.paused && r.next !== null ? r.next / 1000 : null,
+    next: !r.paused && !pausedWithEveryone && r.next !== null ? r.next / 1000 : null,
     timeZone: r.timeZone,
     removable: true,
     nightReplies: r.allowance && { from: r.allowance.from, to: r.allowance.to, timeZone: r.allowance.timeZone, since: r.allowance.grantedAt / 1000 },
     nightRepliesAllowable: r.allowable,
     nightWindow: r.allowable ? windowOf(r.trigger) : null,
-    lastRun: r.lastRun === undefined ? "unknown" : lastRunRow(r.lastRun),
+    lastRun,
+    ...(recentRuns !== undefined ? { recentRuns } : {}),
+    member: r.member || null,
+    pausedReason: r.paused && r.pausedReason ? r.pausedReason : null,
+    pausedWithEveryone,
+    waitingForYou: routineWaitingForYou(r, ctx?.waitingTasks),
     allowanceOffer: r.allowanceOffer,
   };
 }
 
 /** A run as the protocol says one, in seconds, from the API's in ms; null and "unknown" kept as they are, since they mean different
  *  things on the page (never ran, and could not be read). */
-export function lastRunRow(run: TeamRun | null | "unknown"): RoutineLastRun | null | "unknown" {
+export function lastRunRow(run: TeamRun | null | "unknown", tasks?: readonly ShopTask[]): RoutineLastRun | null | "unknown" {
   if (run === null || run === "unknown") return run;
-  return { status: run.status, at: run.instant / 1000, reason: run.reason, job: run.taskId };
+  const progress = runProgressOf(run, tasks);
+  return { status: run.status, at: run.instant / 1000, reason: run.reason, job: run.taskId, ...(progress ? { progress } : {}) };
 }
 
 /** The two times of a window trigger as the API sent it, or null for any other shape: the page then offers no switch whose words it
@@ -71,7 +116,12 @@ function windowOf(trigger: unknown): { from: string; to: string } | null {
  *  API sent them. The API's next run is exact, and a routine or schedule that is switched off has none, whatever the API
  *  still names. */
 export function shopRoutines(snapshot: ShopSnapshot): RoutineRow[] {
-  return [...(snapshot.routines ?? []).map(teamRoutineRow), ...scheduleRows(snapshot)];
+  const ctx: RoutineRowContext = {
+    teamPaused: snapshot.team?.paused === true,
+    waitingTasks: new Set(snapshot.approvals.filter(isAsk).map((a) => a.taskId)),
+    tasks: snapshot.tasks,
+  };
+  return [...(snapshot.routines ?? []).map((r) => teamRoutineRow(r, ctx)), ...scheduleRows(snapshot)];
 }
 
 function scheduleRows(snapshot: ShopSnapshot): RoutineRow[] {

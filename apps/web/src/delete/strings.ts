@@ -20,6 +20,8 @@ export type DeleteStrings = {
   kindTag: string;
   title: (shop: string) => string;
   intro: string;
+  operatorIntro: string;
+  unknownIntro: string;
   whatGoes: string;
   goesDetails: string;
   goesMessages: (count: number) => string;
@@ -61,13 +63,21 @@ export type DeleteStrings = {
   keptTag: string;
   keptTitle: string;
   keptHint: string;
+  operatorKeptHint: string;
   expiredTag: string;
   expiredTitle: string;
+  expiredTitle24: string;
+  unknownExpiredTitle: string;
   expiredHint: string;
+  operatorExpiredHint: string;
   alreadyAnswered: (clock: string | null) => string;
 
   linkExpiredTitle: string;
   linkExpiredBody: string;
+  linkExpiredBody24: string;
+  linkExpiredBodyUnknown: string;
+  operatorLinkExpiredBody: string;
+  operatorLinkExpiredBodyUnknown: string;
   linkInvalidTitle: string;
   /// A link that never worked, or one this backend holds no confirmation for. Nothing can have been deleted through
   /// either, so these words may say so (the approval link's do not: a link taken back with the owner's LINE link answers
@@ -90,7 +100,9 @@ export const en: DeleteStrings = {
 
   kindTag: "Delete data",
   title: (shop) => `Delete everything Manut AI stores for ${shop}?`,
-  intro: "The Manut AI team asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
+  intro: "You asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
+  operatorIntro: "The Manut AI team asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
+  unknownIntro: "A deletion of your workspace's data was requested. Nothing is deleted unless you say yes here.",
   whatGoes: "This deletes:",
   goesDetails: "Your workspace's details",
   goesMessages: (n) => count(n, "customer message", "customer messages"),
@@ -122,10 +134,14 @@ export const en: DeleteStrings = {
   answeredAt: (clock) => `Answered at ${clock}.`,
   keptTag: "Kept",
   keptTitle: "You kept your data. Nothing was deleted.",
-  keptHint: "The Manut AI team can see your answer.",
+  keptHint: "Your workspace is still there. You can close this page.",
+  operatorKeptHint: "The Manut AI team can see your answer.",
   expiredTag: "Expired",
-  expiredTitle: "Nobody answered in 24 hours, so nothing was deleted.",
-  expiredHint: "To delete your data, ask the Manut AI team for a new link.",
+  expiredTitle: "Nobody answered in 1 hour, so nothing was deleted.",
+  expiredTitle24: "Nobody answered in 24 hours, so nothing was deleted.",
+  unknownExpiredTitle: "Nobody answered in time, so nothing was deleted.",
+  expiredHint: "To delete your data, request a new link in Settings or ask the Manut AI team.",
+  operatorExpiredHint: "To delete your data, ask the Manut AI team for a new link.",
   alreadyAnswered: (clock) =>
     clock
       ? `This request was already answered at ${clock}, so your answer was not used.`
@@ -133,9 +149,18 @@ export const en: DeleteStrings = {
 
   linkExpiredTitle: "This link has expired",
   linkExpiredBody:
-    "Links work for 24 hours, and this one has run out. If you answered before then, your answer stands. To delete your data now, ask the Manut AI team for a new link.",
+    "Links for deletes last 1 hour, and this one has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings or ask the Manut AI team.",
+  linkExpiredBody24:
+    "This deletion link lasted 24 hours, and it has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings or ask the Manut AI team.",
+  linkExpiredBodyUnknown:
+    "This link has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings or ask the Manut AI team.",
+  operatorLinkExpiredBody:
+    "Links from the Manut AI team work for 24 hours, and this one has run out. If you answered before then, your answer stands. To delete your data now, ask the Manut AI team for a new link.",
+  operatorLinkExpiredBodyUnknown:
+    "This link has run out. If you answered before then, your answer stands. To delete your data now, ask the Manut AI team for a new link.",
   linkInvalidTitle: "This link does not work",
-  linkInvalidBody: "It may be cut short or changed. Open it again from the LINE message. Nothing was deleted from it.",
+  linkInvalidBody:
+    "It may be cut short or changed. Open it again from the email or message it came in. Nothing was deleted from it.",
   loadErrorTitle: "Could not load this request",
   loadErrorBody: "Check your internet connection and try again.",
   tryAgain: "Try again",

@@ -14,7 +14,7 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 | Export | What it is |
 | --- | --- |
 | `tokens.json`, `app.css` | The design colours in light and dark (text at 4.5 to 1 or more), mobile glass and OLED surface tokens, the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`), and the brand mark and face colours (reconciled with `@manut/faces`) |
-| `type-scale.css` | The shared `--ui-scale` and `--fs-11` through `--fs-17` typography scale (`small`, `medium`, `large`), imported automatically by `app.css` and desktop `tokens.css` |
+| `type-scale.css` | The shared `--ui-scale` and `--fs-11` through `--fs-17` typography scale (`small`, `medium`, `large`, `largest`), imported automatically by `app.css` and desktop `tokens.css` |
 | `motion.css` | The Motion board's curves (`--aui-ease`, `--ease-plain`), timings, keyframes, `.mo-*` classes (`.mo-fade`, `--rise-by`), shared kit button Press rules, hidden-window pause and `prefers-reduced-motion` |
 | `controls.css` | Every control's look in every state: pointer-only hover (`@media (hover: hover)`), focus (a 2px ring for the keyboard only), pressed, disabled (45%) and busy |
 | `Button` | `primary`, `secondary`, `quiet`, `danger`, `icon` and `send`; `busy` keeps its width, and `why` says why it can't be pressed (the button stays one element as the reason comes and goes, so a focused one keeps its focus) |

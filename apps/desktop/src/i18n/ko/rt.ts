@@ -125,6 +125,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.expired": "{time}에 만료됐어요",
   "rt.ask.ended": "더 이상 묻지 않아요: 이 요청을 낸 작업이 멈췄어요",
   "rt.ask.withdrawn": "철회됨: 팀이 요청을 거둬들였어요",
+  "rt.ask.memberRemoved": "{name}이(가) 팀에서 제외되었어요",
   "rt.ask.gone": "더 이상 답을 기다리지 않아요",
   "rt.ask.notOffered": "여기서는 그 답을 고를 수 없어요",
   "rt.ask.consent": "워크스페이스가 아직 Manut AI가 대신 보내는 것에 동의하지 않았어요",

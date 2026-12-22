@@ -485,9 +485,18 @@ pub fn test_at(provider: &str, url: &str, key: &str) -> &'static str {
 
 /// Whether a key for each provider is kept, as `{openai: bool, anthropic: bool}`. The keys themselves stay in the keychain.
 pub fn status() -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    return status_in(&crate::api_link::mac::default_keychain()?);
+    #[cfg(not(target_os = "macos"))]
+    return Err("unavailable".into());
+}
+
+// Opening a chat must not request password data or prompt for permission to decrypt it.
+#[cfg(target_os = "macos")]
+fn status_in(keychain: &security_framework::os::macos::keychain::SecKeychain) -> Result<Value, String> {
     let mut out = serde_json::Map::new();
     for p in PROVIDERS {
-        out.insert(p.into(), Value::Bool(read(p)?.is_some()));
+        out.insert(p.into(), Value::Bool(crate::api_link::mac::kept_in(keychain, SERVICE, p)?));
     }
     Ok(Value::Object(out))
 }
@@ -781,6 +790,14 @@ mod tests {
         use super::*;
         use crate::api_link::mac;
         use crate::api_link::scratch_keychain::scratch;
+
+        #[test]
+        fn status_checks_presence_even_when_the_password_cannot_be_read_as_text() {
+            let s = scratch("own-key-status");
+            s.keychain.set_generic_password(SERVICE, "openai", &[0xff]).unwrap();
+            assert!(mac::read_in(&s.keychain, SERVICE, "openai").is_err());
+            assert_eq!(status_in(&s.keychain).unwrap(), serde_json::json!({"openai": true, "anthropic": false}));
+        }
 
         #[test]
         fn keeps_one_key_per_provider_under_its_own_service_and_clears_it() {

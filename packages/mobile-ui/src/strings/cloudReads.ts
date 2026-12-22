@@ -8,6 +8,10 @@ import type { TaskReplyRefusal } from "../cloud/reads";
 export const cloudReadsEn = {
   /** Where a chat lives, beside a Mac's "On {machine}". */
   inCloud: "In the cloud",
+  /** Section heading for cloud chats in More when no localized frame table is passed (item 339c). */
+  chatsHeading: "Chats",
+  /** Accessible name template for a cloud chat row's actions toggle in More when no localized frame table is passed. */
+  chatActions: "Actions for {title}",
   loading: "Reading your workspace",
   failed: "This couldn't be read from your workspace.",
   offline: "You're offline. Connect, then try again.",

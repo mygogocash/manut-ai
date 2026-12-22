@@ -494,8 +494,7 @@ async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPrevie
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
 }
 
-/// Item 263c: the ACP registry card's keys answer the main window only, checked here in each handler, since Settings is
-/// main's page and no other window (the second window, the outpost, a preview, a forged label) has a reason to reach one.
+/// Only the main window hosts Settings. Guard ACP registry keys and MCP draft Save and Check in their handlers.
 fn main_window_only(label: &str) -> Result<(), String> {
     if label == MAIN { Ok(()) } else { Err("main_only".into()) }
 }
@@ -1619,11 +1618,23 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
 /// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
     tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Checks a draft server's format and name rules without locking, reading secret values, writing files, starting any program,
+/// or changing the list (UX U05). Seal checks belong to Save. Refusals never echo user-typed text.
+#[tauri::command]
+async fn mcp_servers_check(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<(), mcp_servers::Refusal> {
+    main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;
+    let draft = mcp_servers::read_draft(draft)?;
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::check(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
@@ -2863,6 +2874,26 @@ fn core_lane_settle(webview: tauri::Webview, shell: State<'_, Shell>, session: S
     Ok(shell.chats.lane_settle(&session, &command_id, &page, how))
 }
 
+/// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): the lane window registered now, if any, was opened
+/// under the person who signed out, so from this moment the core refuses its sends and every other core command of it, and every message
+/// a lane's own window held for main goes, with its words, so no page hands one to a later sign-in ([`lane_cleared`]). A window opened
+/// after the sign-out is not touched. Main's page alone, as the take and the settle are.
+#[tauri::command]
+fn core_lane_cleared(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>) -> Result<(), String> {
+    main_only(&webview)?;
+    lane_cleared(&windows, &shell.chats);
+    Ok(())
+}
+
+/// What `core_lane_cleared` does, in its order: the window registered now is fenced first ([`windows::Windows::fence_lane`]), then what is
+/// held for main is cleared ([`agent_chat::ChatSessions::lane_cleared`]). A send reads the window again under the held messages' lock, so
+/// one that read it before the fence holds its message before the clear, which takes it, and one after the fence is refused: nothing a
+/// window of the person who signed out sends is held after the clear.
+fn lane_cleared(windows: &windows::Windows, chats: &ChatSessions) {
+    windows.fence_lane();
+    chats.lane_cleared();
+}
+
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
 /// files: a closed row's chat is not kept on disk after it.
 #[tauri::command]
@@ -3780,6 +3811,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         skill_install_withdraw,
         mcp_servers_list,
         mcp_servers_save,
+        mcp_servers_check,
         mcp_servers_switch,
         mcp_servers_remove,
         mcp_servers_forget_folder,
@@ -3838,6 +3870,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_lane_unsend,
         core_lane_take,
         core_lane_settle,
+        core_lane_cleared,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -3998,6 +4031,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,
+        computer::snap::snapshot_cleared,
         threads_mcp::threads_mcp_settings,
         threads_mcp::threads_mcp_set,
         threads_mcp::threads_mcp_listen,
@@ -4050,6 +4084,19 @@ mod tests {
             let body = &body[..body.find("\n}\n").unwrap()];
             let check = body.find("main_window_only(webview.label())?;").unwrap_or_else(|| panic!("{command} does not check its window"));
             assert!(check < body.find("spawn_blocking").unwrap(), "{command} checks its window after the keychain call");
+        }
+    }
+
+    /// Both MCP draft handlers must check the window before reading the draft or starting work.
+    #[test]
+    fn only_the_main_window_can_check_or_save_mcp_servers() {
+        let src = include_str!("lib.rs");
+        for command in ["async fn mcp_servers_check(", "async fn mcp_servers_save("] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let guard = body.find("main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;").unwrap();
+            assert!(guard < body.find("mcp_servers::read_draft").unwrap(), "{command} reads the draft before checking the caller");
+            assert!(guard < body.find("spawn_blocking").unwrap(), "{command} starts work before checking the caller");
         }
     }
 
@@ -4453,8 +4500,9 @@ mod tests {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
-        // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        // review of 163n the one that hands it dictation's words on one, and since item 377 the two main's page tells of a deliberate
+        // sign-out, so a press read before it is never handed to the page and a window's held message never goes to a later sign-in
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "core_lane_cleared", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

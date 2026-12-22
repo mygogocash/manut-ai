@@ -742,7 +742,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | The app window refuses to navigate to a preview address; frame-src bounds every frame | done | `docs/code-editor.md:262` | `src-tauri/src/preview.rs` (app_window_may_load); `src-tauri/src/lib.rs` (app_window_guard:2521) | 58 |  |
 | The command palette's rows: 34px, an icon and its word, groups in sentence case | done | `docs/design-audit.md:99` | `src/palette/Palette.tsx`, `src/palette/groups.ts` | 85i |  |
 | The palette never answers an ask, removes a lane or sends anything | done | `docs/paradev-ux.md:194-195` | `src/palette/registry.ts` | none |  |
-| The palette ranks lanes and commands on one score | done | `docs/paradev-ux.md:406` | `src/palette/rankCommands.ts` | 167c |  |
+| The palette groups typed results by source (Chats, Files and drafts, Members, Actions, Settings) and ranks within each group | done | `docs/paradev-ux.md:406`, `docs/design/redesign/flows/chat.md` | `src/palette/groups.ts`, `src/palette/rankCommands.ts`, `src/palette/sources.ts` | 167c, #1130 |  |
 | The preview frame has no way into the app's commands | done | `docs/code-editor.md:1750` | `src-tauri/src/lib.rs` (tests send every command from a preview's origin); `src-tauri/src/outpost/mod.rs` | 58 |  |
 | The registry is one pinned release, never fetched, with no "check for newer" | done | `docs/code-editor.md:1006` | `src-tauri/acp-registry/registry.json`; `src-tauri/acp-registry/pin.json` | 101c |  |
 | The side menu is 196px wide | done | `docs/design-audit.md:97` | `src/theme/tokens.css` (`--side-w` 196px) | 85i |  |

@@ -107,6 +107,8 @@ export interface Row {
   keyAction?: KeyAction;
   /** A fixed key whose position follows the saved script bar. */
   fixedKey?: KeyShown | null;
+  /** Optional live authorization check evaluated right before opening, so a stale row cannot open an unauthorized destination. */
+  authorize?(): boolean;
   run(): void;
 }
 

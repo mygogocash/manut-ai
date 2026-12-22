@@ -96,6 +96,7 @@ export interface MockCall {
     | "project.clone"
     | "repo.ask"
     | "repo.settle"
+    | "own_key_chat"
     | "buddy.start"
     | "buddy.input"
     | "buddy.close"
@@ -424,6 +425,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutAcpEnv?: Record<string, string[]>;
   /** Item 263c: the next keychain call fails with this word (`keychain`), as a locked keychain would. */
   __manutAcpEnvFail?: string;
+  /** The browser tests can keep the shell locked across multiple retries. */
+  __manutOwnKeyLocked?: boolean;
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -1319,6 +1322,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     return "ok";
   }
   async ownKeyStatus() {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
     return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
   }
   async ownKeySave(provider: Provider, key: string) {
@@ -1334,6 +1338,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     return this.ownKeyFailure(provider);
   }
   async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    this.log({ op: "own_key_chat" });
     const found = this.ownKeyFailure(provider);
     if (found === "none") throw new Error("none");
     const id = ++this.next;

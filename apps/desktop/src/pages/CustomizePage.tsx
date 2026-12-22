@@ -22,7 +22,7 @@ import "./customize.css";
 import { t } from "../i18n";
 import { can } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
-import type { RoutineRow } from "../runtime/routines";
+import { mergeRecentRuns, RECENT_RUNS_LIMIT, type RoutineRow } from "../runtime/routines";
 import { MenuIcon, OnGlyph } from "../sidebar/menuIcons";
 import { getStore, useStore } from "../state/store";
 import { formKeys } from "./formKeys";
@@ -33,14 +33,16 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { asksAgain, correctionReady, groupFacts, keptPrivateReason, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
   nameLine,
   nightWindow,
+  offReasonLine,
   whenLine,
   nextLine,
+  routineMemberName,
   ROUTINES_START,
   routineCallsFor,
   routineDo,
@@ -105,12 +107,13 @@ export interface MemoryPaneProps {
 }
 
 /** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
- *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), and the side the
- *  owner did not pick (Forget). */
-type RowKind = "known" | "waiting" | "pair" | "check" | "overruled";
+ *  (It's true, Forget), one side of a disagreement (This one, or Forget on a side whose words look private), a fact to check
+ *  (Still true, Correct, Forget), the side the owner did not pick (Forget), and a fact the team keeps but does not use for its
+ *  words (item 378: the reason, and Forget). */
+type RowKind = "known" | "waiting" | "pair" | "check" | "overruled" | "notUsed";
 
 const ROW_TEST_ID: Record<RowKind, string> = {
-  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled",
+  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled", notUsed: "fact-not-used",
 };
 
 function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind: RowKind }) {
@@ -122,6 +125,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
   const cancel = () => dispatch({ type: "cancel" });
   // Escape closes the question; an Enter or Escape that only finishes or cancels a composition does nothing (formKeys.ts).
   const keys = formKeys(cancel);
+  // Why the team does not use the fact (item 378): the API's word, and on a side of a disagreement this build's reading of its
+  // words besides, since a pick of words that look private is refused whatever the API said. Such a side is then drawn as one
+  // the API names, in every part of its row: the reason, Forget naming it, and Forget's question.
+  const effectiveNotUsed = fact.notUsed ?? (kind === "pair" ? keptPrivateReason(fact.text) : null);
 
   // Correct: the fact's own words in a field, in its row. Nothing changes until Save.
   if (ask?.kind === "correct") {
@@ -162,8 +169,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <div className="strong">
             <Words text={fact.text} />
           </div>
+          {/* A fact the team does not use (item 378) is not one it stops using, so its question says what Forget changes for it,
+              and says to leave the password or number out only when the reason is one this build knows. */}
           <p className="mut small" data-testid="forget-question">
-            {t("memory.forgetAsk")}
+            {t(effectiveNotUsed === null ? "memory.forgetAsk" : effectiveNotUsed === "other" ? "memory.notUsed.forgetAskOther" : "memory.notUsed.forgetAsk")}
           </p>
         </div>
         <button type="button" className="btn danger solid" disabled={ui.busy} onClick={() => p.onForget(fact.id)} data-testid="forget-yes">
@@ -175,8 +184,11 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
       </div>
     );
 
+  // Why the team does not use the fact (item 378), said beside it in its own row, so the reason and Forget stand together, and
+  // Forget names the reason to a screen reader too.
+  const whyNotUsed = effectiveNotUsed === null ? undefined : `not-used-${fact.id}`;
   const forgetButton = (
-    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} data-testid="fact-forget">
+    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} aria-describedby={whyNotUsed} data-testid="fact-forget">
       {t("memory.forget")}
     </button>
   );
@@ -189,15 +201,28 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
+        {effectiveNotUsed !== null && (
+          <p className="small" id={whyNotUsed} data-testid="fact-not-used-why">
+            {notUsedText(effectiveNotUsed)}
+          </p>
+        )}
       </div>
       {kind === "pair" ? (
-        <>
+        // Words kept before item 364 that look private are never picked (the package refuses the pick), and one side of a
+        // disagreement cannot be corrected, so such a side offers Forget in place of This one, here, where both sides may look
+        // private. `effectiveNotUsed` holds the API's word and this build's reading alike, so a newer reading than this build's still
+        // offers Forget and no pick that would be refused.
+        effectiveNotUsed === null ? (
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
             {t("memory.doubt.pick")}
           </button>
-          {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
-              so Forget is the way to remove them, here, where both sides may look private. */}
-          {keptLooksPrivate(fact.text) && forgetButton}
+        ) : (
+          forgetButton
+        )
+      ) : kind === "notUsed" ? (
+        <>
+          <span className="tag">{t("memory.notUsed.tag")}</span>
+          {forgetButton}
         </>
       ) : kind === "check" ? (
         <>
@@ -239,7 +264,7 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
 function MemoryPane(p: MemoryPaneProps) {
   const { state, ui } = p;
   const loading = state.kind === "loading";
-  const { known, pairs, check, waiting, overruled } = groupFacts(state.kind === "ready" ? state.value : []);
+  const { known, pairs, check, waiting, overruled, notUsed } = groupFacts(state.kind === "ready" ? state.value : []);
   return (
     <div className="pane" data-arrive="memory" data-arrive-rows=".rowl.fact" data-testid="memory-pane" aria-busy={loading || undefined}>
       {ui.error && (
@@ -301,6 +326,16 @@ function MemoryPane(p: MemoryPaneProps) {
           ))}
         </div>
       )}
+      {/* Facts the team keeps and does not use for their words (item 378), each with the reason and Forget. Nothing here is
+          removed until the owner forgets it. */}
+      {notUsed.length > 0 && (
+        <div className="part" data-testid="memory-not-used">
+          <Band left={t("memory.notUsed.title")} right={t("memory.notUsed.note")} />
+          {notUsed.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="notUsed" />
+          ))}
+        </div>
+      )}
       {state.kind === "ready" && (
         <form
           className="box remember"
@@ -354,6 +389,8 @@ export interface RoutinesPaneProps {
   };
   /** the zone the last runs are said in; left out, this computer's own (tests pin one) */
   viewerZone?: string;
+  /** custom display names of the team's members (from the store's bots), so off-reasons name them as the owner named them */
+  memberNames?: Readonly<Record<string, string>>;
 }
 
 /** The words box and the card Manut answers with (item 237t). */
@@ -465,7 +502,7 @@ function LastRun({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps; busy
           )}
         </div>
       )}
-      {run && row.removable && row.enabled && (
+      {run && row.removable && row.enabled && !row.pausedWithEveryone && (
         <div className="chips">
           <button type="button" className="lk" disabled={busy || pressing} onClick={() => run.onRun(row)} aria-label={`${row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}: ${row.name}`} data-testid="routine-run">
             {row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}
@@ -522,9 +559,70 @@ function NightReplies({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps;
   );
 }
 
+/** An opened routine's details and up to its last 10 runs (item 365; API keeps 30 in storage). */
+function RoutineDetails({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
+  const who = routineMemberName(row.member, p.memberNames);
+  const runs = row.recentRuns ? row.recentRuns.slice(0, RECENT_RUNS_LIMIT) : undefined;
+  return (
+    <div id={`routine-runs-${row.id}`} className="routine-history" data-testid="routine-runs">
+      {who && (
+        <div className="mut small" data-testid="routine-member">
+          {t("routines.detail.who", { who })}
+        </div>
+      )}
+      {runs === undefined ? (
+        row.lastRun === "unknown" ? (
+          <p className="small last bad" data-testid="routine-runs-unknown">
+            {t("routines.runs.unknown")}
+          </p>
+        ) : null
+      ) : runs.length === 0 ? (
+        <p className="mut small" data-testid="routine-runs-empty">
+          {t("routines.runs.empty")}
+        </p>
+      ) : (
+        <>
+          <div className="small strong" data-testid="routine-runs-heading">
+            {runs.length === 1 ? t("routines.runs.one") : t("routines.runs.title", { count: runs.length })}
+          </div>
+          <ol className="runs-list" data-testid="routine-runs-list">
+            {runs.map((item, index) => {
+              const line = lastRunLine(item, p.viewerZone);
+              if (!line) return null;
+              return (
+                <li key={`${item.at}:${item.job ?? index}`} className={line.bad ? "small last bad" : "mut small last"} data-testid="routine-run-item">
+                  <span>{line.text}</span>
+                  {line.job && p.run && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="lk"
+                        aria-label={`${t("routines.last.see")}: ${line.text}`}
+                        onClick={() => p.run!.onSee(line.job!)}
+                        data-testid="routine-run-see"
+                      >
+                        {t("routines.last.see")}
+                      </button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
   const next = nextLine(row, p.nowMs);
+  const offReason = offReasonLine(row, p.memberNames);
   const busy = p.ui.saving || p.ui.switching !== null || p.ui.removing !== null;
+  const switching = p.ui.switching === row.id;
+  const canOpen = row.lastRun !== undefined || row.recentRuns !== undefined || routineMemberName(row.member, p.memberNames) !== null;
+  const open = canOpen && p.ui.open === row.id;
   const keep = () => p.dispatch({ type: "keep" });
   // Remove: a question in its row, with the routine still shown and the safe answer holding the focus. Nothing is removed until
   // the owner says so. The two rows are keyed apart, so the question is a new row: React would otherwise reuse the row's buttons for
@@ -546,14 +644,52 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
         </button>
       </div>
     );
+  const rowCls = !row.enabled || row.pausedWithEveryone ? "tr off" : "tr";
   return (
-    <div key="row" className="tr" data-testid="routine" data-routine={row.id}>
+    <div key="row" className={rowCls} data-testid="routine" data-routine={row.id}>
       <div className="grow">
-        <div className="mut small">{whenLine(row, p.nowMs)}</div>
-        <div className="strong">{nameLine(row)}</div>
-        {!row.enabled ? <div className="mut small">{t("routines.paused")}</div> : next && <div className="mut small">{next}</div>}
+        {canOpen ? (
+          <button
+            type="button"
+            className="routine-open"
+            aria-expanded={open}
+            aria-controls={open ? `routine-runs-${row.id}` : undefined}
+            title={open ? t("routines.runs.hide") : t("routines.runs.show")}
+            onClick={() => p.dispatch({ type: "toggleOpen", routine: row.id })}
+            data-testid="routine-open"
+          >
+            <span className="mut small">{whenLine(row, p.nowMs)}</span>
+            <span className="strong">{nameLine(row)}</span>
+          </button>
+        ) : (
+          <>
+            <div className="mut small">{whenLine(row, p.nowMs)}</div>
+            <div className="strong">{nameLine(row)}</div>
+          </>
+        )}
+        {row.waitingForYou && (
+          <div className="chips">
+            <span className="tag wait" data-testid="routine-waiting">
+              {t("routines.waitingForYou")}
+            </span>
+          </div>
+        )}
+        {offReason ? (
+          <div className="mut small" data-testid="routine-off-reason">
+            {offReason}
+          </div>
+        ) : !row.enabled ? (
+          <div className="mut small">{t("routines.paused")}</div>
+        ) : row.pausedWithEveryone ? (
+          <div className="mut small" data-testid="routine-paused-everyone">
+            {t("routines.pausedWithEveryone")}
+          </div>
+        ) : (
+          next && <div className="mut small">{next}</div>
+        )}
         <LastRun row={row} p={p} busy={busy} />
         {row.nightRepliesAllowable && <NightReplies row={row} p={p} busy={busy} />}
+        {open && <RoutineDetails row={row} p={p} />}
       </div>
       {row.removable && (
         <button type="button" className="lk" disabled={busy} onClick={() => p.dispatch({ type: "remove", routine: row.id })} aria-label={`${t("routines.remove")}: ${row.name}`} data-testid="routine-remove">
@@ -562,9 +698,10 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
       )}
       <button
         type="button"
-        className="sw"
+        className={switching ? "sw busy" : "sw"}
         role="switch"
         aria-checked={row.enabled}
+        aria-busy={switching || undefined}
         aria-label={row.name}
         disabled={busy}
         onClick={() => p.onSwitch(row)}
@@ -832,10 +969,19 @@ export function CustomizePage() {
   };
 
   const forgetIntent = useRef<RemovalIntent | null>(null);
+  /** The question whose Forget is on its way, held in a ref as well as in `busy`: two presses in one frame both read `busy` from
+   *  before either, so the second would ask the intent again while the first holds it, and that refusal would clear `busy` while
+   *  the first is still on its way. A press on a newer question (another shop's) is not held up by an older one. */
+  const forgetting = useRef<RemovalIntent | null>(null);
   useEffect(() => () => {
     void forgetIntent.current?.cancel().catch(() => undefined);
     forgetIntent.current = null;
   }, [viewing]);
+  /** Opens the exact request a Forget question asks about: the fact's words as shown, for the shop its list was read for. */
+  const openForget = (shop: string | null, fact: MemoryFact) => new RemovalIntent({
+    open: () => s.memoryRemoval(shop, fact.id, fact.text),
+    decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
+  });
 
   const memoryQuestion = (action: MemoryAction) => {
     if (memoryUi.busy) return;
@@ -844,10 +990,7 @@ export function CustomizePage() {
       const fact = items.find(one => one.id === action.fact);
       if (!fact) return;
       void forgetIntent.current?.cancel().catch(() => undefined);
-      forgetIntent.current = new RemovalIntent({
-        open: () => s.memoryRemoval(shop, fact.id, fact.text),
-        decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
-      });
+      forgetIntent.current = openForget(shop, fact);
     } else if (action.type === "cancel" && forgetIntent.current) {
       const intent = forgetIntent.current;
       // Keep and Escape give the focus back to the Forget that opened the question, and a refused no to the question's Keep,
@@ -873,8 +1016,12 @@ export function CustomizePage() {
   };
 
   const forget = async (fact: string) => {
-    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy) return;
+    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy || forgetting.current === forgetIntent.current) return;
+    forgetting.current = forgetIntent.current;
     const intent = forgetIntent.current;
+    // The shop whose list the question was asked on, and the one shown: a fact found gone is taken off that list only.
+    const listed = facts.kind === "ready" ? facts.value.shop : undefined;
+    const at = viewingRef.current;
     memoryDispatch({ type: "begin" });
     try {
       const approval = await intent.approve();
@@ -882,8 +1029,48 @@ export function CustomizePage() {
       await remember({ what: "forget", fact, approval: approval.id });
     } catch (e) {
       if (forgetIntent.current !== intent) return;
-      memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+      const code = (e as { code?: string })?.code;
+      const message = (e as Error)?.message || t("rt.change.refused");
+      // The question's own request was refused as gone: the fact went before the owner answered (forgotten in another window or
+      // on another device), and the intent keeps that refusal, so another press would only repeat it. The row goes with its
+      // question, as when the forget itself finds the fact gone, in the same words, the focus goes beside it, and the list is
+      // read again (item 364b).
+      if (intent.failedToOpen && code === "not_found") {
+        // Beside the row, read while it is still drawn.
+        const near = factNear(fact);
+        forgetIntent.current = null;
+        // A read begun before the fact went could bring it back, so this counts as a change.
+        changes.current += 1;
+        setFacts((now) => (now.kind === "ready" && now.value.shop === listed
+          ? { kind: "ready", value: { ...now.value, items: withoutFact(now.value.items, fact) } }
+          : now));
+        memoryDispatch({ type: "closed", message: t("memory.refuse.not_found") });
+        focusAfterForget(near);
+        void rereadFacts(at);
+        return;
+      }
+      // Any other refusal of the question's own request is kept by its intent too, and a new request for the same words would be
+      // refused again (they changed since they were shown, or the shop is no longer the owner's). The question closes with the
+      // refusal's words, the focus goes back to the row's Forget, and the list is read again, so a new question asks about the
+      // fact as it is now (item 364b's review).
+      if (intent.failedToOpen && !asksAgain(code)) {
+        forgetIntent.current = null;
+        memoryDispatch({ type: "closed", message });
+        focusInFact(fact, "fact-forget");
+        void rereadFacts(at);
+        return;
+      }
+      // An opening that got no answer the page could read (no connection, none in time) may go through on another try: the
+      // question stays open on a new request and the next press asks again, as Remove on a routine does. A failure after the yes
+      // was sent keeps its intent, so that press consumes the same approval.
+      if (intent.failedToOpen && facts.kind === "ready") {
+        const shown = facts.value.items.find((one) => one.id === fact);
+        if (shown) forgetIntent.current = openForget(facts.value.shop, shown);
+      }
+      memoryDispatch({ type: "failed", message });
       focusInFact(fact, "forget-keep");
+    } finally {
+      if (forgetting.current === intent) forgetting.current = null;
     }
   };
 
@@ -901,7 +1088,9 @@ export function CustomizePage() {
     if (viewingRef.current !== at) return;
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
-    if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // A forget that went has used its question's ask, and one that found the fact gone closed its question (`closed`), so
+    // nothing is left for the ask to answer either.
+    if (todo.what === "forget" && (step.action.type === "done" || step.action.type === "closed")) forgetIntent.current = null;
     // Forget it holds its button while it is on its way: once the row is gone the focus goes beside it, and while its question
     // stays (a refusal), to the question's Keep.
     if (todo.what === "forget") {
@@ -1072,9 +1261,25 @@ export function CustomizePage() {
     if (outcome.kind === "ran") {
       changes.current += 1;
       setRows((now) => (now.kind === "ready" && now.value.shop === shop
-        ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id && !(r.lastRun && r.lastRun !== "unknown" && r.lastRun.at > outcome.run.at) ? { ...r, lastRun: outcome.run } : r)) } }
+        ? {
+            kind: "ready",
+            value: {
+              shop,
+              items: now.value.items.map((r) => {
+                if (r.id !== row.id) return r;
+                const keepLast = r.lastRun && r.lastRun !== "unknown" && r.lastRun.at > outcome.run.at;
+                return {
+                  ...r,
+                  ...(keepLast ? {} : { lastRun: outcome.run }),
+                  recentRuns: mergeRecentRuns(r.recentRuns, outcome.run),
+                };
+              }),
+            },
+          }
         : now));
       setRunNote({ routine: row.id, ...ranNote(outcome.run, row.name) });
+      // Refresh the list after a run so live states like "Waiting for you" (for an asks-first run) appear immediately.
+      void rereadRows(at);
       return;
     }
     setRunNote({ routine: row.id, text: outcome.message, bad: true });
@@ -1128,11 +1333,13 @@ export function CustomizePage() {
       void readFacts().then((r) => viewingRef.current === at && setFacts(r));
     },
   };
+  const memberNames = Object.fromEntries(s.bots.map((b) => [b.name, b.display_name]));
   const routines: RoutinesPaneProps = {
     state: itemsOf(rows),
     ui: routinesUi,
     nowMs: Date.now(),
     dispatch: routineQuestion,
+    memberNames,
     onAdd: () => {
       const form = routinesUi.form;
       if (!form) return;

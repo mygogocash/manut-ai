@@ -27,6 +27,18 @@ export const MAX_REQUEST_BYTES = 256 * 1024;
 export const MAX_TITLE = 120;
 /** The most links one shop holds (`MAX_ARTIFACTS` in the API). */
 export const MAX_ARTIFACTS = 50;
+/** The longest id a link's source names (`MAX_SOURCE_MADE` in the API), in characters. */
+export const MAX_SOURCE_MADE = 200;
+/** A source's id: the made list's id rule (`CURSOR_ID` in http/made.ts), which the API keeps for a link's source (`SOURCE_MADE`). */
+const SOURCE_MADE = new RegExp(`^[A-Za-z0-9._:-]{1,${MAX_SOURCE_MADE}}$`);
+
+/** Which of the team's made items a page is, and which version of it (item 1132a): the item's id (`MadeItem.id`) and when it last
+ *  changed, in seconds (`MadeItem.at`). A link keeps it, so the owner's list can say which item and version each link opens. */
+export interface ArtifactSource {
+  made: string;
+  /** when the item last changed, in seconds, as the made list says it */
+  at: number;
+}
 
 /** Whether publishing is open now, as the API says it: on, switched off by the operator, or with no web address for links yet. */
 export type Publishing = "on" | "feature_disabled" | "artifact_origin_not_configured";
@@ -41,6 +53,9 @@ export interface ArtifactLink {
   /** when it was published, in seconds */
   createdAt: number;
   url: string | null;
+  /** the made item and version the page came from, its time in seconds; absent for a file shared from this Mac, a bundle of skills,
+   *  and every link made before item 1132a */
+  source?: ArtifactSource;
 }
 
 /** What one ask to publish shows, and all that is published when it is settled with a yes. */
@@ -52,6 +67,9 @@ export interface SharePlan {
   text: string;
   /** the text's size in UTF-8 bytes */
   bytes: number;
+  /** the made item and version the page is, for something the team made (`sharePlanOf`); absent for a file from this Mac or one an
+   *  agent asked to share. The ask holds it, and a publish sends exactly it (artifactAsks.ts). */
+  source?: ArtifactSource;
 }
 
 /** What one ask to remove a link shows, and the link it removes when it is settled with a yes. */
@@ -108,15 +126,34 @@ export function titleOk(title: unknown): title is string {
 
 export const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
-/** What a publish sends, exactly: the fields the API reads and nothing else. */
-export const shareBody = (plan: Pick<SharePlan, "title" | "kind" | "text">) => ({ title: plan.title.trim(), kind: plan.kind, text: plan.text });
+/** Whether the API would take `source` as a page's source: an id by the made list's rule, and a time in seconds that is a whole,
+ *  safe number of milliseconds from 0 once rounded, which is how a publish sends it (`shareBody`). */
+export function sourceOk(source: unknown): source is ArtifactSource {
+  // The shape is checked here rather than with lib/guards.ts: a second window reaches this module (through jobs/shareBlocks.ts),
+  // and windows/secondary.test.ts counts every module it reaches.
+  if (typeof source !== "object" || source === null || Array.isArray(source)) return false;
+  const { made, at } = source as { made?: unknown; at?: unknown };
+  if (typeof made !== "string" || !SOURCE_MADE.test(made)) return false;
+  return typeof at === "number" && Number.isFinite(at) && at >= 0 && Number.isSafeInteger(Math.round(at * 1000));
+}
+
+/** What a publish sends, exactly: the fields the API reads and nothing else. A page's source goes as its item's id and its version in
+ *  whole milliseconds, the API's unit for every time, and only those two fields of it. */
+export const shareBody = (plan: Pick<SharePlan, "title" | "kind" | "text" | "source">) => ({
+  title: plan.title.trim(),
+  kind: plan.kind,
+  text: plan.text,
+  ...(plan.source ? { source: { made: plan.source.made, at: Math.round(plan.source.at * 1000) } } : {}),
+});
 
 /** Why the API would refuse to publish this page, by its code, or null when it would take it: a title it can show, a kind it knows,
- *  text that is there and not over `MAX_ARTIFACT_BYTES`, and a body the shell can send. */
-export function shareRefusal(plan: Pick<SharePlan, "title" | "kind" | "text">): "invalid_title" | "invalid_kind" | "invalid_text" | "too_large" | null {
+ *  text that is there and not over `MAX_ARTIFACT_BYTES`, a source it takes when there is one, and a body the shell can send. */
+export function shareRefusal(plan: Pick<SharePlan, "title" | "kind" | "text" | "source">):
+  "invalid_title" | "invalid_kind" | "invalid_text" | "invalid_source" | "too_large" | null {
   if (!titleOk(plan.title)) return "invalid_title";
   if (!(PAGE_KINDS as readonly string[]).includes(plan.kind)) return "invalid_kind";
   if (typeof plan.text !== "string" || plan.text.length === 0) return "invalid_text";
+  if (plan.source !== undefined && !sourceOk(plan.source)) return "invalid_source";
   if (utf8Bytes(plan.text) > MAX_ARTIFACT_BYTES || utf8Bytes(JSON.stringify(shareBody(plan))) > MAX_REQUEST_BYTES) return "too_large";
   return null;
 }

@@ -38,6 +38,10 @@ export type ReviewStep =
   | { at: "method"; method: MergeMethod; busy: boolean; why: string | null }
   | { at: "ask"; ask: ReviewAsk; busy: boolean; why: string | null };
 
+/** Whether a review/merge step currently has an in-flight shell request (loading a draft, opening an ask, or settling an answer).
+ *  An open ask waiting on the person (`at === "ask" && !busy`) is NOT busy and safely survives a view switch. */
+export const reviewStepBusy = (s: ReviewStep): boolean => s.at !== "closed" && s.busy;
+
 /** The codes the panel has words for; anything else is the shell's or the CLI's own line, masked. */
 const WHY_CODES = [
   "no_remote",

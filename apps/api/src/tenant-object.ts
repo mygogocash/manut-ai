@@ -15,7 +15,7 @@ import { holdsExpired, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeMod
 import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
-import { pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { askerOn, pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
 import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
@@ -350,7 +350,8 @@ export class TenantObject extends DurableObject {
     }
     if (url.pathname.startsWith("/approvals/")) {
       const askedCopy = request.clone();
-      const response = await approvalIndexRoute(this.ctx.storage, request, url);
+      // Who asks is the team's word, read in the lookup's own transaction (routine-store.ts `askerOn`, item 373).
+      const response = await approvalIndexRoute(this.ctx.storage, request, url, askerOn);
       // A request about to open is new to the shop's Needs you. What a read learned (`/approvals/learned`) pings nothing:
       // the read that learned it already answered from the tasks, so a ping would only make reads beget reads.
       if (request.method === "POST" && url.pathname === "/approvals/asked" && response.ok) {

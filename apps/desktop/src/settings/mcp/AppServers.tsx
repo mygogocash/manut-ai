@@ -10,13 +10,15 @@
 // again then), so the section is always drawn: the Developer switch that hid it while nothing used the list is gone.
 //
 // `AppServersView` draws from props alone, so a test renders each state; `AppServers` asks the shell and keeps the form.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "@manut/ui-kit";
 import { listText, t, tx } from "../../i18n";
 import { holdImeEnter } from "../../lib/ime";
 import { Toggle } from "../../pages/kit";
 import { Icon } from "../../ui/icons";
 import { Modes } from "../../ui/Modes";
 import { Row } from "../DevRow";
+import { createFormatChecker, type CheckState, type FormatChecker } from "./appServersCheck";
 import { addRow, answers, dropRow, emptyForm, formFrom, isKept, MAX_ROWS, refusalRow, refusalWords, setRow, toDraft, withBearer, withKind, type FormState } from "./appServersForm";
 import { getAppServersShell, type AppServer, type AppServersList, type Outcome, type Refusal, type ServerKind } from "./appServersShell";
 import "./appServers.css";
@@ -30,6 +32,8 @@ export interface AppServersViewProps {
   form: FormState | null;
   /** Why the last save was refused. */
   refusal: Refusal | null;
+  /** Latest format-check state, bound to the current form generation (`appServersCheck.ts`). */
+  check: CheckState;
   /** Why the last switch or removal was refused. */
   line: Refusal | null;
   /** The server Remove was pressed for, waiting for its one yes. */
@@ -39,6 +43,7 @@ export interface AppServersViewProps {
   onAdd: () => void;
   onEdit: (name: string) => void;
   onForm: (next: FormState) => void;
+  onCheck: () => void;
   onSave: () => void;
   onCancel: () => void;
   onSwitch: (name: string, on: boolean) => void;
@@ -218,8 +223,29 @@ function Secrets({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: 
 }
 
 function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: AppServersViewProps }) {
-  const bad = (field: Refusal["field"]) => (refusal?.field === field ? true : undefined);
+  const noteId = useId();
+  const invalid = refusal ?? (p.check.kind === "refused" ? p.check.refusal : null);
+  const bad = (field: Refusal["field"]) => (invalid?.field === field ? true : undefined);
   const program = f.kind === "program";
+  const checking = p.check.kind === "checking";
+  const checkClass =
+    p.check.kind === "passed"
+      ? "as-check as-check-ok"
+      : p.check.kind === "refused" || p.check.kind === "failed"
+        ? "as-check as-err"
+        : checking
+          ? "as-check as-check-busy"
+          : "as-check";
+  const checkText =
+    checking
+      ? t("mcp.app.checking")
+      : p.check.kind === "passed"
+        ? t("mcp.app.check.passed")
+        : p.check.kind === "refused"
+          ? refusalWords(p.check.refusal)
+          : p.check.kind === "failed"
+            ? t("mcp.app.check.failed")
+            : null;
   return (
     <form
       className="as-form"
@@ -316,8 +342,22 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
         </label>
       )}
 
-      <Secrets f={f} refusal={refusal} p={p} />
+      <Secrets f={f} refusal={invalid} p={p} />
 
+      <div className="as-help" id={noteId} data-testid="app-f-check-note">
+        {t("mcp.app.check.note")}
+      </div>
+      {/* Single polite live region for format-check status; Save refusals clear check state so only one live region speaks at a time. */}
+      <div
+        className={checkClass}
+        role="status"
+        data-testid="app-f-check-status"
+        data-state={p.check.kind}
+        data-field={p.check.kind === "refused" ? p.check.refusal.field : undefined}
+        data-why={p.check.kind === "refused" ? p.check.refusal.why : undefined}
+      >
+        {checkText}
+      </div>
       {refusal && (
         <div className="as-err" role="alert" data-testid="app-f-refusal" data-field={refusal.field} data-why={refusal.why}>
           {refusalWords(refusal)}
@@ -327,6 +367,9 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
         <button type="submit" className="st-btn dark" disabled={p.busy} aria-busy={p.busy || undefined} data-testid="app-f-save">
           {p.busy ? t("mcp.app.saving") : t("mcp.app.save")}
         </button>
+        <Button kind="secondary" type="button" disabled={p.busy} aria-describedby={noteId} busy={checking} busyLabel={t("mcp.app.checking")} onClick={p.onCheck} testId="app-f-check">
+          {t("mcp.app.check")}
+        </Button>
         <button type="button" className="st-btn" disabled={p.busy} onClick={p.onCancel} data-testid="app-f-cancel">
           {t("mcp.app.cancel")}
         </button>
@@ -421,10 +464,22 @@ export function AppServers({ project }: { project: string }) {
   const [state, setState] = useState<AppServersState>({ kind: "loading" });
   const [form, setForm] = useState<FormState | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [check, setCheck] = useState<CheckState>({ kind: "idle", gen: 0 });
   const [line, setLine] = useState<Refusal | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef(form);
+  formRef.current = form;
   const live = useRef(true);
+  const checkerRef = useRef<FormatChecker | null>(null);
+  const prevProject = useRef(project);
+
+  const checker = (): FormatChecker => {
+    checkerRef.current ??= createFormatChecker((next) => {
+      if (live.current) setCheck(next);
+    });
+    return checkerRef.current;
+  };
 
   useEffect(() => {
     live.current = true;
@@ -433,15 +488,28 @@ export function AppServers({ project }: { project: string }) {
       .then((o) => live.current && setState(stateOf(o)));
     return () => {
       live.current = false;
+      checkerRef.current?.invalidate();
     };
   }, []);
+
+  useEffect(() => {
+    if (prevProject.current !== project) {
+      prevProject.current = project;
+      checkerRef.current?.invalidate();
+    }
+  }, [project]);
 
   /** One command: the list it answers with replaces the one shown, and a refusal goes to where the person is looking. */
   const run = async (go: () => Promise<Outcome>, refused: (r: Refusal) => void, done: () => void) => {
     setBusy(true);
-    const o = await go();
+    let o: Outcome;
+    try {
+      o = await go();
+    } finally {
+      // A refusal can start another command. Clear this one first so the refresh keeps its own busy flag.
+      if (live.current) setBusy(false);
+    }
     if (!live.current) return;
-    setBusy(false);
     if (o.ok) {
       setState({ kind: "list", list: o.list });
       done();
@@ -452,15 +520,29 @@ export function AppServers({ project }: { project: string }) {
 
   const servers = state.kind === "list" ? state.list.servers : [];
   const shell = getAppServersShell();
+  const closeForm = () => {
+    checker().invalidate();
+    setForm(null);
+    setRefusal(null);
+  };
+  const refreshIfStale = (r: Refusal) => {
+    if (r.field !== "form" || r.why !== "list_changed") return false;
+    closeForm();
+    setLine(r);
+    void run(() => shell.list(), setLine, () => undefined);
+    return true;
+  };
   return (
     <AppServersView
       state={state}
       form={form}
       refusal={refusal}
+      check={check}
       line={line}
       removing={removing}
       busy={busy}
       onAdd={() => {
+        checker().invalidate();
         setForm(emptyForm());
         setRefusal(null);
         setRemoving(null);
@@ -468,42 +550,42 @@ export function AppServers({ project }: { project: string }) {
       onEdit={(name) => {
         const s = servers.find((x) => x.name === name);
         if (!s) return;
+        checker().invalidate();
         setForm(formFrom(s));
         setRefusal(null);
         setRemoving(null);
       }}
       onForm={(next) => {
+        checker().invalidate();
         // a refusal goes once the part of the form it was about is changed, so a field put right is not left marked
         setRefusal((r) => (r && form && answers(r, form, next) ? null : r));
         setForm(next);
       }}
+      onCheck={() => {
+        if (!form || busy) return;
+        setRefusal(null);
+        setLine(null);
+        const draft = toDraft(form);
+        const current = checker();
+        const gen = current.formGen;
+        void current.run(() => shell.check(draft, project)).then((result) => {
+          // A cancelled run can return the next form's state. Only this draft may close its own form.
+          if (live.current && gen === current.formGen && result.kind === "refused") refreshIfStale(result.refusal);
+        });
+      }}
       onSave={() => {
         if (!form) return;
+        checker().invalidate();
         setLine(null);
         void run(
           () => shell.save(toDraft(form), project),
           (r) => {
-            if (r.field !== "form" || r.why !== "list_changed") {
-              setRefusal(r);
-              return;
-            }
-            // The form was opened before another window of the app changed this server, and the shell kept nothing of it. The form
-            // closes, the page says why, and the list is read again, so the person opens the server as it is now.
-            setForm(null);
-            setRefusal(null);
-            setLine(r);
-            void run(() => shell.list(), setLine, () => undefined);
+            if (!refreshIfStale(r)) setRefusal(r);
           },
-          () => {
-            setForm(null);
-            setRefusal(null);
-          },
+          closeForm,
         );
       }}
-      onCancel={() => {
-        setForm(null);
-        setRefusal(null);
-      }}
+      onCancel={closeForm}
       onSwitch={(name, on) => {
         setLine(null);
         void run(() => shell.switch(name, on), setLine, () => undefined);
@@ -525,8 +607,7 @@ export function AppServers({ project }: { project: string }) {
           },
           () => {
             setRemoving(null);
-            // a form open for the server that is gone has nothing left to change
-            setForm((f) => (f && f.name === name ? null : f));
+            if (formRef.current?.name === name) closeForm();
           },
         );
       }}

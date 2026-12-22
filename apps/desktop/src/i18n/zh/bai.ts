@@ -71,4 +71,12 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.alreadySent": "这条消息已经发送过一次，所以没有再次发送。要再问一次，请发送一条新消息。",
   "bai.h.refused": "Manut AI 无法接收这条消息。请再次发送，或在 Settings › Manut 的 AI 中选择其他回答方式。",
   "bai.h.noFiles": "附加文件需要使用编程助手。使用 Manut AI 的免费额度时，请把文字粘贴到消息里。",
+  // UX G03 (#1112): Practice sample route, locked keychain refusal, and Connected routing note
+  "bai.sample": "练习示例",
+  "bai.sampleHint": "仅使用练习模式内置的示例回复，不会联系任何 AI 服务商。",
+  "bai.sampleWho": "练习示例",
+  "bai.sampleAnswer": "这是练习示例回复。没有联系任何 AI 服务商，也没有任何内容离开这台电脑。如需真实回答，请在设置 › Manut 的 AI 中选择你自己的 AI 密钥或编程助手。",
+  "bai.sampleNoFiles": "练习示例回复不会读取附加文件。要处理文件，请切换为编程助手，或把文字粘贴到消息里。",
+  "bai.err.keychainLocked": "这台电脑的钥匙串已锁定或不可用，Manut 无法读取已保存的 AI 密钥。请解锁钥匙串后重试，或切换其他路径。",
+  "bai.connectedNote": "已连接工作区的聊天目前通过 Manut AI 服务回答，而不是这里选择的路径。",
 };

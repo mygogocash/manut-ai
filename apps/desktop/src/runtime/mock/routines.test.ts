@@ -122,7 +122,7 @@ describe("a routine the owner adds", () => {
   it("is built with the package and comes back as the row the list shows, last, switched on, its name trimmed", async () => {
     const { make, rows } = await open();
     const made = await make("  Remind me about parcels  ", "draft", { kind: "daily", at: "15:00" });
-    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, allowanceOffer: false });
+    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, recentRuns: [], member: "pim", pausedReason: null, pausedWithEveryone: false, waitingForYou: false, allowanceOffer: false });
     expect(await rows()).toHaveLength(6);
     expect((await rows()).at(-1)?.id).toBe(made.id);
     expect(new Set((await rows()).map((r) => r.id)).size).toBe(6);
@@ -487,5 +487,51 @@ describe("the owner's night replies, in Practice", () => {
       expect(await refusal(rt.request(op, { shop: null, routine: "night-replies" })), op).toMatchObject({ code: "not_found" });
     }
     expect(await rows()).toEqual(before);
+  });
+});
+
+describe("item 365: Practice last 10 runs, Waiting for you, and Paused with everyone", () => {
+  it("keeps newest 10 runs in recentRuns after 12 runs", async () => {
+    let clock = NOW;
+    const rt = new MockRuntime(new MockHost({ now: () => clock }));
+    await rt.connect();
+    for (let i = 1; i <= 12; i += 1) {
+      clock = NOW + i * 60;
+      await rt.request("routine.run", { shop: OWN_SHOP, routine: "morning-brief", press: `p-${i}`, pressedAt: clock * 1000 });
+    }
+    const brief = (await rt.request("routine.list", {})).routines.find((r: RoutineRow) => r.id === "morning-brief")!;
+    expect(brief.recentRuns).toHaveLength(10);
+    expect(brief.recentRuns![0]!.at).toBe(NOW + 12 * 60);
+    expect(brief.recentRuns!.at(-1)!.at).toBe(NOW + 3 * 60);
+  });
+
+  it("marks an asks-first routine Waiting for you while its approval is open, and clears it once answered", async () => {
+    const { rt, rows } = await open();
+    const asks: { request_id: string; bot: string }[] = [];
+    rt.onAny((ev) => {
+      if ((ev as { event?: string }).event === "approval.request") asks.push(ev as { request_id: string; bot: string });
+    });
+    const books = (await rows()).find((r) => r.asksFirst)!;
+    expect(books.waitingForYou).toBe(false);
+    await rt.request("routine.run", { shop: OWN_SHOP, routine: books.id, press: "p-wait", pressedAt: NOW * 1000 });
+    expect((await rows()).find((r) => r.id === books.id)?.waitingForYou).toBe(true);
+    const ask = asks.at(-1)!;
+    await rt.request("approval.respond", { bot: ask.bot, request_id: ask.request_id, choice: "once" });
+    expect((await rows()).find((r) => r.id === books.id)?.waitingForYou).toBe(false);
+  });
+
+  it("marks enabled routines Paused with everyone with no next run while team is paused", async () => {
+    const { rt, rows } = await open();
+    const all = await rows();
+    const first = all[0]!;
+    const second = all[1]!;
+    await rt.request("routine.pause", { shop: OWN_SHOP, routine: second.id });
+    await rt.request("team.pause", { shop: OWN_SHOP });
+    const pausedRows = await rows();
+    expect(pausedRows.find((r) => r.id === first.id)).toMatchObject({ enabled: true, pausedWithEveryone: true, next: null });
+    expect(pausedRows.find((r) => r.id === second.id)).toMatchObject({ enabled: false, pausedWithEveryone: false, next: null });
+    await rt.request("team.resume", { shop: OWN_SHOP });
+    expect((await rows()).find((r) => r.id === first.id)).toMatchObject({ enabled: true, pausedWithEveryone: false });
+    expect((await rows()).find((r) => r.id === first.id)?.next).not.toBeNull();
   });
 });

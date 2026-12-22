@@ -33,8 +33,10 @@ All bodies are JSON. Times are ISO 8601 strings in UTC. Money is in satang (inte
   signs the owner link it was sent under, and stops working once the shop is unlinked or linked to another LINE user
   ("Owner messages on LINE", below); the console's links do not, and are unchanged.
 - The deletion link is the same kind of capability: an HMAC-SHA256 with the same secret over the tenant, one owner
-  confirmation's id and its expiry. It names exactly one confirmation and expires after 24 hours, with it. Each
-  kind of link is signed under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
+  confirmation's id and its expiry. It names exactly one confirmation and expires with it (new Settings confirmations
+  last 1 hour and new console or account-deletion confirmations last 24 hours, except reused pending confirmations
+  retain their original lifetime). Each kind of link is signed
+  under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
   so a reply link can never delete a shop and a deletion link can never approve a reply or record consent.
 - A sign-in code sent by email, once the owner turns that on, is kept only as an HMAC-SHA256 with the same secret under
   a domain tag of its own (`manut-ai/email-code/v1.`), never as the code, so no code's MAC can pass as a link's
@@ -115,7 +117,11 @@ Body `{ "cloudWork": true }`. Records the owner's consent to let Manut AI send m
 Body `{ "approve": true }` or `{ "approve": false }`. Approving with consent missing answers 403
 `{ "error": "consent_required" }`. Approving begins the send at once (the broker's exactly-once dispatch), so
 the view comes back as `dispatching` and the page polls `GET` until `confirmed`, `failed` or `unknown`.
-A second decision answers 409 `{ "error": "already_decided", "view": ApprovalView }`.
+A second decision answers 409 `{ "error": "already_decided", "view": ApprovalView }`. A decision on a reply that ended
+because the owner removed the team member who asked it (item 373) answers 409 `{ "error": "withdrawn", "view": ApprovalView }`,
+the view in its `withdrawn` state, and begins nothing. When the reply's task cannot decide it now, the link answers 503
+`{ "error": "decision_unavailable" }`: among other times, when the removals' outbox the task reads before a decision
+cannot be read (item 373, "A removed member's asks", below), in which case the task decided nothing.
 
 ```ts
 type ApprovalView = {
@@ -126,7 +132,7 @@ type ApprovalView = {
   customerName: string;      // LINE display name when known, otherwise "a customer"
   customerMessage: string;   // the message being answered
   replyText: string;         // exactly what will be sent
-  state: "proposed" | "approved" | "rejected" | "expired" | "dispatching" | "confirmed" | "failed" | "unknown";
+  state: "proposed" | "approved" | "rejected" | "expired" | "dispatching" | "confirmed" | "failed" | "unknown" | "withdrawn";
   decidedAt?: string;
   decidedByHelper?: string;  // the name the owner gave the helper who approved or declined it, when a helper did
   expiresAt: string;
@@ -140,12 +146,18 @@ The owner's own decisions (this link, the shop's session, a linked account) carr
 read is left out, so the page then says only when the reply was answered. `decidedAt` falls back to the time
 approval-core settled the request, so a reply a helper declined has one too.
 
+`withdrawn` (item 373) is a reply that still waited when the owner removed the team member whose routine drafted it: its
+request was withdrawn through approval-core, nobody decided it and nothing was sent, and no press can decide it now
+("A removed member's asks", below).
+
 ### `GET /v1/pilot/deletions/{token}`
 
 Returns `DeletionView`: the owner's confirmation of deleting one shop's data. Errors: 404
 `{ "error": "link_invalid" }` (not a deletion link this backend signed, or a confirmation it does not hold), 410
-`{ "error": "link_expired" }`. A confirmation and its record outlive the deleted shop, so the link keeps saying
-what happened until it expires.
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }` (including
+`requestedBy` and `lifetimeHours` when the verified token names a stored confirmation whose requester or lifetime is
+known, so the page can state the true requester and link lifetime). A confirmation and its record outlive the deleted
+shop, so the link keeps saying what happened until it expires.
 
 ### `POST /v1/pilot/deletions/{token}/decision`
 
@@ -153,18 +165,24 @@ Body `{ "approve": true }` or `{ "approve": false }`, else 400 `invalid_request`
 then runs the tenant deletion and completes the deletion record, and answers the view as `deleted`; if the wipe
 stops before the shop's data is gone the decision still stands, the view answers `deleting`, and the operator's same
 deletion request finishes it. Declining deletes nothing and answers `declined`. A second decision answers 409
-`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410 `link_expired`,
+`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }`,
 a bad link 404 `link_invalid`. Nothing in the request chooses who decides: whoever holds the link is the owner.
 
 ```ts
 type DeletionView = {
   shopName: string;
-  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the operator asked.
+  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the request opened.
   // `payments` counts both ledgers the deletion takes: customers' order payments and the shop's subscription payments.
   goes: { messages: number; replies: number; payments: number; lineConnected: boolean };
   state: "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
   expiresAt: string;
   decidedAt?: string;
+  // Who asked ("owner" or "operator"); omitted for superseded pre-PR 24-hour confirmations whose requester cannot be recovered.
+  requestedBy?: "owner" | "operator";
+  // Real confirmation lifetime bucket in hours (1 for new Settings confirmations and 24 for new console or account-deletion
+  // confirmations, except reused pending confirmations retain their original lifetime; independent of `requestedBy`).
+  lifetimeHours?: 1 | 24;
 };
 ```
 
@@ -173,7 +191,9 @@ type DeletionView = {
 - `deleted`: the shop's data is deleted. The wipe's very last step, taking the shop off the operator's list, may still
   be left; the operator's same request finishes it ("Export and deletion", below).
 - `declined`: the owner kept the data; nothing was deleted.
-- `expired`: nobody answered in 24 hours; nothing was deleted.
+- `expired`: nobody answered before the confirmation ran out (1 hour for a new Settings confirmation and 24 hours for a
+  new console or account-deletion confirmation, except reused pending confirmations retain their original lifetime, as
+  reported by `lifetimeHours` rather than `requestedBy`); nothing was deleted.
 
 ## Operator routes (all under the admin gate)
 
@@ -760,7 +780,7 @@ What is written, and by whom:
 | `attempt.ended` | the worker (its own finish), the system (`budget`, `silent`, `deadline`), or whoever cancelled it | `taskId`, `attemptId` | `done`, `failed` with a `reason`, or `cancelled` |
 | `approval.requested` | worker | `taskId`, `attemptId`, `requestId`, `actionId`; a browser write's `signInId`, and no `requestId` or `actionId` when none was opened | `ok`; for a browser write or an append of Ton's books also `refused` with why (`not_my_job`, `not_connected`, `unknown_member`, `invalid_write`, `member_not_allowed`, `month_not_over`, `google_broken` and so on), or `skipped` with `draft_only` in practice mode |
 | `approval.decided` | owner or helper, with the id they decided as (`owner-session` for the shop's own session, the linked account's id for an owner session, the helper's id for a helper session) | the same | `approved`, `declined`, or `refused` with approval-core's refusal as the `reason` (`already_decided`, `not_permitted`, `attempt_ended`, `expired` and so on) |
-| `approval.superseded` | system | the same | `superseded`, reason `attempt_ended` |
+| `approval.superseded` | system | the same; with reason `member_removed`, `taskId`, `requestId`, `actionId` and the removed member's `memberId`, and no `attemptId` | `superseded`, reason `attempt_ended`, or `member_removed` once for each request a member's removal ended (item 373) |
 | `memory.remembered`, `memory.confirmed`, `memory.corrected`, `memory.forgotten` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `factId` | `ok` |
 | `memory.proposed` | a worker (by its attempt) or the system, as the caller of `proposeFact` says | `factId` | `ok`, or `awaiting_owner` for a customer's words, which wait for the owner |
 | `invite.created`, `invite.revoked` | operator, or the owner from a session (as for memory) | `inviteId` | `ok` |
@@ -862,12 +882,15 @@ type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
   text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included); a fact made since
                             // item 364 never holds words that look like a password, a card number or a full ID number
-  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
+  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used, and not every confirmed fact (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
   correctedAt?: number;     // set once the owner corrected it
   source: FactSource;       // "Where it came from"
   disputes?: string;        // a disputed fact's other side, which names it back
+  notUsed?: "looks_like_password" | "looks_like_card_number" | "looks_like_id_number";
+                            // in an answer only, never stored (item 378): the team keeps the fact but does not use it,
+                            // because its words, kept before item 364, look like they hold one of these (below)
 };
 
 type FactSource =
@@ -880,7 +903,8 @@ type FactSource =
 ```
 
 **The states (item 237w, Memory's doubts).** A fact's state is one of a closed set, and only `confirmed` is ever used in a
-reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read):
+reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read), and not even a
+confirmed fact whose words look private ("Facts kept before item 364", below):
 
 - `waiting`: a customer said it. "It's true" makes it confirmed.
 - `disputed`: it and the fact named by `disputes` disagree, and both are held back until the owner picks one
@@ -899,6 +923,34 @@ pick is a route of the owner's session alone, and a confirm, correction or remem
 checked inside the shop's object in the same transaction as the change. "It's true" and Correct on one side of a
 disagreement, and "It's true" on an overruled fact, answer 409 `wrong_state`. Forgetting one side of a disagreement makes
 the other `stale`, not confirmed. The audit log records `memory.picked` and `memory.doubted` by the fact's id.
+
+**Facts kept before item 364 (item 378, the owner, 15 Dec 2026).** Since item 364 no route and no proposal keeps words that
+look like they hold a password or a PIN, a card number or a full ID number (the `looks_like_*` refusals, below), but a fact
+kept before then still holds them. The package's `usable` leaves every such fact out, whatever its state, so `usableFacts`
+never hands one to a worker, Buddy's chat never puts one in a request, and no prompt builder includes one. Which facts these
+are is decided by their words, by the same rule that refuses new ones (`notUsedReason`, from `src/private.ts`), not by a
+date: a fact's words over 280 characters are not read, and every fact a route can make is 280 or fewer. A change to that
+rule changes which facts these are, at once: since item 364b it reads a password of several plain words too ("Wifi password:
+correct horse battery staple"), so a fact kept with such words before then is not used either, and so is one whose two
+or more plain words after a colon or an equals sign, or three or more after a link such as "is", hold no word of a
+sentence though they hold no password ("Wifi password: guest network", the limits in
+`docs/decisions/364b-multiword-password.md`). Nothing is deleted
+by itself. Every fact the owner's and the operator's routes answer, on the read and on a change (the fact, and both sides
+of a pick), carries `notUsed` with the kind its words look like when it is such a fact, and has no `notUsed` otherwise.
+The Worker adds it on the way out (`apps/api/src/memory.ts`): the shop's record, the tenant export and the audit log are
+exactly as before, and no fact is stored with it. Each screen shows such a fact as not used, with the reason and Forget
+beside it (the desktop's Customize, the web's `/app/` and the phone's Customize, and the console's Memory page, below,
+which never shows its words). On the desktop a side of a disagreement that is such a fact has Forget in place of "Keep
+this one", which would be refused. A first-week answer made of such a fact carries the same `notUsed` on the console's
+read of the questions ("Shop templates", below), and the console's First week tab says it is answered and kept, not used,
+without its words. It stays until the owner forgets it (Forget, as any fact) or corrects it to words that do not look so,
+which makes it a fact the team uses again (Correct is refused on one side of a disagreement, as on any, and the screens
+offer only Forget); "It's true" and Still true (`POST /v1/memory/confirm`) on such a fact still `waiting` or `stale`, and a
+pick of it, are refused as before with 400 `looks_like_*`, while "It's true" on one already `confirmed` changes nothing and
+answers 200 with the fact and its `notUsed`, as it answers any confirmed fact. The owner's search (`POST /v1/search`, "Search",
+below) reads the shop's record as it is kept, so it still finds such a fact by its words, and its hit carries no `notUsed`
+(a hit has no such field): the owner can find it and forget it. A read whose answer from the shop's object holds no list of
+facts answers 503 `memory_unavailable`.
 
 **What each route does**
 
@@ -920,7 +972,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
-| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true", Still true, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so; Correct and Forget still work on it, and one kept confirmed before then is still used until the owner corrects or forgets it |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included, and since item 364b a password of several plain words after a colon, an equals sign or a link such as "is", as in "Wifi password: correct horse battery staple", and so are plain words there with no word of a sentence among them though they hold none, as in "Wifi password: guest network", while "Wifi password: ask the staff" is kept), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true" and Still true on a `waiting` or `stale` fact, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so ("It's true" on one already `confirmed` changes nothing and answers 200 with its `notUsed`); Correct and Forget still work on it, and it is not used in any state until the owner corrects it to words that do not look so (item 378, "Facts kept before item 364", above) |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
@@ -998,7 +1050,8 @@ the same transaction, including abandoned asks. The unchanged operator relay, `P
   owner's routes record the linked account by its id, or `owner-session` for the shop's own session. A refusal changes
   nothing and writes nothing, and neither does a confirm of a fact already confirmed.
 - **Export and deletion.** The tenant export carries `memory: { facts, forgottenCount }`, as the package's
-  `exportFacts` gives it: every fact, waiting ones included, and only the number of fingerprints. The tenant deletion
+  `exportFacts` gives it: every fact, waiting ones included and those the team does not use (item 378) as they are kept,
+  with no `notUsed`, and only the number of fingerprints. The tenant deletion
   wipes the shop's memory, the fingerprints included.
 
 **A worker's proposal** is a function, not a route (no operator can make one, and no worker can confirm one):
@@ -1023,7 +1076,8 @@ usableFacts(env, tenant): Promise<{ ok: true; facts: Fact[] } | { ok: false; err
 ```
 
 It answers only the facts a worker may use, as the package's `usable` decides: confirmed ones, oldest first. A fact
-still waiting for the owner is never handed out, so it can never reach a model. A stored fact that is not whole is left
+still waiting for the owner is never handed out, so it can never reach a model, and neither is a fact kept before item 364
+whose words look like they hold a password or a PIN, a card number or a full ID number, confirmed or not (item 378). A stored fact that is not whole is left
 out, and a shop's object that cannot be read is `memory_unavailable`, never an empty memory. Nam, Pim and Ton read it
 for every job ("Workers", below), and Buddy's chat for every message ("Chat", below).
 
@@ -1039,6 +1093,15 @@ and routines" board, newest fact first in each group:
   "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team knows it.
   What a customer said waits here too, as a row with no words and no buttons, so an operator cannot relay the owner's
   yes or Forget for it from the console.
+- "Kept, not used", with "Each one says why" on its band, shown only while the API names a fact `notUsed` (item 378),
+  whatever the fact's state. The console never shows such a fact's words: its loader drops them as the read arrives
+  (`withoutNotUsedWords` in `apps/web/src/ops/console/redact.ts`), as it drops what a customer said, since they are the
+  owner's to see on the owner's own screens. The row says a fact is kept there with its words not shown, where it came
+  from, the reason in the kind's words, a "Not used" tag and Forget, which the operator relays by the fact's id and whose
+  question says the team already does not use it. A `notUsed` the console does not know is said as a reason it cannot
+  show, never as used, and its words are dropped too. What a customer said shows here as a row with no words, the reason
+  and no buttons. The words still travel in the read's answer, as a customer's do, until the API offers a read without
+  them.
 - "Tell Buddy something to remember", a box with a "Remember" button that sends `remember`, and a count of the 280
   characters it takes.
 
@@ -1876,7 +1939,7 @@ LINE has its 200.
 | `POST /v1/admin/pilot/owner-line/account` | `{ channelId, botUserId, channelSecret, channelAccessToken, basicId? }` | `OwnerLineAccount`. 400 `invalid_request` for anything LINE could not use, 503 `not_configured` without `PUBLIC_API_ORIGIN` |
 | `POST /v1/admin/pilot/owner-line/link-codes` | `{ tenant }` | `{ code, expiresAt }`. 403 `{ "error": "feature_disabled", "feature": "ownerLine" }` while off, 409 `account_not_set` before the account exists, 503 `not_configured` without `APPROVAL_LINK_SECRET` |
 | `POST /v1/admin/pilot/owner-line/unlink` | `{ tenant }` | `{ unlinked: boolean }`: false when no owner was linked |
-| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` or `card_sending` |
+| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` (also for a reply a removal of its member names, item 373) or `card_sending`, 503 `card_unavailable` when the reply's records or the removals' outbox cannot be read |
 
 The routes naming a shop answer 400 `tenant_required`, 404 `shop_not_found` and 404 `tenant_deleted` as the other
 operator routes do.
@@ -1942,12 +2005,19 @@ type OwnerCard = {
     stalled past its 2-minute claim and was taken over can neither send nor overwrite what the newer push recorded.
   - It is one Flex Message bubble: the shop's name, the customer's name and message, the draft, and one button that
     opens the approval page. The texts are clipped to 500 characters, since the page shows them in full. Its
-    `altText` is plain: "{shop}: Nam drafted a reply to {customer}. It waits for your OK."
+    `altText` (LINE's lock-screen and chat-list notification preview) is plain "Something needs you", never naming the
+    customer, workspace, message or amount.
   - Every push of one card to one owner link carries one retry key, made from the shop, the action id and the owner
     link, so a new owner's card is never taken by LINE for the one the owner before had. It is never the action id
     itself, which the shop's own channel uses for the customer's reply.
   - LINE's answers settle it: 2xx, or 409 with `x-line-accepted-request-id`, is `sent`; any other 4xx is `failed`
     (nothing arrived); a 5xx, a timeout or a network error is `unknown`.
+  - A card is not pushed for a reply whose member the owner removed before the push read the shop's removals' outbox
+    (item 373, "A removed member's asks"), even when the sweep has not withdrawn it in its task yet: for a reply a team
+    member may have asked, the push reads the outbox just before it claims the card, and a removal of the member who
+    asked refuses it `reply_not_waiting`; an outbox that cannot be read refuses it 503 `card_unavailable`. Either way
+    nothing is pushed. A removal written after that read may still find the card pushed, and the owner's press then
+    finds the reply withdrawn.
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
@@ -2119,7 +2189,14 @@ lookup's backfill runs), one of its tasks or its people cannot be read, never a 
 // WireRecord and WireStanding are approval-core's wire JSON (packages/approval-core/src/wire.ts).
 type Approvals = {
   state: "open" | "recent";
-  approvals: { taskId: string; record: WireRecord; standing: WireStanding; passedOn?: PassedOnNote }[];
+  approvals: { taskId: string; record: WireRecord; standing: WireStanding; passedOn?: PassedOnNote; withdrawal?: AskWithdrawal }[];
+};
+
+// A request withdrawn because the owner removed the team member who asked it (item 373), on that request only.
+type AskWithdrawal = {
+  reason: "member_removed";
+  member: string;  // the member's roster id: nam, pim or ton
+  at: string;      // when the member was removed
 };
 
 type PassedOnNote = {
@@ -2189,9 +2266,9 @@ Answers:
 | 405 | `{ error: "method_not_allowed" }` | Anything but `POST` |
 | 409 | `{ error: "already_decided", result, action }` | Someone decided first: `result.decision` says who (`decidedBy`, `role`) and when |
 | 409 | `{ error: "changed", result }` | The request moved on: `result.currentRevision` is the one to show |
-| 409 | `{ error: "superseded", result }` | `result.reason`: `attempt_ended`, `turn_ended` or `withdrawn` |
+| 409 | `{ error: "superseded", result }` | `result.reason`: `attempt_ended`, `turn_ended` or `withdrawn`; with `withdrawal` (`AskWithdrawal`, above) when the request was withdrawn because the owner removed its member (item 373) |
 | 410 | `{ error: "expired", result }` | Past the request's expiry: `result.expiredAt` |
-| 503 | `{ error: "approvals_unavailable" }` and others | The shop's approval lookup or index, a task or the shop's people could not be read |
+| 503 | `{ error: "approvals_unavailable" }` and others | The shop's approval lookup or index, a task or the shop's people could not be read, or, for a request a team member asked, the lookup's record of removed members' asks (nothing is decided then) |
 
 `result` is approval-core's `DecideResult` as the task object answered it. Every refusal of approval-core's also
 carries `action`, where the action stands, so a second decision can show what happened to it.
@@ -2209,7 +2286,10 @@ order and the order of refusals are the ones above, and the desktop and the web 
   browser write and an append of Ton's books all open there. Before it opens one, it writes the request's entry into its
   shop's lookup, as the create route writes a task into the index before making it. When the entry cannot be written,
   nothing is opened and the asker gets 503 `approvals_unavailable` (the operator's `POST /v1/admin/pilot/replies` answers
-  it as it comes; a worker's `ask` is refused with it), so the shop can always find every request it has. The task object
+  it as it comes; a worker's `ask` is refused with it), so the shop can always find every request it has. An entry for a
+  team member the owner removed is refused 409 `member_off` in the same write (item 373), so a job of theirs still
+  running asks nothing new; and a night reply whose routine the owner deleted before its entry was written is refused
+  409 `routine_gone`, since whose ask it is can no longer be known, so it never opens as nobody's. The task object
   opens the request only within a minute of writing its entry, and refuses after that.
 - **`state=open`** reads only the tasks the lookup says may hold an open request, and asks each only for those requests
   (`GET /requests?id=…` on the task object, at most 100 to a call). What it finds settled leaves the open set for the
@@ -2226,6 +2306,31 @@ order and the order of refusals are the ones above, and the desktop and the web 
   the next read of the request's own task, which moves the entry to the settled list. Both are final (approval-core
   settles a request once, an expiry is a fixed time, and an attempt that stopped holding its task never holds it again),
   so a request is read once more for `open` after it leaves it, and never again.
+- **A removed member's asks** (item 373, `apps/api/src/member-asks.ts`). Each entry keeps who asked: the member whose
+  job asked it, or whose routine claimed a night reply; a plain proposal (an operator's reply) is no member's ask, and an
+  entry written before this keeps no asker. The lookup answers the entry's asker to the task, which binds it to the
+  request's action as it opens (`askedBy`), so a night reply stays its member's ask even once the routine that claimed it
+  is deleted; one whose routine was deleted before it opened never opens (`routine_gone`, above). `POST /v1/team/remove` names, in its own transaction, every open entry of the member's or with no asker in
+  the lookup's outbox, with every routine of the member's and the removal's time. The Worker then works through the
+  outbox, 25 requests at a time (`ENDING_PAGE`), after the removal and on each approvals read while any are left, in a
+  round: each step starts after the last request the step before it read and comes round to the start, so a request
+  whose task cannot be read is tried again next round and never holds up the ones after it. It asks each request's own
+  task to withdraw it through approval-core (`withdrawTransition`), and the task does so only for a request that member
+  asked (its `askedBy`; for an action from before askers were bound, its attempt's member or one of the member's
+  routines' claim) and that still waits. The record turns `withdrawn`; its action stays proposed, with `withdrawal`
+  (`AskWithdrawal`, above), and never begins, and the task pings the shop's live feed only then. A request already
+  decided, expired or superseded stays as it is, and so does another member's. The log gets `approval.superseded` with
+  `reason: "member_removed"` and the member's `memberId`, once for each request, written as its record leaves the outbox;
+  a report names the removal by its member and time, so a late report about an earlier removal of the member never ends
+  a later one's record. A task that does not hold the request yet keeps it in the outbox for ten minutes after its entry
+  was written. A decision that reads after the removal (a session's, the link's, the old action route's, an allowance's
+  settle) reads the outbox before it decides and withdraws the request in its own transaction, so approval-core refuses
+  it as `superseded`, reason `withdrawn`, wherever the sweep has got to; when the outbox cannot be read, it decides
+  nothing and answers 503 `approvals_unavailable` (the link's 503 is `decision_unavailable`). A decision whose read of
+  the outbox came before the removal committed may still settle the request, once; the sweep then finds it decided and
+  leaves it. The old action route answers a withdrawn reply 409 `withdrawn` before it looks at the reply's expiry.
+  Adding the member again reopens nothing: a withdrawn request is final, and the outbox names only the entries that
+  existed at the removal. While the member is off, a reply routine of theirs is covered by no allowance.
 - **Scope.** Readers see only entries whose task is in the shop's index, and each task is read with only the shop's
   tenant. An entry planted in one shop's lookup never shows or decides another shop's request: a task outside the index
   is never read, and a task of another shop answers as if it held nothing.
@@ -3032,15 +3137,21 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 | `GET /v1/admin/routines` | `?tenant=` | `RoutinesView` |
 | `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member? }` | `{ routine: Routine }`, switched on |
 | `POST /v1/admin/routines/pause` | `{ tenant, routineId }` | `{ routine }`. Pausing a paused routine changes nothing and logs nothing |
-| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now |
+| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; clears `pausedReason`) |
 | `POST /v1/admin/routines/remove` | `{ tenant, routineId }` | `{ removed: routineId }`: the routine, its runs and its clock go |
 | `POST /v1/admin/team/pause` | `{ tenant }` | `{ team: Team }`: Pause everyone |
 | `POST /v1/admin/team/resume` | `{ tenant }` | `{ team }` |
 
 The shop's own session (the lifted auth's, whose tenant is the shop) has the same routes for its own shop, with no
-`tenant` in the body (a body that names one is refused): `GET /v1/routines`, `POST /v1/routines`,
-`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`), the three removal steps below, and
-`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). The session's read also lists the first-week questions the owner has
+`tenant` in the body (a body that names one is refused): `GET /v1/routines`, `GET /v1/routines/runs?routineId=` (up to
+the newest 10 runs, `RECENT_RUNS_LIMIT`, newest first, while storage keeps up to 30; 404 `not_found` for a routine the
+shop does not have, `no-store`), `POST /v1/routines`,
+`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`; resume is 409 `member_off` while the
+routine's member is not on the team), the three removal steps below, and
+`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). Each routine in `RoutinesView` includes `recentRuns` (up to the
+newest 10 runs, newest first, each with optional partial delivery `progress: { sent, total }`), `pausedWithEveryone`
+(true when enabled while `team.paused` is true), and `pausedReason: "member_removed"` when turned off automatically on
+member removal (item 365). The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
 key; a helper's session answers 403 `owner_only`, because the team's routines are the owner's; and a person's own
@@ -3076,7 +3187,7 @@ no operator route:
 | `POST /v1/team/add` | `{ member, addId?, expectedShop? }` (`member` is `nam`, `pim` or `ton`; optional `addId` matching `/^[a-zA-Z0-9._-]{1,64}$/`) | `{ team: Team, alreadyAddedByThisRequest?: true }`; 400 `invalid_request` (bad member, bad `addId`, bad `expectedShop`, `tenant`, or any other key); 409 `shop_mismatch` when `expectedShop` does not match the session's shop; replaying an `addId` succeeds only when it matches the member's current `addId` (returning 200 with `alreadyAddedByThisRequest: true` and writing no duplicate audit entry), while any request without `addId` or with a nonmatching `addId` (including a previously retained `addId` after a re-add) returns 409 `already_on` when the member is on, and 409 `already_decided` applies only while the member is off when a retained `addId` is resubmitted (retention in `pastAddIds` is bounded to the last 32 retained IDs per member, so replay protection covers only retained IDs, not permanently); 409 `{ error: "member_limit", limit }` when the shop's configured `memberLimit` is full (item 327b); logged `team.member_added` with `{ memberId }` |
 | `POST /v1/team/removal` | `{ member, expectedShop? }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team`; 409 `shop_mismatch` |
 | `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve, expectedShop? }` | `{ decision }`, settled once by the owner; 409 `shop_mismatch` |
-| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone (and its `addId`) goes with it |
+| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, a member paused alone (and its `addId`) goes with it, and any enabled routine owned by the member turns off in the same transaction (`paused: true`, `pausedReason: "member_removed"`, logged `routine.paused` with `reason: "member_removed"`; routines already paused by hand stay as they were; item 365). The member's requests that still wait for the owner end (item 373; "A removed member's asks" under "How the shop's approvals are found"), and the answer stays `{ team }` |
 | `POST /v1/team/member/pause` | `{ member, expectedShop? }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
 | `POST /v1/team/member/resume` | `{ member, expectedShop? }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
 
@@ -3135,14 +3246,20 @@ where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the 
 claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
 ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
 `POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
-routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
-reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
-its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
-`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
-`allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
-the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
-400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed
-reply.
+shop's removals' outbox (item 373, "A removed member's asks"), withdrawing the reply in its own transaction when a removal of the
+member who asked names it, and then the routine's current allowance from the routine's own record (the shop object's
+`GET /routines/allowance`, for the routine the reply's claim names), the last read before the settle. It hands approval-core's
+`settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a Turn off and on
+again, that lands after the runner's read, even while the task reads the outbox, answers `{ settled: false, reason: "revoked" |
+"changed" }` and settles nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), so a removal
+written before the allowance's read settles nothing either, unless it landed after the outbox's read and the member was added
+again before the allowance's; and approval-core refuses a reply already withdrawn. A read that fails settles nothing and answers
+503: `approvals_unavailable` for the outbox, `routines_unavailable` for the allowance (a withdrawal made before it is still told to
+the shop's feed). A covered reply settles once through the same `settleSync` a press uses, decided by `allowance:<id>` as the
+owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine, the allowance and the
+reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than 400 characters, money
+words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed reply, except one a
+removal of its member names ("Owner messages on LINE", Cards).
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
@@ -3349,9 +3466,17 @@ made from (null for none), and each question with its answer as the team now kno
 type Question = {
   id: string;                    // "q1", "q2", ...
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string;
+    notUsed?: "looks_like_password" | "looks_like_card_number" | "looks_like_id_number" } | null;
 };
 ```
+
+An answer is read back from what the team knows: `text` is the fact's words, null once the owner had the team forget it.
+`notUsed` is there only when the team keeps that fact but does not use it, because its words, kept before item 364, look
+like they hold one of these (item 378, "Facts kept before item 364" above): the kind, worked out from the words on the
+way out as on the memory routes, never stored. The console's First week tab then says the question is answered and the
+answer kept, not used, with the reason, and never shows the words: its loader drops them
+(`withoutNotUsedAnswerWords`). A new answer never has `notUsed`, since memory refuses such words.
 
 **`POST /v1/admin/questions/answer`** with `{ tenant, questionId, text }`: the owner's answer, relayed by the
 operator. It becomes the owner's own fact through memory's `remember` (confirmed at once, the owner its source), and the
@@ -3832,9 +3957,10 @@ no session 401 `unauthorized`, another method 405, and a store that does not ans
 ### Asking for the deletion link
 
 **`POST /v1/shops/deletion`** with the person's sign-in (the lifted auth's session, whose `email` is the verified address)
-and exactly `{ shop }`. It deletes nothing: it opens the workspace's deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
-and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), and mails its link to
-that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
+and exactly `{ shop }`. It deletes nothing: it opens a new workspace deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
+and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), except when it
+reuses an already-pending confirmation for this account (such as a stalled 24-hour account-deletion confirmation), which
+retains its original lifetime, and mails its link to that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
 and is bound to the workspace and to the account that asked: deciding it checks that account is still the workspace's
 linked owner (`claimDeletion`), and is 404 `link_invalid` otherwise. The link never appears in an answer, a log or a URL
 the API logs; the mail is sent with the idempotency key `workspace-deletion/<confirmation>/<nonce>`.
@@ -4410,11 +4536,18 @@ settles and consumes a server approval too (item 175); calling the API directly 
 - `GET /v1/artifacts` answers `{ publishing, artifacts }` with `cache-control: no-store`. `publishing` is `"on"`,
   `"feature_disabled"` or `"artifact_origin_not_configured"`, so the desktop can say why it cannot publish before it sends
   anything. `artifacts` is newest first: `{ id, title, kind, bytes, createdAt, url }`, `createdAt` in Unix milliseconds,
-  `url` null while no origin is set. Listing stays open while publishing is off.
-- `POST /v1/artifacts` with exactly `{ title, kind, text }`: `title` 1 to 120 characters once trimmed with no control or
+  `url` null while no origin is set, and `source` (below) on a page that has one. Listing stays open while publishing is off.
+- `POST /v1/artifacts` with exactly `{ title, kind, text }`, or `{ title, kind, text, source }` for a page published from
+  something the team made: `title` 1 to 120 characters once trimmed with no control or
   line-separator character (400 `invalid_title`), `kind` `"html"` or `"markdown"` (400 `invalid_kind`), `text` not empty
   (400 `invalid_text`) and at most 128 KiB in UTF-8 bytes (413 `{ error: "too_large", max: 131072 }`), so that with JSON's
-  escaping of quotes and line breaks the body fits the desktop's 256 KiB request (the desktop checks the whole body too). Then 403
+  escaping of quotes and line breaks the body fits the desktop's 256 KiB request (the desktop checks the whole body too).
+  `source` (item 1132a) names which made item, and which version of it, the page is: exactly `{ made, at }`, `made` the item's
+  id, 1 to 200 letters, digits, `.`, `_`, `:` or `-` (a kept item's id or a task's draft, the made list's own id rule), and
+  `at` when that item last changed, a whole number of Unix milliseconds from 0 up to 2^53 - 1. Any other `source`, `null` or
+  a missing or extra field included, is 400 `invalid_source`, and so is a bundle of skills with any `source`, since a bundle
+  is never something the team made. A link published without one, every link made before item 1132a included, has no `source` and lists, opens and exports as
+  before. Then 403
   `{ error: "feature_disabled", feature: "artifactLinks" }` while the switch is off, 503 `artifact_origin_not_configured`
   while no usable origin is set, and 409 `{ error: "too_many", max: 50 }` once the shop holds 50 links. Answers
   `{ artifact }` as listed, with `cache-control: no-store`. Nothing is stored for any refusal.
@@ -4432,7 +4565,7 @@ settles and consumes a server approval too (item 175); calling the API directly 
   shop wipe. All three steps remain open with the publishing switches off and apply equally to skill links.
 
 Each publish and removal writes an audit entry, `artifact.published` or `artifact.removed`, naming the link by its id
-(`artifactId`, an `art-…` id), never its title, its text or the link. The id is not the link's secret.
+(`artifactId`, an `art-…` id), never its title, its text, its source or the link. The id is not the link's secret.
 
 **A link** is `<ARTIFACT_ORIGIN>/a/<shop>.<secret>`: `<shop>` is the shop's TenantObject id (its 32 bytes in base64url, 43
 characters), so the Worker reaches the shop's object with no lookup anywhere global and no tenant in a public address (an
@@ -4460,10 +4593,12 @@ at once) and `no-store` on anything else. HTML is served as `text/html; charset=
 set. A method other than GET answers 405 with `allow: GET`. An unknown link, a removed one, a deleted shop's, and every link
 while the switch is off answer the same 404 (`Not found`, `text/plain`), so nothing tells them apart. The Worker keeps its
 read of the switch for 30 seconds, so a busy page never wakes the AuthObject on every visit; turning the switch off stops
-every link within that. A visit writes nothing: opens are not counted.
+every link within that. A visit writes nothing: opens are not counted. Nothing of a link's record but the page is served
+there: a page's `source` is the owner's alone.
 
-**Export and deletion.** The tenant export carries `artifacts`, each `{ id, title, kind, bytes, createdAt, text }`, without
-its link: an export is a file the owner keeps and may pass on, and a live link in it would open the page for whoever reads it.
+**Export and deletion.** The tenant export carries `artifacts`, each `{ id, title, kind, bytes, createdAt, text }`, and
+`source` on a page that has one, without its link: an export is a file the owner keeps and may pass on, and a live link in it
+would open the page for whoever reads it.
 The tenant wipe removes every record, text and way in, so no link of a deleted shop opens again.
 
 **Not built yet.** Rendering Markdown on the server; a way for someone who is not the owner to report a link (the owner must
@@ -4544,8 +4679,9 @@ headers, removal, export and deletion), with a kind of its own, `skills`, and a 
 `SKILL_LINKS`, which no environment sets): a bundle is published and read only while `skillLinks` and `artifactLinks` are both on,
 so the operator can allow pages and not skills.
 
-**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }`, where `skills` is 1 to 20 skills, each
-exactly `{ name, files }`, and each file exactly `{ path, text }`:
+**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }` (one with a `source` as well is 400
+`invalid_source`, item 1132a), where `skills` is 1 to 20 skills, each exactly `{ name, files }`, and each file exactly
+`{ path, text }`:
 
 - `name` is the folder the skill is installed as: 1 to 64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit, never `..`.
   No two names of a bundle are equal in any letter case.
@@ -4885,7 +5021,7 @@ approval flow above.
 **What reaches the model.** Built by `@manut/agent-prompts` (`buildBuddyChat`) for `claude-haiku-5-5` with at most 1,024 output
 tokens: Buddy's short instructions (that it only talks and starts nothing, and that the owner's own messages are the only
 instructions), naming the shop by its name, masked and on one line; the shop's usable facts (`usableFacts`: confirmed ones only,
-so a customer's fact still waiting never goes), fenced between the lines `<<<shop-facts` and `shop-facts>>>`, one fact a line, each marked `[customer]` (a customer's words,
+so a customer's fact still waiting never goes, nor one kept before item 364 whose words look private, item 378), fenced between the lines `<<<shop-facts` and `shop-facts>>>`, one fact a line, each marked `[customer]` (a customer's words,
 which the owner confirmed and which are still only what the customer said) or `[shop]`; the thread's latest turns; and the
 owner's message. The owner's message is the words, then, when `sentOnFrom` is given, a blank line and the mark, then, when `note` is
 given, a blank line and the note. The mark is two lines: `[Manut AI: the words above came from the conversation "<title>"]` and
@@ -4993,7 +5129,10 @@ over the cap 413. Through the web route `shop` is the only extra key, and `tenan
 
 - The owner: the waiting approvals as `GET /v1/approvals?state=open` lists them (each request's detail, its fields of ids
   and hashes left out, and a note a helper passed on with it), the chat's thread titles and messages (a message's words and
-  its file's name), the routines' names, and every remembered fact, waiting ones included.
+  its file's name), the routines' names, and every remembered fact, waiting ones included, and those the team keeps but does
+  not use (item 378), which are found by their words so the owner can find them and forget them. A fact's snippet is masked
+  as every snippet is (below), which hides a key or a `password:` value but not a card or ID number, words the owner's own
+  memory screens show too, and a hit never says whether the team uses the fact.
 - A helper: the waiting approvals alone, as their own `GET /v1/approvals` lists them, so an append of the books carries only
   what a helper may see. The chat, routines and memory are the owner's (`owner_only` on their routes): `scope=chat`,
   `routines` or `memory` from a helper is 403 `owner_only`, and `all` never reads them.

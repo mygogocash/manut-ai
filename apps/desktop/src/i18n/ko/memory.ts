@@ -57,4 +57,10 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.refuse.kept_looks_like_password": "그 내용에 비밀번호나 PIN이 들어 있는 것 같아요. 팀이 아직 기억하고 있지만 쓸 수는 없어요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있기 때문이에요. ‘잊기’를 누른 다음, 필요하면 비밀번호나 PIN을 빼고 다시 알려 주세요.",
   "memory.refuse.kept_looks_like_card_number": "그 내용에 카드 번호가 들어 있는 것 같아요. 팀이 아직 기억하고 있지만 쓸 수는 없어요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있기 때문이에요. ‘잊기’를 누른 다음, 필요하면 카드 번호를 빼고 다시 알려 주세요.",
   "memory.refuse.kept_looks_like_id_number": "그 내용에 신분증 번호 전체가 들어 있는 것 같아요. 팀이 아직 기억하고 있지만 쓸 수는 없어요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있기 때문이에요. ‘잊기’를 누른 다음, 필요하면 신분증 번호를 빼고 다시 알려 주세요.",
+  "memory.notUsed.title": "기억하지만 쓰지 않는 내용",
+  "memory.notUsed.note": "이유는 항목마다 적혀 있어요",
+  "memory.notUsed.tag": "쓰지 않음",
+  "memory.notUsed.other": "팀이 이 내용을 아직 기억하고 있지만 쓰지 않아요. 이유는 이 버전의 앱에서 보여 줄 수 없어요. 필요 없으면 ‘잊기’를 눌러 주세요.",
+  "memory.notUsed.forgetAsk": "잊을까요? 팀은 이미 이 내용을 쓰지 않고, 잊으면 완전히 지워져요. 나머지 내용이 아직 필요하면 비밀번호나 번호를 빼고 팀에 다시 알려 주세요.",
+  "memory.notUsed.forgetAskOther": "잊을까요? 팀은 이미 이 내용을 쓰지 않고, 잊으면 완전히 지워져요.",
 };

@@ -56,6 +56,11 @@ describe("why Share cannot be used yet", () => {
     expect(draw({ state: { kind: "switched_off" } })).toContain('data-testid="art-open-settings"');
     expect(blockedReason({ kind: "ready", shop: "s", publishing: "on" })).toBeNull();
     expect(shareDisabled(draw({}))).toBe(false);
+    // Holding the page while an inline link Stop sharing ask is open disables Share, Share skills and Remove.
+    const heldHtml = draw({ links: [LINK], held: true, onShareSkills: () => {} });
+    expect(shareDisabled(heldHtml)).toBe(true);
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-share-skills"/.test(heldHtml)).toBe(true);
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-remove"/.test(heldHtml)).toBe(true);
   });
 
   it("waits for the switch, then the runtime, then the sign-in, before anything is read", () => {
@@ -94,6 +99,15 @@ describe("the ask", () => {
     const text = words(draw({ links: [LINK], ask: { kind: "remove", id: "r1", plan: { shop: "s", id: LINK.id, title: LINK.title, url: LINK.url } } }));
     expect(text).toContain("Remove the link to “Menu”?");
     expect(text).toContain("This cannot be undone.");
+  });
+
+  it("shows which made item and version a share ask is for when the plan carries a source, and omits it for a local file", () => {
+    const without = draw({ ask: { kind: "share", id: "a1", plan: PLAN } });
+    expect(without).not.toContain('data-testid="art-ask-source"');
+    const sourced: SharePlan = { ...PLAN, source: { made: "made-1", at: NOW / 1000 - 3600 } };
+    const withSource = draw({ ask: { kind: "share", id: "a2", plan: sourced } });
+    expect(withSource).toContain('data-testid="art-ask-source"');
+    expect(words(withSource)).toContain("From “Opening hours” · version of 25 November");
   });
 });
 

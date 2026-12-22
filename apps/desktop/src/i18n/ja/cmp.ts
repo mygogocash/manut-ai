@@ -28,4 +28,8 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.asFileRoom": "この文章をファイルとして添付する余地がありません。入力欄にはすでに {n} 個のファイルがあります。1 つ外してからもう一度お試しください。",
   "cmp.asFileOne": "ここでは 1 通につきテキストファイルを 1 つ送れます。この入力欄にはすでに 1 つあります。先に送信するか、外してください。",
   "cmp.asFileLong": "Manut が読めるファイルは最大 {max} 文字で、この文章はそれより長くなっています。短くするか、分けて送ってください。",
+  "cmp.replyDest": "{place} に返信",
+  "cmp.replyDestPlaceholder": "{place} に返信を入力",
+  "cmp.removeDest": "返信先 {place} を外す",
+  "cmp.newThreadDest": "{bot} との新しいチャット",
 };

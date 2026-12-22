@@ -388,12 +388,27 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
  *  developer's view shows the pane at once, from what main already published. */
 export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null, acts = false, heldList = NO_HELD_LIST, heldSends = null }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null; acts?: boolean; heldList?: HeldList; heldSends?: HeldSends | null }) {
   const withPane = showsCode(codeView) && !!pane && !!view.side;
+  // When main switches from Developer to Simple while focus was inside the detached pane, move focus cleanly to the composer
+  // (or Return button) so keyboard focus is never left on document.body (UX G05, #1113).
+  const hadPane = useRef(withPane);
+  useLayoutEffect(() => {
+    const dropped = hadPane.current && !withPane;
+    hadPane.current = withPane;
+    if (!dropped) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    (document.getElementById(BOX_FIELD) ?? document.querySelector<HTMLElement>('[data-testid="second-return"]'))?.focus();
+  }, [withPane]);
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
       <header className="lane-head">
         <h1 className="second-title lane-title" title={view.title} data-testid="second-title">
           {view.title}
         </h1>
+        {/* Read-only view indicator: detached windows follow the main window's Mac-account preference and never mutate it. */}
+        <span className="lane-view-ro" data-testid="second-code-view" data-code-view={codeView} title={t("lane.viewSwitch.detachedTip")}>
+          {t(showsCode(codeView) ? "room.view.developer" : "room.view.simple")}
+        </span>
         <button type="button" className="lane-act" disabled={state.returning || waiting} data-testid="second-return" onClick={() => void actions.giveBack()}>
           {state.returning ? t("second.returning") : t("second.return")}
         </button>
