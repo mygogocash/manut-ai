@@ -1,0 +1,193 @@
+/* Menu price check review panel inside Artifacts (UX D02, #1159). */
+.mpr-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mpr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpr-title {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.mpr-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.mpr-summary-muted {
+  color: var(--aui-muted);
+}
+
+.mpr-boundary {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+.mpr-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mpr-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mpr-row[data-status="unresolved"] {
+  border-color: var(--aui-warn);
+}
+
+.mpr-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.mpr-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mpr-prices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpr-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mpr-cell-label {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+
+.mpr-cell-val {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mpr-reason {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+
+.mpr-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mpr-drawer {
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mpr-drawer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpr-drawer-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.mpr-drawer-warn {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-warn);
+  background: var(--aui-subtle);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.mpr-prior {
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  border: 1px solid var(--line);
+  background: var(--aui-subtle);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+@media (max-width: 560px) {
+  .mpr-panel {
+    padding: 10px;
+  }
+
+  .mpr-prices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
