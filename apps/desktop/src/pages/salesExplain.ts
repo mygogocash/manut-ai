@@ -30,13 +30,189 @@ import {
 import { draftGen, onDraftGen, onShopMoved } from "../app/draftScope";
 import { maskSecrets } from "../lib/secrets";
 import type { MadeItem } from "../runtime/made";
-import {
-  PRACTICE_SALES_DATE,
-  PRACTICE_SALES_RECEIPTS,
-  PRACTICE_SALES_SOURCES,
-  PRACTICE_SALES_TIME_ZONE,
-  practiceSalesFeed,
-} from "../runtime/mock/host";
+import { MADE_SHOP } from "../runtime/setting";
+
+// Kept alongside salesExplain rather than imported from `runtime/mock/host.ts` so the lazy ArtifactsPage chunk never
+// statically pulls `runtime/mock/host.ts` out of Practice mode's dedicated lazy `assets/mock-*.js` chunk.
+const HELPED_PRACTICE_SHOP = "practice:ran-pa-noi";
+
+const bkkMs = (y: number, m: number, d: number, h: number, mi: number) => Date.UTC(y, m - 1, d, h - 7, mi);
+
+export const PRACTICE_SALES_DATE = "2026-12-21";
+export const PRACTICE_SALES_TIME_ZONE = DEFAULT_TIME_ZONE;
+
+export const PRACTICE_SALES_SOURCES: readonly SalesReportingSource[] = Object.freeze([
+  { id: "src-line", name: "LINE OA", channel: "line", status: "included" },
+  { id: "src-shopee", name: "Shopee", channel: "shopee", status: "included" },
+  { id: "src-lazada", name: "Lazada", channel: "lazada", status: "included" },
+  { id: "src-pos", name: "Counter POS", channel: "shop", status: "included" },
+]);
+
+export const PRACTICE_SALES_RECEIPTS: readonly SalesReceiptInput[] = Object.freeze([
+  {
+    id: "RCP-20261221-001",
+    channel: "line",
+    amountSatang: 28_500,
+    at: bkkMs(2026, 12, 21, 0, 5),
+    sourceId: "src-line",
+    sourceName: "LINE OA",
+    summary: "Morning brew set (LINE order)",
+    sourceExcerpt: "LINE OA order #RCP-20261221-001 · Confirmed 00:05 ICT · Paid ฿285.00",
+  },
+  {
+    id: "RCP-20261221-002",
+    channel: "shop",
+    amountSatang: 14_550,
+    at: bkkMs(2026, 12, 21, 8, 15),
+    sourceId: "src-pos",
+    sourceName: "Counter POS",
+    summary: "Iced Thai tea and toast",
+    sourceExcerpt: "POS register #1 · Slip RCP-20261221-002 · Settled 08:15 ICT · ฿145.50",
+  },
+  {
+    id: "RCP-20261221-003",
+    channel: "line",
+    amountSatang: 42_000,
+    at: bkkMs(2026, 12, 21, 9, 30),
+    sourceId: "src-line",
+    sourceName: "LINE OA",
+    summary: "Office snack box (6 packs)",
+    sourceExcerpt: "LINE OA order #RCP-20261221-003 · Confirmed 09:30 ICT · Paid ฿420.00",
+  },
+  {
+    id: "RCP-20261221-004",
+    channel: "shopee",
+    amountSatang: 36_525,
+    at: bkkMs(2026, 12, 21, 10, 12),
+    sourceId: "src-shopee",
+    sourceName: "Shopee",
+    summary: "Roasted house beans 500g",
+    sourceExcerpt: "Shopee settlement #RCP-20261221-004 · 10:12 ICT · Net receipt ฿365.25",
+  },
+  {
+    id: "RCP-20261221-005",
+    channel: "shop",
+    amountSatang: 19_975,
+    at: bkkMs(2026, 12, 21, 11, 5),
+    sourceId: "src-pos",
+    sourceName: "Counter POS",
+    summary: "Counter lunch combo",
+    sourceExcerpt: "POS register #1 · Slip RCP-20261221-005 · Settled 11:05 ICT · ฿199.75",
+  },
+  {
+    id: "RCP-20261221-006",
+    channel: "lazada",
+    amountSatang: 54_000,
+    at: bkkMs(2026, 12, 21, 12, 40),
+    sourceId: "src-lazada",
+    sourceName: "Lazada",
+    summary: "Gift tin assortment (2 boxes)",
+    sourceExcerpt: "Lazada order #RCP-20261221-006 · Settled 12:40 ICT · Paid ฿540.00",
+  },
+  {
+    id: "RCP-20261221-007",
+    channel: "line",
+    amountSatang: 31_250,
+    at: bkkMs(2026, 12, 21, 13, 20),
+    sourceId: "src-line",
+    sourceName: "LINE OA",
+    summary: "Afternoon cake slice bundle",
+    sourceExcerpt: "LINE OA order #RCP-20261221-007 · Confirmed 13:20 ICT · Paid ฿312.50",
+  },
+  {
+    id: "RCP-20261221-008",
+    channel: "shopee",
+    amountSatang: 48_000,
+    at: bkkMs(2026, 12, 21, 14, 45),
+    sourceId: "src-shopee",
+    sourceName: "Shopee",
+    summary: "Drip coffee sampler (3 boxes)",
+    sourceExcerpt: "Shopee settlement #RCP-20261221-008 · 14:45 ICT · Net receipt ฿480.00",
+  },
+  {
+    id: "RCP-20261221-009",
+    channel: "shop",
+    amountSatang: 22_500,
+    at: bkkMs(2026, 12, 21, 16, 10),
+    sourceId: "src-pos",
+    sourceName: "Counter POS",
+    summary: "Takeaway pastries",
+    sourceExcerpt: "POS register #2 · Slip RCP-20261221-009 · Settled 16:10 ICT · ฿225.00",
+  },
+  {
+    id: "RCP-20261221-010",
+    channel: "lazada",
+    amountSatang: 39_700,
+    at: bkkMs(2026, 12, 21, 18, 5),
+    sourceId: "src-lazada",
+    sourceName: "Lazada",
+    summary: "Matcha tin and whisk pack",
+    sourceExcerpt: "Lazada order #RCP-20261221-010 · Settled 18:05 ICT · Paid ฿397.00",
+  },
+  {
+    id: "RCP-20261221-011",
+    channel: "line",
+    amountSatang: 45_500,
+    at: bkkMs(2026, 12, 21, 20, 30),
+    sourceId: "src-line",
+    sourceName: "LINE OA",
+    summary: "Evening dessert pre-order",
+    sourceExcerpt: "LINE OA order #RCP-20261221-011 · Confirmed 20:30 ICT · Paid ฿455.00",
+  },
+  {
+    id: "RCP-20261221-012",
+    channel: "shopee",
+    amountSatang: 31_500,
+    at: bkkMs(2026, 12, 21, 23, 55),
+    sourceId: "src-shopee",
+    sourceName: "Shopee",
+    summary: "Late-night bean refill",
+    sourceExcerpt: "Shopee settlement #RCP-20261221-012 · 23:55 ICT · Net receipt ฿315.00",
+  },
+]);
+
+export interface PracticeSalesFeed {
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly timeZone: string;
+  readonly sources: readonly SalesReportingSource[];
+  readonly receipts: readonly SalesReceiptInput[];
+  readonly authorized: boolean;
+}
+
+/** Read-only Practice reporting feed scoped by workspace: the owner's sample shop has 12 synthetic receipts
+ *  summing to 414,000 satang (฿4,140.00); the helped shop withholds restricted sources fail-closed; any newly
+ *  created practice shop has checked sources with verified zero sales. */
+export function practiceSalesFeed(shopId: string | null): PracticeSalesFeed {
+  if (shopId === HELPED_PRACTICE_SHOP) {
+    return {
+      fromDate: PRACTICE_SALES_DATE,
+      toDate: PRACTICE_SALES_DATE,
+      timeZone: PRACTICE_SALES_TIME_ZONE,
+      sources: PRACTICE_SALES_SOURCES.map((s) => ({ ...s, status: "restricted" as const })),
+      receipts: [],
+      authorized: false,
+    };
+  }
+  if (shopId && shopId.startsWith(MADE_SHOP)) {
+    return {
+      fromDate: PRACTICE_SALES_DATE,
+      toDate: PRACTICE_SALES_DATE,
+      timeZone: PRACTICE_SALES_TIME_ZONE,
+      sources: PRACTICE_SALES_SOURCES.map((s) => ({ ...s })),
+      receipts: [],
+      authorized: true,
+    };
+  }
+  return {
+    fromDate: PRACTICE_SALES_DATE,
+    toDate: PRACTICE_SALES_DATE,
+    timeZone: PRACTICE_SALES_TIME_ZONE,
+    sources: PRACTICE_SALES_SOURCES.map((s) => ({ ...s })),
+    receipts: PRACTICE_SALES_RECEIPTS.map((r) => ({ ...r })),
+    authorized: true,
+  };
+}
 
 export {
   CHANNELS,
