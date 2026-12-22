@@ -24,6 +24,8 @@ import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type Lin
 import { ResultRevisionCompare, type ResultRevisionNotice } from "./ResultRevisionCompare";
 import type { MenuPriceReviewState } from "./menuPriceCheck";
 import { versionLabelOf, type ResultRevisionThread } from "./resultRevisions";
+import { buildSalesReportViewModel, type SalesReportSnapshot } from "./salesExplain";
+import { SalesReportView } from "./SalesReportView";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
 /** How many rows keep the list's shape while it is read (the board's "Five skeleton rows"). */
@@ -61,6 +63,13 @@ export interface MadeViewProps {
   unreadIds?: ReadonlySet<string>;
   /** Revision comparison and acceptance wiring for Artifacts items (UX D01, #1158); absent draws no revisions panel. */
   revisions?: MadeRevisionsProps;
+  /** Sales total receipt breakdown wiring for sales summary artifacts (UX D03, #1160); absent draws no report panel. */
+  salesReport?: MadeSalesReportProps;
+}
+
+export interface MadeSalesReportProps {
+  reportFor: (item: MadeItem) => SalesReportSnapshot | null;
+  onRefresh?: (item: MadeItem) => void;
 }
 
 export interface MadeRevisionsProps {
@@ -583,6 +592,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
   // Focus goes back to the menu button whenever the rename form or the removal ask closes, whichever way it closed. If the item was
   // deleted, the canvas goes with it, and focus goes to the list.
   const menuBtn = useRef<HTMLButtonElement>(null);
+  const [salesOpenByItem, setSalesOpenByItem] = useState<Record<string, boolean>>({});
   const was = useRef(change?.kind ?? "idle");
   useEffect(() => {
     const before = was.current;
@@ -650,6 +660,30 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
             onCloseCompare={() => p.revisions?.onCloseCompare()}
             onReturnSource={() => p.revisions?.onReturnSource(item)}
           />
+        );
+      })()}
+      {p.salesReport && (() => {
+        const snapshot = p.salesReport.reportFor(item);
+        if (!snapshot) return null;
+        const salesOpen = salesOpenByItem[item.id] ?? true;
+        const permittedCount = salesOpen ? 0 : buildSalesReportViewModel(snapshot).explanation.receiptCount;
+        return (
+          <div className="sr-toggle-wrap">
+            <Button
+              kind="secondary"
+              aria-expanded={salesOpen}
+              onClick={() => setSalesOpenByItem((prev) => ({ ...prev, [item.id]: !salesOpen }))}
+              testId="made-sales-toggle"
+            >
+              {salesOpen ? t("books.toggleHide") : t("books.toggleShow", { n: permittedCount })}
+            </Button>
+            {salesOpen && (
+              <SalesReportView
+                snapshot={snapshot}
+                onRefresh={p.salesReport.onRefresh ? () => p.salesReport?.onRefresh?.(item) : undefined}
+              />
+            )}
+          </div>
         );
       })()}
       {p.links && <SharedSection item={item} nowMs={p.nowMs} links={p.links} readyLinks={p.readyLinks} />}
