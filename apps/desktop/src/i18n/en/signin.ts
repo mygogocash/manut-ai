@@ -9,4 +9,11 @@ export const signin = {
   "signin.group": "Sign in",
   "signin.on": "On now",
   "signin.noApi": "Signing in isn't set up on this computer yet. To work on your real account, open Settings, go to the Developer page and choose Connected.",
+  // Sign-in polite announcement and Sign out ask (item 370, flows/account.md)
+  "signin.announced": "Signed in",
+  "signin.signOut.title": "Sign out on this computer?",
+  "signin.signOut.body": "Your team keeps working. Only this computer is signed out.",
+  "signin.signOut.builds": "Kit's builds on this Mac will pause.",
+  "signin.signOut.stay": "Stay",
+  "signin.signOut.signingOut": "Signing out…",
 };

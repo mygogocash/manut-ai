@@ -35,10 +35,22 @@ export interface EmailSignInViewProps {
   held: boolean;
   formRef?: Ref<HTMLFormElement>;
   onEmail: (text: string) => void;
+  /** leaving the Email box validates a non-empty address at once (item 370) */
+  onEmailBlur?: () => void;
   onCode: (text: string) => void;
   onSend: () => void;
   onSignIn: () => void;
   onAnother: () => void;
+}
+
+/** Persistent polite live region that announces "Signed in" once a sign-in lands (item 370, flows/account.md).
+ *  Kept mounted and empty before the sign-in completes so screen readers always announce the transition. */
+export function SignInLive({ announced }: { announced: boolean }) {
+  return (
+    <span className="vh" role="status" aria-live="polite" aria-atomic="true" data-testid="signin-live">
+      {announced ? t("signin.announced") : ""}
+    </span>
+  );
 }
 
 /** A wait in the words a person says it in: "1 minute", "10 minutes", "2 hours". */
@@ -112,6 +124,7 @@ export function EmailSignInView(p: EmailSignInViewProps) {
               className="dev-in dev-addr"
               value={s.email}
               onChange={(e) => p.onEmail(e.target.value)}
+              onBlur={() => p.onEmailBlur?.()}
               placeholder={t("dev.mail.emailPh")}
               aria-label={t("dev.mail.email")}
               aria-describedby={describe}
@@ -188,6 +201,9 @@ export function EmailSignInView(p: EmailSignInViewProps) {
           </span>
         </Row>
       )}
+      {/* Practice keeps this form mounted through step "done", so it owns the polite "Signed in" live region here.
+          Connected sign-ins unmount this form when signed in, so SignInPanelView and DeveloperView own it instead. */}
+      {p.practice && <SignInLive announced={s.step === "done"} />}
     </form>
   );
 }
@@ -211,16 +227,45 @@ function useNow(until: number | null): number {
   return now;
 }
 
-/** Puts the keyboard where the next thing to type is: the code box once a code is on its way and again after each try
- *  that did not sign in, and the Email box when the person goes back or an ask for a code did not go through. Only when
- *  the flow moves, never when the section first appears, so it takes nothing from whatever the person was doing. */
+/** Whether the Email box should take focus on initial mount: whenever nothing else holds focus (the sign-in screen just
+ *  loaded or the signed-in row just unmounted after sign-out), or Welcome's heading holds it. Leaves focus alone when a
+ *  Settings tab or search input already holds it, so browsing Settings with arrow keys or searching never pulls focus here. */
+function shouldFocusOnLoad(root: HTMLFormElement): boolean {
+  const at = document.activeElement;
+  if (!at || at === document.body || at === document.documentElement) return true;
+  if (root.contains(at)) return true;
+  return at.id === "frun-title";
+}
+
+/** Puts the keyboard where the next thing to type is: the Email box on load (after parent effects such as
+ *  SettingsWindow's tab-focus effect have run, and only when nothing else claimed focus), the code box once a code is
+ *  on its way and again after each try that did not sign in, and the Email box when the person goes back or an ask for
+ *  a code did not go through. */
 function useFocusMoves(form: RefObject<HTMLFormElement | null>, s: EmailFlowState): void {
+  const latest = useRef(s);
+  latest.current = s;
+  useEffect(() => {
+    // React runs child effects before parent effects, so wait one microtask before claiming mount focus; SettingsWindow
+    // focuses its active tab synchronously in its own effect, and re-checking here lets that tab keep focus.
+    let alive = true;
+    queueMicrotask(() => {
+      if (!alive) return;
+      const cur = form.current;
+      const state = latest.current;
+      if (!cur || cur.closest("[inert]") || state.step !== "email" || state.busy !== null) return;
+      if (shouldFocusOnLoad(cur)) cur.querySelector<HTMLInputElement>('[data-testid="dev-email-address"]')?.focus();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [form]);
+
   const before = useRef(s);
   useEffect(() => {
     const was = before.current;
     before.current = s;
     const root = form.current;
-    if (!root || was === s) return;
+    if (!root || root.closest("[inert]") || was === s) return;
     const box = (id: string) => root.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
     if (s.step === "code" && s.busy === null && (was.step !== "code" || was.busy !== null)) box("dev-email-code")?.focus();
     else if (s.step === "email" && s.busy === null && (was.step !== "email" || was.busy === "sending")) box("dev-email-address")?.focus();
@@ -243,6 +288,7 @@ export function EmailSignIn({ origin, held }: { origin: string | null; held: boo
       held={held}
       formRef={form}
       onEmail={flow.setEmail}
+      onEmailBlur={flow.blurEmail}
       onCode={flow.setCode}
       onSend={() => void flow.send()}
       onSignIn={() => void flow.signIn()}

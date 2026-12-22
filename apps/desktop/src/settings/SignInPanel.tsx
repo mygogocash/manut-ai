@@ -19,16 +19,18 @@
 //
 // `SignInPanelView` draws a given state and uses no hooks, so a test calls it as a plain function (SignInPanel.test.tsx);
 // `SignInPanel` keeps the session and the sign-out and acts.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import "./settings.css";
 import { t, type Key } from "../i18n";
+import { machineSetting } from "../remote/machine";
 import { runtimeKind, startedRuntime } from "../runtime";
 import { sessionFor } from "../runtime/http";
 import type { SignInState } from "../runtime/http/session";
 import { movesOnto, pendingRestart, restartApp, saveRuntimeChoice, signInOrigin, useSignIn } from "../runtime/link";
 import { readRuntimeSetting } from "../runtime/setting";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Row } from "./DevRow";
-import { EmailSignIn } from "./EmailSignIn";
+import { EmailSignIn, SignInLive } from "./EmailSignIn";
 
 /** Who is signed in. An email sign-in's tenant is `email:` and a hash of the address, which says nothing to a person,
  *  so it is not shown; Apple's is shown as it always was. */
@@ -46,14 +48,192 @@ export function signedOutNotice(state: SignInState, notTold: boolean): Key | nul
 }
 
 /** The signed-in row: who, and Sign out. */
-export function SignedInRow({ tenant, onSignOut }: { tenant: string; onSignOut: () => void }) {
+export function SignedInRow({ tenant, onSignOut, buttonRef }: { tenant: string; onSignOut: () => void; buttonRef?: Ref<HTMLButtonElement> }) {
   return (
     <Row title={signedInTitle(tenant)}>
-      <button type="button" className="st-btn" onClick={onSignOut} data-testid="dev-sign-out">
+      <button ref={buttonRef} type="button" className="st-btn" onClick={onSignOut} data-testid="dev-sign-out">
         {t("dev.signOut")}
       </button>
     </Row>
   );
+}
+
+/** The Sign out ask (item 370, flows/account.md): "Sign out, or Stay", with focus starting on Stay. When this Mac runs
+ *  builds (Run as a machine is on), adds that Kit's builds on this Mac will pause. Uses `aria-disabled` rather than
+ *  `disabled` while signing out so keyboard focus stays on the control instead of dropping to body. */
+export function SignOutConfirm({
+  buildsOnThisMac,
+  busy = false,
+  onStay,
+  onSignOut,
+}: {
+  buildsOnThisMac: boolean;
+  busy?: boolean;
+  onStay: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      title={t("signin.signOut.title")}
+      testId="signout-ask"
+      onCancel={busy ? () => {} : onStay}
+      buttons={(primary) => (
+        <>
+          <button
+            ref={primary}
+            type="button"
+            className="upd-dlg-btn primary"
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) onStay();
+            }}
+            data-testid="signout-stay"
+          >
+            {t("signin.signOut.stay")}
+          </button>
+          <button
+            type="button"
+            className="upd-dlg-btn"
+            aria-disabled={busy || undefined}
+            aria-busy={busy || undefined}
+            onClick={() => {
+              if (!busy) onSignOut();
+            }}
+            data-testid="signout-confirm"
+          >
+            {busy ? t("signin.signOut.signingOut") : t("dev.signOut")}
+          </button>
+        </>
+      )}
+    >
+      <p data-testid="signout-body">{t("signin.signOut.body")}</p>
+      {buildsOnThisMac && <p data-testid="signout-builds">{t("signin.signOut.builds")}</p>}
+    </ConfirmDialog>
+  );
+}
+
+/** Whether a sign-in just landed on this screen, so the mounted polite live region announces "Signed in" once (item 370).
+ *  Mounting while already signed in or reading an existing session from the keychain (`loading` -> `signed_in`) stays quiet. */
+export function useSignInAnnouncement(kind: SignInState["kind"] | undefined, origin: string | null): boolean {
+  const [announced, setAnnounced] = useState(false);
+  const prevOrigin = useRef(origin);
+  const prevKind = useRef(kind);
+  const sawWait = useRef(false);
+
+  useEffect(() => {
+    if (prevOrigin.current !== origin) {
+      prevOrigin.current = origin;
+      prevKind.current = kind;
+      sawWait.current = kind === "signing_in";
+      setAnnounced(false);
+      return;
+    }
+    const was = prevKind.current;
+    prevKind.current = kind;
+    if (kind === "signing_in") {
+      sawWait.current = true;
+      setAnnounced(false);
+    } else if (kind === "signed_in" && (sawWait.current || was === "signed_out")) {
+      sawWait.current = false;
+      setAnnounced(true);
+    } else if (kind !== "signed_in") {
+      sawWait.current = false;
+      setAnnounced(false);
+    }
+  }, [kind, origin]);
+
+  return announced;
+}
+
+/** Shared state for the "Sign out, or Stay" ask in SignInPanel and DeveloperPage:
+ *  - requires confirmation before calling `sessionFor(origin).signOut()`;
+ *  - refreshes and reads `machineSetting()` so the ask adds "Kit's builds on this Mac will pause." when Run as a machine is on;
+ *  - closes automatically if the session ends elsewhere or the origin changes, and drops late answers on unmount/origin change;
+ *  - prevents duplicate sign-out calls while one is in flight;
+ *  - returns focus to the Sign out button when Stay/Escape closes the dialog even after a WebKit mouse click. */
+export function useSignOutAsk(origin: string | null, signedIn: boolean, onRevoked: (revoked: boolean) => void) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const genRef = useRef(0);
+  const busyRef = useRef(false);
+  const onRevokedRef = useRef(onRevoked);
+  onRevokedRef.current = onRevoked;
+
+  const setting = machineSetting();
+  const machineSnap = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot);
+  const buildsOnThisMac = machineSnap.status?.on === true;
+
+  useEffect(() => {
+    if (asking) void setting.load();
+  }, [asking, setting]);
+
+  useEffect(() => {
+    setAsking(false);
+    setBusy(false);
+    busyRef.current = false;
+    return () => {
+      genRef.current += 1;
+      busyRef.current = false;
+    };
+  }, [origin]);
+
+  useEffect(() => {
+    if (!signedIn || !origin) {
+      setAsking(false);
+      setBusy(false);
+      busyRef.current = false;
+    }
+  }, [signedIn, origin]);
+
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    const closed = wasAsking.current && !asking;
+    wasAsking.current = asking;
+    if (closed && signedIn) {
+      const at = document.activeElement;
+      if (!at || at === document.body) {
+        const opener = openerRef.current;
+        if (opener?.isConnected && !opener.disabled) opener.focus();
+      }
+    }
+  }, [asking, signedIn]);
+
+  const ask = () => {
+    if (!origin || !signedIn || busyRef.current) return;
+    setAsking(true);
+  };
+
+  const stay = () => {
+    if (busyRef.current) return;
+    setAsking(false);
+  };
+
+  const confirm = () => {
+    if (!origin || !signedIn || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    const gen = ++genRef.current;
+    void sessionFor(origin)
+      .signOut()
+      .then(
+        ({ revoked }) => {
+          if (gen !== genRef.current) return;
+          onRevokedRef.current(revoked);
+        },
+        () => {
+          // ApiSession.signOut catches its own failures; if a stand-in rejects, still clear busy below.
+        },
+      )
+      .finally(() => {
+        if (gen !== genRef.current) return;
+        busyRef.current = false;
+        setBusy(false);
+        setAsking(false);
+      });
+  };
+
+  return { asking: asking && signedIn && !!origin, busy, buildsOnThisMac, openerRef, ask, stay, confirm };
 }
 
 /** The row that offers the restart a saved runtime choice waits for. `opens` when that choice is the person's own workspace,
@@ -99,6 +279,10 @@ export interface SignInPanelViewProps {
   restart: boolean;
   /** that choice is the build's own API, saved by signing in there from Practice: the restart opens the person's workspace */
   opens?: boolean;
+  /** a sign-in just landed on this screen, so the mounted polite live region announces "Signed in" */
+  announced?: boolean;
+  /** ref for the Sign out button so closing the ask on Stay/Escape returns focus to it */
+  signOutRef?: Ref<HTMLButtonElement>;
   /** the sign-in by email (EmailSignIn.tsx), drawn while the person is signed out */
   email: ReactNode;
   onSignOut: () => void;
@@ -111,7 +295,7 @@ function Body(p: SignInPanelViewProps): ReactNode {
   if (!s) return p.restart ? null : <Row hint={t(p.noApi)} testId="signin-noapi" />;
   if (s.kind === "loading") return null;
   if (s.kind === "no_keychain") return <Row title={t("dev.signedOut")} hint={t("dev.noKeychain")} />;
-  if (s.kind === "signed_in") return <SignedInRow tenant={s.tenant} onSignOut={p.onSignOut} />;
+  if (s.kind === "signed_in") return <SignedInRow tenant={s.tenant} onSignOut={p.onSignOut} buttonRef={p.signOutRef} />;
   const notice = signedOutNotice(s, p.notTold);
   return (
     <>
@@ -122,9 +306,11 @@ function Body(p: SignInPanelViewProps): ReactNode {
 }
 
 export function SignInPanelView(p: SignInPanelViewProps) {
+  const canAnnounce = !!p.signIn && p.signIn.kind !== "loading" && p.signIn.kind !== "no_keychain";
   return (
     <>
       <Body {...p} />
+      {canAnnounce && <SignInLive announced={p.announced ?? false} />}
       {p.restart && <RestartRow onRestart={p.onRestart} opens={p.opens} />}
     </>
   );
@@ -145,6 +331,8 @@ export function SignInPanel({ noApi }: { noApi: Key }) {
   const [notTold, setNotTold] = useState(false);
   const [opens, setOpens] = useState(false);
   const sawSignIn = useRef(false);
+  const announced = useSignInAnnouncement(signIn?.kind, origin);
+  const signOut = useSignOutAsk(origin, signIn?.kind === "signed_in", (revoked) => setNotTold(!revoked));
   // A sign-out that the API was not told of is said until the next sign-in starts.
   useEffect(() => {
     if (signingIn) setNotTold(false);
@@ -162,21 +350,28 @@ export function SignInPanel({ noApi }: { noApi: Key }) {
     } else setOpens((was) => keepsOpens(was, signIn?.kind));
   }, [signingIn, signIn?.kind, origin]);
   return (
-    <SignInPanelView
-      signIn={signIn}
-      noApi={noApi}
-      notTold={notTold}
-      restart={pendingRestart(readRuntimeSetting())}
-      opens={opens}
-      email={origin ? <EmailSignIn key={origin} origin={origin} held={signingIn} /> : null}
-      onSignOut={() => {
-        if (!origin) return;
-        void sessionFor(origin)
-          .signOut()
-          .then(({ revoked }) => setNotTold(!revoked));
-      }}
-      onRestart={restartApp}
-    />
+    <>
+      <SignInPanelView
+        signIn={signIn}
+        noApi={noApi}
+        notTold={notTold}
+        restart={pendingRestart(readRuntimeSetting())}
+        opens={opens}
+        announced={announced}
+        signOutRef={signOut.openerRef}
+        email={origin ? <EmailSignIn key={origin} origin={origin} held={signingIn} /> : null}
+        onSignOut={signOut.ask}
+        onRestart={restartApp}
+      />
+      {signOut.asking && (
+        <SignOutConfirm
+          buildsOnThisMac={signOut.buildsOnThisMac}
+          busy={signOut.busy}
+          onStay={signOut.stay}
+          onSignOut={signOut.confirm}
+        />
+      )}
+    </>
   );
 }
 

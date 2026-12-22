@@ -602,7 +602,7 @@ button.upd:hover {
 [data-theme="light"] .upd-dlg-btn {
   background: var(--raise2);
 }
-.upd-dlg-btn:hover {
+.upd-dlg-btn:hover:not([aria-disabled="true"]) {
   color: var(--ink);
 }
 /* the one primary action: the neutral ink fill, never the accent */
@@ -611,9 +611,13 @@ button.upd:hover {
   color: var(--bg);
   box-shadow: none;
 }
-.upd-dlg-btn.primary:hover {
+.upd-dlg-btn.primary:hover:not([aria-disabled="true"]) {
   background: var(--body);
   color: var(--bg);
+}
+.upd-dlg-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
 }
 .upd-dlg-btn:focus-visible {
   outline: 2px solid var(--line-strong);

@@ -78,7 +78,16 @@ export function ConfirmDialog({ title, testId, onCancel, children, buttons, foot
   const primary = useRef<HTMLButtonElement>(null);
   useDialogFocus(box, primary, onCancel);
   return createPortal(
-    <div className="upd-veil" data-testid={`${testId}-veil`} onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+    <div
+      className="upd-veil"
+      data-testid={`${testId}-veil`}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // Stop the browser's default mousedown focus clear so focus stays on the dialog while busy or returns cleanly to the opener.
+        e.preventDefault();
+        onCancel();
+      }}
+    >
       <div ref={box} className="upd-dlg" role="alertdialog" aria-modal="true" aria-labelledby={`${testId}-t`} aria-describedby={`${testId}-b`} data-testid={testId}>
         <h2 id={`${testId}-t`} className="upd-dlg-t">
           {title}
