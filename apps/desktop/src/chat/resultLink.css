@@ -1,0 +1,124 @@
+/* Inline result link card (UX X01, #1125): tokens only, >= 12px type floor, 44px touch targets via @manut/ui-kit Button,
+   Thai-safe 1.5 line-height, and clean wrapping in both light and dark themes. */
+.rl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.rl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  min-width: 0;
+}
+.rl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rl-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.rl-title {
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.rl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rl-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rl-notice.err {
+  color: var(--aui-danger);
+}
+.rl-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rl-compare {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.rl-ver-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rl-ver-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+.rl-ver-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.rl-ver-label {
+  font-size: var(--fs-12-5);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rl-ver-time {
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rl-ver-summary {
+  font-size: var(--fs-12-5);
+  line-height: 1.5;
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}

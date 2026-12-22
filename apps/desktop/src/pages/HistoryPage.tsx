@@ -5,13 +5,20 @@
 // with the box focused and the words in it, through the store's `ui.findSeq` and `ui.findQuery`.
 // Item 101e: the Claude Code and Codex conversations of the folders brought over (src/importPast) are Code rows among them, each
 // continuing as the + menu's past conversations do, and Bring over… in the top bar opens the offer again.
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { helpedShop } from "../lib/shops";
-import { selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
+import { getStore, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
+import {
+  buildRevisionDraft,
+  readResultLinks,
+  rememberResultLinks,
+  type ResolvedResultLink,
+} from "../chat/resultLink";
+import { ResultLinkCard } from "../chat/ResultLinkCard";
 import { rowStatus } from "../threads/ThreadTree";
 import type { ThreadStatus } from "../threads/status";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
@@ -23,7 +30,7 @@ import { fillGptIndex, freshKeys, gptStamp } from "../chatgpt/searchIndex";
 import { chatStore, useChatgptHeads, type ChatHead } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
-import { historyEntries, threadLane, type HistoryLane } from "./history";
+import { historyEntries, historyResultLinks, threadLane, type HistoryLane } from "./history";
 import { useShowOlder, type OlderView } from "./older";
 import { useJobList } from "./RecentWork";
 import { ShowOlder } from "./ShowOlder";
@@ -326,6 +333,9 @@ export function HistoryView({
   renamingKey = null,
   onRenameStart,
   onRenameClose,
+  resultLinks,
+  onOpenResult,
+  onReviseResult,
 }: {
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
   reading?: boolean;
@@ -371,6 +381,10 @@ export function HistoryView({
   onLane?: (lane: HistoryLane | "all") => void;
   /** the runtime has older work than the list holds, or Show older has shown all of it (older.ts): the line and the button under the list */
   older?: OlderView;
+  /** Inline result links for reopening drafts, artifacts, or builds from their originating conversations (UX X01, #1125). */
+  resultLinks?: readonly ResolvedResultLink[];
+  onOpenResult?: (id: string, versionId: string | null) => void;
+  onReviseResult?: (resolved: ResolvedResultLink) => void;
 }) {
   if (helped)
     return (
@@ -438,6 +452,26 @@ export function HistoryView({
   return (
     <MenuPageFrame page="history" title={t("menu.history")} middle={chips} acts={acts}>
       <div className="pane" data-arrive="history" data-arrive-rows=".hist-li" data-flip-list data-flip-scope={`${query}|${lane}`} data-select-scope="history">
+        {resultLinks && resultLinks.length > 0 && onOpenResult && (
+          <section className="rl-section" aria-labelledby="history-res-h" data-testid="history-result-links">
+            <div className="band" id="history-res-h">
+              <span>{t("history.res.band")}</span>
+            </div>
+            <ul className="rl-list">
+              {resultLinks.map((resolved) => (
+                <li key={resolved.record.id}>
+                  <ResultLinkCard
+                    resolved={resolved}
+                    nowMs={nowMs}
+                    onOpen={onOpenResult}
+                    onRequestRevision={onReviseResult}
+                    onOpenActivity={onActivity}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {days.length ? (
           days.map((d) => (
             <section key={d.key} className="day" aria-label={d.label}>
@@ -714,6 +748,35 @@ export function HistoryPage() {
   const reading = hitsNow.reading || (typed && pastFound.loading);
   const gpt = useGptHits(query, gptHeads);
   const days = historyDays(s, query, Date.now(), jobs, lane, marks, searched, undefined, hits, gpt.hits);
+  const currentShopId = s.shops.current ?? "local";
+  const helped = helpedShop(s.shops);
+  const botNames = useMemo(() => new Map(s.bots.map((b) => [b.name, b.display_name])), [s.bots]);
+  const existingChatKeys = useMemo(() => {
+    const keys = new Set<string>(Object.keys(s.chats));
+    for (const bot of s.bots) keys.add(bot.name);
+    for (const [bot, rows] of Object.entries(s.threads)) {
+      for (const row of rows ?? []) keys.add(`fold:${bot}:${row.thread}`);
+    }
+    return keys;
+  }, [s.chats, s.bots, s.threads]);
+  const resultLinks = useMemo(() => {
+    const remembered = readResultLinks(currentShopId);
+    const all = historyResultLinks({
+      shopId: currentShopId,
+      authorized: !helped,
+      jobs,
+      remembered,
+      existingChatKeys,
+      nameOf: (bot) => botNames.get(bot) ?? bot,
+    });
+    const q = query.trim().toLowerCase();
+    return q ? all.filter((r) => r.record.title.toLowerCase().includes(q) || r.record.owner.toLowerCase().includes(q)) : all.slice(0, 6);
+  }, [currentShopId, helped, jobs, existingChatKeys, botNames, query]);
+  // Persist lightweight result-link metadata outside render so links can reopen cleanly after reload (#1125).
+  useEffect(() => {
+    const liveRecords = resultLinks.filter((r) => r.availability === "available" || r.availability === "edited_later").map((r) => r.record);
+    if (liveRecords.length > 0) rememberResultLinks(currentShopId, liveRecords);
+  }, [currentShopId, resultLinks]);
   // the chats of the days, in the order drawn, are one list to select several in (item 94); a job has no marks
   const select = useRowSelect("history", days.flatMap((d) => d.rows.flatMap((r) => (r.rowKey ? [r.rowKey] : []))));
   useSelectionEscape();
@@ -734,7 +797,7 @@ export function HistoryPage() {
       lane={lane}
       onLane={setPicked}
       older={older ? { state: older, ui: more.ui, onShow: more.show } : undefined}
-      helped={helpedShop(s.shops)}
+      helped={helped}
       onNeeds={() => s.openPage("needs")}
       onImport={canImport() ? () => openImport() : undefined}
       pastMore={pastNote(past.more, typed, pastFound)}
@@ -753,6 +816,14 @@ export function HistoryPage() {
               ?.focus(),
           );
         }
+      }}
+      resultLinks={resultLinks}
+      onOpenResult={(id) => s.openJob(id)}
+      onReviseResult={(resolved) => {
+        const draft = buildRevisionDraft(resolved.record);
+        const chatKey = resolved.record.source.chatKey;
+        getStore().dispatch({ type: "ui.draft", bot: chatKey, text: draft });
+        void s.selectBot(chatKey);
       }}
     />
   );

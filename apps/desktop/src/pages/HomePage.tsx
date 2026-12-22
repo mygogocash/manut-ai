@@ -169,6 +169,8 @@ export interface HomeViewProps {
   onOpenResults?: () => void;
   onOpenCode?: () => void;
   onNextAction?: (action: HomeNextAction) => void;
+  /** Latest saved result link for read-only reopening from Home (UX X01, #1125). */
+  latestResult?: { id: string; title: string; open: () => void } | null;
 }
 
 /** The canvas's settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
@@ -360,6 +362,17 @@ export function HomeView(p: HomeViewProps) {
                   <button type="button" className="btn" onClick={p.onSeeAll} data-testid="home-review-route">
                     {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
                   </button>
+                  {p.latestResult && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={p.latestResult.open}
+                      title={p.latestResult.title}
+                      data-testid="home-reopen-result"
+                    >
+                      {t("history.res.reopen")}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -677,6 +690,11 @@ export function HomePage() {
     if (!error) setDone((cur) => [...cur, { bot: a.bot, id: a.item.id }]);
   };
 
+  const latestResult = useMemo(() => {
+    const done = jobs.find((j) => j.stage === "drafted" || j.stage === "sent" || j.stage === "checked" || j.stage === "partly");
+    return done ? { id: done.id, title: done.title, open: () => s.openJob(done.id) } : null;
+  }, [jobs, s]);
+
   return (
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
@@ -752,6 +770,7 @@ export function HomePage() {
         s.openPage("code");
       }}
       onNextAction={runNextAction}
+      latestResult={latestResult}
     />
   );
 }

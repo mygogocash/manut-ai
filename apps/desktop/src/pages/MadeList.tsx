@@ -598,8 +598,10 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
       {item.status === "making" && <p className="art-warn" data-testid="made-making">{t("made.making", { who: p.nameOf(item.who) })}</p>}
       <Body item={item} />
       <div className="art-btns">
-        {item.chat && (
+        {item.chat ? (
           <button type="button" className="btn" onClick={() => p.onChat(item)} data-testid="made-chat">{t("made.openChat")}</button>
+        ) : (
+          <span className="l2" data-testid="made-source-missing">{t("history.res.sourceMissing")}</span>
         )}
         <button type="button" className="btn" disabled={!item.body} onClick={() => p.onCopy(item)} data-testid="made-copy">
           {p.copied ? t("made.copied") : t("made.copy")}
