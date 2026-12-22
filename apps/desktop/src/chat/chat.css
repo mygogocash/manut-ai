@@ -610,6 +610,24 @@
 .sq-x:hover:not(.off) {
   color: var(--danger);
 }
+/* Plain-language action explanation under a held message (UX E08, #1122): readable >= 12px floor, never obscures × ↵ ↓. */
+.sq-explain {
+  margin-top: 4px;
+  max-width: 78%;
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sq-explain[data-mode="unknown"],
+.sq-explain[data-mode="unused"] {
+  color: var(--ink);
+}
+.cmp-followup-target {
+  color: var(--ink);
+  font-weight: 500;
+}
 /* Markdown in bubbles. One rhythm (8px between blocks), headings by size, code blocks as their own surface,
    tables that keep numbers on one line, GFM task lists without a second marker. */
 .md > * + * {

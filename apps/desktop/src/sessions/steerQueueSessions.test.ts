@@ -375,6 +375,64 @@ test("the signed-out person's Send now failing late leaves the next person's Sen
   expect(dropped).toEqual([]);
 });
 
+// UX E08 (#1122): if the running turn ends mid-click before Send now or Steer takes effect, never silently auto-send or
+// interrupt; preserve the text back in the composer draft and require a deliberate decision before resending.
+test("turn ending mid-click during Send now or Steer preserves the text in the box without silent auto-send (#1122)", async () => {
+  for (const choice of ["now", "steer"] as const) {
+    let state = { ...initialState(), chats: { "agent:s1": { ...emptyChat(), turn: null } } } as ReturnType<typeof initialState>;
+    const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+    const inputs: ChatInput[] = [];
+    const notes: string[] = [];
+    const queue = createSteerQueue({
+      store: () => store,
+      keyOf: () => "agent:s1",
+      isAgent: () => true,
+      input: async (_id, i) => void inputs.push(i),
+      dispatchChat: () => {},
+      note: (_id, text) => void notes.push(text),
+      steers: () => true,
+      draftOf: () => "existing draft",
+      later: (fn) => fn(),
+    });
+    queue.hold("s1", "agent:s1", "l1", { kind: "send", text: "follow up note", id: "l1" }, () =>
+      store.dispatch({ type: "local.user", bot: "agent:s1", id: "l1", text: "follow up note", now: 1, held: true }),
+    );
+
+    // Turn already ended before click: must NOT call sendHead or interrupt; restores text into composer draft
+    await queue.pick("s1", "l1", choice);
+    expect(inputs, choice).toEqual([]);
+    expect(state.chats["agent:s1"]?.queue ?? [], choice).toEqual([]);
+    expect(state.ui.draft, choice).toMatchObject({ bot: "agent:s1", text: "follow up note\nexisting draft" });
+    expect(notes.length, choice).toBe(1);
+    expect(queue.heldTextsForTests(), choice).toEqual([]);
+  }
+});
+
+test("deliberate sign-out mid-click blocks pick(now|steer) from sending or interrupting (#1122)", async () => {
+  const turn = { id: "t1", startedAt: 1, endedAt: null, steps: [], streaming: "" } as unknown as NonNullable<ReturnType<typeof emptyChat>["turn"]>;
+  let state = { ...initialState(), chats: { "agent:s1": { ...emptyChat(), turn } } } as ReturnType<typeof initialState>;
+  const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+  const inputs: ChatInput[] = [];
+  const queue = createSteerQueue({
+    store: () => store,
+    keyOf: () => "agent:s1",
+    isAgent: () => true,
+    input: async (_id, i) => void inputs.push(i),
+    dispatchChat: () => {},
+    note: () => {},
+    steers: () => true,
+    draftOf: () => "",
+  });
+  queue.hold("s1", "agent:s1", "l1", { kind: "send", text: "account A note", id: "l1" }, () =>
+    store.dispatch({ type: "local.user", bot: "agent:s1", id: "l1", text: "account A note", now: 1, held: true }),
+  );
+  // Sign out before pick runs (without waiting for announceDraftGen)
+  raiseDraftGen();
+  await queue.pick("s1", "l1", "steer");
+  await queue.pick("s1", "l1", "now");
+  expect(inputs).toEqual([]);
+});
+
 /** A lane's own window that holds `words` for main (sessions/windowHeld.ts), as the shell keeps them: `shell` is what the session host is
  *  given, `heard` tells main's page the window holds some, `hold` adds more, `settled` lists how main settled each, and `settledBy(n)`
  *  resolves once main has settled `n` in all. */

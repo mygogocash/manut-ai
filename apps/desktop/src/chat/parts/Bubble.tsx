@@ -13,7 +13,7 @@ import { AgentChips } from "./AgentChip";
 import { draftsAllowed, stripDrafts } from "./agentDraft";
 import { t } from "../../i18n";
 import { hhmm } from "../../app/time";
-import { QueueMark, type QueueChoice, type QueueOffReasons } from "./QueueMark";
+import { QueueExplain, QueueMark, type QueueChoice, type QueueOffReasons } from "./QueueMark";
 import type { Quote } from "./answers";
 import { Icon } from "../../ui/icons";
 import { splitSent } from "../box/carry";
@@ -189,6 +189,9 @@ export const Bubble = memo(function Bubble({
             <span className="msg-queued-dot" aria-hidden="true" />
             {t("sq.queued", { name: queuedFor })}
           </div>
+        )}
+        {marked && (
+          <QueueExplain off={queueOff} unknown={!!item.steerUnknown} unused={!!item.steerUnused} />
         )}
         {item.files?.length ? <SentFiles files={item.files} /> : item.kept?.length ? <KeptFiles files={item.kept} /> : null}
         {item.reply && (

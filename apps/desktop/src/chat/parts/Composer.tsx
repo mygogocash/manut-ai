@@ -35,7 +35,7 @@ import { getSessions } from "../../sessions/sessions";
 import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
-import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
+import { followUpPlan, keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
 import { handBack, handLoose, isNewestHandoff, readFiles, releaseFiles, stashDraft, takeHanded, takeLoose, type Stashed } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
@@ -146,6 +146,7 @@ function ComposerBox({
   canSend = true,
   away = false,
   maxChars,
+  compareOption,
 }: {
   bot: Bot;
   running: boolean;
@@ -253,6 +254,8 @@ function ComposerBox({
    *  it, and past it (a paste) Send waits and the box offers to attach the words as a file. None: no limit (a coding
    *  session's box, whose agent reads long pastes). */
   maxChars?: number;
+  /** Optional compare-lane identity (UX E08/#1122 hook for UX E10/#1124): names which option receives the follow-up. */
+  compareOption?: string;
 }) {
   // The workspace this box was opened in. A draft is kept under its workspace (app/draftScope.ts), and the box is made again when another
   // workspace is shown (`Composer`), so everything it writes names this one, however late it writes: the cleanup of a box that was left,
@@ -2077,12 +2080,27 @@ function ComposerBox({
           {t("cmp.leftOut")}
         </div>
       )}
-      {/* While an answer runs, what Enter does with what is typed, and what Cmd+Enter does instead (item 95). */}
-      {running && has && !action && !offline && (
-        <div className="cmp-keys" role="note" data-testid="composer-keys" data-steers={steers ? "true" : "false"}>
-          {keysCaption(steers, bot.display_name, follow)}
-        </div>
-      )}
+      {/* While an answer runs, name target/option + non-interrupting effect and show configured Enter / Cmd+Enter keys (item 95, UX E08 #1122). */}
+      {running && has && !action && !offline && (() => {
+        const plan = followUpPlan({ target: bot.display_name, compareOption, steers, pref: follow });
+        return (
+          <>
+            <div
+              className="cmp-keys cmp-followup-target"
+              role="note"
+              data-testid="composer-followup-target"
+              data-target={bot.display_name}
+              data-compare-option={plan.compareOption ?? undefined}
+              data-enter-mode={plan.enterMode}
+            >
+              {plan.caption}
+            </div>
+            <div className="cmp-keys" role="note" data-testid="composer-keys" data-steers={steers ? "true" : "false"}>
+              {keysCaption(steers, bot.display_name, follow)}
+            </div>
+          </>
+        );
+      })()}
       {foot}
     </div>
   );
