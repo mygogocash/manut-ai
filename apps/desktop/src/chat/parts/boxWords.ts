@@ -61,22 +61,24 @@ export function handWords(key: string, put: readonly string[], shop?: string): b
 // A send that went after the box that began it had gone (Home opens the chat it starts, and the person may come back to Home before
 // the send ends). A box for that chat that opened again meanwhile read its draft while the words were still in it, and does not read it
 // again, so it would show the sent words, write them back as the draft at its next edit, and send them again at the next Enter. The
-// send tells that box what it took, and the box takes those words out as the box that began the send would have (Composer `spend`):
-// words typed after them stay. It takes them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that
-// merely begins with the same letters is not cut.
-type Spent = (taken: string) => void;
-const spent = channel<Spent>();
+// send tells that box what it took and the draft revision its box left, and the reopened box strips the sent prefix across appends via
+// draft lineage while keeping cleared, replaced, or identically retyped drafts whole (`Composer` `takeSpent`, `spend`): words typed after
+// them stay. It takes them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that merely begins with the
+// same letters is not cut.
+type SpentPayload = { readonly taken: string; readonly rev?: number; readonly adoptedOwn?: string };
+type Spent = (taken: string, rev?: number, adoptedOwn?: string) => void;
+const spent = channel<(payload: SpentPayload) => void>();
 
 /** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes out of what it holds the words a send took,
  *  when that send ends after the box that began it has gone. */
 export function listenForSpent(key: string, take: Spent, shop: string = draftShop()): () => void {
-  return spent.listen(key, take, shop);
+  return spent.listen(key, ({ taken, rev, adoptedOwn }) => take(taken, rev, adoptedOwn), shop);
 }
 
-/** Tells the box open for chat `key` in workspace `shop` (the open one when none is named) that a send took `taken`. False when no box
- *  is open, and then there is nothing to take them from. */
-export function handSpent(key: string, taken: string, shop?: string): boolean {
-  return spent.hand(key, taken, shop);
+/** Tells the box open for chat `key` in workspace `shop` (the open one when none is named) that a send took `taken` from draft revision
+ *  `rev` (if known), optionally after adoption prepended `adoptedOwn`. False when no box is open, and then there is nothing to take them from. */
+export function handSpent(key: string, taken: string, shop?: string, rev?: number, adoptedOwn?: string): boolean {
+  return spent.hand(key, { taken, rev, adoptedOwn }, shop);
 }
 
 // A draft taken into a chat from Home's Drafts (app/stash.ts) hands its files to the chat's box, which reads them back from their saved

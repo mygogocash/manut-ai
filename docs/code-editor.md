@@ -4222,7 +4222,7 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   Ctrl+Shift+N elsewhere). The note and the selection become a chip above the box; at most eight a message, a selection quoted
   up to 3,000 characters and cut with a line that says how much. On Send each goes first as `> ` lines with `Note: ...` under
   them, a blank line between blocks, the typed message last; the person's bubble draws them as their own quote. Chips are kept
-  by chat key on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
+  by workspace and chat on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
 - **Another chat's context.** A Recent row, a History chat row or a lane's row dragged onto an open chat's box, or Bring context
   from… in the box's + menu (the palette's switcher's chats, then the coding chats; arrows, Enter, Esc), adds one chip: the
   chat's title, which opens to show exactly the text that goes. The text: a line naming the chat, a line saying the app copied
@@ -4231,7 +4231,9 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   person, each masked with `lib/secrets.ts` and capped, 6,000 characters in all. A thread no one opened is read from the runtime
   (`thread.open`, which opens no chat). One chip a chat, three chats a message. The row shows only in a + that already opens a
   menu: a + whose one row is files still opens the picker at once, and there a chat comes in by a drag.
-- **Shop and account.** Each chip names the shop (a team chat) or the agent account (a coding chat) it was made under. A chat of
+- **Shop and account.** Switching workspace changes a team chat's chips. A coding chat keeps its own across workspaces.
+  Older team chips go to the shop they name, or to the first workspace known when they name none. A switch during
+  Bring context cancels the addition. Each chip still names its source shop or coding account. A chat of
   another shop, or of another account of the same agent, is refused in a plain line before anything of it is read; a kept chip
   of another shop is red and never sent. Since item 121 a chip also carries every shop whose chat's context the chat it came
   from took in (kept by chat as `manut.box.through` whenever a send takes chips), and is refused anywhere one of those shops
