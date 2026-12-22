@@ -9,6 +9,7 @@
 // `createSteerQueue` takes everything it reads as `SteerQueueDeps`, so its rules can be read apart from the sessions store; the
 // store's own tests (steerQueueSessions.test.ts) drive it through `createSessions`.
 import { draftGen, onDraftGen } from "../app/draftScope";
+import { t } from "../i18n";
 import { editBack } from "../state/queue";
 import type { Store } from "../state/store";
 import type { ChatEvent, ChatInput } from "./host";
@@ -56,6 +57,9 @@ export function createSteerQueue(d: SteerQueueDeps) {
   /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. Each with the number of
    *  deliberate sign-outs it was pressed under, so a sign-out lets go of the signed-out person's and keeps one pressed since. */
   const sendingNow = new Map<string, number>();
+  /** Sessions whose Send now interrupt already ended the turn and scheduled `sendHead` on the next tick, so a duplicate
+   *  concurrent Send now press on the same row is ignored instead of cancelling it. */
+  const sendNowScheduled = new Set<string>();
   const later = d.later ?? ((fn: () => void) => void setTimeout(fn, 0));
   const chatOf = (key: string) => d.store().getState().chats[key];
   // A deliberate sign-out (item 377): its cleanup drops every waiting row (`drafts.cleared`), and the words kept here for them, the
@@ -65,10 +69,12 @@ export function createSteerQueue(d: SteerQueueDeps) {
   (d.onCleared ?? onDraftGen)(() => {
     for (const [lid, h] of heldInputs) if (h.gen !== genOf()) heldInputs.delete(lid);
     for (const [id, gen] of sendingNow) if (gen !== genOf()) sendingNow.delete(id);
+    sendNowScheduled.clear();
   });
 
   /** The head held message goes out now: the row leaves the queue (moved to the end) before the request, once. */
   const sendHead = async (id: string): Promise<void> => {
+    sendNowScheduled.delete(id);
     const key = d.keyOf(id);
     const head = key ? chatOf(key)?.queue?.[0] : undefined;
     if (!key || !head || chatOf(key)?.turn) return;
@@ -152,6 +158,7 @@ export function createSteerQueue(d: SteerQueueDeps) {
         }
         return;
       }
+      if (now) sendNowScheduled.add(id);
       later(() => void sendHead(id));
     },
 
@@ -160,16 +167,30 @@ export function createSteerQueue(d: SteerQueueDeps) {
       const key = heldIn(id, lid);
       if (!key) return; // already with the agent: the menu offers nothing
       const st = d.store();
+      const entry = heldInputs.get(lid);
+      if (!entry) return;
       if (c === "delete" || c === "edit") {
-        const text = heldInputs.get(lid)?.input.text ?? "";
+        const text = entry.input.text ?? "";
         heldInputs.delete(lid);
         st.dispatch({ type: "queue.drop", bot: key, id: lid });
         if (c === "edit") st.dispatch({ type: "ui.draft", bot: key, text: editBack(text, d.draftOf(key)) });
         return;
       }
+      // Deliberate sign-out or account change mid-click: never send, steer, or interrupt on a stale generation.
+      if (entry.gen !== genOf()) return;
+      // Duplicate Send now press while an earlier Send now already stopped the turn and scheduled sendHead: ignore as a no-op.
+      if (c === "now" && (sendingNow.has(id) || sendNowScheduled.has(id))) return;
+      // Turn already ended mid-click: never silently auto-send or interrupt; return the message to the composer draft for a deliberate decision (UX E08, #1122).
+      if (!chatOf(key)?.turn) {
+        const text = entry.input.text ?? "";
+        heldInputs.delete(lid);
+        st.dispatch({ type: "queue.drop", bot: key, id: lid });
+        st.dispatch({ type: "ui.draft", bot: key, text: editBack(text, d.draftOf(key)) });
+        d.note(id, t("sq.turnEnded"));
+        return;
+      }
       if (c === "now") {
         st.dispatch({ type: "queue.front", bot: key, id: lid });
-        if (!chatOf(key)?.turn) return void sendHead(id);
         // one Stop, however often it is pressed; the stopped turn's end sends this one first
         if (sendingNow.has(id)) return;
         const gen = genOf();
@@ -181,18 +202,16 @@ export function createSteerQueue(d: SteerQueueDeps) {
         });
         return;
       }
-      // Steer: the agent's own mid-turn input, text only; with pictures, or no turn left to steer, it goes out next
-      const h = heldInputs.get(lid)!;
+      // Steer: the agent's own mid-turn input, text only; with pictures, it stays queued to go out next after the running turn
       if (!d.steers(id)) return;
-      if (!chatOf(key)?.turn || h.input.images?.length) {
+      if (entry.input.images?.length) {
         st.dispatch({ type: "queue.front", bot: key, id: lid });
-        if (!chatOf(key)?.turn) void sendHead(id);
         return;
       }
       try {
-        await d.input(id, { kind: "steer", id: lid, text: h.input.text });
+        await d.input(id, { kind: "steer", id: lid, text: entry.input.text });
         // a held file row steers in as its words (they name the saved copy), so its bubble's record is kept now, as sendHead keeps it
-        h.sent?.();
+        entry.sent?.();
         heldInputs.delete(lid);
         // with the agent now: no longer held, "Waiting" until the agent says it took it
         st.dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
