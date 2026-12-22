@@ -2,6 +2,7 @@
 // unsent batch preview, scope/permission refusal, single-batch local send (zero public PR comments),
 // and stale/moved anchor reconciliation that never silently jumps.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import {
   carry,
   getCarried,
@@ -18,6 +19,8 @@ import {
   cancelReviewBatch,
   confirmMovedAnchor,
   getReviewNotes,
+  MAX_REVIEW_NOTE_CHATS,
+  MAX_REVIEW_NOTES_PER_CHAT,
   reconcileNotesForRevision,
   recordReviewNote,
   removeReviewNote,
@@ -326,5 +329,61 @@ describe("revision-bound review notes (UX E04, #1118)", () => {
     expect(snap.rev).toBe("rev-diff-2");
     expect(snap.files?.find((f) => f.path === "src/app.ts")?.lines[2]).toBe("const b = 2;");
     expect(snap.files?.find((f) => f.path === "src/old.ts")?.deleted).toBe(true);
+  });
+
+  it("clears private review notes on deliberate sign-out via draftGen subscription", () => {
+    const chatKey = "agent:lane-signout";
+    const chip = noteChip("+const secretNote = 1;", "Private review note", SHOP_A, "so-1", { file: "src/a.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "rev-1" })!;
+    recordReviewNote(chatKey, chip, { kind: "code", rev: "rev-1" });
+    expect(getReviewNotes(chatKey)).toHaveLength(1);
+
+    raiseDraftGen();
+    announceDraftGen();
+    expect(getReviewNotes(chatKey)).toHaveLength(0);
+  });
+
+  it("drops post-await mutations and carry cleanup when sign-out occurs mid-flight during sendReviewBatch", async () => {
+    const chatKey = "agent:lane-midflight";
+    const c1 = noteChip("+const a = 1;", "Before sign-out", SHOP_A, "mf-1", { file: "src/a.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "rev-1" })!;
+    carry(chatKey, c1);
+    recordReviewNote(chatKey, c1, { kind: "code", rev: "rev-1" });
+
+    let finish!: (ok: boolean) => void;
+    const pending = sendReviewBatch(chatKey, "Lane checkout", SHOP_A, () => new Promise<boolean>((resolve) => (finish = resolve)));
+
+    // Deliberate sign-out happens while delivery is in flight, followed by a fresh chip in the new session with the same id.
+    raiseDraftGen();
+    announceDraftGen();
+    const freshChip = noteChip("+const b = 2;", "After sign-out", SHOP_A, "mf-1", { file: "src/b.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "rev-2" })!;
+    setCarried(chatKey, [freshChip]);
+
+    finish(true);
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "send_failed", sentCount: 0, publicPrComment: false });
+    // Old session notes stay cleared, and the fresh session's carry chip is untouched.
+    expect(getReviewNotes(chatKey)).toHaveLength(0);
+    expect(getCarried(chatKey).map((c) => c.id)).toEqual(["mf-1"]);
+  });
+
+  it("enforces bounded per-chat and total-chat limits with deterministic oldest eviction", () => {
+    const chatKey = "agent:lane-bound";
+    for (let i = 0; i < MAX_REVIEW_NOTES_PER_CHAT + 1; i += 1) {
+      const chip = noteChip(`+const v = ${i};`, `Note ${i}`, SHOP_A, `n-${i}`, { file: "src/a.ts", range: { from: i + 1, to: i + 1, side: "new" } }, { anchorRev: "rev-1" })!;
+      recordReviewNote(chatKey, chip, { kind: "code", rev: "rev-1" });
+    }
+    const perChat = getReviewNotes(chatKey);
+    expect(perChat).toHaveLength(MAX_REVIEW_NOTES_PER_CHAT);
+    expect(perChat[0]!.id).toBe("n-1");
+    expect(perChat[perChat.length - 1]!.id).toBe(`n-${MAX_REVIEW_NOTES_PER_CHAT}`);
+
+    resetReviewNotes();
+    for (let i = 0; i < MAX_REVIEW_NOTE_CHATS + 1; i += 1) {
+      const k = `agent:chat-${i}`;
+      const chip = noteChip(`+const c = ${i};`, `Chat ${i}`, SHOP_A, `c-${i}`, { file: "src/a.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "rev-1" })!;
+      recordReviewNote(k, chip, { kind: "code", rev: "rev-1" });
+    }
+    expect(getReviewNotes("agent:chat-0")).toHaveLength(0);
+    expect(getReviewNotes("agent:chat-1")).toHaveLength(1);
+    expect(getReviewNotes(`agent:chat-${MAX_REVIEW_NOTE_CHATS}`)).toHaveLength(1);
   });
 });

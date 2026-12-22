@@ -2,12 +2,11 @@
 // Shows target destination, scope refusals, local-only (zero public PR comments) assurance,
 // individual note removal, batch cancellation, single-batch send with error recovery,
 // and explicit human confirmation for moved or missing anchors after a revision.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Banner, Button, Tag } from "@manut/ui-kit";
 import { atText, refusalWords, type Scope } from "../chat/box/carry";
 import { t } from "../i18n";
 import { getSessions } from "../sessions/sessions";
-import { getStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import {
   buildBatchPreview,
@@ -256,6 +255,17 @@ export function ReviewNotesBatch({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  // Generation counter guards late send resolutions after switching lanes or unmounting (CodeRabbit rule 1).
+  const sendGenRef = useRef(0);
+  useEffect(() => {
+    sendGenRef.current += 1;
+    setSending(false);
+    setError(null);
+    setStatusMessage(null);
+    return () => {
+      sendGenRef.current += 1;
+    };
+  }, [chatKey]);
 
   const preview = buildBatchPreview(notes, chatKey, targetLabel, targetScope, currentRev);
   if (!preview.included.length && !preview.refused.length && !preview.unresolved.length && !error) {
@@ -264,18 +274,17 @@ export function ReviewNotesBatch({
 
   const handleSend = () => {
     if (sending) return;
+    const myGen = ++sendGenRef.current;
     setSending(true);
     setError(null);
     void sendReviewBatch(chatKey, targetLabel, targetScope, async (payload) => {
+      // Fail closed if the target coding session is missing or no longer running; never route onto another selected chat.
       const rec = getSessions().byKey(chatKey);
-      if (rec) {
-        if (rec.status !== "running") return false;
-        await getSessions().send(rec.id, payload);
-        return true;
-      }
-      await getStore().actions.send(payload);
+      if (!rec || rec.status !== "running") return false;
+      await getSessions().send(rec.id, payload);
       return true;
     }).then((res) => {
+      if (sendGenRef.current !== myGen) return;
       setSending(false);
       if (res.ok) {
         setStatusMessage(t("diff.notes.sentStatus", { n: res.sentCount }));

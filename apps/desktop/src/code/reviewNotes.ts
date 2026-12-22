@@ -5,6 +5,7 @@
 // - Reconciles notes against newer revisions to detect shifted lines, deleted files, or moved visual
 //   elements while keeping moved/missing anchors unresolved until a human explicitly confirms or resolves them.
 import { useSyncExternalStore } from "react";
+import { draftGen, onDraftGen } from "../app/draftScope";
 import { rowsOf } from "../chat/activity/diffLayout";
 import {
   atText,
@@ -327,11 +328,18 @@ export function buildBatchPreview(
 
 // ---- Session-local reactive store (in-memory only; zero disk or remote writes) -------------------------------------
 
+/** Maximum distinct chats retained in the session-local review-note store (oldest chat evicted first). */
+export const MAX_REVIEW_NOTE_CHATS = 32;
+/** Maximum notes retained per chat in the session-local review-note store (oldest note evicted first). */
+export const MAX_REVIEW_NOTES_PER_CHAT = 32;
+
 const byChat = new Map<string, ReviewNote[]>();
 const inFlight = new Set<string>();
 const listeners = changes();
 const NONE: readonly ReviewNote[] = Object.freeze([]);
 let snapshots = new Map<string, readonly ReviewNote[]>();
+/** Monotonic generation bumped on every reset/sign-out so mid-flight sends never write back after cleanup. */
+let resetGen = 0;
 
 function publish(): void {
   snapshots = new Map([...byChat].map(([k, list]) => [k, [...list] as readonly ReviewNote[]]));
@@ -380,9 +388,14 @@ export function recordReviewNote(
     resolved: false,
     createdAt: Date.now(),
   };
+  if (!byChat.has(chatKey) && byChat.size >= MAX_REVIEW_NOTE_CHATS) {
+    const oldestKey = byChat.keys().next().value;
+    if (oldestKey !== undefined) byChat.delete(oldestKey);
+  }
   const existing = byChat.get(chatKey) ?? [];
   const filtered = existing.filter((n) => n.id !== entry.id);
-  byChat.set(chatKey, [...filtered, entry]);
+  const bounded = filtered.length >= MAX_REVIEW_NOTES_PER_CHAT ? filtered.slice(-(MAX_REVIEW_NOTES_PER_CHAT - 1)) : filtered;
+  byChat.set(chatKey, [...bounded, entry]);
   publish();
   return entry;
 }
@@ -496,9 +509,15 @@ export async function sendReviewBatch(
     };
   }
 
+  const startDraftGen = draftGen();
+  const startResetGen = resetGen;
   inFlight.add(chatKey);
   try {
     const delivered = await deliver(preview.payload, preview.included);
+    // Drop post-await mutations if a deliberate sign-out or reset ran while delivery was in flight.
+    if (draftGen() !== startDraftGen || resetGen !== startResetGen) {
+      return { ok: false, reason: "send_failed", sentCount: 0, publicPrComment: false };
+    }
     if (!delivered) {
       return { ok: false, reason: "send_failed", sentCount: 0, publicPrComment: false };
     }
@@ -518,7 +537,11 @@ export async function sendReviewBatch(
 
 /** Clear all session-local review notes (used by tests and deliberate sign-out). */
 export function resetReviewNotes(): void {
+  resetGen += 1;
   byChat.clear();
   inFlight.clear();
   publish();
 }
+
+// Clear private in-memory code quotes and review notes on every deliberate sign-out.
+onDraftGen(resetReviewNotes);

@@ -9,8 +9,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
-import { ReviewNotesBatchView } from "./ReviewNotesBatch";
-import { buildBatchPreview, type ReviewNote } from "./reviewNotes";
+import { noteChip } from "../chat/box/carry";
+import { ReviewNotesBatch, ReviewNotesBatchView } from "./ReviewNotesBatch";
+import { buildBatchPreview, getReviewNotes, recordReviewNote, resetReviewNotes, type ReviewNote } from "./reviewNotes";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -199,5 +200,24 @@ describe("ReviewNotesBatchView (UX E04, #1118)", () => {
       expect(html, lang).not.toContain("{n}");
       expect(html, lang).not.toContain("{target}");
     }
+  });
+
+  it("fails closed when the target coding session is missing without dropping unsent notes", async () => {
+    resetReviewNotes();
+    const chatKey = "agent:missing-lane";
+    const chip = noteChip("+const x = 1;", "Check x", SCOPE, "mc-1", { file: "src/x.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "rev-1" })!;
+    recordReviewNote(chatKey, chip, { kind: "code", rev: "rev-1" });
+
+    await act(async () => {
+      root.render(<ReviewNotesBatch chatKey={chatKey} targetLabel="missing-lane" targetScope={SCOPE} currentRev="rev-1" />);
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="review-batch-send"]')!.click();
+    });
+
+    expect(host.querySelector('[data-testid="review-batch-error"]')).not.toBeNull();
+    expect(getReviewNotes(chatKey)).toHaveLength(1);
+    resetReviewNotes();
   });
 });
