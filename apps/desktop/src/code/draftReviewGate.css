@@ -145,3 +145,14 @@
   font-family: var(--aui-font-mono);
   font-size: var(--fs-12);
 }
+
+@media (max-width: 960px) {
+  .dg-bar {
+    padding: 6px 10px;
+    gap: 4px;
+    margin: 0 8px 4px;
+  }
+  .dg-meta {
+    gap: 2px 8px;
+  }
+}

@@ -315,12 +315,11 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
     gate: gateState,
   });
 
+  // Show the issue-to-draft bar only when this lane carries a linked issue, has an active review/draft step, or holds an
+  // invalidation, lost-response lookup, or preserved draft; this keeps plain non-issue lanes compact at narrow viewports.
   const showGateBar =
     !owner &&
     (Boolean(detectedIssue) ||
-      Boolean(testsSnap.last) ||
-      testsSnap.running.length > 0 ||
-      Boolean(repairLedger.initialFailure) ||
       Boolean(gateState.invalidated) ||
       Boolean(gateState.lookupRequired) ||
       Boolean(gateState.preservedDraft) ||
