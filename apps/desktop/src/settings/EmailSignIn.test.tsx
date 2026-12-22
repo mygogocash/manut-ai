@@ -27,6 +27,7 @@ function props(state: Partial<EmailFlowState> = {}, over: Partial<EmailSignInVie
     practice: false,
     held: false,
     onEmail: vi.fn(),
+    onEmailBlur: vi.fn(),
     onCode: vi.fn(),
     onSend: vi.fn(),
     onSignIn: vi.fn(),
@@ -213,11 +214,13 @@ describe("Practice", () => {
     expect(words(html)).toContain("Practice: your code is 123456. No email was sent.");
   });
 
-  it("shows being signed in, and offers to sign out, which only goes back to the start", () => {
+  it("shows being signed in, announces it in a polite live region, and offers to sign out, which only goes back to the start", () => {
     const html = draw({ ...CODE_STEP, step: "done", live: false }, { practice: true });
     expect(words(html)).toContain("Practice: signed in");
     expect(words(html)).toContain("You are signed in as fon@example.com. Nothing was sent and nothing is kept.");
     expect(html).toMatch(/<button type="button" class="st-btn" data-testid="dev-email-out">Sign out<\/button>/);
+    expect(html).toMatch(/role="status"[^>]*aria-live="polite"[^>]*data-testid="signin-live">Signed in<\/span>/);
+    expect(draw({}, { practice: true })).toMatch(/role="status"[^>]*aria-live="polite"[^>]*data-testid="signin-live"><\/span>/);
   });
 
   it("draws nothing for a finished sign-in that is not Practice's: a real one is the signed-in row's to show", () => {
@@ -229,10 +232,13 @@ describe("the handlers, read without a DOM", () => {
   const type = (value: string) => ({ target: { value } });
   const submit = () => ({ preventDefault: vi.fn() });
 
-  it("passes what is typed in the Email and Code boxes on", () => {
+  it("passes what is typed in the Email and Code boxes on, and notifies on Email blur", () => {
     const first = props();
-    (byId(first, "dev-email-address").props.onChange as (e: unknown) => void)(type("fon@example.com"));
+    const addr = byId(first, "dev-email-address");
+    (addr.props.onChange as (e: unknown) => void)(type("fon@example.com"));
     expect(first.onEmail).toHaveBeenCalledWith("fon@example.com");
+    (addr.props.onBlur as () => void)();
+    expect(first.onEmailBlur).toHaveBeenCalledTimes(1);
     const second = props(CODE_STEP);
     (byId(second, "dev-email-code").props.onChange as (e: unknown) => void)(type("48 29"));
     expect(second.onCode).toHaveBeenCalledWith("48 29");

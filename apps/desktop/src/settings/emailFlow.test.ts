@@ -247,6 +247,54 @@ describe("asking for a code", () => {
   });
 });
 
+describe("checking the address as the person leaves the field (item 370)", () => {
+  it("flags a non-empty invalid address on blur without asking the API, and clears on edit", () => {
+    const { backend, asked } = fakeBackend();
+    const { flow } = flowOf(backend);
+    for (const bad of ["fon", "fon@", "@example.com", "a b@c.d", `${"a".repeat(250)}@b.co`]) {
+      flow.setEmail(bad);
+      flow.blurEmail();
+      expect(flow.get().notice, bad).toEqual({ kind: "badAddress" });
+      flow.setEmail(`${bad}x`);
+      expect(flow.get().notice, `${bad} edit`).toBeNull();
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("says nothing on blur when the box is empty or whitespace-only, or holds a valid address", () => {
+    const { backend } = fakeBackend();
+    const { flow } = flowOf(backend);
+    flow.blurEmail();
+    expect(flow.get().notice).toBeNull();
+    flow.setEmail("   ");
+    flow.blurEmail();
+    expect(flow.get().notice).toBeNull();
+    flow.setEmail(`  ${ADDRESS.toUpperCase()} `);
+    flow.blurEmail();
+    expect(flow.get().notice).toBeNull();
+  });
+
+  it("does not emit a duplicate update when blur runs twice, and does nothing while sending or on the code step", async () => {
+    const { backend } = fakeBackend();
+    const { flow } = flowOf(backend);
+    let ticks = 0;
+    flow.subscribe(() => {
+      ticks += 1;
+    });
+    flow.setEmail("fon");
+    ticks = 0;
+    flow.blurEmail();
+    expect(ticks).toBe(1);
+    flow.blurEmail();
+    expect(ticks).toBe(1);
+
+    await sentTo(flow);
+    const onCode = flow.get();
+    flow.blurEmail();
+    expect(flow.get()).toBe(onCode);
+  });
+});
+
 describe("signing in with the code", () => {
   async function onCodeStep(tries: CodeTry[]) {
     const fake = fakeBackend([SENT], tries);

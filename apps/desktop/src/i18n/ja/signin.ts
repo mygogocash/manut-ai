@@ -10,4 +10,11 @@ export const signin: Record<keyof typeof en, string> = {
   "signin.group": "サインイン",
   "signin.on": "使用中",
   "signin.noApi": "このコンピューターでは、まだサインインが設定されていません。本物のアカウントで使うには、設定を開き、「開発者」ページで「接続」を選んでください。",
+  // Sign-in polite announcement and Sign out ask (item 370, flows/account.md)
+  "signin.announced": "サインインしました",
+  "signin.signOut.title": "このコンピューターからサインアウトしますか？",
+  "signin.signOut.body": "チームはそのまま働き続けます。サインアウトされるのはこのコンピューターだけです。",
+  "signin.signOut.builds": "この Mac での Kit のビルドは一時停止します。",
+  "signin.signOut.stay": "そのままにする",
+  "signin.signOut.signingOut": "サインアウトしています…",
 };

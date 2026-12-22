@@ -17,7 +17,7 @@
 // `DeveloperView` draws a given state, so the tests draw every one; `DeveloperPage` keeps the form's state and acts.
 // The markup is Settings' own row (DevRow.tsx, as Settings.slot.tsx `Row` draws it), so the page looks like the rest of
 // Settings.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { usePlace } from "../palette/places";
 import { Modes } from "../ui/Modes";
 import { t, type Key } from "../i18n";
@@ -28,8 +28,8 @@ import type { SignInState } from "../runtime/http/session";
 import { pendingRestart, restartApp, saveRuntimeChoice, useSignIn } from "../runtime/link";
 import { builtInOrigin, parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
 import { Row } from "./DevRow";
-import { EmailSignIn } from "./EmailSignIn";
-import { RestartRow, RuntimeWords, SignedInRow, signedOutNotice } from "./SignInPanel";
+import { EmailSignIn, SignInLive } from "./EmailSignIn";
+import { RestartRow, RuntimeWords, SignedInRow, SignOutConfirm, signedOutNotice, useSignInAnnouncement, useSignOutAsk } from "./SignInPanel";
 import { MakeShop, makeShopOffer } from "./MakeShop";
 import { EditorSetting } from "./EditorSetting";
 import { getHost } from "../sessions/host";
@@ -61,6 +61,10 @@ export interface DeveloperViewProps {
   onNonce: (text: string) => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  /** a sign-in just landed on this page, so the mounted polite live region announces "Signed in" */
+  announced?: boolean;
+  /** ref for the Sign out button so closing the ask on Stay/Escape returns focus to it */
+  signOutRef?: Ref<HTMLButtonElement>;
   /** the sign-in by email, drawn above Apple's rows when signed out and alone in Practice (EmailSignIn.tsx); none when absent */
   email?: ReactNode;
   /** Make your shop (MakeShop.tsx), drawn in a group of its own below the sign-in where `makeShopOffer` offers it */
@@ -88,7 +92,7 @@ function SignIn(p: DeveloperViewProps & { signIn: SignInState }) {
   const { signIn } = p;
   if (signIn.kind === "loading") return null;
   if (signIn.kind === "no_keychain") return <Row title={t("dev.signedOut")} hint={t("dev.noKeychain")} />;
-  if (signIn.kind === "signed_in") return <SignedInRow tenant={signIn.tenant} onSignOut={p.onSignOut} />;
+  if (signIn.kind === "signed_in") return <SignedInRow tenant={signIn.tenant} onSignOut={p.onSignOut} buttonRef={p.signOutRef} />;
   const busy = signIn.kind === "signing_in";
   return (
     <>
@@ -174,6 +178,7 @@ export function DeveloperView(p: DeveloperViewProps) {
           <div className="st-gh">{t("dev.signInTitle")}</div>
           <div className="st-grp" data-testid="dev-sign">
             <SignIn {...p} signIn={p.signIn} />
+            {p.signIn.kind !== "loading" && p.signIn.kind !== "no_keychain" && <SignInLive announced={p.announced ?? false} />}
           </div>
         </>
       )}
@@ -236,6 +241,8 @@ export function DeveloperPage() {
   const origin = saved.mode === "connected" ? saved.origin : null;
   const signIn = useSignIn(origin);
   const signingIn = signIn?.kind === "signing_in";
+  const announced = useSignInAnnouncement(signIn?.kind, origin);
+  const signOut = useSignOutAsk(origin, signIn?.kind === "signed_in", (revoked) => setNotTold(!revoked));
   const shops = useStore().shops;
   // Once this page has made a shop it keeps saying so for as long as it shows, though the person is no longer in no shop.
   const [made, setMade] = useState(false);
@@ -265,51 +272,58 @@ export function DeveloperPage() {
   usePlace("runtime", place);
 
   return (
-    <DeveloperView
-      saved={saved}
-      restart={pendingRestart(saved)}
-      mode={mode}
-      originText={originText}
-      originError={originError}
-      signIn={signIn}
-      notTold={notTold}
-      token={token}
-      nonce={nonce}
-      email={<EmailSignIn key={origin ?? "practice"} origin={origin} held={signingIn} />}
-      editor={<EditorSetting host={getHost()} />}
-      secondWindow={<SecondWindowRow />}
-      make={offer ? <MakeShop key={origin ?? "practice"} practice={offer === "practice"} onMade={() => setMade(true)} /> : undefined}
-      onMode={pick}
-      onOriginText={setOriginText}
-      onSave={() => {
-        const parsed = parseOrigin(originText);
-        if (!parsed.ok) return setOriginError(parsed.reason);
-        setOriginError(null);
-        setOriginText(parsed.origin);
-        save({ mode: "connected", origin: parsed.origin });
-      }}
-      onRestart={restartApp}
-      onToken={setToken}
-      onNonce={setNonce}
-      onSignIn={() => {
-        if (!origin) return;
-        setNotTold(false);
-        void sessionFor(origin)
-          .signIn(token, nonce)
-          .then((state) => {
-            // The token is spent once the API took it, so it leaves the page; a refused one stays to be corrected.
-            if (state.kind === "signed_in") {
-              setToken("");
-              setNonce("");
-            }
-          });
-      }}
-      onSignOut={() => {
-        if (!origin) return;
-        void sessionFor(origin)
-          .signOut()
-          .then(({ revoked }) => setNotTold(!revoked));
-      }}
-    />
+    <>
+      <DeveloperView
+        saved={saved}
+        restart={pendingRestart(saved)}
+        mode={mode}
+        originText={originText}
+        originError={originError}
+        signIn={signIn}
+        notTold={notTold}
+        token={token}
+        nonce={nonce}
+        announced={announced}
+        signOutRef={signOut.openerRef}
+        email={<EmailSignIn key={origin ?? "practice"} origin={origin} held={signingIn} />}
+        editor={<EditorSetting host={getHost()} />}
+        secondWindow={<SecondWindowRow />}
+        make={offer ? <MakeShop key={origin ?? "practice"} practice={offer === "practice"} onMade={() => setMade(true)} /> : undefined}
+        onMode={pick}
+        onOriginText={setOriginText}
+        onSave={() => {
+          const parsed = parseOrigin(originText);
+          if (!parsed.ok) return setOriginError(parsed.reason);
+          setOriginError(null);
+          setOriginText(parsed.origin);
+          save({ mode: "connected", origin: parsed.origin });
+        }}
+        onRestart={restartApp}
+        onToken={setToken}
+        onNonce={setNonce}
+        onSignIn={() => {
+          if (!origin) return;
+          setNotTold(false);
+          void sessionFor(origin)
+            .signIn(token, nonce)
+            .then((state) => {
+              // The token is spent once the API took it, so it leaves the page; a refused one stays to be corrected.
+              if (state.kind === "signed_in") {
+                setToken("");
+                setNonce("");
+              }
+            });
+        }}
+        onSignOut={signOut.ask}
+      />
+      {signOut.asking && (
+        <SignOutConfirm
+          buildsOnThisMac={signOut.buildsOnThisMac}
+          busy={signOut.busy}
+          onStay={signOut.stay}
+          onSignOut={signOut.confirm}
+        />
+      )}
+    </>
   );
 }
