@@ -11,7 +11,7 @@ import type { ShopSnapshot } from "../../runtime/http/shop";
 import { operationStatusOf } from "../../runtime/http/work";
 import { blankState } from "../../state/blank";
 import type { Actions, ApprovalItem, AppState } from "../../state/store";
-import { checkApprovalStatus, reconcileStatusText } from "./respond";
+import { checkApprovalStatus, reconcileStatusText, settleApprovalOutcome } from "./respond";
 import {
   canReconcileOperation,
   clearOperationLedger,
@@ -360,5 +360,58 @@ describe("reconcileOp (#1153 UX B02)", () => {
       providerReceiptId: "line-op-77",
       decidedAt: 950,
     });
+  });
+
+  it("gates uncertain re-dispatch strictly to post-RECONCILE_MS window retries and ignores bare non-window storage", async () => {
+    const item: ApprovalItem = {
+      kind: "approval",
+      id: "approval-op-gate",
+      ts: 1_000,
+      request_id: "op-gate",
+      revision: 1,
+      title: "Run tests",
+      command: "pnpm test",
+      choices: ["once", "deny"],
+    };
+    const calls: unknown[][] = [];
+    let mode: "unknown" | "ok" = "unknown";
+    const state = {
+      chats: { buddy: { items: [item] as ApprovalItem[] } },
+      lastError: null as string | null,
+      shops: { current: "shop-a" },
+    };
+    const store = {
+      getState: () => state,
+      actions: {
+        respondApproval: async (...args: unknown[]) => {
+          calls.push(args);
+          if (mode === "unknown") {
+            state.lastError = "No reply";
+            return { ok: false as const, code: "unknown" };
+          }
+          state.chats.buddy.items = [{ ...item, resolved: args[1] as ApprovalItem["resolved"] }];
+          return { ok: true as const };
+        },
+      },
+    } as never;
+
+    // First attempt loses ack -> recorded as unknown.
+    expect(await settleApprovalOutcome(store, "buddy", item, "once", undefined, { from: "window" })).toMatchObject({ kind: "unknown" });
+    expect(calls).toHaveLength(1);
+
+    // Card retry (even with afterWindowReconcile) and raw window retry without afterWindowReconcile stay blocked.
+    mode = "ok";
+    expect(
+      await settleApprovalOutcome(store, "buddy", item, "once", undefined, { from: "card", afterWindowReconcile: true }),
+    ).toMatchObject({ kind: "unknown" });
+    expect(await settleApprovalOutcome(store, "buddy", item, "once", undefined, { from: "window" })).toMatchObject({ kind: "unknown" });
+    expect(calls).toHaveLength(1);
+
+    // Explicit second-window retry after laneOwner reconciliation succeeds and clears uncertain state.
+    expect(
+      await settleApprovalOutcome(store, "buddy", item, "deny", undefined, { from: "window", afterWindowReconcile: true }),
+    ).toEqual({ kind: "accepted", choice: "deny" });
+    expect(calls).toHaveLength(2);
+    expect(hasUncertainOperation("buddy", "op-gate", undefined, (store as { actions: object }).actions, 1)).toBe(false);
   });
 });

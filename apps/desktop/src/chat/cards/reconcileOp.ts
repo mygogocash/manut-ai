@@ -175,14 +175,26 @@ export function operationLedgerVersion(): number {
   return ledgerVersion;
 }
 
+/** Reads the browser page's `window.sessionStorage` when present; returns null in pure Node tests or restricted webviews
+ *  so Node's process-global `sessionStorage` never leaks across `vi.resetModules()` test pages. */
+function pageSessionStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function persist(): void {
-  if (typeof sessionStorage === "undefined") return;
+  const storage = pageSessionStorage();
+  if (!storage) return;
   try {
     const entries = [...ledger.entries()];
     if (entries.length === 0) {
-      sessionStorage.removeItem(storageKey(draftGen()));
+      storage.removeItem(storageKey(draftGen()));
     } else {
-      sessionStorage.setItem(storageKey(draftGen()), JSON.stringify(entries));
+      storage.setItem(storageKey(draftGen()), JSON.stringify(entries));
     }
   } catch {
     /* quota or private mode: memory ledger stays authoritative for this session */
@@ -195,9 +207,10 @@ function ensureHydrated(): void {
   hydratedGen = gen;
   ledger.clear();
   recordOwners.clear();
-  if (typeof sessionStorage === "undefined") return;
+  const storage = pageSessionStorage();
+  if (!storage) return;
   try {
-    const raw = sessionStorage.getItem(storageKey(gen));
+    const raw = storage.getItem(storageKey(gen));
     if (!raw) return;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return;
@@ -324,10 +337,11 @@ export function clearOperationLedger(): void {
   ledger.clear();
   recordOwners.clear();
   hydratedGen = null;
-  if (typeof sessionStorage !== "undefined") {
+  const storage = pageSessionStorage();
+  if (storage) {
     try {
-      sessionStorage.removeItem(storageKey(prevGen));
-      sessionStorage.removeItem(storageKey(draftGen()));
+      storage.removeItem(storageKey(prevGen));
+      storage.removeItem(storageKey(draftGen()));
     } catch {
       /* ignore */
     }

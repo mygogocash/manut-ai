@@ -115,6 +115,8 @@ export interface SettleOptions {
   /** Runs once the ask is reserved and before anything is sent. A second window publishes "pending" here, so every view shows the
    *  answer on its way before it goes. The ask is judged again after it. If it throws, nothing is sent. */
   readonly beforeSend?: () => Promise<void>;
+  /** True only for a single second-window retry after `laneOwner` held the prior lost answer for `RECONCILE_MS` and verified the ask still waits. */
+  readonly afterWindowReconcile?: boolean;
 }
 
 /** The runtime's words for a request that is over because someone decided it first, and for one that is over with no one's decision. */
@@ -202,8 +204,9 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   // a stand-in store with no shops has no shop to be current
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
-  // Never re-dispatch an approval whose prior attempt lost its acknowledgment until reconciled via Check status (#1153).
-  if (hasUncertainOperation(bot, now.request_id, now.shop?.id, store.actions, now.revision ?? 1)) {
+  // Never re-dispatch an approval whose prior attempt lost its acknowledgment until reconciled via Check status (#1153),
+  // except a single explicit second-window retry after `laneOwner` completed its `RECONCILE_MS` wait while still open.
+  if (!(opts.from === "window" && opts.afterWindowReconcile) && hasUncertainOperation(bot, now.request_id, now.shop?.id, store.actions, now.revision ?? 1)) {
     return { kind: "unknown", words: t("card.stage.unconfirmed") };
   }
   return now;
@@ -316,6 +319,22 @@ export async function settleApprovalOutcome(
         ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
       },
       store.actions,
+    );
+  } else if (settled.kind === "accepted") {
+    const stage =
+      choice === "deny"
+        ? "failed"
+        : deriveDeliveryStage({ delivery: live?.delivery ?? null, actionState: live?.delivery ? undefined : "approved" });
+    reconcileLedgerOperation(
+      bot,
+      item.request_id,
+      {
+        operationId: item.request_id,
+        stage,
+        ...(choice === "deny" ? { note: t(ALLOW_LABEL.deny) } : {}),
+        ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+      },
+      shopId,
     );
   }
   return settled;
