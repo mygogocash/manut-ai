@@ -11,6 +11,7 @@ import { InMemoryApprovalStore, type ApprovalOption } from "@manut/approval-core
 import type { StackAsk, StackDone, StackHost } from "../tasks/pullStack";
 import type { PullActionAsk, PullActionDone, PullActionHost } from "../tasks/pullReply";
 import type { SessionHost } from "../sessions/host";
+import { isLostResponseMessage } from "./draftReviewGate";
 import type { RepoAsk, ReviewAsk, ReviewDone } from "./source";
 
 /** What every ask offers: yes, this once, or no. approval-core has no standing yes, so neither does the ask. */
@@ -23,10 +24,12 @@ const REVIEW_OPTIONS: readonly ApprovalOption[] = [
 const DECIDED_BY = "this-mac";
 
 let store = new InMemoryApprovalStore();
+const inFlightReviewAsks = new Set<string>();
 
 /** Tests: start from no asks. */
 export function resetReviewAsks(): void {
   store = new InMemoryApprovalStore();
+  inFlightReviewAsks.clear();
 }
 
 /** Opens the shell's ask as an approval-core request, its detail the ask as the shell wrote it. Throws when approval-core refuses
@@ -37,19 +40,27 @@ export async function openReviewAsk(ask: ReviewAsk | RepoAsk | PullActionAsk | S
 }
 
 /** What answering an ask did: the shell's outcome, or why nothing ran (approval-core's refusal, `already_decided`, `not_found`,
- *  `changed`..., or the shell's, `expired`, `withdrawn`...). */
-export type ReviewAnswer = { ok: true; done: ReviewDone } | { ok: false; refused: string };
+ *  `changed`..., or the shell's, `expired`, `withdrawn`...). `lostResponse` is true when a transport/timeout failure leaves
+ *  provider state uncertain so callers require lookup before retry. */
+export type ReviewAnswer = { ok: true; done: ReviewDone } | { ok: false; refused: string; lostResponse?: boolean };
 
 /** The person's Yes or No to ask `id`. approval-core settles the request first; a refusal there stops here and the shell hears
- *  nothing. A settled request goes to the shell with the answer that settled it. */
+ *  nothing. A settled request goes to the shell with the answer that settled it, guarded against concurrent duplicate calls. */
 export async function answerReviewAsk(host: Pick<SessionHost, "reviewSettle">, id: string, yes: boolean): Promise<ReviewAnswer> {
-  const decided = await store.decide({ requestId: id, optionId: yes ? "yes" : "no", seenRevision: 1, decidedBy: DECIDED_BY, role: "owner" }, { running: {} });
-  if (!decided.ok) return { ok: false, refused: decided.refused };
-  if (!host.reviewSettle) return { ok: false, refused: "no_shell" };
+  if (inFlightReviewAsks.has(id)) return { ok: false, refused: "already_decided" };
+  inFlightReviewAsks.add(id);
   try {
-    return { ok: true, done: await host.reviewSettle(id, yes) };
-  } catch (e) {
-    return { ok: false, refused: e instanceof Error ? e.message : String(e) };
+    const decided = await store.decide({ requestId: id, optionId: yes ? "yes" : "no", seenRevision: 1, decidedBy: DECIDED_BY, role: "owner" }, { running: {} });
+    if (!decided.ok) return { ok: false, refused: decided.refused };
+    if (!host.reviewSettle) return { ok: false, refused: "no_shell" };
+    try {
+      return { ok: true, done: await host.reviewSettle(id, yes) };
+    } catch (e) {
+      const refused = e instanceof Error ? e.message : String(e);
+      return isLostResponseMessage(e) ? { ok: false, refused, lostResponse: true } : { ok: false, refused };
+    }
+  } finally {
+    inFlightReviewAsks.delete(id);
   }
 }
 

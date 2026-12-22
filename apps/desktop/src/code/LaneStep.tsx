@@ -18,27 +18,46 @@
 import { Button } from "@manut/ui-kit";
 import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { titlesFor, useTitleModel } from "../lib/titleModel";
 import type { AgentLive } from "../sessions/sessions";
 import type { SessionRec } from "../sessions/agents";
 import { getStore } from "../state/store";
 import { checksWord, reviewWord } from "../tasks/board";
-import { useLanePulls, type LanePull } from "../tasks/pulls";
+import { taskHost } from "../tasks/host";
+import { readyFor, remoteOf, useLanePulls, type LanePull } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
 import { changedFiles } from "./changes";
 import type { Say } from "./command";
-import { testState, type LaneStatus } from "./lane";
+import { useSavedAt, useUnsavedIn } from "./editBuffers";
+import {
+  attachLaneIssue,
+  buildInitialIssueDraft,
+  evaluateDraftGate,
+  evaluateLocalCheck,
+  lookupProviderDraft,
+  observeLaneWorkspace,
+  onLaneGateInvalidate,
+  parseIssueRef,
+  recordLocalCheckEvidence,
+  useLaneGateState,
+} from "./draftReviewGate";
+import { IssueToDraftBarView } from "./IssueToDraftBar";
+import { laneTests, testState, type LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf, markWords } from "./laneMark";
 import { BranchName, laneRowOf, type LaneBranchTag } from "./Lanes";
 import { LaneTag } from "./LaneTag";
 import { laneOf, useLanesVersion } from "./laneStore";
+import { useSelectedReplyAttribution } from "./replyAttribution";
 import { flowProps, reviewStepBusy, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
 import { setLaneReviewHold } from "./laneViewHold";
 import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
 import { ownerStep } from "./ownerStep";
+import { useTestRepairLedger } from "./testRepair";
+import { useLaneRemote } from "./useLaneRemote";
 import { showsCode, type CodeView } from "./viewChoice";
 import { offerLaneReview } from "./laneReview";
 
@@ -204,6 +223,144 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
   const step = flow.get();
   const holdingReview = reviewStepBusy(step);
   const reviewKey = holdKey ?? worktree;
+  flow.gateKey = reviewKey;
+  useLanesVersion();
+  const gateState = useLaneGateState(reviewKey);
+  const testsSnap = laneTests(laneOf(reviewKey));
+  const repairLedger = useTestRepairLedger(reviewKey);
+  const selectedReply = useSelectedReplyAttribution(reviewKey);
+  const unsaved = useUnsavedIn(worktree);
+  const savedAt = useSavedAt(worktree);
+  const remoteMark = `${testsSnap.last?.at ?? 0}:${gateState.pane?.diffSig ?? ""}:${step.at}`;
+  const laneRemote = useLaneRemote(worktree, remoteMark);
+  const [repoInfo, setRepoInfo] = useState<{ source: "github" | "gitlab"; repo: string } | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const lookupGenRef = useRef(0);
+
+  useEffect(() => {
+    let live = true;
+    setRepoInfo(null);
+    void remoteOf(taskHost(), root).then((r) => {
+      if (live && r) setRepoInfo({ source: r.source, repo: r.repo });
+    });
+    return () => {
+      live = false;
+    };
+  }, [root]);
+
+  // Immediately withdraw any waiting open-review ask when another session edits or reverts the lane.
+  useEffect(() => onLaneGateInvalidate(reviewKey, (reason, nextHead) => flow.invalidate(reason, nextHead)), [reviewKey, flow]);
+
+  // Extract an explicit issue number from the lane title when one is present, without inventing one.
+  const detectedIssue = useMemo(() => gateState.issue ?? parseIssueRef(title, pull?.repo ?? repoInfo?.repo ?? null), [gateState.issue, title, pull?.repo, repoInfo?.repo]);
+  useEffect(() => {
+    if (!gateState.issue && detectedIssue) attachLaneIssue(reviewKey, detectedIssue);
+  }, [reviewKey, gateState.issue, detectedIssue]);
+
+  // Observe folder head/cleanliness changes so external edits or reverts immediately invalidate prior checks and asks.
+  useEffect(() => {
+    if (!laneRemote) return;
+    observeLaneWorkspace(reviewKey, {
+      head: laneRemote.head,
+      clean: laneRemote.clean,
+      diffSig: gateState.pane?.diffSig ?? null,
+      reviewActive: step.at === "draft" || step.at === "ask",
+    });
+  }, [reviewKey, laneRemote, gateState.pane?.diffSig, step.at]);
+
+  // Bind a fresh local pass on a clean head commit to that exact revision (never rebinding an earlier run after head drift).
+  const localCheckNow = evaluateLocalCheck(testsSnap, repairLedger, savedAt);
+  useEffect(() => {
+    const runAt = testsSnap.last?.at;
+    if (
+      (localCheckNow === "passed" || localCheckNow === "retry_passed") &&
+      !testsSnap.last?.replayed &&
+      typeof runAt === "number" &&
+      laneRemote?.head &&
+      laneRemote.clean === true &&
+      unsaved === 0
+    ) {
+      recordLocalCheckEvidence(reviewKey, {
+        head: laneRemote.head,
+        command: testsSnap.last?.command ?? "",
+        at: runAt,
+      });
+    }
+  }, [reviewKey, localCheckNow, testsSnap.last?.replayed, testsSnap.last?.command, testsSnap.last?.at, laneRemote?.head, laneRemote?.clean, unsaved]);
+
+  const remoteProof = pull ? readyFor(pull.source, pull.repo, pull.number) : null;
+  const draftTitle = step.at === "draft" ? step.title : step.at === "ask" ? step.ask.title : gateState.preservedDraft?.title ?? "";
+  const draftBody = step.at === "draft" ? step.body : step.at === "ask" ? step.ask.body : gateState.preservedDraft?.body ?? "";
+  const gateEval = evaluateDraftGate({
+    worktree,
+    repo: pull?.repo ?? repoInfo?.repo ?? detectedIssue?.repo ?? null,
+    base: "main",
+    branch,
+    source: pull?.source ?? repoInfo?.source ?? null,
+    issue: detectedIssue,
+    canSubmit: flow.can,
+    folder: laneRemote ? { head: laneRemote.head, clean: laneRemote.clean } : null,
+    unsaved,
+    savedAt,
+    tests: testsSnap,
+    repairLedger: gateState.pane?.repairLedger ?? repairLedger,
+    attribution: selectedReply?.attribution ?? gateState.pane?.attribution ?? null,
+    pull,
+    merged: pulls.merged.has(branch),
+    remote: remoteProof ? { said: remoteProof.said } : null,
+    reviewStepAt: step.at,
+    reviewBusy: reviewStepBusy(step),
+    draftTitle,
+    draftBody,
+    gate: gateState,
+  });
+
+  // Show the issue-to-draft bar only when this lane carries a linked issue, has an active review/draft step, or holds an
+  // invalidation, lost-response lookup, or preserved draft; this keeps plain non-issue lanes compact at narrow viewports.
+  const showGateBar =
+    !owner &&
+    (Boolean(detectedIssue) ||
+      Boolean(gateState.invalidated) ||
+      Boolean(gateState.lookupRequired) ||
+      Boolean(gateState.preservedDraft) ||
+      step.at !== "closed");
+
+  const onPrepareDraft = () => {
+    if (!gateEval.ready) return;
+    const kept = gateState.preservedDraft ?? flow.preservedDraft;
+    if (kept) {
+      void flow.start(kept);
+      return;
+    }
+    const seed = buildInitialIssueDraft(
+      detectedIssue,
+      title,
+      "",
+      gateEval.head,
+      testsSnap.last?.command ?? gateState.checkedCommand,
+    );
+    void flow.start(seed);
+  };
+
+  const onLookupProvider = () => {
+    if (lookupBusy) return;
+    const gen = ++lookupGenRef.current;
+    const dGen = draftGen();
+    setLookupBusy(true);
+    const source = pull?.source ?? repoInfo?.source ?? "github";
+    const repo = pull?.repo ?? repoInfo?.repo ?? gateState.lookupRequired?.repo ?? "";
+    void lookupProviderDraft(taskHost(), {
+      laneKey: reviewKey,
+      worktree,
+      source,
+      repo,
+      branch,
+      isStale: () => lookupGenRef.current !== gen || draftGen() !== dGen,
+    }).finally(() => {
+      if (lookupGenRef.current === gen && draftGen() === dGen) setLookupBusy(false);
+    });
+  };
+
   useEffect(() => {
     if (!holdingReview) return;
     setLaneReviewHold(reviewKey, true);
@@ -224,6 +381,15 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
           owner ? <OwnerStepView next={next} step={os} open={open} onPress={press} onCheck={reads.check} told={reads.told} /> : <LaneStepView next={next} open={open} onPress={press} onPull={openPull} />,
           slot,
         )}
+      {showGateBar && (
+        <IssueToDraftBarView
+          evaluation={gateEval}
+          gate={gateState}
+          onPrepareDraft={onPrepareDraft}
+          onLookupProvider={onLookupProvider}
+          lookupBusy={lookupBusy}
+        />
+      )}
       {(open || !!step.done) && (
         <div className="ss-step-panel" data-testid="lane-step-panel">
           {owner && step.at === "ask" && <OwnerWho ask={step.ask} />}
