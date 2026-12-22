@@ -124,4 +124,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.practice.ask": "再次发送：{title}",
   "job.practice.moved": "打开后这个工作有了变化。请重新查看后再选择。",
   "job.practice.notOffered": "这个工作现在不能这样做。",
+  // Turn a finished task into a draft routine (#1126)
+  "job.againMake": "设为定时任务",
+  "job.routine.partlyOutcome": "已发出 {sent}/{total}。此定时任务会按计划重新开始，不会重发未发出的部分。",
+  "job.routine.partlyOutcomeGeneric": "此任务仅部分完成。此定时任务会按计划重新开始，不会重发未发出的部分。",
 };

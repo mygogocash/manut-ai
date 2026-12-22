@@ -334,10 +334,11 @@ describe("the job canvas, mounted", () => {
   it("keeps the correction form and its focus when a routine save settles after Something was wrong was reopened", async () => {
     let finish: (v: unknown) => void = () => {};
     vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
+    getStore().dispatch({ type: "bots", bots: [{ name: "nam", display_name: "Nam", is_default: false, model: "", provider: "", description: "", status: "online", running: false }] });
     await sentWrong(await demoJob("late-parcels"));
     act(() => q("job-remember-no")!.click());
     act(() => q("job-again")!.click());
-    act(() => q("routine-add")!.click());
+    act(() => q("routine-draft-save")!.click());
     // the routine is still being saved when the owner opens Something was wrong again
     act(() => q("job-wrong")!.click());
     q("job-wrong-text")!.focus();
@@ -347,15 +348,17 @@ describe("the job canvas, mounted", () => {
     });
     expect(q("job-wrong-text")).not.toBeNull();
     expect(document.activeElement).toBe(q("job-wrong-text"));
+    getStore().dispatch({ type: "bots", bots: [] });
   });
 
   it("moves no focus when the canvas that saved a routine is gone before the save settles", async () => {
     let finish: (v: unknown) => void = () => {};
     const create = vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
     refresh();
+    getStore().dispatch({ type: "bots", bots: [{ name: "nam", display_name: "Nam", is_default: false, model: "", provider: "", description: "", status: "online", running: false }] });
     await mount(await demoJob("late-parcels"));
     act(() => q("job-again")!.click());
-    act(() => q("routine-add")!.click());
+    act(() => q("routine-draft-save")!.click());
     // the save is really on its way, so the later steps can fail
     expect(create).toHaveBeenCalledTimes(1);
     act(() => root.render(null));
@@ -368,6 +371,71 @@ describe("the job canvas, mounted", () => {
     });
     expect(document.activeElement).toBe(elsewhere);
     elsewhere.remove();
+    getStore().dispatch({ type: "bots", bots: [] });
+  });
+
+  it("shows Paused with everyone only when team-wide pause is active, not when each member is paused individually", async () => {
+    const baseBot = { is_default: false, model: "", provider: "", description: "", status: "online" as const, running: false };
+    getStore().dispatch({
+      type: "bots",
+      bots: [
+        { ...baseBot, name: "nam", display_name: "Nam", paused: true },
+        { ...baseBot, name: "pim", display_name: "Pim", paused: true },
+        { ...baseBot, name: "ton", display_name: "Ton", paused: true },
+      ],
+    });
+    await mount(await demoJob("late-parcels"));
+    act(() => q("job-again")!.click());
+    expect(q("routine-draft-state-paused")).toBeNull();
+    expect(q("routine-draft-state-member-paused")).not.toBeNull();
+
+    act(() => {
+      getStore().dispatch({
+        type: "bots",
+        bots: [{ ...baseBot, name: "nam", display_name: "Nam", paused: true, paused_with_everyone: true }],
+      });
+    });
+    expect(q("routine-draft-state-paused")).not.toBeNull();
+    act(() => getStore().dispatch({ type: "bots", bots: [] }));
+  });
+
+  it("restores focus to the canvas container when role/eligibility loss unmounts the focused draft panel", async () => {
+    const prevShops = getStore().getState().shops;
+    const baseBot = { is_default: false, model: "", provider: "", description: "", status: "online" as const, running: false };
+    try {
+      act(() => {
+        getStore().dispatch({ type: "bots", bots: [{ ...baseBot, name: "nam", display_name: "Nam" }] });
+        getStore().dispatch({
+          type: "shops",
+          current: "shop-owner",
+          list: [{ id: "shop-owner", name: "Baan Mali", role: "owner", owner: "Fon" }],
+          left: [],
+        });
+      });
+      await mount(await demoJob("late-parcels"));
+      act(() => q("job-again")!.click());
+      const nameInput = q("routine-draft-name") as HTMLInputElement;
+      act(() => nameInput.focus());
+      expect(document.activeElement).toBe(nameInput);
+
+      // Role changes to helper: both the draft panel and job-again trigger unmount, and focus moves to the stable canvas container.
+      act(() => {
+        getStore().dispatch({
+          type: "shops",
+          current: "shop-owner",
+          list: [{ id: "shop-owner", name: "Baan Mali", role: "helper", owner: "Fon" }],
+          left: [],
+        });
+      });
+      expect(q("job-again-panel")).toBeNull();
+      expect(q("job-again")).toBeNull();
+      expect(document.activeElement).toBe(host);
+    } finally {
+      act(() => {
+        getStore().dispatch({ type: "shops", list: prevShops.list, current: prevShops.current, left: prevShops.left });
+        getStore().dispatch({ type: "bots", bots: [] });
+      });
+    }
   });
 
   it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {

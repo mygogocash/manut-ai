@@ -12,12 +12,13 @@
 // - Replay as a test: `jobs.replay`, which does the job again as a new job that drafts and sends nothing. Practice answers it;
 //   the connected runtime says Not yet in its own words.
 import { t, type Key } from "../i18n";
+import { maskSecrets } from "../lib/secrets";
 import type { Job } from "../runtime/mission";
 import type { Actions } from "../state/store";
 import { sendAsk } from "./home";
 import { load } from "./load";
 import { memoryStep } from "./memory";
-import { FORM_START, type RoutineForm } from "./routines";
+import { FORM_START, memberCanDo, validZoneOrDefault, type RoutineForm } from "./routines";
 
 /** The panel open under the job's actions, if any. One at a time, so what is on the page is one thing the owner is deciding. */
 export type JobPanel = "wrong" | "again";
@@ -25,21 +26,67 @@ export type JobPanel = "wrong" | "again";
 /** What the member reads: the owner's correction, naming the job it is about, in the owner's language. */
 export const correctionText = (title: string, words: string): string => t("job.wrongAbout", { title, words: words.trim() });
 
-/** The longest routine name `@manut/routine-rules` takes, in characters. */
+/** The longest routine name `@manut/routine-rules` takes, in code points. */
 const NAME_MAX = 80;
 
+/** Job stages from which an owner may turn a finished task into a draft routine (#1126). Never includes proposed,
+ *  approved, working, paused, failed, cancelled, drafted, or unconfirmed. */
+const ROUTINE_ELIGIBLE_STAGES: ReadonlySet<string> = new Set(["sent", "checked", "partly"]);
+
+/** Whether the entry to turn a finished task into a draft routine may be offered: only to the workspace's owner and only
+ *  when the job finished in `sent`, `checked`, or `partly`. */
+export function canMakeRoutine(job: Pick<Job, "stage"> | null | undefined, owner: boolean): boolean {
+  return owner && job != null && ROUTINE_ELIGIBLE_STAGES.has(job.stage);
+}
+
+/** Honest outcome line for a partly finished job so the owner knows what went out and that a new routine will not resend
+ *  missing items. Returns null for any other stage. */
+export function partialOutcomeLine(job: Pick<Job, "stage" | "recipients">): string | null {
+  if (job.stage !== "partly") return null;
+  const total = job.recipients.length;
+  const sent = job.recipients.filter((r) => r.status === "delivered" || r.status === "read").length;
+  if (total > 0 && sent > 0 && sent < total) return t("job.routine.partlyOutcome", { sent, total });
+  return t("job.routine.partlyOutcomeGeneric");
+}
+
 /** Customize's New routine form, filled in from the job: what it does is the job's goal with the rule it would keep ("When
- *  parcels are late: Reply to customers whose parcels are late."), cut to the package's longest name, and its kind is a reply
- *  when the job wrote to customers and a draft for the owner when it did not. The timing is the form's own start, for the owner
- *  to choose: a rule such as "parcels are late" is not a time the package can run at, so the form never guesses one. */
+ *  parcels are late: Reply to customers whose parcels are late."), masked first and then cut to the package's longest name
+ *  (so a secret crossing character 80 is never left half-unmasked), and its kind is a reply when the job wrote to customers
+ *  and a draft for the owner when it did not. The timing is the form's own start, for the owner to choose. */
 export function routineFormFor(job: Pick<Job, "goal" | "again" | "recipients">): RoutineForm {
-  const name = job.again ? t("job.routineName", { when: job.again, goal: job.goal }) : job.goal;
+  const raw = job.again ? t("job.routineName", { when: job.again, goal: job.goal }) : job.goal;
+  const masked = maskSecrets(raw);
   return {
     ...FORM_START,
     weekdays: [...FORM_START.weekdays],
-    name: [...name].slice(0, NAME_MAX).join("").trim(),
+    name: [...masked].slice(0, NAME_MAX).join("").trim(),
     action: job.recipients.length > 0 ? "reply" : "draft",
   };
+}
+
+/** Editable draft routine prefilled from a finished job (#1126): carries only the masked name, kind of work, timing fields,
+ *  explicit workspace time zone, and the job's member (only if on the team and able to do this kind of work). Never carries
+ *  recipients, draft text, files, job id, approval id, or allowance id. */
+export interface RoutineDraft extends RoutineForm {
+  /** selected worker id (`nam`, `pim`, `ton`), or `""` when unset for the owner to choose */
+  member: string;
+  /** explicit workspace IANA time zone sent on save so the saved routine matches the preview */
+  timeZone: string;
+}
+
+export interface RoutineDraftContext {
+  teamMembers: readonly string[];
+  timeZone?: string | null;
+}
+
+export function routineDraftFor(
+  job: Pick<Job, "goal" | "again" | "recipients" | "bot">,
+  ctx: RoutineDraftContext,
+): RoutineDraft {
+  const base = routineFormFor(job);
+  const member = ctx.teamMembers.includes(job.bot) && memberCanDo(job.bot, base.action) ? job.bot : "";
+  const timeZone = validZoneOrDefault(ctx.timeZone);
+  return { ...base, member, timeZone };
 }
 
 /** Something was wrong, as the page holds it: the words typed, the words the member was given (once they went), the words to

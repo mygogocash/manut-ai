@@ -287,7 +287,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: {
       method: "POST",
       innerPath: "/v1/routines",
-      keys: { allowed: ["name", "action", "trigger", "timeZone", "asksFirst", "member"] },
+      keys: { allowed: ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"] },
       target: callRoutines,
     },
   }],

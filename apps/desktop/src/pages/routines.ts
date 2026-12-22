@@ -4,13 +4,44 @@
 // which replies or sends always asks first are `@manut/routine-rules`' rules, which the runtime applies
 // (src/runtime/routines.ts); the form asks the package itself whether what the owner chose is a routine, so it cannot
 // disagree with the runtime, and nothing here runs a routine.
-import { createRoutine, mustAskFirst, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
+import { createRoutine, DEFAULT_TIME_ZONE, describeTrigger, mustAskFirst, nextRun, type ActionKind, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
 import { lang, locale, t } from "../i18n";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { MAX_ROUTINES, problemWords, type NewRoutine, type RoutineRow } from "../runtime/routines";
+import { MAX_ROUTINES, problemWords, type NewRoutine, type RoutineLastRun, type RoutineRow } from "../runtime/routines";
 import { unavailable } from "./load";
 import { trimEndWhitespaceAndChars } from "../lib/linearText";
 import { withZone } from "../lib/zone";
+
+/** Team members who can run routines, in roster order (`apps/api/src/routine-setup.ts`). */
+export const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
+
+/** Which kinds of work each team member can carry out, matching `WORK` in `apps/api/src/routine-setup.ts`. */
+export const MEMBER_WORK: Readonly<Record<string, readonly ActionKind[]>> = {
+  nam: ["reply"],
+  pim: ["draft", "send"],
+  ton: ["brief", "draft", "send", "pay", "delete"],
+};
+
+/** Whether `member` is a worker who can carry out `action`. */
+export function memberCanDo(member: string | null | undefined, action: ActionKind): boolean {
+  return !!member && (MEMBER_WORK[member]?.includes(action) ?? false);
+}
+
+/** Team members on the workspace who can carry out `action`, in roster order. */
+export function eligibleMembers(teamMembers: readonly string[], action: ActionKind): string[] {
+  return WORKER_MEMBERS.filter((m) => teamMembers.includes(m) && memberCanDo(m, action));
+}
+
+/** Validates an IANA time zone name, falling back to the package default (`Asia/Bangkok`) when absent or invalid. */
+export function validZoneOrDefault(zone: string | null | undefined): string {
+  if (!zone) return DEFAULT_TIME_ZONE;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone });
+    return zone;
+  } catch {
+    return DEFAULT_TIME_ZONE;
+  }
+}
 
 /** A routine put in its place after it changed: where it stood, or last when the list did not have it. */
 export function withRoutine(routines: readonly RoutineRow[], row: RoutineRow): RoutineRow[] {
@@ -156,6 +187,138 @@ export function formProblem(f: RoutineForm): RoutineRefusal | null {
 /** Whether a routine of this kind always asks first, which the form shows before it is added. */
 export const formAsksFirst = (f: RoutineForm): boolean => mustAskFirst(f.action);
 
+/** How many upcoming run times the safe draft preview lists (#1126). */
+export const PREVIEW_RUNS_COUNT = 3;
+
+export interface RoutinePreviewInput {
+  form: RoutineForm;
+  member: string;
+  timeZone: string;
+  nowMs: number;
+  teamPaused: boolean;
+  /** active member ids currently on the team (excluding removed members) */
+  teamMembers: readonly string[];
+  /** member ids paused individually on the team, if any */
+  pausedMembers?: readonly string[];
+  /** custom display names for team members */
+  memberNames?: Readonly<Record<string, string>>;
+}
+
+export type PreviewState =
+  | { kind: "ready"; runs: { atMs: number; text: string }[] }
+  | { kind: "paused_team" }
+  | { kind: "member_needed" }
+  | { kind: "member_off"; who: string | null }
+  | { kind: "member_paused"; who: string | null }
+  | { kind: "stock_wait" }
+  | { kind: "invalid"; reason: RoutineRefusal };
+
+export interface RoutinePreview {
+  who: string | null;
+  when: string;
+  timeZone: string;
+  asksFirst: boolean;
+  state: PreviewState;
+  nextRuns: string[];
+  nextRunMs: number[];
+  note: string;
+}
+
+/** Formats one upcoming run time in the routine's own zone (never the host's), with the zone name appended whenever the
+ *  host's clock differs. */
+export function previewRunLine(atMs: number, timeZone: string, nowMs: number): string {
+  const zone = zoneOf(timeZone);
+  const tag = lang() === "en" ? "en-GB" : locale();
+  const say = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, { timeZone: zone, ...o }).format(new Date(atMs));
+  const ahead = dayNumber(atMs, zone) - dayNumber(nowMs, zone);
+  const day =
+    ahead === 0
+      ? t("routines.today")
+      : ahead >= 1 && ahead <= 6
+        ? say({ weekday: "long", day: "numeric", month: "short" })
+        : say({ day: "numeric", month: "short", ...(yearOf(atMs, zone) === yearOf(nowMs, zone) ? {} : { year: "numeric" }) });
+  return withZone(`${day} ${say({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`, timeZone, nowMs);
+}
+
+/** Pure, offline-safe preview of a draft routine with zero network or bridge calls (#1126): computes who runs it, when it
+ *  runs (with zone), the next 3 run times in the routine's own zone via `nextRun`, what it asks first, and honest states
+ *  for a paused team, an off/removed or paused member, or a stock trigger. */
+export function previewOf(input: RoutinePreviewInput): RoutinePreview {
+  const { form, member, nowMs, teamPaused, teamMembers, pausedMembers, memberNames } = input;
+  const asksFirst = formAsksFirst(form);
+  const who = routineMemberName(member, memberNames);
+  const note = t("routines.draft.nothingRuns");
+  const trigger = formTrigger(form);
+  const made = createRoutine({
+    id: "preview",
+    name: form.name.trim() || "preview",
+    action: form.action,
+    trigger,
+    timeZone: input.timeZone,
+  });
+  if (!made.ok) {
+    return {
+      who,
+      when: "",
+      timeZone: input.timeZone,
+      asksFirst,
+      state: { kind: "invalid", reason: made.reason },
+      nextRuns: [],
+      nextRunMs: [],
+      note,
+    };
+  }
+  const { routine } = made;
+  const rawWhen =
+    routine.trigger.kind === "window"
+      ? t("routines.draft.windowWhen", { from: routine.trigger.from, to: routine.trigger.to })
+      : describeTrigger(routine);
+  const when = whenLine({ when: rawWhen, timeZone: routine.timeZone }, nowMs);
+  if (routine.trigger.kind === "stockBelow") {
+    return { who, when, timeZone: routine.timeZone, asksFirst, state: { kind: "stock_wait" }, nextRuns: [], nextRunMs: [], note };
+  }
+  if (teamPaused) {
+    return { who, when, timeZone: routine.timeZone, asksFirst, state: { kind: "paused_team" }, nextRuns: [], nextRunMs: [], note };
+  }
+  if (!member) {
+    return { who: null, when, timeZone: routine.timeZone, asksFirst, state: { kind: "member_needed" }, nextRuns: [], nextRunMs: [], note };
+  }
+  if (!teamMembers.includes(member) || !memberCanDo(member, routine.action)) {
+    return { who, when, timeZone: routine.timeZone, asksFirst, state: { kind: "member_off", who }, nextRuns: [], nextRunMs: [], note };
+  }
+  if (pausedMembers?.includes(member)) {
+    return { who, when, timeZone: routine.timeZone, asksFirst, state: { kind: "member_paused", who }, nextRuns: [], nextRunMs: [], note };
+  }
+  const runs: { atMs: number; text: string }[] = [];
+  let cursor = nowMs;
+  for (let i = 0; i < PREVIEW_RUNS_COUNT; i++) {
+    const atMs = nextRun(routine, cursor);
+    if (atMs === null) break;
+    runs.push({ atMs, text: previewRunLine(atMs, routine.timeZone, nowMs) });
+    cursor = atMs;
+  }
+  return {
+    who,
+    when,
+    timeZone: routine.timeZone,
+    asksFirst,
+    state: { kind: "ready", runs },
+    nextRuns: runs.map((r) => r.text),
+    nextRunMs: runs.map((r) => r.atMs),
+    note,
+  };
+}
+
+/** Honest runs display state for a routine: a failed or unreadable read is kept distinct from a confirmed empty list. */
+export type RunsViewState =
+  | { kind: "failed" }
+  | { kind: "ready"; runs: readonly RoutineLastRun[] };
+
+export function runsStateFromRow(row: Pick<RoutineRow, "lastRun" | "recentRuns"> | null | undefined): RunsViewState {
+  if (!row || row.lastRun === "unknown" || row.recentRuns === undefined) return { kind: "failed" };
+  return { kind: "ready", runs: row.recentRuns };
+}
+
 /** What is wrong with the form, in the owner's words (src/runtime/routines.ts says them once, for the connected runtime too). A reason
  *  the form cannot cause says so in general words. */
 export const problemText = (reason: string): string => problemWords(reason) ?? t("routines.problem.other");
@@ -269,6 +432,8 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
 export function refusalText(code: string, message: string): string {
   if (code === "full") return t("routines.err.full", { max: MAX_ROUTINES });
   if (code === "member_off") return t("routines.err.memberOff");
+  if (code === "owner_only") return message || t("routines.err.ownerOnly");
+  if (code === "create_id_reused") return t("routines.err.createIdReused");
   if (code === "not_found") return t("rt.notFound");
   return problemWords(code) ?? message;
 }

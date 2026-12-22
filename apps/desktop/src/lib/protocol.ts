@@ -35,9 +35,10 @@ export interface Bot {
   description: string;
   status: BotStatus;
   running: boolean;
-  /** Pause everyone stopped this member and nothing new starts for it until Resume everyone (`team.pause`); absent
-   *  or false for a member at work. The app reads the list again on `bots.update`. */
+  /** Pause everyone or an individual member pause stopped this member until resumed; absent or false for a member at work. */
   paused?: boolean;
+  /** True only when team-wide Pause everyone is active (as opposed to pausing this member alone). */
+  paused_with_everyone?: boolean;
   /** Changes whenever the bot's own picture changes; null = no picture, the built-in face is used. */
   avatar_rev?: number | null;
   /** A bot on another computer, reached over SSH (its name is `<peer>:<profile>`); absent for this computer's bots. */

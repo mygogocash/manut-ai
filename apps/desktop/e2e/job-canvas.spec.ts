@@ -305,3 +305,46 @@ test("a working job draws its later steps hollow, each turns solid as the job re
   await expect(planned).toHaveCount(0);
   await expect(steps).toHaveCount(2);
 });
+
+test("turning a finished task into a draft routine previews safely, saves as Draft, and requires 3 checks to turn on (#1126)", async ({ page }) => {
+  await openJob(page, "Daily invoice summary");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
+  // Eligible finished job without a repeat rule offers Turn into routine.
+  const trigger = page.getByTestId("job-again");
+  await expect(trigger).toHaveText("Turn into routine");
+  await trigger.click();
+
+  await expect(page.getByTestId("job-again-panel")).toBeVisible();
+  await expect(page.getByTestId("routine-draft-preview-who")).toHaveText("Ton");
+  await expect(page.getByTestId("routine-draft-next-run")).toHaveCount(3);
+  await expect(page.getByTestId("routine-draft-promise")).toHaveText("Nothing runs until you turn it on.");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByTestId("routine-draft-preview").scrollIntoViewIfNeeded();
+  await shot(page, "routine-draft-preview-dark");
+
+  // Save as draft (no checklist needed before saving).
+  await page.getByTestId("routine-draft-save").click();
+  await expect(page.getByTestId("routine-draft-confirm")).toBeVisible();
+  const turnOn = page.getByTestId("routine-draft-turn-on");
+  await expect(turnOn).toBeDisabled();
+
+  // Two of three checks leaves Turn it on disabled; light theme screenshot too.
+  await page.getByTestId("routine-draft-check-who").check();
+  await page.getByTestId("routine-draft-check-when").check();
+  await expect(turnOn).toBeDisabled();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByTestId("routine-draft-confirm").scrollIntoViewIfNeeded();
+  await shot(page, "routine-draft-confirm-light");
+
+  // Checking the third box enables Turn it on, and turning it on activates the routine.
+  await page.getByTestId("routine-draft-check-asks").check();
+  await expect(turnOn).toBeEnabled();
+  await turnOn.click();
+  await expect(page.getByTestId("routine-draft-status")).toHaveText("Routine turned on.");
+  await expect(page.getByTestId("routine-draft-open-automations")).toBeVisible();
+
+  // Open in Automations shows the routine there.
+  await page.getByTestId("routine-draft-open-automations").click();
+  await expect(page.getByTestId("automations")).toBeVisible();
+  await expect(page.getByTestId("auto-list")).toContainText("Send me yesterday's invoices every morning.");
+});

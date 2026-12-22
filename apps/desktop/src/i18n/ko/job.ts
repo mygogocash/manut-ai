@@ -124,4 +124,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.practice.ask": "다시 보내기: {title}",
   "job.practice.moved": "연 뒤에 이 작업이 바뀌었어요. 다시 확인한 뒤 선택하세요.",
   "job.practice.notOffered": "이 작업은 지금 그것을 할 수 없어요.",
+  // Turn a finished task into a draft routine (#1126)
+  "job.againMake": "루틴으로 만들기",
+  "job.routine.partlyOutcome": "{total}건 중 {sent}건이 전송됐어요. 이 루틴은 일정에 따라 새로 시작하며 빠진 건을 다시 보내지 않아요.",
+  "job.routine.partlyOutcomeGeneric": "이 작업은 일부만 완료됐어요. 이 루틴은 일정에 따라 새로 시작하며 빠진 건을 다시 보내지 않아요.",
 };

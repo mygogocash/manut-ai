@@ -27,8 +27,15 @@ import type { RemovalApproval } from "./removalIntent";
 /** The most recent runs shown when a routine is opened (item 365; API keeps 30 in storage). */
 export const RECENT_RUNS_LIMIT = 10;
 
-/** Why a routine was turned off automatically rather than paused by hand (item 365). */
-export type RoutinePausedReason = "member_removed";
+/** Why a routine is currently off without being paused by hand: `"member_removed"` when its team member left (item 365),
+ *  or `"draft"` when saved as a draft routine before the owner turns it on (#1126). */
+export type RoutinePausedReason = "member_removed" | "draft";
+
+/** Client create id shape for idempotent `routine.create` retries (`ADD_ID` in apps/api/src/routine-store.ts). */
+export const CREATE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
+
+/** How many client create ids the API remembers per workspace (`CREATE_IDS_KEPT` in apps/api/src/routine-store.ts). */
+export const CREATE_IDS_KEPT = 32;
 
 /** Partial delivery progress for a run that sent some and not all (item 365: "2 of 3 sent"). */
 export interface RunProgress {
@@ -90,6 +97,8 @@ export interface RoutineRow {
    *  approved unchanged five times in a row, it is allowable, none holds and no Not now rests. It grants nothing: the card on the
    *  Manut page only opens the night-replies confirm above. False when the runtime cannot say. */
   allowanceOffer: boolean;
+  /** optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126) for exact reconciliation */
+  createId?: string;
 }
 
 /** The statuses a routine's run has (`RunStatus` in apps/api/src/routine-store.ts). */
@@ -142,6 +151,14 @@ export interface NewRoutine {
   trigger: Trigger;
   /** left out, a routine that replies, sends, pays or deletes asks first and a brief or a draft does not */
   asksFirst?: boolean;
+  /** explicit IANA time zone so the saved routine matches the preview */
+  timeZone?: string;
+  /** team member assigned to run this routine (`nam`, `pim`, `ton`) */
+  member?: string;
+  /** when true, saved paused with `pausedReason: "draft"` and no clock until resumed */
+  draft?: true;
+  /** stable idempotency key so retrying after an unknown save outcome creates at most one routine */
+  createId?: string;
 }
 
 /** How many routines one shop's team keeps (`MAX_ROUTINES` in apps/api/src/routine-store.ts); a new one past it is refused
@@ -156,13 +173,24 @@ export type NewRoutineRefusal = RoutineRefusal | "invalid_request";
  *  null when it would take it: the package's own (`createRoutine`, so a routine that replies, sends, pays or deletes and says it
  *  need not ask is `must_ask_first`, never quietly changed). The form sends no time zone and no member, so those refusals are
  *  the API's alone. A runtime refuses with it before sending. */
-export function newRoutineRefusal(p: { name: unknown; action: unknown; trigger: unknown; asksFirst?: unknown }): NewRoutineRefusal | null {
+export function newRoutineRefusal(p: {
+  name: unknown;
+  action: unknown;
+  trigger: unknown;
+  asksFirst?: unknown;
+  timeZone?: unknown;
+  draft?: unknown;
+  createId?: unknown;
+}): NewRoutineRefusal | null {
   if (p.asksFirst !== undefined && typeof p.asksFirst !== "boolean") return "invalid_request";
+  if (p.draft !== undefined && p.draft !== true) return "invalid_request";
+  if (p.createId !== undefined && (typeof p.createId !== "string" || !CREATE_ID.test(p.createId))) return "invalid_request";
   const made = createRoutine({
     id: "preview",
     name: p.name as string,
     action: p.action as ActionKind,
     trigger: p.trigger as Trigger,
+    ...(p.timeZone === undefined ? {} : { timeZone: p.timeZone as string }),
     ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }),
   });
   return made.ok ? null : made.reason;

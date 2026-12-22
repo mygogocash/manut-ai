@@ -66,6 +66,9 @@ export type RoutineView = {
   /// A stock routine waits for a stock feed, which Manut AI does not have yet.
   waitsFor?: "stock_feed";
   template?: string;
+  /// Client idempotency key supplied when this routine was created (`POST /v1/routines` `createId`, #1126), so the
+  /// owner's client can reconcile a lost save reply by exact `createId` without guessing on name/member heuristics.
+  createId?: string;
   createdAt: string;
   lastRun: RoutineRun | null;
   /// Up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; storage keeps up to 30).
@@ -140,8 +143,10 @@ function defaultMember(action: ActionKind): WorkerMember {
 
 /// A new routine, with a new id (`rt-` and an id that sorts by when it was made, so a list reads in that order). See
 /// the module note.
-export function buildRoutine(input: RoutineInput, options: { nowMs: number; paused: boolean; template?: string }):
-  BuildResult {
+export function buildRoutine(
+  input: RoutineInput,
+  options: { nowMs: number; paused: boolean; pausedReason?: RoutinePausedReason; template?: string; createId?: string },
+): BuildResult {
   if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") return { ok: false, error: "invalid_request" };
   // routine-rules checks every field itself, whatever its type, so each goes over as it came.
   const built = createRoutine({
@@ -157,8 +162,18 @@ export function buildRoutine(input: RoutineInput, options: { nowMs: number; paus
   const member = input.member === undefined ? defaultMember(routine.action) : input.member;
   if (!isWorkerMember(member)) return { ok: false, error: "unknown_member" };
   if (!WORK[member].includes(routine.action)) return { ok: false, error: "wrong_member" };
-  return { ok: true, routine: { ...routine, member, paused: options.paused, createdAt: iso(options.nowMs),
-    ...(options.template !== undefined ? { template: options.template } : {}) } };
+  return {
+    ok: true,
+    routine: {
+      ...routine,
+      member,
+      paused: options.paused,
+      ...(options.paused && options.pausedReason ? { pausedReason: options.pausedReason } : {}),
+      ...(options.createId !== undefined ? { createId: options.createId } : {}),
+      createdAt: iso(options.nowMs),
+      ...(options.template !== undefined ? { template: options.template } : {}),
+    },
+  };
 }
 
 /// The routine-rules routine a stored one is, for the package's functions.
@@ -196,6 +211,7 @@ export function routineView(routine: StoredRoutine, team: Team, lastRun: Routine
     next: next === null ? null : iso(next),
     ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" as const } : {}),
     ...(routine.template !== undefined ? { template: routine.template } : {}),
+    ...(routine.createId !== undefined ? { createId: routine.createId } : {}),
     createdAt: routine.createdAt,
     lastRun: recent[0] ?? lastRun,
     recentRuns: recent,
@@ -253,17 +269,26 @@ export async function readRoutines(env: Pick<TenantDataEnv, "TENANT">, tenant: s
 }
 
 /// Asks the shop's schedule object to keep a clock for each routine that runs at set times. A clock it already keeps
-/// stays as it is, so asking again (a routine resumed, a template applied twice) never moves an instant. Answers
-/// whether the object took them all.
-export async function ensureClocks(env: Pick<TenantDataEnv, "SCHEDULES">, tenant: string,
-  routines: readonly StoredRoutine[]): Promise<boolean> {
+/// retains its instant and revision; when `ownerToken` is supplied (draft resume), `ScheduleObject` adds it to the
+/// clock's `draftTokens` reference set (keeping permanent clocks permanent), and when omitted promotes the clock to
+/// permanent (`draftTokens: undefined`). Answers whether the object took them all.
+export async function ensureClocks(
+  env: Pick<TenantDataEnv, "SCHEDULES">,
+  tenant: string,
+  routines: readonly StoredRoutine[],
+  options?: { ownerToken?: string },
+): Promise<boolean> {
   const timed = routines.filter((routine) => routine.trigger.kind !== "stockBelow").map(rulesOf);
   if (timed.length === 0) return true;
   try {
     const response = await scheduleStub(env, tenant).fetch(new Request("https://schedules/routine-clocks", {
       method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-routine": "1" },
-      body: JSON.stringify({ tenant, routines: timed }),
+      body: JSON.stringify({
+        tenant,
+        routines: timed,
+        ...(options?.ownerToken !== undefined ? { ownerToken: options.ownerToken } : {}),
+      }),
     }));
     await response.body?.cancel();
     return response.ok;
@@ -272,12 +297,21 @@ export async function ensureClocks(env: Pick<TenantDataEnv, "SCHEDULES">, tenant
   }
 }
 
-/// Removes a routine's clock. Best effort: a clock left behind removes itself at its next instant.
-export async function removeClock(env: Pick<TenantDataEnv, "SCHEDULES">, tenant: string, routineId: string):
-  Promise<void> {
+/// Removes a routine's clock. When `ifOwnerToken` is passed, `ScheduleObject` removes only that token from the clock's
+/// `draftTokens` reference set and deletes the clock only if the set becomes empty (never deleting a permanent clock or
+/// one still referenced by another resume attempt). Best effort: a clock left behind removes itself at its next instant.
+export async function removeClock(
+  env: Pick<TenantDataEnv, "SCHEDULES">,
+  tenant: string,
+  routineId: string,
+  options?: { ifOwnerToken?: string },
+): Promise<void> {
   try {
+    const query = options?.ifOwnerToken !== undefined
+      ? `?ifOwnerToken=${encodeURIComponent(options.ifOwnerToken)}`
+      : "";
     const response = await scheduleStub(env, tenant).fetch(new Request(
-      `https://schedules/routine-clocks/${encodeURIComponent(routineId)}`,
+      `https://schedules/routine-clocks/${encodeURIComponent(routineId)}${query}`,
       { method: "DELETE", headers: { "x-tenant": tenant, "x-routine": "1" } },
     ));
     await response.body?.cancel();

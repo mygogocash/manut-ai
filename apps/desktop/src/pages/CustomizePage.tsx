@@ -674,9 +674,20 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
             </span>
           </div>
         )}
+        {!row.enabled && row.pausedReason === "draft" && (
+          <div className="chips">
+            <span className="tag" data-testid="routine-draft-tag">
+              {t("routines.draft.tag")}
+            </span>
+          </div>
+        )}
         {offReason ? (
           <div className="mut small" data-testid="routine-off-reason">
             {offReason}
+          </div>
+        ) : !row.enabled && row.pausedReason === "draft" ? (
+          <div className="mut small" data-testid="routine-draft-note">
+            {t("routines.draft.nothingRuns")}
           </div>
         ) : !row.enabled ? (
           <div className="mut small">{t("routines.paused")}</div>

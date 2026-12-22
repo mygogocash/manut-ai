@@ -35,6 +35,7 @@ import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rule
 import type { Fact } from "@manut/shop-memory";
 import { endAsksOnRemovalSync, type AskerAnswer, type Asking } from "./approval-index";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
+import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
@@ -51,6 +52,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 /// The most routines a shop keeps. Far above what a small shop schedules, and it keeps the one record small.
 // @public The web routine contract tests read this declaration by name from the raw source.
 export const MAX_ROUTINES = 50;
+/// Client create ids kept per shop for idempotent `POST /v1/routines` retries, matching `pastAddIds` for team adds.
+export const CREATE_IDS_KEPT = 32;
 /// Runs kept per routine in storage. The audit log keeps every run's outcome for longer.
 export const RUNS_KEPT = 30;
 /// Runs exposed when opening a routine (item 365, docs/design/redesign/flows/more.md: last 10 runs).
@@ -93,8 +96,9 @@ export const PRESS_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM: AuditActor = { kind: "system" };
 
-/// Why a routine was turned off automatically rather than paused by hand (item 365).
-export type RoutinePausedReason = "member_removed";
+/// Why a routine is currently off without being paused by hand: `"member_removed"` when its team member left
+/// (item 365), or `"draft"` when saved as a draft routine before the owner turns it on (#1126).
+export type RoutinePausedReason = "member_removed" | "draft";
 
 /// Partial delivery progress for a run that sent to several recipients (item 365: "2 of 3 sent").
 export type RunProgress = { sent: number; total: number };
@@ -113,6 +117,8 @@ export type StoredRoutine = {
   /// Set when the system turned the routine off (for example, when its team member was removed), so the app says why
   /// it is off. Cleared when the owner switches the routine back on.
   pausedReason?: RoutinePausedReason;
+  /// Optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126).
+  createId?: string;
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
@@ -234,6 +240,8 @@ const keys = {
   allPresses: (tenant: string) => `routine-press:${enc(tenant)}:`,
   face: (tenant: string, member: WorkerMember) => `team-face:${enc(tenant)}:${member}`,
   allFaces: (tenant: string) => `team-face:${enc(tenant)}:`,
+  /// Bounded list of the newest `CREATE_IDS_KEPT` client create ids for idempotent `POST /v1/routines` retries.
+  createIds: (tenant: string) => `routine-create-ids:${enc(tenant)}`,
   /// Whole seconds, base 36 and fixed width, so a routine's runs list in the order of their instants.
   run: (tenant: string, routineId: string, instantMs: number) =>
     `routine-run:${enc(tenant)}:${routineId}:${Math.floor(instantMs / 1000).toString(36).padStart(9, "0")}`,
@@ -354,12 +362,49 @@ function isMember(value: unknown): value is WorkerMember {
 /// rule included), a member, and only the fields a stored routine has.
 function isStoredRoutine(value: unknown): value is StoredRoutine {
   if (!isRecord(value)) return false;
-  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "createdAt", "template"];
+  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "pausedReason", "createId", "createdAt", "template"];
   if (!Object.keys(value).every((key) => allowed.includes(key))) return false;
   return typeof value.id === "string" && ROUTINE_ID.test(value.id) && checkRoutine(value) === null &&
-    isMember(value.member) && typeof value.paused === "boolean" && typeof value.createdAt === "string" &&
+    isMember(value.member) && typeof value.paused === "boolean" &&
+    (value.pausedReason === undefined ||
+      (value.paused === true && (value.pausedReason === "member_removed" || value.pausedReason === "draft"))) &&
+    (value.createId === undefined || (typeof value.createId === "string" && ADD_ID.test(value.createId))) &&
+    typeof value.createdAt === "string" &&
     Number.isFinite(Date.parse(value.createdAt)) &&
     (value.template === undefined || (typeof value.template === "string" && SHORT_ID.test(value.template)));
+}
+
+type CreateIdRecord = { id: string; routineId: string; fingerprint: string };
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/// Canonical serialization of a routine's semantic creation payload before hashing.
+function createFingerprintInput(routine: StoredRoutine): string {
+  const trigger =
+    routine.trigger.kind === "weekly"
+      ? { kind: "weekly", weekdays: [...new Set(routine.trigger.weekdays)].sort((a, b) => a - b), at: routine.trigger.at }
+      : routine.trigger.kind === "daily"
+        ? { kind: "daily", at: routine.trigger.at }
+        : routine.trigger.kind === "monthly"
+          ? { kind: "monthly", day: routine.trigger.day, at: routine.trigger.at }
+          : routine.trigger.kind === "window"
+            ? { kind: "window", from: routine.trigger.from, to: routine.trigger.to }
+            : { kind: "stockBelow", threshold: routine.trigger.threshold };
+  return JSON.stringify({
+    name: routine.name,
+    action: routine.action,
+    trigger,
+    timeZone: routine.timeZone,
+    asksFirst: routine.asksFirst,
+    member: routine.member,
+    paused: routine.paused,
+    pausedReason: routine.pausedReason ?? null,
+  });
+}
+
+/// SHA-256 hex digest of a routine's semantic creation payload so `routine-create-ids:<tenant>` never stores plain
+/// routine names (which would otherwise linger after a routine is deleted).
+export function createFingerprintDigest(routine: StoredRoutine): Promise<string> {
+  return sha256Hex(createFingerprintInput(routine));
 }
 
 /// The audit entry for a change, by the actor the Worker named (the system when it named none). An actor the log
@@ -426,6 +471,23 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       const routine = state.routines.find((candidate) => candidate.id === routineId);
       return json({ allowance: routine && memberOn(state.team, routine.member) ? activeAllowance(routine) : null });
     }
+    if (route === "GET /routines/create-id") {
+      const createId = url.searchParams.get("createId") ?? "";
+      const fingerprint = url.searchParams.get("fingerprint") ?? "";
+      if (!ADD_ID.test(createId) || !SHA256_HEX.test(fingerprint)) return json({ error: "invalid_request" }, 400);
+      const records = kv.get<CreateIdRecord[]>(keys.createIds(tenant)) ?? [];
+      const prior = records.find((record) => record.id === createId);
+      if (!prior) return json({ found: false });
+      if (prior.fingerprint === fingerprint) {
+        const state = readState(kv, tenant);
+        const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+        if (existing) {
+          const hit = changed(kv, tenant, state, existing);
+          return json(hit.body, hit.status);
+        }
+      }
+      return json({ error: "create_id_reused" }, 409);
+    }
     if (route === "GET /routines/export") {
       const faces = [...kv.list<string>({ prefix: keys.allFaces(tenant) })].map(([key, data]) =>
         ({ member: key.slice(keys.allFaces(tenant).length), data }));
@@ -450,7 +512,19 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
   }
   const write = WRITES[route];
   if (!write) return json({ error: "not_found" }, 404);
-  const answer = storage.transactionSync(() => write(storage.kv, tenant, body, actor));
+  // Compute the SHA-256 createId digest asynchronously before entering the synchronous transaction, never trusting any
+  // caller-supplied digest field.
+  const writeBody =
+    route === "POST /routines/create"
+      ? {
+          ...body,
+          createDigest:
+            isStoredRoutine(body.routine) && typeof body.createId === "string" && ADD_ID.test(body.createId)
+              ? await createFingerprintDigest(body.routine)
+              : undefined,
+        }
+      : body;
+  const answer = storage.transactionSync(() => write(storage.kv, tenant, writeBody, actor));
   return json(answer.body, answer.status);
 }
 
@@ -582,15 +656,41 @@ function removal(kv: SyncKvStorage, route: string, tenant: string, body: Record<
 }
 
 const WRITES: Readonly<Record<string, Write>> = {
-  /// `{ routine }`: a routine the Worker built through routine-rules' `createRoutine`.
+  /// `{ routine, createId? }`: a routine the Worker built through routine-rules' `createRoutine`. When `createId` is
+  /// supplied, replaying the same id with the same body returns the existing routine without creating a duplicate, while
+  /// reusing the id with a different body (or after deletion) is refused `409 create_id_reused`. The newest 32 ids are kept
+  /// as SHA-256 digests so deleted routine names never linger in storage.
   "POST /routines/create": (kv, tenant, body, actor) => {
     if (!isStoredRoutine(body.routine)) return refuse(400, "invalid_request");
+    const { createId, createDigest } = body;
+    if (createId !== undefined && (typeof createId !== "string" || !ADD_ID.test(createId))) {
+      return refuse(400, "invalid_request");
+    }
+    if (createId !== undefined && (typeof createDigest !== "string" || !SHA256_HEX.test(createDigest))) {
+      return refuse(400, "invalid_request");
+    }
     const routine = body.routine;
+    if (routine.createId !== createId) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
+    const fingerprint = typeof createDigest === "string" ? createDigest : "";
+    const createRecords = createId !== undefined ? (kv.get<CreateIdRecord[]>(keys.createIds(tenant)) ?? []) : null;
+    if (createId !== undefined && createRecords !== null) {
+      const prior = createRecords.find((record) => record.id === createId);
+      if (prior) {
+        if (prior.fingerprint === fingerprint) {
+          const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+          if (existing) return changed(kv, tenant, state, existing);
+        }
+        return refuse(409, "create_id_reused");
+      }
+    }
     if (state.routines.some((existing) => existing.id === routine.id)) return refuse(409, "already_exists");
     if (state.routines.length >= MAX_ROUTINES) return refuse(409, "full");
     state.routines.push(routine);
     kv.put(keys.state(tenant), state);
+    if (createId !== undefined && createRecords !== null) {
+      kv.put(keys.createIds(tenant), [...createRecords, { id: createId, routineId: routine.id, fingerprint }].slice(-CREATE_IDS_KEPT));
+    }
     audit(kv, tenant, actor, { action: "routine.created", subject: { routineId: routine.id }, outcome: "ok" });
     return changed(kv, tenant, state, routine);
   },
@@ -1095,7 +1195,7 @@ function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null,
 
 /// Part of the TenantObject's tenant wipe: the setup, every run and every removal approval.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
+  const doomed = [keys.state(tenant), keys.createIds(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allPresses(tenant) })).keys(),
     ...(await storage.list({ prefix: `routine-removal:${enc(tenant)}:` })).keys(),

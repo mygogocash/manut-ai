@@ -3140,9 +3140,9 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/admin/routines` | `?tenant=` | `RoutinesView` |
-| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member? }` | `{ routine: Routine }`, switched on |
+| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `{ routine: Routine }`, switched on by default; with `draft: true`, stored paused with `pausedReason: "draft"`, `next: null`, and no clock written until resumed (`draft` must be strictly `true` if present, else 400 `invalid_request`). Optional `createId` (`ADD_ID`, 1-64 chars `[a-zA-Z0-9._-]`) is stored on the routine and returned on owner `RoutineView` (for exact client reconciliation after lost save replies), and checked before writing a clock so replays return 200 with the existing routine (and conflicts return 409 `create_id_reused` for a different body or after deletion) even during a clock outage without writing orphan clocks; if a concurrent create wins a `createId` race and a second call becomes a replay (or hits a confirmed 4xx refusal), the unused candidate clock is removed while the winning routine's clock stays; the ledger stores SHA-256 hex digests (never plain routine names), keeps the newest 32 ids per shop (`CREATE_IDS_KEPT`), evicting the oldest, and is wiped on tenant deletion |
 | `POST /v1/admin/routines/pause` | `{ tenant, routineId }` | `{ routine }`. Pausing a paused routine changes nothing and logs nothing |
-| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; clears `pausedReason`) |
+| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; writes the clock before flipping the routine, recording a per-attempt token in the clock's `draftTokens` reference set for drafts while keeping permanent clocks permanent, and answering 503 `clock_unavailable` with the routine still paused if the schedule object is unreachable, attempting conditional `ifOwnerToken` token removal only while confirmed still a paused draft, though an unconfirmed clock write may persist until cleaned up or skipped; clears `pausedReason`; on a confirmed store refusal/error for a former draft, removes only that attempt's token from `draftTokens` after a fresh store read confirms it is still a paused draft and deletes the clock only if `draftTokens` becomes empty so concurrent resume attempts never lose their clock, and never removes a token when the store reply is lost) |
 | `POST /v1/admin/routines/remove` | `{ tenant, routineId }` | `{ removed: routineId }`: the routine, its runs and its clock go |
 | `POST /v1/admin/team/pause` | `{ tenant }` | `{ team: Team }`: Pause everyone |
 | `POST /v1/admin/team/resume` | `{ tenant }` | `{ team }` |
@@ -3152,11 +3152,24 @@ The shop's own session (the lifted auth's, whose tenant is the shop) has the sam
 the newest 10 runs, `RECENT_RUNS_LIMIT`, newest first, while storage keeps up to 30; 404 `not_found` for a routine the
 shop does not have, `no-store`), `POST /v1/routines`,
 `POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`; resume is 409 `member_off` while the
-routine's member is not on the team), the three removal steps below, and
+routine's member is not on the team, writes the clock before flipping the routine, and answers 503 `clock_unavailable`
+with the routine still paused if the schedule object is unreachable, though an unconfirmed clock write may persist until
+best-effort cleanup while still a paused draft or skipped when it fires; on a confirmed store refusal/error for a former
+draft, removes the clock only after a fresh read confirms the routine is still a paused draft, and never deletes the
+clock when the store reply is lost), the three removal steps below, and
 `POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). Each routine in `RoutinesView` includes `recentRuns` (up to the
 newest 10 runs, newest first, each with optional partial delivery `progress: { sent, total }`), `pausedWithEveryone`
-(true when enabled while `team.paused` is true), and `pausedReason: "member_removed"` when turned off automatically on
-member removal (item 365). The session's read also lists the first-week questions the owner has
+(true when enabled while `team.paused` is true), and `pausedReason` (`"member_removed"` when turned off automatically on
+member removal, item 365; or `"draft"` when created with `draft: true`, #1126). A draft has no clock written until
+`POST /v1/routines/resume` turns it on (writing the clock first via `ensureClocks`, then clearing `pausedReason` and
+turning it on; 503 `clock_unavailable` leaves the draft paused, though an unconfirmed clock write may persist until
+cleaned up or skipped when it fires). Replaying `POST /v1/routines`
+with the same `createId` and the same body checks the `createId` ledger before writing a clock, returning 200 with the
+existing routine without duplicating it or writing an orphan clock even during a clock outage (and removing any unused
+candidate clock if a concurrent create became a replay or hit a confirmed 4xx refusal); reusing one of the newest
+32 `createId`s kept per shop with a different body or after deletion returns 409 `create_id_reused` (after 32 newer
+distinct ids, the oldest is evicted). The ledger stores SHA-256 hex digests instead of plain routine names and is wiped
+when the tenant is deleted. The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
 key; a helper's session answers 403 `owner_only`, because the team's routines are the owner's; and a person's own
@@ -4247,7 +4260,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
 | `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
-| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
+| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `POST /v1/routines` (owner only; `draft: true` stores paused with no clock; `createId` idempotent replay over the newest 32 ids) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
 | `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
 | `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |

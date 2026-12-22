@@ -26,7 +26,7 @@ import type { ShopRow } from "../../lib/protocol";
 import { decodeApprovals, type ShopApproval } from "./approvals";
 import type { ApiSession, Answer } from "./session";
 import { isObj } from "../../lib/guards";
-import { RECENT_RUNS_LIMIT, RUN_STATUSES, type RoutinePausedReason, type RunProgress, type RunStatus } from "../routines";
+import { CREATE_ID, RECENT_RUNS_LIMIT, RUN_STATUSES, type RoutinePausedReason, type RunProgress, type RunStatus } from "../routines";
 
 /** One member's run of a task (an attempt, apps/api task-object.ts), as the task's export keeps it. */
 export interface ShopAttempt {
@@ -105,6 +105,8 @@ export interface TeamRoutine {
   paused: boolean;
   /** why the routine was turned off automatically (item 365: `"member_removed"` when its team member left) */
   pausedReason?: RoutinePausedReason;
+  /** optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126) */
+  createId?: string;
   /** true when the routine itself is on but held by Pause everyone on the team (item 365) */
   pausedWithEveryone?: boolean;
   /** ms of its next run; null while it, the team or its member is off, or while it waits on an event */
@@ -482,8 +484,10 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       continue;
     }
     const paused = v.paused === true;
-    const pausedReason = paused && v.pausedReason === "member_removed" ? ("member_removed" as const) : undefined;
+    const pausedReason =
+      paused && (v.pausedReason === "member_removed" || v.pausedReason === "draft") ? v.pausedReason : undefined;
     const pausedWithEveryone = !paused && v.pausedWithEveryone === true ? true : undefined;
+    const createId = typeof v.createId === "string" && CREATE_ID.test(v.createId) ? v.createId : undefined;
     const recentRuns = decodeRecentRuns(v.recentRuns);
     routines.push({
       id: routineId,
@@ -495,6 +499,7 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       asksFirst: typeof v.asksFirst === "boolean" ? v.asksFirst : null,
       paused,
       ...(pausedReason ? { pausedReason } : {}),
+      ...(createId ? { createId } : {}),
       ...(pausedWithEveryone ? { pausedWithEveryone } : {}),
       next: ms(v.next),
       trigger: isObj(v.trigger) ? v.trigger : null,

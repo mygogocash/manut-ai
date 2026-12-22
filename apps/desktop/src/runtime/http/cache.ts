@@ -31,6 +31,7 @@
 //   kept; the app is no worse off than before it had a cache.
 // - Calls to the disk run one at a time in the order they were made, and `clear` is final for any read that started
 //   before it (`ticket`): a read of the shop that finishes after the person signed out leaves no file behind.
+import { CREATE_ID } from "../routines";
 import { encodeRecord, encodeStanding } from "@manut/approval-core";
 import { decodeApprovals, shownRecord, type ShopApproval } from "./approvals";
 import { importSealKey, open, seal } from "./seal";
@@ -213,6 +214,7 @@ function workOf(w: ShopWork) {
       asksFirst: r.asksFirst,
       paused: r.paused,
       ...(r.paused && r.pausedReason ? { pausedReason: r.pausedReason } : {}),
+      ...(r.createId ? { createId: r.createId } : {}),
       ...(r.pausedWithEveryone ? { pausedWithEveryone: true } : {}),
       next: r.next,
       trigger: triggerOf(r.trigger),
@@ -334,11 +336,12 @@ function readRoutine(v: unknown): TeamRoutine | null {
   if (!isId(id) || !isStr(name) || !isStr(action) || !isStr(member) || !isStr(when) || !isStr(timeZone)) return null;
   if (!(asksFirst === null || typeof asksFirst === "boolean") || typeof paused !== "boolean" || !numOrNull(next) || !(trigger === null || isObj(trigger))) return null;
   // A file kept before night replies or item 365 existed has none of these optional fields: read safely without rejecting the file.
-  const { allowance, allowable, allowanceOffer, pausedReason, pausedWithEveryone } = v;
+  const { allowance, allowable, allowanceOffer, pausedReason, pausedWithEveryone, createId } = v;
   const kept = isObj(allowance) && isStr(allowance.from) && isStr(allowance.to) && isStr(allowance.timeZone) && typeof allowance.grantedAt === "number" ? { from: allowance.from, to: allowance.to, timeZone: allowance.timeZone, grantedAt: allowance.grantedAt } : null;
-  const reason = paused && pausedReason === "member_removed" ? ("member_removed" as const) : undefined;
+  const reason = paused && (pausedReason === "member_removed" || pausedReason === "draft") ? pausedReason : undefined;
   const withEveryone = !paused && pausedWithEveryone === true ? true : undefined;
-  return { id, name, action, member, when, timeZone, asksFirst, paused, ...(reason ? { pausedReason: reason } : {}), ...(withEveryone ? { pausedWithEveryone: true } : {}), next, trigger, allowance: kept, allowable: allowable === true,
+  const cid = typeof createId === "string" && CREATE_ID.test(createId) ? createId : undefined;
+  return { id, name, action, member, when, timeZone, asksFirst, paused, ...(reason ? { pausedReason: reason } : {}), ...(cid ? { createId: cid } : {}), ...(withEveryone ? { pausedWithEveryone: true } : {}), next, trigger, allowance: kept, allowable: allowable === true,
     allowanceOffer: allowanceOffer === true };
 }
 

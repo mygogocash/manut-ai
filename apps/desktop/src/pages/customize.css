@@ -663,3 +663,76 @@
 .brain [data-testid="routine-card"] dd {
   margin: 0;
 }
+
+/* Draft routine panel from a finished job (#1126): uses the kit's tokens and form classes with zero custom motion. */
+.brain.rdraft {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brain.rdraft:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad);
+}
+.brain .rdraft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.brain .rdraft-partly {
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  color: var(--ink);
+}
+.brain .rdraft-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain .rdraft-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.brain .rdraft-dl dt {
+  color: var(--aui-muted);
+}
+.brain .rdraft-dl dd {
+  margin: 0;
+}
+.brain .rdraft-runs {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.brain .rdraft-confirm {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brain .rdraft-confirm p {
+  margin: 0;
+}
+.brain .rdraft-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brain .rdraft-history {
+  padding: 6px 2px 0;
+}
+.brain .rdraft-history p {
+  margin: 0;
+}

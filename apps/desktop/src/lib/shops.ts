@@ -79,12 +79,22 @@ export function shopAskLines(item: Pick<ApprovalItem, "shop" | "choices" | "outd
   };
 }
 
+/** Whether the current person owns the viewed workspace. Returns false for a helped workspace (helper role) and on the
+ *  connected runtime when no owned workspace is listed. */
+export function isWorkspaceOwner(shops: { list: readonly ShopRow[]; current: string | null }, connected: boolean): boolean {
+  if (helpedShop(shops) !== null) return false;
+  if (shops.current !== null && shops.list.length > 0) {
+    const viewed = shops.list.find((s) => s.id === shops.current);
+    if (viewed) return viewed.role === "owner";
+  }
+  return !connected || shops.list.some((s) => s.role === "owner");
+}
+
 /** Whether the job canvas may draw Stop: only where the person owns the shop viewed. A helper's shop has its jobs' stops with its
  *  owner, and on the connected runtime a person with no listed shop has no team the API could stop a job of (it answers `not_yet`
  *  to every stop), so no button is drawn there. Practice lists no shops until /shops, and its demo shop is the person's own. */
 export function canStopJobs(shops: { list: readonly ShopRow[]; current: string | null }, connected: boolean): boolean {
-  if (helpedShop(shops) !== null) return false;
-  return !connected || shops.list.some((s) => s.role === "owner");
+  return isWorkspaceOwner(shops, connected);
 }
 
 /** Whether Buddy's chat box draws the model menu with its prices (item 238ib): only on the connected runtime, where the person owns

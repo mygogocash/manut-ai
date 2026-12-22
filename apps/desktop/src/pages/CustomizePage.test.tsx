@@ -1394,6 +1394,12 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
     expect(switchingHtml).toContain('class="sw busy"');
     expect(switchingHtml).toContain('aria-busy="true"');
 
+    // Draft routines show the Draft tag and Nothing runs note (#1126).
+    const draftRow = await row({ enabled: false, pausedReason: "draft", next: null });
+    const draftHtml = draw(memoryPane(ready([])), routinesPane(ready([draftRow]), { run: RUN }));
+    expect(words(between(draftHtml, "routine-draft-tag"))).toContain("Draft");
+    expect(words(between(draftHtml, "routine-draft-note"))).toContain("Nothing runs until you turn it on.");
+
     // Every new routine state string is non-empty across all four dictionaries.
     for (const l of LANGS) {
       setLang(l);

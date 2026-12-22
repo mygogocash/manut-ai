@@ -207,7 +207,8 @@ const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 const routineWords = (code: string): string | null =>
   code === "full" ? t("routines.err.full", { max: MAX_ROUTINES })
     : code === "member_off" ? t("routines.err.memberOff")
-      : problemWords(code);
+      : code === "create_id_reused" ? t("routines.err.createIdReused")
+        : problemWords(code);
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
 /** Run it again (item 237t): the owner's route, with exactly `{ routineId, press, pressedAt }`. */
@@ -307,6 +308,7 @@ const scheduleSig = (s: ShopSnapshot) => {
       r.when,
       r.paused,
       r.pausedReason ?? null,
+      r.createId ?? null,
       !r.paused && (s.team !== undefined ? s.team.paused : r.pausedWithEveryone === true),
       routineWaitingForYou(r, waiting),
       r.next,
@@ -1723,7 +1725,16 @@ export class HttpHost {
     const { shop, work } = this.ownedTeam(p.shop);
     const refused = newRoutineRefusal(p);
     if (refused) throw new OpError(refused, problemWords(refused) ?? t("rt.change.refused"));
-    const body = { name: p.name.trim(), action: p.action, trigger: triggerBody(p.trigger), ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }) };
+    const body: Record<string, unknown> = {
+      name: p.name.trim(),
+      action: p.action,
+      trigger: triggerBody(p.trigger),
+      ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }),
+      ...(p.timeZone === undefined ? {} : { timeZone: p.timeZone }),
+      ...(p.member === undefined ? {} : { member: p.member }),
+      ...(p.draft === true ? { draft: true } : {}),
+      ...(p.createId === undefined ? {} : { createId: p.createId }),
+    };
     const json = (await this.change(shop, ROUTINES_PATH, body, routineWords)) as { routine?: unknown } | null;
     // An answer that is no routine is never taken as one made: the read that follows says what the API holds.
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
