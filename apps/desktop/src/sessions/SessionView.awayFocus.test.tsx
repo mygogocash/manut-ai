@@ -74,7 +74,11 @@ vi.mock("../windows/displayState", () => ({
   useLaneNote: () => null,
 }));
 
-vi.mock("../code/codeView", () => ({ useCodeView: () => state.codeView }));
+vi.mock("../code/codeView", async (original) => ({
+  ...(await original<typeof import("../code/codeView")>()),
+  useCodeView: () => state.codeView,
+  useCodeViewUnkept: () => false,
+}));
 vi.mock("../code/laneStore", () => ({ useLanesVersion: () => 0, isLaneChat: () => state.laneChat, laneOf: () => emptyLane() }));
 vi.mock("./splitState", async (original) => ({
   ...(await original<typeof import("./splitState")>()),
