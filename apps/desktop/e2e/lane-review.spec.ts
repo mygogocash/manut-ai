@@ -352,6 +352,88 @@ test("a lane's row on the Code page says how far its branch is from its remote",
   await expect(sync).toHaveAttribute("title", /Nothing is fetched/);
 });
 
+test("the Diff has a file column with M, A and D marks, keyboard navigation, responsive columns, and spoken added/removed lines (item 367)", async ({ page }) => {
+  const DELETED = file("src/legacy.ts", patch("src/legacy.ts", ["@@ -1,2 +0,0 @@", "-export const old = 1;", "-export const unused = 2;"], ["deleted file mode 100644"]), "deleted");
+  await page.evaluate((del) => {
+    const staged = (window as any).__manutLaneFolder["*"];
+    staged.diff.files = [...staged.diff.files.slice(0, 2), del, ...staged.diff.files.slice(2)];
+  }, DELETED);
+  const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+  await openSession(page, id);
+  await expect(page.getByTestId("lane-pane")).toBeVisible();
+  await expect(page.getByTestId("session-status")).toHaveText("Ready");
+
+  const tree = page.getByTestId("lane-diff-files");
+  await expect(tree).toBeVisible();
+  await expect(tree).toHaveAttribute("role", "tree");
+  await expect(tree).toHaveAttribute("aria-label", "Changed files");
+  const rows = tree.getByTestId("lane-diff-files-row");
+  await expect(rows).toHaveCount(8);
+  await expect(rows.nth(0)).toHaveAttribute("data-mark", "M");
+  await expect(rows.nth(1)).toHaveAttribute("data-mark", "A");
+  await expect(rows.nth(2)).toHaveAttribute("data-mark", "D");
+  await expect(rows.nth(0).locator(".dv-say")).toHaveText("Modified");
+  await expect(rows.nth(1).locator(".dv-say")).toHaveText("Added");
+  await expect(rows.nth(2).locator(".dv-say")).toHaveText("Deleted");
+
+  // clicking a file shows it one at a time on the right and marks it selected in the tree
+  await rows.nth(2).click();
+  await expect(pd(page)).toHaveAttribute("data-one", "true");
+  await expect(files(page)).toHaveCount(1);
+  await expect(files(page).first()).toHaveAttribute("data-path", "src/legacy.ts");
+  await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("lane-diff-place")).toHaveText("3 of 8");
+
+  // keyboard navigation in the file tree: Home, ArrowDown, End, Enter/Space
+  await rows.nth(2).focus();
+  await page.keyboard.press("Home");
+  await expect(rows.nth(0)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(files(page).first()).toHaveAttribute("data-path", "src/promptpay.ts");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(rows.nth(7)).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(files(page).first()).toHaveAttribute("data-path", "src/part5.ts");
+  await expect(rows.nth(7)).toHaveAttribute("aria-selected", "true");
+
+  // Prev updates the selected row in the file column
+  await page.getByTestId("lane-diff-prev").click();
+  await expect(rows.nth(6)).toHaveAttribute("aria-selected", "true");
+
+  // in Commits scope, files are grouped by commit and picking a file in a shut commit opens it
+  await radio(page, "lane-diff-show", "List").click();
+  await radio(page, "lane-diff-scope", "Commits").click();
+  await expect(tree.getByTestId("lane-diff-files-group")).toHaveCount(2);
+  await tree.locator('[data-testid="lane-diff-files-row"][data-path="src/part1.ts"]').click();
+  await expect(files(page)).toHaveCount(1);
+  await expect(files(page).first()).toHaveAttribute("data-path", "src/part1.ts");
+  await expect(page.getByTestId("lane-diff-in")).toContainText("9c8d7e6f5a43 Start the checkout page");
+
+  // back to All changes on src/checkout.tsx: added and removed lines carry hidden spoken cues while context lines do not
+  await radio(page, "lane-diff-scope", "All changes").click();
+  await rows.nth(0).click();
+  await expect(checkout(page).locator(".dv-l.add .dv-say").first()).toHaveText("added ");
+  await expect(checkout(page).locator(".dv-l.del .dv-say").first()).toHaveText("removed ");
+  await expect(checkout(page).locator(".dv-l.ctx .dv-say")).toHaveCount(0);
+  expect(await checkout(page).locator(".dv-l.add .dv-say").first().evaluate((el) => getComputedStyle(el).userSelect)).toBe("none");
+
+  // responsive layout: stacked when narrow (< 560px container), two columns when wide (>= 560px container)
+  await page.setViewportSize({ width: 1024, height: 760 });
+  const narrowFiles = (await tree.boundingBox())!;
+  const narrowMain = (await pd(page).locator(".pd-main").boundingBox())!;
+  expect(narrowMain.y).toBeGreaterThanOrEqual(narrowFiles.y + narrowFiles.height - 2);
+
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await radio(page, "lane-diff-layout", "Side by side").click();
+  const wideFiles = (await tree.boundingBox())!;
+  const wideMain = (await pd(page).locator(".pd-main").boundingBox())!;
+  expect(wideMain.x).toBeGreaterThanOrEqual(wideFiles.x + wideFiles.width - 2);
+  expect(Math.abs(wideMain.y - wideFiles.y)).toBeLessThan(2);
+});
+
 test("pictures in dark and light: unified, side by side, one file, a commit, a note and a row", async ({ page }) => {
   test.skip(!SHOTS, "MANUT_SHOTS=<dir> keeps the pictures");
   mkdirSync(SHOTS, { recursive: true });

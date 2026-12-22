@@ -102,6 +102,7 @@
 }
 .dv-l.add::before {
   content: "+";
+  content: "+" / "";
   color: var(--ok);
 }
 .dv-l.del {
@@ -109,6 +110,7 @@
 }
 .dv-l.del::before {
   content: "−";
+  content: "−" / "";
   color: var(--danger);
 }
 .dv-l.hunk,
@@ -177,6 +179,22 @@ button.dv-n.dv-open:focus-visible {
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* The word a screen reader says of an added or a removed line (Work.tsx `Said`, item 367): out of sight, and out of what a drag selects
+   and copies. It has its own hiding rules rather than the sidebar's `.vh`, so it stays hidden wherever the diff is drawn, whichever
+   sheets that place loads. The row is `position: relative` (`.dv-l`), so the word is placed inside its own row. */
+.dv-say {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* The split layout: two columns that share the width, the file before the change on the left. Each cell has one number. */
 .dv-sr {

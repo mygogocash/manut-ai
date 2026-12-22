@@ -24,7 +24,8 @@ import type { DiffPrefs } from "./diffPrefs";
 import { openFileInEditor, type EditorHost } from "./editor";
 import type { LaneReview } from "./laneFolder";
 import { diffKey, foldAll, generatedFile, OPEN_FILES, viewedCount, type DiffFolds } from "./viewedDiff";
-import { entriesOf, placeOf, sectionsOf, stepPlace, SCOPES, type Current, type Scope, type Section, type WholeList } from "./paneReview";
+import { DiffFiles } from "./DiffFiles";
+import { entriesOf, placeOf, sectionsOf, stepPlace, SCOPES, type Current, type Entry, type Scope, type Section, type WholeList } from "./paneReview";
 
 export interface PaneScopes {
   scope: Scope;
@@ -208,9 +209,20 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
   const place = placeOf(entries, current.key, current.was);
   const one = prefs.one && entries.length > 0;
   const shown = one ? entries[place] : null;
+  const showFiles = entries.length > 0 && !waiting;
   const move = (by: 1 | -1) => {
     const to = stepPlace(place, entries.length, by);
     onCurrent({ key: entries[to].key, was: to });
+  };
+  // Picking a file in the left column shows that file by itself on the right, and opens its body if it was folded.
+  const pickFile = (entry: Entry, at: number) => {
+    onCurrent({ key: entry.key, was: at });
+    if (!prefs.one) onPrefs({ one: true });
+    if (folds.collapsed.has(entry.key)) {
+      const next = new Set(folds.collapsed);
+      next.delete(entry.key);
+      onFolds({ ...folds, collapsed: next });
+    }
   };
   const more = sections.reduce((n, s) => n + s.moreFiles, 0);
   const failed = scope === "all" ? read?.failed : scopes?.failed;
@@ -305,59 +317,73 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
           {t(NONE_WORDS[scope])}
         </p>
       )}
-      {shown && (
-        <div className="pd-one" data-testid="lane-diff-one">
-          <div className="pd-nav" role="group" aria-label={t("lane.pane.diff.files")}>
-            <Button disabled={place <= 0} onClick={() => move(-1)} testId="lane-diff-prev">
-              {t("lane.pane.diff.prev")}
-            </Button>
-            <span className="pd-place" role="status" data-testid="lane-diff-place">
-              {t("lane.pane.diff.place", { n: place + 1, total: entries.length })}
-            </span>
-            <Button disabled={place >= entries.length - 1} onClick={() => move(1)} testId="lane-diff-next">
-              {t("lane.pane.diff.next")}
-            </Button>
-          </div>
-          {shown.section.id !== "all" && (
-            <p className="pd-in" data-testid="lane-diff-in">
-              <Heading s={shown.section} />
-            </p>
-          )}
-          <SectionFiles s={{ ...shown.section, files: [shown.file], moreFiles: 0 }} layout={prefs.layout} reading={reading} tall />
-          {more > 0 && (
-            <p className="mut lp-none" data-testid="lane-diff-more-files">
-              {t("lane.pane.diff.moreFiles", { n: more })}
-            </p>
-          )}
-        </div>
-      )}
       {scope === "uncommitted" && !empty && !waiting && commitWords?.(sections[0]?.files ?? [])}
-      {!one && !empty && !waiting && (
-        <div className="pd-list" data-testid="lane-diff-list">
-          {scope === "commits" ? (
-            <>
-              {sections.map((s, i) => (
-                <CommitSection key={s.id} s={s} layout={prefs.layout} first={i === 0} reading={reading} />
-              ))}
-              {review && review.moreCommits > 0 && (
-                <p className="mut lp-none" data-testid="lane-diff-more-commits">
-                  {t("lane.pane.diff.moreCommits", { n: review.moreCommits })}
-                </p>
-              )}
-            </>
-          ) : (
-            sections.map((s) => (
-              <section key={s.id} className="pd-sec" data-testid={s.id === "all" ? undefined : "lane-diff-section"} data-section={s.id}>
-                {s.id !== "all" && (
-                  <h3 className="pd-sec-h pd-sec-static">
-                    <Heading s={s} />{" "}
-                    <span className="mut pd-n">{filesWords(s.files.length + s.moreFiles)}</span>
-                  </h3>
-                )}
-                <SectionFiles s={s} layout={prefs.layout} reading={reading} />
-              </section>
-            ))
+      {!empty && !waiting && (
+        <div className="pd-cols" {...(showFiles ? { "data-files": "" } : {})}>
+          {showFiles && (
+            <DiffFiles
+              entries={entries}
+              selected={one ? place : -1}
+              onPick={pickFile}
+              heading={(s) => <Heading s={s} />}
+            />
           )}
+          <div className="pd-main">
+            {shown && (
+              <div className="pd-one" data-testid="lane-diff-one">
+                <div className="pd-nav" role="group" aria-label={t("lane.pane.diff.files")}>
+                  <Button disabled={place <= 0} onClick={() => move(-1)} testId="lane-diff-prev">
+                    {t("lane.pane.diff.prev")}
+                  </Button>
+                  <span className="pd-place" role="status" data-testid="lane-diff-place">
+                    {t("lane.pane.diff.place", { n: place + 1, total: entries.length })}
+                  </span>
+                  <Button disabled={place >= entries.length - 1} onClick={() => move(1)} testId="lane-diff-next">
+                    {t("lane.pane.diff.next")}
+                  </Button>
+                </div>
+                {shown.section.id !== "all" && (
+                  <p className="pd-in" data-testid="lane-diff-in">
+                    <Heading s={shown.section} />
+                  </p>
+                )}
+                <SectionFiles s={{ ...shown.section, files: [shown.file], moreFiles: 0 }} layout={prefs.layout} reading={reading} tall />
+                {more > 0 && (
+                  <p className="mut lp-none" data-testid="lane-diff-more-files">
+                    {t("lane.pane.diff.moreFiles", { n: more })}
+                  </p>
+                )}
+              </div>
+            )}
+            {!one && (
+              <div className="pd-list" data-testid="lane-diff-list">
+                {scope === "commits" ? (
+                  <>
+                    {sections.map((s, i) => (
+                      <CommitSection key={s.id} s={s} layout={prefs.layout} first={i === 0} reading={reading} />
+                    ))}
+                    {review && review.moreCommits > 0 && (
+                      <p className="mut lp-none" data-testid="lane-diff-more-commits">
+                        {t("lane.pane.diff.moreCommits", { n: review.moreCommits })}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  sections.map((s) => (
+                    <section key={s.id} className="pd-sec" data-testid={s.id === "all" ? undefined : "lane-diff-section"} data-section={s.id}>
+                      {s.id !== "all" && (
+                        <h3 className="pd-sec-h pd-sec-static">
+                          <Heading s={s} />{" "}
+                          <span className="mut pd-n">{filesWords(s.files.length + s.moreFiles)}</span>
+                        </h3>
+                      )}
+                      <SectionFiles s={s} layout={prefs.layout} reading={reading} />
+                    </section>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
