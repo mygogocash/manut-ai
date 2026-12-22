@@ -342,3 +342,50 @@ it("with an empty team, keeps the marks and the files' words of the same workspa
   await Promise.resolve();
   expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ drafts: { kami: "typed in a" }, leftOut: ["kami"], unsent: { friren: "words of a file" } });
 });
+
+// Item 377: a sign-out the person chose leaves nothing half done on this computer, so the restart snapshot keeps no draft from before it:
+// not the copy in storage, which the next boot reads, and not the copy this page keeps for a team that is empty, which every write while
+// the team is empty would put back (`snapshot`). A sign-out empties the team.
+it("keeps no draft in the stored snapshot after a deliberate sign-out, before the page is live, and the next boot loads none", async () => {
+  const snap = saved();
+  values.set(RESUME_KEY, JSON.stringify({ ...snap, leftOut: ["kami"], unsent: { kami: "a file's words" }, shop: "shop-a", others: { "shop-b": { drafts: { kami: "b's words" } } } }));
+  const boot = await import("./resumeBoot");
+  boot.forgetResumeDrafts();
+  const kept = parseResume(values.get(RESUME_KEY)!)!;
+  expect(kept.drafts).toEqual({});
+  expect(kept).not.toHaveProperty("leftOut");
+  expect(kept).not.toHaveProperty("unsent");
+  expect(kept).not.toHaveProperty("others");
+  // the rest is as it was: the sessions, and which workspace was open
+  expect(kept.sessions).toEqual(snap.sessions);
+  expect(kept.shop).toBe("shop-a");
+  void boot.bootResume();
+  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({}, undefined, undefined, { shop: "shop-a", others: undefined });
+});
+
+it("writes no draft of the last snapshot again for the team a sign-out emptied, now or at the next write", async () => {
+  saved();
+  // the boot put the snapshot's draft back in the draft store
+  f.mine = { kami: "Unsent words" };
+  const boot = await import("./resumeBoot");
+  void boot.bootResume();
+  await vi.waitFor(() => expect(f.storeSubscribe).toHaveBeenCalled());
+  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({ kami: "Unsent words" });
+  // the sign-out: the draft store is empty, and the team goes with the session
+  f.mine = {};
+  f.getState.mockReturnValue({ ...f.getState(), bots: [] });
+  boot.forgetResumeDrafts();
+  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({});
+  boot.saveResumeNow();
+  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({});
+});
+
+it("removes a stored snapshot it cannot write again without its drafts, rather than keep them for the next boot", async () => {
+  saved();
+  const boot = await import("./resumeBoot");
+  storage.setItem.mockImplementation(() => {
+    throw new Error("quota");
+  });
+  boot.forgetResumeDrafts();
+  expect(values.has(RESUME_KEY)).toBe(false);
+});

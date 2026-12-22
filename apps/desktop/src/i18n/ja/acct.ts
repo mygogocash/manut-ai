@@ -37,6 +37,7 @@ export const acct: Record<keyof typeof en, string> = {
   "acct.err.offline": "応答がありませんでした。削除が始まっていた場合、もう一度押すと完了します。",
   "acct.err.failed": "今はアカウントを削除できませんでした。何も削除していません。少ししてからもう一度お試しください。",
   "acct.err.signedOut": "サインアウトされました。アカウントを削除するには、もう一度サインインしてください。",
+  "acct.err.ended": "削除を依頼したアカウントは削除されました。応答が届く前にこの Mac でのそのサインインは終わっていたため、この Mac のほかのものは何も変わっていません。",
   "acct.done": "アカウントを削除しました。",
   "acct.doneShops": "一緒に削除したもの: {shops}。",
   "acct.doneLeft": "{shops} のヘルパーではなくなりました。",

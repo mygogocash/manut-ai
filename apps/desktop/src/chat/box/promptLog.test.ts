@@ -164,12 +164,12 @@ describe("what it learns from the store", () => {
   const sent = (s: AppState, bot: string, id: string, text: string, over: Partial<Extract<Action, { type: "local.user" }>> = {}) => {
     const a: Action = { type: "local.user", bot, id, text, now: 1_000, ...over };
     const next = reduce(s, a);
-    learnPrompt(a, next, 5_000);
+    learnPrompt(a, next, s, 5_000);
     return next;
   };
   const act = (s: AppState, a: Action) => {
     const next = reduce(s, a);
-    learnPrompt(a, next, 6_000);
+    learnPrompt(a, next, s, 6_000);
     return next;
   };
 
@@ -210,6 +210,51 @@ describe("what it learns from the store", () => {
     // typed to steer: it joins the running turn, so it is history at once
     sent(s, "kami", "local-3", "also add Fridays", { held: true, steer: true });
     expect(texts()).toEqual(["start the report", "also add Fridays"]);
+  });
+
+  // CodeRabbit on #1180, its third round (item 377): words a deliberate sign-out kept from going leave the history, as they left the chat.
+  it("takes back a message a sign-out stopped on its way out, as it never went", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    s = sent(s, "kami", "local-2", "my private words", { held: true });
+    s = act(s, { type: "queue.take", bot: "kami", id: "local-2", now: 3_000 });
+    expect(texts()).toEqual(["start the report", "my private words"]);
+    act(s, { type: "queue.unsent", bot: "kami", id: "local-2" });
+    expect(texts()).toEqual(["start the report"]);
+  });
+
+  it("takes back the steers and the messages on their way out a sign-out took, and keeps words a message that went stands for", () => {
+    withStorage();
+    let s = initialState();
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "fon" }, now: 1_500 });
+    s = sent(s, "kami", "local-1", "start the report");
+    // typed to steer into fon's running turn: the same words as kami's message, which went, so both stand for one entry
+    s = sent(s, "fon", "local-2", "start the report", { held: true, steer: true });
+    s = act(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: 2_000 });
+    // a message on its way out, not handed over yet, and a steer whose answer never came: both history, as their chat shows them
+    s = sent(s, "kami", "local-3", "my notes", { held: true });
+    s = act(s, { type: "queue.take", bot: "kami", id: "local-3", now: 3_000, leaving: true });
+    s = sent(s, "kami", "local-4", "maybe taken", { held: true, steer: true });
+    s = act(s, { type: "queue.steered", bot: "kami", id: "local-4", ok: false, unknown: true, now: 3_500 });
+    expect(texts()).toEqual(["start the report", "my notes", "maybe taken"]);
+    s = act(s, { type: "drafts.cleared" });
+    expect(s.chats.fon.items.filter((i) => i.kind === "user")).toEqual([]);
+    expect(texts()).toEqual(["start the report"]);
+    // and kami's message that went still stands for its words: a sign-out after it keeps them
+    act(s, { type: "drafts.cleared" });
+    expect(texts()).toEqual(["start the report"]);
+  });
+
+  it("keeps the words of a message its chat stopped showing when it was read again, when a sign-out comes after", () => {
+    withStorage();
+    let s = initialState();
+    s = sent(s, "kami", "local-1", "start the report");
+    // the chat read again: the runtime's history stands in for the rows this run put down
+    const reread: AppState = { ...s, chats: { ...s.chats, kami: { ...s.chats.kami, items: [] } } };
+    act(reread, { type: "drafts.cleared" });
+    expect(texts()).toEqual(["start the report"]);
   });
 
   it("takes a steer back out when the agent refuses it, and keeps it again once it goes out", () => {

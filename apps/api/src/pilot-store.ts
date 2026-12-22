@@ -948,10 +948,25 @@ export type PilotDeletionRecord = {
 /// What a deletion takes, as the owner's page shows it.
 export type DeletionGoes = { messages: number; replies: number; payments: number; lineConnected: boolean };
 
+/// Who asked for a workspace deletion: the owner from Settings or account deletion, or the Manut AI team from the
+/// operator console. Fixed on the confirmation's detail so the web page always says what is true.
+export type DeletionRequester = "owner" | "operator";
+
+/// The link lifetime bucket (in hours) a confirmation was opened with: 1 hour for a Settings mailed link, or 24 hours
+/// for an operator console or account-deletion confirmation.
+export type DeletionLifetimeHours = 1 | 24;
+
 /// What the owner is asked about (approval-core's `detail`), fixed when the
-/// confirmation opens: which shop, and what it held then. The page counts
-/// afresh while the shop's data is still there and shows these once it is gone.
-export type DeletionDetail = { tenant: string; shopName: string; goes: DeletionGoes };
+/// confirmation opens: which shop, what it held then, who asked, and the
+/// lifetime bucket it opened with. The page counts afresh while the shop's
+/// data is still there and shows these once it is gone.
+export type DeletionDetail = {
+  tenant: string;
+  shopName: string;
+  goes: DeletionGoes;
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
+};
 
 /// The two choices a confirmation offers. approval-core records the option
 /// chosen and, apart from its label, what it does, so the record says whether
@@ -992,8 +1007,12 @@ export function isDeletionDetail(value: unknown): value is DeletionDetail {
   if (value === null || typeof value !== "object") return false;
   const detail = value as Record<string, unknown>;
   const goes = detail.goes as Record<string, unknown> | null | undefined;
+  const requester = detail.requestedBy;
+  const lifetimeHours = detail.lifetimeHours;
   return bounded(detail.tenant) && bounded(detail.shopName, 200) && goes !== null && typeof goes === "object" &&
-    isCount(goes.messages) && isCount(goes.replies) && isCount(goes.payments) && typeof goes.lineConnected === "boolean";
+    isCount(goes.messages) && isCount(goes.replies) && isCount(goes.payments) && typeof goes.lineConnected === "boolean" &&
+    (requester === undefined || requester === "owner" || requester === "operator") &&
+    (lifetimeHours === undefined || lifetimeHours === 1 || lifetimeHours === 24);
 }
 
 /// Whether the owner said yes. The option's effect decides, not its id or label.

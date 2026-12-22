@@ -156,7 +156,8 @@ export function onForgetShop(fn: () => void): () => void {
 }
 
 /** Forgets the saved read of the shop and notifies local cleanup hooks. Signing out, a session the API ended, a new
- *  sign-in over another session, and Settings moving the choice off the shop all call it. */
+ *  sign-in over another session, and Settings moving the choice off the shop all call it, so nothing here touches what the
+ *  person half typed: only a deliberate sign-out clears that (`onSignOutOnPurpose`, item 377). */
 export function forgetShop(): Promise<void> {
   for (const fn of forgetListeners) {
     try {
@@ -166,6 +167,28 @@ export function forgetShop(): Promise<void> {
     }
   }
   return shopCache().clear();
+}
+
+const purposeListeners = new Set<() => void>();
+
+/** Registers a synchronous cleanup that runs only when the person ends the session on purpose: Sign out, and deleting the account once the
+ *  API has said it is done (session.ts `onSignOut`). Not for a session the API ended, a new sign-in over another session, or Settings
+ *  moving the choice off the shop, which all still run `forgetShop` (item 377: what a person left half done goes only when they chose to
+ *  leave). Main registers what a deliberate sign-out clears (app/signOutClear.ts). */
+export function onSignOutOnPurpose(fn: () => void): () => void {
+  purposeListeners.add(fn);
+  return () => purposeListeners.delete(fn);
+}
+
+/** Runs the cleanups of a deliberate sign-out, each on its own: one that throws never stops the others, nor the sign-out. */
+function signedOutOnPurpose(): void {
+  for (const fn of [...purposeListeners]) {
+    try {
+      fn();
+    } catch {
+      /* the sign-out goes on, and so do the other cleanups */
+    }
+  }
 }
 
 /** Whether the choice saved on this computer is still Connected to `origin`. */
@@ -182,7 +205,7 @@ function stillConnectedTo(origin: string): boolean {
 export function sessionFor(origin: string): ApiSession {
   let session = sessions.get(origin);
   if (!session) {
-    sessions.set(origin, (session = new ApiSession({ origin, fetch: shellFetch(), vault: shellVault(), onEnd: forgetShop })));
+    sessions.set(origin, (session = new ApiSession({ origin, fetch: shellFetch(), vault: shellVault(), onEnd: forgetShop, onSignOut: signedOutOnPurpose })));
     followSignIn(session, shellOutpost(), () => t("outpost.windowTitle"));
   }
   return session;

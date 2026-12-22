@@ -14,6 +14,7 @@ vi.mock("../measures/start", () => ({ watchFirstPaint: note("watchFirstPaint") }
 vi.mock("../app/App", () => ({ App: () => null }));
 vi.mock("../sessions/sessions", () => ({ getSessions: () => ({ reset: () => (calls.push("reset"), Promise.resolve()) }) }));
 vi.mock("../app/resumeBoot", () => ({ bootResume: note("bootResume") }));
+vi.mock("../app/signOutClear", () => ({ startSignOutClear: note("startSignOutClear") }));
 vi.mock("../sessions/termLinkOpen", () => ({ startTermLinks: note("startTermLinks") }));
 vi.mock("../sessions/termShare", () => ({ startTermShare: note("startTermShare") }));
 vi.mock("../computer/snapshot", () => ({ startSnapshots: note("startSnapshots") }));
@@ -53,6 +54,8 @@ describe("the owner window's start-up", () => {
       "watchPageErrors",
       // item 251b: the view is decided before the reset and before anything is resumed, so no session of this run can be a fact in it
       "codeView",
+      // item 377: what a deliberate sign-out clears is taken on before any screen exists, so a Sign out from any of them runs it
+      "startSignOutClear",
       "reset",
       "learnThisHost",
       "bootResume",
@@ -95,7 +98,7 @@ describe("the owner window's start-up", () => {
     startMain();
     startMain();
     await settle();
-    for (const step of ["codeView", "reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "watchFirstPaint", "resumeRemote", "resumeMachines", "render"]) {
+    for (const step of ["codeView", "startSignOutClear", "reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "watchFirstPaint", "resumeRemote", "resumeMachines", "render"]) {
       expect(calls.filter((c) => c === step), step).toHaveLength(1);
     }
   });
@@ -108,10 +111,10 @@ describe("the owner window's start-up", () => {
     const { startMain } = await import("./main");
     startMain();
     await settle();
-    expect(calls).toEqual(["resolveTheme:system", "bootTheme", "watchPageErrors", "codeView", "reset", "learnThisHost", "bootResume"]);
+    expect(calls).toEqual(["resolveTheme:system", "bootTheme", "watchPageErrors", "codeView", "startSignOutClear", "reset", "learnThisHost", "bootResume"]);
     back();
     await settle();
-    expect(calls.slice(7)).toEqual(["startTermLinks", "startTermShare", "startSnapshots", "startMotionDriver", "startHiddenMark", "watchFirstPaint", "render", "resumeMachines", "resumeRemote"]);
+    expect(calls.slice(8)).toEqual(["startTermLinks", "startTermShare", "startSnapshots", "startMotionDriver", "startHiddenMark", "watchFirstPaint", "render", "resumeMachines", "resumeRemote"]);
     // the other tests have the stand-in that returns nothing again
     vi.doMock("../app/resumeBoot", () => ({ bootResume: note("bootResume") }));
   });

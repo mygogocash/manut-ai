@@ -251,8 +251,9 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   shown is not known yet (the bridge is not up, or the shop has none), the snapshot written holds, for that shop, the words
   the last snapshot held for it, and never another shop's. A snapshot written before item 361 names no shop, and the words it
   held under none are the first shop shown's: they are written as the open shop's only while that shop is the one that took
-  them. Signing out does not clear any shop's drafts, as before. A send that ends after the person has switched shop, or a Set
-  aside whose files are still being saved, takes the words it took out of the draft of the shop its box was opened in, never
+  them. Signing out on purpose clears every shop's drafts (item 377, the next point); until then a sign-out cleared none. A
+  send that ends after the person has switched shop, or a Set aside whose files are still being saved, takes the words it
+  took out of the draft of the shop its box was opened in, never
   of the one shown by then. When no box of that chat is open, it takes them only while that draft is still the one the box
   left: a draft that has been cleared and typed again, written over, put back or filled from Drafts since is the person's own
   and stays whole, even when it holds the same words again or begins with the sent ones. A box of that chat that is open
@@ -277,6 +278,39 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   been handed to the same chat meanwhile, the older one's files go and the newer one's stay, as long as that chat is among
   the 100 whose last hand-off is remembered (`MAX_HANDOFFS`, in memory only): past that an older draft counts as the
   newest, and the files of both can reach the chat's box.
+- **Signing out on purpose leaves nothing half done (item 377).** Sign out in Settings (the account's panel or the
+  Developer page), and an account deletion the API has confirmed while the sign-in it was asked under is still held,
+  clear what every shop and every coding chat on this computer had not sent, not only the signing-out account's, since
+  drafts are kept by shop and chat and not by account: each box's draft with the words of its files made by Attach as
+  file and the mark that it came back short; every shop's Drafts on Home with the saved copies of their files; a draft
+  handed to a chat and not yet taken, and the files waiting in memory for a box; the chips carried into a chat, its
+  Reply there chip and the notes held for a pull request's lane; the messages a chat holds to send after its running
+  answer and the steers that may not have reached the bot; the messages a coding chat keeps for when its limit resets;
+  and the drafts in the restart snapshot (`manut.resume`), which is written again at once. Each goes from this run's
+  memory at once, and the copy kept for the next start goes too, except where storage refuses that write, which only a
+  storage that refuses writes altogether does (an emptier copy takes less room): the Drafts list and the chips then stay
+  stored and come back at the next start, the restart snapshot keeps its drafts only when storage refuses both writing
+  it again and removing it, the messages kept for a limit's reset stay only when it refuses their removal, and the saved
+  copies of a Drafts entry's files stay on disk, listed nowhere, when the shell cannot remove them. The box open then is
+  made again, empty, and so is every box opened after. A send, a Set aside, a read of a draft's files, a Bring, a
+  thread's removal, Ask several's start, or a window snapshot being read or opened that ends after the sign-out puts
+  nothing back, and a coding chat in a window of its own goes back to the main window at the window's next check, about
+  a second later (`WATCH_MS`), or, while an operation main runs for that window is under way, once it ends or after at
+  most five seconds (`RETURN_WAIT_MS`). A message held to go after a running answer, in a bot's chat or a coding chat, is
+  not handed over after the sign-out, even when it had already left its queue and waited on its files, and its row goes at
+  once; the shell forgets the messages a coding chat's own window held for main, refuses from then on what the window open
+  then sends it before its lane goes back, and main's page sends none it took before, settling each not sent. A request already handed to the bot or the agent is not called back, a file attached before the
+  sign-out stays where the bot keeps attachments, and a message the person sent directly, not held, is on its way and
+  goes. A deletion whose answer comes after that sign-in has ended here (Sign out pressed meanwhile, the API ending the
+  session, or another sign-in) runs no cleanup of its own, ends no session and changes nothing on this computer: the
+  runtime for the next start and General's row stay as they are, and the page says the account is deleted. Any other
+  answer about that sign-in shows none of its workspaces or errors, and the page starts again. A
+  session that ends without the person's word keeps all of it, as the redesign draws ("Signed out while away: Typing is
+  kept."): one the API ended, a new sign-in over the one held, a helper's removal from a shop, and Settings moving the
+  choice off the shop, which leaves the session in the keychain, so moving back finds the typing. A deliberate sign-out
+  keeps the prompt history that Up walks (what was sent, less the words of a message the sign-out kept from going) and the
+  chats themselves. Each call is in
+  `docs/decisions/377-signout-clears-drafts.md`.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

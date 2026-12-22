@@ -76,8 +76,9 @@ flush the masker hides more, never less. An echoed keystroke at a prompt is a on
 key's, so it is sent at once; one that extends a token-shaped run waits at most 8 ms.
 
 A private key block is masked as it streams rather than held: once a line holds a `BEGIN ... PRIVATE KEY` header, each
-following line that is base64 or a PEM header is masked as soon as it ends, up to the END line or the first other line,
-so a block of kilobytes needs no holdback of kilobytes.
+following line that is base64, a PEM header or blank, with spaces or tabs before or after its words (most PEM readers
+ignore blanks at a line's end), is masked as soon as it ends, up to the END line or the first other line, so a block of
+kilobytes needs no holdback of kilobytes.
 
 ## The alternate screen
 

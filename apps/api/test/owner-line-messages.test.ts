@@ -101,17 +101,35 @@ describe("the owner's approval card", () => {
     approvalUrl: APPROVAL_URL,
   };
 
-  it("is one Flex bubble with plain alt text, both texts, and one button that opens the approval page", () => {
+  it("is one Flex bubble with plain notification altText, both texts, and one button that opens the approval page", () => {
     const card = ownerCardMessage(input);
     expectDocumentedShape(card);
     expect(card.type).toBe("flex");
     expect(card.contents.type).toBe("bubble");
-    expect(card.altText).toBe("Baan Somtam: Nam drafted a reply to Somchai. It waits for your OK.");
+    expect(card.altText).toBe("Something needs you");
     expect(texts(card)).toEqual(expect.arrayContaining(["Baan Somtam", "Somchai wrote", "พรุ่งนี้เปิดกี่โมงคะ",
       "Nam's reply", "เปิด 9 โมงค่ะ"]));
     // The card approves nothing itself: its only action opens the page that shows the exact action.
     expect(actions(card)).toEqual([{ type: "uri", label: "Open to approve or decline", uri: APPROVAL_URL }]);
     expect(JSON.stringify(card)).not.toContain("postback");
+  });
+
+  it("never leaks the customer name, workspace name, message text, or amount into LINE notification altText", () => {
+    for (const variant of [
+      input,
+      { ...input, customerName: "คุณสมชาย ใจดี", customerMessage: "โอนแล้ว ฿1,500 บาท", replyText: "ได้รับยอด 1,500 บาทแล้วค่ะ" },
+      { ...input, shopName: "Northlight Studio", customerName: "Ploy", customerMessage: "Order #9981", replyText: "On its way" },
+      { ...input, customerName: "a customer", customerMessage: "", replyText: "Confirmed" },
+    ]) {
+      const card = ownerCardMessage(variant);
+      expectDocumentedShape(card);
+      expect(card.altText).toBe("Something needs you");
+      expect(card.altText).not.toContain(variant.customerName);
+      expect(card.altText).not.toContain(variant.shopName);
+      if (variant.customerMessage) expect(card.altText).not.toContain(variant.customerMessage);
+      expect(card.altText).not.toContain(variant.replyText);
+      expect(card.altText).not.toMatch(/\d/);
+    }
   });
 
   it("clips long texts so the bubble stays far below LINE's limit, and says the page has the rest", () => {

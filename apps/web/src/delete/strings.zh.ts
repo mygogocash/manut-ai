@@ -11,7 +11,9 @@ export const zh: DeleteStrings = {
 
   kindTag: "删除数据",
   title: (shop) => `删除 Manut AI 为 ${shop} 保存的所有数据吗？`,
-  intro: "Manut AI 团队请求删除你的工作区数据。除非你在此回答“是”，否则不会删除任何内容。",
+  intro: "你请求删除工作区数据。除非你在此回答“是”，否则不会删除任何内容。",
+  operatorIntro: "Manut AI 团队请求删除你的工作区数据。除非你在此回答“是”，否则不会删除任何内容。",
+  unknownIntro: "有人请求删除你的工作区数据。除非你在此回答“是”，否则不会删除任何内容。",
   whatGoes: "将会删除：",
   goesDetails: "工作区信息",
   goesMessages: (n) => `${count(n)} 条顾客留言`,
@@ -42,18 +44,30 @@ export const zh: DeleteStrings = {
   answeredAt: (clock) => `${clock} 已回答。`,
   keptTag: "已保留",
   keptTitle: "你保留了数据。没有删除任何内容。",
-  keptHint: "Manut AI 团队可以看到你的回答。",
+  keptHint: "你的工作区仍然保留。你可以关闭此页面。",
+  operatorKeptHint: "Manut AI 团队可以看到你的回答。",
   expiredTag: "已过期",
-  expiredTitle: "24 小时内无人回答，因此没有删除任何内容。",
-  expiredHint: "如需删除数据，请向 Manut AI 团队索取新链接。",
+  expiredTitle: "1 小时内无人回答，因此没有删除任何内容。",
+  expiredTitle24: "24 小时内无人回答，因此没有删除任何内容。",
+  unknownExpiredTitle: "未在期限内收到回答，因此没有删除任何内容。",
+  expiredHint: "如需删除数据，请在设置中重新申请链接或联系 Manut AI 团队。",
+  operatorExpiredHint: "如需删除数据，请向 Manut AI 团队索取新链接。",
   alreadyAnswered: (clock) =>
     clock ? `此请求已在 ${clock} 回答，因此你的回答未被采用。` : "此请求已被回答，因此你的回答未被采用。",
 
   linkExpiredTitle: "此链接已过期",
   linkExpiredBody:
-    "链接的有效期为 24 小时，此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请向 Manut AI 团队索取新链接。",
+    "删除链接的有效期为 1 小时，此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请在设置中重新申请链接或联系 Manut AI 团队。",
+  linkExpiredBody24:
+    "此删除链接的有效期为 24 小时，现已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请在设置中重新申请链接或联系 Manut AI 团队。",
+  linkExpiredBodyUnknown:
+    "此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请在设置中重新申请链接或联系 Manut AI 团队。",
+  operatorLinkExpiredBody:
+    "来自 Manut AI 团队的链接有效期为 24 小时，此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请向 Manut AI 团队索取新链接。",
+  operatorLinkExpiredBodyUnknown:
+    "此链接已失效。如果你在那之前已经回答，你的回答仍然有效。如需现在删除数据，请向 Manut AI 团队索取新链接。",
   linkInvalidTitle: "此链接无法使用",
-  linkInvalidBody: "链接可能被截断或被改动。请从 LINE 消息中重新打开。没有通过它删除任何内容。",
+  linkInvalidBody: "链接可能被截断或被改动。请从收到它的邮件或消息中重新打开。没有通过它删除任何内容。",
   loadErrorTitle: "无法加载此请求",
   loadErrorBody: "请检查网络连接后重试。",
   tryAgain: "重试",
