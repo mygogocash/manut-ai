@@ -46,7 +46,7 @@ export interface LaneMark {
 }
 
 /** The states a finished turn that was not looked at still shows: the ones a lane reads by its rewind or its tests. */
-const LOOKED_AT_SHOWS: ReadonlySet<LaneStatus> = new Set<LaneStatus>(["reverted", "checked", "tests_failed", "unconfirmed", "not_run"]);
+const LOOKED_AT_SHOWS: ReadonlySet<LaneStatus> = new Set<LaneStatus>(["reverted", "checked", "tests_failed", "unconfirmed", "stale", "not_run"]);
 
 /** The one mark of a lane in `status`. `unseen`: the sessions store says its last turn ended while the person was not looking and they
  *  have not opened it since. `capsule`: the state of the lane's running turn (ui/capsule.ts `capsuleOf`), kept only for a lane that is
@@ -74,7 +74,7 @@ export const laneMarkFor = (facts: LaneFacts, unseen = false): LaneMark => laneM
 /** The states the open lane's header says with a tag after its branch, as the Code board's top bar draws them (code/LaneStep.tsx): what
  *  the lane's work showed once a turn is over. That tag is the lane's one mark there. Working, Needs you and an ending are the header's
  *  own words, which say them where the person looks first, and the dot beside those words is the mark. */
-export const HEAD_TAGGED: readonly LaneStatus[] = ["checked", "tests_failed", "unconfirmed", "not_run", "reverted"];
+export const HEAD_TAGGED: readonly LaneStatus[] = ["checked", "tests_failed", "unconfirmed", "stale", "not_run", "reverted"];
 
 /** Whether the open lane's header draws the dot: only for the states it does not say with a tag, so a lane has one mark there. */
 export const headDot = (m: LaneMark): boolean => !HEAD_TAGGED.includes(m.status);

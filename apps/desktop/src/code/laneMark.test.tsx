@@ -16,7 +16,7 @@ afterEach(() => setLang("en"));
 const NONE: LaneFacts = { ended: false, working: false, asks: 0, reverted: false, test: "none" };
 const facts = (over: Partial<LaneFacts>): LaneFacts => ({ ...NONE, ...over });
 const TESTS: LaneTest[] = ["none", "running", "stale", "passed", "failed", "unknown"];
-const STATUSES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "not_run"];
+const STATUSES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "stale", "not_run"];
 /** Every combination of the facts a state is read from. */
 const every = (): LaneFacts[] =>
   [0, 1, 3].flatMap((asks) => [false, true].flatMap((working) => [false, true].flatMap((ended) => [false, true].flatMap((reverted) => TESTS.map((test) => ({ ended, working, asks, reverted, test }))))));
@@ -31,8 +31,9 @@ describe("a lane's one mark, by priority", () => {
     expect(laneMarkFor(facts({ test: "passed" })).status).toBe("checked");
     expect(laneMarkFor(facts({ test: "failed" })).status).toBe("tests_failed");
     expect(laneMarkFor(facts({ test: "unknown" })).status).toBe("unconfirmed");
-    // a run in flight, a run of older code and no run say nothing yet
-    for (const test of ["none", "running", "stale"] as const) expect(laneMarkFor(facts({ test })).status, test).toBe("not_run");
+    expect(laneMarkFor(facts({ test: "stale" })).status).toBe("stale");
+    // a run in flight and no run say nothing yet
+    for (const test of ["none", "running"] as const) expect(laneMarkFor(facts({ test })).status, test).toBe("not_run");
   });
 
   it("is one mark for every combination of the facts: laneStatus's state, in the tone and words of its tag", () => {
@@ -84,7 +85,7 @@ describe("a lane's one mark, by priority", () => {
     expect(laneMarkOf("needs_you").tone).toBe("warn");
     expect(laneMarkOf("failed").tone).toBe("err");
     expect(laneMarkOf("tests_failed").tone).toBe("err");
-    for (const s of ["reverted", "unconfirmed", "not_run"] as const) expect(laneMarkOf(s).tone, s).toBe("");
+    for (const s of ["reverted", "unconfirmed", "stale", "not_run"] as const) expect(laneMarkOf(s).tone, s).toBe("");
   });
 });
 
@@ -104,7 +105,7 @@ describe("the kit's tag that draws a mark (item 328)", () => {
     expect(tagTone(laneMarkOf("working").tone)).toBe("work");
     expect(tagTone(laneMarkOf("needs_you").tone)).toBe("wait");
     for (const s of ["failed", "tests_failed"] as const) expect(tagTone(laneMarkOf(s).tone), s).toBe("bad");
-    for (const s of ["reverted", "unconfirmed", "not_run"] as const) expect(tagTone(laneMarkOf(s).tone), s).toBe("idle");
+    for (const s of ["reverted", "unconfirmed", "stale", "not_run"] as const) expect(tagTone(laneMarkOf(s).tone), s).toBe("idle");
   });
 
   it("draws every state as the kit's tag with its words and its dot, keeping the mark's own tone and the state beside the tag's", () => {
@@ -171,7 +172,7 @@ describe("what moves", () => {
 
 describe("a lane that was not looked at", () => {
   it("is a lane whose turn ended while its chat was off screen and that the person has not opened, over the states that read by a rewind or by tests", () => {
-    for (const s of ["reverted", "checked", "tests_failed", "unconfirmed", "not_run"] as const) {
+    for (const s of ["reverted", "checked", "tests_failed", "unconfirmed", "stale", "not_run"] as const) {
       expect(laneMarkOf(s, true).notLooked, s).toBe(true);
       expect(laneMarkOf(s, false).notLooked, s).toBe(false);
     }
@@ -219,7 +220,7 @@ describe("an open lane's header says its one mark once, as the dot or as the tag
   });
 
   it("leaves what the lane's work showed once a turn is over to the tag after the branch: no dot, and Ready, as the header always said", () => {
-    expect([...HEAD_TAGGED].sort()).toEqual(["checked", "not_run", "reverted", "tests_failed", "unconfirmed"]);
+    expect([...HEAD_TAGGED].sort()).toEqual(["checked", "not_run", "reverted", "stale", "tests_failed", "unconfirmed"]);
     for (const status of HEAD_TAGGED) {
       expect(headDot(laneMarkOf(status)), status).toBe(false);
       expect(t(headWords(laneMarkOf(status))), status).toBe("Ready");

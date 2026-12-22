@@ -250,10 +250,11 @@ export function laneFactsOf(rec: Pick<SessionRec, "status" | "error">, lane: Lan
   return { ended: rec.status === "failed" || (rec.status === "exited" && !!rec.error), working, asks, reverted: lane.revertedAt !== undefined, test: testState(lane) };
 }
 
-export type LaneStatus = "needs_you" | "working" | "failed" | "reverted" | "checked" | "tests_failed" | "unconfirmed" | "not_run";
+export type LaneStatus = "needs_you" | "working" | "failed" | "reverted" | "checked" | "tests_failed" | "unconfirmed" | "stale" | "not_run";
 
 /** The state a lane's row shows. This function alone decides it. Checked is only a run that passed, and says nothing of
- *  code that changed after it, a run that could not be read, or no run. */
+ *  code that changed after it, a run that could not be read, or no run. A run whose code changed after it is `stale`
+ *  (G-23), never `not_run`. */
 export function laneStatus(f: LaneFacts): LaneStatus {
   if (f.asks > 0) return "needs_you";
   if (f.working) return "working";
@@ -266,6 +267,8 @@ export function laneStatus(f: LaneFacts): LaneStatus {
       return "tests_failed";
     case "unknown":
       return "unconfirmed";
+    case "stale":
+      return "stale";
     default:
       return "not_run";
   }
@@ -297,6 +300,8 @@ export function laneTag(status: LaneStatus, passed?: number | null): LaneTag {
       return { key: "lane.tag.reverted", tone: "" };
     case "unconfirmed":
       return { key: "lane.tag.unconfirmed", tone: "" };
+    case "stale":
+      return { key: "lane.tag.stale", tone: "" };
     case "not_run":
       return { key: "lane.tag.notRun", tone: "" };
   }
@@ -362,10 +367,11 @@ export function laneLine(i: LaneLineInput): Say | null {
       return read?.kind === "failed" ? resultLine(read) : { key: "lane.line.failedSome" };
     case "unconfirmed":
       return { key: "lane.line.unconfirmed" };
+    case "stale":
+      return { key: "lane.line.stale" };
     case "not_run":
       // the files came back after a rewind and the chat did not: said until the next turn starts
-      if (i.lane.backAt !== undefined) return { key: "lane.line.broughtBack", vars: { time: i.time ?? "" } };
-      return testState(i.lane) === "stale" ? { key: "lane.line.stale" } : null;
+      return i.lane.backAt !== undefined ? { key: "lane.line.broughtBack", vars: { time: i.time ?? "" } } : null;
     case "failed":
       return null;
   }

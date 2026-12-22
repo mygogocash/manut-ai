@@ -804,6 +804,43 @@ draft under the row and sends nothing until Yes, and Remove opens its panel with
 (who works on it, what its state means, the pull request, the ports, the names of the tests that failed, Bring it back) are behind
 the chevron, unchanged. The Board keeps the card.
 
+#### Review evidence and local vs CI checks (UX E01, #1116)
+
+Compact lane rows (`code/LaneRowLine.tsx`) separate local test runs from pull request list checks (`RowParts.checks.source` is
+`"local"` or `"ci"`, named in the tooltip and label). Checks read from the pull request list never receive the green `ok` tone: a
+passing list summary renders in the muted `seen` tone with no checkmark glyph and a title explaining that list reads are not tied
+to the current revision. A local `checked` result receives `ok` only when the test run was not replayed from a prior session
+(`LaneRow.replayed`), the lane's folder has zero unsaved editor buffers (`code/editBuffers.ts`, `unsavedIn` / `useUnsavedIn`), and
+no file was saved in the app's editor after the last test run finished (`savedAt` / `useSavedAt` compared against `LaneRow.ranAt`);
+otherwise it renders as `seen`. Edits made outside the app's editor (for example, in a terminal or an external editor) are not
+caught by `savedAt`. A lane whose files changed after its last test run now carries its own `LaneStatus` of `"stale"` with the tag
+"Tests out of date" instead of "Not run yet" (gap G-23; `code/lane.ts`, `code/laneMark.ts`, `code/ownerCard.ts`).
+
+Expanding a row's chevron mounts the display-only review evidence panel (`code/LaneEvidence.tsx`, evaluated by pure
+`code/evidence.ts`) inside `lane-details`. Helper lanes and lanes without their own folder show one explanatory line instead of an
+unclearable gap list and skip host reads. For a lane with its own folder, the panel reads the folder's HEAD commit (40 or 64
+lowercase hex characters) and cleanliness from `lane_remote::read` (`src-tauri/src/lane_remote.rs`; `clean` is `None` on any git
+error, output at or over `MAX_OUT`, a submodule gitlink of mode `160000` in the index, or HEAD changing mid-read), unsaved editor
+buffers and `savedAt`, the active GitHub account (refreshed on window focus in `LaneEvidence.tsx`, and on focus and visibility
+return in `code/ownerButton.tsx`), and the pull request's per-revision readiness read derived from the shared `tasks/pulls.ts`
+cache (`readyFor` / `readyFailed`). Pressing "Check again" calls `readReadyForced` (the one exception to the five-minute
+`shouldReadReady` throttle, still validating `pullLaneSource`, updating the shared cache, and keeping any earlier read on failure).
+The verdict sits inside one polite live region (`role="status" aria-live="polite"`) whose text updates only when the verdict or
+retry-failure notice changes; when "Check again" fails while an earlier proof exists, the prior read stays visible and the notice
+"Could not check again; showing the read from {time}" is shown and announced.
+
+The panel shows "Verified" only when all of the following hold at the current wall-clock time: local status is `"checked"`, the run
+was not replayed, no file was saved in the app's editor after `ranAt`, unsaved buffers equal 0, the folder is confirmed clean
+(separating "Unsaved edits" from "Uncommitted changes", and showing a loading state while the initial folder read is in flight),
+an open pull request exists (otherwise reporting `no_pull`), both folder and remote heads are valid commit hashes that match, remote
+checks are all safe non-negative integers satisfying `total > 0 && failed === 0 && pending === 0 && passed === total`, both reads
+are strictly younger than `PULLS_MAX_AGE` (5 minutes, captured before `await`) and not later than now, and the active GitHub
+account is known and matches the account that made the remote read. GitLab lanes cannot be verified yet because Manut AI cannot
+confirm the active GitLab account (reported explicitly as `gitlab_account_unsupported`). The Local line shows the local test result
+without printing the folder revision, and the Deployment row always shows `<dt>Deployment</dt><dd>No proof here</dd>` (never "Live"
+or "Deployed"). The panel re-renders via `useOwnerClock` when the earliest fresh read expires without polling the host, drops late
+async reads across worktree or pull switches, and never calls `mergeStart` or alters `ownerStep.ts` or `review.rs`.
+
 ### Starting a lane
 
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and
@@ -1947,9 +1984,12 @@ thing it starts is the lane's preview, when the person presses Start.
   behind", "Level with", or for a branch no remote has "3 not pushed yet" (and nothing for one with none, or in a repository with no
   remote). The remote branch is the upstream when git has one set, else the branch of the same name on `origin`, which a push leaves
   behind as a remote-tracking branch without setting an upstream. It counts what git already holds, at most 1,000 commits each way
-  (shown `999+`), and fetches nothing, so "behind" is as of the last fetch or push (the row's tooltip says so). It is read when the
-  row appears, when the window is looked at again, when the lane's state changes and once a minute, as the main-moved note is, and
-  never two at once, through the same runner and checks as the Diff; a failed read keeps what was shown.
+  (shown `999+`), and fetches nothing, so "behind" is as of the last fetch or push (the row's tooltip says so). It also runs
+  `rev-parse` (for HEAD), `ls-files --stage -z`, and `status --porcelain=v1 -z` under the same 10 s `LIMIT` and `MAX_OUT` cap
+  (re-reading HEAD afterwards so a mid-read commit fails closed to `clean: None`), returning only counts, the branch name, the
+  commit hash, and a cleanliness flag. It is read when the row appears, when the window is looked at again, when the lane's state
+  changes and once a minute, as the main-moved note is, and never two at once, through the same runner and checks as the Diff; a
+  failed read keeps what was shown.
 - **Preview.** The lane's project run with its own dev server in the lane's own folder (`LanePreview.tsx`; see
   [The preview of a lane](#the-preview-of-a-lane)): the command named first with Start, its state as it runs, its page in a frame
   that fills the view while it runs ([The page in the pane](#the-page-in-the-pane)), the names of the

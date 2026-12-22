@@ -8,7 +8,7 @@ import { LaneSyncView } from "./LaneSync";
 import type { LaneRemote } from "./laneRemote";
 import { withoutTags } from "../withoutTags";
 
-const draw = (remote: LaneRemote) => renderToString(createElement(LaneSyncView, { remote }));
+const draw = (remote: Pick<LaneRemote, "upstream" | "ahead" | "behind">) => renderToString(createElement(LaneSyncView, { remote }));
 const words = (html: string) => withoutTags(html.replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 afterEach(() => setLang("en"));

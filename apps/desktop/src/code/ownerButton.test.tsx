@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
 // The owner's one button, drawn and pressed (src/code/ownerButton.tsx and the owner's parts of Review.tsx, item 251d): an owner's
 // words with no number or stack chip, "Check again" under the read's own limit, the one local timer that takes Merge back without asking
 // the host, the merge asked only with its mark, a GitLab method step with no rebase, and the shell's refusal of another head sending the
 // view back to read again. Each guard was removed once while writing these tests, and the test named for it failed.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
@@ -9,13 +12,15 @@ import { setSourceSettings } from "../lib/sourceControl";
 import { MockHost, type MockCall, type MockGlobals } from "../sessions/host";
 import type { TaskHost } from "../tasks/host";
 import { PULLS_MAX_AGE, readReady, readyFor, resetPulls, type LanePull, type ReadyRead } from "../tasks/pulls";
-import { NOTHING_SAID, type PullReady } from "../tasks/types";
+import { NOTHING_SAID, type GhAccounts, type PullReady } from "../tasks/types";
 import { nextStep, pressStep, type NextStep } from "./LaneStep";
-import { activeAccount, armOwnerTimer, checkAgain, ownerLine, OwnerStepView, OwnerWho, useOwnerClock } from "./ownerButton";
+import { activeAccount, armOwnerTimer, checkAgain, ownerLine, OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead, type OwnerRead } from "./ownerButton";
 import { ownerStep, type OwnerStep } from "./ownerStep";
 import { ReviewFlow, ReviewView, flowProps, type FlowHost } from "./Review";
 import { resetReviewAsks } from "./reviewAsk";
 import type { ReviewAsk } from "./source";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -338,5 +343,96 @@ describe("from a press to a settle, with the app's stand-in shell", () => {
     expect(flow.get()).toMatchObject({ at: "method", why: "changed" });
     expect(asked()).toEqual([]);
     expect(give(NOW).wait).toBe("changed");
+  });
+});
+
+describe("useOwnerRead refreshes the active account on focus and visibilitychange (UX E01)", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    el = document.createElement("div");
+    document.body.append(el);
+    root = createRoot(el);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    el.remove();
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  });
+
+  const accts = (login: string): GhAccounts => ({
+    installed: true,
+    accounts: [{ host: "github.com", login, active: true, state: "success", scopes: [] }],
+  });
+
+  const flush = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  it("asks ghAccounts(true) again on focus and visibilitychange, switches the cached read to the new account, and drops late answers", async () => {
+    const seen: { current: OwnerRead | null } = { current: null };
+    let firstFocusResolve!: (a: GhAccounts) => void;
+    let call = 0;
+    const HEAD_B = "b".repeat(40);
+    let readyCall = 0;
+    const ghAccounts = vi.fn((fresh?: boolean) => {
+      call++;
+      if (call === 1) return Promise.resolve(accts("alice"));
+      if (call === 2) return new Promise<GhAccounts>((resolve) => { firstFocusResolve = resolve; });
+      return Promise.resolve(accts(fresh ? "bob" : "alice"));
+    });
+    const ready = vi.fn(async () => (++readyCall === 1 ? said({ head: A }) : said({ head: HEAD_B })));
+    const host = { kind: "mock", ghAccounts, ready } as unknown as TaskHost;
+
+    function Probe() {
+      seen.current = useOwnerRead(PULL, host);
+      return null;
+    }
+
+    await act(async () => root.render(createElement(Probe)));
+    await flush();
+    expect(ghAccounts).toHaveBeenCalledTimes(1);
+    expect(ghAccounts).toHaveBeenNthCalledWith(1, false);
+    expect(seen.current?.read?.said.head).toBe(A);
+    expect(readyFor("github", "you/shop", 12, "alice@github.com")?.said.head).toBe(A);
+
+    // Focus triggers a fresh account check (call 2, held pending)
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(ghAccounts).toHaveBeenCalledTimes(2);
+    expect(ghAccounts).toHaveBeenNthCalledWith(2, true);
+
+    // Hidden visibilitychange does NOT ask again
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(ghAccounts).toHaveBeenCalledTimes(2);
+
+    // Visible visibilitychange asks again (call 3, resolves immediately to bob and reads under bob's key)
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    expect(ghAccounts).toHaveBeenCalledTimes(3);
+    expect(ghAccounts).toHaveBeenNthCalledWith(3, true);
+    expect(seen.current?.read?.said.head).toBe(HEAD_B);
+    expect(readyFor("github", "you/shop", 12, "bob@github.com")?.said.head).toBe(HEAD_B);
+
+    // Resolving the older focus request (call 2) with "stale-alice" must be dropped
+    await act(async () => {
+      firstFocusResolve(accts("stale-alice"));
+    });
+    await flush();
+    expect(seen.current?.read?.said.head).toBe(HEAD_B);
+    expect(readyFor("github", "you/shop", 12, "stale-alice@github.com")).toBeNull();
   });
 });

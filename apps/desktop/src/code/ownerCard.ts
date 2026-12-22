@@ -28,6 +28,7 @@ const KIND: Record<LaneStatus, CardKind> = {
   checked: "ready",
   tests_failed: "check",
   unconfirmed: "ready",
+  stale: "ready",
   not_run: "ready",
 };
 

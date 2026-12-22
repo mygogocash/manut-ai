@@ -11,6 +11,9 @@ const keptEnglish = new Set<Key>([
   "lane.preview.why.other",
   // A bare count: it reads the same in every language.
   "lane.pane.diff.place",
+  // Brand names.
+  "lane.evidence.githubLabel",
+  "lane.evidence.gitlabLabel",
 ]);
 const words = (Object.keys(DICT.en) as Key[]).filter((k) => k.startsWith("lane.") && !keptEnglish.has(k));
 

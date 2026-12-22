@@ -187,6 +187,8 @@ interface KeptReady {
   failed: boolean;
 }
 const readies = new Map<string, KeptReady>();
+/** Per-key sequence number so an older in-flight read never overwrites a newer forced Check again read (CodeRabbit rule 1). */
+const readySeq = new Map<string, number>();
 // A read is of one request as one account sees it: the shell runs `gh` as its active account, and a person who switches accounts can
 // see a different answer (a private repository, another review's say). So the account (`<login>@<host>`, as `accountId` makes it) is
 // part of the key of every entry, of the answer, of the limit on asking again and of the failed flag, and so of `headSince`'s count,
@@ -223,14 +225,12 @@ function firstSeen(before: ReadyRead | null, said: PullReady, now: number): numb
   return now;
 }
 
-/** Ask the host what it says of request `number` of `repo`, if `shouldReadReady` says so, and keep the answer with the time of the ask.
- *  Of that one request by number and never of the list, so a request no list shows is read the same way. Once for a request in
- *  `PULLS_MAX_AGE`, whoever asks, and a failed read is not tried again within it; the last answer, if any, stays as it was and
- *  `readyFailed` says that the later ask failed. A name or a number the shell would refuse is never sent. Nothing is shown from here. */
-export async function readReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number, account?: string): Promise<void> {
-  if (!pullLaneSource(source, repo, number)) return;
-  if (!shouldReadReady(source, repo, number, now, account)) return;
+/** Shared implementation for `readReady` and `readReadyForced`: stamps `tried` before awaiting, drops late answers if a newer
+ *  read for the same key started meanwhile, keeps `firstSeen`, preserves the prior read on error, and bumps listeners. */
+async function fetchReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number, account?: string): Promise<void> {
   const key = readyKey(source, repo, number, account);
+  const seq = (readySeq.get(key) ?? 0) + 1;
+  readySeq.set(key, seq);
   // the ask is counted before the answer comes, so a second lane asking for the same request meanwhile makes no second call
   const prior = readies.get(key);
   readies.set(key, { read: prior?.read ?? null, tried: now, failed: prior?.failed ?? false });
@@ -239,12 +239,33 @@ export async function readReady(host: TaskHost, source: CliSource, repo: string,
     // a field the answer lacks is null, never undefined and never a default: an unknown cannot be read as a "no" by a caller that
     // forgot to ask whether it was said
     const said = completeReady(await host.ready(source, repo, number));
+    if (readySeq.get(key) !== seq) return;
     const before = readies.get(key)?.read ?? null;
     readies.set(key, { read: { said, readAt: now, headSince: firstSeen(before, said, now) }, tried: now, failed: false });
   } catch {
+    if (readySeq.get(key) !== seq) return;
     readies.set(key, { read: readies.get(key)?.read ?? null, tried: now, failed: true });
   }
   bump();
+}
+
+/** Ask the host what it says of request `number` of `repo`, if `shouldReadReady` says so, and keep the answer with the time of the ask.
+ *  Of that one request by number and never of the list, so a request no list shows is read the same way. Once for a request in
+ *  `PULLS_MAX_AGE`, whoever asks (except when the person presses "Check again" in the review evidence panel via `readReadyForced`),
+ *  and a failed read is not tried again within it; the last answer, if any, stays as it was and `readyFailed` says that the later ask
+ *  failed. A name or a number the shell would refuse is never sent. Nothing is shown from here. */
+export async function readReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number, account?: string): Promise<void> {
+  if (!pullLaneSource(source, repo, number)) return;
+  if (!shouldReadReady(source, repo, number, now, account)) return;
+  await fetchReady(host, source, repo, number, now, account);
+}
+
+/** Explicit "Check again" variant of `readReady` for the review evidence panel (`LaneEvidence.tsx`): skips `shouldReadReady` while
+ *  still validating `pullLaneSource`, stamping `tried`, tracking `firstSeen`, preserving any prior read on error, and calling `bump()`
+ *  so later throttled reads and focus refreshes keep the newer result instead of overwriting it with an older cached read. */
+export async function readReadyForced(host: TaskHost, source: CliSource, repo: string, number: number, now: number, account?: string): Promise<void> {
+  if (!pullLaneSource(source, repo, number)) return;
+  await fetchReady(host, source, repo, number, now, account);
 }
 
 const remotes = new Map<string, Promise<TaskRemote | null>>();
@@ -308,6 +329,7 @@ export function resetPulls(): void {
   merged.clear();
   asked.clear();
   readies.clear();
+  readySeq.clear();
   remotes.clear();
   bump();
 }

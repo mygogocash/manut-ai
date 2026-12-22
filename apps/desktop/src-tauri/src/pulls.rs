@@ -613,7 +613,8 @@ impl Boards {
 
     /// What the host says of request `number` of `repo` now (item 251g): one read of that request by number, never of the list, so a
     /// request the list does not show (it stops at [`BOARD_MAX`]) is read the same way. Nothing is kept here: the page keeps the answer
-    /// with the time it asked and asks a request at most once in five minutes (`src/tasks/pulls.ts`).
+    /// with the time it asked and asks a request at most once in five minutes (`src/tasks/pulls.ts`), except when the person presses
+    /// "Check again" in the review evidence panel (`readReadyForced`, `src/code/LaneEvidence.tsx`).
     pub fn ready(&self, source: Source, repo: &str, number: u64) -> Result<Ready, String> {
         let argv = ready_argv(source, repo, number)?;
         parse_ready(source, &self.answer(source, &argv)?)
