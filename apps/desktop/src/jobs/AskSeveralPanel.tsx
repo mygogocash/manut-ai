@@ -5,7 +5,7 @@
 //
 // `AskSeveralView` takes everything it shows as props and uses no hooks, so a test can draw it and press its parts; the box is a
 // slot, since the real chat box reads the stores. `AskSeveralPanel` reads the stores and fills the view.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import "./ask.css";
 import { Composer } from "../chat/parts/Composer";
 import { setDraft } from "../app/drafts";
@@ -14,7 +14,10 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { clock } from "../sidebar/usageFormat";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
-import type { OutFile } from "../state/store";
+import { helpedShop } from "../lib/shops";
+import { getStore, useStore, type OutFile } from "../state/store";
+import { buildCapacityComparison, observeCapacityAccount, readTrackedCapacityAccounts } from "../code/capacitySignals";
+import { CapacityStrip } from "../code/CapacityStrip";
 import { AgentMark } from "../sessions/AgentMark";
 import { agentLabel, chatAgents, folderName, offeredAgents, type AgentId } from "../sessions/agents";
 import { agentSignedOut } from "../sessions/signedOut";
@@ -52,6 +55,8 @@ export interface AskSeveralViewProps {
   problem: string;
   /** The message box. */
   box: ReactNode;
+  /** Optional read-only provider & capacity comparison strip (UX X05, #1129). */
+  capacity?: ReactNode;
 }
 
 /** "Limited until 14:00" as Settings › Accounts words it, or "Limited" when the account names no reset. */
@@ -78,6 +83,7 @@ export function AskSeveralView(p: AskSeveralViewProps) {
       </div>
       <p className="ask-lead">{t("several.lead", { max: MAX_ASK })}</p>
       </div>
+      {p.capacity}
       <div className="ask-rows" data-testid="ask-rows">
         {p.rows.map((r, i) => (
           <div key={i} className={`ask-row${r.limit ? " limited" : ""}`} data-testid={`ask-row-${i}`} data-agent={r.pick.agent} data-limited={r.limit ? "true" : undefined}>
@@ -190,8 +196,27 @@ export const BOX_KEY = "agent:several";
 export function AskSeveralPanel({ at, accountWord, onBack, onClose, initial }: { at: string; accountWord: (agent: AgentId) => string; onBack: () => void; onClose: () => void; initial?: readonly AskPick[] }) {
   const ss = useSessions();
   const accounts = useAccounts();
+  const shops = useStore().shops;
+  const authorized = shops?.list ? !helpedShop(shops) : true;
   const choices = useAgentChoices();
-  const nowS = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowS = Math.floor(nowMs / 1000);
+  const lastSeenAccounts = readTrackedCapacityAccounts();
+  useEffect(() => {
+    if (!authorized || !accounts.groups) return;
+    for (const g of accounts.groups) {
+      if (g.active) observeCapacityAccount(g.cli, g.active);
+    }
+  }, [authorized, accounts.groups]);
+  const capacityReport = buildCapacityComparison({
+    agents: ss.agents ?? [],
+    sessions: ss.list ?? [],
+    groups: accounts.groups,
+    accountStatus: accounts.status,
+    lastSeenAccounts,
+    nowMs,
+    authorized,
+  });
   const here = chatAgents(offeredAgents(ss.agents ?? []), ss.recent);
   // Ask them again (item 102b) opens it on the rows the job was started with, tidied against what each agent lists now
   const [picks, setPicks] = useState<AskPick[]>(() =>
@@ -256,6 +281,16 @@ export function AskSeveralPanel({ at, accountWord, onBack, onClose, initial }: {
       onBack={onBack}
       blocked={blocked}
       problem={problem}
+      capacity={
+        <CapacityStrip
+          report={capacityReport}
+          compact
+          onOpenSettings={(target) => {
+            onClose();
+            getStore().actions.openSettings(target);
+          }}
+        />
+      }
       box={
         <Composer
           key={`${BOX_KEY}:${again}`}

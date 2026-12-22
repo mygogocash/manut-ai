@@ -100,6 +100,16 @@ import {
   type LaneOverlapReport,
 } from "./laneOverlap";
 import { LaneOverlapPanelView } from "./LaneOverlapPanel";
+import { helpedShop } from "../lib/shops";
+import { useAccounts } from "../settings/accounts/useAccounts";
+import {
+  buildCapacityComparison,
+  observeCapacityAccount,
+  readTrackedCapacityAccounts,
+  type CapacityComparisonReport,
+  type CapacitySettingsTarget,
+} from "./capacitySignals";
+import { CapacityStrip } from "./CapacityStrip";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -537,6 +547,10 @@ export interface LanesProps {
   attentionFilter?: LaneAttentionFilter;
   /** Optional advisory shared-path overlap report override for deterministic testing (UX E06, #1120). */
   overlapReport?: LaneOverlapReport;
+  /** Optional read-only provider capacity report override for deterministic testing (UX X05, #1129). */
+  capacityReport?: CapacityComparisonReport;
+  /** Opens existing Settings controls without starting runs or switching providers (UX X05, #1129). */
+  onOpenSettings?: (target: CapacitySettingsTarget) => void;
 }
 
 /** Build an advisory shared-path overlap report for `rows` scoped strictly to `root` (UX E06, #1120). */
@@ -1134,7 +1148,47 @@ function LaneAttentionBar({
   );
 }
 
-export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed, attentionFilter, overlapReport }: LanesProps) {
+/** Live read-only capacity strip for the Code page: reads existing local snapshots only (zero runs, zero paid polls). */
+function LiveLanesCapacity({
+  rows,
+  now,
+  onOpenSettings,
+}: {
+  rows: readonly LaneRow[];
+  now: number;
+  onOpenSettings?: (target: CapacitySettingsTarget) => void;
+}) {
+  const ss = useSessions();
+  const accounts = useAccounts();
+  const shops = useStore().shops;
+  const authorized = shops?.list ? !helpedShop(shops) : true;
+  const atLimitSessionIds = new Set(rows.filter((r) => r.atLimit).map((r) => r.id));
+  const lastSeen = readTrackedCapacityAccounts();
+  useEffect(() => {
+    if (!authorized || !accounts.groups) return;
+    for (const g of accounts.groups) {
+      if (g.active) observeCapacityAccount(g.cli, g.active);
+    }
+  }, [authorized, accounts.groups]);
+  const report = buildCapacityComparison({
+    agents: ss.agents ?? [],
+    sessions: ss.list ?? [],
+    atLimitSessionIds,
+    groups: accounts.groups,
+    accountStatus: accounts.status,
+    lastSeenAccounts: lastSeen,
+    nowMs: now,
+    authorized,
+  });
+  return (
+    <CapacityStrip
+      report={report}
+      onOpenSettings={onOpenSettings ?? ((target) => getStore().actions.openSettings(target))}
+    />
+  );
+}
+
+export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed, attentionFilter, overlapReport, capacityReport, onOpenSettings }: LanesProps) {
   if (rows.length === 0 && !onNew) return machines ?? null;
   const filter = attentionFilter ?? getLaneAttentionFilter();
   const metaOf = (r: LaneRow) => {
@@ -1273,6 +1327,11 @@ export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backO
           />
         );
       })()}
+      {capacityReport !== undefined ? (
+        <CapacityStrip report={capacityReport} defaultOpen onOpenSettings={onOpenSettings} />
+      ) : root !== undefined ? (
+        <LiveLanesCapacity rows={rows} now={now} onOpenSettings={onOpenSettings} />
+      ) : null}
       {machines}
     </>
   );
