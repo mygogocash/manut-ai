@@ -29,6 +29,16 @@ import { askDisplay, type Display } from "../windows/askDisplay";
 import { useAskDisplays } from "../windows/useAskDisplay";
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
+import { useCacheView } from "../runtime/link";
+import {
+  buildHomeProjection,
+  formatRetainedAge,
+  rememberHomeFocus,
+  takeHomeFocus,
+  type HomeChatSurface,
+  type HomeNextAction,
+  type SourceReturnTarget,
+} from "./homeProjection";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
@@ -148,6 +158,16 @@ export interface HomeViewProps {
   /** The shop shown, when the person only helps there: one quiet line under the greeting says whose shop it is, and who is
    *  working is left out (the team is the owner's, and a helper's session is not told). */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
+  /** Thai-first workspace chat surface (UX H01, #1150): visible current shop, แชต / งาน / ผลงาน + Code destinations,
+   *  empty vs returning shop context, and offline/failed retained context age. Null during workspace switch. */
+  surface?: HomeChatSurface | null;
+  /** Clock timestamp (ms) used to format retained context age; defaults to Date.now() when omitted. */
+  nowMs?: number;
+  onOpenThread?: (target: SourceReturnTarget) => void;
+  onOpenJobs?: () => void;
+  onOpenResults?: () => void;
+  onOpenCode?: () => void;
+  onNextAction?: (action: HomeNextAction) => void;
 }
 
 /** The canvas's settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
@@ -188,6 +208,78 @@ export function HomeView(p: HomeViewProps) {
             </div>
           )}
           {p.notifyPrompt}
+          {p.surface && (
+            <div
+              className="hc-surface wide"
+              role="region"
+              aria-label={t("hchat.region")}
+              data-testid="home-chat-surface"
+              data-shop-id={p.surface.scope.shopId}
+              data-surface-kind={p.surface.kind}
+              data-freshness={p.surface.scope.status}
+            >
+              <div className="hc-top">
+                <span className="hc-shop" data-testid="home-current-shop" aria-label={t("hchat.shop", { name: p.surface.scope.shopName || t("shops.aShop") })}>
+                  <span className="hc-shop-name">{p.surface.scope.shopName || t("shops.aShop")}</span>
+                  {p.surface.scope.disambiguator && (
+                    <span className="hc-shop-tag" data-testid="home-shop-disambiguator">
+                      {p.surface.scope.disambiguator}
+                    </span>
+                  )}
+                  {p.surface.scope.role === "helper" && (
+                    <span className="hc-shop-tag" data-testid="home-shop-role">
+                      {t("hchat.helperBadge")}
+                    </span>
+                  )}
+                </span>
+                <nav className="hc-nav" aria-label={t("hchat.nav")} data-testid="home-destinations">
+                  <button type="button" className="hc-dest active" aria-current="page" data-testid="dest-chat">
+                    {t("hchat.dest.chat")}
+                  </button>
+                  <button
+                    type="button"
+                    className="hc-dest"
+                    onClick={p.onOpenJobs ?? p.onSeeHistory}
+                    aria-label={p.surface.counts.waitingJobs > 0 ? t("hchat.dest.jobsAria", { n: p.surface.counts.waitingJobs }) : undefined}
+                    data-testid="dest-jobs"
+                  >
+                    <span>{t("hchat.dest.jobs")}</span>
+                    {p.surface.counts.waitingJobs > 0 && (
+                      <span className="hc-count" data-testid="dest-jobs-count">
+                        {p.surface.counts.waitingJobs}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="hc-dest"
+                    onClick={p.onOpenResults}
+                    aria-label={p.surface.counts.unreadResults > 0 ? t("hchat.dest.resultsAria", { n: p.surface.counts.unreadResults }) : undefined}
+                    data-testid="dest-results"
+                  >
+                    <span>{t("hchat.dest.results")}</span>
+                    {p.surface.counts.unreadResults > 0 && (
+                      <span className="hc-count" data-testid="dest-results-count">
+                        {p.surface.counts.unreadResults}
+                      </span>
+                    )}
+                  </button>
+                  {p.surface.codeReachable && (
+                    <button type="button" className="hc-dest hc-dest-code" onClick={p.onOpenCode} data-testid="dest-code">
+                      {t("hchat.dest.code")}
+                    </button>
+                  )}
+                </nav>
+              </div>
+              {p.surface.retainedAgeAt !== null && (
+                <p className="hc-retained" role="status" data-testid="home-retained-age">
+                  {t(p.surface.scope.status === "failed" ? "hchat.retainedFailed" : "hchat.retained", {
+                    time: formatRetainedAge(p.surface.retainedAgeAt, p.nowMs ?? Date.now()),
+                  })}
+                </p>
+              )}
+            </div>
+          )}
           <span className="nc-mark" aria-hidden="true">
             <BrandMark size={44} />
           </span>
@@ -231,6 +323,59 @@ export function HomeView(p: HomeViewProps) {
               <StarterCards cards={p.starters} onPick={p.onStarter} />
             </>
           )}
+          {p.surface &&
+            (p.surface.kind === "returning" ? (
+              <div className="hc-returning wide" data-testid="home-returning">
+                <div className="hc-returning-body">
+                  {p.surface.currentThread && (
+                    <button
+                      type="button"
+                      className="hc-thread"
+                      onClick={() => p.surface?.currentThread && p.onOpenThread?.(p.surface.currentThread.target)}
+                      data-testid="home-current-thread"
+                    >
+                      <span className="hc-kicker">{t("hchat.currentThread")}</span>
+                      <span className="hc-thread-title">{p.surface.currentThread.title}</span>
+                    </button>
+                  )}
+                  {p.surface.signedReply && (
+                    <div className="hc-reply" data-testid="home-signed-reply">
+                      <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
+                      <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="hc-acts">
+                  {p.surface.nextAction.kind !== "start" && (
+                    <button
+                      type="button"
+                      className="btn dark"
+                      onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
+                      data-testid="home-next-action"
+                    >
+                      {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
+                    </button>
+                  )}
+                  <button type="button" className="btn" onClick={p.onSeeAll} data-testid="home-review-route">
+                    {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              p.surface.primaryStarter && (
+                <div className="hc-empty wide" data-testid="home-empty-prompt">
+                  <button
+                    type="button"
+                    className="hc-starter-one"
+                    onClick={() => p.surface?.primaryStarter && p.onStarter(p.surface.primaryStarter)}
+                    data-testid="home-empty-starter"
+                  >
+                    <span className="hc-kicker">{t("hchat.emptyStarter")}</span>
+                    <span className="hc-starter-text">{p.surface.primaryStarter}</span>
+                  </button>
+                </div>
+              )
+            ))}
           {p.drafts}
 
           {/* The asks waiting on the person, only while one does, with Approve where Home may settle it (item 95). */}
@@ -442,8 +587,7 @@ export function HomePage() {
   // between retries, is not offline yet, though the box's Send waits for it
   const conn = useConnection();
   const offline = conn.offline;
-
-  const nameOf = (bot: string) => memberName(s.bots, bot);
+  const cacheView = useCacheView();
 
   // The first chat after a first run says hello once (firstHello.ts). It is read when the page opens, so a send, or leaving Home,
   // can end it without the page changing under the person's eyes before then.
@@ -452,6 +596,66 @@ export function HomePage() {
     // Ended on leaving Home, on the first send (onBegin below) or when this page is closed.
     return () => getStore().actions.endHello();
   }, []);
+
+  const nameOf = (bot: string) => memberName(s.bots, bot);
+  const currentShopId = s.shops.current ?? "local";
+  const currentShopName = viewedShopName(s) || s.ui.shop.shop || t("shops.aShop");
+  const starterList = hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k));
+  const primaryStarter = starterList[0] ?? null;
+
+  const surface = useMemo(
+    () =>
+      buildHomeProjection({
+        shopId: currentShopId,
+        shopName: currentShopName,
+        shops: s.shops.list,
+        role: helped ? "helper" : "owner",
+        switching: s.shops.switching !== null,
+        offline,
+        refreshFailed: conn.trouble || s.botsRead === "failed",
+        cachedAt: cacheView?.kind === "showing" ? cacheView.at : null,
+        nowMs: now,
+        chats: s.chats,
+        threads: s.threads,
+        asks,
+        jobs,
+        nameOf: (bot) => memberName(s.bots, bot),
+        primaryStarter,
+        codeReachable: true,
+      }),
+    [currentShopId, currentShopName, s.shops.list, helped, s.shops.switching, offline, conn.trouble, s.botsRead, cacheView, now, s.chats, s.threads, asks, jobs, primaryStarter, s.bots],
+  );
+
+  // Restore focus within this workspace when returning to Home after switching views (UX H01, #1150).
+  useEffect(() => {
+    if (s.shops.switching !== null) return;
+    const saved = takeHomeFocus(currentShopId);
+    if (!saved) return;
+    const node = document.querySelector<HTMLElement>(`[data-testid="${saved}"]`);
+    node?.focus({ preventScroll: true });
+  }, [currentShopId, s.shops.switching]);
+
+  const openThreadTarget = (target: SourceReturnTarget) => {
+    rememberHomeFocus(currentShopId, "home-current-thread");
+    if (target.threadId) {
+      const rest = target.chatKey.startsWith("fold:") ? target.chatKey.slice(5) : target.chatKey;
+      const bot = rest.includes(":") ? rest.slice(0, rest.indexOf(":")) : rest;
+      void s.openThread(bot, target.threadId);
+    } else {
+      void s.selectBot(target.chatKey);
+    }
+  };
+
+  const runNextAction = (action: HomeNextAction) => {
+    rememberHomeFocus(currentShopId, "home-next-action");
+    if (action.kind === "review" && action.target && action.askId) {
+      void s.jumpToAsk(action.target.chatKey, action.askId);
+    } else if (action.kind === "review") {
+      s.openPage("needs");
+    } else if (action.kind === "continue" && action.target) {
+      openThreadTarget(action.target);
+    }
+  };
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -508,17 +712,39 @@ export function HomePage() {
           },
         }
       }
-      starters={hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k))}
+      starters={starterList}
       // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}
       waiting={asks.length}
-      onSeeAll={() => s.openPage("needs")}
+      onSeeAll={() => {
+        rememberHomeFocus(currentShopId, "home-review-route");
+        s.openPage("needs");
+      }}
       working={workingRows(s, now)}
       onSeeTeam={() => s.openPage("team")}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
-      onSeeHistory={() => s.openPage("history")}
+      onSeeHistory={() => {
+        rememberHomeFocus(currentShopId, "dest-jobs");
+        s.openPage("history");
+      }}
+      surface={surface}
+      nowMs={now}
+      onOpenThread={openThreadTarget}
+      onOpenJobs={() => {
+        rememberHomeFocus(currentShopId, "dest-jobs");
+        s.openPage("history");
+      }}
+      onOpenResults={() => {
+        rememberHomeFocus(currentShopId, "dest-results");
+        s.openPage("artifacts");
+      }}
+      onOpenCode={() => {
+        rememberHomeFocus(currentShopId, "dest-code");
+        s.openPage("code");
+      }}
+      onNextAction={runNextAction}
     />
   );
 }

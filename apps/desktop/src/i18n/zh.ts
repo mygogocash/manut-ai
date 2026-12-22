@@ -61,6 +61,7 @@ import { gpt } from "./zh/gpt";
 import { gptoffer } from "./zh/gptoffer";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
+import { hchat } from "./zh/hchat";
 import { head } from "./zh/head";
 import { helpers } from "./zh/helpers";
 import { history } from "./zh/history";
@@ -268,6 +269,7 @@ export const zh: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,

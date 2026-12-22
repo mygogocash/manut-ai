@@ -128,6 +128,13 @@ export function useShowingCache(): boolean {
   return useSyncExternalStore(host ? subscribe : none, () => host?.cache.kind === "showing", () => host?.cache.kind === "showing");
 }
 
+/** The connected host's kept-read view (including its timestamp `at` when showing), or null on any other runtime. */
+export function useCacheView(): CacheView | null {
+  const host = startedHost();
+  const subscribe = useCallback((fn: () => void) => (host ? host.onLink(fn) : () => {}), [host]);
+  return useSyncExternalStore(host ? subscribe : none, () => host?.cache ?? null, () => host?.cache ?? null);
+}
+
 /** The connected host's current link state, or null on any other runtime: lets the screens tell server trouble ("unavailable")
  *  apart from the person's own computer being offline ("offline"). */
 export function useLinkState(): LinkState | null {
