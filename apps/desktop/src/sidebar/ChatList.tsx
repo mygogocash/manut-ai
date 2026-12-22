@@ -103,7 +103,7 @@ const DAY_WORDS: Record<ChatDay, Key> = {
 /** What a chat's menu adds after its choices: Copy link for a chat that has one (item 331b), then Delete… for a conversation
  *  with Manut. None for a row with neither. */
 export function rowExtra(item: RecentItem, offline: boolean): ((done: () => void) => ReactNode) | undefined {
-  const remove = item.remove ? removeEntry(item.remove, { offline }) : null;
+  const remove = item.remove ? removeEntry(item.remove, { offline, running: item.working }) : null;
   const link = item.copyLink;
   if (!remove && !link) return undefined;
   return (done) => (
@@ -245,7 +245,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
     // the one removal question, as the menu's Delete… opens it; it is the menu's to refuse while offline
     if (item.remove && !offline && isDeleteKey(e, isMacHere())) {
       e.preventDefault();
-      askRemoval(item.remove);
+      askRemoval(item.working ? { ...item.remove, running: true } : item.remove);
       return;
     }
     // Alt+Up and Alt+Down move a pinned row one place

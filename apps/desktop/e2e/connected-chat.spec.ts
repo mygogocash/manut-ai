@@ -375,7 +375,7 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
 
   const no = (await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision");
   expect(no.map(c => c.body)).toEqual([1, 2, 3].map(i => ({ approval: `removal-${i}`, seenRevision: 1, approve: false })));
-  // Only the confirmation's press settles yes, then consumes that approval.
+  // Only the confirmation's press schedules deletion with an 8-second Undo toast, then settles yes and consumes that approval.
   await recent.hover();
   await recent.getByTestId("row-more").click();
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
@@ -383,6 +383,9 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await expect(ask).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
   await expect(page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" })).toHaveCount(0);
+  await expect(page.getByTestId("toasts")).toContainText("Chat deleted");
+  expect(await removals(page)).toEqual([]);
+  await expect.poll(async () => (await removals(page)).length, { timeout: 12_000 }).toBe(1);
   expect((await removals(page)).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, approval: "removal-4" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision").at(-1)?.body).toEqual({ approval: "removal-4", seenRevision: 1, approve: true });
   await openHistory(page);
@@ -413,14 +416,14 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
   await ask.getByTestId("remove-yes").click();
-  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove chats at Northlight Studio.");
-  await expect(ask).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId("toasts")).toContainText("Chat deleted");
+  await expect.poll(async () => (await removals(page)).length, { timeout: 12_000 }).toBe(1);
+  await expect(row).toBeVisible();
+  await expect(page.getByTestId("toasts")).toContainText("Only Fon can remove chats at Northlight Studio.");
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove-refused");
-  expect((await removals(page)).length).toBe(1);
-  await ask.getByTestId("remove-cancel").click();
-  await expect(ask).toHaveCount(0);
-  await expect(row).toBeVisible();
 
   // the team's work, a job of its own, has no row menu at all, so no Remove
   const work = page.locator(".hist-li").filter({ hasText: "Reply to Khun Mali" });

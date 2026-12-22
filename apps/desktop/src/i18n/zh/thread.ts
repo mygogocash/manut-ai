@@ -42,9 +42,14 @@ export const thread: Record<keyof typeof en, string> = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "聊天",
   "thread.kind.task": "Team's work",
-  // the question before a conversation is deleted for good (item 102l-6)
+  // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "要删除这个聊天吗？",
   "thread.chatRemoveName": "“{title}”",
   "thread.chatRemoveBody": "此聊天中的每条消息都会被永久删除，无法恢复。",
   "thread.chatRemoveYes": "删除聊天",
+  "thread.chatRemoveRunningTitle": "要停止并删除这个聊天吗？",
+  "thread.chatRemoveRunningBody": "这个聊天还在处理中。会先停止当前任务，再删除其中的所有消息。",
+  "thread.chatRemoveStopYes": "停止并删除",
+  "thread.chatDeleted": "已删除聊天",
+  "thread.chatDeleteFailed": "无法删除，请重试。",
 };
