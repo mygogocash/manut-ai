@@ -392,11 +392,26 @@ pub struct ResultOf {
     pub timed_out: bool,
 }
 
+#[cfg(test)]
 pub fn execute(
     home: &Path,
     worktree: &str,
     kind: &str,
     digest: &str,
+    sessions: Arc<Sessions>,
+    sink: impl FnMut(String) + Send + 'static,
+) -> Result<ResultOf, String> {
+    execute_with_secrets(home, worktree, kind, digest, &[], sessions, sink)
+}
+
+/// Executes an allowed lane `setup` or `teardown` script with transient project secrets injected only into the child
+/// environment (item 293c). Any secret values printed by the script are masked before leaving the shell.
+pub fn execute_with_secrets(
+    home: &Path,
+    worktree: &str,
+    kind: &str,
+    digest: &str,
+    secrets: &[(String, String)],
     sessions: Arc<Sessions>,
     sink: impl FnMut(String) + Send + 'static,
 ) -> Result<ResultOf, String> {
@@ -422,6 +437,7 @@ pub fn execute(
         &dir,
         &argv(&list.commands),
         &variables(&project, &dir, &rec.branch),
+        secrets,
         sessions,
         if kind == "teardown" {
             TEARDOWN_WAIT
@@ -437,10 +453,21 @@ pub fn execute(
     result
 }
 
+fn redact_script_text(raw: &str, secret_values: &[zeroize::Zeroizing<String>]) -> String {
+    let mut text = zeroize::Zeroizing::new(raw.to_string());
+    for val in secret_values {
+        if val.len() >= 4 {
+            *text = text.replace(val.as_str(), "••••");
+        }
+    }
+    crate::mask::mask_secrets(&text)
+}
+
 fn execute_with(
     dir: &Path,
     argv: &[OsString],
     env: &[(String, String)],
+    secrets: &[(String, String)],
     sessions: Arc<Sessions>,
     wait: Duration,
     mut sink: impl FnMut(String) + Send + 'static,
@@ -448,7 +475,11 @@ fn execute_with(
     let began = std::time::Instant::now();
     let (tx, rx) = mpsc::channel();
     let (data_tx, data_rx) = mpsc::channel();
-    let id = sessions.spawn(
+    let secret_values: Vec<zeroize::Zeroizing<String>> = secrets
+        .iter()
+        .map(|(_, v)| zeroize::Zeroizing::new(v.clone()))
+        .collect();
+    let id = sessions.spawn_with_secrets(
         argv.to_vec(),
         dir,
         Some(
@@ -463,6 +494,7 @@ fn execute_with(
                 }),
         ),
         env,
+        secrets,
         100,
         28,
         move |out| match out {
@@ -475,11 +507,29 @@ fn execute_with(
         },
     )?;
     let ack = sessions.clone();
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
+        #[cfg(unix)]
+        let mut masker = crate::term_daemon::mask_stream::StreamMasker::new();
         for data in data_rx {
             let len = data.len();
-            sink(String::from_utf8_lossy(&data).into_owned());
+            #[cfg(unix)]
+            let chunk = {
+                let out = masker.feed(&data, std::time::Instant::now());
+                String::from_utf8_lossy(&out).into_owned()
+            };
+            #[cfg(not(unix))]
+            let chunk = String::from_utf8_lossy(&data).into_owned();
+            if !chunk.is_empty() {
+                sink(redact_script_text(&chunk, &secret_values));
+            }
             ack.ack(id, len as u64);
+        }
+        #[cfg(unix)]
+        {
+            let tail = masker.flush();
+            if !tail.is_empty() {
+                sink(redact_script_text(&String::from_utf8_lossy(&tail), &secret_values));
+            }
         }
     });
     // Leave room inside the bound for the terminal's writer to close. No grace period lets teardown run past its limit.
@@ -495,6 +545,7 @@ fn execute_with(
             },
         };
     sessions.finish_script(id);
+    let _ = reader.join();
     Ok(result)
 }
 
@@ -871,6 +922,7 @@ mod tests {
             &dir,
             &argv(&names(&["sleep 5", "touch never"])),
             &[],
+            &[],
             Sessions::new(),
             Duration::from_millis(60),
             |_| {},
@@ -1026,6 +1078,42 @@ mod tests {
         assert_eq!(seen, made.dir);
         // `close_all` waits until the group has ended or been killed, so no `sleep` outlives the test.
         previews.close_all();
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn execute_with_secrets_passes_kept_secrets_masks_output_and_keeps_lane_vars_intact() {
+        let custom_secret = "custom-made-up-secret-987654";
+        let (home, project, made) = fixture(
+            "script-secrets",
+            r#"{"setup":["printf '%s|%s\\n' \"$STRIPE_KEY\" \"$MANUT_ROOT_PATH\" > seen; printf 'leaked=%s\\n' \"$STRIPE_KEY\""]}"#,
+        );
+        let list = read(&home, &made.worktree).unwrap().setup.unwrap();
+        allow(&home, &made.worktree, "setup", &list.hash).unwrap();
+        let captured = Arc::new(Mutex::new(String::new()));
+        let sink_buf = captured.clone();
+        let secrets = vec![
+            ("STRIPE_KEY".to_string(), custom_secret.to_string()),
+            // Must never override MANUT_ROOT_PATH or system vars.
+            ("MANUT_ROOT_PATH".to_string(), "/evil/override".to_string()),
+            ("PATH".to_string(), "/evil/bin".to_string()),
+        ];
+        let result = execute_with_secrets(
+            &home,
+            &made.worktree,
+            "setup",
+            &list.hash,
+            &secrets,
+            Sessions::new(),
+            move |text| sink_buf.lock().unwrap().push_str(&text),
+        )
+        .unwrap();
+        assert_eq!(result.code, Some(0));
+        let seen = fs::read_to_string(Path::new(&made.dir).join("seen")).unwrap();
+        let expected_root = project.canonicalize().unwrap().to_string_lossy().into_owned();
+        assert!(seen.trim_end() == format!("{custom_secret}|{expected_root}"), "script did not receive secret or lane root was overridden");
+        let output = captured.lock().unwrap().clone();
+        assert!(!output.contains(custom_secret), "script output leaked injected secret value to page sink");
         fs::remove_dir_all(home).unwrap();
     }
 }

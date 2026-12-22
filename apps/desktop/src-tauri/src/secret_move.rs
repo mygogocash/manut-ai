@@ -1,23 +1,24 @@
-//! Move it out: a key found in Kit's code taken out of the file and into this Mac's keychain (item 293b; `docs/code-editor.md`,
-//! "Kit needing a secret, and a key moved out of the code").
+//! Move it out: keys found in Kit's code taken out of the file and into this Mac's keychain (items 293b and 293c;
+//! `docs/code-editor.md`, "Kit needing a secret, and a key moved out of the code").
 //!
-//! The owner decided on 6 Dec 2026 that a developer's secrets live in the macOS keychain, never a file. A key Kit wrote into a
-//! file is found on the page by the masker; moving it is done here, in the shell, and not by Kit: Kit would have to read the key
-//! to move it, and what Kit reads goes to the model. The page never holds the key either. It learns the file, the line's
-//! number, the line with the key masked, the line as it will be, and the variable's name.
+//! The owner decided on 6 Dec 2026 that a developer's secrets live in the macOS keychain, never a file. Keys Kit wrote
+//! into a file are found on the page by the masker; moving them is done here, in the shell, and not by Kit: Kit would
+//! have to read each key to move it, and what Kit reads goes to the model. The page never holds a key either. It learns
+//! the file, each line's number, each line with every key masked, each line as it will be, and each variable's name.
 //!
-//! The ask settles once. [`Moves::ask`] writes down the exact move (the file, its hash, the line, the name), opens it as a
-//! request in approval-core's rules in the shell (`session_core::asks`, the Rust twin of `packages/approval-core`), and answers
-//! it with that request's id. The page opens the same id as its own approval-core request, for the card. [`Moves::settle`]
-//! decides the shell's request under approval-core's rules first, and only a decision that settled it makes the [`Settled`]
-//! proof the one function that writes ([`apply`]) cannot run without. So code in the page that calls the ask and then the
-//! settlement with a Yes still goes through approval-core: an expired, withdrawn or already decided request is refused there and
-//! nothing is moved. Nothing the page sends at settlement can change what is moved or where. The value is read again from the
-//! file at settlement, held in `Zeroizing` buffers, written to the keychain through `preview_secrets::save` and never logged or
-//! handed back.
+//! The ask settles once. [`Moves::ask_in_many`] writes down the exact move (the file, its hash, every line and variable
+//! name), opens it as a single request in approval-core's rules in the shell (`session_core::asks`, the Rust twin of
+//! `packages/approval-core`), and answers it with that request's id. The page opens the same id as its own approval-core
+//! request, for the card. [`Moves::settle`] decides the shell's request under approval-core's rules first, and only a
+//! decision that settled it makes the [`Settled`] proof the one function that writes ([`apply`]) cannot run without.
+//! So code in the page that calls the ask and then the settlement with a Yes still goes through approval-core: an
+//! expired, withdrawn or already decided request is refused there and nothing is moved. Nothing the page sends at
+//! settlement can change what is moved or where. Every value is read again from the file at settlement, held in
+//! `Zeroizing` buffers, written to the keychain through `preview_secrets::save` (rolling back earlier keys in a batch
+//! if any later save or the atomic file write fails) and never logged or handed back.
 
 use crate::session_core::asks::{ApprovalOption, DecideResult, Decision, InMemoryApprovalStore, NewApprovalRequest, OpenResult, SettledDecision, Stamp};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -27,98 +28,305 @@ use zeroize::Zeroizing;
 /// The largest file a move reads: a source file with a key in it, not a bundle or a data file.
 const FILE_MAX: u64 = 1024 * 1024;
 
+/// How many keys one move handles at once: bounded below `preview_secrets::kept`'s 64-name cap so every variable name
+/// in the batch is checked for an existing keychain item before the ask and before writing.
+const MAX_KEYS: usize = 32;
+
 /// How long an ask waits for its answer: a move asked about and left on screen is asked again rather than settled late.
 const ASK_LIFE: Duration = Duration::from_secs(30 * 60);
 
 /// The name a key gets when nothing before it names it.
 const FALLBACK_NAME: &str = "SECRET_KEY";
 
-/// How a file of one kind reads a variable from the environment.
+/// How a file of one kind reads or replaces a secret moved to the environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lang {
     Js,
     Python,
     Ruby,
+    Go,
+    Env,
+    Json,
 }
 
 impl Lang {
     fn of(path: &Path) -> Option<Lang> {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name == ".env" || name.starts_with(".env.") {
+                return Some(Lang::Env);
+            }
+        }
         match path.extension()?.to_str()? {
             "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some(Lang::Js),
             "py" => Some(Lang::Python),
             "rb" => Some(Lang::Ruby),
+            "go" => Some(Lang::Go),
+            "env" => Some(Lang::Env),
+            "json" => Some(Lang::Json),
             _ => None,
         }
     }
 
-    /// What stands where the quoted key stood. Each gives an empty string when the variable is not set, so the code keeps the
-    /// type it had (a string) and a run without the secret behaves as one with a blank value, never as one with the old key.
-    fn read(self, name: &str, braced: bool) -> String {
+    /// What stands where the key stood. Code languages give an empty string when the variable is not set, so the code
+    /// keeps the type it had (a string) and a run without the secret behaves as one with a blank value, never as one
+    /// with the old key. `.env` comments the assignment out without `=` or `:` so it never overwrites a real keychain
+    /// value under `source .env` or `override: true` and never re-triggers the masker. JSON writes a `"${NAME}"`
+    /// placeholder string so the file remains valid JSON with string type and is recognized by the masker as a reference.
+    fn replacement(self, name: &str, braced: bool, env_key: Option<&str>) -> String {
         match self {
             // a JSX attribute's value is an expression only inside braces: `apiKey={...}`, not `apiKey=(...)`
             Lang::Js if braced => format!("{{process.env.{name} ?? \"\"}}"),
             Lang::Js => format!("(process.env.{name} ?? \"\")"),
             Lang::Python => format!("os.environ.get(\"{name}\", \"\")"),
             Lang::Ruby => format!("ENV.fetch(\"{name}\", \"\")"),
+            Lang::Go => format!("os.Getenv(\"{name}\")"),
+            Lang::Env => match env_key {
+                Some(orig) if orig != name => format!("# {orig} moved to keychain as {name}"),
+                _ => format!("# {name} moved to keychain"),
+            },
+            Lang::Json => format!("\"${{{name}}}\""),
         }
     }
 }
 
-/// Where the key is in a file's text and what takes its place, found by [`find`].
+/// Where one key is in a file's text and what takes its place, found by [`find`] or [`find_all`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
     /// The line's number, from 1.
     pub line: usize,
-    /// The bytes of the quoted string in the whole text, the quotes included.
-    quoted: std::ops::Range<usize>,
+    /// The bytes replaced in the whole text (the quoted string including quotes, or the `.env` assignment without indent).
+    replace: std::ops::Range<usize>,
+    /// The bytes of the raw secret value inside `text`, without surrounding quotes.
+    value: std::ops::Range<usize>,
     /// The name the variable before it suggests, upper snake case.
     pub suggested: String,
     lang: Lang,
     /// The string is the value of a JSX attribute, so its replacement needs braces.
     braced: bool,
+    /// The original left-hand key name on a `.env` line, kept so a rename explains both names in the comment.
+    env_key: Option<String>,
 }
 
-/// The first key the masker hides in `text`, a file of the kind `path` names, as one quoted string a move can replace.
-/// Err `unsupported` for a file of another kind (or Python without `import os`), `no_key` when the masker hides nothing,
-/// `not_quoted` when the key is not inside one plain quoted string on its line.
+/// The first key the masker hides in `text`, a file of the kind `path` names, as one replaceable entry.
+/// Err `unsupported` for a file of another kind (or Python without `import os`, or Go without `import "os"`), `no_key`
+/// when the masker hides nothing, `not_quoted` when no key sits in a replaceable string or `.env` assignment.
+#[cfg(test)]
 pub fn find(path: &Path, text: &str) -> Result<Found, String> {
+    find_all(path, text)?.into_iter().next().ok_or_else(|| "not_quoted".into())
+}
+
+/// Every key the masker hides in `text`, a file of the kind `path` names, up to [`MAX_KEYS`], in file order with
+/// deduplicated non-overlapping ranges and unique valid suggested environment names (item 293c).
+pub fn find_all(path: &Path, text: &str) -> Result<Vec<Found>, String> {
     let lang = Lang::of(path).ok_or("unsupported")?;
-    let span = crate::mask::mask_spans(text).into_iter().next().ok_or("no_key")?;
-    if lang == Lang::Python && !imports_os_before(&text[..span.start]) {
-        return Err("unsupported".into());
+    let spans = crate::mask::mask_spans(text);
+    if spans.is_empty() {
+        return Err("no_key".into());
     }
-    let line_start = text[..span.start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[span.start..].find('\n').map_or(text.len(), |i| span.start + i);
-    if span.end > line_end {
-        return Err("not_quoted".into());
+    let mut found = Vec::new();
+    let mut missing_os_import = false;
+    for span in spans {
+        if found.len() >= MAX_KEYS {
+            break;
+        }
+        // Two patterns matching pieces inside the same string or `.env` assignment are one key move, not two.
+        if found.last().is_some_and(|prev: &Found| span.start < prev.replace.end) {
+            continue;
+        }
+        let line_start = text[..span.start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = text[span.start..].find('\n').map_or(text.len(), |i| span.start + i);
+        if span.end > line_end {
+            continue;
+        }
+        if lang == Lang::Python && !imports_os_before(&text[..span.start]) {
+            missing_os_import = true;
+            continue;
+        }
+        if lang == Lang::Go && !go_scan_before(&text[..span.start]).0 {
+            missing_os_import = true;
+            continue;
+        }
+        let line = &text[line_start..line_end];
+        let (s, e) = (span.start - line_start, span.end - line_start);
+        let item = match lang {
+            Lang::Env => find_env_on_line(text, line_start, line, s, e),
+            _ => find_quoted_on_line(path, text, lang, line_start, line, s, e),
+        };
+        if let Some(entry) = item {
+            // Reject any overlap with a previously accepted target on the same line.
+            if found.last().is_some_and(|prev: &Found| entry.replace.start < prev.replace.end) {
+                continue;
+            }
+            found.push(entry);
+        }
     }
-    let line = &text[line_start..line_end];
-    let (s, e) = (span.start - line_start, span.end - line_start);
-    let quoted = quoted_around(line, s, e).ok_or("not_quoted")?;
+    if found.is_empty() {
+        return Err(if missing_os_import { "unsupported" } else { "not_quoted" }.into());
+    }
+    disambiguate_names(&mut found);
+    Ok(found)
+}
+
+/// Ensures every key in a multi-key batch gets a distinct valid suggested name (`STRIPE_KEY`, `STRIPE_KEY_2`, ...).
+fn disambiguate_names(found: &mut [Found]) {
+    let mut seen: HashSet<String> = HashSet::with_capacity(found.len());
+    for entry in found {
+        if seen.insert(entry.suggested.clone()) {
+            continue;
+        }
+        let base = entry.suggested.clone();
+        for n in 2..=MAX_KEYS + 2 {
+            let candidate = format!("{base}_{n}");
+            if crate::preview_secrets::check_name(&candidate).is_ok() && seen.insert(candidate.clone()) {
+                entry.suggested = candidate;
+                break;
+            }
+        }
+    }
+}
+
+/// Parses one `.env` assignment line holding the masked span `s..e`, refusing comments, invalid identifiers, escaped or
+/// interpolated strings, and ambiguous unquoted values (spaces, quotes, `#`, `$`, `\`).
+fn find_env_on_line(text: &str, line_start: usize, line: &str, s: usize, e: usize) -> Option<Found> {
+    let raw = line.trim_end_matches('\r');
+    if e > raw.len() {
+        return None;
+    }
+    let indent_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+    let trimmed = &raw[indent_len..];
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let after_export = if let Some(rest) = trimmed.strip_prefix("export") {
+        if rest.starts_with([' ', '\t']) {
+            rest.trim_start_matches([' ', '\t'])
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    let eq_rel = after_export.find('=')?;
+    let lhs = after_export[..eq_rel].trim_end_matches([' ', '\t']);
+    let mut chars = lhs.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let after_export_off = raw.len() - after_export.len();
+    let rhs_start = after_export_off + eq_rel + 1;
+    let rhs = &raw[rhs_start..];
+    let val_lead = rhs.len() - rhs.trim_start_matches([' ', '\t']).len();
+    let val_off = rhs_start + val_lead;
+    let val_raw = &raw[val_off..];
+    if val_raw.is_empty() {
+        return None;
+    }
+    let first_byte = val_raw.as_bytes()[0];
+    let value_rel = if first_byte == b'"' || first_byte == b'\'' {
+        let close_rel = val_raw[1..].find(first_byte as char).map(|j| j + 1)?;
+        let inner = &val_raw[1..close_rel];
+        if inner.contains('\\') || inner.contains("${") || inner.trim().is_empty() {
+            return None;
+        }
+        let trailing = val_raw[close_rel + 1..].trim_start_matches([' ', '\t']);
+        if !trailing.is_empty() && !trailing.starts_with('#') {
+            return None;
+        }
+        let q_end = val_off + close_rel + 1;
+        if s < val_off || e > q_end {
+            return None;
+        }
+        val_off + 1..val_off + close_rel
+    } else {
+        let val_trimmed = val_raw.trim_end_matches([' ', '\t']);
+        if val_trimmed.is_empty()
+            || val_trimmed.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '#' | '$' | '\\'))
+        {
+            return None;
+        }
+        let val_end = val_off + val_trimmed.len();
+        if s < val_off || e > val_end {
+            return None;
+        }
+        val_off..val_end
+    };
+    let upper = lhs.to_ascii_uppercase();
+    let suggested = if crate::preview_secrets::check_name(&upper).is_ok() {
+        upper
+    } else {
+        FALLBACK_NAME.to_string()
+    };
+    let number = text[..line_start].matches('\n').count() + 1;
+    Some(Found {
+        line: number,
+        replace: line_start + indent_len..line_start + raw.len(),
+        value: line_start + value_rel.start..line_start + value_rel.end,
+        suggested,
+        lang: Lang::Env,
+        braced: false,
+        env_key: Some(lhs.to_string()),
+    })
+}
+
+/// Parses one quoted string on `line` holding the masked span `s..e` for JS/TS, Python, Ruby, Go, or JSON.
+fn find_quoted_on_line(
+    path: &Path,
+    text: &str,
+    lang: Lang,
+    line_start: usize,
+    line: &str,
+    s: usize,
+    e: usize,
+) -> Option<Found> {
+    let quoted = quoted_around_for(line, s, e, lang)?;
     let inner = &line[quoted.start + 1..quoted.end - 1];
     if inner.contains('\\') || inner.contains("${") || inner.trim().is_empty() {
-        return Err("not_quoted".into());
+        return None;
     }
     // Ruby evaluates `#{...}` in a double-quoted string, so the bytes saved would not be the value the code had.
     if lang == Lang::Ruby && inner.contains("#{") {
-        return Err("not_quoted".into());
+        return None;
     }
     let before = &line[..quoted.start];
     let after = &line[quoted.end..];
-    // A triple-quoted string (`"""KEY"""`) keeps two quotes on each side of the replacement, which is not code.
     let q = line.as_bytes()[quoted.start];
+    // JSON strings use double quotes only; single quotes are never valid JSON.
+    if lang == Lang::Json && q != b'"' {
+        return None;
+    }
+    // Go string literals use double quotes or raw backticks, never single-quoted runes.
+    if lang == Lang::Go && q == b'\'' {
+        return None;
+    }
+    // A triple-quoted string (`"""KEY"""`) keeps two quotes on each side of the replacement, which is not code.
     if before.as_bytes().last() == Some(&q) || after.as_bytes().first() == Some(&q) {
-        return Err("not_quoted".into());
+        return None;
     }
-    // A quoted object key in JS (`{ "KEY": 1 }`) cannot be an expression there; a ternary's branch is refused too, since the
-    // two cannot be told apart from one line.
-    if lang == Lang::Js && after.trim_start().starts_with(':') {
-        return Err("not_quoted".into());
+    // A quoted object/map key (`{ "KEY": 1 }`) cannot be replaced with an env lookup or placeholder key.
+    if matches!(lang, Lang::Js | Lang::Json | Lang::Go) && after.trim_start().starts_with(':') {
+        return None;
     }
-    // A letter or digit right before the quote is a prefix (`f"..."`, `b'...'`, `r"..."`) that would stay in front of the
-    // replacement and turn it into another word (`fos.environ.get`), so a prefixed string is refused.
+    // A letter or digit right before the quote is a prefix (`f"..."`, `b'...'`, `r"..."`) that would stay in front of
+    // the replacement and turn it into another word (`fos.environ.get`), so a prefixed string is refused.
     if before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
-        return Err("not_quoted".into());
+        return None;
+    }
+    if lang == Lang::Go {
+        let trimmed = line.trim_start();
+        // Go `const` declarations require compile-time constants, so `os.Getenv(...)` would fail to compile.
+        if trimmed.starts_with("const ") || trimmed.starts_with("const\t") || go_scan_before(&text[..line_start + quoted.start]).1 {
+            return None;
+        }
+        // Raw backtick literals in Go also serve as struct tags (`json:"..."`): only replace them in value positions.
+        if q == b'`' {
+            let b = before.trim_end();
+            let in_value = b.ends_with(['=', ':', '(', '[', ',', '{'])
+                || b.ends_with("return") && b[..b.len() - 6].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            if !in_value {
+                return None;
+            }
+        }
     }
     let mut braced = false;
     if matches!(path.extension().and_then(|e| e.to_str()), Some("jsx" | "tsx")) {
@@ -131,13 +339,160 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
             if in_tag {
                 braced = true;
             } else if bare {
-                return Err("not_quoted".into());
+                return None;
             }
         }
     }
-    let suggested = name_before(&line[..quoted.start]).unwrap_or_else(|| FALLBACK_NAME.to_string());
+    let suggested = name_before_for(before, lang).unwrap_or_else(|| FALLBACK_NAME.to_string());
     let number = text[..line_start].matches('\n').count() + 1;
-    Ok(Found { line: number, quoted: line_start + quoted.start..line_start + quoted.end, suggested, lang, braced })
+    Some(Found {
+        line: number,
+        replace: line_start + quoted.start..line_start + quoted.end,
+        value: line_start + quoted.start + 1..line_start + quoted.end - 1,
+        suggested,
+        lang,
+        braced,
+        env_key: None,
+    })
+}
+
+/// Scans Go source `head` before a key for (1) a real unaliased `import "os"` (or `import os "os"`, single or inside
+/// `import ( ... )`) and (2) whether `head` ends inside a `const ( ... )` block, ignoring comments and string/rune
+/// literals so doc comments or raw strings cannot spoof an import or confuse block nesting.
+fn go_scan_before(head: &str) -> (bool, bool) {
+    let b = head.as_bytes();
+    let mut i = 0;
+    let mut imports_os = false;
+    let mut in_import_block = false;
+    let mut const_paren_depth: usize = 0;
+    let mut expect_import_spec = false;
+    let mut expect_const_open = false;
+    let mut import_alias: Option<&str> = None;
+
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            i += 2;
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            continue;
+        }
+        if c == b'`' {
+            i += 1;
+            while i < b.len() && b[i] != b'`' {
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+            expect_import_spec = false;
+            expect_const_open = false;
+            import_alias = None;
+            continue;
+        }
+        if c == b'\'' {
+            i += 1;
+            while i < b.len() && b[i] != b'\'' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(b.len());
+            expect_import_spec = false;
+            expect_const_open = false;
+            import_alias = None;
+            continue;
+        }
+        if c == b'"' {
+            let start = i + 1;
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            let content = &head[start..i.min(b.len())];
+            i = (i + 1).min(b.len());
+            if expect_import_spec || in_import_block {
+                if content == "os" && matches!(import_alias, None | Some("os")) {
+                    imports_os = true;
+                }
+                expect_import_spec = false;
+                import_alias = None;
+            }
+            expect_const_open = false;
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            if c == b'\n' && in_import_block {
+                import_alias = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b';' {
+            expect_import_spec = false;
+            expect_const_open = false;
+            import_alias = None;
+            i += 1;
+            continue;
+        }
+        if c == b'(' {
+            if expect_import_spec {
+                in_import_block = true;
+                expect_import_spec = false;
+                import_alias = None;
+            } else if expect_const_open {
+                const_paren_depth = 1;
+                expect_const_open = false;
+            } else if const_paren_depth > 0 {
+                const_paren_depth += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b')' {
+            if in_import_block {
+                in_import_block = false;
+                import_alias = None;
+            } else if const_paren_depth > 0 {
+                const_paren_depth -= 1;
+            }
+            expect_import_spec = false;
+            expect_const_open = false;
+            i += 1;
+            continue;
+        }
+        if c == b'.' && (expect_import_spec || in_import_block) {
+            import_alias = Some(".");
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            let word = &head[start..i];
+            if in_import_block || expect_import_spec {
+                import_alias = Some(word);
+            } else if const_paren_depth == 0 {
+                expect_import_spec = word == "import";
+                expect_const_open = word == "const";
+                import_alias = None;
+            } else {
+                expect_const_open = false;
+            }
+            continue;
+        }
+        expect_import_spec = false;
+        expect_const_open = false;
+        i += 1;
+    }
+    (imports_os, const_paren_depth > 0)
 }
 
 /// Whether `head`, the Python text before the key, has a real module-level `import os`: a line that is exactly that and is not
@@ -213,19 +568,32 @@ fn skip_one_line_string(b: &[u8], mut i: usize, c: u8) -> (usize, bool) {
     (i + 1, false)
 }
 
-/// The quoted string of `line` (by `"` or `'`, quotes included) that holds the bytes `s..e`, read from the line's start so a
-/// quote inside another string is not taken for one that opens.
-fn quoted_around(line: &str, s: usize, e: usize) -> Option<std::ops::Range<usize>> {
+/// The quoted string of `line` (quotes included) that holds the bytes `s..e`, read from the line's start so a quote
+/// inside another string (or an escaped quote in an earlier string, or a Go raw backtick literal) is not taken for one
+/// that opens.
+fn quoted_around_for(line: &str, s: usize, e: usize, lang: Lang) -> Option<std::ops::Range<usize>> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let q = bytes[i];
-        if q == b'"' || q == b'\'' {
-            let close = line[i + 1..].find(q as char).map(|j| i + 1 + j)?;
-            if i < s && e <= close {
-                return Some(i..close + 1);
+        if q == b'"' || q == b'\'' || (lang == Lang::Go && q == b'`') {
+            let mut j = i + 1;
+            if q == b'`' {
+                while j < bytes.len() && bytes[j] != b'`' {
+                    j += 1;
+                }
+            } else {
+                while j < bytes.len() && bytes[j] != q {
+                    j += if bytes[j] == b'\\' { 2 } else { 1 };
+                }
             }
-            i = close + 1;
+            if j >= bytes.len() {
+                return None;
+            }
+            if i < s && e <= j {
+                return Some(i..j + 1);
+            }
+            i = j + 1;
         } else {
             i += 1;
         }
@@ -233,39 +601,66 @@ fn quoted_around(line: &str, s: usize, e: usize) -> Option<std::ops::Range<usize
     None
 }
 
-/// The variable's or the field's name just before a string, as `NAME` (`stripeKey = `, `"api_key": `, `API_KEY=`): upper
-/// snake case, and only one a preview may set.
-fn name_before(before: &str) -> Option<String> {
+/// The variable's or the field's name just before a string, as `NAME` (`stripeKey = `, `stripeKey := `,
+/// `var stripeKey string = `, `"api_key": `, `API_KEY=`): upper snake case, and only one a preview may set.
+fn name_before_for(before: &str, lang: Lang) -> Option<String> {
     // an argument (`call("...")`) names no variable: the function's name is no name for a key
     let t = before.trim_end();
     if t.ends_with('(') || t.ends_with('[') {
         return None;
     }
     let t = t.strip_suffix([':', '=']).unwrap_or(t);
-    let t = t.trim_end().trim_end_matches(['"', '\'']).trim_end_matches([':', '?', '!']);
+    let t = t.trim_end().trim_end_matches(['"', '\'']).trim_end_matches([':', '?', '!']).trim_end();
+    let t = if lang == Lang::Go {
+        // `var stripeKey string = "..."` names `stripeKey`, not Go's `string` type keyword.
+        t.strip_suffix("string")
+            .filter(|head| head.ends_with([' ', '\t']))
+            .map(str::trim_end)
+            .unwrap_or(t)
+    } else {
+        t
+    };
     let word: String = t.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
+    let chars: Vec<char> = word.chars().collect();
     let mut out = String::new();
-    let mut prev_lower = false;
-    for c in word.chars() {
-        if c.is_ascii_uppercase() && prev_lower {
+    for (idx, &c) in chars.iter().enumerate() {
+        let prev = idx.checked_sub(1).map(|p| chars[p]);
+        let next = chars.get(idx + 1).copied();
+        let split_lower_upper = c.is_ascii_uppercase() && prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit());
+        let split_acronym = c.is_ascii_uppercase()
+            && prev.is_some_and(|p| p.is_ascii_uppercase())
+            && next.is_some_and(|n| n.is_ascii_lowercase());
+        if split_lower_upper || split_acronym {
             out.push('_');
         }
-        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
         out.push(c.to_ascii_uppercase());
     }
     let out = out.trim_matches('_').to_string();
     (!out.is_empty() && crate::preview_secrets::check_name(&out).is_ok()).then_some(out)
 }
 
-/// `text` with the key's quoted string replaced by the read of `name`, and the value that was there. The new text is zeroized
-/// too, since another key on the same line or elsewhere in the file stays in it.
+/// `text` with one key replaced by its environment read/placeholder, and the raw secret value that was there.
+#[cfg(test)]
 fn moved(text: &str, found: &Found, name: &str) -> (Zeroizing<String>, Zeroizing<String>) {
-    let value = Zeroizing::new(text[found.quoted.start + 1..found.quoted.end - 1].to_string());
-    let mut out = Zeroizing::new(String::with_capacity(text.len()));
-    out.push_str(&text[..found.quoted.start]);
-    out.push_str(&found.lang.read(name, found.braced));
-    out.push_str(&text[found.quoted.end..]);
-    (out, value)
+    let (out, mut values) = moved_all(text, std::slice::from_ref(found), &[name.to_string()]);
+    (out, values.pop().unwrap_or_else(|| Zeroizing::new(String::new())))
+}
+
+/// `text` with every key in `found` replaced in one pass using the corresponding name in `names`, and the raw secret
+/// values in file order. Both the rewritten file text and every extracted value live in `Zeroizing` buffers so keys
+/// left unmoved or held transiently are cleared on drop.
+fn moved_all(text: &str, found: &[Found], names: &[String]) -> (Zeroizing<String>, Vec<Zeroizing<String>>) {
+    let mut out = Zeroizing::new(String::with_capacity(text.len() + found.len() * 24));
+    let mut values = Vec::with_capacity(found.len());
+    let mut cursor = 0;
+    for (entry, name) in found.iter().zip(names.iter()) {
+        values.push(Zeroizing::new(text[entry.value.clone()].to_string()));
+        out.push_str(&text[cursor..entry.replace.start]);
+        out.push_str(&entry.lang.replacement(name, entry.braced, entry.env_key.as_deref()));
+        cursor = entry.replace.end;
+    }
+    out.push_str(&text[cursor..]);
+    (out, values)
 }
 
 /// The text of line `n` (from 1).
@@ -273,7 +668,18 @@ fn line_of(text: &str, n: usize) -> &str {
     text.split('\n').nth(n - 1).unwrap_or("").trim_end_matches('\r')
 }
 
-/// What the page is shown about a move before it is asked: nothing of the key but its mask.
+/// One key inside a [`MoveAsk`]: line number, chosen variable name, and masked before/after lines.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct MoveItem {
+    pub line: usize,
+    pub name: String,
+    /// The line as it is, every key masked.
+    pub before: String,
+    /// The line as it will be after the move, masked as `before` is so no unmoved key reaches the page.
+    pub after: String,
+}
+
+/// What the page is shown about a move before it is asked: nothing of any key but its mask.
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct MoveAsk {
     pub id: String,
@@ -281,16 +687,20 @@ pub struct MoveAsk {
     pub file: String,
     pub line: usize,
     pub name: String,
-    /// The line as it is, the key masked.
+    /// The first key's line as it is, every key masked.
     pub before: String,
-    /// The line as it will be, masked as `before` is: a second key on the line stays in the file and must not reach the page.
+    /// The first key's line as it will be, masked as `before` is.
     pub after: String,
+    /// Every key this move takes out of `file`, in file order.
+    pub items: Vec<MoveItem>,
 }
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct MoveDone {
     pub file: String,
     pub name: String,
+    /// Every variable name this move kept in the keychain, in file order.
+    pub names: Vec<String>,
 }
 
 struct Pending {
@@ -299,7 +709,7 @@ struct Pending {
     root: PathBuf,
     path: PathBuf,
     file: String,
-    name: String,
+    names: Vec<String>,
     hash: [u8; 32],
 }
 
@@ -399,33 +809,91 @@ impl Moves {
         Moves { life, ..Moves::default() }
     }
 
-    /// Asks to move the first key in `file` of the folder `root` into the keychain as `name` (or the name the code suggests).
-    /// Writes nothing. Err as [`resolve`] and [`find`], or `bad_name`.
+    /// Asks to move all movable keys in `file` of the folder `root` into the keychain as `name` (for a single key) or
+    /// the names the code suggests. Writes nothing. Err as [`resolve`] and [`find_all`], or `bad_name`.
     #[cfg(test)]
     pub fn ask(&self, root: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
         self.ask_in(root, root, file, name)
     }
 
-    /// [`Moves::ask`] for a file of the working folder `dir`, whose key is kept under the project folder `project` (a lane that
-    /// works in `<worktree>/apps/web` keeps under the worktree). A relative `file` is the working folder's, never the project's,
-    /// so a same-named file at the project's root is not the one read, and `dir` must lie inside `project`.
+    /// [`Moves::ask`] for a file of the working folder `dir`, whose keys are kept under the project folder `project`.
+    #[cfg(test)]
     pub fn ask_in(&self, dir: &str, project: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
+        let single = name.map(|n| vec![n.to_string()]);
+        self.ask_in_many(dir, project, file, single.as_deref())
+    }
+
+    /// [`Moves::ask_in`] for one or more keys in `file` (item 293c). When `names` is given it must carry one valid,
+    /// unique variable name per key found in `file`; otherwise the shell suggests unique names from the code.
+    pub fn ask_in_many(&self, dir: &str, project: &str, file: &str, names: Option<&[String]>) -> Result<MoveAsk, String> {
         let (dir, path) = resolve(dir, file)?;
         let root = Path::new(project).canonicalize().map_err(|_| "bad_root")?;
         if !dir.starts_with(&root) {
             return Err("bad_root".into());
         }
         let (bytes, text) = read(&path)?;
-        let found = find(&path, &text)?;
-        let name = name.map(str::to_string).unwrap_or_else(|| found.suggested.clone());
-        crate::preview_secrets::check_name(&name)?;
-        let (after_text, value) = moved(&text, &found, &name);
-        // The moved value is hidden wherever it stands on the line, not only where the masker's patterns see it (`log('...')`).
-        let shown = |line: &str| crate::mask::mask_secrets(&line.replace(value.as_str(), "••••"));
-        let before = shown(line_of(&text, found.line));
-        let after = shown(line_of(&after_text, found.line));
+        let found = find_all(&path, &text)?;
+        let chosen: Vec<String> = match names {
+            Some(given) => {
+                if given.len() != found.len() {
+                    return Err("bad_name".into());
+                }
+                let mut seen = HashSet::with_capacity(given.len());
+                for n in given {
+                    crate::preview_secrets::check_name(n)?;
+                    if !seen.insert(n.as_str()) {
+                        return Err("bad_name".into());
+                    }
+                }
+                given.to_vec()
+            }
+            None => {
+                let list: Vec<String> = found.iter().map(|f| f.suggested.clone()).collect();
+                for n in &list {
+                    crate::preview_secrets::check_name(n)?;
+                }
+                list
+            }
+        };
+        let (after_text, values) = moved_all(&text, &found, &chosen);
+        // Never produce broken JSON when the original file parsed as valid JSON.
+        if found[0].lang == Lang::Json
+            && serde_json::from_str::<serde_json::Value>(&text).is_ok()
+            && serde_json::from_str::<serde_json::Value>(&after_text).is_err()
+        {
+            return Err("not_quoted".into());
+        }
+        // Every moved value is hidden wherever it stands on any shown line, not only where the masker's patterns see it.
+        let shown = |line: &str| {
+            let mut s = Zeroizing::new(line.to_string());
+            for v in &values {
+                if !v.is_empty() {
+                    *s = s.replace(v.as_str(), "••••");
+                }
+            }
+            crate::mask::mask_secrets(&s)
+        };
+        let items: Vec<MoveItem> = found
+            .iter()
+            .zip(chosen.iter())
+            .map(|(f, n)| MoveItem {
+                line: f.line,
+                name: n.clone(),
+                before: shown(line_of(&text, f.line)),
+                after: shown(line_of(&after_text, f.line)),
+            })
+            .collect();
+        let first = items[0].clone();
         let id = crate::skill_links::new_id();
-        let ask = MoveAsk { id: id.clone(), file: file.to_string(), line: found.line, name: name.clone(), before, after };
+        let ask = MoveAsk {
+            id: id.clone(),
+            file: file.to_string(),
+            line: first.line,
+            name: first.name,
+            before: first.before,
+            after: first.after,
+            items,
+        };
         // The request approval-core's rules will settle, waiting at most the ask's life. Its detail is what the page is shown.
         let request = NewApprovalRequest {
             id: id.clone(),
@@ -441,15 +909,16 @@ impl Moves {
         let mut m = self.asks.lock().unwrap_or_else(|e| e.into_inner());
         let life = self.life;
         m.retain(|_, p| p.made.elapsed() <= life);
-        m.insert(id, Pending { made: Instant::now(), root, path, file: file.to_string(), name, hash: hash(&bytes) });
+        m.insert(id, Pending { made: Instant::now(), root, path, file: file.to_string(), names: chosen, hash: hash(&bytes) });
         Ok(ask)
     }
 
     /// The person's answer to move `id`. approval-core's rules decide the shell's request first; a refusal there (`not_found`,
     /// `expired`, `already_decided`, `superseded`) moves nothing and leaves the ask as it was. A decision that settled it uses
     /// the ask up. A No moves nothing. A Yes, with the proof the decision made, reads the file again (`changed` if it is not
-    /// the file asked about), keeps the value through `keep` first, then writes the file with the one string replaced.
-    pub fn settle(&self, id: &str, yes: bool, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>, undo: impl FnOnce(&str, &str)) -> Result<Option<MoveDone>, String> {
+    /// the file asked about), keeps every value through `keep` first (rolling back earlier keys in the batch on any error),
+    /// then writes the file atomically with every key replaced.
+    pub fn settle(&self, id: &str, yes: bool, keep: impl FnMut(&str, &str, &str) -> Result<(), String>, undo: impl FnMut(&str, &str)) -> Result<Option<MoveDone>, String> {
         let decision = Decision { request_id: id.to_string(), option_id: if yes { "yes" } else { "no" }.into(), seen_revision: 1, decided_by: "this-mac".into(), role: "owner".into() };
         let proof = match self.store.decide(&decision, &Stamp::default()) {
             DecideResult::Settled(d) => Settled(d),
@@ -472,7 +941,13 @@ impl Moves {
 
 /// Runs a settled Yes: the one place a move writes. It needs the proof approval-core settled exactly this request with a Yes
 /// (`not_settled` otherwise, with nothing read, kept or written).
-fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>, undo: impl FnOnce(&str, &str)) -> Result<Option<MoveDone>, String> {
+fn apply(
+    proof: Settled,
+    id: &str,
+    p: Pending,
+    mut keep: impl FnMut(&str, &str, &str) -> Result<(), String>,
+    mut undo: impl FnMut(&str, &str),
+) -> Result<Option<MoveDone>, String> {
     if proof.0.request_id != id || proof.0.option_id != "yes" {
         return Err("not_settled".into());
     }
@@ -485,17 +960,38 @@ fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &st
     if hash(&bytes) != p.hash {
         return Err("changed".into());
     }
-    let found = find(&p.path, &text)?;
-    let (out, value) = moved(&text, &found, &p.name);
+    let found = find_all(&p.path, &text)?;
+    if found.len() != p.names.len() {
+        return Err("changed".into());
+    }
+    let (out, values) = moved_all(&text, &found, &p.names);
+    if found[0].lang == Lang::Json
+        && serde_json::from_str::<serde_json::Value>(&text).is_ok()
+        && serde_json::from_str::<serde_json::Value>(&out).is_err()
+    {
+        return Err("not_quoted".into());
+    }
     let root = p.root.to_string_lossy();
-    keep(&root, &p.name, &value)?;
+    let mut saved: Vec<&str> = Vec::with_capacity(p.names.len());
+    for (name, value) in p.names.iter().zip(values.iter()) {
+        if let Err(e) = keep(&root, name, value) {
+            // Roll back every key saved earlier in this batch so a partial keychain failure leaves the keychain clean.
+            for done_name in saved.into_iter().rev() {
+                undo(&root, done_name);
+            }
+            return Err(e);
+        }
+        saved.push(name);
+    }
     if let Err(e) = write_over(&p.path, out.as_bytes(), p.hash) {
-        // The key was not kept before this move (the keep step refuses a name already kept, under the same lock), and the file is
-        // unchanged, so the one just saved is taken back: a failure leaves things as they were and a fresh ask can start over.
-        undo(&root, &p.name);
+        // None of these keys was kept before this move (the keep step refuses a name already kept, under the same lock),
+        // and the file is unchanged, so every value saved in this batch is taken back cleanly.
+        for done_name in saved.into_iter().rev() {
+            undo(&root, done_name);
+        }
         return Err(if e.to_string() == CHANGED { "changed" } else { "write" }.into());
     }
-    Ok(Some(MoveDone { file: p.file, name: p.name }))
+    Ok(Some(MoveDone { file: p.file, name: p.names[0].clone(), names: p.names }))
 }
 
 /// Whether `path` is still its own real path and lies inside `root`: no folder or link on the way leads elsewhere now.
@@ -608,9 +1104,9 @@ mod tests {
     #[test]
     fn what_a_move_cannot_place_is_refused_with_why() {
         let line = format!("const k = \"{KEY}\";\n");
-        assert_eq!(find(Path::new("main.go"), &line), Err("unsupported".into()));
-        assert_eq!(find(Path::new(".env"), &format!("K={KEY}\n")), Err("unsupported".into()));
-        // Python without its own `import os` line
+        assert_eq!(find(Path::new("notes.txt"), &line), Err("unsupported".into()));
+        // Go without `import "os"` and Python without `import os` are refused as unsupported.
+        assert_eq!(find(Path::new("main.go"), &format!("package main\nvar k = \"{KEY}\"\n")), Err("unsupported".into()));
         assert_eq!(find(Path::new("a.py"), &format!("K = '{KEY}'\n")), Err("unsupported".into()));
         assert_eq!(find(Path::new("a.ts"), "const k = \"hello\";\n"), Err("no_key".into()));
         // not in a quoted string, in a template with a part, or with an escape
@@ -660,7 +1156,7 @@ mod tests {
             kept.borrow_mut().push((format!("{root}|{name}"), value.to_string()));
             Ok(())
         }, |_, _| ());
-        assert_eq!(done, Ok(Some(MoveDone { file: "src/pay.ts".into(), name: "STRIPE_KEY".into() })));
+        assert_eq!(done, Ok(Some(MoveDone { file: "src/pay.ts".into(), name: "STRIPE_KEY".into(), names: vec!["STRIPE_KEY".into()] })));
         let expected_target = format!("{}|STRIPE_KEY", d.to_str().unwrap());
         let entries = kept.borrow();
         assert_eq!(entries.len(), 1);
@@ -683,7 +1179,7 @@ mod tests {
         let pending = || {
             let (root, path) = resolve(d.to_str().unwrap(), "src/pay.ts").unwrap();
             let bytes = std::fs::read(&path).unwrap();
-            Pending { made: Instant::now(), root, path, file: "src/pay.ts".into(), name: "STRIPE_KEY".into(), hash: hash(&bytes) }
+            Pending { made: Instant::now(), root, path, file: "src/pay.ts".into(), names: vec!["STRIPE_KEY".into()], hash: hash(&bytes) }
         };
         // A move written down with no approval-core request behind it (as a page skipping the ask would want): the Yes is
         // refused by approval-core's rules, and nothing is kept or written.
@@ -761,30 +1257,31 @@ mod tests {
     #[test]
     fn two_keys_on_one_line_reach_the_page_masked_before_and_after() {
         const KEY2: &str = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+        const KEY3: &str = "ghp_M1n2O3p4Q5r6S7t8U9v0W1x2Y3z4A5b6C7d8";
         let d = dir("two-keys");
-        std::fs::write(d.join("src/pay.ts"), format!("const a = \"{KEY}\", b = \"{KEY2}\";\n")).unwrap();
+        std::fs::write(d.join("src/pay.ts"), format!("const a = \"{KEY}\", b = \"{KEY2}\"; // {KEY3}\n")).unwrap();
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        assert_eq!(ask.items.len(), 2);
         let shown = serde_json::to_string(&ask).unwrap();
         for (label, needle) in [
             ("first key", KEY),
             ("second key", KEY2),
+            ("comment key", KEY3),
             ("first key fragment", "A1b2C3d4"),
             ("second key fragment", "Z9y8X7w6"),
+            ("comment key fragment", "M1n2O3p4"),
         ] {
             assert!(!shown.contains(needle), "{label} leaked into serialized MoveAsk");
         }
-        // the first key is the one moved; the second stays in the file, masked on the page
-        let expected_prefix = format!("const a = (process.env.{} ?? \"\"), b = \"", ask.name);
-        assert!(
-            ask.after.starts_with(&expected_prefix),
-            "masked after-line did not start with expected env read for {}",
-            ask.name
+        // Both movable keys on the line are replaced together, while the unmovable comment key stays masked.
+        let expected_prefix = format!(
+            "const a = (process.env.{} ?? \"\"), b = (process.env.{} ?? \"\"); // ",
+            ask.items[0].name, ask.items[1].name
         );
         assert!(
-            ask.after.ends_with("\";") && ask.after.len() > expected_prefix.len() + 2,
-            "masked after-line did not retain a masked second assignment for {}",
-            ask.name
+            ask.after.starts_with(&expected_prefix),
+            "masked after-line did not start with expected env reads"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1011,6 +1508,184 @@ mod tests {
         let results = [x.join().unwrap(), y.join().unwrap()];
         assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(results.iter().filter(|r| **r == Err("already_kept".to_string())).count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn go_files_move_keys_with_real_os_import_and_refuse_const_tags_and_fake_imports() {
+        // Single import, grouped import, typed var, short decl, raw string, struct field.
+        let single = format!("package main\nimport \"os\"\nfunc f() {{\n\tstripeKey := \"{KEY}\"\n\t_ = stripeKey\n}}\n");
+        let f = find(Path::new("main.go"), &single).unwrap();
+        assert_eq!((f.line, f.suggested.as_str()), (4, "STRIPE_KEY"));
+        let (out, val) = moved(&single, &f, "STRIPE_KEY");
+        assert!(val.as_str() == KEY, "extracted Go secret value did not match");
+        assert_eq!(line_of(&out, 4), "\tstripeKey := os.Getenv(\"STRIPE_KEY\")");
+        assert!(crate::mask::mask_spans(&out).is_empty());
+
+        let grouped = format!(
+            "package pay\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nvar apiKey string = \"{KEY}\"\nvar rawToken = `{KEY}`\nvar cfg = Cfg{{APIKey: \"{KEY}\"}}\n"
+        );
+        let all = find_all(Path::new("pay.go"), &grouped).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].suggested, "API_KEY");
+        assert_eq!(all[1].suggested, "RAW_TOKEN");
+        assert_eq!(all[2].suggested, "API_KEY_2");
+        let names: Vec<String> = all.iter().map(|e| e.suggested.clone()).collect();
+        let (out, _) = moved_all(&grouped, &all, &names);
+        assert_eq!(line_of(&out, 6), "var apiKey string = os.Getenv(\"API_KEY\")");
+        assert_eq!(line_of(&out, 7), "var rawToken = os.Getenv(\"RAW_TOKEN\")");
+        assert_eq!(line_of(&out, 8), "var cfg = Cfg{APIKey: os.Getenv(\"API_KEY_2\")}");
+        assert!(crate::mask::mask_spans(&out).is_empty());
+
+        // Fake or aliased imports must be refused as unsupported.
+        for bad in [
+            format!("package main\n// import \"os\"\nvar k = \"{KEY}\"\n"),
+            format!("package main\n/* import \"os\" */\nvar k = \"{KEY}\"\n"),
+            format!("package main\nvar s = `import \"os\"`\nvar k = \"{KEY}\"\n"),
+            format!("package main\nimport myos \"os\"\nvar k = \"{KEY}\"\n"),
+            format!("package main\nimport _ \"os\"\nvar k = \"{KEY}\"\n"),
+            format!("package main\nimport . \"os\"\nvar k = \"{KEY}\"\n"),
+        ] {
+            assert_eq!(find(Path::new("bad.go"), &bad), Err("unsupported".into()));
+        }
+
+        // Go `const`, `const (...)` blocks, map keys, and struct tags must be refused as not_quoted.
+        for bad in [
+            format!("package main\nimport \"os\"\nconst apiKey = \"{KEY}\"\n"),
+            format!("package main\nimport \"os\"\nconst (\n\ta = (1 + 2)\n\tapiKey = \"{KEY}\"\n)\n"),
+            format!("package main\nimport \"os\"\nvar m = map[string]int{{\"{KEY}\": 1}}\n"),
+            format!("package main\nimport \"os\"\ntype C struct {{ K string `json:\"{KEY}\"` }}\n"),
+        ] {
+            assert_eq!(find(Path::new("bad.go"), &bad), Err("not_quoted".into()));
+        }
+    }
+
+    #[test]
+    fn env_files_move_unquoted_quoted_and_export_keys_without_re_triggering_masker() {
+        const KEY2: &str = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+        const KEY3: &str = "AKIAQ7W2E9R4T6Y1U3I5";
+        let env_text = format!(
+            "# comment line\nSTRIPE_KEY={KEY}\nexport API_TOKEN=\"{KEY2}\" # prod\n  AWS_ACCESS_KEY_ID='{KEY3}'\n"
+        );
+        for name in [".env", ".env.local", "config/prod.env"] {
+            let all = find_all(Path::new(name), &env_text).unwrap();
+            assert_eq!(all.len(), 3, "{name}");
+            assert_eq!(all[0].suggested, "STRIPE_KEY");
+            assert_eq!(all[1].suggested, "API_TOKEN");
+            assert_eq!(all[2].suggested, "AWS_ACCESS_KEY_ID");
+            let chosen = vec!["STRIPE_KEY".to_string(), "PAY_TOKEN".to_string(), "AWS_ACCESS_KEY_ID".to_string()];
+            let (out, values) = moved_all(&env_text, &all, &chosen);
+            assert!(values[0].as_str() == KEY && values[1].as_str() == KEY2 && values[2].as_str() == KEY3, "env values mismatch");
+            assert_eq!(line_of(&out, 2), "# STRIPE_KEY moved to keychain");
+            assert_eq!(line_of(&out, 3), "# API_TOKEN moved to keychain as PAY_TOKEN");
+            assert_eq!(line_of(&out, 4), "  # AWS_ACCESS_KEY_ID moved to keychain");
+            assert!(crate::mask::mask_spans(&out).is_empty(), "rewritten .env must not re-trigger masker");
+        }
+
+        // Commented-out assignments, spaces/interpolations in unquoted or quoted values, and bad identifiers are refused.
+        for bad in [
+            format!("# STRIPE_KEY={KEY}\n"),
+            format!("STRIPE_KEY={KEY} extra\n"),
+            format!("STRIPE_KEY={KEY}/$OTHER\n"),
+            format!("STRIPE_KEY=\"{KEY}/${{OTHER}}\"\n"),
+            format!("123_KEY={KEY}\n"),
+        ] {
+            assert_eq!(find(Path::new(".env"), &bad), Err("not_quoted".into()));
+        }
+    }
+
+    #[test]
+    fn json_files_move_string_values_to_env_placeholders_and_keep_valid_json() {
+        const KEY2: &str = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+        let json_text = format!(
+            "{{\n  \"stripeKey\": \"{KEY}\",\n  \"password\": \"xK9mQ2vL7nR4tY8w\",\n  \"backup\": [\"{KEY2}\"]\n}}\n"
+        );
+        let all = find_all(Path::new("config.json"), &json_text).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].suggested, "STRIPE_KEY");
+        assert_eq!(all[1].suggested, "PASSWORD");
+        assert_eq!(all[2].suggested, "SECRET_KEY");
+        let names: Vec<String> = all.iter().map(|e| e.suggested.clone()).collect();
+        let (out, values) = moved_all(&json_text, &all, &names);
+        assert!(values[0].as_str() == KEY && values[1].as_str() == "xK9mQ2vL7nR4tY8w" && values[2].as_str() == KEY2);
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("rewritten JSON must stay valid");
+        assert_eq!(parsed["stripeKey"], "${STRIPE_KEY}");
+        assert_eq!(parsed["password"], "${PASSWORD}");
+        assert_eq!(parsed["backup"][0], "${SECRET_KEY}");
+        assert!(crate::mask::mask_spans(&out).is_empty(), "JSON placeholders must not re-trigger masker");
+
+        // JSON object keys and single-quoted strings are refused.
+        assert_eq!(find(Path::new("bad.json"), &format!("{{\"{KEY}\": 1}}\n")), Err("not_quoted".into()));
+        assert_eq!(find(Path::new("bad.json"), &format!("{{'k': '{KEY}'}}\n")), Err("not_quoted".into()));
+    }
+
+    #[test]
+    fn multiple_keys_move_together_in_one_ask_and_roll_back_atomically_on_failure() {
+        const KEY2: &str = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+        let d = dir("multi");
+        let file = d.join("src/config.json");
+        let initial = format!("{{\n  \"a\": \"{KEY}\",\n  \"b\": \"{KEY2}\"\n}}\n");
+        std::fs::write(&file, &initial).unwrap();
+        let moves = Moves::default();
+
+        // Duplicate custom names or mismatched count are refused before opening an ask.
+        assert_eq!(
+            moves.ask_in_many(d.to_str().unwrap(), d.to_str().unwrap(), "src/config.json", Some(&["DUP".into(), "DUP".into()])).map(|_| ()),
+            Err("bad_name".into())
+        );
+        assert_eq!(
+            moves.ask_in_many(d.to_str().unwrap(), d.to_str().unwrap(), "src/config.json", Some(&["ONLY_ONE".into()])).map(|_| ()),
+            Err("bad_name".into())
+        );
+
+        // Partial keychain failure on key #2 rolls back key #1 and leaves the file unchanged.
+        let ask_fail = moves.ask_in_many(d.to_str().unwrap(), d.to_str().unwrap(), "src/config.json", Some(&["FIRST_KEY".into(), "SECOND_KEY".into()])).unwrap();
+        assert_eq!(ask_fail.items.len(), 2);
+        let undone = std::cell::RefCell::new(Vec::<String>::new());
+        let res = moves.settle(
+            &ask_fail.id,
+            true,
+            |_, name, _| if name == "SECOND_KEY" { Err("already_kept".into()) } else { Ok(()) },
+            |_, name| undone.borrow_mut().push(name.to_string()),
+        );
+        assert_eq!(res, Err("already_kept".into()));
+        assert_eq!(undone.borrow().as_slice(), ["FIRST_KEY".to_string()]);
+        assert!(std::fs::read_to_string(&file).unwrap() == initial, "file changed after partial keychain failure");
+
+        // Concurrent edit during keychain save rolls back ALL saved keys and preserves the edited file.
+        let ask_edit = moves.ask_in_many(d.to_str().unwrap(), d.to_str().unwrap(), "src/config.json", Some(&["FIRST_KEY".into(), "SECOND_KEY".into()])).unwrap();
+        let undone = std::cell::RefCell::new(Vec::<String>::new());
+        let edited = format!("{{\n  \"edited\": true,\n  \"a\": \"{KEY}\",\n  \"b\": \"{KEY2}\"\n}}\n");
+        let res = moves.settle(
+            &ask_edit.id,
+            true,
+            |_, name, _| {
+                if name == "SECOND_KEY" {
+                    std::fs::write(&file, &edited).unwrap();
+                }
+                Ok(())
+            },
+            |_, name| undone.borrow_mut().push(name.to_string()),
+        );
+        assert_eq!(res, Err("changed".into()));
+        assert_eq!(undone.borrow().as_slice(), ["SECOND_KEY".to_string(), "FIRST_KEY".to_string()]);
+        assert!(std::fs::read_to_string(&file).unwrap() == edited, "edited file was overwritten");
+
+        // Successful multi-key settle writes both keys to keychain and rewrites the file once atomically.
+        std::fs::write(&file, &initial).unwrap();
+        let ask_ok = moves.ask_in_many(d.to_str().unwrap(), d.to_str().unwrap(), "src/config.json", Some(&["FIRST_KEY".into(), "SECOND_KEY".into()])).unwrap();
+        let kept = std::cell::RefCell::new(Vec::<String>::new());
+        let done = moves
+            .settle(&ask_ok.id, true, |_, name, _| { kept.borrow_mut().push(name.to_string()); Ok(()) }, |_, _| unreachable!())
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.names, vec!["FIRST_KEY".to_string(), "SECOND_KEY".to_string()]);
+        assert_eq!(kept.borrow().as_slice(), ["FIRST_KEY".to_string(), "SECOND_KEY".to_string()]);
+        let after = std::fs::read_to_string(&file).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(parsed["a"], "${FIRST_KEY}");
+        assert_eq!(parsed["b"], "${SECOND_KEY}");
+        assert!(crate::mask::mask_spans(&after).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

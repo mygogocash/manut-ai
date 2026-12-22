@@ -8,7 +8,7 @@
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
-import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, mayDecide, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type Role, type StandingAllowance } from "@manut/approval-core";
 import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Routine } from "@manut/routine-rules";
@@ -49,7 +49,20 @@ import { titleModel, titlesFor } from "../../lib/titleModel";
 import { chatMaterial, titleRequest } from "../../sessions/titleWords";
 import type { TitleRequest, TitleWords } from "../../sessions/host";
 import type { MemoryFact, MemorySource } from "../memory";
-import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
+import {
+  madeNameRefusal,
+  pageOf,
+  PROMO_AUDIENCES,
+  PROMO_CHANNELS,
+  type MadeItem,
+  type MadeOps,
+  type MadeStatus,
+  type PromoAudience,
+  type PromoChannel,
+  type PromoPublishApproval,
+  type PromoPublishExecution,
+  type PromoPublishStatus,
+} from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { CREATE_IDS_KEPT, isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, RECENT_RUNS_LIMIT, type NewRoutineRefusal, type RoutineLastRun, type RoutinePausedReason, type RoutineRow, type RunProgress } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
@@ -513,6 +526,9 @@ export class MockHost {
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.runPresses = new Map();
     this.routineCreateIds.clear();
+    this.promoDrafts.clear();
+    this.promoPublishAsks.clear();
+    this.promoPublishOps.clear();
     this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
@@ -816,6 +832,18 @@ export class MockHost {
   private readonly madeGone = new Set<string>();
   private madeAskSeq = 0;
   private readonly madeAsks = new Map<string, { item: string; name: string; state: "open" | "yes" | "no" | "spent" }>();
+  private readonly promoDrafts = new Map<string, { text: string; imageVersion: string; draftRevision: number; acceptedAt: number }>();
+  private readonly promoPublishAsks = new Map<
+    string,
+    {
+      shop: string;
+      record: ApprovalRecord;
+      opId?: string;
+      consumedAt?: number;
+      execution?: PromoPublishExecution;
+    }
+  >();
+  private readonly promoPublishOps = new Map<string, string>();
 
   /** The sample item `id` of the workspace `shop`, which must be the sample workspace still shown. */
   private madeItem(shop: unknown, id: unknown): MadeItem {
@@ -861,6 +889,189 @@ export class MockHost {
     ask.state = "spent";
     this.madeGone.add(item.id);
     return { id: item.id };
+  }
+
+  private promoRole(shop: string): Role {
+    return shop === OWN_SHOP ? "owner" : "helper";
+  }
+
+  private madeDraftAccept(p: MadeOps["made.draftAccept"]["params"]): MadeOps["made.draftAccept"]["result"] {
+    if (p.shop !== this.shop || this.promoRole(p.shop) !== "owner") throw new OpError("owner_only", t("made.err.ownerOnly"));
+    const now = this.now();
+    const prev = this.promoDrafts.get(p.id);
+    if (prev && p.draftRevision < prev.draftRevision) throw new OpError("changed", t("made.promo.changed"));
+    const changed = !prev || prev.text !== p.text || prev.imageVersion !== p.imageVersion || prev.draftRevision !== p.draftRevision;
+    this.promoDrafts.set(p.id, { text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision, acceptedAt: now });
+    let revisedApproval: { id: string; revision: number } | undefined;
+    if (changed) {
+      for (const [approvalId, stored] of this.promoPublishAsks.entries()) {
+        const d = stored.record.request.detail as PromoPublishApproval["detail"] | undefined;
+        if (stored.shop !== p.shop || !d || d.madeId !== p.id || stored.record.status !== "pending") continue;
+        const { result, next } = reviseTransition(stored.record, {
+          options: stored.record.request.options,
+          detail: { ...d, text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision },
+          expiresAt: stored.record.request.expiresAt,
+        });
+        if (result.ok && next) {
+          this.promoPublishAsks.set(approvalId, { ...stored, record: next });
+          revisedApproval = { id: approvalId, revision: next.request.revision };
+        }
+      }
+    }
+    return { id: p.id, draftRevision: p.draftRevision, acceptedAt: now, dispatchCount: 0, ...(revisedApproval ? { revisedApproval } : {}) };
+  }
+
+  private madePublishOpen(p: MadeOps["made.publishOpen"]["params"]): PromoPublishApproval {
+    const role = this.promoRole(p.shop);
+    if (p.shop !== this.shop || !mayDecide(role, "public_post")) throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+    if (!(PROMO_CHANNELS as readonly string[]).includes(p.channel) || !(PROMO_AUDIENCES as readonly string[]).includes(p.audience)) {
+      throw new OpError("invalid_request", t("rt.change.refused"));
+    }
+    const now = this.now();
+    const id = `practice-publish-${++this.madeAskSeq}`;
+    const detail: PromoPublishApproval["detail"] = {
+      action: "made.publish",
+      madeId: p.id,
+      text: p.text,
+      channel: p.channel as PromoChannel,
+      audience: p.audience as PromoAudience,
+      imageVersion: p.imageVersion,
+      draftRevision: p.draftRevision,
+    };
+    const { result, next } = openTransition(undefined, {
+      id,
+      kind: "public_post",
+      detail,
+      expiresAt: now + 10 * 60 * 1000,
+      options: [
+        { id: "publish", label: "Publish", effect: "approve" },
+        { id: "cancel", label: "Cancel", effect: "decline" },
+      ],
+    }, now);
+    if (!result.ok || !next) throw new OpError("unavailable", t("rt.change.refused"));
+    this.promoPublishAsks.set(id, { shop: p.shop, record: next });
+    return { id, kind: "public_post", revision: result.request.revision, expiresAt: result.request.expiresAt, detail };
+  }
+
+  private madePublishRevise(p: MadeOps["made.publishRevise"]["params"]): PromoPublishApproval {
+    const role = this.promoRole(p.shop);
+    if (p.shop !== this.shop || !mayDecide(role, "public_post")) throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+    const stored = this.promoPublishAsks.get(p.approval);
+    if (!stored || stored.shop !== p.shop) throw new OpError("not_found", t("made.err.gone"));
+    const d = stored.record.request.detail as PromoPublishApproval["detail"];
+    const nextDetail: PromoPublishApproval["detail"] = { ...d, text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision };
+    const { result, next } = reviseTransition(stored.record, {
+      options: stored.record.request.options,
+      detail: nextDetail,
+      expiresAt: stored.record.request.expiresAt,
+    });
+    if (!result.ok || !next) throw new OpError("changed", t("made.promo.changed"));
+    this.promoPublishAsks.set(p.approval, { ...stored, record: next });
+    this.promoDrafts.set(d.madeId, { text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision, acceptedAt: this.now() });
+    return { id: p.approval, kind: "public_post", revision: result.request.revision, expiresAt: result.request.expiresAt, detail: nextDetail };
+  }
+
+  private madePublishDecision(p: MadeOps["made.publishDecision"]["params"]): MadeOps["made.publishDecision"]["result"] {
+    const role = this.promoRole(p.shop);
+    if (p.shop !== this.shop || !mayDecide(role, "public_post")) throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+    const stored = this.promoPublishAsks.get(p.approval);
+    if (!stored || stored.shop !== p.shop) throw new OpError("not_found", t("made.err.gone"));
+    const { result, next } = decideTransition(stored.record, {
+      requestId: p.approval,
+      optionId: p.approve ? "publish" : "cancel",
+      seenRevision: p.seenRevision,
+      decidedBy: "practice-owner",
+      role,
+    }, { running: {}, now: this.now() });
+    if (!result.ok) {
+      if (result.refused === "changed") throw new OpError("changed", t("made.promo.changed"));
+      if (result.refused === "not_permitted") throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+      if (result.refused === "expired") throw new OpError("approval_expired", t("made.err.expired"));
+      throw new OpError(result.refused, t("rt.change.refused"));
+    }
+    if (!next) throw new OpError("unavailable", t("rt.change.refused"));
+    const opId = p.approve ? `pubop-${++this.madeAskSeq}` : undefined;
+    this.promoPublishAsks.set(p.approval, { ...stored, record: next, ...(opId ? { opId } : {}) });
+    if (opId) this.promoPublishOps.set(opId, p.approval);
+    return { decision: result.decision, ...(opId ? { opId } : {}) };
+  }
+
+  private madePublishExecute(p: MadeOps["made.publishExecute"]["params"]): PromoPublishExecution {
+    const role = this.promoRole(p.shop);
+    if (p.shop !== this.shop || !mayDecide(role, "public_post")) throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+    const stored = this.promoPublishAsks.get(p.approval);
+    if (!stored || stored.shop !== p.shop) throw new OpError("not_found", t("made.err.gone"));
+    const d = stored.record.request.detail as PromoPublishApproval["detail"];
+    if (stored.execution && stored.execution.opId === p.opId && stored.execution.revision === p.seenRevision) {
+      return { ...stored.execution, again: true };
+    }
+    if (stored.consumedAt !== undefined) throw new OpError("approval_consumed", t("made.promo.alreadyPublished"));
+    if (stored.record.status !== "decided" || stored.opId !== p.opId || stored.record.request.revision !== p.seenRevision || d.madeId !== p.id) {
+      throw new OpError("changed", t("made.promo.changed"));
+    }
+    const draft = this.promoDrafts.get(p.id);
+    if (draft && (draft.draftRevision !== d.draftRevision || draft.text !== d.text || draft.imageVersion !== d.imageVersion)) {
+      throw new OpError("changed", t("made.promo.changed"));
+    }
+    const now = this.now();
+    const execution: PromoPublishExecution = {
+      opId: p.opId,
+      approval: p.approval,
+      madeId: p.id,
+      revision: p.seenRevision,
+      draftRevision: d.draftRevision,
+      channel: d.channel,
+      audience: d.audience,
+      imageVersion: d.imageVersion,
+      status: "published_simulated",
+      publishedAt: now,
+      dispatchCount: 1,
+      standingGrant: false,
+    };
+    this.promoPublishAsks.set(p.approval, { ...stored, consumedAt: now, execution });
+    return { ...execution, again: false };
+  }
+
+  private madePublishStatus(p: MadeOps["made.publishStatus"]["params"]): PromoPublishStatus {
+    const role = this.promoRole(p.shop);
+    if (p.shop !== this.shop || !mayDecide(role, "public_post")) throw new OpError("not_permitted", t("made.promo.ownerOnly"));
+    const approval = this.promoPublishOps.get(p.opId);
+    const stored = approval ? this.promoPublishAsks.get(approval) : undefined;
+    if (!stored || stored.shop !== p.shop) return { opId: p.opId, status: "not_found", publishedAt: null, dispatchCount: 0, standingGrant: false };
+    const d = stored.record.request.detail as PromoPublishApproval["detail"];
+    if (stored.execution) {
+      return {
+        opId: p.opId,
+        approval,
+        madeId: d.madeId,
+        revision: stored.execution.revision,
+        draftRevision: stored.execution.draftRevision,
+        channel: stored.execution.channel,
+        audience: stored.execution.audience,
+        imageVersion: stored.execution.imageVersion,
+        status: "published_simulated",
+        publishedAt: stored.execution.publishedAt,
+        dispatchCount: 1,
+        standingGrant: false,
+      };
+    }
+    const status = stored.record.status === "decided"
+      ? (stored.record.decision.optionId === "publish" ? "pending" : "declined")
+      : "pending";
+    return {
+      opId: p.opId,
+      approval,
+      madeId: d.madeId,
+      revision: stored.record.request.revision,
+      draftRevision: d.draftRevision,
+      channel: d.channel,
+      audience: d.audience,
+      imageVersion: d.imageVersion,
+      status,
+      publishedAt: null,
+      dispatchCount: 0,
+      standingGrant: false,
+    };
   }
 
   private jobView(j: Job): Job {
@@ -2214,6 +2425,12 @@ export class MockHost {
     "made.removal": (p) => this.madeRemoval(p),
     "made.removalDecision": (p) => this.madeDecide(p),
     "made.remove": (p) => this.madeRemove(p),
+    "made.draftAccept": (p) => this.madeDraftAccept(p),
+    "made.publishOpen": (p) => this.madePublishOpen(p),
+    "made.publishRevise": (p) => this.madePublishRevise(p),
+    "made.publishDecision": (p) => this.madePublishDecision(p),
+    "made.publishExecute": (p) => this.madePublishExecute(p),
+    "made.publishStatus": (p) => this.madePublishStatus(p),
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },

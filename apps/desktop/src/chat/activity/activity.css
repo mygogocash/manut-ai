@@ -226,6 +226,12 @@
   width: 12px;
   margin-right: -6px;
 }
+/* per-call model trace rows (item 247c): separated softly below tool steps when both exist */
+.act-call-first {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
 
 /* fan-out card: one per delegate_task, one row per subagent. No fill, a 1px line, 6px corners. */
 .sa-card {

@@ -28,6 +28,7 @@ const NOT_ICONS: Record<string, string> = {
   "sessions/splitActions.tsx": "a map of the split's panes, drawn to the layout",
   "runs/RunGraphDrawing.tsx": "the run graph: its edges, sized by the graph's geometry",
   "runs/graphParts.tsx": "the run graph's status glyph for each box's state, sized by the graph's geometry",
+  "pages/SalesReportView.tsx": "the sales breakdown chart: horizontal bars proportional to channel totals, sized by integer satang shares",
 };
 
 const components = (readdirSync(SRC, { recursive: true }) as string[])

@@ -231,6 +231,11 @@ export function ChangeEditor({
       }}
     >
       {refreshFailed && <AccessChangedNotice transition={null} refreshFailed onRetry={onRetryAccess} />}
+      {item.recipient && (
+        <div className="card-note" data-testid="card-change-recipient">
+          {t("card.toRecipient", { recipient: item.recipient })}
+        </div>
+      )}
       <textarea
         className="card-in card-pass-in"
         value={text}

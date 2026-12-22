@@ -11,7 +11,7 @@
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Spinner } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
@@ -23,8 +23,10 @@ import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyI
 import { answerOf, EMPTY, type Pick } from "./answers";
 import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
-import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
-import { shopAskLines } from "../../lib/shops";
+import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
+import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
+import { helpedShop, shopAskLines } from "../../lib/shops";
+import { cachedHelperPlace, deriveStoreAccessSnapshot } from "../../pages/helperAccess";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -35,10 +37,13 @@ import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/s
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
+import { PhotoReadCard } from "../../computer/PhotoReadCard";
+import { parsePhotoReadAsk, type PhotoReadActor } from "../../computer/photoReadGrant";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
+import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
 
 export { STILL_SENDING_MS };
@@ -387,6 +392,28 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [changing, setChanging] = useState(false);
   const [draft, setDraft] = useState("");
   const changeBtn = useRef<HTMLButtonElement>(null);
+  // Focused review dialog with accessible hold + two-step confirmation (item #1152, UX B01)
+  const [reviewing, setReviewing] = useState(false);
+  const reviewBtn = useRef<HTMLButtonElement>(null);
+  const opRec = useSyncExternalStore(
+    subscribeOperationLedger,
+    () => getOperationRecord(bot, item.request_id, item.shop?.id),
+    () => null,
+  );
+  const uncertainOp = !item.resolved && opRec?.stage === "unknown";
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [reconcileNote, setReconcileNote] = useState<string | null>(null);
+  const handleCheckStatus = async () => {
+    if (checkingStatus) return;
+    const mine = pickGen.current;
+    setCheckingStatus(true);
+    try {
+      const res = await checkApprovalStatus(getStore(), bot, item);
+      if (pickGen.current === mine) setReconcileNote(res.text);
+    } finally {
+      if (pickGen.current === mine) setCheckingStatus(false);
+    }
+  };
   const closeChange = () => {
     setChanging(false);
     // the editor is gone after this render; its Change button is back and takes the focus
@@ -403,8 +430,18 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // a computer use card (item 82) is drawn in the person's language from what the shell named (computerCard.ts)
   const comp = computerAsk(item.tool?.computer);
   const said = comp ? computerWords(comp) : null;
+  const photoAsk = parsePhotoReadAsk(item);
   // every character that does not show, or reorders what does, is a visible mark there too (item 121)
-  const detail = [shop, said ? said.title : item.command ? maskCommand(item.command) : revealHidden(maskSecrets(item.title))].filter(Boolean).join(" · ");
+  const detail = [
+    shop,
+    photoAsk
+      ? `${t("folderPerm.photo.operationValue")} · ${photoAsk.folderName}`
+      : said
+        ? said.title
+        : item.command
+          ? maskCommand(item.command)
+          : revealHidden(maskSecrets(item.title)),
+  ].filter(Boolean).join(" · ");
   // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
   const kit = useKitCard(bot, item);
   const plain = plainAsk(item);
@@ -460,7 +497,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     const hadCardFocus = inCardRef.current || answeredHereRef.current || (resolved && changing);
     inCardRef.current = false;
     answeredHereRef.current = false;
-    if (!hadCardFocus || !focusLost()) return;
+    if (reviewing || !hadCardFocus || !focusLost()) return;
 
     if (item.resolved && item.sendFailed) {
       focusIfLost(failedCardRef.current);
@@ -483,7 +520,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       return;
     }
     focusIfLost(resolvedLine.current);
-  }, [isOpen, item, bot, resolved, changing, safeRecipient]);
+  }, [isOpen, item, bot, resolved, changing, reviewing, safeRecipient]);
 
   const liveRegion = (
     <span ref={liveRef} className="card-vh" role="status" aria-live="polite" aria-atomic="true" data-testid="card-live">
@@ -491,19 +528,58 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     </span>
   );
 
+  const reviewDialog = reviewing ? (
+    <ReviewDialog
+      bot={bot}
+      item={item}
+      returnFocusTo={reviewBtn.current}
+      onClose={() => {
+        setReviewing(false);
+        if (!reviewBtn.current?.isConnected) {
+          (resolvedLine.current ?? failedCardRef.current)?.focus();
+        }
+      }}
+    />
+  ) : null;
+
   if (item.resolved) {
     if (item.sendFailed) {
       return (
         <>
           <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} />
+          {reviewDialog}
           {liveRegion}
         </>
       );
     }
     const denied = item.resolved === "deny";
+    const isReply = item.approvalKind === "reply" || item.words !== undefined;
     return (
       <>
         <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />
+        {item.delivery === "unknown" && (
+          <div className="card-acts" data-testid="card-reconcile">
+            <button
+              type="button"
+              className="card-btn soft"
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              onClick={() => void handleCheckStatus()}
+              data-testid="card-check-status"
+            >
+              {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
+            </button>
+            <span className="card-note" role="status" data-testid="card-op-ref">
+              {reconcileNote ?? t("card.opRef", { id: item.request_id })}
+            </span>
+          </div>
+        )}
+        {item.resolved === "once" && item.delivery === "sent" && isReply && (
+          <div className="card-note" data-testid="card-delivery-stages">
+            {`${t("card.stage.accepted")} · ${t("card.stage.delivered")} · ${t("card.stage.readNotReported")}`}
+          </div>
+        )}
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -519,6 +595,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         <>
           <Line icon="–" text={expText} detail={detail} testid="card-line" lineRef={resolvedLine} />
           <ChangeEditor bot={bot} item={item} draft={draft} setDraft={setDraft} ended onClose={closeChange} />
+          {reviewDialog}
           {liveRegion}
         </>
       );
@@ -528,11 +605,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       <>
         {line}
         <AskAgain bot={bot} item={item} />
+        {reviewDialog}
         {liveRegion}
       </>
     ) : (
       <>
         {line}
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -541,6 +620,64 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     return (
       <>
         <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={resolvedLine} />
+        {reviewDialog}
+        {liveRegion}
+      </>
+    );
+  }
+
+  // Scoped single-use photo-read approval (item #1161, UX I01): renders PhotoReadCard with member, purpose,
+  // exact folder, operation, duration/expiry, unsupported-platform disabled Allow, and approval-core + Rust boundary.
+  if (photoAsk) {
+    const derivePhotoActor = (st: { readonly shops: typeof state.shops }, target: ApprovalItem): PhotoReadActor => {
+      const blocked = kept || !!target.outdated || elsewhere || !!target.resolved || !!target.expired;
+      if (target.shop) {
+        const left = st.shops.left.some((l) => l.id === target.shop!.id);
+        const wrongShop = st.shops.current !== null && st.shops.current !== target.shop.id;
+        if (left || wrongShop) return { id: "blocked", role: "helper", authorized: false };
+        const snap = deriveStoreAccessSnapshot(st.shops, target.shop.id, {
+          place: cachedHelperPlace(target.shop.id),
+          nowMs: Date.now(),
+          fallbackShop: { name: target.shop.name, owner: target.shop.owner, role: target.shop.role },
+        });
+        const isOwner = snap !== null && snap.role === "owner" && !snap.left && !snap.refreshFailed;
+        return { id: isOwner ? "owner" : "helper", role: isOwner ? "owner" : "helper", authorized: !blocked && isOwner };
+      }
+      if (helpedShop(st.shops) !== null) {
+        return { id: "helper", role: "helper", authorized: false };
+      }
+      if (st.shops.current !== null && st.shops.left.some((l) => l.id === st.shops.current)) {
+        return { id: "removed", role: "helper", authorized: false };
+      }
+      return { id: "owner", role: "owner", authorized: !blocked };
+    };
+    const photoActor = derivePhotoActor(state, item);
+    const expectedRev = item.revision ?? 1;
+    const expectedCmd = item.command;
+    const resolveLivePhotoActor = (): PhotoReadActor => {
+      const liveState = getStore().getState();
+      const liveItem = liveState.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id);
+      if (!liveItem || (liveItem.revision ?? 1) !== expectedRev || liveItem.command !== expectedCmd) {
+        return { id: "stale", role: "helper", authorized: false };
+      }
+      return derivePhotoActor(liveState, liveItem);
+    };
+    return (
+      <>
+        <PhotoReadCard
+          ask={photoAsk}
+          actor={photoActor}
+          resolveLiveActor={resolveLivePhotoActor}
+          onSettled={(res) => {
+            if (res.ok) {
+              void settleApproval(getStore(), bot, item, res.kind === "read_once" ? "once" : "deny", undefined, {
+                from: "card",
+                ...(item.shop?.id ? { shop: item.shop.id } : {}),
+              });
+            }
+          }}
+        />
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -583,7 +720,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (e === null) setNote(null);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (elsewhere || changing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (elsewhere || changing || reviewing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
@@ -740,7 +877,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
               type="button"
               className={`card-btn soft ${buttonId(b)}`}
               data-choice={buttonId(b)}
-              disabled={kept || (!!busy && !pressed)}
+              disabled={kept || uncertainOp || (!!busy && !pressed)}
               aria-busy={pressed || undefined}
               aria-disabled={pressed || undefined}
               onClick={() => void pick(b.choice, !!b.keep)}
@@ -756,14 +893,44 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             </button>
           );
         })}
+        {/* Focused review before sending (item #1152): scoped to customer/external/workspace approvals, placed after answer choices and before Change */}
+        {canOpenReviewDialog(item) && !elsewhere && !kept && !uncertainOp && (
+          <button
+            ref={reviewBtn}
+            type="button"
+            className="card-btn soft"
+            disabled={!!busy}
+            onClick={() => setReviewing(true)}
+            data-testid="card-review"
+          >
+            {t("card.review")}
+          </button>
+        )}
         {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
-        {canChange(item) && !elsewhere && !kept && (
+        {canChange(item) && !elsewhere && !kept && !uncertainOp && (
           <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
               setDraft(item.words ?? "");
               setChanging(true);
             }} data-testid="card-change">
             {t("card.change")}
           </button>
+        )}
+        {uncertainOp && (
+          <>
+            <button
+              type="button"
+              className="card-btn soft"
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              onClick={() => void handleCheckStatus()}
+              data-testid="card-check-status"
+            >
+              {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
+            </button>
+            <span className="card-note" role="status" data-testid="card-unconfirmed-op">
+              {reconcileNote ?? t("card.stage.unconfirmed")}
+            </span>
+          </>
         )}
         {item.passOn && note === null && !elsewhere && (
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">
@@ -797,6 +964,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
       </div>
+      {reviewDialog}
       {liveRegion}
     </>
   );

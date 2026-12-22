@@ -203,4 +203,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.checkFirst": "再试之前请先确认，以免重复发出。",
   "rt.ev.approvedTried": "尝试前已获批准",
   "rt.ev.undoFailedOther": "没有确认任何内容已发出。",
+  "rt.ev.stageLine": "已受理 · 已送达 · 已读：未报告",
+  "rt.ev.stageAccepted": "已受理 · 等待送达确认",
+  "rt.ev.checkStatus": "重试前请先检查操作 {id} 的状态，系统不会自动重发。",
 };

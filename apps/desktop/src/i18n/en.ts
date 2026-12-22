@@ -18,6 +18,7 @@ import { aw } from "./en/aw";
 import { awake } from "./en/awake";
 import { bai } from "./en/bai";
 import { bb } from "./en/bb";
+import { books } from "./en/books";
 import { bot } from "./en/bot";
 import { box } from "./en/box";
 import { brief } from "./en/brief";
@@ -229,6 +230,7 @@ export const en = {
   ...awake,
   ...bai,
   ...bb,
+  ...books,
   ...bot,
   ...box,
   ...brief,

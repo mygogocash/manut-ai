@@ -5,8 +5,8 @@
 // function.
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { whenText } from "@manut/format";
-import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
-import type { ReactNode } from "react";
+import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, TwoStepConfirm } from "@manut/ui-kit";
+import { useState, type ReactNode } from "react";
 import type { AppStrings } from "../strings/app";
 import { answerable, detailOf, optionFor, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
@@ -23,6 +23,63 @@ function CheckIcon() {
     <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M3.5 8.5l3 3 6-7" />
     </svg>
+  );
+}
+
+/** Disclosure holding the shared TwoStepConfirm control so `AskCard` itself stays hook-free (item #1152, UX B01). */
+function AccessibleConfirmDisclosure({
+  s,
+  confirmKey,
+  disabled,
+  busy,
+  describedBy,
+  onConfirm,
+}: {
+  s: AppStrings;
+  confirmKey: string;
+  disabled: boolean;
+  busy: boolean;
+  describedBy: string;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open} data-testid="ask-two-step-disclosure">
+      <summary
+        className="mut"
+        style={{ minHeight: 44, display: "flex", alignItems: "center", cursor: "pointer", fontSize: 13 }}
+        data-testid="ask-two-step-summary"
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((was) => !was);
+        }}
+      >
+        {s.confirm.twoStepConfirm}
+      </summary>
+      {open && (
+        <div style={{ paddingTop: 8 }}>
+          <TwoStepConfirm
+            confirmKey={confirmKey}
+            onConfirm={onConfirm}
+            disabled={disabled}
+            busy={busy}
+            busyLabel={s.approving}
+            holdLabel={s.confirm.holdToConfirm}
+            holdingLabel={s.confirm.holdingLabel}
+            releaseLabel={s.confirm.releaseLabel}
+            stepOneLabel={s.confirm.twoStepConfirm}
+            stepTwoLabel={s.confirm.confirmSend}
+            cancelLabel={s.confirm.cancelConfirm}
+            cancelledLabel={s.confirm.confirmCancelled}
+            disarmedLabel={s.confirm.confirmDisarmed}
+            armedAnnouncement={s.confirm.armedAnnouncement}
+            describedBy={describedBy}
+            testId="ask-confirm"
+            minTouch
+          />
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -107,6 +164,8 @@ export function AskCard({
   waiting = false,
   holdUnclear = false,
   onAnswer,
+  onCheckStatus,
+  checkingStatus = false,
   now = Date.now(),
   extra = null,
 }: {
@@ -123,6 +182,9 @@ export function AskCard({
    *  request still open (the phone's hook clears the outcome then; rule 7). */
   holdUnclear?: boolean;
   onAnswer: (effect: OptionEffect) => void;
+  /** Read-only status reconciliation for uncertain or lost-ack operations (#1153, UX B02); never resends. */
+  onCheckStatus?: () => void;
+  checkingStatus?: boolean;
   now?: number;
   /** What the card's place adds under its words, inside the card: the Manut tab's Pass on for a helper (item 342). It never
    *  answers the request. */
@@ -162,9 +224,14 @@ export function AskCard({
       </p>
       <div style={{ padding: "12px 14px", borderRadius: "var(--rad)", background: "var(--soft)" }}>
         {parts.recipient && (
-          <div id={toId} className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
-            {s.recipientLine(parts.recipient)}
-          </div>
+          <>
+            <div className="mut" style={{ fontSize: 12, fontWeight: 500 }} data-testid="ask-check-recipient">
+              {s.confirm.checkRecipient}
+            </div>
+            <div id={toId} className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
+              {s.recipientLine(parts.recipient)}
+            </div>
+          </>
         )}
         {parts.label && (
           <div className="mut" style={{ fontSize: 12.5, fontWeight: 500 }}>
@@ -191,6 +258,32 @@ export function AskCard({
           <span className="grow">{outcome.text}</span>
         </div>
       )}
+      {outcome?.outcome.kind === "decided" &&
+        outcome.outcome.approved &&
+        outcome.outcome.action !== "failed" &&
+        outcome.outcome.action !== "unknown" && (
+          <p className="hint" style={{ margin: 0 }} data-testid="ask-delivery-stages">
+            {outcome.outcome.action === "confirmed" ? s.confirm.stageDelivered : s.confirm.stageAccepted}
+          </p>
+        )}
+      {onCheckStatus &&
+        live &&
+        (outcome?.outcome.kind === "unclear" ||
+          (outcome?.outcome.kind === "decided" && outcome.outcome.approved && outcome.outcome.action === "unknown")) && (
+          <div className="chips">
+            <button
+              type="button"
+              className="btn"
+              style={TOUCH}
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              data-testid="ask-check-status"
+              onClick={onCheckStatus}
+            >
+              {checkingStatus ? s.confirm.checkingStatus : s.confirm.checkStatus}
+            </button>
+          </div>
+        )}
       {!settled && known && !permitted && (
         <div className="banner warn" role="note">
           <span className="grow">{`${s.ownerOnly(kind)} ${s.waitsFor(ask.shop.ownerName)}`}</span>
@@ -252,6 +345,16 @@ export function AskCard({
             </button>
           )}
         </div>
+      )}
+      {offers && hasApprove && (
+        <AccessibleConfirmDisclosure
+          s={s}
+          confirmKey={`${ask.shop.id}/${request.id}@${request.revision}:${parts.words}`}
+          disabled={busy !== null || waiting}
+          busy={busy === "approve"}
+          describedBy={named}
+          onConfirm={() => onAnswer("approve")}
+        />
       )}
       {!settled && extra}
       {!settled && request.expiresAt !== undefined && (

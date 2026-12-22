@@ -203,4 +203,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.checkFirst": "다시 시도하기 전에 먼저 확인해 주세요. 같은 것이 두 번 나가지 않도록요.",
   "rt.ev.approvedTried": "시도하기 전에 승인됐어요",
   "rt.ev.undoFailedOther": "나간 것으로 확인된 것은 없어요.",
+  "rt.ev.stageLine": "접수됨 · 전달됨 · 읽음: 보고되지 않음",
+  "rt.ev.stageAccepted": "접수됨 · 전달 확인 대기 중",
+  "rt.ev.checkStatus": "다시 시도하기 전에 작업 {id} 상태를 확인하세요. 자동으로 재전송하지 않았어요.",
 };

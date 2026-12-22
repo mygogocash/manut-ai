@@ -26,6 +26,10 @@ export const act: Record<keyof typeof en, string> = {
   "act.ended": "{t} 후 끝남",
   "act.failedAfter": "{t} 후 실패",
   "act.failed": "실패",
+  "act.modelCall": "모델 호출 {n}",
+  "act.callInOut": "입력 {in} · 출력 {out}",
+  "act.callIn": "입력 {n}",
+  "act.callOut": "출력 {n}",
   // the activity log's kinds
   "act.kind.msg": "메시지",
   "act.kind.money": "금전",

@@ -210,4 +210,8 @@ export const rt = {
   // What a failed action that is not a LINE reply says of itself. Only LINE's refusals are documented as "not sent"; a browser write
   // is also settled failed when the site kept the form after the press, so "did not go out" would claim more than is known.
   "rt.ev.undoFailedOther": "Nothing is known to have gone out.",
+  // item #1153 (UX B02): separate accepted from delivered and read in Activity and recovery notes
+  "rt.ev.stageLine": "Accepted · Delivered · Read: not reported",
+  "rt.ev.stageAccepted": "Accepted · Waiting for delivery confirmation",
+  "rt.ev.checkStatus": "Check status on operation {id} before trying again. Nothing was resent automatically.",
 };

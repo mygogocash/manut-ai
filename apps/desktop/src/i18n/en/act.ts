@@ -24,6 +24,10 @@ export const act = {
   "act.ended": "Ended after {t}",
   "act.failedAfter": "Failed after {t}",
   "act.failed": "Failed",
+  "act.modelCall": "Model call {n}",
+  "act.callInOut": "{in} in · {out} out",
+  "act.callIn": "{n} in",
+  "act.callOut": "{n} out",
   // the activity log's kinds
   "act.kind.msg": "Messages",
   "act.kind.money": "Money",

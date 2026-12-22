@@ -69,7 +69,7 @@ import type { ThreadEvent, ThreadOps } from "../../threads/types";
 import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
 import { OpError } from "../opError";
-import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
+import { decisionPath, deliveryStageOf, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, detailOf, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
 import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
@@ -103,7 +103,8 @@ import type { Answer, ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
-import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
+import type { FetchedOperationStatus } from "../../chat/cards/reconcileOp";
+import { activityOf, jobOf, jobRows, operationStatusOf, redoRefusal, teamStateOf } from "./work";
 import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 import { decodeNext, JOBS_NEXT_PATH, nextBody, nextWords, type NextBody } from "./next";
@@ -413,7 +414,7 @@ export class HttpHost {
   private closings = new Map<string, Closing>();
   /** Approved actions that were still dispatching when the decide route answered, keyed by shop and action id so a later poll
    *  can update the settled card to confirmed, refused, or unconfirmed without reopening it (item 363). */
-  private approvedActions = new Map<string, { askRef: string; line: boolean }>();
+  private approvedActions = new Map<string, { askRef: string; line: boolean; notifiedUnknown?: boolean }>();
   /** Counts the times the host forgot the shop (it stopped, or the person signed out), so a read of recent requests that ends after
    *  one closes no card of a shop that is no longer shown (`closeFromRecent`). */
   private forgotten = 0;
@@ -1013,13 +1014,20 @@ export class HttpHost {
     else if (outcome.closing) this.closings.set(askRef, outcome.closing);
   }
 
-  /** Records an approved action that is still dispatching so a later read can report its delivery outcome on the card. */
-  private trackApprovedAction(key: string, info: { askRef: string; line: boolean }): void {
+  /** Records an approved action that is still dispatching or unconfirmed so a later read can converge its delivery outcome on the card. */
+  private trackApprovedAction(key: string, info: { askRef: string; line: boolean; notifiedUnknown?: boolean }): void {
     if (this.approvedActions.size >= APPROVED_ACTIONS_MAX) {
       const oldest = this.approvedActions.keys().next().value;
       if (oldest !== undefined) this.approvedActions.delete(oldest);
     }
     this.approvedActions.set(key, info);
+  }
+
+  /** Forces a fresh read-only snapshot from the API (bypassing the 15s cache, never retrying a write)
+   *  and returns the authoritative operation status for `operationId` if present in the snapshot (#1153). */
+  async checkOperationStatus(operationId: string): Promise<FetchedOperationStatus | null> {
+    const snapshot = await this.currentFresh();
+    return operationStatusOf(snapshot, operationId);
   }
 
   /** Extracts delivery status and decision timestamp from a taken decision response, tracking dispatching actions for async updates (item 363). */
@@ -1037,15 +1045,24 @@ export class HttpHost {
     const decidedAt = typeof decision.decidedAt === "number" && Number.isFinite(decision.decidedAt) && decision.decidedAt > 0 ? decision.decidedAt : this.now();
     if (choice !== "once") return { resolved_at: decidedAt };
     const action = typeof body.action === "string" ? body.action : undefined;
+    if (action === undefined) return { resolved_at: decidedAt };
+    const stage = deliveryStageOf(answered)?.stage;
     const detail = detailOf(approval.record.request);
     const line = detail.operationType === "line.message.push";
-    if (action === "failed") {
+    if (stage === "failed") {
       return { delivery: "failed", send_failed: t(line ? "card.sendRefusedLine" : "card.sendRefused"), resolved_at: decidedAt };
     }
-    if (action === "confirmed") return { delivery: "sent", resolved_at: decidedAt };
-    if (action === "unknown") return { delivery: "unknown", resolved_at: decidedAt };
+    if (stage === "delivered" || stage === "read") return { delivery: "sent", resolved_at: decidedAt };
+    if (stage === "unknown") {
+      // Keep tracking unknown actions (marked notified) so a later Check status read converges late success to one receipt (#1153).
+      if (this.forgotten === forgotten) {
+        const actionId = detail.actionId ?? approval.record.request.id;
+        this.trackApprovedAction(`${shop}\0${actionId}`, { askRef, line, notifiedUnknown: true });
+      }
+      return { delivery: "unknown", resolved_at: decidedAt };
+    }
     // Never track into a newer session if sign-out or stop occurred while the decision write was in flight (CodeRabbit rules 1 and 4).
-    if ((action === "approved" || action === "dispatching") && this.forgotten === forgotten) {
+    if (stage === "accepted" && this.forgotten === forgotten) {
       const actionId = detail.actionId ?? approval.record.request.id;
       this.trackApprovedAction(`${shop}\0${actionId}`, { askRef, line });
     }
@@ -1083,8 +1100,11 @@ export class HttpHost {
               ...(a.dispatchedAt !== null ? { at: a.dispatchedAt } : {}),
             });
           } else if (a.state === "unknown") {
-            this.approvedActions.delete(key);
-            this.emit({ event: "approval.delivery", bot: TEAM, request_id: tracked.askRef, delivery: "unknown" });
+            // Emit unknown once and keep tracking so late provider confirmation converges cleanly on Check status (#1153).
+            if (!tracked.notifiedUnknown) {
+              tracked.notifiedUnknown = true;
+              this.emit({ event: "approval.delivery", bot: TEAM, request_id: tracked.askRef, delivery: "unknown" });
+            }
           }
         }
       }

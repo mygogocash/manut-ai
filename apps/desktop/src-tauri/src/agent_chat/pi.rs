@@ -47,6 +47,10 @@ pub struct Pi {
     /// What the running turn used (item 247b): the tokens each of its assistant messages read and wrote, added up, and said once
     /// on its `turn.end`. None while no message of the turn said a whole count.
     turn_tokens: Option<(u64, u64)>,
+    /// Current model label from `get_state` / `set_model`, used as fallback on `model.call` (item 247c).
+    model: String,
+    /// Number of model calls emitted in the running turn (item 247c), reset when the turn ends.
+    turn_call_seq: u64,
     pending: HashMap<String, PiAsk>,
     /// tool calls started and not ended, by call id: (tool name, arguments). An approval dialog names its tool but no
     /// call, so the arguments of that tool's one running call are what Kit's dial reads (`ask_tool::pi_tool`)
@@ -310,6 +314,7 @@ impl Pi {
         if self.turn {
             self.turn = false;
             self.streaming = false;
+            self.turn_call_seq = 0;
             self.pending.clear();
             // a run takes its follow-ups before it ends; what is left was cleared by Stop
             self.waiting.all_dropped(st);
@@ -492,6 +497,9 @@ impl Adapter for Pi {
                 match what {
                     "get_state" => {
                         let model = d.get("model").map(|m| s(m, "name")).filter(|n| !n.is_empty() && n != "unknown").or_else(|| d.get("model").map(|m| s(m, "id")).filter(|n| n != "unknown")).unwrap_or_default();
+                        if !model.is_empty() {
+                            self.model = model.clone();
+                        }
                         self.session = s(d, "sessionId");
                         let mut f = json!({"agent_session": s(d, "sessionId"), "model": model});
                         let level = s(d, "thinkingLevel");
@@ -521,6 +529,9 @@ impl Adapter for Pi {
                     }
                     "set_model" => {
                         let label = pi_model(d)["label"].clone();
+                        if let Some(lbl) = label.as_str().filter(|l| !l.is_empty()) {
+                            self.model = lbl.to_string();
+                        }
                         st.emit(ev("session.info", json!({"model": label})));
                     }
                     "prompt" if s(d, "disposition") == "handled" => self.end(&mut st),
@@ -531,6 +542,7 @@ impl Adapter for Pi {
                 self.streaming = true;
                 if !self.turn {
                     self.turn = true;
+                    self.turn_call_seq = 0;
                     st.emit(ev("turn.start", json!({})));
                 }
             }
@@ -567,6 +579,19 @@ impl Adapter for Pi {
                         if let Some((i, o)) = pi_message_tokens(&m["usage"]) {
                             let (ti, to) = self.turn_tokens.unwrap_or((0, 0));
                             self.turn_tokens = Some((ti.saturating_add(i), to.saturating_add(o)));
+                            // item 247c: each assistant message_end is one model call; no baht/satang estimate
+                            self.turn_call_seq += 1;
+                            let raw_model = s(m, "model");
+                            let model = if !raw_model.is_empty() { raw_model } else { self.model.clone() };
+                            let mut f = json!({
+                                "call_id": format!("pi-call-{}", self.turn_call_seq),
+                                "input_tokens": i,
+                                "output_tokens": o,
+                            });
+                            if !model.is_empty() {
+                                f["model"] = Value::String(model);
+                            }
+                            st.emit(ev("model.call", f));
                         }
                     }
                     let text: String = match m.get("content") {
@@ -858,17 +883,23 @@ mod tests {
         let mut p = Pi::default();
         p.on_input(Input::send("x")).unwrap();
         p.on_line(r#"{"type":"agent_start"}"#);
-        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{"input":12,"output":40,"cacheRead":9000,"cacheWrite":300,"totalTokens":9352}}}"#);
-        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{}}}"#);
-        p.on_line(r#"{"type":"message_end","message":{"role":"user","content":"x","usage":{"input":999,"output":999}}}"#);
-        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop","usage":{"input":8,"output":20,"cacheRead":9312,"cacheWrite":0}}}"#);
+        let c1 = p.on_line(r#"{"type":"message_end","message":{"role":"assistant","model":"claude-sonnet-5","content":[],"stopReason":"toolUse","usage":{"input":12,"output":40,"cacheRead":9000,"cacheWrite":300,"totalTokens":9352}}}"#);
+        let c_empty = p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{}}}"#);
+        let c_user = p.on_line(r#"{"type":"message_end","message":{"role":"user","content":"x","usage":{"input":999,"output":999}}}"#);
+        let c2 = p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop","usage":{"input":8,"output":20,"cacheRead":9312,"cacheWrite":0}}}"#);
+        // item 247c: one model.call per assistant message with valid usage, none for empty/user, no satang
+        assert_eq!(of(&c1.events, "model.call"), [&json!({"event": "model.call", "call_id": "pi-call-1", "model": "claude-sonnet-5", "input_tokens": 9_312, "output_tokens": 40})]);
+        assert!(of(&c_empty.events, "model.call").is_empty());
+        assert!(of(&c_user.events, "model.call").is_empty());
+        assert_eq!(of(&c2.events, "model.call"), [&json!({"event": "model.call", "call_id": "pi-call-2", "input_tokens": 9_320, "output_tokens": 20})]);
         let st = p.on_line(r#"{"type":"agent_end"}"#);
         assert_eq!(st.events.iter().find(|e| s(e, "event") == "turn.end").unwrap(), &json!({"event": "turn.end", "outcome": "done", "usage": {"input_tokens": 18_632, "output_tokens": 60}}));
 
         // the next turn starts from nothing, and one whose counts are not whole says nothing rather than a guess
         p.on_input(Input::send("y")).unwrap();
         p.on_line(r#"{"type":"agent_start"}"#);
-        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop","usage":{"input":-1,"output":"3"}}}"#);
+        let c_bad = p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop","usage":{"input":-1,"output":"3"}}}"#);
+        assert!(of(&c_bad.events, "model.call").is_empty());
         let st = p.on_line(r#"{"type":"agent_end"}"#);
         assert_eq!(st.events.iter().find(|e| s(e, "event") == "turn.end").unwrap(), &json!({"event": "turn.end", "outcome": "done"}));
     }

@@ -1095,6 +1095,13 @@
         "event": "thinking"
       },
       {
+        "call_id": "msg_011CgxCJNQAdtCTAuM6GkBoC",
+        "event": "model.call",
+        "input_tokens": 33438,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
+      },
+      {
         "event": "delta",
         "text": "먼저 task"
       },
@@ -1138,6 +1145,13 @@
       },
       {
         "event": "thinking"
+      },
+      {
+        "call_id": "msg_011CgxCJjmoX66SXssGoe1Ub",
+        "event": "model.call",
+        "input_tokens": 37417,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
       },
       {
         "event": "delta",
@@ -1195,6 +1209,13 @@
         ]
       },
       {
+        "call_id": "msg_011CgxCK58PU7JzDU9i2gmtp",
+        "event": "model.call",
+        "input_tokens": 37673,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
+      },
+      {
         "event": "plan",
         "items": [
           {
@@ -1210,6 +1231,13 @@
             "text": "Update README.md with function list"
           }
         ]
+      },
+      {
+        "call_id": "msg_011CgxCKHR44Cr6fPjvFv2aF",
+        "event": "model.call",
+        "input_tokens": 37893,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
       },
       {
         "event": "delta",
@@ -1237,6 +1265,13 @@
         "text": "현재 파일 상태를 확인합니다."
       },
       {
+        "call_id": "msg_011CgxCKUgj4ZgXBzkf3MKWG",
+        "event": "model.call",
+        "input_tokens": 38102,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
+      },
+      {
         "detail": "/w/proj/calc.py",
         "event": "tool.start",
         "name": "read_file",
@@ -1257,6 +1292,13 @@
       },
       {
         "event": "thinking"
+      },
+      {
+        "call_id": "msg_011CgxCKhuD5nZZ8ES4LTHoV",
+        "event": "model.call",
+        "input_tokens": 38420,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 7
       },
       {
         "event": "delta",
@@ -1349,6 +1391,13 @@
         "tool_id": "toolu_018R4VtNV2z7XPnaDe6aHwGj"
       },
       {
+        "call_id": "msg_011CgxCL387NfHxyyXvW8e5g",
+        "event": "model.call",
+        "input_tokens": 38727,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 24
+      },
+      {
         "event": "tool.diff",
         "files": [
           {
@@ -1377,6 +1426,13 @@
       },
       {
         "event": "thinking"
+      },
+      {
+        "call_id": "msg_011CgxCLFUWg8rJbzfmdZw5K",
+        "event": "model.call",
+        "input_tokens": 39078,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 7
       },
       {
         "event": "plan",
@@ -1436,6 +1492,13 @@
         "text": "Task 2 시작 — `mul(a, b)` 추가."
       },
       {
+        "call_id": "msg_011CgxCLVE17frC1VfMmVEXD",
+        "event": "model.call",
+        "input_tokens": 39265,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
+      },
+      {
         "event": "plan",
         "items": [
           {
@@ -1488,6 +1551,13 @@
         "tool_id": "toolu_01Raz8bNpxDJ6up2p556ENC3"
       },
       {
+        "call_id": "msg_011CgxCLfFjwWzydWN7jqmbo",
+        "event": "model.call",
+        "input_tokens": 39435,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
+      },
+      {
         "event": "tool.diff",
         "files": [
           {
@@ -1534,6 +1604,13 @@
         ]
       },
       {
+        "call_id": "msg_011CgxCLsHJKjZsieMnLdz2i",
+        "event": "model.call",
+        "input_tokens": 39755,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
+      },
+      {
         "event": "tool.end",
         "ms": 0,
         "name": "",
@@ -1568,6 +1645,13 @@
         "event": "message",
         "id": "msg_011CgxCM1PTqeVubabzifmZa-0",
         "text": "Task 3 시작 — README.md 업데이트."
+      },
+      {
+        "call_id": "msg_011CgxCM1PTqeVubabzifmZa",
+        "event": "model.call",
+        "input_tokens": 39902,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
       },
       {
         "event": "plan",
@@ -1618,6 +1702,13 @@
         "tool_id": "toolu_01JU4yPuRXR4aeCwrpwoeiCK"
       },
       {
+        "call_id": "msg_011CgxCMAqEyN9o7V4JWi3rU",
+        "event": "model.call",
+        "input_tokens": 40069,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
+      },
+      {
         "event": "tool.diff",
         "files": [
           {
@@ -1660,6 +1751,13 @@
             "text": "Update README.md with function list"
           }
         ]
+      },
+      {
+        "call_id": "msg_011CgxCMQH7bgeLaVCBuQr3W",
+        "event": "model.call",
+        "input_tokens": 40368,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 21
       },
       {
         "event": "tool.end",
@@ -1794,6 +1892,13 @@
         "text": "3개 task 모두 완료.\n\n**calc.py** — `add`에 docstring 추가, `mul(a, b)` 함수 추가.  \n**README.md** — 함수 목록 한 줄(`add`, `sub`, `mul`) 추가."
       },
       {
+        "call_id": "msg_011CgxCMYJKkLo1xpfaJZLN7",
+        "event": "model.call",
+        "input_tokens": 40553,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
+      },
+      {
         "event": "turn.end",
         "outcome": "done",
         "usage": {
@@ -1863,6 +1968,13 @@
         "event": "thinking"
       },
       {
+        "call_id": "msg_011CgxBEMEFQvKoWmSmdc2LR",
+        "event": "model.call",
+        "input_tokens": 43605,
+        "model": "Fable 5.2",
+        "output_tokens": 4
+      },
+      {
         "detail": "todo task list",
         "event": "tool.start",
         "name": "ToolSearch",
@@ -1906,6 +2018,13 @@
       },
       {
         "event": "thinking"
+      },
+      {
+        "call_id": "msg_011CgxBEgDzfnbHKhZru8Vjv",
+        "event": "model.call",
+        "input_tokens": 48474,
+        "model": "Fable 5.2",
+        "output_tokens": 7
       },
       {
         "event": "thinking",
@@ -2280,6 +2399,13 @@
         "text": "All three edits are in and a quick import check passes (`add(2,3)=5`, `sub(5,2)=3`, `mul(4,3)=12`, docstring present).\n\n- [x] 1. Added `mul(a, b)` to `calc.py`, after `sub`\n- [x] 2. Gave `add` the docstring `\"\"\"Return the sum of a and b.\"\"\"`\n- [x] 3. Added `` Functions: `add(a, b)`, `sub(a, b)`, `mul(a, b)`. `` to `README.md`\n\nThis session has no todo tool, so the list was kept in the reply text rather than in a tool. Nothing is committed; both files are still untracked."
       },
       {
+        "call_id": "msg_011CgxBFDrGgT35eBJH3e57t",
+        "event": "model.call",
+        "input_tokens": 49907,
+        "model": "Fable 5.2",
+        "output_tokens": 220
+      },
+      {
         "event": "turn.end",
         "outcome": "done",
         "usage": {
@@ -2352,6 +2478,13 @@
         "text": "ok"
       },
       {
+        "call_id": "msg_011CgxCSwA8PJj4QvieUFGSi",
+        "event": "model.call",
+        "input_tokens": 33243,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 1
+      },
+      {
         "event": "turn.end",
         "outcome": "done",
         "usage": {
@@ -2389,6 +2522,13 @@
         "event": "message",
         "id": "msg_011CgxCT5bdoYPECTMphh8D1-0",
         "text": "NONE"
+      },
+      {
+        "call_id": "msg_011CgxCT5bdoYPECTMphh8D1",
+        "event": "model.call",
+        "input_tokens": 34480,
+        "model": "claude-sonnet-4-6",
+        "output_tokens": 5
       },
       {
         "event": "turn.end",
@@ -3022,6 +3162,13 @@
         "state": "running"
       },
       {
+        "call_id": "msg_011Cgyggpp3EqhfNDz1bU9Pm",
+        "event": "model.call",
+        "input_tokens": 41973,
+        "model": "Opus 5.5",
+        "output_tokens": 16
+      },
+      {
         "background": 1,
         "event": "session.info"
       },
@@ -3052,6 +3199,13 @@
         "event": "message",
         "id": "msg_011CgyghANX1LK3w2P7H297S-0",
         "text": "started"
+      },
+      {
+        "call_id": "msg_011CgyghANX1LK3w2P7H297S",
+        "event": "model.call",
+        "input_tokens": 42643,
+        "model": "Opus 5.5",
+        "output_tokens": 3
       },
       {
         "event": "turn.end",
@@ -3138,6 +3292,13 @@
         "text": "The subagent finished and reported WROTE, meaning it ran `echo gamma > c.txt` in `/w/proj`. I haven't opened `c.txt` to check its contents myself."
       },
       {
+        "call_id": "msg_011CgyghwqVNuJcSuJXgCmH4",
+        "event": "model.call",
+        "input_tokens": 43211,
+        "model": "Opus 5.5",
+        "output_tokens": 3
+      },
+      {
         "event": "turn.end",
         "outcome": "done",
         "usage": {
@@ -3218,6 +3379,13 @@
         "state": "running"
       },
       {
+        "call_id": "msg_011Cgygjb68Ug5QhSjEehySG",
+        "event": "model.call",
+        "input_tokens": 41979,
+        "model": "Opus 5.5",
+        "output_tokens": 16
+      },
+      {
         "background": 1,
         "event": "session.info"
       },
@@ -3245,6 +3413,13 @@
         "event": "tool.start",
         "name": "terminal",
         "tool_id": "toolu_0189DPFxsiNhvpaMvBxYZkQV"
+      },
+      {
+        "call_id": "msg_011CgygjtCH3TQHqAhLfyfCj",
+        "event": "model.call",
+        "input_tokens": 42625,
+        "model": "Opus 5.5",
+        "output_tokens": 16
       },
       {
         "command": "sleep 25",
@@ -3293,6 +3468,13 @@
             "/w/proj/d.txt"
           ]
         }
+      },
+      {
+        "call_id": "msg_011Cgygk4gJuvGVdvHFU22EX",
+        "event": "model.call",
+        "input_tokens": 42849,
+        "model": "Opus 5.5",
+        "output_tokens": 3
       },
       {
         "event": "delta",
@@ -3347,6 +3529,13 @@
         "event": "message",
         "id": "msg_011CgygmoXYEuSS5o51ZyuAf-0",
         "text": "subagent가 끝났고 `WROTE`를 반환했습니다. `echo delta > d.txt`를 실행했다는 보고입니다. 파일 내용은 직접 확인하지 않았습니다."
+      },
+      {
+        "call_id": "msg_011CgygmoXYEuSS5o51ZyuAf",
+        "event": "model.call",
+        "input_tokens": 43603,
+        "model": "Opus 5.5",
+        "output_tokens": 1
       },
       {
         "event": "turn.end",
@@ -3429,6 +3618,13 @@
         "state": "running"
       },
       {
+        "call_id": "msg_011CgygoXmKAaKF9BXVTQiDx",
+        "event": "model.call",
+        "input_tokens": 41934,
+        "model": "Opus 5.5",
+        "output_tokens": 16
+      },
+      {
         "background": 1,
         "event": "session.info"
       },
@@ -3459,6 +3655,13 @@
         "event": "message",
         "id": "msg_011CgygopnjveahW94FyDk7D-0",
         "text": "started"
+      },
+      {
+        "call_id": "msg_011CgygopnjveahW94FyDk7D",
+        "event": "model.call",
+        "input_tokens": 42558,
+        "model": "Opus 5.5",
+        "output_tokens": 3
       },
       {
         "event": "turn.end",
@@ -3591,6 +3794,13 @@
         "tool_id": "toolu_017ziwU5LiHWrEb3vmsmrbqu"
       },
       {
+        "call_id": "msg_011CgyyX95LfytFhCsJPNQya",
+        "event": "model.call",
+        "input_tokens": 39837,
+        "model": "Opus 5.5",
+        "output_tokens": 16
+      },
+      {
         "choices": [
           "deny",
           "once",
@@ -3632,6 +3842,13 @@
         "event": "message",
         "id": "msg_011CgyyXP2yRPP9F5kk2tNf5-0",
         "text": "started"
+      },
+      {
+        "call_id": "msg_011CgyyXP2yRPP9F5kk2tNf5",
+        "event": "model.call",
+        "input_tokens": 42499,
+        "model": "Opus 5.5",
+        "output_tokens": 3
       },
       {
         "event": "turn.end",
@@ -5139,6 +5356,13 @@
         "text": "<removed>"
       },
       {
+        "call_id": "msg_011CgwJP9XMiYDY6bVmXCJCH",
+        "event": "model.call",
+        "input_tokens": 46004,
+        "model": "Fable 5.2",
+        "output_tokens": 4
+      },
+      {
         "detail": "Read a.txt first line",
         "event": "tool.start",
         "name": "delegate_task",
@@ -5243,6 +5467,13 @@
       {
         "event": "thinking",
         "text": "<removed>"
+      },
+      {
+        "call_id": "msg_011CgwJQR9VAH1uDoGKDfv17",
+        "event": "model.call",
+        "input_tokens": 47561,
+        "model": "Fable 5.2",
+        "output_tokens": 3
       },
       {
         "event": "delta",
@@ -5357,6 +5588,13 @@
         "state": "running"
       },
       {
+        "call_id": "msg_011CgwJQp9Lc6NkJwqWYPoWN",
+        "event": "model.call",
+        "input_tokens": 47773,
+        "model": "Fable 5.2",
+        "output_tokens": 16
+      },
+      {
         "agent": "claude",
         "count": 1,
         "delegation": "claude-msg_011CgwJQp9Lc6NkJwqWYPoWN",
@@ -5423,6 +5661,13 @@
         "event": "message",
         "id": "msg_011CgwJRPASoxBAQfDG5FXDE-0",
         "text": "ok"
+      },
+      {
+        "call_id": "msg_011CgwJRPASoxBAQfDG5FXDE",
+        "event": "model.call",
+        "input_tokens": 48441,
+        "model": "Fable 5.2",
+        "output_tokens": 4
       },
       {
         "event": "turn.end",
@@ -6079,6 +6324,13 @@
         "used": 30769
       },
       {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-1",
+        "event": "model.call",
+        "input_tokens": 30667,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 102
+      },
+      {
         "agent": "codex",
         "count": 1,
         "delegation": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7",
@@ -6110,6 +6362,13 @@
         "used": 30860
       },
       {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-2",
+        "event": "model.call",
+        "input_tokens": 30790,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 70
+      },
+      {
         "agent": "codex",
         "count": 2,
         "delegation": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7",
@@ -6127,6 +6386,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 30903
+      },
+      {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-3",
+        "event": "model.call",
+        "input_tokens": 30882,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 21
       },
       {
         "agent": "codex",
@@ -6160,6 +6426,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 30984
+      },
+      {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-4",
+        "event": "model.call",
+        "input_tokens": 30963,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 21
       },
       {
         "event": "delta",
@@ -6252,6 +6525,13 @@
         "used": 31071
       },
       {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-5",
+        "event": "model.call",
+        "input_tokens": 31047,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 24
+      },
+      {
         "event": "delta",
         "text": "Do"
       },
@@ -6288,6 +6568,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 31238
+      },
+      {
+        "call_id": "codex-01a1ca24-43f9-7ca2-9131-22dfa42687b7-6",
+        "event": "model.call",
+        "input_tokens": 31105,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 133
       },
       {
         "event": "turn.end",
@@ -6486,6 +6773,13 @@
         "used": 30499
       },
       {
+        "call_id": "codex-01a1ca32-e30e-7312-bc08-818ebbf0e1b3-1",
+        "event": "model.call",
+        "input_tokens": 30395,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 104
+      },
+      {
         "agent": "codex",
         "count": 1,
         "delegation": "codex-01a1ca32-e30e-7312-bc08-818ebbf0e1b3",
@@ -6521,6 +6815,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 30543
+      },
+      {
+        "call_id": "codex-01a1ca32-e30e-7312-bc08-818ebbf0e1b3-2",
+        "event": "model.call",
+        "input_tokens": 30522,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 21
       },
       {
         "event": "delta",
@@ -6607,6 +6908,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 30648
+      },
+      {
+        "call_id": "codex-01a1ca32-e30e-7312-bc08-818ebbf0e1b3-3",
+        "event": "model.call",
+        "input_tokens": 30625,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 23
       },
       {
         "event": "turn.end",
@@ -7955,6 +8263,13 @@
         "tool_id": "toolu_01PKUmj2w7zBnDLEvHYMB2sh"
       },
       {
+        "call_id": "msg_q3",
+        "event": "model.call",
+        "input_tokens": 43546,
+        "model": "Fable 5.2",
+        "output_tokens": 16
+      },
+      {
         "command": "sleep 8",
         "event": "tool.end",
         "ms": 0,
@@ -7967,6 +8282,13 @@
         "event": "message",
         "id": "msg_q9-0",
         "text": "FIRST\nSECOND"
+      },
+      {
+        "call_id": "msg_q9",
+        "event": "model.call",
+        "input_tokens": 46538,
+        "model": "Fable 5.2",
+        "output_tokens": 11
       },
       {
         "event": "turn.end",
@@ -8107,9 +8429,23 @@
         "event": "session.info"
       },
       {
+        "call_id": "pi-call-1",
+        "event": "model.call",
+        "input_tokens": 82592,
+        "model": "claude-fable-5-1",
+        "output_tokens": 199
+      },
+      {
         "event": "message",
         "id": "pi-m1",
         "text": "I read this as a direct output request - print the numbers 1 to 80, one per line. I'll stop once the list is written.\n\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80"
+      },
+      {
+        "call_id": "pi-call-2",
+        "event": "model.call",
+        "input_tokens": 82807,
+        "model": "claude-fable-5-1",
+        "output_tokens": 6
       },
       {
         "event": "message",
@@ -9148,6 +9484,13 @@
         "text": "ch results."
       },
       {
+        "call_id": "pi-call-1",
+        "event": "model.call",
+        "input_tokens": 48038,
+        "model": "claude-fable-5-1",
+        "output_tokens": 2937
+      },
+      {
         "event": "message",
         "id": "pi-m1",
         "text": "I read this as a change-free delegation ask - init the todo, spawn one foreground task batch with the two named helpers, then summarize. I'll stop when both helper replies are in and the one-line summary is delivered.\n\nAsk: one foreground task batch with two helpers on a.txt - wanted: a FIRST_LINE reply, a LINE_COUNT reply, and a one-line summary, with nothing modified. For you: 0/2 done, nothing touched yet. Now: Spawn foreground batch of two helper tasks. Next: Give one-line summary of batch results."
@@ -9283,6 +9626,13 @@
       {
         "event": "delta",
         "text": "ary of batch results."
+      },
+      {
+        "call_id": "pi-call-2",
+        "event": "model.call",
+        "input_tokens": 51610,
+        "model": "claude-fable-5-1",
+        "output_tokens": 251
       },
       {
         "event": "message",
@@ -9462,6 +9812,13 @@
       {
         "event": "delta",
         "text": " and nothing was modified."
+      },
+      {
+        "call_id": "pi-call-3",
+        "event": "model.call",
+        "input_tokens": 52479,
+        "model": "claude-fable-5-1",
+        "output_tokens": 245
       },
       {
         "event": "message",
@@ -10188,6 +10545,13 @@
         "text": " explicit instruction.)"
       },
       {
+        "call_id": "pi-call-1",
+        "event": "model.call",
+        "input_tokens": 49916,
+        "model": "claude-fable-5-1",
+        "output_tokens": 1693
+      },
+      {
         "event": "message",
         "id": "pi-m1",
         "text": "I read this as a delegation test - spawn one foreground child named helper-single to read a.txt and return its first line, then relay the answer. I'll stop when the child's reply is echoed back in one line. (Skipping the todo tool per your explicit instruction.)"
@@ -10237,6 +10601,13 @@
       {
         "event": "delta",
         "text": ": alpha line"
+      },
+      {
+        "call_id": "pi-call-2",
+        "event": "model.call",
+        "input_tokens": 51665,
+        "model": "claude-fable-5-1",
+        "output_tokens": 15
       },
       {
         "event": "message",
@@ -10411,6 +10782,13 @@
         "used": 43368
       },
       {
+        "call_id": "codex-01a1ca26-95c2-7191-8d8c-d57571f05538-1",
+        "event": "model.call",
+        "input_tokens": 43308,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 60
+      },
+      {
         "event": "session.usage",
         "max": 353400,
         "used": 43368
@@ -10487,9 +10865,23 @@
         "used": 43551
       },
       {
+        "call_id": "codex-01a1ca26-b5b0-7d21-8c98-de25fb017b24-1",
+        "event": "model.call",
+        "input_tokens": 43495,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 56
+      },
+      {
         "event": "session.usage",
         "max": 353400,
         "used": 43611
+      },
+      {
+        "call_id": "codex-01a1ca26-b5b0-7d21-8c98-de25fb017b24-2",
+        "event": "model.call",
+        "input_tokens": 43610,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 1
       },
       {
         "event": "delta",
@@ -10541,6 +10933,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 43848
+      },
+      {
+        "call_id": "codex-01a1ca26-b5b0-7d21-8c98-de25fb017b24-3",
+        "event": "model.call",
+        "input_tokens": 43628,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 220
       },
       {
         "event": "delta",
@@ -10611,6 +11010,13 @@
         "event": "session.usage",
         "max": 353400,
         "used": 43926
+      },
+      {
+        "call_id": "codex-01a1ca26-b5b0-7d21-8c98-de25fb017b24-4",
+        "event": "model.call",
+        "input_tokens": 43907,
+        "model": "GPT-6.1-Sol",
+        "output_tokens": 19
       },
       {
         "event": "turn.end",
