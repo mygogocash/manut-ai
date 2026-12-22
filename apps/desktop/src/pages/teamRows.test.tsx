@@ -133,4 +133,20 @@ describe("the rows built from the store", () => {
     // the lead keeps answering while the others are held
     expect(rows.find((r) => r.name === "buddy")?.line?.kind).toBe("idle");
   });
+
+  it("marks a member stuck when their newest job failed or is unconfirmed, and idle again once a newer job finishes (item 359b)", async () => {
+    const store = await demoStore();
+    const rows = teamRows(store.getSnapshot(), {
+      canRestart: false,
+      jobs: [
+        job({ id: "a", bot: "nam", stage: "failed", at: at(9, 20) }),
+        job({ id: "b", bot: "ton", stage: "unconfirmed", at: at(9, 10) }),
+        job({ id: "c1", bot: "pim", stage: "failed", at: at(8, 0) }),
+        job({ id: "c2", bot: "pim", stage: "checked", at: at(9, 0) }),
+      ],
+    });
+    expect(rows.find((r) => r.name === "nam")).toMatchObject({ status: "stuck", line: { kind: "stuck", reason: "" } });
+    expect(rows.find((r) => r.name === "ton")).toMatchObject({ status: "stuck", line: { kind: "stuck", reason: "" } });
+    expect(rows.find((r) => r.name === "pim")).toMatchObject({ status: "idle", line: { kind: "idle", last: at(9, 0) } });
+  });
 });

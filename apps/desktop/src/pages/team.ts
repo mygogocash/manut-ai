@@ -2,7 +2,9 @@
 // it, its main chat, and the asks waiting on the person. The words are the design canvas's (StatesFaces.dc.html):
 // Needs you, Working, Could not finish and Idle, plus Not connected for a member the runtime cannot reach.
 import type { Bot } from "../lib/protocol";
+import type { JobRow } from "../runtime/mission";
 import { chatTarget, type Ask, type Chat } from "../state/store";
+import { failedJobOf } from "./memberWhy";
 
 export type MemberStatus = "paused" | "needs" | "offline" | "checking" | "working" | "stuck" | "idle";
 
@@ -10,14 +12,20 @@ export type MemberStatus = "paused" | "needs" | "offline" | "checking" | "workin
  *  of theirs waits (it keeps waiting, and Needs you still lists it). Then Needs you, because it is the one status that waits
  *  on the person. A member who cannot be reached is not working, whatever its last turn says. A member whose agent is still
  *  starting is Checking: its status is not known yet, and the page never guesses it (the team flow's Partial state: "its
- *  line reads Checking… and never guesses"). A turn the person stopped is not a failure to finish. */
-export function memberStatus(bot: Pick<Bot, "status" | "running" | "paused">, chat: Pick<Chat, "turn" | "lastTurn"> | undefined, asks: number): MemberStatus {
+ *  line reads Checking… and never guesses"). A member whose last turn ended in an error or whose newest job failed or is
+ *  unconfirmed (`failedJobOf`, item 359b) is stuck ("Needs a look"); a turn or job the person stopped is not a failure. */
+export function memberStatus(
+  bot: Pick<Bot, "status" | "running" | "paused">,
+  chat: Pick<Chat, "turn" | "lastTurn"> | undefined,
+  asks: number,
+  jobs?: readonly Pick<JobRow, "stage" | "at">[],
+): MemberStatus {
   if (bot.paused) return "paused";
   if (asks > 0) return "needs";
   if (bot.status === "offline") return "offline";
   if (bot.status === "starting") return "checking";
   if (bot.running || chat?.turn) return "working";
-  if (chat?.lastTurn?.outcome === "error") return "stuck";
+  if (chat?.lastTurn?.outcome === "error" || (jobs !== undefined && failedJobOf(jobs) !== null)) return "stuck";
   return "idle";
 }
 

@@ -1,7 +1,7 @@
 // How a task reads as a job, and a run as a member's work (work.ts, view.ts), as apps/api's own jobs list reads them
 // (workers.ts `jobOf`, `endingOf`): the member whose run has the job now, where it stands, and what its timing says.
 import { beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
 import { jobOf, stageOf, teamStateOf } from "./work";
@@ -104,6 +104,23 @@ describe("where a job stands", () => {
     const job = jobOf(snap([task({ attempts: [attempt({ id: "a0", claimedAt: T - 20_000 }), attempt({ outcome: "cancelled" })] })]), "t1");
     expect(job?.stage).toBe("cancelled");
     expect(job?.trace.map((s) => s.result)).toEqual(["pass", "stopped"]);
+  });
+
+  it("writes failed, lapsed, and cancelled step outcomes in plain localized words rather than raw codes (item 359b)", () => {
+    const budgeted = jobOf(snap([task({ attempts: [attempt({ outcome: "failed", reason: "budget" })] })]), "t1");
+    expect(budgeted?.trace[0]?.found).toBe(t("job.reason.budget"));
+
+    const timedOut = jobOf(snap([task({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null, deadline: T - 1 })] })]), "t1");
+    expect(timedOut?.trace[0]?.found).toBe(t("job.reason.deadline"));
+
+    const silent = jobOf(snap([task({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null, leaseUntil: T - 1 })] })]), "t1");
+    expect(silent?.trace[0]?.found).toBe(t("job.reason.silent"));
+
+    const removed = jobOf(snap([task({ attempts: [attempt({ outcome: "cancelled", reason: "member_off" })] })]), "t1");
+    expect(removed?.trace[0]?.found).toBe(t("job.reason.memberOff"));
+
+    const handed = jobOf(snap([task({ attempts: [attempt({ handedTo: "pim" })] })]), "t1");
+    expect(handed?.trace[0]?.found).toBe("→ pim");
   });
 });
 

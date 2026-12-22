@@ -2818,7 +2818,7 @@ type Identity = { kind: "line"; id: string } | { kind: "email"; address: string 
 
 type People = {
   tenant: string;
-  owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
+  owner: { name: string; account: OwnerAccountView | null; identity?: Identity };   // `identity`: owner's verified email on owner-only GET /v1/people when known (item 359b); omitted on admin views
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
     lastSeenAt: string | null;                    // newest session seenAt across open helper devices, or null when none (item 327b)
     hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
@@ -2851,10 +2851,10 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /v1/people` | none | `People` |
-| `POST /v1/people/invites/approval` | `{ name, identity }` | `{ request }`: an approval-core `message` ask for ten minutes (`action: "people.invite"`, `{ tenant, shopName, name, identity }`) after running the same invite preflight checks (`bad_identity`, `already_invited`, `already_helper`, `helper_limit`); nothing is invited yet (item 327b) |
+| `GET /v1/people` | none | `People` (includes `owner.identity` when the owner's verified email is known from an owner session, lifted session, or self-serve creation; omitted on `GET /v1/admin/people`, `GET /v1/people/security`, `GET /v1/people/devices`, exports, and audit logs; item 359b) |
+| `POST /v1/people/invites/approval` | `{ name, identity }` | `{ request }`: an approval-core `message` ask for ten minutes (`action: "people.invite"`, `{ tenant, shopName, name, identity }`) after running the same invite preflight checks (`bad_identity`, `is_owner`, `already_invited`, `already_helper`, `helper_limit`); nothing is invited yet (items 327b, 359b) |
 | `POST /v1/people/invites/approval/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner (`approval_not_found`, `approval_owner_mismatch`, `already_decided`, `approval_expired`) |
-| `POST /v1/people/invites` | `{ name, identity, approval? }` | `{ invite: InviteView, inviteUrl }`. When `approval` is named, the approved ask for the exact `name` and normalized `identity` is verified and consumed in the same `transactionSync` (`approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `approval_expired`, `approval_owner_mismatch`) |
+| `POST /v1/people/invites` | `{ name, identity, approval? }` | `{ invite: InviteView, inviteUrl }`; 409 `is_owner` when `identity` matches the owner's known email (item 359b). When `approval` is named, the approved ask for the exact `name` and normalized `identity` is verified and consumed in the same `transactionSync` (`approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `approval_expired`, `approval_owner_mismatch`) |
 | `POST /v1/people/invites/revoke` | `{ inviteId }` | `{ invite: InviteView }`; 404 `unknown_invite`; 409 `not_pending` |
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
@@ -3340,7 +3340,7 @@ type Team = {
   since: string | null;
   members: ("nam" | "pim" | "ton")[];  // the members on: none at first for a shop its owner makes (they add each); all three
                                        // for a shop kept from before, unless an operator's template turned on fewer
-  jobs: "safe_point";            // Pause everyone stops a running job at its next safe point (item 239)
+  jobs: "safe_point";            // Pause everyone, pausing a member, and removing a member stop running jobs at the next safe point (items 239, 359b)
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };

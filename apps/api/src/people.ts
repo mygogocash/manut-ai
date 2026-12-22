@@ -198,7 +198,7 @@ function tokenShop(pattern: RegExp, token: string): string | null {
 /// A helper's `sees` is what the owner lets them see now (item 237i), read from the shop's record in the same check as
 /// the session, never from the request.
 export type Caller =
-  | { role: "owner"; shop: string; accountId?: string }
+  | { role: "owner"; shop: string; accountId?: string; email?: string }
   | { role: "helper"; shop: string; helperId: string; name: string; sees: HelperSees };
 
 /// Whether `caller` may read what `access` opens: the owner always, a helper only once the owner turned that switch on
@@ -249,7 +249,8 @@ export async function callerOf(request: Request, env: PeopleEnv): Promise<Caller
     return json({ error: "unauthorized" }, 401);
   }
   const person = await signedInPerson(token, env);
-  return person ? { role: "owner", shop: person.tenant } : json({ error: "unauthorized" }, 401);
+  return person ? { role: "owner", shop: person.tenant, ...(person.email ? { email: person.email } : {}) }
+    : json({ error: "unauthorized" }, 401);
 }
 
 /// The owner of `shop`, for an owner session the shop's record holds under its linked account, or the refusal to send.
@@ -337,8 +338,9 @@ function awayView(state: PeopleState, names: Record<string, string>, nowMs: numb
 /// operator linked and how many devices have it open, every helper with how many devices they have open, every invite (a
 /// pending one with its link to copy), the cover, the notes helpers passed on, and the helpers who were removed, by
 /// name, so what they did can still be read with their name. The owner's account is shown by its link's id, never by
-/// the subject it signs in as.
-async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleView) {
+/// the subject it signs in as. On the owner's own route (`authority` present), `owner.identity` carries the owner's
+/// verified email when known so the invite form can warn live against self-invites (item 359b); admin views omit it.
+async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleView, authority?: OwnerAuthority) {
   const { state, names, devices, ownerAccount } = view;
   const nowMs = Date.now();
   const invites = await Promise.all(state.invites.map(async (invite) => {
@@ -346,10 +348,16 @@ async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleVie
     const url = shown.status === "pending" ? await inviteUrl(env, shop.tenant, invite) : null;
     return url ? { ...shown, inviteUrl: url } : shown;
   }));
+  const ownerEmail = authority ? (ownerAccount?.email ?? authority.ownerEmail) : undefined;
+  const ownerIdentity: Identity | undefined = ownerEmail ? { kind: "email", address: ownerEmail } : undefined;
   return {
     tenant: shop.tenant,
-    owner: { name: shop.ownerName, account: ownerAccount ? { id: ownerAccount.id, linkedAt: iso(ownerAccount.linkedAt),
-      devices: view.ownerDevices } : null },
+    owner: {
+      name: shop.ownerName,
+      account: ownerAccount ? { id: ownerAccount.id, linkedAt: iso(ownerAccount.linkedAt),
+        devices: view.ownerDevices } : null,
+      ...(ownerIdentity ? { identity: ownerIdentity } : {}),
+    },
     helpers: state.helpers.map((helper) => {
       let latestSeen = 0;
       for (const device of view.helperDevices) {
@@ -438,7 +446,7 @@ export async function peopleRoute(request: Request, url: URL, env: PeopleEnv, ct
   return change ? ownerRoute(request, url, env, change) : null;
 }
 
-type OwnerAuthority = { owner: string; ownerSessionHash?: string };
+type OwnerAuthority = { owner: string; ownerSessionHash?: string; ownerEmail?: string };
 type Write = (env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknown>, actor: AuditActor,
   authority?: OwnerAuthority) => Promise<Response>;
 
@@ -747,6 +755,7 @@ async function ownerRoute(request: Request, url: URL, env: PeopleEnv, change: Ch
     const authority: OwnerAuthority = {
       owner: caller.accountId ?? OWNER_SESSION,
       ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+      ...(caller.email ? { ownerEmail: caller.email } : {}),
     };
     if (!change) {
       const shop = await readShop(env, caller.shop);
@@ -809,8 +818,9 @@ async function createInvite(env: PeopleEnv, shop: PilotShopRecord, body: Record<
   if (!webOrigin) return json({ error: "not_configured", setting: "WEB_ORIGIN" }, 503);
   if (!usableSecret(env.APPROVAL_LINK_SECRET)) return json({ error: "not_configured", setting: "APPROVAL_LINK_SECRET" }, 503);
   const approvalFields = body.approval !== undefined && authority ? { approval: body.approval, ...authority } : {};
+  const ownerEmailField = authority?.ownerEmail ? { ownerEmail: authority.ownerEmail } : {};
   const response = await peopleCall(env, shop.tenant, "/people/invite", { inviteId: `inv-${crypto.randomUUID()}`,
-    identity, name, actor, ...approvalFields });
+    identity, name, actor, ...ownerEmailField, ...approvalFields });
   if (response.status !== 200) return answered(response);
   const { invite } = (await response.json()) as { invite: Invite };
   return json({ invite: inviteView(invite, name, Date.now()), inviteUrl: await inviteUrl(env, shop.tenant, invite) });
@@ -944,7 +954,8 @@ export async function openOwnerSession(env: PeopleEnv, person: SignedInPerson, s
   // The device's sign-in goes with it too, so signing this device out from Settings ends that sign-in (item 237u2).
   const response = await peopleCall(env, shop, "/people/open-owner-session", { subject: person.tenant,
     sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt,
-    ...(options.device ? { device: options.device } : {}), ...(person.signIn ? { signIn: person.signIn } : {}) });
+    ...(options.device ? { device: options.device } : {}), ...(person.signIn ? { signIn: person.signIn } : {}),
+    ...(person.email ? { email: person.email } : {}) });
   if (!response.ok) {
     await response.body?.cancel();
     return response.status === 403 ? "not_the_owner" : null;

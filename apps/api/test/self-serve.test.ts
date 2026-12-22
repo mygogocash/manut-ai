@@ -172,12 +172,24 @@ describe("making a shop of one's own", () => {
   });
 
   it("makes a shop for a person signed in by a code sent by email, too", async () => {
-    const person = await emailSignIn(`dao-${crypto.randomUUID()}@khaohom.example`);
+    const email = `dao-${crypto.randomUUID()}@khaohom.example`;
+    const person = await emailSignIn(email);
     expect(person.tenant).toMatch(/^email:/);
     const made = await make(person, shopBody("Khao Hom", "food"));
     expect(made.status).toBe(201);
     expect(await listed(person)).toEqual([{ id: made.body.shop.id, name: "Khao Hom", ownerName: "Dao", role: "owner",
       teamWaits: "not_counted_in" }]);
+    // Item 359b: the verified email is kept on the linked owner account for self-invite refusal, exposed only on
+    // GET /v1/people, and stripped from exports.
+    const headers = { authorization: `Bearer ${made.body.session.accessToken}` };
+    const peopleRes = await asSession<{ owner: { identity?: { kind: string; address: string } } }>(headers, "GET", "/v1/people");
+    expect(peopleRes.status).toBe(200);
+    expect(peopleRes.body.owner.identity).toEqual({ kind: "email", address: email });
+    const selfInvite = await asSession(headers, "POST", "/v1/people/invites", { name: "Dao", identity: { kind: "email", address: email.toUpperCase() } });
+    expect(selfInvite).toEqual({ status: 409, body: { error: "is_owner" } });
+    const exp = await asSession(headers, "GET", "/v1/tenant/export");
+    expect(exp.status).toBe(200);
+    expect(JSON.stringify(exp.body).toLowerCase()).not.toContain(email.toLowerCase());
   });
 
   it("links the owner in the very write that makes the shop, with its first session and every entry", async () => {

@@ -36,6 +36,7 @@ import {
   hoursReady,
   inviteLines,
   inviteReady,
+  isSelfInvite,
   nameOrHelper,
   nameTooLong,
   ownerLine,
@@ -315,7 +316,9 @@ function InviteRow({ i, p }: { i: ShopInvite; p: PeopleProps }) {
  *  and approves the invite approval card. A note says what the kind of account typed needs, because a LINE ID cannot be opened yet. */
 function InviteForm({ ask, p }: { ask: { name: string; contact: string; approval?: InviteApproval | null }; p: PeopleProps }) {
   const { ui, dispatch } = p;
-  const ready = inviteReady(ask.name, ask.contact);
+  const owner = p.state.kind === "ready" ? p.state.value.owner.identity : undefined;
+  const self = isSelfInvite(ask.contact, owner);
+  const ready = inviteReady(ask.name, ask.contact, owner);
   const cancel = () => (ask.approval && p.onDeclineInvite ? p.onDeclineInvite() : dispatch({ type: "cancel" }));
   const kind = contactKind(ask.contact);
   const long = nameTooLong(ask.name);
@@ -401,14 +404,23 @@ function InviteForm({ ask, p }: { ask: { name: string; contact: string; approval
           autoCorrect="off"
           spellCheck={false}
           disabled={ui.busy}
+          aria-invalid={self || undefined}
           onChange={(e) => dispatch({ type: "contact", text: e.target.value })}
           data-testid="people-contact"
         />
-        <span className="help">{t("people.form.contactHelp")}</span>
-        {kind && (
-          <span className="help note" data-testid="people-contact-note">
-            {kind === "line" ? t("people.form.lineNote") : t("people.form.emailNote")}
+        {self ? (
+          <span className="help err" role="alert" data-testid="people-contact-self">
+            {t("people.err.self")}
           </span>
+        ) : (
+          <>
+            <span className="help">{t("people.form.contactHelp")}</span>
+            {kind && (
+              <span className="help note" data-testid="people-contact-note">
+                {kind === "line" ? t("people.form.lineNote") : t("people.form.emailNote")}
+              </span>
+            )}
+          </>
         )}
       </div>
       <p>{t("people.form.can", { name: ask.name.trim() || t("people.form.aHelper") })}</p>
