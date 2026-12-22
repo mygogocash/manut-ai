@@ -49,7 +49,6 @@ import {
   clearMobileHomeContexts,
   clearMobileWorkspaceDrafts,
   keepMobileHomeContext,
-  mobileSafeExcerpt,
   mobileShopDisambiguator,
   resolveMobileHomeContext,
   type MobileHomeContext,
@@ -72,6 +71,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import { ApiError, type ApiMode, type PilotApi, type WebShop } from "../api";
 import { detailOf } from "./asks";
+import { askParts } from "./AskCard";
 import { customizeApi, readBudget, scheduledApi, type WebBudget } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import type { Ask } from "./needs";
@@ -482,7 +482,8 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, unsupportedRoute, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks: givenAsks, account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, unsupportedRoute, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+  const asks = givenAsks ?? [];
   const w = s.shell;
   const [routeCheck, clearUnsupportedRoute] = useUnsupportedRoute(linkedChat, unsupportedRoute);
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
@@ -799,13 +800,28 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
   // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
   // is started from the Manut tab (item 338).
-  // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
-  // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
-  // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
-  const brief = signedIn ? briefCardOf(feed, briefNow, dismissed) : null;
+  // The morning brief is item 350a's: today's daily summary belongs solely to the ready workspace the person owns
+  // (brief.ts `useBriefFeed`), so it must never bleed into a helper workspace or a different owned workspace.
+  const briefOwnerId = shops.find((one) => one.role === "owner" && one.ready)?.id ?? null;
+  const activeOwnsBrief =
+    !active || (active.role === "owner" && (briefOwnerId === null || active.id === briefOwnerId));
+  const brief = signedIn && activeOwnsBrief ? briefCardOf(feed, briefNow, dismissed) : null;
   const deck: HomeCard[] = brief
     ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
     : [];
+  // Scope Home waiting counts and oldest ask strictly to the active selected workspace so switching to a helper
+  // workspace never shows another workspace's waiting count or LINE approval text. When a standalone unit test omits
+  // `asks`, fall back to `home` only for the default owned workspace (never for a helper or non-default workspace).
+  const activeAsks = active && givenAsks !== undefined ? givenAsks.filter((ask) => ask.shop.id === active.id) : null;
+  const scopeFallsBackToGlobal = !active || (active.role === "owner" && active.id === defaultWorkspace(shops)?.id);
+  const activeWaiting =
+    activeAsks !== null ? activeAsks.length : scopeFallsBackToGlobal ? (home?.waiting ?? 0) : 0;
+  const activeOldest =
+    activeAsks !== null
+      ? (activeAsks[0] ? askParts(s, activeAsks[0]).consequence : null)
+      : scopeFallsBackToGlobal
+        ? (home?.oldest ?? null)
+        : null;
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const webShopId = active?.id ?? "workspace";
   const webShopName = active?.name ?? account?.workspace ?? w.home;
@@ -817,7 +833,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       )
     : null;
   const isOffline = Boolean(notes);
-  const webHasReturning = Boolean((home?.waiting ?? 0) > 0 || brief !== null || (asks?.length ?? 0) > 0);
+  const webHasReturning = Boolean(activeWaiting > 0 || brief !== null);
   const webLiveContext: MobileHomeContext | null =
     view === "today" && signedIn && home
       ? {
@@ -831,30 +847,31 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             disambiguator: webDisambiguator,
           },
           counts: {
-            waitingJobs: home.waiting,
-            openDecisions: home.waiting,
+            waitingJobs: activeWaiting,
+            openDecisions: activeWaiting,
             unreadResults: brief ? 1 : 0,
           },
           kind: webHasReturning ? "returning" : "empty",
-          currentThread: webHasReturning
-            ? {
-                title: home.oldest ?? w.manut,
-                target: { shopId: webShopId, chatKey: "manut" },
-                onOpen: () => go("chat"),
-              }
-            : null,
-          signedReply: brief ? { senderName: w.manut, excerpt: mobileSafeExcerpt(brief.text) } : null,
-          nextAction:
-            home.waiting > 0
-              ? { label: s.tabs.needs, onRun: () => go("needs") }
-              : webHasReturning
-                ? { label: w.manut, onRun: () => go("chat") }
-                : null,
-          reviewRoute: {
-            label: s.tabs.needs,
-            count: home.waiting,
-            onOpen: () => go("needs"),
-          },
+          // Avoid repeating the oldest approval consequence already rendered by `phone-home-needs` above, and avoid
+          // repeating the Morning Brief text already rendered by the dismissable deck card below.
+          currentThread:
+            webHasReturning && !(activeWaiting > 0 && activeOldest !== null)
+              ? {
+                  title: w.manut,
+                  target: { shopId: webShopId, chatKey: "manut" },
+                  onOpen: () => go("chat"),
+                }
+              : null,
+          signedReply: null,
+          nextAction: webHasReturning ? { label: w.manut, onRun: () => go("chat") } : null,
+          reviewRoute:
+            activeWaiting > 0
+              ? {
+                  label: s.tabs.needs,
+                  count: activeWaiting,
+                  onOpen: () => go("needs"),
+                }
+              : null,
           starter: webHasReturning
             ? null
             : {
@@ -899,15 +916,20 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (latestWebHome.current && !isOffline && latestWebHome.current.kind === "returning") {
       keepMobileHomeContext(latestWebHome.current);
     }
-  }, [signedIn, isOffline, webShopId, webHasReturning, home?.waiting, home?.oldest, brief?.id]);
+  }, [signedIn, isOffline, webShopId, webHasReturning, activeWaiting, activeOldest, brief?.id]);
+  // Top Needs you banner shows the cross-workspace inbox on the default owned workspace (matching Needs you / drawer
+  // badges), but scopes strictly to the active workspace whenever a helper or non-default workspace is selected so
+  // another workspace's requests never appear while viewing a helper workspace.
+  const bannerWaiting = scopeFallsBackToGlobal ? (home?.waiting ?? 0) : activeWaiting;
+  const bannerOldest = scopeFallsBackToGlobal ? (home?.oldest ?? null) : activeOldest;
   const homeView =
     view === "today" && signedIn && home ? (
       <HomeScreen
         words={homeWords}
         greeting={s.greeting(partOfDay(Date.now()), null)}
         name={greetName(home.name)}
-        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
-        clear={home.read && home.waiting === 0}
+        needs={bannerWaiting > 0 && bannerOldest !== null ? { count: bannerWaiting, title: bannerOldest } : null}
+        clear={home.read && bannerWaiting === 0}
         deck={deck}
         open={(to) => {
           if (to.kind === "feed") go("chat");

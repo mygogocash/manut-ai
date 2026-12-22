@@ -645,7 +645,11 @@ pub fn photo_read_capability() -> PhotoReadCapability {
 
 /// Issues a scoped single-use grant bound to one job and canonical folder. Never includes paths in error strings.
 #[tauri::command]
-pub async fn photo_read_grant_issue(req: IssueGrantRequest) -> Result<IssuedGrant, String> {
+pub async fn photo_read_grant_issue(
+    webview: tauri::Webview,
+    req: IssueGrantRequest,
+) -> Result<IssuedGrant, String> {
+    crate::main_window_only(webview.label())?;
     tauri::async_runtime::spawn_blocking(move || {
         global_store()
             .issue(req)
@@ -657,7 +661,11 @@ pub async fn photo_read_grant_issue(req: IssueGrantRequest) -> Result<IssuedGran
 
 /// Atomically consumes a single-use grant once and returns minimal photo metadata only (never raw images or full paths).
 #[tauri::command]
-pub async fn photo_read_grant_consume(req: ConsumeGrantRequest) -> Result<PhotoReadOutcome, String> {
+pub async fn photo_read_grant_consume(
+    webview: tauri::Webview,
+    req: ConsumeGrantRequest,
+) -> Result<PhotoReadOutcome, String> {
+    crate::main_window_only(webview.label())?;
     tauri::async_runtime::spawn_blocking(move || {
         global_store()
             .consume(req)
@@ -669,7 +677,11 @@ pub async fn photo_read_grant_consume(req: ConsumeGrantRequest) -> Result<PhotoR
 
 /// Revokes a grant, closes a job, or revokes all active photo-read grants.
 #[tauri::command]
-pub async fn photo_read_grant_revoke(req: RevokeGrantRequest) -> Result<RevokeGrantOutcome, String> {
+pub async fn photo_read_grant_revoke(
+    webview: tauri::Webview,
+    req: RevokeGrantRequest,
+) -> Result<RevokeGrantOutcome, String> {
+    crate::main_window_only(webview.label())?;
     tauri::async_runtime::spawn_blocking(move || global_store().revoke(req))
         .await
         .map_err(|_| GrantError::ReadFailed.code().to_string())
@@ -1105,5 +1117,29 @@ mod tests {
         assert_eq!(store.consume(parsed_consume).unwrap_err(), GrantError::Expired);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_main_window_can_issue_consume_or_revoke_photo_read_grants() {
+        assert_eq!(crate::main_window_only("main"), Ok(()));
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            assert_eq!(crate::main_window_only(label), Err("main_only".into()), "{label}");
+        }
+        let src = include_str!("photo_read_grant.rs");
+        for command in [
+            "pub async fn photo_read_grant_issue(",
+            "pub async fn photo_read_grant_consume(",
+            "pub async fn photo_read_grant_revoke(",
+        ] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let guard = body
+                .find("crate::main_window_only(webview.label())?;")
+                .unwrap_or_else(|| panic!("{command} does not guard against non-main webviews"));
+            assert!(
+                guard < body.find("spawn_blocking").unwrap(),
+                "{command} guards after spawn_blocking"
+            );
+        }
     }
 }

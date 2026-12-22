@@ -107,6 +107,28 @@ export function HomeScreen(props: HomeScreenProps) {
   useLayoutEffect(() => {
     if (!stop && deckList.current && document.activeElement === deckList.current) deckTitle.current?.focus({ preventScroll: true });
   }, [stop]);
+  const ws = props.workspaceContext ?? null;
+  // Deduplicate returning-context pieces already shown on Home: the oldest approval title in `phone-home-needs`,
+  // a brief summary already drawn in `deck`, and a `nextAction` button whose label duplicates `reviewRoute` beside it.
+  const showCurrentThread = Boolean(
+    ws?.currentThread && !(needs && ws.currentThread.title.trim() === needs.title.trim()),
+  );
+  const showSignedReply = Boolean(
+    ws?.signedReply &&
+      !deck.some((card) => {
+        if (!card.text) return false;
+        const cardText = card.text.replace(/\s+/g, " ").trim();
+        const excerpt = ws.signedReply!.excerpt.replace(/\s+/g, " ").replace(/…$/, "").trim();
+        return excerpt.length > 0 && (cardText === excerpt || cardText.startsWith(excerpt));
+      }),
+  );
+  const showNextAction = Boolean(
+    ws?.nextAction &&
+      !(ws.reviewRoute && ws.nextAction.label.trim() === ws.reviewRoute.label.trim()) &&
+      !(showCurrentThread && ws.currentThread && ws.nextAction.label.trim() === ws.currentThread.title.trim()),
+  );
+  const showReviewRoute = Boolean(ws?.reviewRoute);
+  const showReturningCard = showCurrentThread || showSignedReply || showNextAction || showReviewRoute;
   return (
     <div className="pf-scroll">
       <div className="pf-page hs-page" data-testid="home">
@@ -231,51 +253,55 @@ export function HomeScreen(props: HomeScreenProps) {
               </div>
             )}
             {props.workspaceContext.kind === "returning" ? (
-              <div className="hs-ws-card" data-testid="mobile-returning">
-                {props.workspaceContext.currentThread && (
-                  <button
-                    type="button"
-                    className="hs-ws-thread"
-                    onClick={props.workspaceContext.currentThread.onOpen}
-                    data-testid="mobile-current-thread"
-                  >
-                    <span className="hs-ws-thread-title">{props.workspaceContext.currentThread.title}</span>
-                  </button>
-                )}
-                {props.workspaceContext.signedReply && (
-                  <div className="hs-ws-reply" data-testid="mobile-signed-reply">
-                    <span className="hs-ws-reply-by">{props.workspaceContext.signedReply.senderName}</span>
-                    <span className="hs-ws-reply-text">{props.workspaceContext.signedReply.excerpt}</span>
-                  </div>
-                )}
-                <div className="hs-ws-acts">
-                  {props.workspaceContext.nextAction && (
+              showReturningCard && (
+                <div className="hs-ws-card" data-testid="mobile-returning">
+                  {showCurrentThread && props.workspaceContext.currentThread && (
                     <button
                       type="button"
-                      className="hs-ws-btn primary"
-                      onClick={props.workspaceContext.nextAction.onRun}
-                      data-testid="mobile-next-action"
+                      className="hs-ws-thread"
+                      onClick={props.workspaceContext.currentThread.onOpen}
+                      data-testid="mobile-current-thread"
                     >
-                      {props.workspaceContext.nextAction.label}
+                      <span className="hs-ws-thread-title">{props.workspaceContext.currentThread.title}</span>
                     </button>
                   )}
-                  {props.workspaceContext.reviewRoute && (
-                    <button
-                      type="button"
-                      className="hs-ws-btn"
-                      onClick={props.workspaceContext.reviewRoute.onOpen}
-                      data-testid="mobile-review-route"
-                    >
-                      <span>{props.workspaceContext.reviewRoute.label}</span>
-                      {props.workspaceContext.reviewRoute.count > 0 && (
-                        <span className="hs-ws-count" data-testid="mobile-review-count">
-                          {props.workspaceContext.reviewRoute.count}
-                        </span>
+                  {showSignedReply && props.workspaceContext.signedReply && (
+                    <div className="hs-ws-reply" data-testid="mobile-signed-reply">
+                      <span className="hs-ws-reply-by">{props.workspaceContext.signedReply.senderName}</span>
+                      <span className="hs-ws-reply-text">{props.workspaceContext.signedReply.excerpt}</span>
+                    </div>
+                  )}
+                  {(showNextAction || showReviewRoute) && (
+                    <div className="hs-ws-acts">
+                      {showNextAction && props.workspaceContext.nextAction && (
+                        <button
+                          type="button"
+                          className="hs-ws-btn primary"
+                          onClick={props.workspaceContext.nextAction.onRun}
+                          data-testid="mobile-next-action"
+                        >
+                          {props.workspaceContext.nextAction.label}
+                        </button>
                       )}
-                    </button>
+                      {showReviewRoute && props.workspaceContext.reviewRoute && (
+                        <button
+                          type="button"
+                          className="hs-ws-btn"
+                          onClick={props.workspaceContext.reviewRoute.onOpen}
+                          data-testid="mobile-review-route"
+                        >
+                          <span>{props.workspaceContext.reviewRoute.label}</span>
+                          {props.workspaceContext.reviewRoute.count > 0 && (
+                            <span className="hs-ws-count" data-testid="mobile-review-count">
+                              {props.workspaceContext.reviewRoute.count}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
+              )
             ) : (
               props.workspaceContext.starter && (
                 <button

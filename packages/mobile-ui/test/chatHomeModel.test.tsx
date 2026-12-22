@@ -373,4 +373,49 @@ describe("HomeScreen Thai-first workspace surface inside MobileShell", () => {
     fireEvent.click(screen.getByTestId("mobile-review-route"));
     expect(onReview).toHaveBeenCalledTimes(1);
   });
+
+  it("deduplicates repeated approval title, Morning Brief deck text, and identical adjacent Needs you buttons", () => {
+    const briefText = "Practice summary: yesterday Nam answered 6 customer questions and Pim drafted one post.";
+    render(
+      <HomeScreen
+        words={f}
+        greeting="Good morning"
+        name="Fon"
+        needs={{ count: 6, title: "Sends a reply to a customer on LINE. It can't be unsent." }}
+        open={noop}
+        deck={[{ id: "brief-1", source: "cloud", title: "Morning brief", text: briefText, go: { kind: "feed" } }]}
+        clear={false}
+        openNeeds={noop}
+        workspaceContext={makeContext({
+          scope: {
+            shopId: "shop-a",
+            shopName: "Northlight Studio",
+            role: "owner",
+            refreshSeq: 1,
+            refreshedAt: Date.now(),
+            status: "live",
+            disambiguator: null,
+          },
+          counts: { waitingJobs: 6, openDecisions: 6, unreadResults: 1 },
+          kind: "returning",
+          currentThread: {
+            title: "Sends a reply to a customer on LINE. It can't be unsent.",
+            target: { shopId: "shop-a", chatKey: "manut" },
+            onOpen: noop,
+          },
+          signedReply: { senderName: "Manut", excerpt: briefText },
+          nextAction: { label: "Needs you", onRun: noop },
+          reviewRoute: { label: "Needs you", count: 6, onOpen: noop },
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText("Sends a reply to a customer on LINE. It can't be unsent.")).toHaveLength(1);
+    expect(screen.queryByTestId("mobile-current-thread")).toBeNull();
+    expect(screen.getAllByText(briefText)).toHaveLength(1);
+    expect(screen.queryByTestId("mobile-signed-reply")).toBeNull();
+    expect(screen.queryByTestId("mobile-next-action")).toBeNull();
+    expect(screen.getByTestId("mobile-review-route").textContent).toContain("Needs you");
+    expect(screen.getByTestId("mobile-review-count").textContent).toBe("6");
+  });
 });

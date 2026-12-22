@@ -40,25 +40,28 @@ describe("Settings visual polish in settings.css", () => {
     expect(switchBeforeOverrides).toEqual([]);
   });
 
-  it("distributes segmented Theme and Text size buttons evenly across their full-width track", () => {
+  it("distributes segmented Theme and Text size buttons across their full-width track and wraps whole words cleanly at 150%", () => {
     const track = mergedDecls(settingsRules, ".pm-stack .ui-modes");
     expect(track).toMatchObject({
       width: "100%",
+      "flex-wrap": "wrap",
       height: "auto",
       "min-height": "44px",
+      "border-radius": "var(--rad-lg)",
     });
 
     const option = mergedDecls(settingsRules, ".pm-stack .ui-mode");
     expect(option).toMatchObject({
-      flex: "1 1 0",
+      flex: "1 0 auto",
       display: "inline-flex",
       "align-items": "center",
       "justify-content": "center",
       "text-align": "center",
+      "max-width": "100%",
       "min-height": "44px",
       height: "auto",
       "white-space": "normal",
-      "overflow-wrap": "anywhere",
+      "overflow-wrap": "break-word",
     });
   });
 
