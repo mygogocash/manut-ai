@@ -10,6 +10,12 @@
    chat is its .pane, 3 1 440px, and the pane its .side2, 3 1 380px). The columns are what the session view has, not the window: the
    side menu and the Plans panel take theirs first, so the pane goes by its own container. When it is too narrow for both the pane goes
    under the chat, as the canvas's .side2 does under 920px, with a height and a scroll of its own, so the chat keeps the rest. */
+.ss-lane-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
 .ss-lane {
   flex: 1;
   min-width: 0;
@@ -17,6 +23,13 @@
   display: flex;
   flex-direction: column;
   container: lane / inline-size;
+}
+/* Header toggle for the owner's preview pane in the Simple view (item 372): matches the kit button beside it. */
+.ss-owner-preview-toggle {
+  flex: none;
+}
+.ss-owner-preview-toggle.on {
+  background: var(--aui-subtle);
 }
 .ss-lane-body {
   flex: 1;

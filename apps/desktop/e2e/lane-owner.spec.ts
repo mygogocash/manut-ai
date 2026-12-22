@@ -575,10 +575,214 @@ test.describe("the lane's own window", () => {
   });
 });
 
+// ---- the owner's preview in the Simple view (item 372) --------------------------------------------------------------------------------
+
+test.describe("the owner's preview in the Simple view", () => {
+  const PREVIEW_URL = "http://localhost:5173/";
+  type PreviewCall = { op: string; dir?: string; url?: string };
+  const previewCalls = (page: Page) => page.evaluate(() => ((window as any).__manutPreviewCalls ?? []) as PreviewCall[]);
+  const previewOps = async (page: Page) => (await previewCalls(page)).map((c) => c.op);
+
+  async function setupPreview(page: Page, mode: string = "serve") {
+    await page.route("http://localhost:5173/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body><main><h1>Order form preview</h1><p>Click through the page Kit made.</p></main></body></html>",
+      }),
+    );
+    await page.addInitScript(
+      ([root, repo, m]) => {
+        localStorage.removeItem("manut.kit.projects");
+        localStorage.removeItem("manut.lane.ownerPreview");
+        localStorage.setItem("manut.secondWindow", "on");
+        const w = window as any;
+        w.__manutBranches = { [root]: "main" };
+        w.__manutMockTaken = [];
+        w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+        w.__manutMockPreview = { projects: {}, mode: m, delay: 300, readError: null, startWait: 60_000 };
+      },
+      [ROOT, REPO, mode] as const,
+    );
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await page.reload();
+  }
+
+  test("lets an owner open, start, view, reload, open in browser, hide, and stop the preview without auto-starting or developer clutter", async ({ page }) => {
+    await setupPreview(page);
+    await laneOpen(page);
+
+    const toggle = head(page).getByTestId("owner-preview-toggle");
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("owner-preview-pane")).toHaveCount(0);
+    // Nothing starts until the owner clicks Start preview.
+    expect(await previewOps(page)).not.toContain("start");
+
+    await toggle.click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+    await expect(previewPane).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Start preview");
+    expect(await previewOps(page)).not.toContain("start");
+
+    // Zero developer clutter inside the Simple view preview pane.
+    const paneText = await previewPane.innerText();
+    for (const clutter of ["pnpm", "vite", "PROMPTPAY_ID", "STRIPE_SECRET_KEY", "kit/"]) {
+      expect(paneText, clutter).not.toContain(clutter);
+    }
+    await expect(page.getByTestId("lane-pane")).toHaveCount(0);
+    await expect(page.getByTestId("lane-design-toggle")).toHaveCount(0);
+
+    // Clicking Start preview runs the lane preview and shows the titled sandboxed iframe.
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("Preview is ready.");
+    const frame = previewPane.getByTestId("owner-preview-frame");
+    await expect(frame).toBeVisible();
+    await expect(frame).toHaveAttribute("src", PREVIEW_URL);
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+    await expect(frame).toHaveAttribute("title", /Preview of Add a PromptPay QR to the checkout/);
+    await expect(frame.contentFrame().getByRole("heading", { name: "Order form preview" })).toBeVisible();
+
+    // Open in browser hands the loopback address to the host opener.
+    await previewPane.getByTestId("owner-preview-open").click();
+    await expect.poll(async () => (await previewCalls(page)).filter((c) => c.op === "open")).toEqual([{ op: "open", url: PREVIEW_URL }]);
+
+    // Hiding the preview pane while running returns focus to the header toggle and surfaces header Stop so nothing runs unseen.
+    await previewPane.getByTestId("owner-preview-close").click();
+    await expect(previewPane).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(head(page).getByTestId("owner-preview")).toHaveAttribute("data-state", "running");
+    await expect(head(page).getByTestId("owner-preview-stop")).toBeVisible();
+
+    // Reopening restores the live preview; Escape closes it and restores focus to the toggle.
+    await toggle.click();
+    await expect(previewPane).toBeVisible();
+    await previewPane.getByTestId("owner-preview-stop").focus();
+    await page.keyboard.press("Escape");
+    await expect(previewPane).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+
+    // Stopping from the header stops the preview; reopening shows Stopped with Start preview and no iframe.
+    await head(page).getByTestId("owner-preview-stop").click();
+    await expect(head(page).getByTestId("owner-preview")).toHaveCount(0);
+    await toggle.click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("Preview stopped.");
+    await expect(previewPane.getByTestId("owner-preview-frame")).toHaveCount(0);
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Start preview");
+  });
+
+  test("shows plain owner messages on start failure, crash, and unsafe scripts without exposing exit codes or logs", async ({ page }) => {
+    await setupPreview(page, "refuse:missing:pnpm");
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+
+    // Refused start shows plain message and allows retry.
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("A tool needed for this preview is not installed on this computer.");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Try again");
+
+    // Crash shows plain message with no exit code, stack trace, or secret values.
+    await page.evaluate(() => {
+      (window as any).__manutMockPreview.mode = "crash";
+    });
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("The preview stopped on its own.");
+    const crashText = await previewPane.innerText();
+    expect(crashText).not.toContain("exit 1");
+    expect(crashText).not.toContain("Cannot find module");
+    expect(crashText).not.toContain("sk-FAKE");
+
+    // A project whose scripts look like they deploy or publish offers no Start button.
+    await page.evaluate(() => {
+      (window as any).__manutMockPreview.projects = new Proxy(
+        {},
+        { get: () => ({ packageJson: JSON.stringify({ scripts: { dev: "vite", predev: "vercel deploy --prod" } }), files: ["package.json"], envExample: null }) },
+      );
+      (window as any).__manutMockPreview.mode = "serve";
+    });
+    // Closing and reopening triggers a fresh read of the lane folder.
+    await previewPane.getByTestId("owner-preview-close").click();
+    await head(page).getByTestId("owner-preview-toggle").click();
+    await expect(previewPane.getByTestId("owner-preview-none")).toHaveText("This preview cannot be started safely.");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveCount(0);
+  });
+
+  test("keeps a running preview alive across Simple and Developer view switches and stacks cleanly in a narrow window", async ({ page }) => {
+    await setupPreview(page);
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-frame")).toBeVisible();
+
+    // Switching to Developer view shows the same running preview on the Preview chip without restarting it.
+    await switchTo(page, "developer");
+    await expect(page.getByTestId("owner-preview-pane")).toHaveCount(0);
+    await page.getByTestId("lane-chip-preview").click();
+    await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${PREVIEW_URL}`);
+    expect((await previewOps(page)).filter((op) => op === "start")).toHaveLength(1);
+
+    // Switching back to Simple view keeps the preview pane open and running.
+    await switchTo(page, "owner");
+    await expect(previewPane.getByTestId("owner-preview-frame")).toBeVisible();
+
+    // Narrow viewport stacks the preview under the chat with no horizontal overflow.
+    await page.setViewportSize({ width: 760, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const chatBox = (await lane(page).locator(".ss-chat").boundingBox())!;
+    const paneBox = (await previewPane.boundingBox())!;
+    expect(paneBox.y).toBeGreaterThanOrEqual(chatBox.y + chatBox.height - 2);
+  });
+});
+
 // ---- pictures -------------------------------------------------------------------------------------------------------------------------
 
 test.describe("pictures", () => {
   test.skip(!SHOTS, "MANUT_SHOTS=<dir> keeps the pictures");
+
+  test("the owner's preview in Simple view, dark, light, and narrow", async ({ page }) => {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.route("http://localhost:5173/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body style='font-family:system-ui;padding:24px;color:#111'><h2>Order form</h2><p>PromptPay QR checkout ready to try.</p><button style='padding:8px 14px;border-radius:8px;border:1px solid #ccc'>Place order</button></body></html>",
+      }),
+    );
+    await page.addInitScript(
+      ([root, repo]) => {
+        localStorage.removeItem("manut.kit.projects");
+        localStorage.removeItem("manut.lane.ownerPreview");
+        const w = window as any;
+        w.__manutBranches = { [root]: "main" };
+        w.__manutMockTaken = [];
+        w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+        w.__manutMockPreview = { projects: {}, mode: "serve", delay: 200, readError: null, startWait: 60_000 };
+      },
+      [ROOT, REPO] as const,
+    );
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await page.reload();
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    await page.getByTestId("owner-preview-start").click();
+    await expect(page.getByTestId("owner-preview-frame")).toBeVisible();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 820 });
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS, `owner-preview-running-${scheme}.png`), animations: "disabled" });
+      await page.setViewportSize({ width: 760, height: 820 });
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS, `owner-preview-narrow-${scheme}.png`), animations: "disabled" });
+    }
+  });
 
   test("the main window's lane in both views, dark and light, with the step's ask open in the owner's", async ({ page }) => {
     mkdirSync(SHOTS, { recursive: true });

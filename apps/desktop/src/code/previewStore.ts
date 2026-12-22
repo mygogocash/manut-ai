@@ -38,6 +38,8 @@ export interface PreviewRecord {
   canonicalDir?: string | null;
   /** A read of the folder is under way. */
   reading: boolean;
+  /** A Start click is awaiting adoption, fresh folder read, or script approval before `run.phase` flips to `starting`. */
+  starting?: boolean;
   /** What the folder held when it was last read, and the command chosen from it. */
   project: PreviewProject | null;
   plan: PreviewPlan | null;
@@ -82,6 +84,10 @@ let readCounter = 0;
 /** The lane's Start read while it is in flight. A pane that opens meanwhile shares it instead of superseding it, so reopening
  *  the preview pane never makes a pressed Start return without launching or saying why. */
 const pendingStart = new Map<string, { dir: string; promise: Promise<PreviewProject | null> }>();
+/** Per-lane in-flight Start ticket so closing and reopening a preview pane while Start awaits read/approval preserves
+ *  busy state and blocks a second concurrent launch. */
+const startingKeys = new Map<string, number>();
+let startCounter = 0;
 /** Per-lane in-flight reload adoption promise so clicking Start while adopting waits instead of stopping the live preview. */
 const adopting = new Map<string, Promise<void>>();
 /** The whole reload adoption in flight (the listing included), so a Start pressed while the shell's list is still pending waits
@@ -205,86 +211,110 @@ async function readOnce(key: string, dir: string, seq: number, signal?: AbortSig
 
 /** Start the lane's preview in its own folder `dir`, at most one per lane: the folder is read again first and the command chosen
  *  from what it holds now (the shell runs it only while package.json is still that text), and it runs with `needs`, the secrets
- *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
-export async function startPreview(key: string, dir: string, needs: readonly Need[], checked: { asked: readonly string[]; kept: readonly string[] } | null = null): Promise<void> {
-  // The lane's lifetime as of this press: if its session closes during any wait below, `forgetPreview` changes it and Start
-  // returns before it can read the folder again (which would recreate the forgotten record) or start a server no session controls.
-  const life = lifeOf(key);
-  // A listing that failed before is asked again first, so a retained preview is found (and gets its Stop) instead of Start
-  // reporting it as the run it just launched.
-  if (unconfirmedLanes) await adoptPreviews(unconfirmedLanes);
-  // Wait for the reload adoption (the listing too) so pressing Start never replaces and stops the live preview.
-  await adoptionsSettled(key);
-  if (lifeOf(key) !== life || isLive(runOf(key))) return;
-  // The listing failed again: whether the shell retains a preview of this folder is unknown, so nothing is launched (it could
-  // answer "running" and leave a preview with no Stop). The person is told and can press Start to ask again.
-  if (unconfirmedLanes) {
-    patch(key, { dir, run: refusedRun(runOf(key), "unconfirmed") });
-    return;
-  }
-  const shown = records.get(key)?.plan;
-  const project = await readPreview(key, dir, undefined, true);
-  if (lifeOf(key) !== life) return;
-  await adoptionsSettled(key);
-  if (lifeOf(key) !== life) return;
-  const plan = records.get(key)?.plan;
-  if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
-  if (plan.scriptHash && plan.scriptWorktree) {
-    if (shown && (!("scriptHash" in shown) || shown.scriptHash !== plan.scriptHash)) return;
-    if (!host().startScripts || !(await requestLaneScripts(plan.scriptWorktree, "run", plan.scriptHash))) return;
-    // The approval is another wait: an adoption that began during it may have restored a live run, so wait for it and then
-    // check the lane, the project the approval covered and the run again, right before launching.
-    await adoptionsSettled(key);
-    if (lifeOf(key) !== life || records.get(key)?.project !== project || isLive(runOf(key))) return;
-  }
-  const token = ++tokens;
-  const since = clock.now();
-  const wait = host().startWait;
-  // Every secret goes on its sample from here: a value the project keeps in this Mac's keychain is put over its sample by the shell
-  // as the process starts (item 293, preview_secrets.rs), so no real one passes through the page.
-  const env = previewSecrets(needs, project.envExample, {});
-  // `checked` null: the keychain read had not answered at the press, so nothing is claimed. The names come from `env`, the very list
-  // this launch runs with after the fresh read, but only a name the keychain read covered can be called a sample: one the fresh
-  // read added was never asked, and the shell may still put a saved real value over it.
-  const launchSamples = {
-    since,
-    names: checked === null ? [] : env.map(([name]) => name).filter((name) => checked.asked.includes(name) && !checked.kept.includes(name)),
-  };
-  patch(key, { run: startingRun(plan.label, since), token, openFailed: false, detectedUrl: null, launchSamples });
-  clearWait(key);
-  waits.set(
-    key,
-    clock.setTimer(() => {
-      if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
-    }, wait),
-  );
-  const readHint = createPortHintReader(() => portHints.emit());
-  const onEvent = (ev: PreviewEvent) => {
-    if (!current(key, token)) return;
-    const run = runOf(key);
-    setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
-    if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
-  };
+ *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). An optional `guard`
+ *  rechecks caller scope (such as active workspace) after each await so a late completion after a switch changes nothing. */
+export async function startPreview(
+  key: string,
+  dir: string,
+  needs: readonly Need[],
+  checked: { asked: readonly string[]; kept: readonly string[] } | null = null,
+  guard?: () => boolean,
+): Promise<void> {
+  if (startingKeys.has(key) || isLive(runOf(key))) return;
+  if (guard && !guard()) return;
+  const startTicket = ++startCounter;
+  startingKeys.set(key, startTicket);
+  patch(key, { starting: true });
   try {
-    const id = plan.scriptHash
-      ? await host().startScripts!(dir, plan.scriptHash, env, onEvent, key)
-      : await host().start(dir, plan.argv, project.packageJson!, env, onEvent, key);
-    if (!current(key, token)) {
-      // its session closed, or the lane was forgotten, while the shell started it: it stops at once, so nothing runs unseen
-      void host().stop(id).catch(() => undefined);
+    // The lane's lifetime as of this press: if its session closes during any wait below, `forgetPreview` changes it and Start
+    // returns before it can read the folder again (which would recreate the forgotten record) or start a server no session controls.
+    const life = lifeOf(key);
+    // A listing that failed before is asked again first, so a retained preview is found (and gets its Stop) instead of Start
+    // reporting it as the run it just launched.
+    if (unconfirmedLanes) await adoptPreviews(unconfirmedLanes);
+    // Wait for the reload adoption (the listing too) so pressing Start never replaces and stops the live preview.
+    await adoptionsSettled(key);
+    if (lifeOf(key) !== life || isLive(runOf(key)) || (guard && !guard())) return;
+    // The listing failed again: whether the shell retains a preview of this folder is unknown, so nothing is launched (it could
+    // answer "running" and leave a preview with no Stop). The person is told and can press Start to ask again.
+    if (unconfirmedLanes) {
+      patch(key, { dir, run: refusedRun(runOf(key), "unconfirmed") });
       return;
     }
-    const before = runOf(key);
-    setRun(key, waitedRun(startedRun(before, id), clock.now(), wait));
-    portHints.emit();
-    // Stop was pressed before the shell answered: it stops now
-    if (before.phase === "stopping") void stopById(key, id, before);
-  } catch (e) {
-    if (!current(key, token)) return;
-    const why = word(e);
-    setRun(key, refusedRun(runOf(key), why));
-    // Kit changed package.json between the read and the start: the view shows the command chosen from what is there now
-    if (why === "changed") void readPreview(key, dir);
+    const shown = records.get(key)?.plan;
+    const project = await readPreview(key, dir, undefined, true);
+    if (lifeOf(key) !== life || (guard && !guard())) return;
+    await adoptionsSettled(key);
+    if (lifeOf(key) !== life || (guard && !guard())) return;
+    const plan = records.get(key)?.plan;
+    if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
+    if (plan.scriptHash && plan.scriptWorktree) {
+      if (shown && (!("scriptHash" in shown) || shown.scriptHash !== plan.scriptHash)) return;
+      if (!host().startScripts || !(await requestLaneScripts(plan.scriptWorktree, "run", plan.scriptHash))) return;
+      // The approval is another wait: an adoption that began during it may have restored a live run, so wait for it and then
+      // check the lane, the project the approval covered and the run again, right before launching.
+      await adoptionsSettled(key);
+      if (lifeOf(key) !== life || records.get(key)?.project !== project || isLive(runOf(key)) || (guard && !guard())) return;
+    }
+    const token = ++tokens;
+    const since = clock.now();
+    const wait = host().startWait;
+    // Every secret goes on its sample from here: a value the project keeps in this Mac's keychain is put over its sample by the shell
+    // as the process starts (item 293, preview_secrets.rs), so no real one passes through the page.
+    const env = previewSecrets(needs, project.envExample, {});
+    // `checked` null: the keychain read had not answered at the press, so nothing is claimed. The names come from `env`, the very list
+    // this launch runs with after the fresh read, but only a name the keychain read covered can be called a sample: one the fresh
+    // read added was never asked, and the shell may still put a saved real value over it.
+    const launchSamples = {
+      since,
+      names: checked === null ? [] : env.map(([name]) => name).filter((name) => checked.asked.includes(name) && !checked.kept.includes(name)),
+    };
+    patch(key, { run: startingRun(plan.label, since), token, openFailed: false, detectedUrl: null, launchSamples });
+    clearWait(key);
+    waits.set(
+      key,
+      clock.setTimer(() => {
+        if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
+      }, wait),
+    );
+    const readHint = createPortHintReader(() => portHints.emit());
+    const onEvent = (ev: PreviewEvent) => {
+      if (!current(key, token) || (guard && !guard())) return;
+      const run = runOf(key);
+      setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
+      if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
+    };
+    try {
+      const id = plan.scriptHash
+        ? await host().startScripts!(dir, plan.scriptHash, env, onEvent, key)
+        : await host().start(dir, plan.argv, project.packageJson!, env, onEvent, key);
+      if (!current(key, token) || (guard && !guard())) {
+        // its session closed, the lane was forgotten, or the caller switched scope while the shell started it: stop at once
+        void host().stop(id).catch(() => undefined);
+        if (current(key, token)) setRun(key, NOT_STARTED);
+        return;
+      }
+      const before = runOf(key);
+      setRun(key, waitedRun(startedRun(before, id), clock.now(), wait));
+      portHints.emit();
+      // Stop was pressed before the shell answered: it stops now
+      if (before.phase === "stopping") void stopById(key, id, before);
+    } catch (e) {
+      if (!current(key, token)) return;
+      if (guard && !guard()) {
+        setRun(key, NOT_STARTED);
+        return;
+      }
+      const why = word(e);
+      setRun(key, refusedRun(runOf(key), why));
+      // Kit changed package.json between the read and the start: the view shows the command chosen from what is there now
+      if (why === "changed") void readPreview(key, dir);
+    }
+  } finally {
+    if (startingKeys.get(key) === startTicket) {
+      startingKeys.delete(key);
+      if (records.has(key)) patch(key, { starting: false });
+    }
   }
 }
 
@@ -516,6 +546,7 @@ export function forgetPreview(key: string): void {
   lifetimes.set(key, (lifetimes.get(key) ?? 0) + 1);
   readSeq.delete(key);
   pendingStart.delete(key);
+  startingKeys.delete(key);
   adopting.delete(key);
   const r = records.get(key);
   if (!r) return;
@@ -566,6 +597,7 @@ export function resetPreviewRuns(): void {
   lifetimes.clear();
   readSeq.clear();
   pendingStart.clear();
+  startingKeys.clear();
   adopting.clear();
   adoptionRun = null;
   unconfirmedLanes = null;

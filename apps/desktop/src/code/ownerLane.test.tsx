@@ -140,6 +140,29 @@ describe("a lane's body, drawn from props", () => {
     expect(owner.side).toBe(false);
     expect(isValidElement(developer.side)).toBe(true);
   });
+  it("draws the owner's preview beside the chat only in the owner's view, keeping top and chat in their same slots", () => {
+    const withOwner = renderToStaticMarkup(
+      <LaneSplitView view="owner" paneOff={false} top={part("top", "lane-1")} chat={part("chat")} edge={part("edge")} pane={part("pane")} ownerPreview={part("owner")} />,
+    );
+    expect(parts(withOwner)).toEqual(["top", "chat", "owner"]);
+    expect(withOwner).not.toContain('data-part="edge"');
+    expect(withOwner).not.toContain('data-part="pane"');
+
+    // Developer view ignores ownerPreview and draws its own edge and pane.
+    const devWithOwner = renderToStaticMarkup(
+      <LaneSplitView view="developer" paneOff={false} top={part("top", "lane-1")} chat={part("chat")} edge={part("edge")} pane={part("pane")} ownerPreview={part("owner")} />,
+    );
+    expect(parts(devWithOwner)).toEqual(["top", "chat", "edge", "pane"]);
+    expect(devWithOwner).not.toContain('data-part="owner"');
+
+    // Toggling ownerPreview keeps top and chat at the exact same child positions, type, and key.
+    const closedTree = LaneSplitView({ view: "owner", paneOff: false, top: part("top", "lane-1"), chat: part("chat"), edge: part("edge"), pane: part("pane"), ownerPreview: false }) as ReactElement<{ children: ReactNode[] }>;
+    const openTree = LaneSplitView({ view: "owner", paneOff: false, top: part("top", "lane-1"), chat: part("chat"), edge: part("edge"), pane: part("pane"), ownerPreview: part("owner") }) as ReactElement<{ children: ReactNode[] }>;
+    const [closedTop, closedRest] = closedTree.props.children as [ReactElement, ReactElement<{ children: ReactNode[] }>];
+    const [openTop, openRest] = openTree.props.children as [ReactElement, ReactElement<{ children: ReactNode[] }>];
+    expect(closedTop.key).toBe(openTop.key);
+    expect((closedRest.props.children as ReactElement[])[0].props).toEqual((openRest.props.children as ReactElement[])[0].props);
+  });
 });
 
 describe("a switch of view changes no ask", () => {
