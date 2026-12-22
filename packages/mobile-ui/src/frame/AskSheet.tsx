@@ -52,6 +52,21 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
   const offer = approvalOffer(ask, state, remote, live);
   const busy = offer.busy !== null;
   const box = useRef<HTMLElement>(null);
+  // Synchronous single-submit guard per action, ask id, and revision so rapid double-taps on the same button cannot
+  // dispatch twice before `state.busy` commits (`busy` also blocks cross-button presses once MacRemote updates state).
+  const submitting = useRef<Set<string>>(new Set());
+  const attemptKey = `${ask.id}@${ask.revision}`;
+  useEffect(() => {
+    submitting.current.clear();
+  }, [attemptKey, ask.open, live]);
+  const submit = (action: "allow" | "no") => {
+    const actionKey = `${attemptKey}:${action}`;
+    if (submitting.current.has(actionKey) || busy || !offer.answerable || offer.settled || !ask.open || !live) return;
+    submitting.current.add(actionKey);
+    void Promise.resolve(action === "allow" ? remote.allowOnce(ask.id) : remote.no(ask.id)).finally(() => {
+      submitting.current.delete(actionKey);
+    });
+  };
   const base = useId();
   const titleId = `${base}-title`, detailId = `${base}-detail`;
   const shut = () => {
@@ -84,6 +99,7 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
         tabIndex={-1}
         data-testid="phone-sheet"
         data-ask={ask.id}
+        data-revision={ask.revision}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
@@ -108,12 +124,12 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
               {ask.cwd && <p className="hint pf-flat pf-wrap">{m.inCwd(ask.cwd)}</p>}
             </div>
           </div>
-          {state?.note && <NoteBanner m={m} note={state.note} />}
+          {state?.note ? <NoteBanner m={m} note={state.note} /> : !ask.open ? <NoteBanner m={m} note="closed" /> : null}
           {!live && !offer.settled && <p className="hint pf-flat">{m.answerWhenBack}</p>}
           {live && !offer.answerable && !offer.settled && !state?.confirm && <p className="hint pf-flat">{m.onlyOnMac}</p>}
         </div>
         <div className="pf-sheet-buttons">
-          {state?.confirm && live ? (
+          {state?.confirm && live && ask.open ? (
             // The passkey prompt was closed or did not open: it opens again only inside a tap, as iOS requires.
             <Button kind="primary" onClick={() => state.confirm?.()} testId="phone-sheet-confirm">
               {m.confirm}
@@ -126,7 +142,7 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
                   busy={offer.busy === "allow"}
                   busyLabel={m.allowing}
                   disabled={busy && offer.busy !== "allow"}
-                  onClick={() => void remote.allowOnce(ask.id)}
+                  onClick={() => submit("allow")}
                   testId="phone-sheet-allow"
                 >
                   {m.allowOnce}
@@ -138,7 +154,7 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
                   busy={offer.busy === "no"}
                   busyLabel={m.sayingNo}
                   disabled={busy && offer.busy !== "no"}
-                  onClick={() => void remote.no(ask.id)}
+                  onClick={() => submit("no")}
                   testId="phone-sheet-no"
                 >
                   {m.no}

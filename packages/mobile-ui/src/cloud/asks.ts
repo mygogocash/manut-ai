@@ -274,3 +274,60 @@ export function readDecision(answer: WebAnswer, approved: boolean): Outcome {
 export function outcomeSettles(outcome: Outcome | null | undefined): boolean {
   return outcome != null && outcome.kind !== "unclear" && outcome.kind !== "not_offered" && outcome.kind !== "consent_required" && outcome.kind !== "switched_off" && outcome.kind !== "session_ended";
 }
+
+/** Result of comparing a cached approval card against fresh open and recent listings (UX X03, #1127). */
+export type AskFreshness =
+  | { readonly state: "fresh"; readonly activeRevision: number; readonly latest: ShopApproval }
+  | { readonly state: "changed"; readonly activeRevision: number; readonly latest: ShopApproval }
+  | { readonly state: "already_decided"; readonly decision: WireDecision; readonly latest: ShopApproval }
+  | { readonly state: "expired"; readonly at: number | null; readonly latest: ShopApproval }
+  | { readonly state: "superseded"; readonly reason: string; readonly latest: ShopApproval }
+  | { readonly state: "outdated"; readonly latest: ShopApproval }
+  | { readonly state: "gone" };
+
+/** Verifies whether `seen` is still open at its exact revision against freshly fetched `open` and `recent` listings.
+ *  A revised request is reported as `changed` so a second device never settles text the person has not read. */
+export function verifyAskFreshness(
+  seen: ShopApproval,
+  open: readonly ShopApproval[],
+  recent: readonly ShopApproval[] = [],
+): AskFreshness {
+  const id = seen.record.request.id;
+  const seenRev = seen.record.request.revision;
+  const openMatch = open.find((entry) => entry.record.request.id === id);
+  if (openMatch) {
+    const activeRevision = openMatch.record.request.revision;
+    if (activeRevision !== seenRev) {
+      return { state: "changed", activeRevision, latest: openMatch };
+    }
+    if (answerable(openMatch) === null) {
+      return { state: "outdated", latest: openMatch };
+    }
+    return { state: "fresh", activeRevision, latest: openMatch };
+  }
+  const recentMatch = recent.find((entry) => entry.record.request.id === id);
+  if (recentMatch) {
+    if (recentMatch.standing.state === "decided") {
+      return { state: "already_decided", decision: recentMatch.standing.decision, latest: recentMatch };
+    }
+    if (recentMatch.record.status === "decided") {
+      return { state: "already_decided", decision: recentMatch.record.decision, latest: recentMatch };
+    }
+    if (recentMatch.standing.state === "expired") {
+      const at = recentMatch.standing.expiredAt > 0 ? recentMatch.standing.expiredAt : null;
+      return { state: "expired", at, latest: recentMatch };
+    }
+    if (recentMatch.standing.state === "superseded") {
+      const reason = isUnknown(recentMatch.standing.reason)
+        ? recentMatch.standing.reason.raw
+        : typeof recentMatch.standing.reason === "string"
+          ? recentMatch.standing.reason
+          : "";
+      return { state: "superseded", reason, latest: recentMatch };
+    }
+    if (recentMatch.record.status === "withdrawn") {
+      return { state: "superseded", reason: "withdrawn", latest: recentMatch };
+    }
+  }
+  return { state: "gone" };
+}

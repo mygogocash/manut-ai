@@ -42,13 +42,17 @@ export {
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {
-  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, outcomeSettles, parseAskId, readDecision, readListing,
-  type AskDetail, type Left, type Listing, type Outcome, type PassedOn, type ShopApproval,
+  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, outcomeSettles, parseAskId, readDecision, readListing, verifyAskFreshness,
+  type AskDetail, type AskFreshness, type Left, type Listing, type Outcome, type PassedOn, type ShopApproval,
 } from "./cloud/asks";
 export {
-  CloudOfflineError, cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, searchableAsks, whoDecided,
-  type Ask, type NeedsApi, type NeedsRead, type ShopProblem,
+  CloudOfflineError, cloudNeedsApi, decideAsk, decideAskWithRecheck, isOver, mayAnswer, readInFull, readNeeds, recheckAskBeforeAnswer, searchableAsks, whoDecided,
+  type Ask, type NeedsApi, type NeedsRead, type RecheckOptions, type RecheckResult, type ShopProblem,
 } from "./cloud/needs";
+export {
+  approvalChannelOf, canUsePairedMacAction, classifyMobileRoute,
+  type ApprovalChannel, type MobileRouteClassification,
+} from "./frame/model";
 export { answeredWords, AskCard, askParts, langOf, NeedsNotices, outcomeWords, type Tone } from "./cloud/AskCard";
 export {
   COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,

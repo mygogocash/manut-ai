@@ -66,6 +66,7 @@ import {
   EDGE_PX,
   chatLive,
   chatsOf,
+  classifyMobileRoute,
   firstChat,
   forgetSheets,
   listsPartial,
@@ -115,6 +116,10 @@ export interface FrameProps {
   bar?: ReactNode;
   /** Under the pairing screen while no Mac is paired (the way into Practice mode). */
   unpaired?: ReactNode;
+  /** Incoming unsupported route or deferred deep link (#1006, #1007, #1012) rendered explicitly without activating it. */
+  unsupportedRoute?: string | null;
+  /** Called when the person leaves the explicit unsupported-route notice for Home or Needs you. */
+  onDismissUnsupportedRoute?: () => void;
 }
 
 /** The frame before there is a chat to open: the brand's mark and name where the title is, and the page's own content. */
@@ -205,7 +210,7 @@ export function PhoneFrame(props: FrameProps) {
   );
 }
 
-function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
+function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired, unsupportedRoute = null, onDismissUnsupportedRoute }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
@@ -1227,10 +1232,51 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
 
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
+  // Classify incoming routes explicitly so deferred deep links (#1006, #1007, #1012) show a calm notice with safe
+  // navigation instead of activating unbuilt links or leaking secret URL parameters.
+  const routeCheck = classifyMobileRoute(unsupportedRoute);
+  const renderUnsupportedNotice = (canOpenNeeds: boolean) => {
+    if (routeCheck.supported) return null;
+    const message =
+      routeCheck.kind === "deferred_link"
+        ? "This link isn't supported here yet. Open Home or Needs you to check what waits."
+        : "This page isn't available here. Return to Home to continue.";
+    return (
+      <div className="pf-notes" data-testid="phone-unsupported-route" role="alert">
+        <section className="pf-card-box">
+          <p className="pf-flat">{message}</p>
+          {routeCheck.label && <p className="hint pf-flat pf-wrap">{routeCheck.label}</p>}
+          <div className="pf-offline-actions">
+            <Button
+              kind="primary"
+              onClick={() => {
+                onDismissUnsupportedRoute?.();
+                if (stackNow.current !== null) moveRef.current?.(rootOf<Page>({ kind: "home" }));
+              }}
+            >
+              {f["phone.home"]}
+            </Button>
+            {canOpenNeeds && (
+              <Button
+                kind="secondary"
+                onClick={() => {
+                  onDismissUnsupportedRoute?.();
+                  if (stackNow.current !== null) moveRef.current?.(rootOf<Page>(cloudOn && entries.length === 0 ? { kind: "manut" } : { kind: "needs" }));
+                }}
+              >
+                {f["phone.needsYou"]}
+              </Button>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  };
   if (!machines || !ready) {
     cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
+        {renderUnsupportedNotice(false)}
         <Skeleton label={m.checking} lines={["100%", "72%"]} />
       </BareFrame>
     );
@@ -1239,6 +1285,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
+        {renderUnsupportedNotice(false)}
         <YourMac machines={machines} now={clock} />
         <CloudAccount />
         <OfflineStorage />
@@ -1974,6 +2021,23 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }
 
   const sheetAskView = sheetView?.phase === "paired" && sheetView.open ? sheetView.open.view.asks.find((a) => a.id === sheet?.ask) : undefined;
+  const unsupportedShellNotice = renderUnsupportedNotice(true);
+  const offlineBanner =
+    cloudOn && !online ? (
+      <div className="pf-notes" data-testid="phone-cloud-offline">
+        <div className="banner warn" role="status">
+          <span className="grow">{appS.offlineBody}</span>
+        </div>
+      </div>
+    ) : null;
+  const shellNotes =
+    unsupportedShellNotice || bar || offlineBanner ? (
+      <>
+        {unsupportedShellNotice}
+        {bar}
+        {offlineBanner}
+      </>
+    ) : undefined;
   return (
     <MobileHostProvider host={shellHost}>
     <MobileShell
@@ -2024,20 +2088,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
       pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} mic={voice != null} onStart={(message) => go(message === undefined ? { kind: "new" } : { kind: "new", message })} /> : null}
-      notes={
-        cloudOn && !online ? (
-          <>
-            {bar}
-            <div className="pf-notes" data-testid="phone-cloud-offline">
-              <div className="banner warn" role="status">
-                <span className="grow">{appS.offlineBody}</span>
-              </div>
-            </div>
-          </>
-        ) : (
-          bar
-        )
-      }
+      notes={shellNotes}
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}

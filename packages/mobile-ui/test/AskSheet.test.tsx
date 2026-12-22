@@ -116,6 +116,21 @@ describe("what the sheet says of the ask", () => {
 });
 
 describe("the buttons", () => {
+  it("blocks duplicate taps before state.busy updates and shows already-answered state when ask.open is false (#1127)", () => {
+    const first = show();
+    const allowBtn = within(sheet()).getByTestId("phone-sheet-allow");
+    fireEvent.click(allowBtn);
+    fireEvent.click(allowBtn);
+    expect(first.allowOnce).toHaveBeenCalledTimes(1);
+    first.view.unmount();
+
+    // Closed ask offers no approve/decline buttons and tells the user it was already answered.
+    show({ ask: ask({ open: false }), state: idle });
+    expect(within(sheet()).queryByTestId("phone-sheet-allow")).toBeNull();
+    expect(within(sheet()).queryByTestId("phone-sheet-no")).toBeNull();
+    expect(within(sheet()).getByText(m.notes.closed)).toBeTruthy();
+  });
+
   it("are Allow once, No, then Answer later, the action first", () => {
     show();
     expect(named()).toEqual(["phone-sheet-allow", "phone-sheet-no", "phone-sheet-later"]);
