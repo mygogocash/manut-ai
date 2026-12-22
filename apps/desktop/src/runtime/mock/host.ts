@@ -44,6 +44,10 @@ import type {
 } from "../../lib/protocol";
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, threadKey, type ThreadEvent, type ThreadOps } from "../../threads/types";
+import { chatTitleProblemWords, chatTitleToSend, cleanChatAutoTitle, maskChatTitle } from "../../threads/title";
+import { titleModel, titlesFor } from "../../lib/titleModel";
+import { chatMaterial, titleRequest } from "../../sessions/titleWords";
+import type { TitleRequest, TitleWords } from "../../sessions/host";
 import type { MemoryFact, MemorySource } from "../memory";
 import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
@@ -163,6 +167,12 @@ interface Folder {
   stored: string;
   thread: boolean;
   title: string;
+  /** The person renamed this chat by hand (item 366): an automatic model title never replaces it. */
+  titleCustom?: boolean;
+  /** An automatic model title was already attempted/written once for this chat (item 366). */
+  titleGenerated?: boolean;
+  /** Incremented on every manual rename so a late auto-title drops itself (Rule 1). */
+  titleGen: number;
   started: number;
   archived: boolean;
   /** `thread.create`'s own key, so the same request made twice opens one thread. */
@@ -302,6 +312,8 @@ export interface MockHostOptions {
   buddy?: BuddyMind;
   /** Where the person's own workspace keeps its members' choices (item 237m); `localStorage` unless a test hands in its own. */
   powersStore?: Pick<Storage, "getItem" | "setItem">;
+  /** Optional title generator override for tests; defaults to the shell's `titleRun` when Settings › Titles and words is on. */
+  titleRun?: (req: TitleRequest) => Promise<TitleWords>;
 }
 
 export class MockHost {
@@ -372,6 +384,9 @@ export class MockHost {
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
+  private readonly customTitleRun?: (req: TitleRequest) => Promise<TitleWords>;
+  /** Incremented on every reset so late async title runs from an earlier staged state are dropped. */
+  private hostGen = 0;
   /** Where the asks of Buddy's agent wait and settle, once each (approval-core's own store and rules). */
   private agentAsks = new InMemoryApprovalStore();
   /** The scripted reply's asks (/approve), as approval-core records changed only by its own transitions, each read and written in one
@@ -391,6 +406,7 @@ export class MockHost {
     this.now = opts.now ?? (() => Date.now() / 1000);
     this.pace = opts.pace ?? 1;
     this.mind = opts.buddy ?? new AgentBuddy(() => NO_AGENTS);
+    this.customTitleRun = opts.titleRun;
     this.powers = "powersStore" in opts ? new PracticePowers(opts.powersStore) : new PracticePowers();
     this.reset();
     // what answers Buddy changed (an agent installed or removed): the model line says so at the next read of the team
@@ -410,6 +426,7 @@ export class MockHost {
 
   /** Back to the staged start: every turn stops, every ask is forgotten. */
   reset(): void {
+    this.hostGen += 1;
     this.mind?.closeAll();
     this.agentAsks = new InMemoryApprovalStore();
     this.replyAsks.clear();
@@ -551,6 +568,8 @@ export class MockHost {
       case "chat.send":
       case "chat.steer":
       case "thread.create":
+      case "thread.rename":
+      case "thread.auto_title":
       case "automations.add":
       case "team.pause":
       case "team.pauseMember":
@@ -1834,7 +1853,7 @@ export class MockHost {
       const cwd = this.needText(p.cwd, "cwd");
       const session = this.nextId("f");
       const stored = this.nextId("stored-f");
-      this.folders.set(session, { bot: b.name, cwd, open: true, stored, thread: false, title: "", started: this.now(), archived: false, key: null });
+      this.folders.set(session, { bot: b.name, cwd, open: true, stored, thread: false, title: "", titleGen: 0, started: this.now(), archived: false, key: null });
       return { session, stored, recorded: true, cwd, ...this.models[b.name] };
     },
     "folder.resume": (p) => {
@@ -1864,7 +1883,7 @@ export class MockHost {
       const thread = old ? old[0] : this.nextId("thread");
       if (!old) {
         const title = p.title?.trim() ?? "";
-        this.folders.set(thread, { bot: b.name, cwd: p.cwd ?? "", open: true, stored: thread, thread: true, title, started: this.now(), archived: false, key: ownKey });
+        this.folders.set(thread, { bot: b.name, cwd: p.cwd ?? "", open: true, stored: thread, thread: true, title, ...(title ? { titleCustom: true } : {}), titleGen: 0, started: this.now(), archived: false, key: ownKey });
         this.threadHistory.set(thread, []);
         this.soon(() => this.broadcast({ event: "thread.added", bot: b.name, thread, title }));
       }
@@ -1927,6 +1946,56 @@ export class MockHost {
       const thread = p.thread;
       this.soon(() => this.broadcast({ event: "thread.removed", bot: b.name, thread }));
       return { thread, archived: true };
+    },
+    "thread.rename": (p) => {
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      const b = this.needBot(p);
+      const f = this.needThread(p.thread, b.name);
+      const checked = chatTitleToSend(p.title);
+      if (!checked.ok) throw new OpError(checked.code === "too_long" ? "title_too_long" : "invalid_title", chatTitleProblemWords(checked.code));
+      const next = maskChatTitle(checked.title);
+      if (!next) throw new OpError("invalid_title", chatTitleProblemWords("empty"));
+      f.title = next;
+      f.titleCustom = true;
+      f.titleGen += 1;
+      const thread = p.thread;
+      this.broadcast({ event: "thread.renamed", bot: b.name, thread, title: f.title });
+      return { thread, title: f.title };
+    },
+    "thread.auto_title": async (p) => {
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      const b = this.needBot(p);
+      const f = this.needThread(p.thread, b.name);
+      const thread = p.thread;
+      if (f.titleCustom || f.titleGenerated) return { thread, title: f.title, generated: false };
+      const settings = titleModel();
+      const runner = this.customTitleRun ?? (titlesFor("claude", settings) ? getHost().titleRun?.bind(getHost()) : undefined);
+      if (!runner) return { thread, title: f.title, generated: false };
+      const rows = (this.threadHistory.get(thread) ?? []).filter((m): m is Msg & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant");
+      if (rows.length > 2) {
+        f.titleGenerated = true;
+        return { thread, title: f.title, generated: false };
+      }
+      const material = chatMaterial(rows);
+      if (!material) return { thread, title: f.title, generated: false };
+      f.titleGenerated = true;
+      const gen = f.titleGen;
+      const hostGen = this.hostGen;
+      const shop = this.shop;
+      try {
+        const words = await runner(titleRequest("claude", settings, turnKey(b.name, thread), material));
+        // Drop late result if the host reset, workspace changed, thread was removed, or the user renamed it meanwhile.
+        if (this.hostGen !== hostGen || this.shop !== shop || f.archived || f.titleCustom || f.titleGen !== gen || this.folders.get(thread) !== f) {
+          return { thread, title: f.title, generated: false };
+        }
+        const cleaned = cleanChatAutoTitle(words?.title ?? "");
+        if (!cleaned) return { thread, title: f.title, generated: false };
+        f.title = cleaned;
+        this.broadcast({ event: "thread.renamed", bot: b.name, thread, title: f.title });
+        return { thread, title: f.title, generated: true };
+      } catch {
+        return { thread, title: f.title, generated: false };
+      }
     },
 
     // ---- a member's own details

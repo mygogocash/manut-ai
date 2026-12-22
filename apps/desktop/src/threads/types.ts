@@ -32,6 +32,10 @@ export interface ThreadRow {
  *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
 export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
 
+/** Whether a thread's row offers Rename (item 366): every conversation in Practice and Connected, and never a Connected task-work
+ *  row whose title comes from the task itself. */
+export const canRename = (row: Pick<ThreadRow, "kind">): boolean => row.kind !== "task";
+
 /** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
  *  kept text file: its name and its length in characters, never its words. */
 interface ThreadMessage {
@@ -72,11 +76,16 @@ export interface ThreadOps {
   "thread.removal.ask": { params: { bot: string; thread: string; title: string }; result: { approval: RemovalApproval | null } };
   "thread.removal.decide": { params: { bot: string; thread: string; approval: RemovalApproval; approve: boolean }; result: { settled: true } };
   "thread.remove": { params: { bot: string; thread: string; approval?: string }; result: { thread: string; archived: boolean } };
+  /** Renames a chat thread by hand (item 366): trimmed, masked, bounded to 80 code points, and marked custom so no auto-title replaces it. */
+  "thread.rename": { params: { bot: string; thread: string; title: string; shop?: string }; result: { thread: string; title: string } };
+  /** Writes a short model-generated title once in place of the initial first-words title (item 366); never replaces a manual rename. */
+  "thread.auto_title": { params: { bot: string; thread: string; shop?: string }; result: { thread: string; title: string; generated: boolean } };
 }
 
 export type ThreadEvent =
   | { event: "thread.added"; bot: string; thread: string; title: string; /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */ session?: string }
   | { event: "thread.removed"; bot: string; thread: string }
+  | { event: "thread.renamed"; bot: string; thread: string; title: string; /** Set when a deferred rename sync failed and the title reverted to the server's kept title. */ error?: string }
   /** The bot's main-chat answer (`message`) held an ```manut-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */
   | { event: "thread.split"; bot: string; thread: string; title: string; message: string }
@@ -84,7 +93,7 @@ export type ThreadEvent =
    *  <title>?". Nothing moves until the person presses Send there. */
   | { event: "thread.route"; bot: string; thread: string; title: string; message: string };
 
-const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route"]);
+const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.renamed", "thread.split", "thread.route"]);
 
 /** A `thread.*` frame (not in lib/protocol's BridgeEvent union), or null. */
 export function threadEvent(ev: { event: string }): ThreadEvent | null {

@@ -183,6 +183,10 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.removeRefused": "The API did not remove this conversation. It is still in the list.",
   "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this conversation was removed. Check the conversation list before trying again.",
   "rt.chat.removeApproval": "This confirmation cannot remove this conversation. Cancel and choose Remove again.",
+  // what a rename says when the API did not do it, and who may rename (item 366)
+  "rt.chat.renameOwnerOnly": "{shop} でチャット名を変更できるのは {owner} のみです。",
+  "rt.chat.renameRefused": "API がチャット名を変更しませんでした。名前は変わっていません。",
+  "rt.chat.renameUnavailable": "API から応答がなく、チャット名が変更されたか確認できません。もう一度試す前にチャット一覧を確認してください。",
   // a member's name and face on the connected runtime (src/runtime/http/identity.ts)
   "rt.name.tooLong": "Use a name of {max} characters or fewer.",
   "rt.name.oneLine": "Use a name on one line.",

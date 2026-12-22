@@ -15,7 +15,7 @@ import { kitOf } from "./home";
 import { stageTag } from "./job";
 import { placeOf, threadRowKey, type RowMark, type RowMarks, type RowPlace } from "../sidebar/rows";
 import type { ConversationRef } from "../threads/removeAsk";
-import { canRemove, threadKey } from "../threads/types";
+import { canRemove, canRename, threadKey } from "../threads/types";
 import type { PastChat } from "../sessions/host";
 import { folderName } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
@@ -49,6 +49,10 @@ export interface HistoryRowView {
   place?: RowPlace;
   /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
   remove?: ConversationRef;
+  /** Renames this chat in place (item 366); absent for jobs, past imports, ChatGPT exports or task rows. */
+  rename?: (title: string) => Promise<string | void>;
+  /** Why Rename is unavailable when `rename` is absent on a thread row. */
+  renameWhy?: string;
   /** "job": a job of the team (its page opens), not a thread. Its tag is its stage's, not a thread's status. "past": a Claude
    *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. "chatgpt": a chat
    *  brought over from a ChatGPT export (item 311), which opens read-only (src/chatgpt). */
@@ -153,6 +157,7 @@ export function historyDays(
         ...(hits.has(indexKey(e.bot, e.row.thread)) ? { line: hits.get(indexKey(e.bot, e.row.thread))?.line } : {}),
         lane: threadLane(e.bot, who),
         ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
+        ...(canRename(e.row) ? { rename: (title: string) => s.renameThread(e.bot, e.row.thread, title) } : { renameWhy: t("row.renameTask") }),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);

@@ -4257,6 +4257,8 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
+| `POST /v1/web/chat/threads/rename` | `{ shop, id, title }` | `POST /v1/chat/threads/rename` (owner only; item 366) |
+| `POST /v1/web/chat/threads/title` | `{ shop, id }` | `POST /v1/chat/threads/title` (owner only; item 366) |
 | `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
 | `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
@@ -4901,6 +4903,8 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
 | `POST /v1/chat/threads/remove` | exactly `{ id, approval }` | `{ id }`: consumes the matching settled yes and deletes the thread and every message in the same transaction |
 | `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
+| `POST /v1/chat/threads/rename` | `{ id, title }` (and optional `expectedShop`), `title` 1 to 80 code points on one line | `{ thread: Thread }`: masks secrets before cutting at 80 code points, marks `titleCustom: true`, preserves `updatedAt` and list order, and writes `chat.thread_renamed` naming `threadId` only. 400 `invalid_title` / `title_too_long` (`maxChars: 80`), 404 `thread_not_found`, 409 `not_renamable` (companion) / `shop_mismatch`. Open with the switch off |
+| `POST /v1/chat/threads/title` | `{ id }` (and optional `expectedShop`) | `{ thread: Thread, generated: boolean, costSatang? }`: writes a one-time model-generated short title (at most 60 code points) in place of the initial first-words title via `manut_chat` metering, claiming the thread in-flight with an expiring nonce before calling the model. Never overwrites `titleCustom`, settles without calling the model when `messageCount > 2`, and keeps the initial title when `stopReason === "max_tokens"` or output is unusable. 402 `budget_exceeded`, 403 `feature_disabled` / `consent_required`, 404 `thread_not_found`, 409 `not_renamable` / `not_ready` / `shop_mismatch` |
 | `GET /v1/chat/model` | none | `{ model, models: { id, inputMicrosUsd, outputMicrosUsd, inputSatangPerMillion, outputSatangPerMillion }[] }` (item 238i): the team's choice (Haiku until the owner picks) and the gateway's price table, every number whole, satang rounded up at the meter's rate. 503 `not_configured` when the rate is missing. Open with the switch off |
 | `POST /v1/chat/model` | exactly `{ model }`, a key of the price table | `{ model }`; 400 `unknown_model` for any other. Owner only, asks nothing (every message is still held against the cap), audited as `chat.model_changed` naming the model, in the export (`chat.model`) and gone with the wipe. `POST /v1/chat/messages` then calls that model through the gateway inside the cap. Open with the switch off |
 
@@ -4935,7 +4939,7 @@ Expected gate refusals preserve these codes; none deletes or consumes anything:
 
 ```ts
 type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
-  companion?: true; segment?: number; continues?: string }; // the last three on a companion segment only
+  companion?: true; segment?: number; continues?: string; pinned?: true; titleCustom?: true }; // companion fields on a companion segment only
 type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
   file?: { name: string; chars: number } }; // the export's has file?: { name: string; text: string }
 ```
@@ -5095,6 +5099,20 @@ Manut tab. An owner's message kept since item 343 carries `seenAt`, the moment t
 message the model was then given is kept, so a message refused at any of those steps, or whose model call failed, has none; a
 message kept before item 343 has none either, because no one recorded when it was let through. Buddy's answer never has one.
 `seenAt` lies between the message's `at` and the answer's.
+
+**Renaming and short titles** (item 366; `docs/decisions/366-rename-chat.md`). `POST /v1/chat/threads/rename` lets the owner
+rename a task thread to 1 to 80 code points on one line (refusing empty text, control characters and line/paragraph separators
+with 400 `invalid_title`, longer text with 400 `title_too_long` and `maxChars: 80`, a mismatched `expectedShop` with 409
+`shop_mismatch`, and a companion segment with 409 `not_renamable`). Secrets are masked by `@manut/mask-secrets` before cutting
+at 80 code points. Renaming sets `titleCustom: true` (carried on reads and the tenant export), keeps `updatedAt` and list order
+unchanged, stays open with `buddyChat` off, and writes `chat.thread_renamed` naming `threadId` alone (never the old or new title);
+re-sending the same custom title writes no duplicate entry. `POST /v1/chat/threads/title` writes a one-time short model title
+(at most 60 code points, 64 output tokens under `manut_chat` metering) from the masked first exchange. Before calling the model,
+the shop's object atomically claims the thread with a 60-second nonce so concurrent or retried requests cannot pay twice, and
+settles any thread with `messageCount > 2` without calling the model so older chats are never renamed on later replies. After the
+model returns, the title is committed only if the claim nonce still matches and neither `titleCustom` nor `titleGenerated` was set
+meanwhile; `stopReason === "max_tokens"` or unusable output settles `titleGenerated: true` while keeping the initial first-words
+title.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
 (`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:

@@ -603,6 +603,37 @@
   background: var(--bluebg);
   color: var(--ink);
 }
+/* In-place chat rename (item 366): replaces the row button while editing, matching the row height and showing inline validation errors cleanly. */
+.sb .rec-rename-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 4px;
+}
+.sb .rec-rename {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13-5);
+  line-height: 1.4;
+}
+.sb .rec-rename:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.sb .rec-rename[aria-invalid="true"] {
+  border-color: var(--err);
+}
+.sb .rec-rename-err {
+  padding: 0 4px;
+  font-size: var(--fs-12);
+  line-height: 1.35;
+  color: var(--err);
+}
 /* Why a chat settled by itself (item 94): its quiet second line */
 .sb .rec .rec-why {
   flex: 0 0 100%;

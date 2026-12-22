@@ -39,7 +39,7 @@ import { settledWhy } from "./RowMenu";
 import { threadRowKey, useRowMarks } from "./rows";
 import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
-import { canRemove } from "../threads/types";
+import { canRemove, canRename } from "../threads/types";
 import { togglePalette } from "../palette/state";
 import { openKeySheet } from "../keysheet/state";
 import { BrandMark, MenuIcon, SearchGlyph } from "./menuIcons";
@@ -218,7 +218,7 @@ export function SideMenu({
       </div>
       <div className="sb-links">{TOP_ROWS.map((r) => row(r as Exclude<SideRow, "more">))}</div>
       <div className="sb-chats" data-testid="menu-chats">
-        {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} />}
+        {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
         {machines}
       </div>
       <div className="sb-foot">
@@ -301,6 +301,7 @@ export function Sidebar() {
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
     ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
+    ...(canRename(r) ? { rename: (title: string) => s.renameThread(r.bot, r.thread, title) } : { renameWhy: t("row.renameTask") }),
     ...linkOf(r),
   });
   // A chat the workspace keeps has a link to copy (item 331b): the web app's hand-off page at the API's own origin, which serves

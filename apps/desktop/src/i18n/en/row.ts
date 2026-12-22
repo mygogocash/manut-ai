@@ -50,6 +50,14 @@ export const row = {
   // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
   // connection while the API cannot be reached
   "row.rename": "Rename",
+  "row.renameLabel": "Rename chat",
+  "row.renameEmpty": "Enter a name for this chat.",
+  "row.renameTooLong": "Use a name of {max} characters or fewer.",
+  "row.renameOneLine": "Use a name on one line.",
+  "row.renameInvalid": "That name cannot be used for a chat.",
+  "row.renameTask": "Team work chats keep their task name.",
+  "row.renamed": "Renamed to {name}",
+  "row.renameFailed": "Could not rename this chat: {error}",
   "row.share": "Share…",
   "row.soon": "Not available yet",
   "row.needsConnection": "Needs a connection",

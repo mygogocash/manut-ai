@@ -509,6 +509,8 @@ export interface Actions {
   askThreadRemoval(bot: string, thread: string, title: string): Promise<ThreadOps["thread.removal.ask"]["result"]>;
   decideThreadRemoval(bot: string, thread: string, approval: ThreadOps["thread.removal.decide"]["params"]["approval"], approve: boolean): Promise<void>;
   removeThread(bot: string, thread: string, approval?: string): Promise<void>;
+  /** Renames a chat thread by hand (item 366): returns the saved title (masked) or rejects on refusal. */
+  renameThread(bot: string, thread: string, title: string): Promise<string>;
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
@@ -637,6 +639,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
   const interrupting = new Set<string>();
+  // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
+  const customTitleThreads = new Set<string>();
+  const autoTitledThreads = new Set<string>();
+  const titleScopeKey = (shop: string, bot: string, thread: string) => `${shop}\u0000${bot}\u0000${thread}`;
+  const maybeAutoTitle = async (bot: string, thread: string) => {
+    const shop = shopOf();
+    const key = titleScopeKey(shop, bot, thread);
+    if (customTitleThreads.has(key) || autoTitledThreads.has(key)) return;
+    autoTitledThreads.add(key);
+    try {
+      const res = await threadReq("thread.auto_title", { bot, thread, ...(shop ? { shop } : {}) });
+      if (shopOf() !== shop || customTitleThreads.has(key)) return;
+      if (res.generated && res.title) dispatch({ type: "thread.renamed", bot, thread, title: res.title });
+    } catch {
+      // Automatic titling fails quietly and keeps the initial first-words title.
+    }
+  };
   const MAX_LOCAL_CREATED_AT = 200;
   const MAX_DROPPED_UNKNOWN_LOCALS = 200;
   const MAX_CHAT_SNAPSHOT_SINCE = 200;
@@ -1679,6 +1698,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
+          } else if (tev.event === "thread.renamed") {
+            if (tev.error) customTitleThreads.delete(titleScopeKey(shopOf(), tev.bot, tev.thread));
+            dispatch({ type: "thread.renamed", bot: tev.bot, thread: tev.thread, title: tev.title });
+            if (tev.error) dispatch({ type: "error", message: tev.error });
           }
           else if (tev.event === "thread.split") {
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
@@ -1700,12 +1723,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           }
           // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
           // prepared chat whose first message just gave it an id to be linked by (item 331b)
-          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
+          else {
+            if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
+            if (tev.event === "thread.added" && !tev.session && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
+          }
         } else {
           const row = threadOf(ev);
           if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
-            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            const last = ev.event === "session.title" ? row.last : now() / 1000;
+            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            if (ev.event === "turn.end" && ev.outcome === "done" && ev.session && row.message_count <= 2) {
+              const items = state.chats[threadKey(ev.bot, ev.session)]?.items ?? [];
+              const exchanges = items.filter((i) => i.kind === "user" || i.kind === "assistant").length;
+              if (exchanges <= 2) void maybeAutoTitle(ev.bot, ev.session);
+            }
           }
         }
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
@@ -2781,6 +2813,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       setChatRoute(key, null);
       dispatch({ type: "thread.gone", bot, thread });
+    },
+    async renameThread(bot, thread, title) {
+      const shop = shopOf();
+      const key = titleScopeKey(shop, bot, thread);
+      const wasCustom = customTitleThreads.has(key);
+      customTitleThreads.add(key);
+      try {
+        const res = await threadReq("thread.rename", { bot, thread, title, ...(shop ? { shop } : {}) });
+        if (shopOf() === shop) dispatch({ type: "thread.renamed", bot, thread, title: res.title });
+        return res.title;
+      } catch (e) {
+        if (!wasCustom) customTitleThreads.delete(key);
+        throw e;
+      }
     },
     async answerRoute(bot, id, choice) {
       const card = state.chats[bot]?.items.find((i): i is ThreadRouteItem => i.kind === "threadRoute" && i.id === id);
