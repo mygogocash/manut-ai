@@ -5,6 +5,7 @@
 // tag's own `data-tone` (ok, bad, work, wait or idle), and the state it is the mark of as `data-status` where the place has one.
 import { Tag } from "@manut/ui-kit";
 import type { ReactNode } from "react";
+import { t } from "../i18n";
 import { tagTone, type LaneTone } from "./laneMark";
 
 export interface LaneTagProps {
@@ -23,6 +24,20 @@ export function LaneTag({ tone, children, testId, title, status }: LaneTagProps)
   return (
     <Tag tone={tagTone(tone)} testId={testId} title={title} extra={{ "data-mark": tone || "plain", ...(status ? { "data-status": status } : {}) }}>
       {children}
+    </Tag>
+  );
+}
+
+/** Compact @manut/ui-kit Tag shown on a lane row whose output was restored/replayed from before a restart (UX E07, #1121). */
+export function ReplayedLaneTag({ testId = "lane-recovery-tag" }: { testId?: string }) {
+  return (
+    <Tag
+      tone="wait"
+      testId={testId}
+      title={t("resume.history.replayedTip")}
+      extra={{ "data-recovery": "replayed" }}
+    >
+      {t("resume.history.replayed")}
     </Tag>
   );
 }

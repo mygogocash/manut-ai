@@ -25,7 +25,7 @@ import { isEditedAfterRun } from "./evidence";
 import type { LaneAttentionHit } from "./laneAttention";
 import { LaneEvidence } from "./LaneEvidence";
 import { markWords, laneMarkOf } from "./laneMark";
-import { LaneTag } from "./LaneTag";
+import { LaneTag, ReplayedLaneTag } from "./LaneTag";
 import { useFolderRemove } from "./LaneFolderRemove";
 import { letKitMerge } from "./MainMoved";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
@@ -206,6 +206,7 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
             </span>
           )}
         </button>
+        {row.replayed && <ReplayedLaneTag />}
         {attention && attention.duplicateTitle && attention.scopeLabel && (
           <span className="lane-attention-scope mut" title={attention.scopeLabel} data-testid="lane-attention-scope">
             {attention.scopeLabel}

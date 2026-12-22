@@ -39,6 +39,7 @@ import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
 import { keptMinutes } from "./term/daemon";
 import { keptLine } from "./term/daemonWords";
+import { classifyRecoveryState } from "./recoveryState";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, useStuckFolders, withAdded } from "./folders";
 import { removeFromList } from "./removeFromList";
 import { ChevronDown, ChevronRight } from "../ui/icons";
@@ -1613,6 +1614,14 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
   // a program the terminal helper kept while the app was closed says so, until the person presses a key in it (item 153f)
   const kept = keptLine({ minutes: keptMinutes(rec.keptSince, now), status: rec.status, exitCode: rec.exitCode });
+  const recovery = classifyRecoveryState({ rec, hasTranscript: Boolean(rec.keptSince || rec.paused) });
+  const recoveryNote = rec.reconnecting
+    ? t("resume.state.reconnecting")
+    : rec.historyMissing
+      ? t("resume.history.missing")
+      : rec.paused
+        ? t("resume.pausedShort")
+        : "";
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = !lifecycle && live && markAgent !== null;
   const rowMark = useRowMarks()[sessionRowKey(rec)];
@@ -1694,13 +1703,13 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
                 </span>
               </>
             )}
-            {(kept || finished || activity.line) && (
+            {(kept || recoveryNote || finished || activity.line) && (
               <>
                 <span className="tr-dot" aria-hidden="true">
                   ·
                 </span>
                 <span className="tr-line" data-testid={kept ? "term-kept" : "term-line"}>
-                  {kept || finished || activity.line}
+                  {kept || recoveryNote || finished || activity.line}
                 </span>
               </>
             )}
@@ -1717,6 +1726,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       data-testid={`session-${rec.id}`}
       data-row-key={sessionRowKey(rec)}
       data-status={rec.status}
+      data-recovery={recovery.kind}
       data-term-status={lifecycle?.status ?? status ?? "idle"}
       data-fg={rec.fgAgent ?? undefined}
       onPointerDown={(e) => {
