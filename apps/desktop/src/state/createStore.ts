@@ -743,7 +743,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const stillInChat = Boolean(state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id));
       if (!a.ok && !a.unknown) {
         if (droppedUnknownLocalIds.has(a.id)) {
-          discardLatestPendingAttempt(a.id);
+          discardLatestPendingAttempt(a.id, { demoteIfHeld: stillInChat });
         } else if (stillInChat) {
           demotePendingExplicitToHeld(a.id);
         } else {
@@ -818,15 +818,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
             const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
             if (a.since !== undefined && createdMs >= a.since) continue;
-            undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
-            localMetaById.delete(item.id);
+            if (droppedUnknownLocalIds.has(item.id)) {
+              // Keep any unknown earlier steer entry intact until reconcilePendingExplicitChatgptOffers runs below.
+              discardLatestPendingAttempt(item.id, { keepInMemoryDismissal: true });
+            } else {
+              undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+              localMetaById.delete(item.id);
+            }
           }
         }
       }
       const matchedPendingKeys = reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages);
       if (prevItems?.length) {
         for (const item of prevItems) {
-          if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.steerUnknown) && !matchedLocalIds.has(item.id)) {
+          if (item.kind !== "user") continue;
+          const isVisibleUnknown = Boolean(item.steerUnknown) || (Boolean(item.error) && droppedUnknownLocalIds.has(item.id));
+          if (isEphemeralMessageId(item.id) && isVisibleUnknown && !matchedLocalIds.has(item.id)) {
             if (isLocalPendingMatchedOrBound(item.id, matchedPendingKeys)) {
               confirmLocalSendDelivered(item.id, matchedPendingKeys);
               droppedUnknownLocalIds.delete(item.id);

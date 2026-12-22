@@ -66,6 +66,7 @@ interface DismissedLocalRecord {
   chat: string;
   hash: string;
   entries: PendingExplicitEntry[];
+  hasPriorUnknownEntry?: boolean;
 }
 
 interface TrackedLocalSendRecord {
@@ -436,6 +437,7 @@ export function promoteHeldExplicitDismissalToPending(
   if (heldEntry) {
     heldDismissedExplicit.delete(localId);
     const hash = typeof anchor.text === "string" && anchor.text.trim() ? hashPromptText(anchor.text) : heldEntry.hash;
+    const totalUncertain = afterDurableId !== null ? uncertainBefore + (opts?.preserveExisting ? 1 : 0) : 0;
     const entry: PendingExplicitEntry = {
       shop: heldEntry.shop ?? "",
       chat: heldEntry.chat,
@@ -443,7 +445,7 @@ export function promoteHeldExplicitDismissalToPending(
       at: anchor.at !== undefined && Number.isFinite(anchor.at) ? anchor.at : heldEntry.at,
       afterDurableId,
       occurrenceAfter,
-      ...(uncertainBefore > 0 ? { uncertainBefore } : {}),
+      ...(totalUncertain > 0 ? { uncertainBefore: totalUncertain } : {}),
       afterCount: 0,
       afterInWindowCount: 0,
     };
@@ -451,7 +453,14 @@ export function promoteHeldExplicitDismissalToPending(
     setBoundedMap(
       dismissedLocalPendingEntries,
       localId,
-      { scope: heldEntry.scope, shop: heldEntry.shop, chat: heldEntry.chat, hash, entries: [entry] },
+      {
+        scope: heldEntry.scope,
+        shop: heldEntry.shop,
+        chat: heldEntry.chat,
+        hash,
+        entries: [entry],
+        hasPriorUnknownEntry: false,
+      },
       MAX_DISMISSED_EXPLICIT_SCOPES,
     );
     return;
@@ -483,7 +492,16 @@ export function promoteHeldExplicitDismissalToPending(
       afterCount: 0,
       afterInWindowCount: 0,
     };
-    writePendingExplicit(dedupePendingExplicit([...cur, nextEntry]));
+    const allEntries = [...priorActive, nextEntry];
+    const overflow = Math.max(0, allEntries.length - MAX_PENDING_ATTEMPTS_PER_LOCAL);
+    const evicted = overflow > 0 ? allEntries.slice(0, overflow) : [];
+    const keptEntries = overflow > 0 ? allEntries.slice(overflow) : allEntries;
+    for (const ev of evicted) pendingRetryTarget.delete(pendingEntryKey(ev));
+    const withoutEvicted =
+      evicted.length > 0
+        ? cur.filter((e) => !(evicted.some((ev) => matchesPendingEntryIdentity(e, ev)) && e.boundScope === undefined))
+        : cur;
+    writePendingExplicit(dedupePendingExplicit([...withoutEvicted, nextEntry]));
     setBoundedMap(
       dismissedLocalPendingEntries,
       localId,
@@ -492,7 +510,8 @@ export function promoteHeldExplicitDismissalToPending(
         shop: existing.shop,
         chat: existing.chat,
         hash,
-        entries: [...priorActive, nextEntry].slice(-MAX_PENDING_ATTEMPTS_PER_LOCAL),
+        entries: keptEntries,
+        hasPriorUnknownEntry: priorActive.length > 0,
       },
       MAX_DISMISSED_EXPLICIT_SCOPES,
     );
@@ -517,16 +536,30 @@ export function promoteHeldExplicitDismissalToPending(
   setBoundedMap(
     dismissedLocalPendingEntries,
     localId,
-    { scope: existing.scope, shop: existing.shop, chat: existing.chat, hash, entries: [refreshed] },
+    { scope: existing.scope, shop: existing.shop, chat: existing.chat, hash, entries: [refreshed], hasPriorUnknownEntry: false },
     MAX_DISMISSED_EXPLICIT_SCOPES,
   );
 }
 
-/** Discards only the newest unbound attempt entry for `localId` (e.g. a confirmed-refused second steer on a row whose
- *  earlier steer had unknown delivery), preserving the earlier unknown attempt entry(ies) intact in storage. */
-export function discardLatestPendingAttempt(localId: string): void {
+/** Discards only the newest unbound attempt entry for `localId` (e.g. a confirmed-refused second steer or failed resend on a
+ *  row whose earlier steer had unknown delivery). When `entries.length > 1`, preserves earlier unknown attempt entry(ies);
+ *  when `entries.length === 1 && !hasPriorUnknownEntry` (row was dismissed only after `queue.resend`), demotes back to held
+ *  when `opts.demoteIfHeld` is true or removes the single entry from storage otherwise. */
+export function discardLatestPendingAttempt(
+  localId: string,
+  opts?: { demoteIfHeld?: boolean; keepInMemoryDismissal?: boolean },
+): void {
   const dismissedSelf = dismissedLocalPendingEntries.get(localId);
-  if (!dismissedSelf || dismissedSelf.entries.length <= 1) return;
+  if (!dismissedSelf || dismissedSelf.entries.length === 0) return;
+  if (dismissedSelf.entries.length === 1) {
+    if (dismissedSelf.hasPriorUnknownEntry) return;
+    if (opts?.demoteIfHeld) {
+      demotePendingExplicitToHeld(localId);
+    } else {
+      undoLocalSendAfterPendingExplicit(localId, { keepInMemoryDismissal: opts?.keepInMemoryDismissal });
+    }
+    return;
+  }
   const latest = dismissedSelf.entries[dismissedSelf.entries.length - 1]!;
   const latestKey = pendingEntryKey(latest);
   const cur = readPendingExplicit();

@@ -889,8 +889,8 @@ describe("what is kept and claimed once", () => {
       { id: "msg-1", role: "user", text: prompt, ts: 100 },
       { id: "msg-2", role: "user", text: prompt, ts: 105 },
     ]);
-    // Only the 5th entry survived (all 4 malformed entries were dropped), and because its uncertainBefore normalized to 0
-    // on an unanchored entry with 2 in-window messages (> 1 + 0 + 0), it retired as ambiguous without dismissing either.
+    // All 4 malformed entries were dropped on read; the 5th unanchored entry ignored its `uncertainBefore` on read and
+    // retired because 2 in-window messages exceeded its unanchored budget (1 + 0 + 0), dismissing neither.
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
     expect(m1.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
@@ -952,6 +952,28 @@ describe("what is kept and claimed once", () => {
     expect(afterResend).toHaveLength(1);
     expect(afterResend[0].at).toBe(100);
     expect(afterResend[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-bound"));
+
+    // 4. MAX_PENDING_ATTEMPTS_PER_LOCAL (10) cap: 11 preserveExisting attempts evict the oldest entry from storage too.
+    const m4 = fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-cap11"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 100,
+      held: true,
+    });
+    for (let i = 0; i < 11; i += 1) {
+      promoteHeldExplicitDismissalToPending(
+        "local-cap11",
+        { afterDurableId: "", occurrenceAfter: 0, uncertainBefore: 0, at: 100 + i * 200, text: prompt },
+        { preserveExisting: i > 0 },
+      );
+    }
+    const storedCap11 = JSON.parse(m4.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(storedCap11).toHaveLength(10);
+    expect(storedCap11[0].at).toBe(300);
+    expect(storedCap11[9].at).toBe(2100);
   });
 });
 
