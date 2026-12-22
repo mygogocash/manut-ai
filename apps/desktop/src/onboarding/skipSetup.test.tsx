@@ -3969,6 +3969,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       if (op === "chat.open" && !(params as { existing_only?: boolean })?.existing_only) {
         const bot = (params as { bot: string }).bot;
         openCounts[bot] = (openCounts[bot] ?? 0) + 1;
+        if (bot === "pim") return Promise.reject(new Error("pim offline")) as ReturnType<typeof origReq>;
         return Promise.resolve({
           session_id: `s-${bot}-${openCounts[bot]}`,
           model: "",
@@ -3990,11 +3991,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       bots: [
         { name: BUDDY, status: "running", model: "", provider: "", skills: [] },
         { name: "nam", status: "running", model: "", provider: "", skills: [] },
+        { name: "pim", status: "running", model: "", provider: "", skills: [] },
       ] as never,
     });
-    s.dispatch({ type: "ui.roster", roster: [BUDDY, "nam"] });
+    s.dispatch({ type: "ui.roster", roster: [BUDDY, "nam", "pim"] });
     // (a) BUDDY is loaded and selected, then marked stale (e.g. reconnect while refused switch runs);
-    // (b) "nam" is an unselected online listed bot whose chat is still unloaded.
+    // (b) "nam" is an unselected online listed bot whose chat is still unloaded;
+    // (c) "pim" is a listed background bot whose recovery chat.open rejects silently without clobbering lastError.
     await s.actions.selectBot(BUDDY);
     expect(openCounts[BUDDY]).toBe(1);
     s.dispatch({ type: "conn", status: "open", now: 100_500 });
@@ -4002,7 +4005,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(s.getState().chats[BUDDY]?.stale).toBe(true);
     expect(Boolean(s.getState().chats.nam?.loaded)).toBe(false);
 
-    // Refused switchShop settles back on shop-a -> lifts hold and recovers BOTH stale BUDDY and unloaded online "nam"!
+    // Refused switchShop settles back on shop-a -> lifts hold and recovers stale BUDDY + unloaded "nam",
+    // while background "pim" rejection does NOT overwrite lastError (which holds only the switch refusal).
     await s.actions.switchShop("shop-b");
     await drainMicrotasks();
 
@@ -4010,6 +4014,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(s.getState().chats[BUDDY]?.stale).toBe(false);
     expect(openCounts.nam).toBe(1);
     expect(Boolean(s.getState().chats.nam?.loaded)).toBe(true);
+    expect(openCounts.pim).toBe(1);
+    expect(s.getState().lastError).toBe("switch refused");
   });
 
   it("does not let a superseded switchShop clear a newer workspace's active one-time ChatGPT offer", async () => {
@@ -4126,6 +4132,14 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       running: boolean;
       messages: never[];
     }) => void;
+    let resolvePeek2!: (v: {
+      session_id: string;
+      model: string;
+      provider: string;
+      reasoning: string;
+      running: boolean;
+      messages: never[];
+    }) => void;
     let peekCalls = 0;
     vi.spyOn(rt, "request").mockImplementation((op, params) => {
       const p = params as { bot?: string; existing_only?: boolean } | undefined;
@@ -4136,8 +4150,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
             resolvePeek1 = res as unknown as typeof resolvePeek1;
           }) as ReturnType<typeof origReq>;
         }
+        if (peekCalls === 2) {
+          return new Promise((res) => {
+            resolvePeek2 = res as unknown as typeof resolvePeek2;
+          }) as ReturnType<typeof origReq>;
+        }
         return Promise.resolve({
-          session_id: "s-ghost-2",
+          session_id: `s-ghost-${peekCalls}`,
           model: "",
           provider: "",
           reasoning: "",
@@ -4158,6 +4177,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       return origReq(op, params);
     });
 
+    let onAnyCb!: (ev: unknown) => void;
+    const origOnAny = rt.onAny.bind(rt);
+    vi.spyOn(rt, "onAny").mockImplementation((fn) => {
+      onAnyCb = fn as (ev: unknown) => void;
+      return origOnAny(fn);
+    });
+
     // firstRoster: "default" puts only BUDDY on the sidebar so "ghost" is unlisted and peeked on init().
     const s = createStore(rt, { firstRoster: "default", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
     const initPromise = s.actions.init();
@@ -4170,8 +4196,17 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     await drainMicrotasks();
     expect(peekCalls).toBe(2);
 
+    // Resolve stale peek #1 while peek #2 is still in flight, then trigger a same-generation peek via bot.restarted:
+    // guarded finally must NOT delete peek #2's mark, so peekCalls stays 2 (not 3)!
     resolvePeek1({ session_id: "s-ghost-1", model: "", provider: "", reasoning: "", running: false, messages: [] });
     await initPromise;
+    await drainMicrotasks();
+    onAnyCb({ event: "bot.restarted", bot: "ghost", ok: true });
+    await drainMicrotasks();
+    expect(peekCalls).toBe(2);
+
+    resolvePeek2({ session_id: "s-ghost-2", model: "", provider: "", reasoning: "", running: false, messages: [] });
+    await drainMicrotasks();
   });
 
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {

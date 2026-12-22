@@ -1165,7 +1165,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
-   *  One peek per bot at a time. */
+   *  One peek per bot per shop move (`shopMoves`): a peek sent after a move does not wait on one sent before it, whose answer is dropped. */
   const peeking = new Map<string, number>();
   const peekAsks = async (bot: string) => {
     const movesAtSend = shopMoves;
@@ -1481,6 +1481,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
       // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
       const code = (e as { code?: unknown } | null)?.code;
+      // A signed-out answer is the newest word on the runtime, so an older list answering after it is dropped (seq < listShown below).
       if (code === "signed_out") listShown = seq;
       if (
         (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
