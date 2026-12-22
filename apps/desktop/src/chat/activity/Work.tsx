@@ -1,6 +1,7 @@
 // What a SESSIONS agent showed of its work inside one turn's activity line: a file edit's change (DiffView), its
 // todo list (PlanList) and its thinking (ThinkingText). The adapters send all three in one agent-neutral shape
 // (`tool.diff`, `plan`, `thinking.text`); an agent that sends none of them shows none of these.
+import { Button } from "@manut/ui-kit";
 import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { DiffFile, PlanItem } from "../../lib/protocol";
 import { maskSecrets } from "../../lib/secrets";
@@ -206,13 +207,39 @@ function DiffFileView({ f, testId, layout, numbered, controls }: { f: DiffFile; 
   );
 }
 
+/** Optional read-only reply attribution actions rendered beneath a timeline diff (UX E09, #1123). */
+export interface DiffReplyAction {
+  shortRevision?: string;
+  partial?: boolean;
+  onInspectReply: () => void;
+  onOpenFullDiff?: () => void;
+}
+
 /** A file edit's change, per file. Opened by a click, it scrolls itself into view (only then: never while an
  *  answer streams). `testId` names its elements for a place that draws it beside the timeline's own (`diff-view`,
  *  `diff-file`, `diff-body` for the timeline), so a count of the timeline's diffs is not changed by it; `scroll` off
  *  for a place that shows it without being opened by a click (the pane beside a lane). `numbered` and `layout` are the pane's
  *  review (item 146): line numbers, and the split layout, which has them always. `tall` lets a file take the height its lines
  *  need, for the one file shown by itself. */
-export function DiffView({ files, scroll = true, testId = "diff", layout = "unified", numbered = false, tall = false, controls }: { files: DiffFile[]; scroll?: boolean; testId?: string; layout?: DiffLayout; numbered?: boolean; tall?: boolean; controls?: DiffFileControls }) {
+export function DiffView({
+  files,
+  scroll = true,
+  testId = "diff",
+  layout = "unified",
+  numbered = false,
+  tall = false,
+  controls,
+  attribution,
+}: {
+  files: DiffFile[];
+  scroll?: boolean;
+  testId?: string;
+  layout?: DiffLayout;
+  numbered?: boolean;
+  tall?: boolean;
+  controls?: DiffFileControls;
+  attribution?: DiffReplyAction;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   // a block body: newer Chromium (WebView2) returns a Promise from scrollIntoView, which React would then call as
   // this effect's cleanup when the diff closes or its turn is taken back ("destroy is not a function", blank app)
@@ -224,6 +251,28 @@ export function DiffView({ files, scroll = true, testId = "diff", layout = "unif
       {files.map((f, i) => (
         <DiffFileView key={`${f.path}-${i}`} f={f} testId={testId} layout={layout} numbered={numbered || layout === "split"} controls={controls} />
       ))}
+      {attribution && (
+        <div className="rc-diff-bar" data-testid="diff-reply-bar">
+          <Button onClick={attribution.onInspectReply} testId="diff-reply-inspect">
+            {t("replyDiff.inspectReply")}
+          </Button>
+          {attribution.shortRevision && (
+            <span className="rc-rev" data-testid="diff-reply-revision">
+              {t("replyDiff.revision", { sha: attribution.shortRevision })}
+            </span>
+          )}
+          {attribution.partial && (
+            <span className="rc-rev" data-testid="diff-reply-partial">
+              {t("replyDiff.coveragePartial")}
+            </span>
+          )}
+          {attribution.onOpenFullDiff && (
+            <Button onClick={attribution.onOpenFullDiff} testId="diff-reply-full">
+              {t("replyDiff.fullDiff")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
