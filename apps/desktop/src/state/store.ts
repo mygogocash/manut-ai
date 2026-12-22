@@ -109,10 +109,10 @@ export function getStore(): Store {
       notifySessionEvent(ev, state);
     },
     onWatchMissed: notifyWatchMissed,
-    onAction: (a, state) => {
+    onAction: (a, state, prev) => {
       soundOf(a, state, appSounds());
-      // a message just sent joins the prompt history every chat box walks (item 248)
-      learnPrompt(a, state);
+      // a message just sent joins the prompt history every chat box walks (item 248), and one a sign-out took leaves it (item 377)
+      learnPrompt(a, state, prev);
     },
     onSettled: () => appSounds().settle(),
     resume: () => {

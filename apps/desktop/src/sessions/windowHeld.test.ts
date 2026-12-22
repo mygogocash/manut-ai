@@ -78,6 +78,56 @@ describe("a window's messages held for main", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  // Item 377 (CodeRabbit on #1180): they are the words of whoever was signed in when the window sent them, so a deliberate sign-out ends
+  // them. The shell forgets those it still holds (`core_lane_cleared`); those this page took before it are settled not sent, never sent.
+  it("sends none of the rest once a deliberate sign-out comes while one is sent, and settles each not sent", async () => {
+    const core = fakeCore([
+      { session: "s1", command_id: "w-1", text: "first" },
+      { session: "s1", command_id: "w-2", text: "second" },
+      { session: "s1", command_id: "w-3", text: "third" },
+    ]);
+    let gen = 4;
+    const sent: Array<[string, number]> = [];
+    const held = createWindowHeld({
+      host: core.host,
+      page: "main-a",
+      ready: () => true,
+      gen: () => gen,
+      // the person signs out while the first is being sent: main's send is given the number to ask again before its hand-over
+      send: async (_id, text, g) => {
+        sent.push([text, g]);
+        gen += 1;
+        return true;
+      },
+    });
+    await held.take("s1");
+    expect(sent).toEqual([["first", 4]]);
+    expect(core.settled.map(([, id, , ok]) => [id, ok])).toEqual([
+      ["w-1", true],
+      ["w-2", false],
+      ["w-3", false],
+    ]);
+  });
+
+  it("sends nothing of a take whose answer comes after a deliberate sign-out", async () => {
+    let gen = 0;
+    const core = fakeCore([{ session: "s1", command_id: "w-1", text: "private words" }]);
+    const take = core.host.laneTake;
+    const host = {
+      ...core.host,
+      laneTake: async (session: string) => {
+        const out = await take(session);
+        gen += 1;
+        return out;
+      },
+    };
+    const send = vi.fn(async () => true);
+    const held = createWindowHeld({ host, page: "main-a", ready: () => true, gen: () => gen, send });
+    await held.take("s1");
+    expect(send).not.toHaveBeenCalled();
+    expect(core.settled).toEqual([["s1", "w-1", "main-a", false]]);
+  });
+
   it("names each load of main's page apart, within the core's limit", () => {
     const a = pageName();
     expect(a).not.toBe(pageName());

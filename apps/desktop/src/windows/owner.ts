@@ -11,6 +11,7 @@ import { paneView, setPaneChip, setPaneView } from "../code/paneState";
 import { onPreviewChange, previewRecord, readPreview } from "../code/previewStore";
 import { t } from "../i18n";
 import { getDraft, onDraftChange, setDraft } from "../app/drafts";
+import { draftGen } from "../app/draftScope";
 import { runtimeKind } from "../runtime";
 import { chatRoute } from "../state/chatRoutes";
 import { askOpen } from "../state/selectors";
@@ -123,7 +124,11 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
     return isLaneChat(key) ? key : null;
   };
   return {
-    scope: () => JSON.stringify([runtimeKind(), store.getState().shops.current]),
+    // With the deliberate sign-outs so far (item 377, app/draftScope.ts `draftGen`): one clears what was half done, the window's own unsent
+    // words among it, so from that moment its draft, its send and its asks are refused as out of scope, and the watch gives the lane back
+    // (display.ts), closing the window and its copy of the words. Waiting for the shop to read null after the sign-out would let a draft
+    // the window passes on in between land in main's cleared drafts.
+    scope: () => JSON.stringify([runtimeKind(), store.getState().shops.current, draftGen()]),
     scopeKnown: () => store.getState().shops.loaded,
     read: ({ laneId }) => {
       const key = keyOf(laneId);
