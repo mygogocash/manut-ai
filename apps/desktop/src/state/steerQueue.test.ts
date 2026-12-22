@@ -301,6 +301,29 @@ describe("steer queue: the ↵ menu", () => {
     expect(f.sends()).toEqual(["late", "later"]);
   });
 
+  it("Send now or Steer when the active turn has already ended with nothing pending preserves text in the box without silent send (#1122)", async () => {
+    for (const action of ["now", "steer"] as const) {
+      const { f, a, store, chat } = await busy();
+      await a.send("check invoice 42");
+      const [id] = heldIds(chat());
+      // Pause bridge draining while turn ends so turn=null and pendingTurn=null right as the user clicks Send now / Steer
+      store.dispatch({ type: "conn", status: "closed" });
+      store.dispatch({ type: "event", ev: { event: "turn.end", bot: "kami", outcome: "done" }, now: Date.now() });
+      expect(chat().turn).toBeNull();
+      expect(chat().pendingTurn ?? null).toBeNull();
+      expect(chat().queue).toEqual([id]);
+
+      if (action === "now") await a.queueSendNow(id);
+      else await a.queueSteer(id);
+
+      // Reopen bridge: nothing was silently auto-sent; the text is safely restored in the composer draft
+      store.dispatch({ type: "conn", status: "open" });
+      expect(f.sends(), action).toEqual([]);
+      expect(chat().queue ?? [], action).toEqual([]);
+      expect(store.getState().ui.draft, action).toMatchObject({ bot: "kami", text: "check invoice 42" });
+    }
+  });
+
   it("Edit: the text goes back to the composer and is never sent", async () => {
     const { f, a, store, chat } = await busy();
     await a.send("typo here");

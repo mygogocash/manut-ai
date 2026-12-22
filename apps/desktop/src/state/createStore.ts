@@ -94,7 +94,7 @@ import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, removeStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
-import { editBack, queueReady, mustHold } from "./queue";
+import { editBack, isChatActiveForFollowUp, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { homeBot } from "../sidebar/menu";
 import { reduce, type Action } from "./reducer";
@@ -2004,7 +2004,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);
-      if (!bot || !heldRow(bot, id)) return;
+      const p = bot ? heldRow(bot, id) : null;
+      if (!bot || !p) return;
+      // Account/sign-out changed mid-click: refuse silently without sending or interrupting.
+      if (draftGen() !== p.gen) return;
+      // Active turn already ended with nothing pending: preserve the text in the composer for a deliberate decision (UX E08, #1122).
+      if (!isChatActiveForFollowUp(state.chats[bot])) {
+        held.delete(id);
+        dispatch({ type: "queue.drop", bot, id });
+        dispatch({ type: "ui.draft", bot, text: editBack(p.text, getDraft(bot)) });
+        return;
+      }
       dispatch({ type: "queue.front", bot, id });
       // one interrupt, however often it is pressed; the turn's end sends this one first
       if (!state.chats[bot]?.turn || interrupting.has(bot)) return;
@@ -2021,7 +2031,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const bot = botArg(which);
       const p = bot ? heldRow(bot, id) : null;
       if (!bot || !p || state.chats[bot]?.steering) return;
-      // no turn to steer (it ended), or a message Hermes cannot take as a steer (files, a Reply there target):
+      // Account/sign-out changed mid-click: refuse silently without steering or sending.
+      if (draftGen() !== p.gen) return;
+      // Active turn already ended with nothing pending: preserve the text in the composer for a deliberate decision (UX E08, #1122).
+      if (!isChatActiveForFollowUp(state.chats[bot])) {
+        held.delete(id);
+        dispatch({ type: "queue.drop", bot, id });
+        dispatch({ type: "ui.draft", bot, text: editBack(p.text, getDraft(bot)) });
+        return;
+      }
+      // pending turn starting or a message Hermes cannot take as a steer (files, a Reply there target):
       // it goes out next as a normal message
       if (!state.chats[bot]?.turn || p.files?.length || p.reply_to) {
         dispatch({ type: "queue.front", bot, id });

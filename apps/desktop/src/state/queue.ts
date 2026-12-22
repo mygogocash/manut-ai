@@ -213,3 +213,8 @@ export function mustHold(state: AppState, bot: string): boolean {
   const c = state.chats[bot];
   return !!c && (!!c.turn || !!c.queue?.length || !!c.pendingTurn || !!c.stale || !!c.steering);
 }
+
+/** True while a turn is actively running or a send's turn is already starting, so Send now / Steer still has an active target. */
+export function isChatActiveForFollowUp(c: Pick<Chat, "turn" | "pendingTurn"> | undefined): boolean {
+  return !!(c?.turn || c?.pendingTurn);
+}
