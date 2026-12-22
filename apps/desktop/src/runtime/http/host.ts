@@ -1530,19 +1530,21 @@ export class HttpHost {
     if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
     const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
     const id = typeof p.job === "string" ? p.job : "";
+    const redoMessage = (code: string, blank = false): string | null =>
+      code === "unconfirmed" ? t("job.redo.unconfirmed") : redoWords(code, blank);
     const refused = redoRefusal(snapshot, id, this.now());
     if (refused === "not_found") throw notFound();
-    if (refused) throw new OpError(refused, redoWords(refused) ?? t("rt.change.refused"));
+    if (refused) throw new OpError(refused, redoMessage(refused) ?? t("rt.change.refused"));
     const note = redoNote(p.note);
-    if ("refused" in note) throw new OpError(note.refused, redoWords(note.refused, note.blank) ?? t("rt.change.refused"));
+    if ("refused" in note) throw new OpError(note.refused, redoMessage(note.refused, note.blank) ?? t("rt.change.refused"));
     // The job was checked against one read, so a second redo of the same task, sent while the first has no answer, would pass that
     // check too and start a second run. It is refused as a running job is, until the first is answered.
     const key = `${shop.id}\u0000${id}`;
-    if (this.redoing.has(key)) throw new OpError("running", redoWords("running") ?? t("rt.change.refused"));
+    if (this.redoing.has(key)) throw new OpError("running", redoMessage("running") ?? t("rt.change.refused"));
     this.redoing.add(key);
     let json: unknown;
     try {
-      json = await this.change(shop, JOBS_REDO_PATH, { taskId: id, note: note.note }, (code) => redoWords(code));
+      json = await this.change(shop, JOBS_REDO_PATH, { taskId: id, note: note.note }, (code) => redoMessage(code));
     } catch (e) {
       if (e instanceof OpError && e.code === "unavailable") throw new OpError("unavailable", t("job.redo.noReply"));
       throw e;

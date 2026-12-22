@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobStage, TraceStep } from "../runtime/mission";
-import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, jobEnded, liveStep, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, isExternalStepTool, jobEnded, liveStep, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, preservedStepEvidence, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
 
 const step = (found: string, more: Partial<TraceStep> = {}): TraceStep => ({ tool: "tool", found, ms: 1_000, costSatang: null, tokens: null, result: null, ...more });
 
@@ -175,6 +175,23 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
     expect(rows).toEqual([
       { tool: "invoices.list", words: "3 overdue invoices", state: "done", time: "0.8 s", cost: null, tokens: null, saw: "Ploy, Mint, Tee" },
       { tool: "draft_reply", words: "drafted replies", state: "done", time: "31 s", cost: "฿0.98", tokens: "1,412 tokens", saw: null },
+    ]);
+  });
+
+  it("preserves completed prior step evidence before a middle-step failure and flags external write tools (#1156)", () => {
+    expect(isExternalStepTool("email.send")).toBe(true);
+    expect(isExternalStepTool("google.sheets.append")).toBe(true);
+    expect(isExternalStepTool("invoices.list")).toBe(false);
+    const kept = preservedStepEvidence({
+      stage: "failed",
+      trace: [
+        step("Found 3 invoices", { tool: "invoices.list", saw: "Ploy, Mint, Tee", costSatang: 10 }),
+        step("Email refused", { tool: "email.send", result: "fail" }),
+        step("Follow-up", { tool: "summary.write", result: "pass" }),
+      ],
+    });
+    expect(kept).toEqual([
+      { index: 0, tool: "invoices.list", words: "Found 3 invoices", saw: "Ploy, Mint, Tee", time: "1.0 s", cost: "฿0.10" },
     ]);
   });
 });

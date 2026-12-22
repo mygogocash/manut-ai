@@ -263,6 +263,45 @@ describe("what is not done again", () => {
     expect(await redo(o.owner.headers, { taskId, note: "Shorter" })).toEqual({ status: 409, body: { error: "member_off" } });
     expect((await taskExport(o, taskId)).attempts).toHaveLength(1);
   });
+
+  it("refuses unconfirmed when an external action outcome is unknown, and running while an approved send is dispatching (#1156)", async () => {
+    const o = await ownedShop();
+    const taskId = await ran(o, "pim", { kind: "post", topic: "spring sale" });
+    const seedAction = async (state: "unknown" | "dispatching") => {
+      await runInDurableObject(taskStub(taskId), async (_instance, stateStore) => {
+        await stateStore.storage.put("action:act-1", {
+          id: "act-1",
+          taskId,
+          tenantId: o.shop.tenant,
+          connectionId: "conn-1",
+          providerAccountId: "acct-1",
+          operationType: "line.message.push",
+          targetResourceId: "cust-1",
+          resourceScope: ["cust-1"],
+          payload: { text: "hi" },
+          grantRevision: 1,
+          state,
+          proposedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          approval: { by: "owner:1", at: new Date().toISOString() },
+          dispatchedAt: new Date().toISOString(),
+        });
+      });
+    };
+
+    const model = recording();
+    await seedAction("unknown");
+    expect(await redo(o.owner.headers, { taskId, note: "Try again" }, { provider: model.provider }))
+      .toEqual({ status: 409, body: { error: "unconfirmed" } });
+    expect(model.requests).toHaveLength(0);
+    expect((await taskExport(o, taskId)).attempts).toHaveLength(1);
+
+    await seedAction("dispatching");
+    expect(await redo(o.owner.headers, { taskId, note: "Try again" }, { provider: model.provider }))
+      .toEqual({ status: 409, body: { error: "running" } });
+    expect(model.requests).toHaveLength(0);
+    expect((await taskExport(o, taskId)).attempts).toHaveLength(1);
+  });
 });
 
 describe("who may do a job again, and how it is asked", () => {
