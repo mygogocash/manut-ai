@@ -14,10 +14,23 @@ import { createRuntime, runtimeKind, startedRuntime, type RuntimeAdapter } from 
 import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
-import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
+import type { Op, OpParams, OpResult, ShopLeft, ShopRow } from "../lib/protocol";
 import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type InviteApproval, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
+import { focusIfLost } from "../lib/focusLost";
+import { AccessChangedNotice, type AccessChangedNoticeProps } from "./AccessChangedNotice";
+import {
+  buildAccessSnapshot,
+  createNoticeTracker,
+  detectAccessTransition,
+  forgetHelperPlace,
+  isDepartedCode,
+  recordNotice,
+  rememberHelperPlace,
+  type AccessTransition,
+  type HelperAccessSnapshot,
+} from "./helperAccess";
 import { useFocusBack } from "./focusBack";
 import { LOADING, load, newestOnly, unavailable, type Load } from "./load";
 import { Loading } from "./Loading";
@@ -90,6 +103,8 @@ export interface PeopleProps {
   onRetry: () => void;
   /** Set on a shop the person helps at: their own usual hours there (item 237k). Absent where nothing reads them. */
   mine?: MineProps;
+  /** Helper access-change or honest refresh-failure notice (item #1134); never shown for an unchanged owner. */
+  access?: AccessChangedNoticeProps;
   /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
    *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
    *  there at all, so this is for the tests that draw the view alone). `account` is who they are signed in as: the section is keyed by
@@ -709,11 +724,11 @@ function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
             <input id="people-mine-to" className="input" type="time" value={m.to} disabled={m.busy} onChange={(e) => m.onTo(e.target.value)} data-testid="people-mine-to" />
           </div>
           <div className="chips">
-            <button type="submit" className="btn dark" disabled={!ready} data-testid="people-mine-save">
+            <button type="submit" className="btn dark" disabled={!ready || !!m.stale} data-testid="people-mine-save">
               {m.busy ? t("people.mine.saving") : t("people.mine.save")}
             </button>
             {state.value.hours && (
-              <button type="button" className="btn ghost" disabled={m.busy} onClick={m.onClear} data-testid="people-mine-clear">
+              <button type="button" className="btn ghost" disabled={m.busy || !!m.stale} onClick={m.onClear} data-testid="people-mine-clear">
                 {t("people.mine.clear")}
               </button>
             )}
@@ -749,6 +764,7 @@ export function PeopleView({ p }: { p: PeopleProps }) {
           </button>
         )}
       </div>
+      {p.access && <AccessChangedNotice {...p.access} />}
       {p.only && (
         <p className="msg" role="status" data-testid="people-only">
           {p.only}
@@ -804,7 +820,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+export function usePeople(shop: string | null, row: ShopRow | null, shopName: string, left: readonly ShopLeft[] = []): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
@@ -828,6 +844,11 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   /** Synchronous per-visit in-flight guard preventing double-clicks before React commits `ui.busy` without blocking actions after a workspace switch. */
   const inFlightVisit = useRef<number | null>(null);
   const again = useRef<() => void>(() => undefined);
+  const againMine = useRef<() => void>(() => undefined);
+  const prevAccess = useRef<HelperAccessSnapshot | null>(null);
+  const accessTracker = useRef(createNoticeTracker());
+  const accessFocusRef = useRef<HTMLDivElement>(null);
+  const [accessNotice, setAccessNotice] = useState<AccessTransition | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
   const [ui, dispatch] = useReducer(peopleReduce, PEOPLE_START);
@@ -884,22 +905,106 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     return () => clearTimeout(id);
   }, [state, tick]);
   // The list is read again when the window comes back to the front: a helper may have joined through the link while the owner was
-  // away (Mint opens the invite on their phone), and the page must not go on saying Invited. It is read quietly, as after a
-  // refusal that says the list moved on, and never over a change that began meanwhile.
-  // followed by whether the page says "helper only", not by the words it says it with
+  // away (Mint opens the invite on their phone), and a helper's own access is checked again when returning (#1134).
   const helperOnly = !!only;
   useEffect(() => {
-    if (!offered || helperOnly) return;
-    const onFocus = () => again.current();
+    if (!offered) return;
+    const onFocus = () => (helperOnly ? againMine.current() : again.current());
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [offered, shop, helperOnly]);
+
+  const departedOnly = !shop && prevAccess.current ? (left.find((l) => l.id === prevAccess.current!.shop) ?? null) : null;
+  const trackedShop = shop ?? departedOnly?.id ?? null;
+
+  // Reset helper access transition state only on workspace switch so role changes or removal of the only workspace are detected.
+  useEffect(() => {
+    prevAccess.current = null;
+    setAccessNotice(null);
+  }, [trackedShop]);
+
+  // Record owner snapshots and detect owner -> helper role reductions or removal on the same workspace (#1134).
+  useEffect(() => {
+    if (!trackedShop) return;
+    if (!row) {
+      const prev = prevAccess.current;
+      if (prev && prev.shop === trackedShop && prev.role !== null) {
+        forgetHelperPlace(trackedShop);
+        const nextSnap = buildAccessSnapshot({
+          shop: trackedShop,
+          shopName: shopName || departedOnly?.name || prev.shopName,
+          row: null,
+          left: departedOnly ?? { id: trackedShop, name: shopName || prev.shopName, owner: prev.owner, why: "removed", at: null },
+        });
+        const tr = detectAccessTransition(prev, nextSnap);
+        const out = recordNotice(accessTracker.current, tr, nextSnap);
+        accessTracker.current = out.tracker;
+        prevAccess.current = nextSnap;
+        if (out.notify) setAccessNotice(out.notify);
+      }
+      return;
+    }
+    if (row.role === "owner") {
+      const nextSnap = buildAccessSnapshot({ shop: trackedShop, shopName, row });
+      prevAccess.current = nextSnap;
+      accessTracker.current = recordNotice(accessTracker.current, null, nextSnap).tracker;
+      setAccessNotice(null);
+      return;
+    }
+    const prev = prevAccess.current;
+    if (prev && prev.shop === trackedShop && prev.role === "owner") {
+      const nextSnap = buildAccessSnapshot({ shop: trackedShop, shopName, row });
+      const tr = detectAccessTransition(prev, nextSnap);
+      const out = recordNotice(accessTracker.current, tr, nextSnap);
+      accessTracker.current = out.tracker;
+      prevAccess.current = nextSnap;
+      if (out.notify) setAccessNotice(out.notify);
+    }
+  }, [trackedShop, shopName, row?.role, row, departedOnly]);
+
+  // Move focus safely to the committed access-change notice if a revoked form dropped focus.
+  useEffect(() => {
+    if (!accessNotice) return;
+    const target = accessFocusRef.current?.querySelector<HTMLElement>('[data-testid="access-changed-return"]') ?? accessFocusRef.current;
+    focusIfLost(target);
+  }, [accessNotice]);
 
   const ask = async <K extends Op>(op: K, params: OpParams<K>): Promise<OpResult<K>> => {
     const own = client.current;
     if (!own) throw { code: "disconnected", message: t("bot.offline") };
     await opened(own);
     return own.request(op, params);
+  };
+
+  const applyHelperAccess = (place: HelperPlace | null, removed = false) => {
+    if (!shop) return;
+    if (removed) forgetHelperPlace(shop);
+    else if (place) rememberHelperPlace(place);
+    const nextSnap = removed
+      ? buildAccessSnapshot({
+          shop,
+          shopName,
+          row: null,
+          left: { id: shop, name: shopName, owner: row?.owner ?? "", why: "removed", at: null },
+        })
+      : buildAccessSnapshot({ shop, shopName, row, place });
+    const tr = detectAccessTransition(prevAccess.current, nextSnap);
+    const out = recordNotice(accessTracker.current, tr, nextSnap);
+    accessTracker.current = out.tracker;
+    prevAccess.current = nextSnap;
+    if (out.notify) {
+      setAccessNotice(out.notify);
+      if (removed || !nextSnap.mayHours) {
+        setMineForm((f) => ({
+          ...f,
+          from: nextSnap.hours?.from ?? "",
+          to: nextSnap.hours?.to ?? "",
+          error: null,
+        }));
+      }
+    } else if (!removed && !nextSnap.outsideHours && nextSnap.mayHours) {
+      setAccessNotice((cur) => (cur && (cur.kind === "hours_outside" || cur.kind === "hours_grant_revoked") ? null : cur));
+    }
   };
 
   useEffect(() => {
@@ -923,7 +1028,12 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       void load(() => ask("people.mine", {})).then((r) => {
         if (!live) return;
         setMine(r);
-        if (r.kind === "ready" && r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+        if (r.kind === "ready") {
+          applyHelperAccess(r.value, false);
+          if (r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+        } else if (r.kind === "unavailable" && isDepartedCode(r.code)) {
+          applyHelperAccess(null, true);
+        }
       });
       return () => {
         live = false;
@@ -976,7 +1086,13 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       if (visits.current !== visit) return;
       const failed = unavailable(e);
       // The owner took the grant away meanwhile: say so where the fields were, as the page now stands.
-      if (failed.kind === "unavailable" && failed.code === "owner_only") setMine({ kind: "ready", value: { ...mine.value, mayHours: false, hours: null } });
+      if (failed.kind === "unavailable" && failed.code === "owner_only") {
+        const updated: HelperPlace = { ...mine.value, mayHours: false, hours: null };
+        setMine({ kind: "ready", value: updated });
+        applyHelperAccess(updated, false);
+      } else if (failed.kind === "unavailable" && isDepartedCode(failed.code)) {
+        applyHelperAccess(null, true);
+      }
       setMineForm((f) => ({ ...f, busy: false, error: failed.kind === "unavailable" ? refusalText(failed.code, failed.message) : t("people.err.failed") }));
       // A save whose answer was lost may still have been written, so the page reads what is stored and shows that; the error stays.
       if (!(failed.kind === "unavailable" && failed.code === "owner_only")) readMine(visit);
@@ -991,14 +1107,22 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     setMineForm((f) => (f.stale ? { ...f, stale: false } : f));
     void load(() => ask("people.mine", {})).then((r) => {
       if (visits.current !== visit || !newest()) return;
+      if (r.kind === "unavailable" && isDepartedCode(r.code)) {
+        setMine(r);
+        applyHelperAccess(null, true);
+        return;
+      }
       if (r.kind !== "ready" && mine.kind === "ready") {
         // What is shown may be older than what is stored, so the section says so and offers to read again, keeping the ready hours.
         setMineForm((f) => ({ ...f, stale: true }));
         return;
       }
       setMine(r);
-      // The stored hours are shown either way, but the fields are replaced only if the helper has not typed since this read began.
-      if (r.kind === "ready" && r.value.hours && mineEdits.current === edits) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+      if (r.kind === "ready") {
+        applyHelperAccess(r.value, false);
+        // The stored hours are shown either way, but the fields are replaced only if the helper has not typed since this read began.
+        if (r.value.hours && mineEdits.current === edits) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+      }
     });
   };
 
@@ -1020,6 +1144,9 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   };
   again.current = () => {
     if (state.kind === "ready" && !ui.busy && !only) void refresh();
+  };
+  againMine.current = () => {
+    if (only && mine.kind === "ready" && !mineForm.busy) readMine(visits.current);
   };
 
   const run = async (todo: PeopleDo, at: "who" | "cover") => {
@@ -1146,12 +1273,24 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
             setMineForm((f) => ({ ...f, to }));
           },
           onSave: () => {
-            if (hoursReady(mineForm.from, mineForm.to)) void saveHours({ from: mineForm.from, to: mineForm.to });
+            if (hoursReady(mineForm.from, mineForm.to) && !mineForm.stale) void saveHours({ from: mineForm.from, to: mineForm.to });
           },
-          onClear: () => void saveHours(null),
+          onClear: () => {
+            if (!mineForm.stale) void saveHours(null);
+          },
           onReload: reloadMine,
         }
       : undefined,
+    access:
+      (only && mineForm.stale) || accessNotice
+        ? {
+            transition: only && mineForm.stale ? null : accessNotice,
+            refreshFailed: Boolean(only && mineForm.stale),
+            onRetry: reloadMine,
+            onDismiss: () => setAccessNotice(null),
+            focusRef: accessFocusRef,
+          }
+        : undefined,
     onAccess: (helper, access, on) => {
       if (!ui.busy && ui.ask === null) void run({ what: "access", helper, access, on }, "who");
     },
@@ -1166,7 +1305,7 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
 export function PeoplePage() {
   const s = useStore();
   const row = s.shops.list.find((r) => r.id === s.shops.current) ?? null;
-  const p = usePeople(s.shops.current, row, viewedShopName(s));
+  const p = usePeople(s.shops.current, row, viewedShopName(s), s.shops.left);
   // Restore keyboard focus to Invite (or the next enabled control) when closing the invite form or approval card.
   useFocusBack(p?.ui.ask?.kind === "invite", () =>
     document.querySelector<HTMLElement>(
@@ -1176,5 +1315,15 @@ export function PeoplePage() {
   // How the person signed in, for the link code's words: only Connected has a sign-in (Practice has none).
   const started = startedRuntime();
   const signIn = useSignIn(started.mode === "connected" && runtimeKind(started) === "http" ? started.origin : null);
-  return p ? <PeopleView p={{ ...p, link: linkOf(signIn, runtimeKind(started) === "mock") }} /> : null;
+  const access = p?.access
+    ? {
+        ...p.access,
+        returnLabel: p.access.transition?.kind === "removed" ? t("people.access.returnHome") : t("people.access.returnNeeds"),
+        onReturn: () => {
+          s.closeSettings();
+          s.openPage(p.access?.transition?.kind === "removed" ? "home" : "needs");
+        },
+      }
+    : undefined;
+  return p ? <PeopleView p={{ ...p, ...(access ? { access } : {}), link: linkOf(signIn, runtimeKind(started) === "mock") }} /> : null;
 }

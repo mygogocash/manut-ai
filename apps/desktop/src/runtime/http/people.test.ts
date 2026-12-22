@@ -17,6 +17,7 @@ import {
   CLEAR_AWAY_PATH,
   decodeDevice,
   decodeHelper,
+  decodeHelperPlace,
   decodeIdentity,
   decodeInvite,
   GRANTS_PATH,
@@ -809,6 +810,21 @@ describe("usual hours and the Security page (item 237k)", () => {
       ["POST", helper, { hours: { from: "18:00", to: "22:00" } }],
       ["POST", helper, { hours: null }],
     ]);
+  });
+
+  it("decodes a helper's own place with optional sees fail-closed, omitting sees when absent", () => {
+    expect(decodeHelperPlace({ hours: { from: "09:00", to: "17:00" }, grants: { hours: true } }, SHOP_B.id)).toEqual({
+      shop: SHOP_B.id,
+      hours: { from: "09:00", to: "17:00" },
+      mayHours: true,
+    });
+    expect(decodeHelperPlace({ hours: null, grants: { hours: "yes" }, sees: { sales: true, chats: "yes" } }, SHOP_B.id)).toEqual({
+      shop: SHOP_B.id,
+      hours: null,
+      mayHours: false,
+      sees: { sales: true, chats: false },
+    });
+    expect(decodeHelperPlace(null, SHOP_B.id)).toBeNull();
   });
 
   it("reads hours and the grant from the list, and only an exact true is a grant", () => {
