@@ -15,7 +15,7 @@
 // menu.ts decides which row is lit. `SideMenu` draws whatever it is given, so tests can draw any state, and `Sidebar` feeds it
 // from the app's store.
 import { LaterWatcher } from "../chat/box/LaterRows";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 // sidebar.css still styles what the menu's foot carries (the disk chip, the update control), the usage meters the Code
 // page shows, and .vh, and sessions.css styles the terminal view and the Code page's list.
 import "./sidebar.css";
@@ -41,6 +41,7 @@ import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
 import { canRemove, canRename } from "../threads/types";
 import { togglePalette } from "../palette/state";
+import { useWorkspaceSwitchPlace } from "../palette/workspaceSwitch";
 import { openKeySheet } from "../keysheet/state";
 import { BrandMark, MenuIcon, SearchGlyph } from "./menuIcons";
 import { Icon } from "../ui/icons";
@@ -326,6 +327,19 @@ export function Sidebar() {
   const lanes = useMenuLanes(current === "code", !side.hidden);
   // the month's AI spend and cap of the workspace shown, on Connected only, read again after a turn reports a cost (item 247b)
   const budget = useBudget(s.shops.current, spentKey(s.chats));
+  const namedShops = useMemo(
+    () => s.shops.list.map((r) => ({ ...r, name: shopName(s, r) })),
+    // shopName depends on s.ui.shop.shop and each shop row
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [s.shops.list, s.ui.shop.shop],
+  );
+  const workspaceSwitchPlace = useMemo(
+    () => ({ list: namedShops, current: s.shops.current, switchTo: (id: string) => void s.switchShop(id) }),
+    // s.switchShop is a stable store action
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [namedShops, s.shops.current],
+  );
+  useWorkspaceSwitchPlace(workspaceSwitchPlace);
   return (
     <>
       <RowsWatcher />
@@ -343,7 +357,7 @@ export function Sidebar() {
         account={accountLabel({ person: s.ui.shop.person, shop: "" })}
         workspace={viewedShopName(s)}
         helping={!!helpedShop(s.shops)}
-        shops={{ list: s.shops.list.map((r) => ({ ...r, name: shopName(s, r) })), current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
+        shops={{ list: namedShops, current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
         notice={shopNotice(s.shops, s.dismissShopNotice)}
         onRow={go}
         onMore={(entry) => openMore(s, entry)}

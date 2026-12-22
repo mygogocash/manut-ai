@@ -45,4 +45,5 @@ export const pal: Record<keyof typeof en, string> = {
   // the bottom terminal panel's row, worded by its state (item 354)
   "pal.terminalsShow": "터미널 표시",
   "pal.terminalsHide": "터미널 숨기기",
+  "pal.switchWorkspace": "워크스페이스 전환: {name}",
 };
