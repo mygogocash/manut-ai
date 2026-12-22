@@ -133,6 +133,7 @@ import { prs } from "./zh/prs";
 import { pull } from "./zh/pull";
 import { pv } from "./zh/pv";
 import { reach } from "./zh/reach";
+import { replyDiff } from "./zh/replyDiff";
 import { resume } from "./zh/resume";
 import { review } from "./zh/review";
 import { risk } from "./zh/risk";
@@ -340,6 +341,7 @@ export const zh: Record<Key, string> = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,

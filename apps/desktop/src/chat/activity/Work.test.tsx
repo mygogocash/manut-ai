@@ -146,3 +146,26 @@ describe("screen-reader announcements for diff lines (item 367)", () => {
     expect(css).toContain('content: "−" / "";');
   });
 });
+
+describe("optional read-only reply attribution footer on DiffView (#1123)", () => {
+  it("renders inspect-reply and full-diff triggers when attribution is provided, and omits them otherwise", () => {
+    const plain = html({ files: [CHECKOUT], scroll: false });
+    expect(plain).not.toContain('data-testid="diff-reply-bar"');
+
+    const withAttr = html({
+      files: [CHECKOUT],
+      scroll: false,
+      attribution: {
+        shortRevision: "3f2a1bc",
+        partial: true,
+        onInspectReply: () => undefined,
+        onOpenFullDiff: () => undefined,
+      },
+    });
+    expect(withAttr).toContain('data-testid="diff-reply-bar"');
+    expect(withAttr).toContain('data-testid="diff-reply-inspect"');
+    expect(withAttr).toContain('data-testid="diff-reply-full"');
+    expect(withAttr).toContain("3f2a1bc");
+    expect(withAttr).toContain(DICT.en["replyDiff.coveragePartial"]);
+  });
+});

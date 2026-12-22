@@ -133,6 +133,7 @@ import { prs } from "./ko/prs";
 import { pull } from "./ko/pull";
 import { pv } from "./ko/pv";
 import { reach } from "./ko/reach";
+import { replyDiff } from "./ko/replyDiff";
 import { resume } from "./ko/resume";
 import { review } from "./ko/review";
 import { risk } from "./ko/risk";
@@ -340,6 +341,7 @@ export const ko: Record<Key, string> = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,

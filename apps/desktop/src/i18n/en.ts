@@ -134,6 +134,7 @@ import { prs } from "./en/prs";
 import { pull } from "./en/pull";
 import { pv } from "./en/pv";
 import { reach } from "./en/reach";
+import { replyDiff } from "./en/replyDiff";
 import { resume } from "./en/resume";
 import { review } from "./en/review";
 import { risk } from "./en/risk";
@@ -341,6 +342,7 @@ export const en = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,

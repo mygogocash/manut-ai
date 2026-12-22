@@ -60,3 +60,12 @@ export interface Current {
   key: string | null;
   was: number;
 }
+
+/** Build a read-only Section for one reply's attributed files, kept strictly separate from the three Git scopes (`SCOPES`). */
+export function replySectionOf(attribution: { replyId: string; files: DiffFile[] }): Section {
+  return {
+    id: `reply:${attribution.replyId}`,
+    files: [...attribution.files],
+    moreFiles: 0,
+  };
+}
