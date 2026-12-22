@@ -809,7 +809,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 ? { label: w.manut, onRun: () => go("chat") }
                 : null,
           reviewRoute: {
-            label: home.waiting > 0 ? w.needsYouCount.replace("{count}", String(home.waiting)) : s.tabs.needs,
+            label: s.tabs.needs,
             count: home.waiting,
             onOpen: () => go("needs"),
           },
