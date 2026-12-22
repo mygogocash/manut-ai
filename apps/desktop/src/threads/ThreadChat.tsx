@@ -16,6 +16,7 @@ import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { AgentBoxTools, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
+import { sendWords } from "../chat/box/sendWords";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
@@ -109,11 +110,13 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offlineText={conn.trouble ? t("states.trouble.say") : away ? t("chat.connecting") : undefined}
           away={conn.away}
           maxChars={boxLimit()}
-          onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
+          // words alone go only while the box's own workspace is shown, as a main chat's (item 375)
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how))}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
-          onSendFiles={box ? (text, files, how) => s.threadSendWithFiles(bot.name, thread, text, files, how) : undefined}
+          // with the workspace the box was opened in, as a main chat's (item 375)
+          onSendFiles={box ? (text, files, how, _key, _taken, shop) => s.threadSendWithFiles(bot.name, thread, text, files, how, shop) : undefined}
           // a thread answering through the person's own coding agent takes no message mid-answer, as its main chat
           steers={!box}
           tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
