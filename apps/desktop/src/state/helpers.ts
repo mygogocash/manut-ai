@@ -318,11 +318,17 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
 
     const k = selected.length;
     const m = candidates.length;
-    type Cell = { count: number; cost: number; sumIdx: number };
+    type Cell = { count: number; sumLocalIdx: number; cost: number; sumIdx: number };
     const better = (a: Cell, b: Cell): boolean =>
-      a.count !== b.count ? a.count > b.count : a.cost !== b.cost ? a.cost < b.cost : a.sumIdx < b.sumIdx;
+      a.count !== b.count
+        ? a.count > b.count
+        : a.sumLocalIdx !== b.sumLocalIdx
+          ? a.sumLocalIdx < b.sumLocalIdx
+          : a.cost !== b.cost
+            ? a.cost < b.cost
+            : a.sumIdx < b.sumIdx;
     const dp: Cell[][] = Array.from({ length: k + 1 }, () =>
-      Array.from({ length: m + 1 }, () => ({ count: 0, cost: 0, sumIdx: 0 })),
+      Array.from({ length: m + 1 }, () => ({ count: 0, sumLocalIdx: 0, cost: 0, sumIdx: 0 })),
     );
     const choice: ("skipI" | "skipJ" | "match")[][] = Array.from({ length: k + 1 }, () =>
       Array.from({ length: m + 1 }, () => "skipI"),
@@ -342,6 +348,7 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
           const prev = dp[i - 1][j - 1];
           const paired: Cell = {
             count: prev.count + 1,
+            sumLocalIdx: prev.sumLocalIdx + (i - 1),
             cost: prev.cost + Math.abs(candItem.ts - localItem.ts),
             sumIdx: prev.sumIdx + (j - 1),
           };

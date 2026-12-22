@@ -51,7 +51,7 @@ interface HeldDismissedEntry {
   scope: string;
   shop: string | null;
   chat: string;
-  text: string;
+  hash: string;
   at: number;
 }
 
@@ -59,7 +59,7 @@ interface DismissedLocalRecord {
   scope: string;
   shop: string | null;
   chat: string;
-  text: string;
+  hash: string;
   entry: PendingExplicitEntry | null;
 }
 
@@ -207,7 +207,10 @@ function readPendingExplicit(): PendingExplicitEntry[] {
             Number.isInteger(r.afterCount) &&
             r.afterCount >= 0
           ) {
-            const boundScope = typeof r.boundScope === "string" && r.boundScope.length > 0 ? r.boundScope : undefined;
+            const expectedPrefix = `${r.shop}:${r.chat}:`;
+            const rawBound = typeof r.boundScope === "string" ? r.boundScope : "";
+            const boundId = rawBound.startsWith(expectedPrefix) ? rawBound.slice(expectedPrefix.length) : "";
+            const boundScope = boundId.length > 0 && !isEphemeralMessageId(boundId) ? rawBound : undefined;
             clean.push({
               shop: r.shop,
               chat: r.chat,
@@ -308,13 +311,14 @@ export function dismissExplicitChatgptOffer(
     }
     const lastColon = scope.lastIndexOf(":");
     const localId = lastColon >= 0 ? scope.slice(lastColon + 1) : scope;
+    const hash = pending && typeof pending.text === "string" && pending.text.trim() ? hashPromptText(pending.text) : "";
     // Held/unsent rows stay in memory only until handoff or steer start so restarting or reordering a queue never leaves an orphan in localStorage.
     if (pending?.held) {
-      if (isEphemeralMessageId(localId) && pending.chat && typeof pending.text === "string" && pending.text.trim() && Number.isFinite(pending.at)) {
+      if (isEphemeralMessageId(localId) && pending.chat && hash && Number.isFinite(pending.at)) {
         setBoundedMap(
           heldDismissedExplicit,
           localId,
-          { scope, shop: pending.shop, chat: pending.chat, text: pending.text, at: pending.at },
+          { scope, shop: pending.shop, chat: pending.chat, hash, at: pending.at },
           MAX_DISMISSED_EXPLICIT_SCOPES,
         );
       }
@@ -322,7 +326,7 @@ export function dismissExplicitChatgptOffer(
       return;
     }
     let savedEntry: PendingExplicitEntry | null = null;
-    if (pending && pending.chat && typeof pending.text === "string" && pending.text.trim() && Number.isFinite(pending.at)) {
+    if (pending && pending.chat && hash && Number.isFinite(pending.at)) {
       const afterDurableId =
         typeof pending.afterDurableId === "string" && !isEphemeralMessageId(pending.afterDurableId)
           ? pending.afterDurableId
@@ -334,7 +338,7 @@ export function dismissExplicitChatgptOffer(
       const entry: PendingExplicitEntry = {
         shop: pending.shop ?? "",
         chat: pending.chat,
-        hash: hashPromptText(pending.text),
+        hash,
         at: pending.at,
         afterDurableId,
         occurrenceAfter,
@@ -348,7 +352,7 @@ export function dismissExplicitChatgptOffer(
       setBoundedMap(
         dismissedLocalPendingEntries,
         localId,
-        { scope, shop: pending?.shop ?? null, chat: pending?.chat ?? "", text: pending?.text ?? "", entry: savedEntry },
+        { scope, shop: pending?.shop ?? null, chat: pending?.chat ?? "", hash, entry: savedEntry },
         MAX_DISMISSED_EXPLICIT_SCOPES,
       );
     }
@@ -378,7 +382,7 @@ export function promoteHeldExplicitDismissalToPending(
   const entry: PendingExplicitEntry = {
     shop: heldEntry.shop ?? "",
     chat: heldEntry.chat,
-    hash: hashPromptText(heldEntry.text),
+    hash: heldEntry.hash,
     at: anchor.at !== undefined && Number.isFinite(anchor.at) ? anchor.at : heldEntry.at,
     afterDurableId,
     occurrenceAfter,
@@ -388,7 +392,7 @@ export function promoteHeldExplicitDismissalToPending(
   setBoundedMap(
     dismissedLocalPendingEntries,
     localId,
-    { scope: heldEntry.scope, shop: heldEntry.shop, chat: heldEntry.chat, text: heldEntry.text, entry },
+    { scope: heldEntry.scope, shop: heldEntry.shop, chat: heldEntry.chat, hash: heldEntry.hash, entry },
     MAX_DISMISSED_EXPLICIT_SCOPES,
   );
 }
@@ -406,7 +410,7 @@ export function demotePendingExplicitToHeld(localId: string): void {
       const filtered = cur.filter((e) => !matchesPendingEntryIdentity(e, d));
       if (filtered.length !== cur.length) writePendingExplicit(filtered);
     }
-    if (dismissedSelf.chat && dismissedSelf.text.trim()) {
+    if (dismissedSelf.chat && dismissedSelf.hash) {
       setBoundedMap(
         heldDismissedExplicit,
         localId,
@@ -414,7 +418,7 @@ export function demotePendingExplicitToHeld(localId: string): void {
           scope: dismissedSelf.scope,
           shop: dismissedSelf.shop,
           chat: dismissedSelf.chat,
-          text: dismissedSelf.text,
+          hash: dismissedSelf.hash,
           at: dismissedSelf.entry?.at ?? 0,
         },
         MAX_DISMISSED_EXPLICIT_SCOPES,
@@ -642,15 +646,15 @@ export function reconcilePendingExplicitChatgptOffers(
         target = findClosestUndismissed(durableUsers, shop, chat, p);
       }
     } else {
-      // Unanchored (chatLoaded was false): reject and retire the entry if more than 1 + afterCount undismissed matching
-      // messages exist within ±120s (ambiguous multi-device append that local afterCount does not track).
+      // Unanchored (chatLoaded was false): reject and retire the entry if more than 1 + afterCount + occurrenceAfter
+      // undismissed matching messages exist within ±120s (ambiguous extra message not accounted for by this device).
       const inWindow = durableUsers.filter(
         (m) =>
           m.hash === p.hash &&
           Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S &&
           !isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id)),
       );
-      if (inWindow.length > 1 + p.afterCount) {
+      if (inWindow.length > 1 + p.afterCount + p.occurrenceAfter) {
         mutated = true;
         continue;
       }
@@ -896,11 +900,13 @@ function isEligibleUserMessage(item: ChatItem | undefined): item is MessageItem 
 }
 
 /** Computes the positional anchor (`afterDurableId`, `occurrenceAfter`) for `targetId` inside `items`, ignoring other
- *  still-held rows (which have not been sent to the server yet). */
+ *  still-held rows (which have not been sent to the server yet). When `opts.asAppended` is true (e.g. a steer moving
+ *  after every already-sent row per `queue.ts`), scans all non-held user rows across `items` except `targetId` itself. */
 export function computePendingAnchor(
   items: readonly ChatItem[] | undefined,
   targetId: string,
   chatLoaded = true,
+  opts?: { asAppended?: boolean; at?: number },
 ): { afterDurableId: string | null; occurrenceAfter: number } | null {
   if (!items || items.length === 0) return null;
   const idx = items.findIndex((i) => isEligibleUserMessage(i) && i.id === targetId);
@@ -908,12 +914,14 @@ export function computePendingAnchor(
   const item = items[idx] as MessageItem;
   const sent = typeof item.sent === "string" ? item.sent : item.text;
   const targetHash = hashPromptText(sent);
+  const refTs = opts?.at !== undefined && Number.isFinite(opts.at) ? opts.at : item.ts;
   let foundDurableId: string | null = null;
   let allEphemeralSameHash = 0;
   let windowEphemeralSameHash = 0;
-  for (let j = idx - 1; j >= 0; j -= 1) {
+  const start = opts?.asAppended ? items.length - 1 : idx - 1;
+  for (let j = start; j >= 0; j -= 1) {
     const prev = items[j];
-    if (!isEligibleUserMessage(prev) || prev.held) continue;
+    if (!isEligibleUserMessage(prev) || prev.id === targetId || prev.held) continue;
     if (!isEphemeralMessageId(prev.id)) {
       foundDurableId = prev.id;
       break;
@@ -921,7 +929,7 @@ export function computePendingAnchor(
     const prevSent = typeof prev.sent === "string" ? prev.sent : prev.text;
     if (hashPromptText(prevSent) === targetHash) {
       allEphemeralSameHash += 1;
-      if (Number.isFinite(item.ts) && Number.isFinite(prev.ts) && Math.abs(prev.ts - item.ts) <= PENDING_EXPLICIT_WINDOW_S) {
+      if (Number.isFinite(refTs) && Number.isFinite(prev.ts) && Math.abs(prev.ts - refTs) <= PENDING_EXPLICIT_WINDOW_S) {
         windowEphemeralSameHash += 1;
       }
     }

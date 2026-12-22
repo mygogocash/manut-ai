@@ -1848,9 +1848,11 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
       resetChatgptOfferForTests();
       const sKey = `inflight-steer-${outcome}`;
+      const baseMs = Date.now();
+      const baseSec = Math.floor(baseMs / 1000);
       act(() => {
-        store.dispatch({ type: "chat.opened", bot: sKey, now: 90_000, res: { session_id: `s-${outcome}`, model: "", provider: "", reasoning: "", running: true, messages: [] } });
-        store.dispatch({ type: "local.user", bot: sKey, id: "local-st1", text: "Import my ChatGPT chats", now: 100_000, held: true });
+        store.dispatch({ type: "chat.opened", bot: sKey, now: baseMs - 10_000, res: { session_id: `s-${outcome}`, model: "", provider: "", reasoning: "", running: true, messages: [] } });
+        store.dispatch({ type: "local.user", bot: sKey, id: "local-st1", text: "Import my ChatGPT chats", now: baseMs, held: true });
         root.render(<ChatgptInlineOffer chatKey={sKey} items={store.getState().chats[sKey]?.items} running={false} />);
       });
       act(() => {
@@ -1864,25 +1866,25 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]"), outcome).toHaveLength(1);
       if (outcome === "ok") {
         act(() => {
-          store.dispatch({ type: "queue.steered", bot: sKey, id: "local-st1", ok: true, now: 101_000 });
+          store.dispatch({ type: "queue.steered", bot: sKey, id: "local-st1", ok: true, now: baseMs + 1000 });
           store.dispatch({
             type: "chat.opened",
             bot: sKey,
-            now: 105_000,
+            now: baseMs + 5000,
             res: {
               session_id: `s-${outcome}`,
               model: "",
               provider: "",
               reasoning: "",
               running: false,
-              messages: [{ id: "msg-st1", role: "user", text: "Import my ChatGPT chats", ts: 101 }],
+              messages: [{ id: "msg-st1", role: "user", text: "Import my ChatGPT chats", ts: baseSec + 1 }],
             },
           });
         });
         expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, sKey, "msg-st1"))).toBe(true);
       } else {
         act(() => {
-          store.dispatch({ type: "queue.steered", bot: sKey, id: "local-st1", ok: false, now: 101_000 });
+          store.dispatch({ type: "queue.steered", bot: sKey, id: "local-st1", ok: false, now: baseMs + 1000 });
         });
         expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
       }
@@ -1904,25 +1906,200 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     });
     s.dispatch({ type: "send.failed", bot: BUDDY, id: "local-s1", error: "timeout" });
 
-    // Stale chat.opened whose `since` (95_000) predates the send (100_000): must NOT clear the pending fingerprint.
-    s.dispatch({
-      type: "chat.opened",
-      bot: BUDDY,
-      now: 101_000,
-      since: 95_000,
-      res: { session_id: "s-stale", model: "", provider: "", reasoning: "", running: false, messages: [] },
-    });
-    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+    // Stale chat.opened whose `since` (95_000) predates or equals (`100_000`) the send: must NOT clear the pending fingerprint.
+    for (const staleSince of [95_000, 100_000]) {
+      s.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 101_000,
+        since: staleSince,
+        res: { session_id: "s-stale", model: "", provider: "", reasoning: "", running: false, messages: [] },
+      });
+      expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]"), `since=${staleSince}`).toHaveLength(1);
+    }
 
-    // Fresh chat.opened whose `since` (105_000) >= send time confirms non-delivery and clears the pending fingerprint.
+    // Fresh chat.opened whose `since` (100_001) strictly postdates send time confirms non-delivery and clears the pending fingerprint.
     s.dispatch({
       type: "chat.opened",
       bot: BUDDY,
       now: 106_000,
-      since: 105_000,
+      since: 100_001,
       res: { session_id: "s-stale", model: "", provider: "", reasoning: "", running: false, messages: [] },
     });
     expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+  });
+
+  it("prefers earlier local row when two non-error sends compete for one server row under positive server clock skew", () => {
+    const prevItems: MessageItem[] = [
+      { kind: "user", id: "local-1", ts: 100, text: "Import my ChatGPT chats" },
+      { kind: "user", id: "local-2", ts: 130, text: "Import my ChatGPT chats" },
+    ];
+    // Server clock is +50s ahead and local-2 is still in flight: msg-1 (ts=150) belongs to local-1, NOT local-2.
+    const serverMsgs = [{ id: "msg-1", role: "user" as const, text: "Import my ChatGPT chats", ts: 150 }];
+    expect(hydratedLocalPairs(prevItems, serverMsgs)).toEqual([["local-1", "msg-1"]]);
+  });
+
+  it("handles steer timestamp/anchor refresh (>120s held), demote on refused steer, post-sign-out steer refusal, and normal successful steer hydration", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    const shopKey = store.getState().shops.current;
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    // 1. Normal successful steer of a long-held row (typed >120s before steering) preserves dismissal across reload + hydration.
+    let clockMs = 1_700_000_100_000;
+    const rtSteer = new MockRuntime(new MockHost({ now: () => clockMs / 1000 }));
+    const sSteer = createStore(rtSteer, {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => clockMs,
+    });
+    sSteer.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    sSteer.dispatch({ type: "chat.opened", bot: BUDDY, now: clockMs, res: { session_id: "s-st-ok", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+    // Earlier sent message local-0, plus held message local-1 typed at t=100, then dismissed while held.
+    sSteer.dispatch({ type: "local.user", bot: BUDDY, id: "local-0", text: "Import my ChatGPT chats", now: clockMs });
+    sSteer.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: clockMs, held: true });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-1"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: clockMs / 1000,
+      held: true,
+    });
+    // 200 seconds later (>120s), local-1 starts steering and succeeds at t+200 -> its pending entry must have fresh `at` = (clockMs/1000).
+    clockMs += 200_000;
+    sSteer.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-1" });
+    sSteer.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-1", ok: true, now: clockMs });
+    // Reload before chat.opened and hydrate [msg-0 (t=100), msg-1 (t=300)].
+    resetChatgptOfferForTests();
+    sSteer.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: clockMs + 5_000,
+      res: {
+        session_id: "s-st-ok",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: (clockMs - 200_000) / 1000 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: clockMs / 1000 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-0"))).toBe(false);
+
+    // 2. Refused steer whose row stays queued demotes pendingExplicit -> held, reverts afterCount, and computes a fresh anchor on later handoff.
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const demoteKey = "demote-refused-steer";
+    act(() => {
+      store.dispatch({ type: "local.user", bot: demoteKey, id: "local-u1", text: "Import my ChatGPT chats", now: 100_000 });
+      root.render(<ChatgptInlineOffer chatKey={demoteKey} items={store.getState().chats[demoteKey]?.items} running={false} />);
+    });
+    // Dismiss local-u1 (unanchored, afterCount=0).
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    // Held local-u2 starts steering (bumps local-u1 afterCount -> 1 and promotes local-u2 if dismissed).
+    act(() => {
+      store.dispatch({ type: "local.user", bot: demoteKey, id: "local-u2", text: "Import my ChatGPT chats", now: 105_000, held: true });
+      root.render(<ChatgptInlineOffer chatKey={demoteKey} items={store.getState().chats[demoteKey]?.items} running={false} />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      store.dispatch({ type: "queue.steering", bot: demoteKey, id: "local-u2" });
+    });
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(2);
+    // Steer is confirmed rejected while local-u2 stays queued -> local-u2 demoted back to held (only local-u1 remains with afterCount=0).
+    act(() => {
+      store.dispatch({ type: "queue.steered", bot: demoteKey, id: "local-u2", ok: false, now: 106_000 });
+    });
+    const afterDemote = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(afterDemote).toHaveLength(1);
+    expect(afterDemote[0].afterCount).toBe(0);
+    // Later handoff of local-u2 re-promotes it cleanly with a fresh anchor.
+    act(() => {
+      store.dispatch({ type: "queue.take", bot: demoteKey, id: "local-u2", now: 107_000, leaving: true });
+      store.dispatch({ type: "local.handoff", bot: demoteKey, id: "local-u2" });
+    });
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(2);
+
+    // 3. Steer refused after deliberate sign-out (draftGen incremented while chat.steer in flight) cleans up pendingExplicit.
+    act(() => {
+      root.unmount();
+    });
+    root = createRoot(host);
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const { raiseDraftGen } = await import("../app/draftScope");
+    let resolveSteer!: (v: { status: "rejected" }) => void;
+    const signOutRt = new MockRuntime(new MockHost());
+    const origReq = signOutRt.request.bind(signOutRt);
+    vi.spyOn(signOutRt, "request").mockImplementation((op, params) => {
+      if (op === "chat.steer") {
+        return new Promise((res) => {
+          resolveSteer = res as unknown as typeof resolveSteer;
+        }) as ReturnType<typeof origReq>;
+      }
+      return origReq(op, params);
+    });
+    const signOutStore = createStore(signOutRt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await signOutStore.actions.init();
+    await signOutStore.actions.selectBot(BUDDY);
+    // Start a turn so the next send is held in the steer queue.
+    signOutStore.dispatch({ type: "event", ev: { event: "turn.start", bot: BUDDY, turn_id: "t-so" }, now: Date.now() });
+    await signOutStore.actions.send("Import my ChatGPT chats", "queue");
+    const queuedRow = signOutStore.getState().chats[BUDDY]?.items.find((i) => i.kind === "user" && i.held);
+    expect(queuedRow).toBeDefined();
+    const soShop = signOutStore.getState().shops.current;
+    dismissExplicitChatgptOffer(explicitOfferScope(soShop, BUDDY, queuedRow!.id), true, {
+      shop: soShop,
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: queuedRow!.ts,
+      held: true,
+    });
+    // Start steering -> promotes pendingExplicit; then deliberate sign-out increments draftGen + dispatches drafts.cleared while steering is in flight.
+    const steerPromise = signOutStore.actions.queueSteer(queuedRow!.id, BUDDY);
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+    raiseDraftGen();
+    signOutStore.dispatch({ type: "drafts.cleared" });
+    // Still kept while chat.steer is in flight!
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+    // Steer returns rejected -> post-sign-out branch clears pendingExplicit!
+    resolveSteer({ status: "rejected" });
+    await steerPromise;
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+
+    // 4. Mid-steer dismissal in ChatgptInlineOffer uses fresh Date.now()/1000 so a long-held row dismissed mid-steer reconciles.
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const midKey = "mid-steer-dismiss";
+    const nowSec = Math.floor(Date.now() / 1000);
+    act(() => {
+      store.dispatch({ type: "chat.opened", bot: midKey, now: (nowSec - 300) * 1000, res: { session_id: "s-ms", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+      store.dispatch({ type: "local.user", bot: midKey, id: "local-ms1", text: "Import my ChatGPT chats", now: (nowSec - 300) * 1000, held: true });
+      store.dispatch({ type: "queue.steering", bot: midKey, id: "local-ms1" });
+      root.render(<ChatgptInlineOffer chatKey={midKey} items={store.getState().chats[midKey]?.items} running={false} />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    const midPending = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(midPending).toHaveLength(1);
+    expect(Math.abs(midPending[0].at - nowSec)).toBeLessThan(10);
+    expect(shopKey).toBeTruthy();
   });
 
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {

@@ -38,6 +38,7 @@ import { closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./o
 import {
   claimChatgptAutoOffer,
   clearChatgptAutoOfferOnScopeChange,
+  computePendingAnchor,
   dismissChatgptAutoOffer,
   dismissExplicitChatgptOffer,
   explicitOfferScope,
@@ -926,8 +927,23 @@ export function ChatgptInlineOffer({
   if (!visible) return null;
   const trigger: InlineOfferViewProps["trigger"] = showExplicit ? "explicit" : "first-result";
 
-  const isHeldUnsent =
-    latest !== null && (latest.held || latest.leaving) && !latest.steerUnknown && s.chats[chatKey]?.steering !== latest.id;
+  const isMidSteer = latest !== null && s.chats[chatKey]?.steering === latest.id;
+  const isHeldUnsent = latest !== null && (latest.held || latest.leaving) && !latest.steerUnknown && !isMidSteer;
+
+  const dismissCurrentExplicit = () => {
+    if (!showExplicit || !explicitScope || !latest) return;
+    const dismissAt = isMidSteer ? Date.now() / 1000 : latest.ts;
+    const steerAnchor = isMidSteer ? computePendingAnchor(items, latest.id, chatLoaded, { asAppended: true, at: dismissAt }) : null;
+    dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
+      shop: shopKey,
+      chat: chatKey,
+      text: latest.sent,
+      at: dismissAt,
+      held: isHeldUnsent,
+      afterDurableId: steerAnchor ? steerAnchor.afterDurableId : latest.afterDurableId,
+      occurrenceAfter: steerAnchor ? steerAnchor.occurrenceAfter : latest.occurrenceAfter,
+    });
+  };
 
   const onNo = () => {
     hadFocusRef.current = false;
@@ -935,17 +951,7 @@ export function ChatgptInlineOffer({
     moveFocusOutOfInlineOffer();
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope && latest) {
-      dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
-        shop: shopKey,
-        chat: chatKey,
-        text: latest.sent,
-        at: latest.ts,
-        held: isHeldUnsent,
-        afterDurableId: latest.afterDurableId,
-        occurrenceAfter: latest.occurrenceAfter,
-      });
-    }
+    dismissCurrentExplicit();
   };
 
   const onYes = () => {
@@ -953,17 +959,7 @@ export function ChatgptInlineOffer({
     openingDialogRef.current = true;
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope && latest) {
-      dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
-        shop: shopKey,
-        chat: chatKey,
-        text: latest.sent,
-        at: latest.ts,
-        held: isHeldUnsent,
-        afterDurableId: latest.afterDurableId,
-        occurrenceAfter: latest.occurrenceAfter,
-      });
-    }
+    dismissCurrentExplicit();
     openChatgpt({ kind: "import" });
   };
 

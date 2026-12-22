@@ -25,7 +25,6 @@ import {
   demotePendingExplicitToHeld,
   hasCompletedChatResult,
   isEphemeralMessageId,
-  MAX_DISMISSED_EXPLICIT_SCOPES,
   noteLocalSendAfterPendingExplicit,
   promoteHeldExplicitDismissalToPending,
   reconcileExplicitChatgptOfferId,
@@ -631,11 +630,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
   const interrupting = new Set<string>();
+  const MAX_LOCAL_CREATED_AT = 200;
   const localCreatedAtMs = new Map<string, number>();
   const recordLocalCreatedAt = (id: string, ms: number) => {
     if (localCreatedAtMs.has(id)) localCreatedAtMs.delete(id);
     localCreatedAtMs.set(id, ms);
-    while (localCreatedAtMs.size > MAX_DISMISSED_EXPLICIT_SCOPES) {
+    while (localCreatedAtMs.size > MAX_LOCAL_CREATED_AT) {
       const oldest = localCreatedAtMs.keys().next().value;
       if (oldest === undefined) break;
       localCreatedAtMs.delete(oldest);
@@ -691,15 +691,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const chat = state.chats[a.bot];
       const item = chat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === handoffId);
       if (chat && item) {
-        recordLocalCreatedAt(handoffId, now());
+        const handoffAtMs = now();
+        const isSteering = a.type === "queue.steering";
+        const handoffAtSec = isSteering ? handoffAtMs / 1000 : item.ts;
+        recordLocalCreatedAt(handoffId, handoffAtMs);
         // Increment earlier unanchored pending entries BEFORE promoting this row so it never increments its own afterCount.
         noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, item.sent ?? item.text);
-        const anchor = computePendingAnchor(chat.items, handoffId, Boolean(chat.loaded));
+        const anchor = computePendingAnchor(
+          chat.items,
+          handoffId,
+          Boolean(chat.loaded),
+          isSteering ? { asAppended: true, at: handoffAtSec } : undefined,
+        );
         if (anchor) {
           promoteHeldExplicitDismissalToPending(handoffId, {
             afterDurableId: anchor.afterDurableId,
             occurrenceAfter: anchor.occurrenceAfter,
-            at: item.ts,
+            at: handoffAtSec,
           });
         }
       }
@@ -750,7 +758,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         for (const item of prevItems) {
           if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
             const createdMs = localCreatedAtMs.get(item.id) ?? item.ts * 1000;
-            if (a.since !== undefined && createdMs > a.since) continue;
+            if (a.since !== undefined && createdMs >= a.since) continue;
             undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
             localCreatedAtMs.delete(item.id);
           }
