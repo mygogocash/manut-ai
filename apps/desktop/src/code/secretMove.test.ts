@@ -1,7 +1,7 @@
 // Move it out's ask on the page's side (item 293b): approval-core settles it once, only a settled Yes reaches the shell, a withdrawn
 // ask moves nothing, and nothing the page holds carries the key. The shell is a stand-in that counts what reaches it.
 import { afterEach, describe, expect, it } from "vitest";
-import { answerMoveAsk, getSecretMover, moveAskRecord, movedAs, openMoveAsk, withMoved, resetSecretMoves, setSecretMover, withdrawMoveAsk, type MoveAsk, type SecretMover } from "./secretMove";
+import { answerMoveAsk, askItems, doneNames, getSecretMover, moveAskRecord, movedAs, movedNames, openMoveAsk, withMoved, resetSecretMoves, setSecretMover, withdrawMoveAsk, type MoveAsk, type SecretMover } from "./secretMove";
 
 // A made-up key, never a real one: the stand-in shell never hands it to the page, and the test checks nothing the page holds has it.
 const KEY = "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
@@ -12,7 +12,8 @@ function standIn(fail?: string) {
   let n = 0;
   const shell: SecretMover = {
     async ask(_folder, file, name) {
-      return { id: `m${++n}`, file, line: 3, name: name ?? "STRIPE_KEY", before: 'const k = "••••";', after: `const k = (process.env.${name ?? "STRIPE_KEY"} ?? "");` };
+      const chosen = Array.isArray(name) ? (name[0] ?? "STRIPE_KEY") : (name ?? "STRIPE_KEY");
+      return { id: `m${++n}`, file, line: 3, name: chosen, before: 'const k = "••••";', after: `const k = (process.env.${chosen} ?? "");` };
     },
     async settle(id, yes) {
       settled.push([id, yes]);
@@ -110,5 +111,24 @@ describe("Move it out's ask", () => {
     const ask = await m.ask("/x", "a.ts");
     expect(ask.before).not.toContain(KEY);
     await expect(m.ask("/x", "a.ts", "bad name")).rejects.toThrow("bad_name");
+    await expect(m.ask("/x", "a.ts", ["A_KEY", "A_KEY"])).rejects.toThrow("bad_name");
+  });
+
+  it("moves multiple keys at once in one settled ask and adds every moved name to preview needs", async () => {
+    setSecretMover(null);
+    const m = getSecretMover();
+    const ask = await m.ask("/lanes/multi", ".env", ["STRIPE_KEY", "WEBHOOK_SECRET"]);
+    expect(askItems(ask)).toHaveLength(2);
+    expect(askItems(ask).map((i) => i.name)).toEqual(["STRIPE_KEY", "WEBHOOK_SECRET"]);
+    await openMoveAsk(ask, "/lanes/multi");
+    const ans = await answerMoveAsk(ask.id, true);
+    expect(ans.ok).toBe(true);
+    if (ans.ok && ans.done) {
+      expect(doneNames(ans.done)).toEqual(["STRIPE_KEY", "WEBHOOK_SECRET"]);
+    }
+    expect(movedNames("/lanes/multi", ".env")).toEqual(["STRIPE_KEY", "WEBHOOK_SECRET"]);
+    expect(movedAs("/lanes/multi", ".env")).toBe("STRIPE_KEY, WEBHOOK_SECRET");
+    expect(withMoved("/lanes/multi", []).map((n) => n.name)).toEqual(["STRIPE_KEY", "WEBHOOK_SECRET"]);
+    expect(withMoved("/lanes/other", [])).toEqual([]);
   });
 });

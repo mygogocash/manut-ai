@@ -20,9 +20,14 @@
 //! The keychain's own tests run only in CI (a keychain call beside another build put a password dialog on the owner's screen
 //! on 1 Dec 2026); the parts here that decide which item and which value are pure and tested on their own.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", test))]
 use zeroize::Zeroizing;
+
+/// Size cap on the names-only kept-secrets index (`~/.manut/preview-secret-names.json`).
+const NAMES_INDEX_MAX: u64 = 256 * 1024;
+/// Maximum kept secret names indexed per project, matching [`kept`]'s per-call cap.
+const NAMES_PER_PROJECT_MAX: usize = 64;
 
 // Only the macOS keychain uses this so far, as for api_link's items.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -31,14 +36,133 @@ pub const SERVICE: &str = "xyz.manut.desktop.preview";
 /// The longest secret kept, in bytes: the preview's own limit for one value.
 const VALUE_MAX: usize = 4096;
 
+/// The 32-character hex digest of `project` (a real path), shared between keychain account names and the names-only
+/// project index so neither stores the raw folder path.
+pub(crate) fn project_hash(project: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
 /// The keychain account of secret `name` for the project at `project` (a real path): a hash of the folder, so a folder's
 /// name with a `/` in it cannot reach another project's items, and the item says nothing of where the project is.
 #[cfg(any(target_os = "macos", test))]
 pub fn account(project: &Path, name: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
-    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("{hex}/{name}")
+    format!("{}/{name}", project_hash(project))
+}
+
+fn names_index_path(home: &Path) -> PathBuf {
+    home.join(".manut").join("preview-secret-names.json")
+}
+
+/// Reads the names-only index (`~/.manut/preview-secret-names.json`), refusing symlinks or oversized files. Never stores
+/// or reads any secret value.
+fn read_names_index(home: &Path) -> BTreeMap<String, Vec<String>> {
+    let dir = home.join(".manut");
+    let path = names_index_path(home);
+    if dir.is_symlink() || path.is_symlink() {
+        return BTreeMap::new();
+    }
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return BTreeMap::new();
+    };
+    if !meta.is_file() || meta.len() > NAMES_INDEX_MAX {
+        return BTreeMap::new();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+/// Writes the names-only index atomically through a `create_new` mode `0o600` temp file beside it, refusing symlinked
+/// parents or targets.
+#[cfg(any(target_os = "macos", test))]
+fn write_names_index(home: &Path, map: &BTreeMap<String, Vec<String>>) -> Result<(), String> {
+    use std::io::Write;
+    let dir = home.join(".manut");
+    if dir.is_symlink() {
+        return Err("bad_store".into());
+    }
+    std::fs::create_dir_all(&dir).map_err(|_| "bad_store")?;
+    let path = names_index_path(home);
+    if path.is_symlink() {
+        return Err("bad_store".into());
+    }
+    let encoded = serde_json::to_vec(map).map_err(|_| "bad_store")?;
+    if encoded.len() as u64 > NAMES_INDEX_MAX {
+        return Err("bad_store".into());
+    }
+    let tmp = dir.join(format!(".preview-secret-names.{}.tmp", crate::skill_links::new_id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp).map_err(|_| "bad_store")?;
+    let res = f.write_all(&encoded).and_then(|()| f.sync_all());
+    drop(f);
+    let res = res.and_then(|()| {
+        if path.is_symlink() {
+            return Err(std::io::Error::other("symlink"));
+        }
+        std::fs::rename(&tmp, &path)
+    });
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("bad_store".into());
+    }
+    Ok(())
+}
+
+/// Records that `project` keeps variable `name` in the keychain (names only, never values), so non-preview shell
+/// commands can resolve which keychain items to inject without enumerating the keychain (item 293c).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn record_name(home: &Path, project: &Path, name: &str) {
+    if check_name(name).is_err() {
+        return;
+    }
+    let mut map = read_names_index(home);
+    let key = project_hash(project);
+    let mut set: BTreeSet<String> = map
+        .remove(&key)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| check_name(n).is_ok())
+        .collect();
+    if set.len() < NAMES_PER_PROJECT_MAX || set.contains(name) {
+        set.insert(name.to_string());
+    }
+    map.insert(key, set.into_iter().collect());
+    let _ = write_names_index(home, &map);
+}
+
+/// Removes `name` from `project`'s names-only index once it is removed from the keychain.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn forget_name(home: &Path, project: &Path, name: &str) {
+    let mut map = read_names_index(home);
+    let key = project_hash(project);
+    if let Some(list) = map.get_mut(&key) {
+        list.retain(|n| n != name);
+        if list.is_empty() {
+            map.remove(&key);
+        }
+        let _ = write_names_index(home, &map);
+    }
+}
+
+/// The valid variable names recorded as kept for `project` (names only, never values).
+pub fn recorded_names(home: &Path, project: &Path) -> Vec<String> {
+    let map = read_names_index(home);
+    map.get(&project_hash(project))
+        .into_iter()
+        .flatten()
+        .filter(|n| check_name(n).is_ok())
+        .take(NAMES_PER_PROJECT_MAX)
+        .cloned()
+        .collect()
 }
 
 /// Whether `name` may be kept: a variable's name the preview may set (`preview::check_secrets`). `bad_name` otherwise.
@@ -109,6 +233,97 @@ pub fn for_start(home: &Path, cwd: &Path, secrets: &[(String, String)]) -> Vec<(
     }
 }
 
+/// Kept secret pairs for a non-preview shell command (item 293c): validates and deduplicates `names`, reads each via
+/// `read`, and returns only entries that actually have a valid non-empty kept value (never fake sample strings).
+pub(crate) fn kept_only(
+    names: &[String],
+    read: impl Fn(&str) -> Option<Zeroizing<String>>,
+) -> Zeroizing<Vec<(String, String)>> {
+    let mut seen = BTreeSet::new();
+    let mut out = Zeroizing::new(Vec::new());
+    for name in names {
+        if seen.len() >= NAMES_PER_PROJECT_MAX {
+            break;
+        }
+        if check_name(name).is_err() || !seen.insert(name.as_str()) {
+            continue;
+        }
+        if let Some(value) = read(name) {
+            if check_value(&value).is_ok() {
+                out.push((name.clone(), value.as_str().to_owned()));
+            }
+        }
+    }
+    out
+}
+
+/// Pure core of [`for_command`]: resolves a lane's project (or a project root that has recorded kept names), merges
+/// recorded kept names with any `extra_names`, and reads real values through `read` without ever injecting samples.
+pub(crate) fn for_command_with(
+    home: &Path,
+    cwd: &Path,
+    extra_names: &[String],
+    read: impl Fn(&Path, &str) -> Option<Zeroizing<String>>,
+) -> Zeroizing<Vec<(String, String)>> {
+    let Ok(real) = cwd.canonicalize() else {
+        return Zeroizing::new(Vec::new());
+    };
+    let project = match project_of(home, &real) {
+        Some(p) => p,
+        None if !recorded_names(home, &real).is_empty() => real,
+        None => return Zeroizing::new(Vec::new()),
+    };
+    let mut names = recorded_names(home, &project);
+    names.extend(extra_names.iter().cloned());
+    kept_only(&names, |name| read(&project, name))
+}
+
+/// Kept secrets for an allowed non-preview shell command started in `cwd` (such as `lane_scripts_execute`, item 293c).
+/// Resolves kept names from the names-only project index plus any requested `extra_names` and fills real values via the
+/// same [`for_start`] keychain path (never fake samples, never for AI agents, and empty when the keychain cannot be read).
+pub fn for_command(home: &Path, cwd: &Path, extra_names: &[String]) -> Zeroizing<Vec<(String, String)>> {
+    // Delegate lookup through `for_start` on a unique empty sentinel so non-preview commands share the exact same
+    // keychain resolution path as previews while stripping any entry that stayed unset.
+    let Ok(real) = cwd.canonicalize() else {
+        return Zeroizing::new(Vec::new());
+    };
+    let is_lane = project_of(home, &real).is_some();
+    if is_lane {
+        let project = project_of(home, &real).unwrap();
+        let mut names = recorded_names(home, &project);
+        names.extend(extra_names.iter().cloned());
+        let mut seen = BTreeSet::new();
+        let probes: Vec<(String, String)> = names
+            .into_iter()
+            .filter(|n| check_name(n).is_ok() && seen.insert(n.clone()))
+            .take(NAMES_PER_PROJECT_MAX)
+            .map(|n| (n, String::new()))
+            .collect();
+        if probes.is_empty() {
+            return Zeroizing::new(Vec::new());
+        }
+        let resolved = for_start(home, &real, &probes);
+        let mut out = Zeroizing::new(Vec::new());
+        for (name, val) in resolved {
+            if check_value(&val).is_ok() {
+                out.push((name, val));
+            }
+        }
+        return out;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for_command_with(home, cwd, extra_names, |project, name| {
+            let keychain = crate::api_link::mac::default_keychain().ok()?;
+            crate::api_link::mac::read_in(&keychain, SERVICE, &account(project, name)).ok().flatten()
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        for_command_with(home, cwd, extra_names, |_, _| None)
+    }
+}
+
 /// The one lock every change to the kept secrets goes under. A move that kept a key and then finds its file edited takes the
 /// key back; without this, a plain save of the same project and name that landed in between would be deleted by that
 /// take-back. `save` and `remove` themselves do not lock (a move holds the lock across its own keep, write and take-back),
@@ -130,7 +345,9 @@ pub fn save(home: &Path, root: &str, name: &str, value: &str) -> Result<(), Stri
     #[cfg(target_os = "macos")]
     {
         let keychain = crate::api_link::mac::default_keychain()?;
-        crate::api_link::mac::write_in(&keychain, SERVICE, &account(&project, name), value).map_err(String::from)
+        crate::api_link::mac::write_in(&keychain, SERVICE, &account(&project, name), value).map_err(String::from)?;
+        record_name(home, &project, name);
+        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -146,7 +363,9 @@ pub fn remove(home: &Path, root: &str, name: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let keychain = crate::api_link::mac::default_keychain()?;
-        crate::api_link::mac::clear_in(&keychain, SERVICE, &account(&project, name)).map_err(String::from)
+        crate::api_link::mac::clear_in(&keychain, SERVICE, &account(&project, name)).map_err(String::from)?;
+        forget_name(home, &project, name);
+        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -260,6 +479,79 @@ mod tests {
         let samples = vec![("PROMPTPAY_SHOP_ID".to_string(), "0000000000".to_string())];
         assert_eq!(project_of(&home, &project.canonicalize().unwrap()), None);
         assert_eq!(for_start(&home, &project, &samples), samples);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn names_index_records_forgets_refuses_symlinks_and_never_stores_values() {
+        let home = std::env::temp_dir().join(format!("manut-preview-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let project = home.join("code/web-app");
+        std::fs::create_dir_all(&project).unwrap();
+        let real = project.canonicalize().unwrap();
+
+        record_name(&home, &real, "STRIPE_KEY");
+        record_name(&home, &real, "API_TOKEN");
+        record_name(&home, &real, "PATH"); // invalid name ignored
+        assert_eq!(recorded_names(&home, &real), vec!["API_TOKEN".to_string(), "STRIPE_KEY".to_string()]);
+        // The file on disk holds only hashed project key + variable names, never the folder path.
+        let disk = std::fs::read_to_string(names_index_path(&home)).unwrap();
+        assert!(!disk.contains("web-app"));
+
+        forget_name(&home, &real, "API_TOKEN");
+        assert_eq!(recorded_names(&home, &real), vec!["STRIPE_KEY".to_string()]);
+
+        #[cfg(unix)]
+        {
+            let target = home.join("decoy.json");
+            std::fs::write(&target, "{}").unwrap();
+            std::fs::remove_file(names_index_path(&home)).unwrap();
+            std::os::unix::fs::symlink(&target, names_index_path(&home)).unwrap();
+            // Symlinked index is refused fail-closed on both read and write.
+            assert!(recorded_names(&home, &real).is_empty());
+            record_name(&home, &real, "NEW_KEY");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "{}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn for_command_with_resolves_project_secrets_without_injecting_samples() {
+        let home = std::env::temp_dir().join(format!("manut-preview-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let project = home.join("code/web-app");
+        let unknown = home.join("code/other");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&unknown).unwrap();
+        let real = project.canonicalize().unwrap();
+
+        record_name(&home, &real, "STRIPE_KEY");
+        record_name(&home, &real, "UNSET_KEY");
+        let got = for_command_with(
+            &home,
+            &real,
+            &["EXTRA_KEY".to_string(), "PATH".to_string()],
+            |p, name| {
+                assert_eq!(p, real);
+                match name {
+                    "STRIPE_KEY" => Some(Zeroizing::new("kept-val-1".into())),
+                    "EXTRA_KEY" => Some(Zeroizing::new("kept-val-2".into())),
+                    _ => None,
+                }
+            },
+        );
+        assert_eq!(
+            got.as_slice(),
+            &[
+                ("STRIPE_KEY".to_string(), "kept-val-1".to_string()),
+                ("EXTRA_KEY".to_string(), "kept-val-2".to_string()),
+            ]
+        );
+        // Unknown folder with no recorded names or lane record never reads secrets.
+        let empty = for_command_with(&home, &unknown, &["STRIPE_KEY".to_string()], |_, _| {
+            panic!("unknown folder must not read keychain")
+        });
+        assert!(empty.is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

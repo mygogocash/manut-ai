@@ -1224,6 +1224,8 @@ impl Sessions {
     /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it through [`Sessions::start_agent`]
     /// (argv from the allow-list), [`Sessions::start_shell`] (the person's own shell) and `lane_scripts::execute`, whose argv
     /// is a fixed `/bin/sh` wrapper around commands the person allowed by their exact text (item 145). Tests use it directly.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,
@@ -1237,7 +1239,36 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
-        self.spawn_cmd(command_for(argv, cwd, path_env, account_env), cwd, account_env, cols, rows, sink)
+        self.spawn_with_secrets(argv, cwd, path_env, account_env, &[], cols, rows, sink)
+    }
+
+    /// [`Sessions::spawn`] with transient secret environment pairs injected only into the spawned child process
+    /// (item 293c). Secret names are checked via `preview_secrets::check_name`, cannot overwrite `account_env`, and
+    /// are never retained in `Live.account_env`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_with_secrets<F>(
+        &self,
+        argv: Vec<OsString>,
+        cwd: &Path,
+        path_env: Option<OsString>,
+        account_env: &[(String, String)],
+        secrets: &[(String, String)],
+        cols: u16,
+        rows: u16,
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
+        let mut cmd = command_for(argv, cwd, path_env, account_env);
+        for (k, v) in secrets {
+            if crate::preview_secrets::check_name(k).is_ok()
+                && !account_env.iter().any(|(existing, _)| existing == k)
+            {
+                cmd.env(k, v);
+            }
+        }
+        self.spawn_cmd(cmd, cwd, account_env, cols, rows, sink)
     }
 
     fn spawn_kept<F>(&self, label: &str, cmd: CommandBuilder, cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, sink: F) -> Result<u32, String>
