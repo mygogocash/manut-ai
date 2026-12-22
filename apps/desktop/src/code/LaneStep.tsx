@@ -28,7 +28,7 @@ import type { SessionRec } from "../sessions/agents";
 import { getStore } from "../state/store";
 import { checksWord, reviewWord } from "../tasks/board";
 import { taskHost } from "../tasks/host";
-import { pullFor, readPulls, readyFor, remoteOf, useLanePulls, type LanePull } from "../tasks/pulls";
+import { readyFor, remoteOf, useLanePulls, type LanePull } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
 import { changedFiles } from "./changes";
 import type { Say } from "./command";
@@ -38,11 +38,11 @@ import {
   buildInitialIssueDraft,
   evaluateDraftGate,
   evaluateLocalCheck,
+  lookupProviderDraft,
   observeLaneWorkspace,
   onLaneGateInvalidate,
   parseIssueRef,
   recordLocalCheckEvidence,
-  resolveLostResponseLookup,
   useLaneGateState,
 } from "./draftReviewGate";
 import { IssueToDraftBarView } from "./IssueToDraftBar";
@@ -350,13 +350,14 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
     setLookupBusy(true);
     const source = pull?.source ?? repoInfo?.source ?? "github";
     const repo = pull?.repo ?? repoInfo?.repo ?? gateState.lookupRequired?.repo ?? "";
-    const check = async () => {
-      if (repo) await readPulls(taskHost(), source, repo, Date.now()).catch(() => undefined);
-      if (lookupGenRef.current !== gen || draftGen() !== dGen) return;
-      const found = repo ? pullFor(source, repo, branch) : pull;
-      resolveLostResponseLookup(reviewKey, worktree, found);
-    };
-    void check().finally(() => {
+    void lookupProviderDraft(taskHost(), {
+      laneKey: reviewKey,
+      worktree,
+      source,
+      repo,
+      branch,
+      isStale: () => lookupGenRef.current !== gen || draftGen() !== dGen,
+    }).finally(() => {
       if (lookupGenRef.current === gen && draftGen() === dGen) setLookupBusy(false);
     });
   };

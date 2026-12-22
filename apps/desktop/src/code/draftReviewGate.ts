@@ -9,7 +9,9 @@ import { onDraftGen, onShopMoved } from "../app/draftScope";
 import { changes } from "../lib/changes";
 import { maskSecrets } from "../lib/secrets";
 import type { DiffFile } from "../lib/protocol";
-import type { LanePull } from "../tasks/pulls";
+import type { TaskHost } from "../tasks/host";
+import { notePulls, pullFor, type LanePull } from "../tasks/pulls";
+import type { CliSource } from "../tasks/types";
 import type { LaneTests } from "./lane";
 import { isEditedAfterRun, isHeadHash, isNonNegInt, shortHead, type FolderProof, type RemoteProof } from "./evidence";
 import type { ReplyAttribution } from "./replyAttribution";
@@ -475,6 +477,7 @@ export function recordLocalCheckEvidence(
   if (!isHeadHash(evidence.head)) return;
   const prev = readOrCreate(laneKey);
   if (prev.invalidated && evidence.at <= prev.invalidated.at) return;
+  if (prev.lastObservedHead && prev.lastObservedHead !== evidence.head) return;
   if (prev.checkedAt !== null && prev.checkedHead && prev.checkedHead !== evidence.head && evidence.at <= prev.checkedAt) return;
   if (prev.checkedHead === evidence.head && prev.checkedAt === evidence.at && !prev.invalidated) return;
   writeState(laneKey, {
@@ -520,7 +523,7 @@ export function observeLaneWorkspace(laneKey: string, obs: WorkspaceObservation)
     reason = "external_revert";
   } else if (nextHead && prev.lastObservedHead && nextHead !== prev.lastObservedHead) {
     reason = "external_head_changed";
-  } else if (nextHead && prev.checkedHead && nextHead !== prev.checkedHead) {
+  } else if (nextHead && prev.checkedHead && nextHead !== prev.checkedHead && prev.lastObservedHead !== nextHead) {
     reason = "external_head_changed";
   } else if (hadBaseline && prev.lastObservedClean === true && obs.clean === false) {
     reason = "external_edit";
@@ -688,6 +691,53 @@ export function resolveLostResponseLookup(
     lookupNote: { kind: "none", branch },
   });
   return "none";
+}
+
+export type ProviderLookupResult =
+  | { status: "found"; number: number }
+  | { status: "none" }
+  | { status: "failed"; reason: string };
+
+/** Query the Git provider directly (bypassing `shouldRead` cache throttling) to verify whether a lost-response submission
+ *  already created a draft or open pull request for `branch`. Fails closed on missing repo, host error, or truncated pages
+ *  (`!found && page.more`) so `lookupRequired` is never cleared without an authoritative provider check. */
+export async function lookupProviderDraft(
+  host: Pick<TaskHost, "board" | "list">,
+  params: {
+    laneKey: string;
+    worktree: string;
+    source: CliSource;
+    repo: string;
+    branch: string;
+    now?: number;
+    isStale?: () => boolean;
+  },
+): Promise<ProviderLookupResult> {
+  const repo = params.repo.trim();
+  const branch = params.branch.trim();
+  if (!repo || !branch) {
+    return { status: "failed", reason: "missing_repo" };
+  }
+  const now = params.now ?? Date.now();
+  try {
+    const page = host.board
+      ? await host.board(params.source, repo)
+      : await host.list(params.source, repo, "prs", "open", 0);
+    if (params.isStale?.()) return { status: "failed", reason: "stale" };
+    notePulls(params.source, repo, page.items, now, !page.more);
+    const found = pullFor(params.source, repo, branch);
+    if (found) {
+      resolveLostResponseLookup(params.laneKey, params.worktree, found);
+      return { status: "found", number: found.number };
+    }
+    if (page.more) {
+      return { status: "failed", reason: "incomplete_list" };
+    }
+    resolveLostResponseLookup(params.laneKey, params.worktree, null);
+    return { status: "none" };
+  } catch (e) {
+    return { status: "failed", reason: maskSecrets(e instanceof Error ? e.message : String(e)) };
+  }
 }
 
 /** Clear one lane or all lanes (used on deliberate sign-out, workspace switch, and unit test teardown). */

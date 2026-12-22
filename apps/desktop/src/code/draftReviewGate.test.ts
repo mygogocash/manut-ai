@@ -11,6 +11,7 @@ import {
   evaluateDraftGate,
   getLaneGateState,
   isLostResponseMessage,
+  lookupProviderDraft,
   MAX_GATE_LANES,
   observeLaneWorkspace,
   onLaneGateInvalidate,
@@ -22,6 +23,8 @@ import {
   settleDraftSubmission,
   type DraftGateInput,
 } from "./draftReviewGate";
+import { readPulls, resetPulls, shouldRead } from "../tasks/pulls";
+import type { TaskHost } from "../tasks/host";
 import { ReviewFlow, type FlowHost } from "./Review";
 import { answerReviewAsk, openReviewAsk, resetReviewAsks, reviewAskRecord } from "./reviewAsk";
 import type { ReviewAsk, ReviewDone } from "./source";
@@ -119,6 +122,7 @@ function makeHost(
 beforeEach(() => {
   resetDraftGates();
   resetReviewAsks();
+  resetPulls();
 });
 
 describe("UX E11 (#1162) draft review gate evaluation", () => {
@@ -220,6 +224,11 @@ describe("UX E11 (#1162) two-session external edit/revert invalidation", () => {
     recordLocalCheckEvidence(LANE_KEY, { head: HEAD_B, command: "pnpm test", at: 1000 });
     expect(getLaneGateState(LANE_KEY).invalidated?.reason).toBe("external_revert");
 
+    // A stale folder snapshot still holding HEAD_A cannot rewind lastObservedHead or bind a newer run to HEAD_A.
+    recordLocalCheckEvidence(LANE_KEY, { head: HEAD_A, command: "pnpm test", at: 2000 });
+    expect(getLaneGateState(LANE_KEY).lastObservedHead).toBe(HEAD_B);
+    expect(getLaneGateState(LANE_KEY).invalidated?.reason).toBe("external_revert");
+
     // The waiting ask was immediately withdrawn in approval-core and on the shell; ReviewFlow closed the stale ask.
     await Promise.resolve();
     expect(host.reviewWithdraw).toHaveBeenCalledWith(makeAsk().id);
@@ -236,7 +245,10 @@ describe("UX E11 (#1162) two-session external edit/revert invalidation", () => {
     expect(blocked.blockers).toContain("invalidated");
     expect(blocked.reviewState).toEqual({ kind: "invalidated" });
 
-    // Rerunning local checks on HEAD_B clears invalidation and re-enables draft prep with preserved text.
+    // Rerunning local checks on HEAD_B clears invalidation even if useLaneRemote re-observes HEAD_B at t > runAt.
+    const reObserved = observeLaneWorkspace(LANE_KEY, { head: HEAD_B, clean: true, at: 2500 });
+    expect(reObserved).toBeNull();
+    expect(getLaneGateState(LANE_KEY).invalidated?.at).toBe(1500);
     recordLocalCheckEvidence(LANE_KEY, { head: HEAD_B, command: "pnpm test", at: 2000 });
     const fresh = evaluateDraftGate(
       baseInput({
@@ -349,6 +361,79 @@ describe("UX E11 (#1162) duplicate submission refusal, failure text preservation
     expect(getLaneGateState(LANE_KEY).lookupRequired).toBeNull();
     expect(getLaneGateState(LANE_KEY).lookupNote).toEqual({ kind: "none", branch: BRANCH });
     expect(beginDraftSubmission(LANE_KEY, { worktree: WT, branch: BRANCH, head: HEAD_B, title: "Fix #42", body: "Keep this exact body" }).ok).toBe(true);
+  });
+
+  it("bypasses stale readPulls cache on lost-response lookup to detect newly created PRs and fails closed on errors or truncated pages", async () => {
+    const now = 1_700_000_000_000;
+    const repo = "you/oven-web";
+    const initialBoard = vi.fn(async () => ({ items: [], more: false }));
+    const initialHost = { board: initialBoard, list: vi.fn() } as unknown as TaskHost;
+
+    // Initial lane open reads an empty board, so shouldRead is now false inside PULLS_MAX_AGE.
+    await readPulls(initialHost, "github", repo, now);
+    expect(shouldRead("github", repo, now + 1000)).toBe(false);
+
+    // Lost response occurs after the provider actually created draft PR #109.
+    savePreservedDraft(LANE_KEY, { title: "Fix #42", body: "Body" });
+    settleDraftSubmission(LANE_KEY, { kind: "lost_response", branch: BRANCH, head: HEAD_A, repo, reason: "timeout", at: now + 500 });
+
+    const createdItem = {
+      number: 109,
+      title: "Fix #42",
+      state: "draft" as const,
+      url: "https://github.com/you/oven-web/pull/109",
+      labels: [],
+      author: "you",
+      created: Math.floor(now / 1000),
+      updated: Math.floor(now / 1000),
+      checks: null,
+      head: BRANCH,
+      same: true,
+    };
+
+    // Case 1: failed/offline lookup fails closed and keeps lookupRequired active.
+    const offlineHost = {
+      board: vi.fn(async () => {
+        throw new Error("network offline");
+      }),
+      list: vi.fn(),
+    } as unknown as TaskHost;
+    expect(
+      await lookupProviderDraft(offlineHost, { laneKey: LANE_KEY, worktree: WT, source: "github", repo, branch: BRANCH, now: now + 1000 }),
+    ).toEqual({ status: "failed", reason: "network offline" });
+    expect(getLaneGateState(LANE_KEY).lookupRequired).not.toBeNull();
+
+    // Case 2: empty repo fails closed and keeps lookupRequired active.
+    expect(
+      await lookupProviderDraft(offlineHost, { laneKey: LANE_KEY, worktree: WT, source: "github", repo: "", branch: BRANCH, now: now + 1100 }),
+    ).toEqual({ status: "failed", reason: "missing_repo" });
+    expect(getLaneGateState(LANE_KEY).lookupRequired).not.toBeNull();
+
+    // Case 3: truncated list without a match (!found && page.more) fails closed and keeps lookupRequired active.
+    const truncatedHost = {
+      board: vi.fn(async () => ({ items: [], more: true })),
+      list: vi.fn(),
+    } as unknown as TaskHost;
+    expect(
+      await lookupProviderDraft(truncatedHost, { laneKey: LANE_KEY, worktree: WT, source: "github", repo, branch: BRANCH, now: now + 1200 }),
+    ).toEqual({ status: "failed", reason: "incomplete_list" });
+    expect(getLaneGateState(LANE_KEY).lookupRequired).not.toBeNull();
+
+    // Case 4: authoritative live lookup bypasses shouldRead===false, detects PR #109, and blocks duplicate submit.
+    const liveHost = {
+      board: vi.fn(async () => ({ items: [createdItem], more: false })),
+      list: vi.fn(),
+    } as unknown as TaskHost;
+    expect(
+      await lookupProviderDraft(liveHost, { laneKey: LANE_KEY, worktree: WT, source: "github", repo, branch: BRANCH, now: now + 1500 }),
+    ).toEqual({ status: "found", number: 109 });
+    expect(liveHost.board).toHaveBeenCalledTimes(1);
+    expect(getLaneGateState(LANE_KEY).lookupRequired).toBeNull();
+    expect(getLaneGateState(LANE_KEY).lookupNote).toEqual({ kind: "found", number: 109, branch: BRANCH });
+    expect(beginDraftSubmission(LANE_KEY, { worktree: WT, branch: BRANCH, head: HEAD_A, title: "Fix #42", body: "Body" })).toEqual({
+      ok: false,
+      refused: "duplicate_submission",
+    });
   });
 
   it("evicts oldest lanes past MAX_GATE_LANES and clears all state on sign-out or workspace switch", () => {
