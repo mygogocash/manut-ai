@@ -44,9 +44,10 @@ const OPTIONS: readonly ApprovalOption[] = [
 export function shortenRehearsalDraft(current: string, initialDraft: string, shortDraft: string): string {
   const trimmed = current.trim();
   if (!trimmed || trimmed === initialDraft.trim()) return shortDraft;
-  const sentences = trimmed.split(/(?<=[.!?。！？])\s+/);
-  if (sentences.length > 1 && sentences[0]!.length > 0 && sentences[0]!.length < trimmed.length) {
-    return sentences[0]!;
+  // Avoid RegExp lookbehind for macOS 11 WebKit compatibility (bundleCompatibility.test.ts).
+  const firstSentence = /^([^.!?。！？]+[.!?。！？])\s+\S/.exec(trimmed)?.[1];
+  if (firstSentence && firstSentence.length < trimmed.length) {
+    return firstSentence;
   }
   if (trimmed.length > CUSTOM_SHORT_CAP) {
     const cut = trimmed.slice(0, CUSTOM_SHORT_CAP);

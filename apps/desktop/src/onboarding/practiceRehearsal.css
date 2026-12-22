@@ -1,7 +1,7 @@
 /* Offline sample customer reply rehearsal (UX G02, #1111). Kept in its own stylesheet so it never collides with
    onboarding.css or firstRunAsk.css. All interactive targets stay at least 44px tall and hover is gated to hover devices. */
 
-.pr-entry-btn {
+.pr-entry {
   width: 100%;
   min-height: 44px;
   margin-top: 8px;

@@ -275,7 +275,8 @@ export function PracticeRehearsal({
   exitRef.current = onExit;
   useEffect(() => {
     const onWindowKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // Ignore Escape while an IME composition popup is active in ja/ko/zh so cancelling candidates never exits rehearsal.
+      if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
       if (phaseRef.current === "review") {
         const engine = engineRef.current;

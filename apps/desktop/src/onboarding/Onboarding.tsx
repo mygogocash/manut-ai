@@ -60,7 +60,7 @@ export function Welcome({
         {t("onb.welcome.continue")}
       </button>
       {canTryPracticeRehearsal(connected) && (
-        <Button className="pr-entry-btn" onClick={onRehearse} testId="frun-practice-rehearsal">
+        <Button className="pr-entry" onClick={onRehearse} testId="frun-practice-rehearsal">
           {t("onb.practice.try")}
         </Button>
       )}
