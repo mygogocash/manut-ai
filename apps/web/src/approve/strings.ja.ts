@@ -12,6 +12,7 @@ export const ja: OwnerStrings = {
   tabSent: "返信を送信しました",
   tabDeclined: "返信を見送りました",
   tabExpired: "リクエストの期限切れ",
+  tabWithdrawn: "リクエストは終了しました",
   tabFailed: "返信を送信できませんでした",
   tabUnknown: "送信されたか不明です",
   offline: "オフラインです。接続してから回答してください。",
@@ -60,6 +61,9 @@ export const ja: OwnerStrings = {
   expiredTag: "期限切れ",
   expiredTitle: (member, customer) =>
     `${member} が ${customer} さんへの返信送信を依頼しましたが、24 時間以内に回答がなかったため、何も送信されませんでした。`,
+  withdrawnTag: "終了",
+  withdrawnTitle: (member, customer) =>
+    `${member} がチームから外されたため、このリクエストは終了しました。${customer} さんには何も送信されていません。`,
   failedTag: "失敗",
   failedTitle: (customer) =>
     `承認しましたが、LINE が返信を受け付けませんでした。${customer} さんには何も送信されていません。`,
@@ -71,6 +75,7 @@ export const ja: OwnerStrings = {
       ? `このリクエストは ${clock} に回答済みのため、今回の回答は使われませんでした。`
       : "このリクエストは回答済みのため、今回の回答は使われませんでした。",
   nothingSentTwice: "二重には送信されていません。",
+  endedBeforeAnswer: "このリクエストはすでに終了していたため、今回の回答は使われませんでした。",
 
   approvedBy: (helper, clock) => (clock ? `${helper} が ${clock} に承認しました。` : `${helper} が承認しました。`),
   declinedBy: (helper, clock) => (clock ? `${helper} が ${clock} に見送りました。` : `${helper} が見送りました。`),

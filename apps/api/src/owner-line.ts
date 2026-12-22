@@ -24,6 +24,7 @@
 /// nothing here sends, posts, pays or deletes anything for the shop, and the
 /// card's one way to act is the approval page's single settle-once decision.
 
+import { removalsEnding } from "./approval-index";
 import { APPROVAL_LINK_TTL_MS, mintApprovalToken } from "./approval-link";
 import { appendAudit, type AuditActor } from "./audit-log";
 import { readBodyBytes, readJsonBody } from "./body";
@@ -43,6 +44,7 @@ import {
 } from "./connectors/line";
 import { readConnectionSecret } from "./cred-broker";
 import type { FeatureFlags } from "./index";
+import { endsAsk, mayBeMembers } from "./member-asks";
 import {
   briefHasNews,
   codeAnswers,
@@ -481,6 +483,17 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
   if (!action) return { refused: { status: 404, error: "reply_not_found" } };
   // A card is only ever for a reply the owner can still decide.
   if (viewState(action, Date.now()) !== "proposed") return { refused: { status: 409, error: "reply_not_waiting" } };
+  // That leaves out a reply whose member the owner removed (item 373) before the sweep withdrew it in its task: the
+  // owner's press would only find it withdrawn. The removals' outbox is read for a reply a team member may have asked,
+  // as a decision reads it, and a card is refused when it cannot be read. A removal written after this read may still
+  // find the card pushed; the press then finds the reply withdrawn.
+  if (mayBeMembers(action, undefined)) {
+    const removals = await removalsEnding(env, tenant, actionId);
+    if (removals === undefined) return { refused: { status: 503, error: "card_unavailable" } };
+    if (removals.some((removal) => endsAsk(removal, action))) {
+      return { refused: { status: 409, error: "reply_not_waiting" } };
+    }
+  }
 
   const claim = await tenantPost(env, tenant, "/pilot-owner/card-claim", { actionId, retry });
   if (claim.status === 409) {

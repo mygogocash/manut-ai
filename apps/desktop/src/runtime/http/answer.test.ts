@@ -99,6 +99,24 @@ describe("a request that moved on", () => {
     expect(words(superseded("shop_closed"))).toBe("No longer waiting for an answer");
   });
 
+  it("says whose removal ended it, when the refusal names the member (item 373)", () => {
+    const ended = (withdrawal: unknown, over: Partial<AnswerContext> = {}) =>
+      outcomeOf(refused(409, { error: "superseded", result: { ok: false, refused: "superseded", reason: "withdrawn" }, withdrawal }), ctx(over));
+    expect(ended({ reason: "member_removed", member: "nam", at: "2026-11-22T12:42:00.000Z" })).toEqual({
+      ok: false,
+      code: "superseded",
+      words: "Nam was removed",
+      closing: { reason: "cancelled", note: "Nam was removed" },
+    });
+    expect(words(ended({ reason: "member_removed", member: "nam" }, { members: new Map([["nam", "Nong Nam"]]) }))).toBe("Nong Nam was removed");
+    // A member id that names something every object has is shown as it came, never as what the object holds under it.
+    expect(words(ended({ reason: "member_removed", member: "constructor" }))).toBe("constructor was removed");
+    // no member named, or another reason, keeps the general words
+    expect(words(ended(undefined))).toBe("Withdrawn: the team took it back");
+    expect(words(ended({ reason: "member_removed" }))).toBe("Withdrawn: the team took it back");
+    expect(words(ended({ reason: "taken_back", member: "nam" }))).toBe("Withdrawn: the team took it back");
+  });
+
   it("says when it expired, and closes the card as timed out", () => {
     expect(outcomeOf(refused(410, { error: "expired", result: { ok: false, refused: "expired", expiredAt: AT } }), ctx())).toEqual({
       ok: false,

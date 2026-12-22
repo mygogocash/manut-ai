@@ -615,8 +615,8 @@ describe("where events come from", () => {
     const asked = (requestId: string) => tenantStub(bindings, tenant).fetch("https://tenant/approvals/asked", { method: "POST",
       headers: { "content-type": "application/json", "x-approvals": "1" },
       body: JSON.stringify({ tenant, requestId, taskId: "task-349-retry" }) });
-    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: true });
-    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: false });
+    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: true, asker: null });
+    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: false, asker: null });
     expect(await pending(tenant)).toEqual({ approval: 1 });
     await (await asked("req-349-b")).body?.cancel();
     expect(await pending(tenant)).toEqual({ approval: 2 });

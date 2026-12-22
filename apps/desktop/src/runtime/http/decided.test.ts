@@ -166,6 +166,28 @@ describe("a request nobody decided", () => {
     expect(closing(records)).toEqual({ reason: "cancelled", note: "Withdrawn: the team took it back" });
   });
 
+  it("says whose removal ended it, by the name the owner gave the member, else the member's own (item 373)", () => {
+    const removed = (withdrawal: unknown) => recentOf(ok([{ ...settledJson("withdrawn"), withdrawal }])) ?? [];
+    const nam = removed({ reason: "member_removed", member: "nam", at: iso(AT) });
+    expect(nam[0]?.removedMember).toBe("nam");
+    expect(closing(nam)).toEqual({ reason: "cancelled", note: "Nam was removed" });
+    expect(closing(nam, { members: new Map([["nam", "Nong Nam"]]) })).toEqual({ reason: "cancelled", note: "Nong Nam was removed" });
+    // a member this build has no template for goes by its roster id, as the API wrote it
+    expect(note(removed({ reason: "member_removed", member: "kai" }))).toBe("kai was removed");
+    // the standing alone says so too, when the record is one this build reads as still pending
+    const standing = recentOf(ok([{ ...settledJson("attempt_ended"), standing: { state: "superseded", reason: "withdrawn" },
+      withdrawal: { reason: "member_removed", member: "pim" } }])) ?? [];
+    expect(note(standing)).toBe("Pim was removed");
+  });
+
+  it("keeps the general words for any other withdrawal, or one this build cannot read", () => {
+    for (const withdrawal of [{ reason: "taken_back", member: "nam" }, { reason: "member_removed", member: "" }, { reason: "member_removed" }, "nam", null]) {
+      const records = recentOf(ok([{ ...settledJson("withdrawn"), withdrawal }])) ?? [];
+      expect(records[0]?.removedMember, JSON.stringify(withdrawal)).toBeUndefined();
+      expect(note(records), JSON.stringify(withdrawal)).toBe("Withdrawn: the team took it back");
+    }
+  });
+
   it("says the work it was for has stopped, when its attempt or its turn ended", () => {
     for (const how of ["attempt_ended", "turn_ended"] as const)
       expect(closing(record(how)), how).toEqual({ reason: "cancelled", note: "No longer asked: the work it was for has stopped" });
@@ -216,5 +238,11 @@ describe("the words", () => {
     expect(note(record("decided", { option: "decline" }))).toContain("却下");
     setLang("zh");
     expect(note(record("decided"))).toContain("批准");
+    const removed = recentOf(ok([{ ...settledJson("withdrawn"), withdrawal: { reason: "member_removed", member: "nam" } }])) ?? [];
+    expect(note(removed)).toBe("Nam 已被移出团队");
+    setLang("ja");
+    expect(note(removed)).toBe("Nam はチームから外されました");
+    setLang("ko");
+    expect(note(removed)).toBe("Nam이(가) 팀에서 제외되었어요");
   });
 });

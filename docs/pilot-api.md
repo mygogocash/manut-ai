@@ -117,7 +117,11 @@ Body `{ "cloudWork": true }`. Records the owner's consent to let Manut AI send m
 Body `{ "approve": true }` or `{ "approve": false }`. Approving with consent missing answers 403
 `{ "error": "consent_required" }`. Approving begins the send at once (the broker's exactly-once dispatch), so
 the view comes back as `dispatching` and the page polls `GET` until `confirmed`, `failed` or `unknown`.
-A second decision answers 409 `{ "error": "already_decided", "view": ApprovalView }`.
+A second decision answers 409 `{ "error": "already_decided", "view": ApprovalView }`. A decision on a reply that ended
+because the owner removed the team member who asked it (item 373) answers 409 `{ "error": "withdrawn", "view": ApprovalView }`,
+the view in its `withdrawn` state, and begins nothing. When the reply's task cannot decide it now, the link answers 503
+`{ "error": "decision_unavailable" }`: among other times, when the removals' outbox the task reads before a decision
+cannot be read (item 373, "A removed member's asks", below), in which case the task decided nothing.
 
 ```ts
 type ApprovalView = {
@@ -128,7 +132,7 @@ type ApprovalView = {
   customerName: string;      // LINE display name when known, otherwise "a customer"
   customerMessage: string;   // the message being answered
   replyText: string;         // exactly what will be sent
-  state: "proposed" | "approved" | "rejected" | "expired" | "dispatching" | "confirmed" | "failed" | "unknown";
+  state: "proposed" | "approved" | "rejected" | "expired" | "dispatching" | "confirmed" | "failed" | "unknown" | "withdrawn";
   decidedAt?: string;
   decidedByHelper?: string;  // the name the owner gave the helper who approved or declined it, when a helper did
   expiresAt: string;
@@ -141,6 +145,10 @@ the deciding session is a name looked up, in the shop's people record, which kee
 The owner's own decisions (this link, the shop's session, a linked account) carry no name, and a name that cannot be
 read is left out, so the page then says only when the reply was answered. `decidedAt` falls back to the time
 approval-core settled the request, so a reply a helper declined has one too.
+
+`withdrawn` (item 373) is a reply that still waited when the owner removed the team member whose routine drafted it: its
+request was withdrawn through approval-core, nobody decided it and nothing was sent, and no press can decide it now
+("A removed member's asks", below).
 
 ### `GET /v1/pilot/deletions/{token}`
 
@@ -772,7 +780,7 @@ What is written, and by whom:
 | `attempt.ended` | the worker (its own finish), the system (`budget`, `silent`, `deadline`), or whoever cancelled it | `taskId`, `attemptId` | `done`, `failed` with a `reason`, or `cancelled` |
 | `approval.requested` | worker | `taskId`, `attemptId`, `requestId`, `actionId`; a browser write's `signInId`, and no `requestId` or `actionId` when none was opened | `ok`; for a browser write or an append of Ton's books also `refused` with why (`not_my_job`, `not_connected`, `unknown_member`, `invalid_write`, `member_not_allowed`, `month_not_over`, `google_broken` and so on), or `skipped` with `draft_only` in practice mode |
 | `approval.decided` | owner or helper, with the id they decided as (`owner-session` for the shop's own session, the linked account's id for an owner session, the helper's id for a helper session) | the same | `approved`, `declined`, or `refused` with approval-core's refusal as the `reason` (`already_decided`, `not_permitted`, `attempt_ended`, `expired` and so on) |
-| `approval.superseded` | system | the same | `superseded`, reason `attempt_ended` |
+| `approval.superseded` | system | the same; with reason `member_removed`, `taskId`, `requestId`, `actionId` and the removed member's `memberId`, and no `attemptId` | `superseded`, reason `attempt_ended`, or `member_removed` once for each request a member's removal ended (item 373) |
 | `memory.remembered`, `memory.confirmed`, `memory.corrected`, `memory.forgotten` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `factId` | `ok` |
 | `memory.proposed` | a worker (by its attempt) or the system, as the caller of `proposeFact` says | `factId` | `ok`, or `awaiting_owner` for a customer's words, which wait for the owner |
 | `invite.created`, `invite.revoked` | operator, or the owner from a session (as for memory) | `inviteId` | `ok` |
@@ -1931,7 +1939,7 @@ LINE has its 200.
 | `POST /v1/admin/pilot/owner-line/account` | `{ channelId, botUserId, channelSecret, channelAccessToken, basicId? }` | `OwnerLineAccount`. 400 `invalid_request` for anything LINE could not use, 503 `not_configured` without `PUBLIC_API_ORIGIN` |
 | `POST /v1/admin/pilot/owner-line/link-codes` | `{ tenant }` | `{ code, expiresAt }`. 403 `{ "error": "feature_disabled", "feature": "ownerLine" }` while off, 409 `account_not_set` before the account exists, 503 `not_configured` without `APPROVAL_LINK_SECRET` |
 | `POST /v1/admin/pilot/owner-line/unlink` | `{ tenant }` | `{ unlinked: boolean }`: false when no owner was linked |
-| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` or `card_sending` |
+| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` (also for a reply a removal of its member names, item 373) or `card_sending`, 503 `card_unavailable` when the reply's records or the removals' outbox cannot be read |
 
 The routes naming a shop answer 400 `tenant_required`, 404 `shop_not_found` and 404 `tenant_deleted` as the other
 operator routes do.
@@ -2004,6 +2012,12 @@ type OwnerCard = {
     itself, which the shop's own channel uses for the customer's reply.
   - LINE's answers settle it: 2xx, or 409 with `x-line-accepted-request-id`, is `sent`; any other 4xx is `failed`
     (nothing arrived); a 5xx, a timeout or a network error is `unknown`.
+  - A card is not pushed for a reply whose member the owner removed before the push read the shop's removals' outbox
+    (item 373, "A removed member's asks"), even when the sweep has not withdrawn it in its task yet: for a reply a team
+    member may have asked, the push reads the outbox just before it claims the card, and a removal of the member who
+    asked refuses it `reply_not_waiting`; an outbox that cannot be read refuses it 503 `card_unavailable`. Either way
+    nothing is pushed. A removal written after that read may still find the card pushed, and the owner's press then
+    finds the reply withdrawn.
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
@@ -2175,7 +2189,14 @@ lookup's backfill runs), one of its tasks or its people cannot be read, never a 
 // WireRecord and WireStanding are approval-core's wire JSON (packages/approval-core/src/wire.ts).
 type Approvals = {
   state: "open" | "recent";
-  approvals: { taskId: string; record: WireRecord; standing: WireStanding; passedOn?: PassedOnNote }[];
+  approvals: { taskId: string; record: WireRecord; standing: WireStanding; passedOn?: PassedOnNote; withdrawal?: AskWithdrawal }[];
+};
+
+// A request withdrawn because the owner removed the team member who asked it (item 373), on that request only.
+type AskWithdrawal = {
+  reason: "member_removed";
+  member: string;  // the member's roster id: nam, pim or ton
+  at: string;      // when the member was removed
 };
 
 type PassedOnNote = {
@@ -2245,9 +2266,9 @@ Answers:
 | 405 | `{ error: "method_not_allowed" }` | Anything but `POST` |
 | 409 | `{ error: "already_decided", result, action }` | Someone decided first: `result.decision` says who (`decidedBy`, `role`) and when |
 | 409 | `{ error: "changed", result }` | The request moved on: `result.currentRevision` is the one to show |
-| 409 | `{ error: "superseded", result }` | `result.reason`: `attempt_ended`, `turn_ended` or `withdrawn` |
+| 409 | `{ error: "superseded", result }` | `result.reason`: `attempt_ended`, `turn_ended` or `withdrawn`; with `withdrawal` (`AskWithdrawal`, above) when the request was withdrawn because the owner removed its member (item 373) |
 | 410 | `{ error: "expired", result }` | Past the request's expiry: `result.expiredAt` |
-| 503 | `{ error: "approvals_unavailable" }` and others | The shop's approval lookup or index, a task or the shop's people could not be read |
+| 503 | `{ error: "approvals_unavailable" }` and others | The shop's approval lookup or index, a task or the shop's people could not be read, or, for a request a team member asked, the lookup's record of removed members' asks (nothing is decided then) |
 
 `result` is approval-core's `DecideResult` as the task object answered it. Every refusal of approval-core's also
 carries `action`, where the action stands, so a second decision can show what happened to it.
@@ -2265,7 +2286,10 @@ order and the order of refusals are the ones above, and the desktop and the web 
   browser write and an append of Ton's books all open there. Before it opens one, it writes the request's entry into its
   shop's lookup, as the create route writes a task into the index before making it. When the entry cannot be written,
   nothing is opened and the asker gets 503 `approvals_unavailable` (the operator's `POST /v1/admin/pilot/replies` answers
-  it as it comes; a worker's `ask` is refused with it), so the shop can always find every request it has. The task object
+  it as it comes; a worker's `ask` is refused with it), so the shop can always find every request it has. An entry for a
+  team member the owner removed is refused 409 `member_off` in the same write (item 373), so a job of theirs still
+  running asks nothing new; and a night reply whose routine the owner deleted before its entry was written is refused
+  409 `routine_gone`, since whose ask it is can no longer be known, so it never opens as nobody's. The task object
   opens the request only within a minute of writing its entry, and refuses after that.
 - **`state=open`** reads only the tasks the lookup says may hold an open request, and asks each only for those requests
   (`GET /requests?id=…` on the task object, at most 100 to a call). What it finds settled leaves the open set for the
@@ -2282,6 +2306,31 @@ order and the order of refusals are the ones above, and the desktop and the web 
   the next read of the request's own task, which moves the entry to the settled list. Both are final (approval-core
   settles a request once, an expiry is a fixed time, and an attempt that stopped holding its task never holds it again),
   so a request is read once more for `open` after it leaves it, and never again.
+- **A removed member's asks** (item 373, `apps/api/src/member-asks.ts`). Each entry keeps who asked: the member whose
+  job asked it, or whose routine claimed a night reply; a plain proposal (an operator's reply) is no member's ask, and an
+  entry written before this keeps no asker. The lookup answers the entry's asker to the task, which binds it to the
+  request's action as it opens (`askedBy`), so a night reply stays its member's ask even once the routine that claimed it
+  is deleted; one whose routine was deleted before it opened never opens (`routine_gone`, above). `POST /v1/team/remove` names, in its own transaction, every open entry of the member's or with no asker in
+  the lookup's outbox, with every routine of the member's and the removal's time. The Worker then works through the
+  outbox, 25 requests at a time (`ENDING_PAGE`), after the removal and on each approvals read while any are left, in a
+  round: each step starts after the last request the step before it read and comes round to the start, so a request
+  whose task cannot be read is tried again next round and never holds up the ones after it. It asks each request's own
+  task to withdraw it through approval-core (`withdrawTransition`), and the task does so only for a request that member
+  asked (its `askedBy`; for an action from before askers were bound, its attempt's member or one of the member's
+  routines' claim) and that still waits. The record turns `withdrawn`; its action stays proposed, with `withdrawal`
+  (`AskWithdrawal`, above), and never begins, and the task pings the shop's live feed only then. A request already
+  decided, expired or superseded stays as it is, and so does another member's. The log gets `approval.superseded` with
+  `reason: "member_removed"` and the member's `memberId`, once for each request, written as its record leaves the outbox;
+  a report names the removal by its member and time, so a late report about an earlier removal of the member never ends
+  a later one's record. A task that does not hold the request yet keeps it in the outbox for ten minutes after its entry
+  was written. A decision that reads after the removal (a session's, the link's, the old action route's, an allowance's
+  settle) reads the outbox before it decides and withdraws the request in its own transaction, so approval-core refuses
+  it as `superseded`, reason `withdrawn`, wherever the sweep has got to; when the outbox cannot be read, it decides
+  nothing and answers 503 `approvals_unavailable` (the link's 503 is `decision_unavailable`). A decision whose read of
+  the outbox came before the removal committed may still settle the request, once; the sweep then finds it decided and
+  leaves it. The old action route answers a withdrawn reply 409 `withdrawn` before it looks at the reply's expiry.
+  Adding the member again reopens nothing: a withdrawn request is final, and the outbox names only the entries that
+  existed at the removal. While the member is off, a reply routine of theirs is covered by no allowance.
 - **Scope.** Readers see only entries whose task is in the shop's index, and each task is read with only the shop's
   tenant. An entry planted in one shop's lookup never shows or decides another shop's request: a task outside the index
   is never read, and a task of another shop answers as if it held nothing.
@@ -3138,7 +3187,7 @@ no operator route:
 | `POST /v1/team/add` | `{ member, addId?, expectedShop? }` (`member` is `nam`, `pim` or `ton`; optional `addId` matching `/^[a-zA-Z0-9._-]{1,64}$/`) | `{ team: Team, alreadyAddedByThisRequest?: true }`; 400 `invalid_request` (bad member, bad `addId`, bad `expectedShop`, `tenant`, or any other key); 409 `shop_mismatch` when `expectedShop` does not match the session's shop; replaying an `addId` succeeds only when it matches the member's current `addId` (returning 200 with `alreadyAddedByThisRequest: true` and writing no duplicate audit entry), while any request without `addId` or with a nonmatching `addId` (including a previously retained `addId` after a re-add) returns 409 `already_on` when the member is on, and 409 `already_decided` applies only while the member is off when a retained `addId` is resubmitted (retention in `pastAddIds` is bounded to the last 32 retained IDs per member, so replay protection covers only retained IDs, not permanently); 409 `{ error: "member_limit", limit }` when the shop's configured `memberLimit` is full (item 327b); logged `team.member_added` with `{ memberId }` |
 | `POST /v1/team/removal` | `{ member, expectedShop? }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team`; 409 `shop_mismatch` |
 | `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve, expectedShop? }` | `{ decision }`, settled once by the owner; 409 `shop_mismatch` |
-| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, a member paused alone (and its `addId`) goes with it, and any enabled routine owned by the member turns off in the same transaction (`paused: true`, `pausedReason: "member_removed"`, logged `routine.paused` with `reason: "member_removed"`; routines already paused by hand stay as they were; item 365) |
+| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, a member paused alone (and its `addId`) goes with it, and any enabled routine owned by the member turns off in the same transaction (`paused: true`, `pausedReason: "member_removed"`, logged `routine.paused` with `reason: "member_removed"`; routines already paused by hand stay as they were; item 365). The member's requests that still wait for the owner end (item 373; "A removed member's asks" under "How the shop's approvals are found"), and the answer stays `{ team }` |
 | `POST /v1/team/member/pause` | `{ member, expectedShop? }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
 | `POST /v1/team/member/resume` | `{ member, expectedShop? }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
 
@@ -3197,14 +3246,20 @@ where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the 
 claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
 ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
 `POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
-routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
-reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
-its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
-`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
-`allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
-the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
-400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed
-reply.
+shop's removals' outbox (item 373, "A removed member's asks"), withdrawing the reply in its own transaction when a removal of the
+member who asked names it, and then the routine's current allowance from the routine's own record (the shop object's
+`GET /routines/allowance`, for the routine the reply's claim names), the last read before the settle. It hands approval-core's
+`settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a Turn off and on
+again, that lands after the runner's read, even while the task reads the outbox, answers `{ settled: false, reason: "revoked" |
+"changed" }` and settles nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), so a removal
+written before the allowance's read settles nothing either, unless it landed after the outbox's read and the member was added
+again before the allowance's; and approval-core refuses a reply already withdrawn. A read that fails settles nothing and answers
+503: `approvals_unavailable` for the outbox, `routines_unavailable` for the allowance (a withdrawal made before it is still told to
+the shop's feed). A covered reply settles once through the same `settleSync` a press uses, decided by `allowance:<id>` as the
+owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine, the allowance and the
+reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than 400 characters, money
+words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed reply, except one a
+removal of its member names ("Owner messages on LINE", Cards).
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of

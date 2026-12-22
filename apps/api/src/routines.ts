@@ -37,6 +37,7 @@ import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
+import { endRemovedAsks } from "./member-asks";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
@@ -215,6 +216,11 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     }
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // The removed member's asks end now (item 373): the removal named them in its outbox in the same write, and this
+    // first step of the sweep withdraws them before the answer, so the app's next read shows them ended. A step cut off
+    // changes nothing of the answer: the outbox keeps what it did not reach, the next approvals read sweeps it, and a
+    // decision on one of them withdraws it first (member-asks.ts).
+    if (response.ok && memberRoute.path === "/routines/team/remove") await endRemovedAsks(env, tenant);
     // A change of members answers the team as every team read shows it, preserving `alreadyAddedByThisRequest` on an
     // idempotent `addId` replay so the caller knows its own earlier try succeeded rather than another device winning.
     return json(
@@ -890,7 +896,8 @@ type AllowedReply =
 ///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
 ///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
 ///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
-///    owner, who gets its card on LINE as for any proposed reply.
+///    owner, who gets its card on LINE as for any proposed reply, unless a removal of its member names it (owner-line.ts
+///    `pushCard`).
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,

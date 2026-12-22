@@ -41,6 +41,7 @@ import {
 } from "./approval-index";
 import { readJsonBody } from "./body";
 import { helperBooksDetail, isBooksDetail } from "./books-detail";
+import { endRemovedAsks } from "./member-asks";
 import { decideRequest, type JobFlags, type JobFlowEnv } from "./job-flow";
 import { OWNER_SESSION } from "./owner-session";
 import {
@@ -52,7 +53,7 @@ import {
   type Caller,
   type PeopleEnv,
 } from "./people";
-import { MAX_NAMED_REQUESTS } from "./task-object";
+import { MAX_NAMED_REQUESTS, type AskWithdrawal } from "./task-object";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// How many recent approvals one answer holds when the query does not say, and the most it may ask for.
@@ -62,7 +63,8 @@ const MAX_BODY_BYTES = 16 * 1024;
 /// The longest request id a route looks up: every request shares its action's id, a UUID.
 const MAX_REQUEST_ID = 128;
 
-type Listed = { record: ApprovalRecord; standing: Standing };
+/// A request as its task lists it, with why it was withdrawn when its member was removed (item 373).
+type Listed = { record: ApprovalRecord; standing: Standing; withdrawal?: AskWithdrawal };
 type Found = { taskId: string } & Listed;
 type ReadEnv = Pick<TenantDataEnv, "TASK" | "TENANT">;
 
@@ -144,8 +146,9 @@ async function decideFromSession(request: Request, env: ApprovalsEnv, flags: Job
   }, { flags });
   if (!decided.ok) return json({ error: decided.error, ...(decided.feature ? { feature: decided.feature } : {}) }, decided.status);
   if (decided.result.ok) return json({ result: decided.result, action: decided.action });
-  return json({ error: decided.result.refused, result: decided.result, action: decided.action },
-    REFUSAL_STATUS[decided.result.refused] ?? 409);
+  // A request withdrawn because its member was removed says so (item 373), so the card that was pressed can show why.
+  return json({ error: decided.result.refused, result: decided.result, action: decided.action,
+    ...(decided.withdrawal ? { withdrawal: decided.withdrawal } : {}) }, REFUSAL_STATUS[decided.result.refused] ?? 409);
 }
 
 /// `POST /v1/approvals/{requestId}/pass-on` with exactly `{ note }`: a helper hands the owner a request they may not
@@ -301,12 +304,20 @@ function learnedFrom(read: { found: Found[]; missing: Located[] }): Learned {
   };
 }
 
+/// One step of a removal's sweep (member-asks.ts, item 373) before the tasks are read, when the lookup says its outbox
+/// holds anything, so a removed member's asks are read already withdrawn. Its outcome changes nothing of the read: what
+/// it did not reach stays in the outbox for the next read, and a decision on one of them withdraws it first.
+async function sweepRemovals(env: ReadEnv, tenant: string, lookup: { ending?: boolean }): Promise<void> {
+  if (lookup.ending === true) await endRemovedAsks(env, tenant);
+}
+
 /// `state=open`'s candidates. With the lookup ready: only the tasks its open entries name, and only those requests.
 /// Expiry and superseding change a request's standing with nothing written anywhere, so it is this read that tells:
 /// what it finds no longer open, or not there, it reports back, and the entry leaves the open set.
 async function openCandidates(env: ReadEnv, tenant: string): Promise<Found[] | undefined> {
   const lookup = await openEntries(env, tenant);
   if (!lookup) return undefined;
+  await sweepRemovals(env, tenant, lookup);
   if (!lookup.ready) return walkWhileBackfilling(env, tenant);
   const read = await readNamed(env, tenant, lookup.open);
   if (!read) return undefined;
@@ -323,6 +334,7 @@ async function openCandidates(env: ReadEnv, tenant: string): Promise<Found[] | u
 async function recentCandidates(env: ReadEnv, tenant: string, limit: number): Promise<Found[] | undefined> {
   const lookup = await openEntries(env, tenant);
   if (!lookup) return undefined;
+  await sweepRemovals(env, tenant, lookup);
   if (!lookup.ready) return walkWhileBackfilling(env, tenant);
   const read = await readNamed(env, tenant, lookup.open);
   if (!read) return undefined;
@@ -392,6 +404,7 @@ export async function listApprovals(env: ReadEnv, tenant: string, url: URL,
         record: encodeRecord(decodeRecord(shown)),
         standing: encodeStanding(entry.standing),
         ...(note ? { passedOn: note } : {}),
+        ...(entry.withdrawal ? { withdrawal: entry.withdrawal } : {}),
       };
     }),
   });

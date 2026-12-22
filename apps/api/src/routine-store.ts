@@ -33,6 +33,7 @@ import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/
 import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
+import { endAsksOnRemovalSync, type AskerAnswer, type Asking } from "./approval-index";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -42,6 +43,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { TEAM_ROSTER } from "./team-roster";
 import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
 
@@ -73,7 +75,8 @@ export const PRESSES_KEPT = 200;
 /// outcome is unknown, not "still working", and refusing every later press for ever would be saying more than is known.
 /// The run itself is left as it is, `running`, because nothing here knows how it ended.
 export const RUN_HOLDS_PRESS_MS = 30 * 60 * 1000;
-const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+/// The roster (team-roster.ts), the one list of members every part of the backend reads.
+const MEMBERS: readonly WorkerMember[] = TEAM_ROSTER;
 /// The name each member goes by, as the removal approval names the member the owner was asked about.
 const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
 /// Ids this backend mints for routines (`rt-` and a sortable id): no colon, so one routine's run keys never share a
@@ -298,6 +301,25 @@ export function heldFor(team: Team, member: WorkerMember): "team_paused" | "memb
   return pause;
 }
 
+/// Who an ask about to open is, for the approval lookup's write (approval-index.ts `POST /approvals/asked`, item 373):
+/// the team member whose attempt asks, or the member whose routine claimed a night reply. An executor that is no team
+/// member (the operator's own) and a reply no routine claimed are no member's ask. It is refused when that member is off
+/// the team now (`member_off`), and when the routine a claim names is gone (`routine_gone`): the owner deleted it while
+/// its member drafted, so whose ask it is can no longer be known, and an ask opened as nobody's would outlive the
+/// member's removal. It runs in the lookup's transaction, in the object this store keeps the team in, so it is ordered
+/// with every removal and every deletion.
+export function askerOn(kv: SyncKvStorage, tenant: string, asking: Asking): AskerAnswer {
+  const state = readState(kv, tenant);
+  let member = asking.member;
+  if (asking.routineId !== undefined) {
+    const routine = state.routines.find((candidate) => candidate.id === asking.routineId);
+    if (routine === undefined) return { refused: "routine_gone" };
+    member = routine.member;
+  }
+  if (!isMember(member)) return { asker: null };
+  return memberOn(state.team, member) ? { asker: member } : { refused: "member_off" };
+}
+
 /// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a
 /// running job of the member stops for at its next safe point (job-flow.ts `pausedStop`, item 239), so a member paused
 /// alone stops exactly as Pause everyone stops every member. `member` is an attempt's executor, which may be no worker
@@ -391,12 +413,18 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       return json({ runs: [...kv.list<RoutineRun>(listOptions)].map(([, run]) => run) });
     }
     // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
-    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
+    // a night reply's settle, as the last read before it (task-object.ts `settleByAllowance`), so an owner's Turn off
+    // that this object has written stops any settle that reads after it. A routine whose member is off the team has none
+    // that holds (item 373): its member's asks end at the removal, so no settle that reads this after the removal goes
+    // out under its allowance, whatever the outbox's sweep has reached. A settle that read this before the removal may
+    // still go just after it, as a decision that read first may (member-asks.ts), and so may one whose read of the
+    // outbox came before the removal if the member is added again before this read.
     if (route === "GET /routines/allowance") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
-      const routine = readState(kv, tenant).routines.find((candidate) => candidate.id === routineId);
-      return json({ allowance: routine ? activeAllowance(routine) : null });
+      const state = readState(kv, tenant);
+      const routine = state.routines.find((candidate) => candidate.id === routineId);
+      return json({ allowance: routine && memberOn(state.team, routine.member) ? activeAllowance(routine) : null });
     }
     if (route === "GET /routines/export") {
       const faces = [...kv.list<string>({ prefix: keys.allFaces(tenant) })].map(([key, data]) =>
@@ -821,7 +849,9 @@ const WRITES: Readonly<Record<string, Write>> = {
   /// `{ member, approval, owner, ownerSessionHash? }`: the member leaves the team, only with a yes for exactly this member,
   /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted, and its past work
   /// stays where it is; any enabled routine owned by the removed member turns off automatically with `pausedReason:
-  /// "member_removed"` in the same transaction so the app displays why it is off (item 365).
+  /// "member_removed"` in the same transaction so the app displays why it is off (item 365). The member's asks that may
+  /// still be open are named in the approval lookup's outbox in the same transaction too (item 373, member-asks.ts), so
+  /// they end even when the sweep the Worker runs next is cut off.
   "POST /routines/team/remove": (kv, tenant, body, actor) => withOwner(kv, tenant, body, (owner, now) => {
     if (!isMember(body.member) || typeof body.approval !== "string") return refuse(400, "invalid_request");
     const member = body.member;
@@ -849,6 +879,9 @@ const WRITES: Readonly<Record<string, Write>> = {
       return { ...routine, paused: true, pausedReason: "member_removed" };
     });
     kv.put(keys.state(tenant), state);
+    // Every routine of the member's, paused or not, since a night reply any of them claimed is the member's ask.
+    endAsksOnRemovalSync(kv, tenant, member,
+      state.routines.filter((routine) => routine.member === member).map((routine) => routine.id), now);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
     for (const routineId of disabledRoutines) {
       audit(kv, tenant, actor, { action: "routine.paused", subject: { routineId }, reason: "member_removed", outcome: "ok" });
