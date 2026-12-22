@@ -1,6 +1,7 @@
-# Every check a change has to pass, run on Depot's machines so a developer's Mac stays free. The organisation already
-# pays for Depot runners and Depot Cache, so CI uses that spare capacity (ticket 490, 5 Dec 2026). The jobs run side by
-# side and fail separately, so a red check names the part that broke.
+# Every check a change has to pass, run on free GitHub-hosted runners so a developer's Mac stays free. This repository
+# is public, so GitHub's standard hosted runners are free (4 vCPU and 16 GB RAM on ubuntu-latest, with a 20-job
+# concurrency cap; 22 Dec 2026, replacing ticket 490's Depot runners). The jobs run side by side and fail separately,
+# so a red check names the part that broke.
 #
 # A run does only what its change needs (the owner, 25 Nov 2026: skip what is not used, so CI is faster). The first job
 # works out which parts changed since the last commit CI passed on, and each other job runs only when its part did: a
@@ -19,10 +20,10 @@
 # merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026), and nothing at
 # all when the merge left the item's tree as it was.
 #
-# Jobs now run on Depot, which has no GitHub-hosted 20-job or 5-macOS concurrency cap for us (ticket 490, 5 Dec 2026).
-# The organisation's unused Depot capacity can serve several runs without waiting for those GitHub slots. Depot's own
-# runner availability still matters, especially on macOS. The eight Playwright shards and two macOS Rust halves stay
-# as they are so this move measures the runners without changing how tests are split.
+# Jobs run on free GitHub-hosted public runners (4 vCPU / 16 GB RAM on ubuntu-latest, with GitHub's 20-job and 5-macOS
+# concurrency caps; 22 Dec 2026). Because the repository is public, standard hosted runners are free, and merge trains
+# batch pull requests onto one CI run so concurrent runs stay within the 20-job cap. The eight Playwright shards and
+# two macOS Rust halves stay as they are so moving off Depot changes only the runners.
 name: CI
 
 on:
@@ -52,7 +53,7 @@ jobs:
     # Which jobs this run needs. It also runs the tests of the script that decides, on every run, because a wrong
     # answer there would skip a check without anyone seeing. If this job fails, nothing else runs and the run is red.
     name: What changed
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -97,7 +98,7 @@ jobs:
     name: Typecheck
     needs: changes
     if: needs.changes.outputs.typecheck == 'true'
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,7 +122,7 @@ jobs:
     name: Lint
     needs: changes
     if: needs.changes.outputs.typecheck == 'true'
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +138,7 @@ jobs:
     name: API tests
     needs: changes
     if: needs.changes.outputs.api == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,7 +158,7 @@ jobs:
     name: Web tests
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,12 +182,12 @@ jobs:
     # only its own browser. Each job runs the projects whose names end in its engine, (Chromium) or (WebKit), and keeps
     # its own summary and artifacts.
     #
-    # Three workers on the 4-CPU Depot runner leave a CPU for the shared dev server and browser overhead (ticket 490,
-    # 5 Dec 2026), matching the desktop shards' worker budget, whose load limit item 133 measured.
+    # Three workers on the 4-vCPU / 16 GB GitHub-hosted runner leave a CPU for the shared dev server and browser
+    # overhead, matching the desktop shards' worker budget, whose load limit item 133 measured.
     name: Web on phones (${{ matrix.engine }})
     needs: changes
     if: needs.changes.outputs.phones == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       # One engine failing says nothing about the other, so neither is cancelled for it.
@@ -247,7 +248,7 @@ jobs:
     name: Desktop tests
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -268,7 +269,7 @@ jobs:
     name: Package tests
     needs: changes
     if: needs.changes.outputs.packages == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -397,12 +398,12 @@ jobs:
     # The suite is about 100 minutes of tests; four shards ran 9 to 13 minutes, eight plan at about 4m 20s each (the
     # longest file is now about 2m 30s, since panel-max's slide cases were split into four files). Three workers is the
     # most a 4-CPU runner holds: each makes a test about a third slower than one alone would, and four made tests fail
-    # (item 133). Eight shards cost about the same runner minutes as four, plus a minute of setup each, and a full run
-    # uses Depot capacity without counting against GitHub's hosted runner concurrency cap (ticket 490).
+    # (item 133). Eight shards cost about the same runner minutes as four, plus a minute of setup each, and run free on
+    # GitHub-hosted public runners (4 vCPU / 16 GB RAM, 20-job concurrency cap) while keeping wall-clock time short.
     name: Desktop Playwright (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     # Each shard's Playwright workers, each against a stand-in of its own (apps/desktop/playwright.config.ts). The split
     # reads the same number, so it plays out the order in which Playwright hands the shard's files to them.
@@ -475,7 +476,7 @@ jobs:
     name: Desktop Playwright (all shards)
     needs: [changes, e2e]
     if: ${{ !cancelled() && needs.changes.outputs.e2e == 'true' }}
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -534,7 +535,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
     needs: [changes, typecheck, lint, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
     if: ${{ always() }}
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that ran passed
