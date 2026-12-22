@@ -1227,6 +1227,49 @@ describe("what is kept and claimed once", () => {
       expect(saved).toHaveLength(2);
       expect(saved[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-rec-1"));
       expect(saved[1].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-rec-2"));
+
+      // 2b. In-memory-only pendingRetryTarget (both dismissed AND pendingExplicit writes throw so boundScope is not persisted):
+      //     reconcileExplicitChatgptOfferId failure path still preserves older entry via pendingRetryTarget.
+      const mMem = new Map<string, string>();
+      let failAllWrites = false;
+      vi.stubGlobal("localStorage", {
+        getItem: (k: string) => mMem.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          if (failAllWrites && (k === "manut.chatgptOffer.dismissed" || k === "manut.chatgptOffer.pendingExplicit")) {
+            throw new Error("QuotaExceededError");
+          }
+          mMem.set(k, v);
+        },
+        removeItem: (k: string) => {
+          mMem.delete(k);
+        },
+      });
+      resetChatgptOfferForTests();
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-mem-b"), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: prompt,
+        at: 100,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+      });
+      failAllWrites = true;
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: "msg-mem-1", role: "user", text: prompt, ts: 101 }]);
+      promoteHeldExplicitDismissalToPending(
+        "local-mem-b",
+        { afterDurableId: "msg-mem-1", occurrenceAfter: 0, uncertainBefore: 0, at: 300, text: prompt },
+        { preserveExisting: true },
+      );
+      reconcileExplicitChatgptOfferId("shop-a", "buddy", "local-mem-b", "msg-mem-2");
+      // Storage recovers: reconcilePendingExplicitChatgptOffers persists BOTH msg-mem-1 (via in-memory pendingRetryTarget) and msg-mem-2.
+      failAllWrites = false;
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+        { id: "msg-mem-1", role: "user", text: prompt, ts: 101 },
+        { id: "msg-mem-2", role: "user", text: prompt, ts: 301 },
+      ]);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-mem-1"))).toBe(true);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-mem-2"))).toBe(true);
+      expect(mMem.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
     }
 
     // 3. undoLocalSendAfterPendingExplicit and demotePendingExplicitToHeld both keep boundScope entries intact.

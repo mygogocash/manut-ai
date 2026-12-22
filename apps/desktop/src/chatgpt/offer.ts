@@ -1153,12 +1153,10 @@ export function reconcilePendingExplicitChatgptOffers(
       const matches = durableUsers.filter((m) => m.hash === p.hash);
       const idx = matches.length - 1 - p.afterCount;
       const candidate = idx >= 0 ? matches[idx] : undefined;
-      if (
-        candidate !== undefined &&
-        Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S &&
-        !isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, candidate.id))
-      ) {
-        target = candidate;
+      if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) {
+        if (!isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, candidate.id))) {
+          target = candidate;
+        }
       } else {
         target = findClosestUndismissed(durableUsers, shop, chat, p);
       }

@@ -3509,7 +3509,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     }
 
     // (e) Bound-only entry (storage fails on chat.opened with no newer resend) resolves tracking immediately so a second
-    //     chat.opened while storage still fails does not re-pop earlier tracking.
+    //     chat.opened while storage still fails does not re-pop earlier tracking via the errored-row loop.
     {
       localStorage.removeItem("manut.chatgptOffer.dismissed");
       localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
@@ -3541,13 +3541,28 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-bo" });
       s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-bo", ok: false, now: clockMs + 1_000, unknown: true });
 
+      clockMs = 210_000;
+      s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-r-bo" });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-bo" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-bo", ok: false, now: clockMs + 1_000, unknown: true });
+
+      // Third attempt fails via send.failed >120s later so matchLocalTwins leaves local-r-bo errored in prevItems.
+      clockMs = 350_000;
+      s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-r-bo" });
+      s.dispatch({ type: "queue.take", bot: BUDDY, id: "local-r-bo", now: clockMs, leaving: true });
+      s.dispatch({ type: "local.handoff", bot: BUDDY, id: "local-r-bo", now: clockMs, sent: prompt });
+      s.dispatch({ type: "send.failed", bot: BUDDY, id: "local-r-bo", error: "offline" });
+      expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit")!)[0].afterCount).toBe(3);
+
       const origSetItem = Storage.prototype.setItem;
       const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
         if (k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
         origSetItem.call(this, k, v);
       });
       try {
-        for (const tOpen of [210_000, 220_000]) {
+        // 1st chat.opened pops failed retry #3 (3 -> 2), binds E1 -> msg-bo-r1, and clears droppedUnknownLocalIds/tracking.
+        // 2nd chat.opened while storage still fails must NOT pop retry #2 (afterCount stays 2, not 1!).
+        for (const tOpen of [365_000, 375_000]) {
           s.dispatch({
             type: "chat.opened",
             bot: BUDDY,
@@ -3569,8 +3584,72 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       const pending = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
       expect(pending).toHaveLength(2);
       expect(pending[0].at).toBe(10);
-      expect(pending[0].afterCount).toBe(1);
+      expect(pending[0].afterCount).toBe(2);
       expect(pending[1].boundScope).toBe(explicitOfferScope("shop-a", BUDDY, "msg-bo-r1"));
+    }
+
+    // (f) Unloaded chat: when the tail-indexed candidate within 120s is already dismissed, stay pending rather than falling
+    //     back to findClosestUndismissed (which would falsely dismiss an unrelated undismissed send C@140).
+    {
+      localStorage.removeItem("manut.chatgptOffer.dismissed");
+      localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+      resetChatgptOfferForTests();
+      let clockMs = 100_000;
+      const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      s.dispatch({ type: "local.user", bot: BUDDY, id: "local-r-nf", text: prompt, now: clockMs, held: true });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-r-nf"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 100,
+        held: true,
+      });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-nf" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-nf", ok: false, now: clockMs + 1_000, unknown: true });
+
+      // Resent & steered at t=130 (unknown, never reached Hermes).
+      clockMs = 130_000;
+      s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-r-nf" });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-nf" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-nf", ok: false, now: clockMs + 1_000, unknown: true });
+
+      // User sends same prompt as undismissed C@140 (bumps both E1 and E2's afterCount=1, afterInWindowCount=1).
+      clockMs = 140_000;
+      s.dispatch({ type: "local.user", bot: BUDDY, id: "local-c-nf", text: prompt, now: clockMs });
+
+      // Restart + chat.opened brings [R1@100, C@140]: R1 IS dismissed, C MUST NOT be dismissed!
+      resetChatgptOfferForTests();
+      const sAfter = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      sAfter.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      sAfter.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 150_000,
+        res: {
+          session_id: "s-nf",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [
+            { id: "msg-r1-nf", role: "user", text: prompt, ts: 100 },
+            { id: "msg-c-nf", role: "user", text: prompt, ts: 140 },
+          ],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-r1-nf"))).toBe(true);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-c-nf"))).toBe(false);
     }
   });
 
