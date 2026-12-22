@@ -73,8 +73,8 @@ interface Block {
 }
 
 /** A private key block's body line, as the terminal reads one (`term_daemon/mask_stream.rs` `block_body`): base64, a PEM header or
- *  blank. */
-const BODY = /^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$/;
+ *  blank, with spaces or tabs before and after it, as most PEM readers ignore blanks at a line's end (CodeRabbit on #1092). */
+const BODY = /^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*\r?\n?$/;
 /** Words that are all white space as the shell's `trim` reads it (Unicode's White_Space), which differs from JavaScript's `trim` at
  *  U+0085 and U+FEFF: such a line of a body is left as it is, any other is masked. */
 const BLANK = /^[\t\n\v\f\r \u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}]*$/u;
@@ -82,6 +82,16 @@ const BLANK = /^[\t\n\v\f\r \u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029
 /** The lines of `text`, each with its line end, the last without one when the words have not ended it yet. */
 function linesOf(text: string): string[] {
   return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+/** How many units of `line` come before the CRs and LFs that end it, found by walking back over them as the shell's
+ *  `trim_end_matches` does. A pattern anchored at the end (`/[\r\n]+$/`) is tried again at each CR of a run inside the line, so a held
+ *  line of 32 Ki units of such CRs took about 340 ms before its read was written; the walk costs the length of the line's end
+ *  (CodeRabbit on #1092). Exported for its test. */
+export function beforeLineEnd(line: string): number {
+  let n = line.length;
+  while (n > 0 && (line.charCodeAt(n - 1) === 0x0a || line.charCodeAt(n - 1) === 0x0d)) n -= 1;
+  return n;
 }
 
 /** `spans` in order, with those that overlap or touch made one (the terminal's `merged`). */
@@ -154,7 +164,7 @@ function shown(text: string): string {
   for (const block of blocks) {
     let at = block.markerEnd;
     for (const line of linesOf(text.slice(block.markerEnd, block.body))) {
-      const words = line.replace(/[\r\n]+$/, "").length;
+      const words = beforeLineEnd(line);
       if (!BLANK.test(line.slice(0, words))) spans.push({ from: at, to: at + words });
       at += line.length;
     }

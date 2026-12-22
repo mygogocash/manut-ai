@@ -1,12 +1,16 @@
 // crpm9a: the stand-in core's running-turn masker, held to the shell's `agent_chat/stream.rs` tests of the same names.
 import { describe, expect, it } from "vitest";
 import { MASK, maskSecrets } from "../lib/secrets";
-import { emptyStream, MOCK_SETTLE_LINES, MOCK_STREAM_HOLD, MOCK_STREAM_HOLD_MAX, MOCK_STREAM_MAX, newest, pushStream, readStream, type MockStream } from "./mockStream";
+import { beforeLineEnd, emptyStream, MOCK_SETTLE_LINES, MOCK_STREAM_HOLD, MOCK_STREAM_HOLD_MAX, MOCK_STREAM_MAX, newest, pushStream, readStream, type MockStream } from "./mockStream";
 
 /** A provider-prefixed key, built here so no scanner reads the source as holding one. */
 const KEY = ["sk", "ant", "api03", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl"].join("-");
 const BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
 const EXPIRED = `${MASK}\n`;
+/** The most one read of a held line of 32 Ki units may take, as `lib/redos.test.ts` bounds its patterns: the walk back read it in
+ *  under a millisecond on a fast machine, where the anchored pattern it replaced took about 340 ms, so a loaded runner has room and a
+ *  return to a pattern that retries at each CR still fails. */
+const READ_BUDGET_MS = 50;
 
 /** Words of exactly `n` units that no pattern finds anything in, with no line end. */
 const words = (n: number): string => "word ".repeat(Math.floor(n / 5)) + " ".repeat(n % 5);
@@ -100,6 +104,33 @@ describe("the stand-in core's running-turn masker", () => {
     expect(text(s).startsWith("The key:\n")).toBe(true);
     const end = "-----END RSA PRIVATE KEY-----\nafter\n";
     expect(text(pushStream(pushStream(s, `${BODY.slice(20)}\n`), end))).toBe(maskSecrets(`The key:\n${begin}${BODY}\n${BODY}\n${end}`));
+  });
+
+  // CodeRabbit on #1092: the shell's `a_body_line_padded_with_blanks_keeps_an_unended_block_masked`.
+  it("masks a body line padded with blanks before the END has come, and the body lines after it", () => {
+    const begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
+    const read = text(push(`The key:\n${begin}${BODY}  \t \n${BODY}\n`));
+    expect(read).not.toMatch(/MIIEvQIB|C7VJTUt9Us8cKj/);
+    expect(read.startsWith("The key:\n")).toBe(true);
+  });
+
+  // CodeRabbit on #1092: the shell's `bullets_the_words_held_beside_a_key_block_read_as_the_masker_masks_them`.
+  it("reads bullets the words held beside a key block as the masker masks them, not one mask from the bullets on", () => {
+    const read = text(push(`curl ${MASK} -u user:demo\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n`));
+    expect(read.startsWith(`curl ${MASK} -u user:${MASK}\n`)).toBe(true);
+  });
+
+  // CodeRabbit on #1092: a run of CRs inside the line a block begins on was tried by `/[\r\n]+$/` at each of them, about 340 ms for
+  // a held line of 32 Ki units before its read was written; the line end is now found by walking back over it, in under a millisecond.
+  it("reads a block whose BEGIN line holds a long run of CRs within its budget, the CRs masked with the line", () => {
+    expect([beforeLineEnd("a\r\rb\r\n"), beforeLineEnd("\r\n\r"), beforeLineEnd("ab"), beforeLineEnd("")]).toEqual([4, 0, 2, 0]);
+    const said = `-----BEGIN RSA PRIVATE KEY----- a${"\r".repeat(MOCK_STREAM_HOLD_MAX - 64)}b\n`;
+    expect(said.length).toBeLessThanOrEqual(MOCK_STREAM_HOLD_MAX);
+    text(push("-----BEGIN RSA PRIVATE KEY----- a\r\rb\n"));
+    const at = performance.now();
+    const read = text(push(said));
+    expect(performance.now() - at).toBeLessThan(READ_BUDGET_MS);
+    expect(read).not.toContain("\r");
   });
 
   it("holds a block a line begins after a whole block on it: the second block's encrypted body is masked as it streams", () => {

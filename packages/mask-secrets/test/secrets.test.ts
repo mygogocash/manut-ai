@@ -187,6 +187,21 @@ describe("maskSpans (what maskSecrets replaces, as ranges of the text handed in)
     expect(maskSpans(t).map(({ from, to }) => t.slice(from, to))).toEqual(["alpha", "beta"]);
   });
 
+  // CodeRabbit on #1092: bullets the words held before a masked value are no mask a pass wrote. The curl pass keeps
+  // `curl •••• -u user:` and masks only `demo`; read from the text, the first bullets looked like its mask, and the span ran
+  // from them to the end, so splicing it gave `curl ••••`. The shell's `bullets_the_words_held_stay_out_of_a_span`.
+  it("keeps bullets the words held out of a span, before and after the mask a pass wrote", () => {
+    for (const [t, secrets] of [
+      [`curl ${MASK} -u user:demo`, ["demo"]],
+      [`curl ${MASK} -u user:demo ${MASK}`, ["demo"]],
+      [`curl ${MASK}${MASK} -u user:${MASK}demo`, [`${MASK}demo`]],
+    ] as const) {
+      expect(maskSecrets(t)).toBe(t.replace(secrets[0], MASK));
+      expect(spliced(t, maskSpans(t))).toBe(maskSecrets(t));
+      expect(maskSpans(t).map(({ from, to }) => t.slice(from, to))).toEqual(secrets);
+    }
+  });
+
   it("finds nothing in a text with no key, and a masked value's place in one with keys", () => {
     expect(maskSpans("plain words of an answer\n")).toEqual([]);
     const t = "machine example.com login alice\npassword hunter2secret\n";

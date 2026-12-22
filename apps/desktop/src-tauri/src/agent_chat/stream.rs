@@ -701,6 +701,33 @@ mod tests {
         assert_eq!(s.read().expect("words").text, crate::mask::mask_secrets(&all));
     }
 
+    /// CodeRabbit on #1092: a body line with blanks after its base64, which most PEM readers ignore, is a line of the body still, read
+    /// before the END has come. Refused, it ended the body there, so it and every body line after it showed until the END came.
+    #[test]
+    fn a_body_line_padded_with_blanks_keeps_an_unended_block_masked() {
+        let begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+        let said = format!("The key:\n{begin}{body}  \t \n{body}\n");
+        assert!(block_body(&format!("{body} \t\r\n")) && !block_body("a line of prose  \n"), "prose is still no body");
+        let mut s = started("ct-0000000000000001-23");
+        delta(&mut s, &said);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains("MIIEvQIB") && !read.contains("C7VJTUt9Us8cKj"), "{read:?}");
+        assert!(read.starts_with("The key:\n"));
+        assert_eq!(key_blocks(&said).iter().map(|b| b.body).collect::<Vec<_>>(), [said.len()]);
+    }
+
+    /// CodeRabbit on #1092: bullets the words held before a masked value, in words that also hold a key block, read as the journal
+    /// masks them. Read from the text, the bullets looked like the curl pass's own mask, and the read showed `curl ••••` alone.
+    #[test]
+    fn bullets_the_words_held_beside_a_key_block_read_as_the_masker_masks_them() {
+        let m = mask_mark();
+        let mut s = started("ct-0000000000000001-24");
+        delta(&mut s, &format!("curl {m} -u user:demo\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"));
+        let read = s.read().expect("words").text;
+        assert!(read.starts_with(&format!("curl {m} -u user:{m}\n")), "{read:?}");
+    }
+
     /// A line that holds a whole key block, its line ends escaped as in a JSON value, and then begins another opens the second: its
     /// encrypted body is masked a line at a time as it streams, and it is a block no settle falls in. Only the line's first BEGIN
     /// marker was read before, and the END after it refused the line, so the second block's headers and body showed.

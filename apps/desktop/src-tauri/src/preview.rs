@@ -724,11 +724,12 @@ impl StreamState {
     }
 }
 
-/// Whether `line` is a PEM private key body or header line continuing an open key block (matching `mask_stream::block_body`).
+/// Whether `line` is a PEM private key body or header line continuing an open key block (matching `mask_stream::block_body`,
+/// blanks after the line's words included, as most PEM readers ignore them).
 fn is_key_block_body(line: &str) -> bool {
     static BODY: OnceLock<regex::Regex> = OnceLock::new();
     BODY.get_or_init(|| {
-        regex::Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$")
+        regex::Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*\r?\n?$")
             .expect("key block body regex")
     })
     .is_match(line)

@@ -345,8 +345,13 @@ export interface MaskSpan {
   to: number;
 }
 
-/** One replacement a pass makes: the units `from` up to `to` of the text it read, and what stands there after it. */
-type Edit = readonly [from: number, to: number, put: string];
+/** One replacement a pass makes: the units `from` up to `to` of the text it read, what stands there after it, and where in that the
+ *  mask the pass wrote starts. */
+type Edit = readonly [from: number, to: number, put: string, own: number];
+
+/** What a pass makes of one match: the mask, with what it keeps of the match before it and after it; or, as `null`, the match as it
+ *  is. Every pass writes at most one mask in a match, so where it stands is known exactly and never read back from the text. */
+type Put = readonly [before: string, after: string] | null;
 
 /** A stretch of a text being masked, as `maskSpans` follows it through the passes (the shell's `Seg`, mask.rs): where it is in the
  *  text as it stands (`cur`) and the units of the text first handed in that it stands for (`orig`). The stretches cover the text end
@@ -389,21 +394,6 @@ function commonSuffix(a: string, b: string): number {
   return n;
 }
 
-/** Where `m` stands in `s`, not overlapping, first to last: Rust's `match_indices`. */
-function placesOf(s: string, m: string): number[] {
-  const out: number[] = [];
-  for (let i = s.indexOf(m); i >= 0; i = s.indexOf(m, i + m.length)) out.push(i);
-  return out;
-}
-
-/** Where `m` stands in `s`, not overlapping, last to first: Rust's `rmatch_indices`, which differs from the first list reversed
- *  where the mask's own characters run on (`••••••` holds it at 0 from the start, at 2 from the end). */
-function placesOfFromEnd(s: string, m: string): number[] {
-  const out: number[] = [];
-  for (let i = s.lastIndexOf(m); i >= 0; i = i >= m.length ? s.lastIndexOf(m, i - m.length) : -1) out.push(i);
-  return out;
-}
-
 /** The first index of `segs` (in order) that `before` does not hold for: Rust's `partition_point`. */
 function firstNot(segs: readonly Seg[], before: (s: Seg) => boolean): number {
   let lo = 0;
@@ -418,8 +408,9 @@ function firstNot(segs: readonly Seg[], before: (s: Seg) => boolean): number {
 
 /** `segs` after a pass made `edits` in `t` (the shell's `follow`, step for step). A replacement keeps what it framed (`token=` before
  *  a masked value, a quote after it), so each is narrowed to the part it changed: the units before and after that it left as they
- *  were, but never into the mask it wrote. The part it changed becomes one masked stretch standing for every original unit under it.
- *  Where that part starts or ends inside an earlier mask, it takes the whole of what that mask stood for, so a span only ever grows. */
+ *  were, but never into the mask it wrote, whose place the pass gave (`own`). The part it changed becomes one masked stretch standing
+ *  for every original unit under it. Where that part starts or ends inside an earlier mask, it takes the whole of what that mask stood
+ *  for, so a span only ever grows. */
 function follow(segs: readonly Seg[], t: string, edits: readonly Edit[], mask: string): Seg[] {
   // where a place in `t` is in the original: inside a mask, its start for a change's start and its end for a change's end
   const origAt = (pos: number, start: boolean): number => {
@@ -442,23 +433,15 @@ function follow(segs: readonly Seg[], t: string, edits: readonly Edit[], mask: s
   };
   let shift = 0;
   let pos = 0;
-  for (const [from, to, put] of edits) {
+  for (const [from, to, put, own] of edits) {
     const was = t.slice(from, to);
     if (was === put) continue;
-    // a mask in `put` that an earlier pass wrote and this one copied is no part of what this pass changed
-    const copied = (at: number): boolean => {
-      const s = segs[firstNot(segs, (x) => x.cur[0] < at)];
-      return s !== undefined && s.masked && s.cur[0] === at && s.cur[1] === at + mask.length;
-    };
-    const firstMask = put.indexOf(mask);
-    let p = commonPrefix(was, put);
-    // (when every mask in `put` looks copied, this pass wrote one of them over the same units, so the first is its own)
-    const own = placesOf(put, mask).find((m) => !(m + mask.length <= p && copied(from + m))) ?? (firstMask >= 0 ? firstMask : undefined);
-    if (own !== undefined) p = Math.min(p, own);
-    let q = commonSuffix(was.slice(p), put.slice(p));
-    const lastMask = put.lastIndexOf(mask);
-    const ownLast = placesOfFromEnd(put, mask).find((m) => !(put.length - m <= q && copied(to - (put.length - m)))) ?? (lastMask >= 0 ? lastMask : undefined);
-    if (ownLast !== undefined) q = Math.min(q, put.length - ownLast - mask.length);
+    // The units the pass kept before and after its own mask that are as they were stay out of the change, and its mask never does. The
+    // mask's place is the one the pass wrote it at: read from the text, a mask that was there already looked the same, whether an
+    // earlier pass wrote it or the words held the bullets (`curl •••• -u user:demo` masked from its first bullets on, CodeRabbit on
+    // #1092).
+    const p = Math.min(commonPrefix(was, put), own);
+    const q = Math.min(commonSuffix(was.slice(p), put.slice(p)), Math.max(0, put.length - own - mask.length));
     const a = from + p;
     const b = to - q;
     const n = put.length - p - q;
@@ -483,13 +466,15 @@ class Track {
 
   /** One pass: each match of `rx` replaced by what `f` makes of it, given its groups and then where it is and the text, as
    *  `replace` gives them (`f` reads the text as it stood before the pass). */
-  pass(rx: RegExp, f: (m: string, args: unknown[]) => string): void {
+  pass(rx: RegExp, f: (m: string, args: unknown[]) => Put): void {
     const t = this.text;
     const edits: Edit[] = [];
     this.text = t.replace(rx, (m: string, ...args: unknown[]) => {
-      const put = f(m, args);
+      const kept = f(m, args);
+      if (!kept) return m;
+      const put = `${kept[0]}${spec.mask}${kept[1]}`;
       const offset = args[args.length - 2] as number;
-      if (this.segs) edits.push([offset, offset + m.length, put]);
+      if (this.segs) edits.push([offset, offset + m.length, put, kept[0].length]);
       return put;
     });
     if (this.segs) this.segs = follow(this.segs, t, edits, spec.mask);
@@ -501,19 +486,19 @@ class Track {
 function maskWhole(tr: Track, command = false): void {
   for (const [rx, kind] of WHOLE) {
     if (command && kind === "block") continue;
-    tr.pass(rx, (m, args) => (kind === "word" && (!alone(m, at(args)) || (command && inPath(m, at(args)))) ? m : spec.mask));
+    tr.pass(rx, (m, args) => (kind === "word" && (!alone(m, at(args)) || (command && inPath(m, at(args)))) ? null : ["", ""]));
   }
 }
 
 /** A `split` match: the prefix and the body's pieces up to exactly `n` token characters become `••••` (the pieces
- *  after stay); left as it is when the pieces do not make exactly `n` at the end of one. */
-function splitToken(all: string, body: string, n: number): string {
+ *  after stay); left as it is (`null`) when the pieces do not make exactly `n` at the end of one. */
+function splitToken(body: string, n: number): Put {
   let k = 0;
   for (let i = 0; i < body.length; i++) {
     if (/\s/.test(body.charAt(i))) continue;
-    if (++k === n) return i + 1 === body.length || /\s/.test(body.charAt(i + 1)) ? spec.mask + body.slice(i + 1) : all;
+    if (++k === n) return i + 1 === body.length || /\s/.test(body.charAt(i + 1)) ? ["", body.slice(i + 1)] : null;
   }
-  return all;
+  return null;
 }
 
 /** `text` with every token-like string replaced by `••••`. A secret with a name keeps its name and what frames it
@@ -536,10 +521,10 @@ export function maskSpans(text: string): MaskSpan[] {
 function masked(text: string, spans: boolean): { text: string; spans: MaskSpan[] } {
   const tr = new Track(text, spans);
   maskWhole(tr);
-  for (const [rx, n] of SPLIT) tr.pass(rx, (all, [body]) => splitToken(all, body as string, n));
-  tr.pass(TOKENS, (m, args) => (alone(m, at(args)) && keyShaped(m) ? spec.mask : m));
-  for (const rx of KEPT) tr.pass(rx, (m, [before, secret, after]) => (aKey(secret as string) ? `${before as string}${spec.mask}${after as string}` : m));
-  tr.pass(ASSIGNED, (m, [name]) => (aKey(m.slice((name as string).length + 1)) ? `${name as string}=${spec.mask}` : m));
+  for (const [rx, n] of SPLIT) tr.pass(rx, (_, [body]) => splitToken(body as string, n));
+  tr.pass(TOKENS, (m, args) => (alone(m, at(args)) && keyShaped(m) ? ["", ""] : null));
+  for (const rx of KEPT) tr.pass(rx, (_, [before, secret, after]) => (aKey(secret as string) ? [before as string, after as string] : null));
+  tr.pass(ASSIGNED, (m, [name]) => (aKey(m.slice((name as string).length + 1)) ? [`${name as string}=`, ""] : null));
   return { text: tr.text, spans: (tr.segs ?? []).filter((s) => s.masked).map((s) => ({ from: s.orig[0], to: s.orig[1] })) };
 }
 
