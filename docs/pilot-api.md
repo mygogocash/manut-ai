@@ -4476,11 +4476,18 @@ settles and consumes a server approval too (item 175); calling the API directly 
 - `GET /v1/artifacts` answers `{ publishing, artifacts }` with `cache-control: no-store`. `publishing` is `"on"`,
   `"feature_disabled"` or `"artifact_origin_not_configured"`, so the desktop can say why it cannot publish before it sends
   anything. `artifacts` is newest first: `{ id, title, kind, bytes, createdAt, url }`, `createdAt` in Unix milliseconds,
-  `url` null while no origin is set. Listing stays open while publishing is off.
-- `POST /v1/artifacts` with exactly `{ title, kind, text }`: `title` 1 to 120 characters once trimmed with no control or
+  `url` null while no origin is set, and `source` (below) on a page that has one. Listing stays open while publishing is off.
+- `POST /v1/artifacts` with exactly `{ title, kind, text }`, or `{ title, kind, text, source }` for a page published from
+  something the team made: `title` 1 to 120 characters once trimmed with no control or
   line-separator character (400 `invalid_title`), `kind` `"html"` or `"markdown"` (400 `invalid_kind`), `text` not empty
   (400 `invalid_text`) and at most 128 KiB in UTF-8 bytes (413 `{ error: "too_large", max: 131072 }`), so that with JSON's
-  escaping of quotes and line breaks the body fits the desktop's 256 KiB request (the desktop checks the whole body too). Then 403
+  escaping of quotes and line breaks the body fits the desktop's 256 KiB request (the desktop checks the whole body too).
+  `source` (item 1132a) names which made item, and which version of it, the page is: exactly `{ made, at }`, `made` the item's
+  id, 1 to 200 letters, digits, `.`, `_`, `:` or `-` (a kept item's id or a task's draft, the made list's own id rule), and
+  `at` when that item last changed, a whole number of Unix milliseconds from 0 up to 2^53 - 1. Any other `source`, `null` or
+  a missing or extra field included, is 400 `invalid_source`, and so is a bundle of skills with any `source`, since a bundle
+  is never something the team made. A link published without one, every link made before item 1132a included, has no `source` and lists, opens and exports as
+  before. Then 403
   `{ error: "feature_disabled", feature: "artifactLinks" }` while the switch is off, 503 `artifact_origin_not_configured`
   while no usable origin is set, and 409 `{ error: "too_many", max: 50 }` once the shop holds 50 links. Answers
   `{ artifact }` as listed, with `cache-control: no-store`. Nothing is stored for any refusal.
@@ -4498,7 +4505,7 @@ settles and consumes a server approval too (item 175); calling the API directly 
   shop wipe. All three steps remain open with the publishing switches off and apply equally to skill links.
 
 Each publish and removal writes an audit entry, `artifact.published` or `artifact.removed`, naming the link by its id
-(`artifactId`, an `art-…` id), never its title, its text or the link. The id is not the link's secret.
+(`artifactId`, an `art-…` id), never its title, its text, its source or the link. The id is not the link's secret.
 
 **A link** is `<ARTIFACT_ORIGIN>/a/<shop>.<secret>`: `<shop>` is the shop's TenantObject id (its 32 bytes in base64url, 43
 characters), so the Worker reaches the shop's object with no lookup anywhere global and no tenant in a public address (an
@@ -4526,10 +4533,12 @@ at once) and `no-store` on anything else. HTML is served as `text/html; charset=
 set. A method other than GET answers 405 with `allow: GET`. An unknown link, a removed one, a deleted shop's, and every link
 while the switch is off answer the same 404 (`Not found`, `text/plain`), so nothing tells them apart. The Worker keeps its
 read of the switch for 30 seconds, so a busy page never wakes the AuthObject on every visit; turning the switch off stops
-every link within that. A visit writes nothing: opens are not counted.
+every link within that. A visit writes nothing: opens are not counted. Nothing of a link's record but the page is served
+there: a page's `source` is the owner's alone.
 
-**Export and deletion.** The tenant export carries `artifacts`, each `{ id, title, kind, bytes, createdAt, text }`, without
-its link: an export is a file the owner keeps and may pass on, and a live link in it would open the page for whoever reads it.
+**Export and deletion.** The tenant export carries `artifacts`, each `{ id, title, kind, bytes, createdAt, text }`, and
+`source` on a page that has one, without its link: an export is a file the owner keeps and may pass on, and a live link in it
+would open the page for whoever reads it.
 The tenant wipe removes every record, text and way in, so no link of a deleted shop opens again.
 
 **Not built yet.** Rendering Markdown on the server; a way for someone who is not the owner to report a link (the owner must
@@ -4610,8 +4619,9 @@ headers, removal, export and deletion), with a kind of its own, `skills`, and a 
 `SKILL_LINKS`, which no environment sets): a bundle is published and read only while `skillLinks` and `artifactLinks` are both on,
 so the operator can allow pages and not skills.
 
-**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }`, where `skills` is 1 to 20 skills, each
-exactly `{ name, files }`, and each file exactly `{ path, text }`:
+**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }` (one with a `source` as well is 400
+`invalid_source`, item 1132a), where `skills` is 1 to 20 skills, each exactly `{ name, files }`, and each file exactly
+`{ path, text }`:
 
 - `name` is the folder the skill is installed as: 1 to 64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit, never `..`.
   No two names of a bundle are equal in any letter case.
