@@ -1,0 +1,15 @@
+{
+  "row": "PROV-03",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Show the road that will answer before the person sends, and never change roads silently (#1112).",
+  "given": {
+    "runtime": "connected",
+    "settingsChoice": "own key",
+    "message": "ขอดูยอดขายเมื่อวาน"
+  },
+  "when": "The person sends the message in Connected.",
+  "expect": "The screen names the road that answers. If the Settings choice is not the road used, it says so before sending.",
+  "at_base": "Connected posts to POST /v1/chat/messages (apps/desktop/src/runtime/http/chat.ts:55, apps/api/src/chat.ts:93); ChoosingBuddy is built only for Practice (apps/desktop/src/runtime/mock/host.ts:2553); docs/buddy-ai.md:108-111 leaves the road to the owner.",
+  "existing_test": "none: no test asserts what Connected tells the person about the road."
+}

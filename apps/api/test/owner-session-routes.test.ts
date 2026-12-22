@@ -144,6 +144,9 @@ describe("what the team knows, from the owner's session", () => {
       status: 409, body: { error: "already_known" } });
     expect(await asSession(owner.headers, "POST", "/v1/memory/remember", { text: "   " })).toEqual({ status: 400,
       body: { error: "invalid_text" } });
+    // Item 364: words that look like a password are refused by what they looked like (the number is made up).
+    expect(await asSession(owner.headers, "POST", "/v1/memory/remember", { text: "The ATM PIN is 4821" })).toEqual({ status: 400,
+      body: { error: "looks_like_password" } });
     expect(await asSession(owner.headers, "POST", "/v1/memory/confirm", { id: "f999" })).toEqual({ status: 404,
       body: { error: "not_found" } });
 

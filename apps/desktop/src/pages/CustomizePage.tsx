@@ -33,7 +33,8 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
   nameLine,
@@ -73,15 +74,6 @@ function Words({ text }: { text: string }) {
       )}
     </>
   );
-}
-
-/** Puts the focus on fact `id`'s row once the page has drawn it in its new list. The memory pane is the one place rows carry a
- *  `data-fact`, and a row that is not there (the list was read again and it moved on) leaves the focus where it is. */
-function focusFact(id: string): void {
-  requestAnimationFrame(() => {
-    const row = document.querySelector<HTMLElement>(`[data-testid="memory-pane"] [data-fact="${CSS.escape(id)}"]`);
-    row?.focus();
-  });
 }
 
 const Band = ({ left, right }: { left: string; right: string }) => (
@@ -199,9 +191,14 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
       </div>
       {kind === "pair" ? (
-        <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
-          {t("memory.doubt.pick")}
-        </button>
+        <>
+          <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
+            {t("memory.doubt.pick")}
+          </button>
+          {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
+              so Forget is the way to remove them, here, where both sides may look private. */}
+          {keptLooksPrivate(fact.text) && forgetButton}
+        </>
       ) : kind === "check" ? (
         <>
           <span className="tag">{t("memory.check.tag")}</span>
@@ -853,14 +850,19 @@ export function CustomizePage() {
       });
     } else if (action.type === "cancel" && forgetIntent.current) {
       const intent = forgetIntent.current;
+      // Keep and Escape give the focus back to the Forget that opened the question, and a refused no to the question's Keep,
+      // since the button pressed is held while the no is on its way and goes with the question.
+      const asked = memoryUi.ask?.kind === "forget" ? memoryUi.ask.fact : null;
       memoryDispatch({ type: "begin" });
       void intent.cancel().then(() => {
         if (forgetIntent.current !== intent) return;
         forgetIntent.current = null;
         memoryDispatch({ type: "done", what: "forget" });
+        if (asked) focusInFact(asked, "fact-forget");
       }, e => {
         if (forgetIntent.current !== intent) return;
         memoryDispatch({ type: "failed", message: e?.message || t("rt.change.refused") });
+        if (asked) focusInFact(asked, "forget-keep");
       });
       return;
     } else if (action.type === "correct" && forgetIntent.current) {
@@ -881,6 +883,7 @@ export function CustomizePage() {
     } catch (e) {
       if (forgetIntent.current !== intent) return;
       memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+      focusInFact(fact, "forget-keep");
     }
   };
 
@@ -888,6 +891,8 @@ export function CustomizePage() {
     if (facts.kind !== "ready") return;
     const { shop, items } = facts.value;
     const at = viewingRef.current;
+    // Where the focus goes if this forgets the fact: beside its row, read while the row is drawn.
+    const near = todo.what === "forget" ? factNear(todo.fact) : null;
     changes.current += 1;
     memoryDispatch({ type: "begin" });
     const step = await memoryDo(memoryCallsFor(s, shop), items, todo);
@@ -897,6 +902,12 @@ export function CustomizePage() {
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
     if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // Forget it holds its button while it is on its way: once the row is gone the focus goes beside it, and while its question
+    // stays (a refusal), to the question's Keep.
+    if (todo.what === "forget") {
+      if (step.facts.some((f) => f.id === todo.fact)) focusInFact(todo.fact, "forget-keep");
+      else focusAfterForget(near);
+    }
     // "It's true", Still true and a pick move the fact to the team's list, and the button pressed goes with its old row: the focus
     // follows the fact to its new row rather than falling to the page.
     if ((todo.what === "pick" || todo.what === "confirm") && step.action.type === "done") focusFact(todo.fact);

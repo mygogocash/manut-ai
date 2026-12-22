@@ -154,10 +154,11 @@ describe("the fake, deleting workspaces as the API does", () => {
     const token = deletionTokenOf(link.confirmUrl);
     expect(await api.getDeletion(token)).toEqual({ shopName: "Northlight Studio",
       goes: { messages: 7, replies: 6, payments: 2, lineConnected: true }, state: "awaiting_owner",
-      expiresAt: link.expiresAt });
+      expiresAt: link.expiresAt, requestedBy: "operator", lifetimeHours: 24 });
     const done = await api.decideDeletion(token, true);
     expect(done).toEqual({ shopName: "Northlight Studio", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
-      state: "deleted", expiresAt: link.expiresAt, decidedAt: "2026-11-23T03:00:00.000Z" });
+      state: "deleted", expiresAt: link.expiresAt, decidedAt: "2026-11-23T03:00:00.000Z",
+      requestedBy: "operator", lifetimeHours: 24 });
     expect(await api.getDeletion(token)).toEqual(done);
     const second = await api.decideDeletion(token, false).catch((e: unknown) => e);
     expect(second).toMatchObject({ status: 409, code: "already_decided", deletionView: done });
@@ -194,8 +195,9 @@ describe("the fake, deleting workspaces as the API does", () => {
     const first = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
     now += 24 * 60 * 60 * 1000;
     await expect(api.getDeletion(deletionTokenOf(first.confirmUrl))).rejects.toMatchObject({ status: 410,
-      code: "link_expired" });
-    await expect(api.decideDeletion(deletionTokenOf(first.confirmUrl), true)).rejects.toMatchObject({ status: 410 });
+      code: "link_expired", deletionRequestedBy: "operator", deletionLifetimeHours: 24 });
+    await expect(api.decideDeletion(deletionTokenOf(first.confirmUrl), true)).rejects.toMatchObject({ status: 410,
+      deletionRequestedBy: "operator", deletionLifetimeHours: 24 });
     expect((await api.listShops()).find((shop) => shop.tenant === "shop_baanmali")?.deletion?.state).toBe("expired");
     const again = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
     expect(again.confirmUrl).not.toBe(first.confirmUrl);
@@ -248,17 +250,56 @@ describe("the fake, deleting workspaces as the API does", () => {
 
   it("answers the demo deletion links in every state", async () => {
     const api = fake();
-    expect((await api.getDeletion(DEMO_DELETION_TOKENS.waiting)).state).toBe("awaiting_owner");
+    expect(await api.getDeletion(DEMO_DELETION_TOKENS.waiting)).toMatchObject({ state: "awaiting_owner",
+      requestedBy: "owner", lifetimeHours: 1 });
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.deleting)).state).toBe("deleting");
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.deleted)).state).toBe("deleted");
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.kept)).state).toBe("declined");
-    expect((await api.getDeletion(DEMO_DELETION_TOKENS.unanswered)).state).toBe("expired");
-    await expect(api.getDeletion(DEMO_DELETION_TOKENS.expiredLink)).rejects.toMatchObject({ status: 410 });
+    expect(await api.getDeletion(DEMO_DELETION_TOKENS.unanswered)).toMatchObject({ state: "expired",
+      requestedBy: "owner", lifetimeHours: 1 });
+    await expect(api.getDeletion(DEMO_DELETION_TOKENS.expiredLink)).rejects.toMatchObject({ status: 410,
+      deletionRequestedBy: "owner", deletionLifetimeHours: 1 });
     // None of them touches the console's shops.
     expect((await api.listShops()).map((shop) => [shop.name, shop.deletion])).toEqual([
       ["Northlight Studio", undefined], ["Willow Tutoring", undefined]]);
     expect(await api.decideDeletion(DEMO_DELETION_TOKENS.waiting, true)).toMatchObject({ state: "deleted" });
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
+  });
+
+  it("keeps legacy saved confirmations without requestedBy consistently unattributed on active view and 410 expiry", async () => {
+    let now = NOW;
+    const saved = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => void saved.set(key, value),
+      removeItem: (key: string) => void saved.delete(key),
+    };
+    const first = createFakeApi({ now: () => now, webOrigin: "https://web.test", storage });
+    const link = asked(await first.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const token = deletionTokenOf(link.confirmUrl);
+    // Strip requestedBy and lifetimeHours from the saved confirmation to simulate a pre-PR version-15 world.
+    type SavedWorld = { confirmations: Record<string, unknown>[] };
+    const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as SavedWorld;
+    const conf = world.confirmations.find((c) => c.token === token)!;
+    delete conf.requestedBy;
+    delete conf.lifetimeHours;
+    saved.set("manut.pilot.fake.v1", JSON.stringify(world));
+
+    const reloaded = createFakeApi({ now: () => now, webOrigin: "https://web.test", storage });
+    const active = await reloaded.getDeletion(token);
+    expect(active.state).toBe("awaiting_owner");
+    expect(active.requestedBy).toBeUndefined();
+    expect(active.lifetimeHours).toBeUndefined();
+
+    now += 24 * 60 * 60 * 1000;
+    const getErr = await reloaded.getDeletion(token).catch((e: unknown) => e);
+    expect(getErr).toMatchObject({ status: 410, code: "link_expired" });
+    expect((getErr as { deletionRequestedBy?: unknown }).deletionRequestedBy).toBeUndefined();
+    expect((getErr as { deletionLifetimeHours?: unknown }).deletionLifetimeHours).toBeUndefined();
+    const decideErr = await reloaded.decideDeletion(token, true).catch((e: unknown) => e);
+    expect(decideErr).toMatchObject({ status: 410, code: "link_expired" });
+    expect((decideErr as { deletionRequestedBy?: unknown }).deletionRequestedBy).toBeUndefined();
+    expect((decideErr as { deletionLifetimeHours?: unknown }).deletionLifetimeHours).toBeUndefined();
   });
 });
 
@@ -667,6 +708,8 @@ describe("the fake's memory, kept as the API keeps it", () => {
     for (const text of ["", "   ", "x".repeat(281), 5 as unknown as string]) {
       await expect(api.rememberFact({ tenant, text })).rejects.toMatchObject({ status: 400, code: "invalid_text" });
     }
+    // Item 364: what memory never keeps is refused by what it looked like (the number is made up).
+    await expect(api.rememberFact({ tenant, text: "Card 4111 1111 1111 1111" })).rejects.toMatchObject({ status: 400, code: "looks_like_card_number" });
     expect((await api.getMemory(tenant)).facts).toHaveLength(1);
     // A waiting fact is confirmed by saying it, not added twice.
     const waiting = (await api.getMemory("shop_baanmali")).facts.find((fact) => fact.status === "waiting")!;

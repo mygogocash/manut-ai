@@ -37,6 +37,7 @@ export const acct: Record<keyof typeof en, string> = {
   "acct.err.offline": "没有收到回应。如果删除已经开始，再按一次即可完成。",
   "acct.err.failed": "暂时无法删除你的账户。没有删除任何内容。请稍后再试。",
   "acct.err.signedOut": "你已退出登录。请重新登录后再删除账户。",
+  "acct.err.ended": "你要求删除的账户已删除。在收到回应之前，该账户在这台 Mac 上的登录已经结束，所以这台 Mac 上的其他内容都没有改变。",
   "acct.done": "你的账户已删除。",
   "acct.doneShops": "一并删除：{shops}。",
   "acct.doneLeft": "你不再是 {shops} 的帮手。",

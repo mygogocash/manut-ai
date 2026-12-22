@@ -6,7 +6,7 @@
 import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
-import type { MemoryFact } from "../runtime/memory";
+import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import { unavailable } from "./load";
 
 // Where the day is said is the app's own time formatters (src/app/time.ts); the pages keep importing it from here.
@@ -155,10 +155,29 @@ export const rememberReady = (text: string): boolean => text.trim() !== "";
 const REFUSALS = new Map<string, Key>([
   ["already_known", "memory.refuse.already_known"],
   ["invalid_text", "memory.refuse.invalid_text"],
+  ["looks_like_password", "memory.refuse.looks_like_password"],
+  ["looks_like_card_number", "memory.refuse.looks_like_card_number"],
+  ["looks_like_id_number", "memory.refuse.looks_like_id_number"],
   ["full", "memory.refuse.full"],
   ["not_found", "memory.refuse.not_found"],
   ["wrong_state", "memory.refuse.wrong_state"],
 ]);
+
+/** What a refusal of words already kept says: "It's true", Still true and a pick settle a kept fact, and one kept before memory
+ *  refused private words (item 364) may hold some. It is still kept, so these never say it is not, and they say how to remove
+ *  it. */
+const KEPT_REFUSALS = new Map<string, Key>([
+  ["looks_like_password", "memory.refuse.kept_looks_like_password"],
+  ["looks_like_card_number", "memory.refuse.kept_looks_like_card_number"],
+  ["looks_like_id_number", "memory.refuse.kept_looks_like_id_number"],
+]);
+
+/** Whether a kept fact's words look like they hold a password, a card number or a full ID number, which memory refuses since
+ *  item 364. Such a fact, kept before then, is never picked or confirmed, so the doubt card offers Forget beside it. */
+export function keptLooksPrivate(text: string): boolean {
+  const refused = factTextRefusal(text);
+  return refused !== null && KEPT_REFUSALS.has(refused);
+}
 
 export function refusalText(code: string, message: string, aboutFact = true): string {
   // `not_found` says a fact is gone only of a fact. Of a new one it is the shop that is not there, in the runtime's own words.
@@ -252,6 +271,10 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
     }
   }, todo.what !== "remember");
   if (done.ok) return { facts: done.value, action: { type: "done", what: todo.what }, reread: false };
+  // Words kept before item 364 that look private: refused, nothing changed, and trying again would be refused again, so the
+  // line says why and how to remove the fact rather than to try again.
+  const kept = todo.what === "confirm" || todo.what === "pick" ? KEPT_REFUSALS.get(done.code) : undefined;
+  if (kept) return { facts: [...facts], action: { type: "failed", message: t(kept) }, reread: false };
   if (todo.what === "pick") return pickFailed(facts, done.code);
   const gone = done.code === "not_found" && todo.what !== "remember";
   return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action: { type: "failed", message: done.message }, reread: MOVED_ON.has(done.code) };

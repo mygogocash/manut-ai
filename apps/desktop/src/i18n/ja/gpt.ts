@@ -59,6 +59,7 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memEmpty": "少なくとも 1 行貼り付けてください。",
   "gpt.memLead": "Manut が保存する前に、変更や削除ができます。あとからカスタマイズで確認、修正、削除もできます。",
   "gpt.memFact": "項目 {n}",
+  "gpt.memSaid": "項目 {n}：{reason}",
   "gpt.memRemove": "削除",
   "gpt.memLong": "{max} 文字以内に短くしてください。",
   "gpt.memBlank": "内容を書くか、削除してください。",

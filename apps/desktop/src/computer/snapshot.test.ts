@@ -5,10 +5,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { clearDrafts, getDraft } from "../app/drafts";
-import { reloadStash, takeLoose } from "../app/stash";
+import { draftGen, setDraftShop } from "../app/draftScope";
+import { clearHalfDone } from "../app/signOutClear";
+import { reloadStash, stashed, takeLoose } from "../app/stash";
 import { createStore, type BridgeLike } from "../state/store";
 import { threadKey } from "../threads/types";
-import { appOpening, keysFromEvent, noticeText, openSnapshot, pictureFile, readTaken, shownKeys, snapshotDraft, type AppSnapshot, type Notice, type Opening } from "./snapshot";
+import { appOpening, keysFromEvent, noticeText, openHanded, openSnapshot, pictureFile, readTaken, shownKeys, snapshotDraft, type AppSnapshot, type Notice, type Opening } from "./snapshot";
 
 const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
   kind: "snapshot",
@@ -108,8 +110,8 @@ function standIn(home: string | null, thread: string | null) {
   const o: Opening = {
     home: () => home,
     newThread: async (bot) => (asked.push(`newThread ${bot}`), thread),
-    draft: (key, text, files) => void asked.push(`draft ${key} ${files.length} ${text.split("\n")[0]}`),
-    keep: async (text) => void asked.push(`keep ${text.split("\n")[0]}`),
+    draft: (key, text, files) => (asked.push(`draft ${key} ${files.length} ${text.split("\n")[0]}`), true),
+    keep: async (text) => (asked.push(`keep ${text.split("\n")[0]}`), true),
     notice: (n) => void notices.push(n),
   };
   return { o, asked, notices };
@@ -172,6 +174,119 @@ describe("opening a snapshot", () => {
     expect(takeLoose(key)).toEqual([]);
     // still nothing sent, later either
     await vi.waitFor(() => expect(ops).toEqual(["thread.create"]));
+  });
+
+  // item 361: the chat is made for the workspace the snapshot was taken in, which takes a request, and the person may switch before it is made
+  it("files the block, and the picture, under the workspace the snapshot was taken in when another is shown by the time the chat is made", async () => {
+    setDraftShop("shop-a");
+    let made: (() => void) | null = null;
+    const bridge: BridgeLike = {
+      connect: async () => undefined,
+      onAny: () => () => {},
+      onStatus: () => () => {},
+      request: (async (op: string) => {
+        if (op === "thread.create") {
+          await new Promise<void>((r) => {
+            made = r;
+          });
+          return { thread: "t9", title: "", cwd: "", started_at: 1, running: false, needs: false, message_count: 0, model: "m", provider: "p", reasoning: "" };
+        }
+        return {};
+      }) as BridgeLike["request"],
+    };
+    const store = createStore(bridge);
+    const o = { ...appOpening(store), home: () => "kami" };
+    const opening = openSnapshot(snap({ picture: btoa("PNG") }), o);
+    await vi.waitFor(() => expect(made).not.toBeNull());
+    // the person switches while the chat is being made
+    setDraftShop("shop-b");
+    (made as unknown as () => void)();
+    expect(await opening).toEqual({ to: "chat", key: threadKey("kami", "t9") });
+    const key = threadKey("kami", "t9");
+    expect(getDraft(key, "shop-a")).toBe(`${snapshotDraft(snap({ picture: btoa("PNG") }))}\n\n`);
+    // nothing of it is in the box of the workspace shown now, which no box of its was told to take
+    expect(getDraft(key)).toBe("");
+    expect(takeLoose(key)).toEqual([]);
+    expect(store.getState().ui.draft).toBeNull();
+    expect(takeLoose(key, "shop-a").map((f) => f.name)).toEqual(["TextEdit.png"]);
+  });
+
+  // item 377: what was read belongs to the person who pressed the key, and a deliberate sign-out while the chat is made clears what they left
+  // half done; the next person must not find it in a box or in Drafts, and no notice may say it was kept
+  it("puts the block in no box and keeps it in no Drafts list when a deliberate sign-out comes while the chat is made, and says nothing was kept", async () => {
+    setDraftShop("shop-a");
+    const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+    const store = createStore(bridge);
+    const key = threadKey("kami", "t9");
+    // the chat is made after the sign-out, and then one that cannot be made at all, which would keep the block in Drafts
+    for (const thread of ["t9", null]) {
+      let made: ((thread: string | null) => void) | null = null;
+      const notices: (Notice | null)[] = [];
+      const o: Opening = {
+        ...appOpening(store),
+        home: () => "kami",
+        newThread: () => new Promise((resolve) => (made = resolve)),
+        notice: (n) => void notices.push(n),
+      };
+      const opening = openSnapshot(snap({ picture: btoa("PNG") }), o);
+      await vi.waitFor(() => expect(made).not.toBeNull());
+      clearHalfDone(store);
+      (made as unknown as (thread: string | null) => void)(thread);
+      expect(await opening, String(thread)).toEqual({ to: "none" });
+      expect(getDraft(key)).toBe("");
+      expect(takeLoose(key)).toEqual([]);
+      expect(store.getState().ui.draft).toBeNull();
+      expect(stashed()).toEqual([]);
+      expect(notices, String(thread)).toEqual([null]);
+    }
+  });
+});
+
+// item 377: the shell hands a press over with the number of deliberate sign-outs main's page held as the key went down, and what a press read
+// is the person's who pressed it
+describe("what a press took, as it is handed over", () => {
+  it("opens nowhere what was taken before a deliberate sign-out, refuses one from the shell without its number, and opens one taken since", async () => {
+    setDraftShop("shop-a");
+    const ops: string[] = [];
+    const bridge: BridgeLike = {
+      connect: async () => undefined,
+      onAny: () => () => {},
+      onStatus: () => () => {},
+      request: (async (op: string) => {
+        ops.push(op);
+        if (op === "thread.create") return { thread: "t9", title: "", cwd: "", started_at: 1, running: false, needs: false, message_count: 0, model: "m", provider: "p", reasoning: "" };
+        return {};
+      }) as BridgeLike["request"],
+    };
+    const store = createStore(bridge);
+    const notices: (Notice | null)[] = [];
+    const opening = (gen: number): Opening => ({ ...appOpening(store, gen), home: () => "kami", notice: (n) => void notices.push(n) });
+    const before = draftGen();
+    clearHalfDone(store);
+    const key = threadKey("kami", "t9");
+    // taken before the sign-out: no chat is made, no box or Drafts list holds it, and nothing is said
+    for (const taken of [snap(), { kind: "nothing", why: "locked" }]) {
+      expect(await openHanded({ ...taken, cleared: before }, true, opening)).toEqual({ to: "none" });
+    }
+    expect(ops).toEqual([]);
+    expect(getDraft(key)).toBe("");
+    expect(stashed()).toEqual([]);
+    expect(notices).toEqual([]);
+    // the shell's always carries a whole number: without one, or with one that is not, it is refused
+    for (const cleared of [undefined, null, -1, 1.5, "0", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(await openHanded({ ...snap(), cleared }, true, opening), String(cleared)).toBeNull();
+    }
+    expect(ops).toEqual([]);
+    // taken since: opened as before
+    expect(await openHanded({ ...snap(), cleared: draftGen() }, true, opening)).toEqual({ to: "chat", key });
+    expect(getDraft(key, "shop-a")).toBe(`${snapshotDraft(snap())}\n\n`);
+    // the browser's stand-in may leave the number out, and is then taken as the page's
+    clearDrafts();
+    setDraftShop("shop-a");
+    expect(await openHanded(snap(), false, opening)).toEqual({ to: "chat", key });
+    expect(getDraft(key, "shop-a")).toBe(`${snapshotDraft(snap())}\n\n`);
+    expect(await openHanded({ ...snap(), cleared: before }, false, opening)).toEqual({ to: "none" });
+    expect(ops).toEqual(["thread.create", "thread.create"]);
   });
 });
 

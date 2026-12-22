@@ -33,8 +33,10 @@ All bodies are JSON. Times are ISO 8601 strings in UTC. Money is in satang (inte
   signs the owner link it was sent under, and stops working once the shop is unlinked or linked to another LINE user
   ("Owner messages on LINE", below); the console's links do not, and are unchanged.
 - The deletion link is the same kind of capability: an HMAC-SHA256 with the same secret over the tenant, one owner
-  confirmation's id and its expiry. It names exactly one confirmation and expires after 24 hours, with it. Each
-  kind of link is signed under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
+  confirmation's id and its expiry. It names exactly one confirmation and expires with it (new Settings confirmations
+  last 1 hour and new console or account-deletion confirmations last 24 hours, except reused pending confirmations
+  retain their original lifetime). Each kind of link is signed
+  under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
   so a reply link can never delete a shop and a deletion link can never approve a reply or record consent.
 - A sign-in code sent by email, once the owner turns that on, is kept only as an HMAC-SHA256 with the same secret under
   a domain tag of its own (`manut-ai/email-code/v1.`), never as the code, so no code's MAC can pass as a link's
@@ -144,8 +146,10 @@ approval-core settled the request, so a reply a helper declined has one too.
 
 Returns `DeletionView`: the owner's confirmation of deleting one shop's data. Errors: 404
 `{ "error": "link_invalid" }` (not a deletion link this backend signed, or a confirmation it does not hold), 410
-`{ "error": "link_expired" }`. A confirmation and its record outlive the deleted shop, so the link keeps saying
-what happened until it expires.
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }` (including
+`requestedBy` and `lifetimeHours` when the verified token names a stored confirmation whose requester or lifetime is
+known, so the page can state the true requester and link lifetime). A confirmation and its record outlive the deleted
+shop, so the link keeps saying what happened until it expires.
 
 ### `POST /v1/pilot/deletions/{token}/decision`
 
@@ -153,18 +157,24 @@ Body `{ "approve": true }` or `{ "approve": false }`, else 400 `invalid_request`
 then runs the tenant deletion and completes the deletion record, and answers the view as `deleted`; if the wipe
 stops before the shop's data is gone the decision still stands, the view answers `deleting`, and the operator's same
 deletion request finishes it. Declining deletes nothing and answers `declined`. A second decision answers 409
-`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410 `link_expired`,
+`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }`,
 a bad link 404 `link_invalid`. Nothing in the request chooses who decides: whoever holds the link is the owner.
 
 ```ts
 type DeletionView = {
   shopName: string;
-  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the operator asked.
+  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the request opened.
   // `payments` counts both ledgers the deletion takes: customers' order payments and the shop's subscription payments.
   goes: { messages: number; replies: number; payments: number; lineConnected: boolean };
   state: "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
   expiresAt: string;
   decidedAt?: string;
+  // Who asked ("owner" or "operator"); omitted for superseded pre-PR 24-hour confirmations whose requester cannot be recovered.
+  requestedBy?: "owner" | "operator";
+  // Real confirmation lifetime bucket in hours (1 for new Settings confirmations and 24 for new console or account-deletion
+  // confirmations, except reused pending confirmations retain their original lifetime; independent of `requestedBy`).
+  lifetimeHours?: 1 | 24;
 };
 ```
 
@@ -173,7 +183,9 @@ type DeletionView = {
 - `deleted`: the shop's data is deleted. The wipe's very last step, taking the shop off the operator's list, may still
   be left; the operator's same request finishes it ("Export and deletion", below).
 - `declined`: the owner kept the data; nothing was deleted.
-- `expired`: nobody answered in 24 hours; nothing was deleted.
+- `expired`: nobody answered before the confirmation ran out (1 hour for a new Settings confirmation and 24 hours for a
+  new console or account-deletion confirmation, except reused pending confirmations retain their original lifetime, as
+  reported by `lifetimeHours` rather than `requestedBy`); nothing was deleted.
 
 ## Operator routes (all under the admin gate)
 
@@ -860,7 +872,8 @@ type Memory = {
 
 type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
-  text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included)
+  text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included); a fact made since
+                            // item 364 never holds words that look like a password, a card number or a full ID number
   status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
@@ -919,6 +932,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true", Still true, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so; Correct and Forget still work on it, and one kept confirmed before then is still used until the owner corrects or forgets it |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
@@ -1940,7 +1954,8 @@ type OwnerCard = {
     stalled past its 2-minute claim and was taken over can neither send nor overwrite what the newer push recorded.
   - It is one Flex Message bubble: the shop's name, the customer's name and message, the draft, and one button that
     opens the approval page. The texts are clipped to 500 characters, since the page shows them in full. Its
-    `altText` is plain: "{shop}: Nam drafted a reply to {customer}. It waits for your OK."
+    `altText` (LINE's lock-screen and chat-list notification preview) is plain "Something needs you", never naming the
+    customer, workspace, message or amount.
   - Every push of one card to one owner link carries one retry key, made from the shop, the action id and the owner
     link, so a new owner's card is never taken by LINE for the one the owner before had. It is never the action id
     itself, which the shop's own channel uses for the customer's reply.
@@ -3359,6 +3374,7 @@ orders over ฿1,000"), as any fact the team is told to remember. Answers `{ que
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | Blank, or over 280 characters (memory's limit) |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | Memory keeps none of these words (item 364), as the memory routes refuse them; the question stays open |
 | 400 | `invalid_request`, `tenant_required` | Another field, or no valid tenant |
 | 404 | `shop_not_found` | The tenant is not a pilot shop |
 | 404 | `not_found` | The shop has no such question |
@@ -3381,6 +3397,7 @@ keeps the fact's id in one transaction) and asks for no approval: it sends, post
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are blank or over 280 characters, or not text |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | Memory keeps none of these words (item 364), as the memory routes refuse them; the question stays open |
 | 401 | `unauthorized`, `unlinked`, `removed` | No session or one that ended, as every owner route answers it |
 | 403 | `owner_only` | A helper's session, before the body is read |
 | 404 | `not_found` | The shop has no such question, or the session is a person's own sign-in, whose tenant is no shop |
@@ -3828,9 +3845,10 @@ no session 401 `unauthorized`, another method 405, and a store that does not ans
 ### Asking for the deletion link
 
 **`POST /v1/shops/deletion`** with the person's sign-in (the lifted auth's session, whose `email` is the verified address)
-and exactly `{ shop }`. It deletes nothing: it opens the workspace's deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
-and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), and mails its link to
-that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
+and exactly `{ shop }`. It deletes nothing: it opens a new workspace deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
+and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), except when it
+reuses an already-pending confirmation for this account (such as a stalled 24-hour account-deletion confirmation), which
+retains its original lifetime, and mails its link to that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
 and is bound to the workspace and to the account that asked: deciding it checks that account is still the workspace's
 linked owner (`claimDeletion`), and is 404 `link_invalid` otherwise. The link never appears in an answer, a log or a URL
 the API logs; the mail is sent with the idempotency key `workspace-deletion/<confirmation>/<nonce>`.

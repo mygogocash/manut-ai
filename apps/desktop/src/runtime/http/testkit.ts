@@ -1074,7 +1074,10 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
 /** What apps/api's `memory.ts` answers a session: its own shop's facts (`GET /v1/memory`) and the owner's four changes, each a body of
  *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. */
 function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
-  const STATUS: Record<string, number> = { invalid_text: 400, invalid_source: 400, not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409 };
+  const STATUS: Record<string, number> = {
+    invalid_text: 400, looks_like_password: 400, looks_like_card_number: 400, looks_like_id_number: 400, invalid_source: 400,
+    not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409,
+  };
   const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
     !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
   const stateOf = (shop: string): MemoryState => (served.memory[shop] ??= emptyState());
@@ -1165,10 +1168,13 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
 /** What apps/api's `routines.ts` answers an owner session that answers one of Buddy's first-week questions (`POST /v1/questions/answer`,
  *  item 238a): a body of exactly `{ questionId, text }`, the answer becoming the owner's own fact through the package's `remember` (so
  *  the Memory page's next read has it) and the question keeping the fact's id; a question is answered once (409 `already_answered`),
- *  one the shop has none of is 404 `not_found`, and memory's own refusals are its own (400 `invalid_text`, 409 `already_known` and
- *  `full`). A refused answer keeps nothing and leaves the question open. A helper's session is 403 `owner_only`. */
+ *  one the shop has none of is 404 `not_found`, and memory's own refusals are its own (400 `invalid_text` and the `looks_like_*` of
+ *  words memory never keeps, 409 `already_known` and `full`). A refused answer keeps nothing and leaves the question open. A helper's
+ *  session is 403 `owner_only`. */
 function ownerQuestionRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
-  const REFUSED: Record<string, number> = { invalid_text: 400, already_known: 409, full: 409 };
+  const REFUSED: Record<string, number> = {
+    invalid_text: 400, looks_like_password: 400, looks_like_card_number: 400, looks_like_id_number: 400, already_known: 409, full: 409,
+  };
   api.on("POST", "/v1/questions/answer", (req) =>
     owned(req, (shop, w) => {
       const body = req.body as Record<string, unknown> | null | undefined;

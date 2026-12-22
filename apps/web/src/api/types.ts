@@ -49,14 +49,24 @@ export type SharedChatView = {
   messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
 };
 
+/// Who asked for a workspace deletion: the owner from Settings or account deletion, or the Manut AI team from the
+/// console. Omitted when attribution is unknown (legacy superseded records or older API responses).
+export type DeletionRequester = "owner" | "operator";
+
+/// The link lifetime bucket in hours (1 hour for Settings mailed links, 24 hours for console or account-deletion
+/// confirmations). Omitted when unknown.
+export type DeletionLifetimeHours = 1 | 24;
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
-/// the shop held when the operator asked.
+/// the shop held when the request opened.
 export type DeletionView = {
   shopName: string;
   goes: DeletionGoes;
   state: DeletionState;
   expiresAt: string;
   decidedAt?: string;
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
 };
 
 /// A shop's latest deletion request, as the shop list carries it. The link is re-minted on each read at the same
@@ -955,7 +965,10 @@ export interface PilotApi {
   /// `GET /v1/admin/questions`: what Buddy asks a shop's owner in the first week, from its template, with each answer.
   getQuestions(tenant: string): Promise<ShopQuestions>;
   /// `POST /v1/admin/questions/answer`: the owner's answer, relayed by the operator, becomes the owner's own fact. Rejects
-  /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, or memory's 409 `already_known` or `full`.
+  /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, memory's 400 `looks_like_password`,
+  /// `looks_like_card_number` or `looks_like_id_number` (words memory makes no new fact of since item 364; a fact kept
+  /// before then with such words stays, and is used if it was confirmed, until the owner corrects or forgets it), or its
+  /// 409 `already_known` or `full`.
   answerQuestion(input: NewAnswer): Promise<ShopQuestion>;
   /// `POST /v1/admin/pilot/line-connections`: the shop's LINE channel, its secret and token sealed in the shop's vault and
   /// never answered back. Rejects with 400 `line_token_rejected` when LINE refuses the token, 503 `line_unavailable` when
@@ -1006,7 +1019,10 @@ export interface PilotApi {
   /// `GET /v1/admin/memory`: everything the team holds for the shop, waiting facts included.
   getMemory(tenant: string): Promise<Memory>;
   /// The owner's say over what the team knows, relayed by the operator (docs/pilot-api.md, "Memory"). Each rejects with
-  /// the API's refusal, changing nothing: 400 `invalid_text`, 404 `not_found`, 409 `already_known` or `full`.
+  /// the API's refusal, changing nothing: 400 `invalid_text`, 400 `looks_like_password`, `looks_like_card_number` or
+  /// `looks_like_id_number` (words memory makes no new fact of since item 364; a fact kept before then with such words is
+  /// not newly confirmed, and stays, used if it was confirmed, until the owner corrects or forgets it), 404 `not_found`, 409
+  /// `already_known` or `full`.
   /// The owner's own fact, confirmed at once; the same words as a waiting fact confirm that fact instead.
   rememberFact(input: NewFact): Promise<Fact>;
   /// "It's true": a waiting fact becomes one the team uses. Confirming a confirmed fact changes nothing.
@@ -1217,6 +1233,10 @@ export interface PilotApi {
 export type ApiErrorDetails = {
   /// The settled deletion page, on a 409 `already_decided` from a deletion link.
   deletionView?: DeletionView;
+  /// Who requested the deletion link, on a 410 `link_expired` from a deletion link.
+  deletionRequestedBy?: DeletionRequester;
+  /// The deletion link's real lifetime bucket in hours, on a 410 `link_expired` from a deletion link.
+  deletionLifetimeHours?: DeletionLifetimeHours;
   /// What a deletion could not wipe, on a 500 `wipe_incomplete`.
   failed?: string[];
   /// When and by whom a shop was deleted, on a 404 `tenant_deleted`. `deletedBy` is null for a service token.
@@ -1243,6 +1263,8 @@ export class ApiError extends Error {
   readonly code: string;
   readonly view: ApprovalView | undefined;
   readonly deletionView: DeletionView | undefined;
+  readonly deletionRequestedBy: DeletionRequester | undefined;
+  readonly deletionLifetimeHours: DeletionLifetimeHours | undefined;
   readonly failed: string[] | undefined;
   readonly deletedAt: string | undefined;
   readonly deletedBy: string | null | undefined;
@@ -1259,6 +1281,8 @@ export class ApiError extends Error {
     this.code = code;
     this.view = view;
     this.deletionView = details.deletionView;
+    this.deletionRequestedBy = details.deletionRequestedBy;
+    this.deletionLifetimeHours = details.deletionLifetimeHours;
     this.failed = details.failed;
     this.deletedAt = details.deletedAt;
     this.deletedBy = details.deletedBy;

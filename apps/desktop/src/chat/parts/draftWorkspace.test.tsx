@@ -1,0 +1,1197 @@
+// @vitest-environment jsdom
+// Item 361: a draft in the box stays with its workspace (docs/design/redesign/flows/account.md, "Switch workspace"). A member's key
+// ("buddy", Manut's own chat) is the same in every workspace, so the box is the same box after a switch and showed the words typed in
+// the other workspace. These drive the real box and the store's own `shops` change, which is what the switcher ends in.
+import { act, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../../i18n";
+import type { Bot } from "../../lib/protocol";
+import { DRAFT_CAP } from "../../app/draftCut";
+import { draftShop } from "../../app/draftScope";
+import { clearDrafts, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
+import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
+import { getStore, type OutFile } from "../../state/store";
+import { MAX_BYTES } from "./attachFiles";
+import { handReturned, handSpent, handWords } from "./boxWords";
+import { Composer } from "./Composer";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const bot = (name: string): Bot => ({ name, display_name: name, is_default: false, model: "", provider: "", description: "", status: "online", running: false });
+/** What the app does when the runtime says which workspace every page shows (`loadShops`), which a switch ends in. */
+const inShop = (current: string | null) => act(async () => getStore().dispatch({ type: "shops", list: [], current, left: [] }));
+
+describe("a draft in the box stays with its workspace", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  // Chat.tsx keys the box by the member's name, so another member is a new box and the same member stays one box across a switch.
+  const draw = (name = "buddy", more: Partial<Pick<ComponentProps<typeof Composer>, "history" | "maxChars" | "onSend" | "onSendFiles">> = {}) =>
+    act(async () => {
+      root.render(<Composer key={name} bot={bot(name)} running={false} offline={false} onSend={() => undefined} onStop={() => undefined} {...more} />);
+    });
+  const box = () => host.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')!;
+  const type = (words: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), words);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const enter = () =>
+    act(async () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  /** Pastes files into the box, as the clipboard hands them over (a box with no way to send files takes none). */
+  const paste = (...files: File[]) =>
+    act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { files } });
+      box().dispatchEvent(event);
+    });
+  const chips = () => [...host.querySelectorAll('[data-testid="attach-chip"]')].map((c) => c.getAttribute("data-name"));
+  const outFile = (name: string, text: string): OutFile => ({ name, size: text.length, kind: "file", url: null, attach: "file", read: async () => btoa(text) });
+
+  /** A host whose first read waits for the test (`open`), and the folders it was told to remove. `readStarted` is told when the first read
+   *  begins, which is when the box that took the draft has asked for its files. */
+  const slowHost = () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let began: () => void = () => undefined;
+    const readStarted = new Promise<void>((resolve) => (began = resolve));
+    const disk = new Map<string, Uint8Array>();
+    const removed: string[] = [];
+    let reads = 0;
+    setDraftFiles(() => ({
+      saveFile: async (folder, name, data) => {
+        const path = `/saved/${folder}/${name}`;
+        disk.set(path, data);
+        return path;
+      },
+      readFile: async (path) => {
+        reads += 1;
+        if (reads === 1) {
+          began();
+          await gate;
+        }
+        const bytes = disk.get(path);
+        if (!bytes) throw new Error("not a file Manut AI saved");
+        return bytes;
+      },
+      removeFiles: async (folder) => void removed.push(folder),
+    }));
+    return { open: () => open(), readStarted, removed };
+  };
+  /** Takes a draft with one file into the chat `buddy` of the open workspace, as Open in chat does, while its box is open. */
+  const takeIn = async (text = "price list", file = outFile("prices.txt", "hello")) => {
+    const kept = (await stashDraft({ text, files: [file], from: "home" }))!;
+    await act(async () => intoChat(getStore(), "buddy", takeDraft(kept.id)!));
+    return kept;
+  };
+
+  beforeEach(() => {
+    setLang("en");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    clearDrafts();
+    // the Drafts list is kept in storage, and a test that sets a draft aside leaves it there
+    localStorage.clear();
+    reloadStash();
+    setDraftFiles(null);
+  });
+
+  // Each test starts with no workspace known (`clearDrafts`, in the cleanup above, forgets the one it was told of).
+  it("keeps the box, and its words, when the first workspace is learnt: a draft from before drafts knew their workspace goes to it", async () => {
+    setDraft("buddy", "typed before the workspace was known");
+    await draw();
+    const before = box();
+    expect(before.value).toBe("typed before the workspace was known");
+    await inShop("shop-a");
+    // the same box: it was open, and the person may be typing in it
+    expect(box()).toBe(before);
+    expect(box().value).toBe("typed before the workspace was known");
+    await type("typed before the workspace was known, and more");
+    expect(getDraft("buddy")).toBe("typed before the workspace was known, and more");
+    // it is shop-a's from here on, not shop-b's
+    await inShop("shop-b");
+    expect(box().value).toBe("");
+    await inShop("shop-a");
+    expect(box().value).toBe("typed before the workspace was known, and more");
+  });
+
+  it("shows an empty box for the same member in the other workspace, and the draft again on the way back", async () => {
+    await inShop("shop-a");
+    await draw();
+    await type("a half-typed message");
+    expect(getDraft("buddy")).toBe("a half-typed message");
+
+    await inShop("shop-b");
+    expect(box().value).toBe("");
+    expect(getDraft("buddy")).toBe("");
+
+    // what is typed there stays there
+    await type("shop b's own words");
+    await inShop("shop-a");
+    expect(box().value).toBe("a half-typed message");
+    expect(getDraft("buddy")).toBe("a half-typed message");
+    await inShop("shop-b");
+    expect(box().value).toBe("shop b's own words");
+  });
+
+  it("shows nothing of one workspace's draft in the other's box even when the other has none and the box is never typed in", async () => {
+    await inShop("shop-a");
+    setDraft("buddy", "kept in a");
+    await draw();
+    expect(box().value).toBe("kept in a");
+    await inShop("shop-b");
+    expect(box().value).toBe("");
+    // another member's draft is its own too
+    await draw("kami");
+    await type("for kami in b");
+    await inShop("shop-a");
+    expect(box().value).toBe("");
+    await draw("buddy");
+    expect(box().value).toBe("kept in a");
+  });
+
+  it("does not move a coding chat's words: it belongs to no workspace", async () => {
+    await inShop("shop-a");
+    await draw("agent:s1");
+    await type("fix the failing test");
+    const before = box();
+    await inShop("shop-b");
+    expect(box()).toBe(before);
+    expect(box().value).toBe("fix the failing test");
+    expect(getDraft("agent:s1")).toBe("fix the failing test");
+  });
+
+  it("keeps the words when the person is signed out, which tells no workspace: the draft is saved and the box still shows it", async () => {
+    await inShop("shop-a");
+    await draw();
+    await type("typed while still signed in");
+    const before = box();
+    await inShop(null);
+    expect(box()).toBe(before);
+    expect(box().value).toBe("typed while still signed in");
+    await inShop("shop-a");
+    expect(box().value).toBe("typed while still signed in");
+  });
+
+  // The box that a switch leaves writes as it goes, and by then the open workspace is already the other one: what it writes names the workspace
+  // it was opened in. Walking through earlier prompts is the case that writes as it is left: the prompt on show is the draft while the walk
+  // lasts, and the words typed before the walk are put back as the draft when the box is left in it.
+  it("puts the words typed before a walk through earlier prompts back in the workspace the box was opened in when a switch leaves it mid-walk", async () => {
+    await inShop("shop-a");
+    await draw("buddy", { history: ["an earlier prompt"] });
+    await type("words typed before the walk");
+    await act(async () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    // the walk has begun: the earlier prompt is on show and is the draft for now
+    expect(box().value).toBe("an earlier prompt");
+    expect(getDraft("buddy", "shop-a")).toBe("an earlier prompt");
+
+    await inShop("shop-b");
+    // the other workspace's box has nothing of the first's, and the first has the words it was typed with, not the prompt on show
+    expect(box().value).toBe("");
+    expect(getDraft("buddy", "shop-b")).toBe("");
+    expect(getDraft("buddy", "shop-a")).toBe("words typed before the walk");
+    await inShop("shop-a");
+    expect(box().value).toBe("words typed before the walk");
+  });
+
+  it("sets a draft aside under the workspace the box is in: that workspace's Drafts have it, and the other's have none", async () => {
+    await inShop("shop-a");
+    await draw();
+    await type("a thought to keep for later");
+    // Cmd+S (Ctrl+S off a Mac, which is what jsdom is): the draft leaves the box for Drafts on Home
+    await act(async () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(stashed().map((e) => e.text)).toEqual(["a thought to keep for later"]));
+    expect(box().value).toBe("");
+    await inShop("shop-b");
+    expect(stashed()).toEqual([]);
+    await inShop("shop-a");
+    expect(stashed().map((e) => e.shop)).toEqual(["shop-a"]);
+  });
+
+  // Words handed between the boxes of a chat (boxWords.ts): a send that failed after its box had gone gives back what Attach as file made
+  // to the box open for that chat now, and a send that took the words tells that box what it took. The sender names the chat by its key,
+  // as it always has, and the box was opened in the workspace that is shown.
+  describe("words handed to the box of its chat", () => {
+    it("takes the words a failed send gives back, named by the chat's key, in front of what was typed", async () => {
+      await inShop("shop-a");
+      await draw();
+      await type("Summarise it");
+      let took = false;
+      await act(async () => {
+        took = handWords("buddy", ["Words that came back"]);
+      });
+      expect(took).toBe(true);
+      expect(box().value).toBe("Words that came back\n\nSummarise it");
+    });
+
+    it("takes out of what it holds the words a send took, named by the chat's key", async () => {
+      await inShop("shop-a");
+      await draw();
+      await type("Translate a message");
+      let took = false;
+      await act(async () => {
+        took = handSpent("buddy", "Translate a message");
+      });
+      expect(took).toBe(true);
+      expect(box().value).toBe("");
+    });
+
+    it("is not handed what a send that began in the other workspace ends with: the box open now is not that send's to change", async () => {
+      await inShop("shop-a");
+      await draw();
+      await type("typed in a");
+      await inShop("shop-b");
+      await type("typed in b");
+      let lateWords = true;
+      let lateSpent = true;
+      await act(async () => {
+        // a send that began in shop-a and ends after the switch names the workspace its box was opened in
+        lateWords = handWords("buddy", ["words of a send from a"], "shop-a");
+        lateSpent = handSpent("buddy", "typed in b", "shop-a");
+      });
+      // nothing was taken, so the sender keeps its words as shop-a's draft, and the box here is as it was
+      expect(lateWords).toBe(false);
+      expect(lateSpent).toBe(false);
+      expect(box().value).toBe("typed in b");
+      // the box takes what names its own workspace
+      let here = false;
+      await act(async () => {
+        here = handWords("buddy", ["for b"], "shop-b");
+      });
+      expect(here).toBe(true);
+      expect(box().value).toBe("for b\n\ntyped in b");
+    });
+
+    it("is the box of the first workspace learnt when it was opened before one was known, however the words are addressed", async () => {
+      // a precondition, so that this cannot pass in a run where a workspace was already known
+      expect(draftShop()).toBe("");
+      await draw();
+      await type("typed before the workspace was known");
+      await inShop("shop-a");
+      let took = false;
+      // a sender that names no workspace means the one that is open
+      await act(async () => {
+        took = handWords("buddy", ["open one"]);
+      });
+      expect(took).toBe(true);
+      // a send from this very box that ends now names the workspace it was opened in, which was none
+      await act(async () => {
+        took = handWords("buddy", ["from this box"], "");
+      });
+      expect(took).toBe(true);
+      expect(box().value).toBe("from this box\n\nopen one\n\ntyped before the workspace was known");
+      // and not another workspace's
+      await act(async () => {
+        took = handWords("buddy", ["other"], "shop-b");
+      });
+      expect(took).toBe(false);
+    });
+
+    it("tells no box of the open workspace what a send took when the send began in the other and ends after the switch", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Translate a message");
+      await enter();
+      // the send is on its way (Home makes a thread first), and the person switches and types the same words in the other workspace
+      await inShop("shop-b");
+      await type("Translate a message");
+      await act(async () => {
+        end(true);
+      });
+      // the send took shop-a's words and no box of shop-a is open to tell, so shop-b's box holds what it held
+      expect(box().value).toBe("Translate a message");
+      expect(getDraft("buddy", "shop-b")).toBe("Translate a message");
+    });
+
+    it("gives the words of a send that failed after the switch back to the draft of the workspace it began in, and none to the box open now", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSendFiles = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { maxChars: 100, onSendFiles });
+      // a paste past the limit goes as a file, and a few words are typed after it
+      await type("a".repeat(101));
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+      });
+      expect(box().value).toBe("");
+      await type("Hi");
+      await enter();
+      await inShop("shop-b");
+      await type("typed in b");
+      await act(async () => {
+        end(false);
+      });
+      // nothing went: the words are shop-a's draft again, in front of what was typed there, and shop-b's box took none of them
+      expect(box().value).toBe("typed in b");
+      expect(getDraft("buddy", "shop-b")).toBe("typed in b");
+      expect(getDraft("buddy", "shop-a")).toBe(`${"a".repeat(101)}\n\nHi`);
+    });
+
+    it("reaches a coding chat's box whichever workspace is open, as its words are the same in every one", async () => {
+      await inShop("shop-a");
+      await draw("agent:s1");
+      await type("fix the failing test");
+      await inShop("shop-b");
+      let took = false;
+      await act(async () => {
+        took = handWords("agent:s1", ["words that came back"]);
+      });
+      expect(took).toBe(true);
+      expect(box().value).toBe("words that came back\n\nfix the failing test");
+    });
+
+    it("reaches the box this chat opens again once the first workspace is learnt, when its send began before any was known", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSendFiles = () => new Promise<boolean>((resolve) => (end = resolve));
+      // a precondition, so that this cannot pass in a run where a workspace was already known
+      expect(draftShop()).toBe("");
+      await draw("buddy", { maxChars: 100, onSendFiles });
+      await type("a".repeat(101));
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+      });
+      await type("Hi");
+      await enter();
+      // the person leaves the chat while the file is on its way, and then the runtime says which workspace is shown: the draft left under
+      // none goes to it, and the chat is opened again in it
+      await act(async () => root.render(<div />));
+      await inShop("shop-a");
+      await draw("buddy", { maxChars: 100, onSendFiles });
+      expect(box().value).toBe("Hi");
+      await act(async () => {
+        end(false);
+      });
+      // nothing went: the box open now is of the workspace the first was opened in, though it names another key than it did, so it is handed the words
+      expect(box().value).toBe(`${"a".repeat(101)}\n\nHi`);
+    });
+  });
+
+  // A send, or a Set aside, that ends after its box has gone (the person left the chat or switched workspace while it was on its way) took
+  // words out of that box's chat. No box of it may be open to be told (`handSpent`), and then the draft is what is left to settle: the words
+  // that went must not come back from it, in the workspace the box was opened in, however late the send ends (CodeRabbit standard, rules 1
+  // and 5). A draft that was changed since the box left is not the box's to change, and a draft the sender has already cleared is not cleared twice.
+  describe("a send or a Set aside that ends after its box has gone", () => {
+    it("takes what a send took out of the draft of the workspace it began in, and nothing of the one shown now", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Translate a message");
+      await enter();
+      await inShop("shop-b");
+      await type("typed in b");
+      await act(async () => {
+        end(true);
+      });
+      // it went, so the box does not offer it again when the person comes back to the workspace it began in
+      expect(getDraft("buddy", "shop-a")).toBe("");
+      expect(getDraft("buddy", "shop-b")).toBe("typed in b");
+      expect(box().value).toBe("typed in b");
+      await inShop("shop-a");
+      expect(box().value).toBe("");
+    });
+
+    it("keeps what was typed after the send began, as an open box does", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Translate a message");
+      await enter();
+      // the box stays open while a send is slow: this is the next message's
+      await type("Translate a message and then some");
+      await inShop("shop-b");
+      await act(async () => {
+        end(true);
+      });
+      expect(getDraft("buddy", "shop-a")).toBe("and then some");
+      await inShop("shop-a");
+      expect(box().value).toBe("and then some");
+    });
+
+    it("takes all of what it took from a draft that holds less of it, as a draft is kept to its limit and the box is not", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      // one more than a draft holds: the box keeps the paste whole, and the draft is cut (app/draftCut.ts)
+      await type("x".repeat(DRAFT_CAP + 1));
+      expect(getDraft("buddy", "shop-a")).toHaveLength(DRAFT_CAP);
+      await enter();
+      await inShop("shop-b");
+      await act(async () => {
+        end(true);
+      });
+      expect(getDraft("buddy", "shop-a")).toBe("");
+    });
+
+    it("does not take it twice from a draft the sender has already settled itself, as a sender that writes its own copy does when it ends", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      // a sender that settles its own copy of the draft as it ends: its write is a new one, so the box's settling finds another draft than it left
+      const onSend = () =>
+        new Promise<boolean>((resolve) => {
+          end = (went) => {
+            setDraft("buddy", leftOfDraft("Hi", getDraft("buddy", "shop-a")), "shop-a");
+            resolve(went);
+          };
+        });
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      // the same words are typed again while the send is slow, and then the person switches
+      await type("Hi Hi");
+      await inShop("shop-b");
+      await act(async () => {
+        end(true);
+      });
+      // the sender took the first "Hi" out of the draft; a second taking would take the one typed since, which is the next message
+      expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    });
+
+    // A sender that cannot wait for the send to return, because what it does next leaves the page and the page's leave keeps the draft in
+    // Drafts (Home opens the chat it started), is given a `settle` to call at the moment the send has gone. It is the box's own settling, so it
+    // is bound to the draft the box left as any is, and it happens once, however many times it is asked for.
+    describe("a sender that settles early, through the `settle` it is given", () => {
+      type Settle = () => void;
+      let settleNow: Settle = () => undefined;
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = (_text: string, _how?: unknown, _key?: unknown, _shop?: string, settle?: Settle) =>
+        new Promise<boolean>((resolve) => {
+          settleNow = () => settle?.();
+          end = resolve;
+        });
+
+      it("has the draft hold only what was typed after the words that went, at once, and not as the box next draws", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("Hi");
+        await enter();
+        let atSettle = "not read";
+        await act(async () => {
+          settleNow();
+          // read in the task that settled, as a page left in that task would be: the draft is what Drafts would keep
+          atSettle = getDraft("buddy", "shop-a");
+        });
+        expect(atSettle).toBe("");
+        expect(box().value).toBe("");
+      });
+
+      it("settles once: the same words typed again after it are not taken by the settling the box does when the send returns", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("Hi");
+        await enter();
+        await act(async () => {
+          settleNow();
+        });
+        expect(box().value).toBe("");
+        // the same words are typed again before the send returns, which is the next message
+        await type("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+      });
+
+      it("takes the words out of the box that opened again, once, and leaves the same words typed in it after that", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("Hi");
+        await enter();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+        await act(async () => {
+          settleNow();
+        });
+        expect(box().value).toBe("");
+        await type("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi");
+      });
+    });
+
+    it("leaves a draft that another box of the chat wrote after this one was left: it is the person's words, whatever the send took", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await inShop("shop-b");
+      // the person comes back, writes more, and leaves again before the send has ended: the box that opens reads what was left, and none
+      // is open when the send ends to be told what it took
+      await inShop("shop-a");
+      await type("Hi again, and a longer one");
+      await inShop("shop-b");
+      await act(async () => {
+        end(true);
+      });
+      expect(getDraft("buddy", "shop-a")).toBe("Hi again, and a longer one");
+    });
+
+    // A draft is the send's to settle only while nothing has written it since the box that began the send left it (`draftRev`). What the draft
+    // holds says nothing of that: a draft typed anew can be the very same words, or a message that begins with them. A box that is open
+    // again reads the draft with the words in it, so it takes them out of what it holds by their text, as whole words (`leftOfReopened`).
+    describe("settles only the draft its box left, which a draft written since is not", () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      /** "Hi" is sent from the box of shop-a, which is left and opened again while the send is slow: the box that opens reads "Hi". */
+      const sentAndBack = async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("Hi");
+        await enter();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+      };
+
+      it("leaves a message written over the words that went in the box that opened again, though it begins with the same letters", async () => {
+        await sentAndBack();
+        await type("High priority");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("High priority");
+        expect(getDraft("buddy", "shop-a")).toBe("High priority");
+      });
+
+      it("takes the words that went out of the box that opened again and was typed in after them, and keeps what was typed", async () => {
+        await sentAndBack();
+        await type("Hi there");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("there");
+        expect(getDraft("buddy", "shop-a")).toBe("there");
+      });
+
+      it("takes them as well when what was typed after them began on a new line", async () => {
+        await sentAndBack();
+        await type("Hi\nthere");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("there");
+        expect(getDraft("buddy", "shop-a")).toBe("there");
+      });
+
+      // The exception, kept as item 324 decided it: a box that was cleared and typed again to the very words that went cannot say that they
+      // are not the ones that went, and they are taken. A draft nobody has open is another matter, below.
+      it("takes the very words typed again in the box that opened again for the ones that went", async () => {
+        await sentAndBack();
+        await type("");
+        await type("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("");
+        expect(getDraft("buddy", "shop-a")).toBe("");
+      });
+
+      it("leaves a draft typed anew to the very words that went when no box is open to be told", async () => {
+        await sentAndBack();
+        await type("");
+        await type("Hi");
+        await inShop("shop-b");
+        await act(async () => {
+          end(true);
+        });
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+      });
+
+      it("takes the words out of a box that opened again and was not typed in, as it does from a draft nobody wrote since", async () => {
+        await sentAndBack();
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("");
+        expect(getDraft("buddy", "shop-a")).toBe("");
+      });
+
+      it("holds for a Set aside as for a send: the words typed anew while its files were saved are not taken", async () => {
+        let saved: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (saved = resolve));
+        setDraftFiles(() => ({
+          saveFile: async (folder, name) => {
+            await gate;
+            return `/saved/${folder}/${name}`;
+          },
+          readFile: async () => new Uint8Array(),
+          removeFiles: async () => undefined,
+        }));
+        await inShop("shop-a");
+        handLoose("buddy", [new File(["hello"], "notes.txt")], "shop-a");
+        await draw();
+        await type("a thought to keep for later");
+        await act(async () => {
+          box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+        });
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await type("");
+        await type("a thought to keep for later");
+        await inShop("shop-b");
+        await act(async () => {
+          saved();
+        });
+        // the draft is in Drafts (kept to storage as it is made), and no box of shop-a is open to be told what the save took
+        await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(STASH_KEY) ?? "[]")).toHaveLength(1));
+        expect(getDraft("buddy", "shop-a")).toBe("a thought to keep for later");
+      });
+    });
+
+    it("takes what a Set aside took out of the draft of the workspace it began in when its files are saved after a switch, and lists the draft there", async () => {
+      // the host saves each file when the test lets it
+      let saved: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (saved = resolve));
+      setDraftFiles(() => ({
+        saveFile: async (folder, name) => {
+          await gate;
+          return `/saved/${folder}/${name}`;
+        },
+        readFile: async () => new Uint8Array(),
+        removeFiles: async () => undefined,
+      }));
+      await inShop("shop-a");
+      handLoose("buddy", [new File(["hello"], "notes.txt")], "shop-a");
+      await draw();
+      await type("a thought to keep for later");
+      await act(async () => {
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+      await inShop("shop-b");
+      await act(async () => {
+        saved();
+      });
+      await inShop("shop-a");
+      await vi.waitFor(() => expect(stashed().map((e) => [e.shop, e.text])).toEqual([["shop-a", "a thought to keep for later"]]));
+      // the draft is in shop-a's Drafts now, so the box does not hold it as well
+      expect(getDraft("buddy", "shop-a")).toBe("");
+      expect(box().value).toBe("");
+    });
+
+    it("names the workspace its box was opened in when it hands a send with files on, however long the files took to check", async () => {
+      // each file is asked for a byte first: hold that until the person has switched
+      let checked: () => void = () => undefined;
+      const gate = new Promise<ArrayBuffer>((resolve) => (checked = () => resolve(new ArrayBuffer(1))));
+      const slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(() => ({ arrayBuffer: () => gate }) as unknown as Blob);
+      const onSendFiles = vi.fn(async (..._args: unknown[]) => true);
+      try {
+        await inShop("shop-a");
+        handLoose("buddy", [new File(["hello"], "notes.txt")], "shop-a");
+        await draw("buddy", { onSendFiles });
+        await type("see attached");
+        await enter();
+        await inShop("shop-b");
+        await act(async () => {
+          checked();
+        });
+        expect(onSendFiles).toHaveBeenCalledTimes(1);
+        // text, files, how, key, what the box took, and the workspace it was opened in
+        expect(onSendFiles.mock.calls[0]![4]).toBe("see attached");
+        expect(onSendFiles.mock.calls[0]![5]).toBe("shop-a");
+      } finally {
+        slice.mockRestore();
+      }
+    });
+  });
+
+  // A file is part of the message a person has half written, so it stays with its workspace and chat as the words do (CodeRabbit on #1096). The
+  // box is made again when another workspace is shown, and what it held as chips is not in its draft: the files are kept for the box that
+  // opens in the same workspace for the same chat, and for no other.
+  describe("a file attached and not yet sent", () => {
+    const onSendFiles = async () => true;
+
+    it("is in the box of its own workspace again when the person comes back, once, and in the box of no other", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(new File(["hello"], "notes.txt"));
+      expect(chips()).toEqual(["notes.txt"]);
+      await inShop("shop-b");
+      expect(chips()).toEqual([]);
+      await inShop("shop-a");
+      expect(chips()).toEqual(["notes.txt"]);
+      // each way back carries the same file, and none is added: the box that took it let go of what was kept
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual(["notes.txt"]);
+    });
+
+    it("keeps each workspace's files apart: the same chat in each has its own", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(new File(["a"], "from-a.txt"));
+      await inShop("shop-b");
+      await paste(new File(["b"], "from-b.txt"));
+      expect(chips()).toEqual(["from-b.txt"]);
+      await inShop("shop-a");
+      expect(chips()).toEqual(["from-a.txt"]);
+      await inShop("shop-b");
+      expect(chips()).toEqual(["from-b.txt"]);
+    });
+
+    it("is not taken by the box of another chat in the same workspace", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(new File(["a"], "notes.txt"));
+      await inShop("shop-b");
+      await draw("friren", { onSendFiles });
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+      await draw("buddy", { onSendFiles });
+      expect(chips()).toEqual(["notes.txt"]);
+    });
+
+    it("stays with a send that has it while the send is on its way, and a send that went leaves none in the box that opened again", async () => {
+      // each file is asked for a byte first, which a stand-in answers at once
+      const slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(() => ({ arrayBuffer: async () => new ArrayBuffer(1) }) as unknown as Blob);
+      let end: (went: boolean) => void = () => undefined;
+      const sending = vi.fn(() => new Promise<boolean>((resolve) => (end = resolve)));
+      try {
+        await inShop("shop-a");
+        await draw("buddy", { onSendFiles: sending });
+        await paste(new File(["hello"], "notes.txt"));
+        await type("see attached");
+        await enter();
+        await vi.waitFor(() => expect(sending).toHaveBeenCalledTimes(1));
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual([]);
+        await act(async () => {
+          end(true);
+        });
+        // the files went with the message, so they are not a second copy in the box (a send that did not go gives them back: the tests below)
+        expect(chips()).toEqual([]);
+      } finally {
+        slice.mockRestore();
+      }
+    });
+
+    it("is kept when it came from Drafts and the box already let go of its saved copy, as that copy is not there to read again", async () => {
+      const disk = slowHost();
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      const kept = await takeIn();
+      await disk.readStarted;
+      await act(async () => {
+        disk.open();
+      });
+      await vi.waitFor(() => expect(chips()).toEqual(["prices.txt"]));
+      await vi.waitFor(() => expect(disk.removed).toEqual([kept.folder]));
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual(["prices.txt"]);
+      // the saved copy went once, when the box held the file, and is not read or removed again
+      expect(disk.removed).toEqual([kept.folder]);
+    });
+
+    it("is not a second copy of what Attach as file made: those words come back as the draft, and the file does not", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles, maxChars: 50 });
+      await type("w".repeat(60));
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+      });
+      expect(box().value).toBe("");
+      expect(chips()).toHaveLength(1);
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(box().value).toBe("w".repeat(60));
+      expect(chips()).toEqual([]);
+    });
+
+    it("is not carried when it was turned away: a red chip was never going to be sent, and the files that can go come back without it", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      const huge = new File(["x"], "huge.bin");
+      // past what one file may be (attachFiles.ts MAX_BYTES), without holding that much
+      Object.defineProperty(huge, "size", { value: MAX_BYTES + 1 });
+      await paste(new File(["hello"], "notes.txt"), huge);
+      expect(chips()).toEqual(["notes.txt", "huge.bin"]);
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual(["notes.txt"]);
+    });
+
+    it("is kept for a Home box too: the box that Home draws is made again by a switch as any member's is", async () => {
+      await inShop("shop-a");
+      await draw("home", { onSendFiles });
+      await paste(new File(["hello"], "notes.txt"));
+      await inShop("shop-b");
+      expect(chips()).toEqual([]);
+      await inShop("shop-a");
+      expect(chips()).toEqual(["notes.txt"]);
+    });
+
+    it("is not kept when the person only leaves the chat: a box's files are not kept then, as ever", async () => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(new File(["hello"], "notes.txt"));
+      await draw("friren", { onSendFiles });
+      await draw("buddy", { onSendFiles });
+      expect(chips()).toEqual([]);
+    });
+
+    it("is not kept for a coding chat, whose box a switch does not make again and which belongs to no workspace", async () => {
+      await inShop("shop-a");
+      await draw("agent:s1", { onSendFiles });
+      await paste(new File(["hello"], "notes.txt"));
+      await inShop("shop-b");
+      // the same box, with the file still in it: nothing was handed on, so nothing is added a second time when the person comes back
+      expect(chips()).toEqual(["notes.txt"]);
+      await inShop("shop-a");
+      expect(chips()).toEqual(["notes.txt"]);
+      // and leaving that chat after a switch is leaving a chat like any other: its files are not kept
+      await draw("friren", { onSendFiles });
+      await draw("agent:s1", { onSendFiles });
+      expect(chips()).toEqual([]);
+    });
+  });
+
+  // The files a send has are the send's and not the box's, so a box that a switch makes again hands on none of them (above), and a send that
+  // does not go gives them back itself: to the box of that chat in the workspace its box was opened in, the one open there now or the next
+  // to open, as a box that stayed open keeps its chips when a send is refused (CodeRabbit on #1096, `Composer.tsx:1079`). A send is refused
+  // in three ways: its sender answers false, it throws, or a file cannot be read when its first byte is asked for.
+  describe("the files of a send that does not go after a switch took the box that began it", () => {
+    /** Each file is asked for a byte first (`probe`), which jsdom cannot answer: a stand-in answers at once, or once `open` is called, and
+     *  refuses for the names in `gone`. */
+    let slice: { mockRestore(): void } | null = null;
+    const probing = (gone: string[] = [], held = false) => {
+      let open: () => void = () => undefined;
+      const gate = held ? new Promise<void>((resolve) => (open = resolve)) : Promise.resolve();
+      slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(function (this: Blob) {
+        const name = (this as File).name;
+        return {
+          arrayBuffer: async () => {
+            await gate;
+            if (gone.includes(name)) throw new Error("gone");
+            return new ArrayBuffer(1);
+          },
+        } as unknown as Blob;
+      });
+      return { open: () => act(async () => open()) };
+    };
+    afterEach(() => {
+      slice?.mockRestore();
+      slice = null;
+    });
+    /** A sender that is given its files and then waits: `end` answers it, and `fail` makes it throw. */
+    const sender = () => {
+      let end: (went: boolean) => void = () => undefined;
+      let fail: (e: Error) => void = () => undefined;
+      const onSendFiles = vi.fn(
+        () =>
+          new Promise<boolean>((resolve, reject) => {
+            end = resolve;
+            fail = reject;
+          }),
+      );
+      return {
+        onSendFiles,
+        end: (went: boolean) => act(async () => end(went)),
+        fail: (message: string) => act(async () => fail(new Error(message))),
+        called: () => vi.waitFor(() => expect(onSendFiles).toHaveBeenCalledTimes(1)),
+      };
+    };
+    type Sender = ReturnType<typeof sender>;
+    /** The box of `buddy` in `shop-a` holds the files and "see attached", and Enter is pressed. */
+    const press = async (onSendFiles: ComponentProps<typeof Composer>["onSendFiles"], files: File[] = [new File(["hello"], "notes.txt")]) => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(...files);
+      await type("see attached");
+      await enter();
+    };
+
+    const refusals: [string, (s: Sender) => Promise<void>][] = [
+      ["answers false", (s) => s.end(false)],
+      ["throws", (s) => s.fail("could not attach")],
+    ];
+    describe.each(refusals)("a sender that %s", (_way, refuse) => {
+      it("gives the file back to the box open for the chat again now, and the draft is as the box left it", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        // the send has the file while it is on its way
+        expect(chips()).toEqual([]);
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+        expect(box().value).toBe("see attached");
+      });
+
+      it("keeps it for the next box of that chat in that workspace when the person has not come back, and gives it to no other", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await inShop("shop-b");
+        await refuse(send);
+        // shop-b's box for the same member is not this send's to give files to
+        expect(chips()).toEqual([]);
+        await inShop("shop-a");
+        expect(chips()).toEqual(["notes.txt"]);
+        // once: the box that took it carries its own file on the next way round, and no second copy is added
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual(["notes.txt"]);
+      });
+
+      it("gives back the files that were chosen and not the one Attach as file made, whose words come back as the draft", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("buddy", { onSendFiles: send.onSendFiles, maxChars: 50 });
+        await type("w".repeat(60));
+        await act(async () => {
+          host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+        });
+        await paste(new File(["hello"], "notes.txt"));
+        expect(chips()).toHaveLength(2);
+        await type("Hi");
+        await enter();
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+        expect(box().value).toBe(`${"w".repeat(60)}\n\nHi`);
+      });
+
+      it("gives back none of them when the box was only left for another chat: that is not a switch, as a box's files are not kept then", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await draw("friren", { onSendFiles: send.onSendFiles });
+        await draw("buddy", { onSendFiles: send.onSendFiles });
+        await refuse(send);
+        expect(chips()).toEqual([]);
+        // nor does one wait for the next box
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual([]);
+      });
+
+      it("gives back none of them when the box of a coding chat is left for another chat after a switch, which did not take that box", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("agent:s1", { onSendFiles: send.onSendFiles });
+        await paste(new File(["hello"], "notes.txt"));
+        await type("see attached");
+        await enter();
+        await send.called();
+        // a coding chat's box stays through the switch, and leaving the chat afterwards is leaving a chat like any other
+        await inShop("shop-b");
+        await draw("friren", { onSendFiles: send.onSendFiles });
+        await draw("agent:s1", { onSendFiles: send.onSendFiles });
+        await refuse(send);
+        expect(chips()).toEqual([]);
+      });
+
+      it("gives a Home box its files back as it does a member's", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("home", { onSendFiles: send.onSendFiles });
+        await paste(new File(["hello"], "notes.txt"));
+        await type("see attached");
+        await enter();
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+      });
+    });
+
+    it("gives back none of the files of a send that went", async () => {
+      probing();
+      const send = sender();
+      await press(send.onSendFiles);
+      await send.called();
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await send.end(true);
+      expect(chips()).toEqual([]);
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+    });
+
+    it("gives back none of a send that said it had gone, files or the words of a file Attach as file made, though a step after it throws", async () => {
+      probing();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const began = vi.fn();
+      // Home's send says it has gone as soon as the ask is taken, and then opens the chat, which may fail
+      const onSendFiles = async (_text: string, _files: OutFile[], _how?: unknown, _key?: "enter" | "cmd", _taken?: string, _shop?: string, settle?: () => void): Promise<boolean> => {
+        began();
+        await gate;
+        settle?.();
+        throw new Error("the chat did not open");
+      };
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles, maxChars: 50 });
+      await type("w".repeat(60));
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+      });
+      await paste(new File(["hello"], "notes.txt"));
+      await type("Hi");
+      await enter();
+      await vi.waitFor(() => expect(began).toHaveBeenCalledTimes(1));
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await act(async () => release());
+      expect(chips()).toEqual([]);
+      // what went is out of the box that opened again, as for any send that went, and the words of the file went with it
+      expect(box().value).toBe("");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+      expect(box().value).toBe("");
+    });
+
+    describe("a file that cannot be read when its first byte is asked for", () => {
+      it("is not given back, and the files that can be read are, to the box open for the chat again now: nothing was sent", async () => {
+        const probe = probing(["gone.txt"], true);
+        const send = sender();
+        await press(send.onSendFiles, [new File(["a"], "kept.txt"), new File(["b"], "gone.txt")]);
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual([]);
+        await probe.open();
+        await vi.waitFor(() => expect(chips()).toEqual(["kept.txt"]));
+        expect(send.onSendFiles).not.toHaveBeenCalled();
+        expect(box().value).toBe("see attached");
+      });
+
+      it("is not given back, and the files that can be read wait for the next box of that chat in that workspace", async () => {
+        const probe = probing(["gone.txt"], true);
+        const send = sender();
+        await press(send.onSendFiles, [new File(["a"], "kept.txt"), new File(["b"], "gone.txt")]);
+        await inShop("shop-b");
+        await probe.open();
+        // the answer to the probe comes through the promises, so what waits is read off the files waiting and not off a box
+        const waiting: string[] = [];
+        await vi.waitFor(() => {
+          waiting.push(...takeLoose("buddy", "shop-a").map((f) => f.name));
+          expect(waiting).toEqual(["kept.txt"]);
+        });
+        // none went to the box open in shop-b, and the sender was never asked to send
+        expect(takeLoose("buddy", "shop-b")).toEqual([]);
+        expect(chips()).toEqual([]);
+        expect(send.onSendFiles).not.toHaveBeenCalled();
+      });
+    });
+
+    it("hands returned files to the box of the workspace named and to no other", async () => {
+      await inShop("shop-a");
+      await draw();
+      let took = true;
+      await act(async () => {
+        took = handReturned("buddy", [new File(["x"], "x.txt")], "shop-b");
+      });
+      expect(took).toBe(false);
+      expect(chips()).toEqual([]);
+      await act(async () => {
+        took = handReturned("buddy", [new File(["x"], "x.txt")], "shop-a");
+      });
+      expect(took).toBe(true);
+      expect(chips()).toEqual(["x.txt"]);
+    });
+  });
+
+  // A draft taken into a chat (Home's Drafts, "Open in chat") hands its files to the chat's box, which reads them back from their saved copies
+  // and then lets the copies go (app/stash.ts). The box may be gone before the read ends.
+  describe("files taken into the box from a draft", () => {
+    it("come to the box that opens next when the box that began reading them has gone before the read ends, and the copies stay until then", async () => {
+      const disk = slowHost();
+      await inShop("shop-a");
+      await draw();
+      const kept = await takeIn();
+      expect(box().value).toBe("price list");
+      // The box that took the draft has asked for its files: only a read that began in that box is one that ends after it has gone. A box
+      // that took the draft only when it opened (`takeHanded` run on mount alone) would pass the rest of this test without ever being late.
+      await disk.readStarted;
+      // the person switches, and the read ends in the other workspace
+      await inShop("shop-b");
+      await act(async () => {
+        disk.open();
+      });
+      // nobody took the files, so the copies are still there for the box that comes next
+      expect(disk.removed).toEqual([]);
+      expect(chips()).toEqual([]);
+      await inShop("shop-a");
+      await vi.waitFor(() => expect(chips()).toEqual(["prices.txt"]));
+      expect(box().value).toBe("price list");
+      // and they go once a box has them
+      await vi.waitFor(() => expect(disk.removed).toEqual([kept.folder]));
+    });
+
+    it("go on to the box this chat has open when the read ends, if the person was back in the workspace by then", async () => {
+      const disk = slowHost();
+      await inShop("shop-a");
+      await draw();
+      const kept = await takeIn();
+      // the read began in the box that is about to be left, and waits for the gate until the person is back
+      await disk.readStarted;
+      await inShop("shop-b");
+      // the box that opens again finds nothing to take, as the first took the draft
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+      await act(async () => {
+        disk.open();
+      });
+      await vi.waitFor(() => expect(chips()).toEqual(["prices.txt"]));
+      await vi.waitFor(() => expect(disk.removed).toEqual([kept.folder]));
+    });
+
+    // Two drafts taken into one chat in turn: a box takes one draft at a time, so the one handed last keeps its place and the older one's
+    // copies are let go (docs/decisions/361-drafts-by-workspace.md), whether the newer one is still waiting for a box or a box has taken it.
+    it("do not go to a box a newer draft has taken: the newer draft keeps its place and the older one's copies go", async () => {
+      const disk = slowHost();
+      await inShop("shop-a");
+      await draw();
+      const older = await takeIn();
+      await disk.readStarted;
+      await inShop("shop-b");
+      await inShop("shop-a");
+      // a second draft is taken into the chat while the first read waits, and the box open now holds its file (only the first read waits)
+      const newer = await takeIn("second list", outFile("new.txt", "fresh"));
+      await vi.waitFor(() => expect(chips()).toEqual(["new.txt"]));
+      await vi.waitFor(() => expect(disk.removed).toEqual([newer.folder]));
+      // the first read ends now, in a box that has gone
+      await act(async () => {
+        disk.open();
+      });
+      await vi.waitFor(() => expect(disk.removed).toEqual([newer.folder, older.folder]));
+      expect(chips()).toEqual(["new.txt"]);
+      // and nothing is left waiting for a box to open next
+      expect(takeHanded("buddy", "shop-a")).toBeNull();
+    });
+  });
+});

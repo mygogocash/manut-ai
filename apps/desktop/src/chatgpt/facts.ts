@@ -29,10 +29,16 @@ export function splitFacts(text: string): string[] {
   return out;
 }
 
-/** Why a fact cannot be kept as it is written, or null: blank, or longer than a fact may be. */
-export function factProblem(text: string): "blank" | "long" | null {
+/** Why a fact cannot be kept as it is written: blank, longer than a fact may be, or looking like it holds a password, a card
+ *  number or a full ID number, which memory never keeps (item 364; the package's own reason, said in the memory page's words). */
+export type FactProblem = "blank" | "long" | "looks_like_password" | "looks_like_card_number" | "looks_like_id_number";
+
+/** Why a fact cannot be kept as it is written, or null. */
+export function factProblem(text: string): FactProblem | null {
   if (!text.trim()) return "blank";
-  if (factTextRefusal(text.trim()) === null) return null;
+  const refused = factTextRefusal(text.trim());
+  if (refused === null) return null;
+  if (refused !== "invalid_text") return refused;
   return text.trim().length > MAX_TEXT ? "long" : "blank";
 }
 
