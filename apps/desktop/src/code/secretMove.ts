@@ -13,7 +13,15 @@ import { inTauri } from "../lib/tauri";
 import { maskSecrets } from "../lib/secrets";
 import { kindOf, type Need } from "./preview";
 
-/** A move as the shell wrote it down. `before` is the line with the key masked; `after` the line as it will be. */
+/** One key inside a [`MoveAsk`]: line number, chosen variable name, and masked before/after lines (item 293c). */
+export interface MoveItem {
+  line: number;
+  name: string;
+  before: string;
+  after: string;
+}
+
+/** A move as the shell wrote it down. `before` is the line with every key masked; `after` the line as it will be. */
 export interface MoveAsk {
   id: string;
   file: string;
@@ -21,18 +29,30 @@ export interface MoveAsk {
   name: string;
   before: string;
   after: string;
+  /** Every key this move takes out of `file`, in file order (one item for a single-key file, more for a multi-key move). */
+  items?: readonly MoveItem[];
 }
 
 export interface MoveDone {
   file: string;
   name: string;
+  /** Every variable name this move kept in the keychain, in file order. */
+  names?: readonly string[];
 }
 
+/** Normalizes a `MoveAsk` to its ordered list of key items (compatible with single-key fixtures that omit `items`). */
+export const askItems = (ask: MoveAsk): readonly MoveItem[] =>
+  ask.items && ask.items.length > 0 ? ask.items : [{ line: ask.line, name: ask.name, before: ask.before, after: ask.after }];
+
+/** Normalizes a `MoveDone` to its ordered list of moved variable names. */
+export const doneNames = (done: MoveDone): readonly string[] => (done.names && done.names.length > 0 ? done.names : [done.name]);
+
 export interface SecretMover {
-  /** The ask to move the first key in `file` of `folder` into the keychain as `name` (or the name the code suggests). Rejects with
-   *  the shell's word (`unsupported`, `no_key`, `not_quoted`, `bad_name`, `bad_file`, `too_large`, `bad_root`). */
-  ask(folder: string, file: string, name?: string): Promise<MoveAsk>;
-  /** The answer, after approval-core settled it: null for a No. Rejects with `changed`, `expired`, `not_found`, `keychain`, `write`. */
+  /** The ask to move all movable keys in `file` of `folder` into the keychain as `name` (one name or one name per key,
+   *  or the names the code suggests). Rejects with the shell's word (`unsupported`, `no_key`, `not_quoted`, `bad_name`,
+   *  `bad_file`, `too_large`, `bad_root`, `already_kept`). */
+  ask(folder: string, file: string, name?: string | readonly string[]): Promise<MoveAsk>;
+  /** The answer, after approval-core settled it: null for a No. Rejects with `changed`, `expired`, `not_found`, `keychain`, `write`, `already_kept`. */
   settle(id: string, yes: boolean): Promise<MoveDone | null>;
   withdraw(id: string): Promise<void>;
 }
@@ -40,10 +60,12 @@ export interface SecretMover {
 const word = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : "failed");
 
 class TauriSecretMover implements SecretMover {
-  async ask(folder: string, file: string, name?: string) {
+  async ask(folder: string, file: string, name?: string | readonly string[]) {
     const { invoke } = await import("@tauri-apps/api/core");
+    const single = typeof name === "string" ? name : null;
+    const many = Array.isArray(name) ? [...name] : null;
     try {
-      return await invoke<MoveAsk>("secret_move_ask", { root: folder, file, name: name ?? null });
+      return await invoke<MoveAsk>("secret_move_ask", { root: folder, file, name: single, names: many });
     } catch (e) {
       throw new Error(word(e), { cause: e });
     }
@@ -66,10 +88,23 @@ class TauriSecretMover implements SecretMover {
 class MockSecretMover implements SecretMover {
   private n = 0;
   private readonly asks = new Map<string, MoveAsk>();
-  async ask(_folder: string, file: string, name?: string) {
-    const chosen = name ?? "STRIPE_KEY";
-    if (!/^[A-Z_][A-Z0-9_]*$/.test(chosen)) throw new Error("bad_name");
-    const a: MoveAsk = { id: `move-${++this.n}`, file, line: 1, name: chosen, before: `const stripeKey = "${maskSecrets("ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")}";`, after: `const stripeKey = (process.env.${chosen} ?? "");` };
+  async ask(_folder: string, file: string, name?: string | readonly string[]) {
+    const list = Array.isArray(name) ? [...name] : [typeof name === "string" ? name : "STRIPE_KEY"];
+    if (!list.length) throw new Error("bad_name");
+    const seen = new Set<string>();
+    for (const chosen of list) {
+      if (!/^[A-Z_][A-Z0-9_]*$/.test(chosen) || seen.has(chosen)) throw new Error("bad_name");
+      seen.add(chosen);
+    }
+    const masked = maskSecrets("ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+    const items: MoveItem[] = list.map((chosen, i) => ({
+      line: i + 1,
+      name: chosen,
+      before: `const key${i + 1} = "${masked}";`,
+      after: `const key${i + 1} = (process.env.${chosen} ?? "");`,
+    }));
+    const first = items[0]!;
+    const a: MoveAsk = { id: `move-${++this.n}`, file, line: first.line, name: first.name, before: first.before, after: first.after, items };
     this.asks.set(a.id, a);
     return a;
   }
@@ -77,7 +112,8 @@ class MockSecretMover implements SecretMover {
     const a = this.asks.get(id);
     this.asks.delete(id);
     if (!a) throw new Error("not_found");
-    return yes ? { file: a.file, name: a.name } : null;
+    const names = askItems(a).map((i) => i.name);
+    return yes ? { file: a.file, name: names[0]!, names } : null;
   }
   async withdraw(id: string) {
     this.asks.delete(id);
@@ -139,31 +175,46 @@ export const moveAskRecord = (id: string) => store.get(id);
 // ---- what was moved, for the note ---------------------------------------------------------------------------------------
 
 const folderOf = new Map<string, string>();
-const moved = new Map<string, string>();
+const moved = new Map<string, string[]>();
 // a folder and a file together name one file: lanes of one project each hold their own `src/pay.ts`
 const movedKey = (folder: string, file: string): string => JSON.stringify([folder, file]);
 const subs = new Set<() => void>();
 let version = 0;
 
 function noteMoved(folder: string, done: MoveDone): void {
-  moved.set(movedKey(folder, done.file), done.name);
+  const key = movedKey(folder, done.file);
+  const existing = moved.get(key) ?? [];
+  const combined = [...existing];
+  for (const name of doneNames(done)) {
+    if (!combined.includes(name)) combined.push(name);
+  }
+  moved.set(key, combined);
   version++;
   subs.forEach((f) => f());
 }
 
-/** The name `file`'s key in `folder` was moved to the keychain as, in this run of the app, or null. */
-export const movedAs = (folder: string, file: string): string | null => moved.get(movedKey(folder, file)) ?? null;
+/** Every variable name moved out of `file` in `folder` during this run of the app, in move order. */
+export const movedNames = (folder: string, file: string): readonly string[] => moved.get(movedKey(folder, file)) ?? [];
 
-/** The preview's needs with the names moved out of `folder`'s files added: the moved code reads each by name, but no chat diff or
- *  `.env.example` need name it, so without this the shell would never look up its keychain item and the code would get a blank.
- *  Only names, never values; the shell puts the kept value over the sample as the process starts. */
+/** The name (or comma-separated names) `file`'s keys in `folder` were moved to the keychain as, or null. */
+export const movedAs = (folder: string, file: string): string | null => {
+  const list = movedNames(folder, file);
+  return list.length ? list.join(", ") : null;
+};
+
+/** The preview's needs with every name moved out of `folder`'s files added: the moved code reads each by name, but no
+ *  chat diff or `.env.example` need name it, so without this the shell would never look up its keychain item and the
+ *  code would get a blank. Only names, never values; the shell puts the kept value over the sample as the process starts. */
 export function withMoved(folder: string, needs: readonly Need[]): Need[] {
   const have = new Set(needs.map((n) => n.name));
   const added: Need[] = [];
-  for (const [key, name] of moved) {
-    if (JSON.parse(key)[0] !== folder || have.has(name)) continue;
-    have.add(name);
-    added.push({ name, kind: kindOf(name) ?? "key" });
+  for (const [key, names] of moved) {
+    if (JSON.parse(key)[0] !== folder) continue;
+    for (const name of names) {
+      if (have.has(name)) continue;
+      have.add(name);
+      added.push({ name, kind: kindOf(name) ?? "key" });
+    }
   }
   return added.length ? [...needs, ...added] : [...needs];
 }
