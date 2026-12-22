@@ -115,7 +115,7 @@ const PARAMS: Readonly<Record<UpdateKind, Readonly<Record<string, ParamRule>>>> 
   "job.failed": { taskId: "id", reason: "code" },
   "routine.done": { routineId: "id", taskId: "id" },
   "routine.failed": { routineId: "id", taskId: "id", reason: "code" },
-  "night.replied": { routineId: "id", count: "count" },
+  "night.replied": { routineId: "id", count: "count", waiting: "count", failed: "count" },
   "team.paused_long": { since: "time", hours: "count" },
   "device.new": { helperId: "id", sessionId: "id" },
   "budget.near": { percent: "percent", month: "month" },
@@ -231,15 +231,34 @@ function post(kv: SyncKvStorage, tenant: string, draft: UpdateDraft): boolean {
   const index = draft.merge !== undefined ? posts.findIndex((kept) => kept.merge === draft.merge && kept.kind === draft.kind) : -1;
   if (index >= 0) {
     const kept = posts[index]!;
-    const count = (typeof kept.params.count === "number" ? kept.params.count : 1) +
-      (typeof draft.params?.count === "number" ? draft.params.count : 1);
+    const hasNamedCount = (p: UpdateParams | undefined) =>
+      typeof p?.count === "number" || typeof p?.waiting === "number" || typeof p?.failed === "number";
+    const count = (typeof kept.params.count === "number" ? kept.params.count : hasNamedCount(kept.params) ? 0 : 1) +
+      (typeof draft.params?.count === "number" ? draft.params.count : hasNamedCount(draft.params) ? 0 : 1);
+    const waiting = (typeof kept.params.waiting === "number" ? kept.params.waiting : 0) +
+      (typeof draft.params?.waiting === "number" ? draft.params.waiting : 0);
+    const failed = (typeof kept.params.failed === "number" ? kept.params.failed : 0) +
+      (typeof draft.params?.failed === "number" ? draft.params.failed : 0);
+    const mergedParams: UpdateParams = {
+      ...kept.params,
+      count,
+      ...(waiting > 0 ? { waiting } : {}),
+      ...(failed > 0 ? { failed } : {}),
+    };
+    if (waiting === 0) delete mergedParams.waiting;
+    if (failed === 0) delete mergedParams.failed;
     // The counted post takes the later of its two times and is placed again by it below, so the feed stays in time order
     // even when a reply is recorded after a newer post of another kind.
     posts.splice(index, 1);
-    next = { ...kept, at: kept.at > at ? kept.at : at, params: { ...kept.params, count } };
+    next = { ...kept, at: kept.at > at ? kept.at : at, params: mergedParams };
   } else {
+    const initialParams: UpdateParams = { ...draft.params };
+    if (draft.kind === "night.replied") {
+      if (initialParams.waiting === 0) delete initialParams.waiting;
+      if (initialParams.failed === 0) delete initialParams.failed;
+    }
     next = { id: sortableId("upd", draft.at, 0), kind: draft.kind, member: draft.member, at,
-      opens: draft.opens, params: draft.params ?? {}, ...(text !== undefined ? { text } : {}), ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
+      opens: draft.opens, params: initialParams, ...(text !== undefined ? { text } : {}), ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
       ...(draft.once !== undefined ? { once: draft.once } : {}) };
   }
   // Newest last, by when the event happened, so a post written late still sits where it belongs.
@@ -388,7 +407,7 @@ export function dayCounts(posts: readonly UpdatePost[], fromMs: number, toMs: nu
     const at = Date.parse(kept.at);
     if (!(at >= fromMs && at < toMs)) continue;
     const add = kept.kind === "night.replied" && typeof kept.params.count === "number" ? kept.params.count : 1;
-    counts[kept.kind] = (counts[kept.kind] ?? 0) + add;
+    if (add > 0) counts[kept.kind] = (counts[kept.kind] ?? 0) + add;
   }
   return counts;
 }

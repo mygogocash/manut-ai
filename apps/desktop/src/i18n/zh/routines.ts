@@ -66,7 +66,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.night.isOn": "从 {from} 到 {to}，项目进度的回复会自动发出。其他回复仍会先问你。",
   "routines.night.turnOff": "关闭",
   "routines.night.err.notReply": "夜间回复只适用于回复顾客的定时任务。",
-  "routines.night.err.notNight": "夜间回复只适用于跨过午夜的时间段内运行的定时任务，例如 21:00 到 08:00。",
+  "routines.night.err.notNight": "夜间回复只适用于跨过午夜且不超过 12 小时的时间段内运行的定时任务，例如 21:00 到 08:00。",
   "routines.words.label": "用你自己的话说一个新定时任务",
   "routines.words.read": "读取",
   "routines.words.reading": "正在读取",

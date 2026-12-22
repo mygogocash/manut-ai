@@ -119,3 +119,20 @@ test("a helper's page shows nothing of the daily summary's switch", async ({ pag
   await expect(page.getByTestId("upd-empty")).toBeVisible();
   await expect(page.getByTestId("upd-summary")).toHaveCount(0);
 });
+
+test("shows night-reply morning notes for answered plus waiting, quiet nights, and failed sends in red words", async ({ page }) => {
+  const now = Date.now();
+  await mock("mock.updates", {
+    posts: [
+      { id: "upd-n1", kind: "night.replied", member: "nam", at: now - HOUR, opens: { routine: "rt-1" }, params: { routineId: "rt-1", count: 2, waiting: 1, failed: 1 } },
+      { id: "upd-n2", kind: "night.replied", member: "nam", at: now - 2 * HOUR, opens: { routine: "rt-2" }, params: { routineId: "rt-2", count: 0 } },
+    ],
+  });
+  await openUpdates(page);
+  const posts = page.getByRole("article");
+  await expect(posts).toHaveCount(2);
+  await expect(posts.first()).toContainText("Answered 2 last night. 1 is waiting for you.");
+  await expect(posts.first().getByTestId("upd-night-err")).toHaveText("1 reply couldn't be confirmed last night. Open to check.");
+  await expect(posts.nth(1)).toContainText("Nobody wrote last night.");
+  await page.screenshot({ path: `${SHOTS}/updates-night-notes.png` });
+});

@@ -42,19 +42,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/// "HH:MM" on Bangkok's wall clock `minutes` from `ms`.
-function bangkok(ms: number, minutes: number): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit",
-    hourCycle: "h23" }).format(new Date(ms + minutes * 60_000));
+/// A deterministic Asia/Bangkok wall-clock instant `daysAhead` days from today (Bangkok is UTC+7 with no DST).
+function bangkokTime(daysAhead: number, hour: number, minute = 0): number {
+  const utcMidnight = Math.ceil((Date.now() + daysAhead * DAY) / DAY) * DAY;
+  return utcMidnight + (hour - 7) * 3_600_000 + minute * 60_000;
 }
 
-/// A night window (crossing midnight) that holds `ms`, or one that holds all but the few minutes around it.
-function windowAround(ms: number, holds: boolean): { kind: "window"; from: string; to: string } {
-  let [from, to] = holds ? [bangkok(ms, -1), bangkok(ms, -2)] : [bangkok(ms, 2), bangkok(ms, -2)];
-  // Near midnight the two may not cross it; a window a little wider then does.
-  if (from <= to) [from, to] = holds ? ["23:59", "23:58"] : ["23:59", "00:00"];
-  return { kind: "window", from, to };
-}
+const NIGHT_WINDOW = { kind: "window", from: "21:00", to: "08:00" } as const;
 
 async function nightShop(): Promise<{ shop: Shop; owner: { authorization: string } }> {
   const shop = await setupShop(`Night shop ${crypto.randomUUID().slice(0, 8)}`);
@@ -100,22 +94,31 @@ async function replies(shop: Shop): Promise<ReplyRow[]> {
   return listed.body.actions;
 }
 
-/// Runs the routine as its clock would, four days on, when the shop's LINE connection is past its three days of practice.
-async function runLater(shop: Shop, routineId: string, at?: number): Promise<void> {
-  const later = at ?? Date.now() + 4 * DAY;
+/// Runs the routine as its clock would, at 23:00 Bangkok four days on, when the shop's LINE connection is past its three days of practice.
+async function runLater(shop: Shop, routineId: string, at?: number, expectedStatus: "done" | "skipped" = "done"): Promise<void> {
+  const later = at ?? bangkokTime(4, 23, 0);
   vi.spyOn(Date, "now").mockReturnValue(later);
   const outcome = await runRoutineOccurrence(flowEnv, { tenant: shop.tenant, routineId, instant: later, late: false },
     { flags: ON });
-  expect(outcome).toMatchObject({ status: "done" });
+  expect(outcome).toMatchObject({ status: expectedStatus });
 }
 
 describe("the owner turns night replies on and off", () => {
-  it("is off for every routine until the owner turns it on, and the switch is offered only on a night reply routine", async () => {
+  it("is off for every routine until the owner turns it on, and the switch is offered only on a night reply routine up to 12 hours", async () => {
     const { owner } = await nightShop();
     const night = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    const exact12 = await replyRoutine(owner, { kind: "window", from: "20:00", to: "08:00" });
+    const tooWide = await replyRoutine(owner, { kind: "window", from: "19:59", to: "08:00" });
+    const nearlyAllDay = await replyRoutine(owner, { kind: "window", from: "00:01", to: "00:00" });
     const day = await replyRoutine(owner, { kind: "window", from: "09:00", to: "17:00" });
     expect(night).toMatchObject({ allowance: null, allowable: true, asksFirst: true });
+    expect(exact12).toMatchObject({ allowance: null, allowable: true });
+    expect(tooWide).toMatchObject({ allowance: null, allowable: false });
+    expect(nearlyAllDay).toMatchObject({ allowance: null, allowable: false });
     expect(day).toMatchObject({ allowance: null, allowable: false });
+    expect((await grant(owner, exact12.id)).status).toBe(200);
+    expect((await grant(owner, tooWide.id)).body).toEqual({ error: "not_a_night_window" });
+    expect((await grant(owner, nearlyAllDay.id)).body).toEqual({ error: "not_a_night_window" });
     expect((await grant(owner, day.id)).body).toEqual({ error: "not_a_night_window" });
     const brief = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
@@ -176,7 +179,7 @@ describe("a night reply under the allowance", () => {
   it("opens the ordinary request, which the allowance settles, and sends the exact reply once", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-1042");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     const allowanceId = (await grant(owner, routine.id)).body.routine.allowance!.id;
     const messageId = await customerWrites(shop, "Where is my order ORD-1042?");
     await runLater(shop, routine.id);
@@ -209,10 +212,10 @@ describe("a night reply under the allowance", () => {
     for (const words of ["ORD-1042", "Where is my order", reply!.replyText]) expect(said).not.toContain(words);
   });
 
-  it("counts no reply in Manut's feed when LINE refused to send it", async () => {
+  it("surfaces a failed reply in the morning note without counting it as answered when LINE refuses the push", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-1042");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-1042?");
     // LINE refuses the push, so the settled reply is not confirmed as sent.
@@ -226,8 +229,12 @@ describe("a night reply under the allowance", () => {
     const [reply] = await replies(shop);
     expect(reply?.state).not.toBe("confirmed");
     vi.spyOn(Date, "now").mockRestore();
-    const posts = await asSession<{ posts: { kind: string }[] }>(owner, "GET", "/v1/feed");
-    expect(posts.body.posts.map((one) => one.kind)).not.toContain("night.replied");
+    const posts = await asSession<{ posts: { kind: string; params: Record<string, unknown> }[] }>(owner, "GET", "/v1/feed");
+    expect(posts.body.posts.find((one) => one.kind === "night.replied")?.params).toEqual({
+      routineId: routine.id,
+      count: 0,
+      failed: 1,
+    });
   });
 
   // CodeRabbit on #525: the feed's count was stamped after the audit write, so an audit that ended after Bangkok's noon moved
@@ -235,12 +242,12 @@ describe("a night reply under the allowance", () => {
   it("counts a reply on the night it was confirmed in, even when the audit write ends after noon", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-3001");
-    const routine = await replyRoutine(owner, { kind: "window", from: "23:59", to: "23:58" });
+    // Exact 12-hour window (23:59 to 11:59): 11:58:59.900 Bangkok is inside the window and before noon.
+    const routine = await replyRoutine(owner, { kind: "window", from: "23:59", to: "11:59" });
     await grant(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-3001?");
-    // Noon in Bangkok is 05:00 UTC; the reply is confirmed 100 ms before it.
-    const noon = Math.ceil((Date.now() + 5 * DAY) / DAY) * DAY + 5 * 3_600_000;
-    const before = noon - 100;
+    const noon = bangkokTime(5, 12, 0);
+    const before = noon - 60_100;
     let now = before;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     const tenant = flowEnv.TENANT;
@@ -265,10 +272,50 @@ describe("a night reply under the allowance", () => {
     expect(Date.parse(posts.body.posts.find((one) => one.kind === "night.replied")!.at)).toBeLessThan(noon);
   });
 
+  it("posts a quiet-night note when nobody wrote inside the window, and upgrades it if a reply comes later", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-7007");
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
+    await grant(owner, routine.id);
+    const at = bangkokTime(4, 22, 0);
+    await runLater(shop, routine.id, at, "skipped");
+    vi.spyOn(Date, "now").mockRestore();
+    const quietFeed = await asSession<{ posts: { kind: string; params: Record<string, unknown> }[] }>(owner, "GET", "/v1/feed");
+    expect(quietFeed.body.posts.filter((one) => one.kind === "night.replied").map((one) => one.params)).toEqual([
+      { routineId: routine.id, count: 0 },
+    ]);
+    // Later in the same night, one order question is answered and one refund question is left waiting for the owner.
+    vi.spyOn(Date, "now").mockReturnValue(at + 15 * 60_000);
+    await customerWrites(shop, "Where is my order ORD-7007?");
+    await runLater(shop, routine.id, at + 30 * 60_000);
+    vi.spyOn(Date, "now").mockReturnValue(at + 45 * 60_000);
+    await customerWrites(shop, "Can I get a refund for ORD-7007? Where is it?");
+    await runLater(shop, routine.id, at + 60 * 60_000);
+    vi.spyOn(Date, "now").mockRestore();
+    const morningFeed = await asSession<{ posts: { kind: string; params: Record<string, unknown> }[] }>(owner, "GET", "/v1/feed");
+    expect(morningFeed.body.posts.filter((one) => one.kind === "night.replied").map((one) => one.params)).toEqual([
+      { routineId: routine.id, count: 1, waiting: 1 },
+    ]);
+  });
+
+  it("posts no quiet-night note when the allowance is off or the run is outside the night window", async () => {
+    const { shop, owner } = await nightShop();
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
+    // Allowance is still off: running inside the window posts nothing.
+    await runLater(shop, routine.id, bangkokTime(4, 22, 0), "skipped");
+    vi.spyOn(Date, "now").mockRestore();
+    // Turn allowance on, then run at noon (outside the 21:00 to 08:00 window): still posts nothing.
+    await grant(owner, routine.id);
+    await runLater(shop, routine.id, bangkokTime(4, 12, 0), "skipped");
+    vi.spyOn(Date, "now").mockRestore();
+    const feed = await asSession<{ posts: { kind: string }[] }>(owner, "GET", "/v1/feed");
+    expect(feed.body.posts.map((one) => one.kind)).not.toContain("night.replied");
+  });
+
   it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-2001");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     await revoke(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-2001?");
@@ -284,11 +331,11 @@ describe("a night reply under the allowance", () => {
     it(`sends nothing when the owner turns it off ${regrant ? "and on again " : ""}between the runner's read and the settle`, async () => {
       const { shop, owner } = await nightShop();
       await orderPaid(shop, "ORD-2101");
-      const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+      const routine = await replyRoutine(owner, NIGHT_WINDOW);
       const first = (await grant(owner, routine.id)).body.routine.allowance!.id;
       await customerWrites(shop, "Where is my order ORD-2101?");
       let raced = 0;
-      const later = Date.now() + 4 * DAY;
+      const later = bangkokTime(4, 23, 0);
       const task = flowEnv.TASK;
       const racedEnv = { ...flowEnv, TASK: {
         idFromName: (name: string) => task.idFromName(name),
@@ -325,7 +372,7 @@ describe("a night reply under the allowance", () => {
   it("asks the owner for a reply over the rules: the request stays open and nothing is sent", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-3003");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     // A reply longer than an order status is ever written.
     await customerWrites(shop, `Where is my order ORD-3003? ${"It was for my mother's birthday party next week. ".repeat(9)}`);
@@ -335,29 +382,35 @@ describe("a night reply under the allowance", () => {
     const { record } = await storedRequest(shop.tenant, reply!.taskId, reply!.actionId);
     expect(record.status).toBe("pending");
     expect(line.pushes()).toBe(0);
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string; params: Record<string, unknown> }[] }>(owner, "GET", "/v1/feed");
+    expect(posts.body.posts.find((one) => one.kind === "night.replied")?.params).toEqual({
+      routineId: routine.id,
+      count: 0,
+      waiting: 1,
+    });
   });
 
   it("asks the owner outside the night window the owner agreed to", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-4004");
-    // A fixed noon on Bangkok's clock, at least four days on, with a window that leaves out 11:58 to 12:02: built around
-    // the real clock, an excluded span near midnight cannot be written as a window that crosses midnight, and the run
-    // would land inside it.
-    let noon = Date.now() + 4 * DAY;
-    while (bangkok(noon, 0) !== "12:00") noon += 60_000;
-    const routine = await replyRoutine(owner, { kind: "window", from: "12:02", to: "11:58" });
+    const noon = bangkokTime(4, 12, 0);
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-4004?");
     await runLater(shop, routine.id, noon);
     const [reply] = await replies(shop);
     expect(reply).toMatchObject({ state: "proposed" });
     expect(line.pushes()).toBe(0);
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string }[] }>(owner, "GET", "/v1/feed");
+    expect(posts.body.posts.map((one) => one.kind)).not.toContain("night.replied");
   });
 
   it("opens nothing for a message that is not plainly an order status, nor in practice mode", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-5005");
-    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     await customerWrites(shop, "Can I get a refund for ORD-5005? Where is it?");
     await runLater(shop, routine.id);
@@ -434,10 +487,9 @@ describe("the allowance offered for a routine", () => {
   it("counts a person's unchanged approval of a claimed reply once, and never the allowance's own settle", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-6006");
-    let noon = Date.now() + 4 * DAY;
-    while (bangkok(noon, 0) !== "12:00") noon += 60_000;
+    const noon = bangkokTime(4, 12, 0);
     // The allowance is on but this run is outside its window, so the claimed reply waits for the owner.
-    const routine = await replyRoutine(owner, { kind: "window", from: "12:02", to: "11:58" });
+    const routine = await replyRoutine(owner, NIGHT_WINDOW);
     await grant(owner, routine.id);
     await customerWrites(shop, "Where is my order ORD-6006?");
     await runLater(shop, routine.id, noon);

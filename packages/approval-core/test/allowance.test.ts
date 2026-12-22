@@ -89,18 +89,37 @@ describe("granting", () => {
     }
   });
 
-  it("refuses anything but a window that crosses midnight", () => {
+  it("refuses anything but a window that crosses midnight and spans at most 12 hours", () => {
     const triggers = [
       { kind: "daily", from: "21:00", to: "08:00" },
       { kind: "window", from: "09:00", to: "17:00" },
       { kind: "window", from: "21:00", to: "21:00" },
       { kind: "window", from: "9pm", to: "08:00" },
       { kind: "window" },
+      // Wider than 12 hours (720 minutes) across midnight: 12h01m to 23h59m.
+      { kind: "window", from: "19:59", to: "08:00" },
+      { kind: "window", from: "20:00", to: "08:01" },
+      { kind: "window", from: "11:59", to: "00:00" },
+      { kind: "window", from: "00:01", to: "00:00" },
+      { kind: "window", from: "23:59", to: "23:58" },
+      { kind: "window", from: "12:02", to: "11:58" },
     ];
     for (const trigger of triggers) {
       expect(grantAllowance({ id: "a", routine: { ...NIGHT_ROUTINE, trigger }, role: "owner", grantedBy: "o", now: GRANTED }), JSON.stringify(trigger)).toEqual({
         ok: false,
         refused: "not_a_night_window",
+      });
+    }
+    // Exact 12-hour windows (720 minutes) and shorter midnight-crossing windows are allowed.
+    for (const trigger of [
+      { kind: "window", from: "20:00", to: "08:00" },
+      { kind: "window", from: "21:00", to: "09:00" },
+      { kind: "window", from: "12:00", to: "00:00" },
+      { kind: "window", from: "23:59", to: "11:59" },
+      { kind: "window", from: "23:59", to: "00:00" },
+    ]) {
+      expect(grantAllowance({ id: "a", routine: { ...NIGHT_ROUTINE, trigger }, role: "owner", grantedBy: "o", now: GRANTED }), JSON.stringify(trigger)).toMatchObject({
+        ok: true,
       });
     }
   });
@@ -223,6 +242,10 @@ describe("what an allowance covers", () => {
     expect(inNightWindow(window, Date.UTC(2026, 2, 8, 12, 0))).toBe(false);
     expect(inNightWindow({ ...window, timeZone: "Nowhere/Here" }, Date.UTC(2026, 2, 8, 7, 30))).toBe(false);
     expect(inNightWindow({ from: "09:00", to: "17:00", timeZone: "Asia/Bangkok" }, bangkok(5, 10))).toBe(false);
+    // Exact 12h window holds at night, while any window wider than 12h fails closed even if stored earlier.
+    expect(inNightWindow({ from: "20:00", to: "08:00", timeZone: "Asia/Bangkok" }, bangkok(5, 22))).toBe(true);
+    expect(inNightWindow({ from: "19:59", to: "08:00", timeZone: "Asia/Bangkok" }, bangkok(5, 22))).toBe(false);
+    expect(inNightWindow({ from: "00:01", to: "00:00", timeZone: "Asia/Bangkok" }, bangkok(5, 22))).toBe(false);
   });
 
   it("reads money words in any case", () => {

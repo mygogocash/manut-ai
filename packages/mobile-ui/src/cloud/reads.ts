@@ -8,6 +8,7 @@
 // hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
 import type { CloudAnswer, CloudClient, CloudResult } from "./client";
 import { refusalOf, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
+import { cloudReadsEn } from "../strings/cloudReads";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -188,6 +189,8 @@ export interface FeedPost {
   readonly member: Member;
   readonly at: number;
   readonly count: number | null;
+  readonly waiting?: number | null;
+  readonly failed?: number | null;
   readonly hours: number | null;
   readonly percent: number | null;
   /** What tapping the post opens, by kind alone: the ids it names are not kept, since the phone has no page of a job or a
@@ -237,14 +240,45 @@ export function feedOf(body: Obj): { posts: FeedPost[]; next: string | null } | 
     const text = p.kind === "summary" ? (typeof p.text === "string" && p.text.trim() !== "" ? p.text : null) : null;
     if (p.kind === "summary" && text === null) continue;
     const params = isObj(p.params) ? p.params : {};
-    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent), opens: opensOf(p.opens), text });
+    const waiting = count(params.waiting);
+    const failed = count(params.failed);
+    posts.push({
+      id: p.id,
+      kind: p.kind as FeedKind,
+      member: p.member as Member,
+      at,
+      count: count(params.count),
+      ...(waiting !== null ? { waiting } : {}),
+      ...(failed !== null ? { failed } : {}),
+      hours: count(params.hours),
+      percent: count(params.percent),
+      opens: opensOf(p.opens),
+      text,
+    });
   }
   return { posts, next: plainId(body.next) ? body.next : null };
 }
 
+/** Optional morning-note keys for night replies (item 374); hosts passing desktop `mfeed` supply them, and older hosts fall back to `cloudReadsEn`. */
+export type NightFeedKey =
+  | "mfeed.night.quiet"
+  | "mfeed.night.answeredWaitingOne"
+  | "mfeed.night.answeredWaitingMany"
+  | "mfeed.night.waitingOne"
+  | "mfeed.night.waitingMany"
+  | "mfeed.night.failedOne"
+  | "mfeed.night.failedMany";
+
 /** The feed's words, by the desktop's `mfeed` keys (item 333a), so the phone says each kind as the desktop does. The host
  *  hands them over (apps/phone hands `apps/desktop/src/i18n/en/mfeed.ts`); a host with none shows no feed card. */
-export type FeedWords = Readonly<Record<`mfeed.kind.${Exclude<FeedKind, "summary">}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
+export type FeedWords = Readonly<
+  Record<`mfeed.kind.${Exclude<FeedKind, "summary">}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string> &
+    Partial<Record<NightFeedKey, string>>
+>;
+
+function fillSlots(template: string, slots: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (whole, name: string) => slots[name] ?? whole);
+}
 
 /** A post's one sentence, its `{slot}`s filled from the post alone. */
 export function feedSentence(words: FeedWords, post: FeedPost): string {
@@ -254,5 +288,33 @@ export function feedSentence(words: FeedWords, post: FeedPost): string {
   if (post.count !== null) slots.count = String(post.count);
   if (post.hours !== null) slots.hours = String(post.hours);
   if (post.percent !== null) slots.percent = String(post.percent);
-  return words[`mfeed.kind.${post.kind}`].replace(/\{(\w+)\}/g, (whole, name: string) => slots[name] ?? whole);
+  if (post.kind === "night.replied") {
+    const answered = post.count ?? 0;
+    const waiting = post.waiting ?? 0;
+    const failed = post.failed ?? 0;
+    slots.count = String(answered);
+    slots.waiting = String(waiting);
+    slots.failed = String(failed);
+    const pick = (key: NightFeedKey, fallback: string) => fillSlots(words[key] ?? fallback, slots);
+    if (answered === 0 && waiting === 0 && failed === 0) return pick("mfeed.night.quiet", cloudReadsEn.nightQuiet);
+    let main = "";
+    if (answered > 0 && waiting > 0) {
+      main = waiting === 1
+        ? pick("mfeed.night.answeredWaitingOne", cloudReadsEn.nightAnsweredWaitingOne)
+        : pick("mfeed.night.answeredWaitingMany", cloudReadsEn.nightAnsweredWaitingMany);
+    } else if (answered > 0) {
+      main = fillSlots(words["mfeed.kind.night.replied"], slots);
+    } else if (waiting > 0) {
+      main = waiting === 1
+        ? pick("mfeed.night.waitingOne", cloudReadsEn.nightWaitingOne)
+        : pick("mfeed.night.waitingMany", cloudReadsEn.nightWaitingMany);
+    }
+    const err = failed > 0
+      ? (failed === 1
+        ? pick("mfeed.night.failedOne", cloudReadsEn.nightFailedOne)
+        : pick("mfeed.night.failedMany", cloudReadsEn.nightFailedMany))
+      : "";
+    return main && err ? `${main} ${err}` : main || err;
+  }
+  return fillSlots(words[`mfeed.kind.${post.kind}`], slots);
 }

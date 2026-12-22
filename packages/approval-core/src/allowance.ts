@@ -65,6 +65,24 @@ export type GrantResult =
   | { readonly ok: false; readonly refused: "not_a_night_window" }
   | { readonly ok: false; readonly refused: "invalid"; readonly problem: string };
 
+/// The widest overnight window an allowance may cover: 12 hours (720 minutes, docs/design/redesign/flows/more.md).
+export const MAX_NIGHT_WINDOW_MINUTES = 12 * 60;
+
+/// Length in minutes of a window crossing midnight from `from` to `to`, or null when either time is not HH:MM or the
+/// window does not cross midnight.
+export function nightWindowMinutes(from: unknown, to: unknown): number | null {
+  const fromMinute = minutesOf(from);
+  const toMinute = minutesOf(to);
+  if (fromMinute === null || toMinute === null || fromMinute <= toMinute) return null;
+  return 24 * 60 - fromMinute + toMinute;
+}
+
+/// Whether `from` to `to` is a valid night window for an allowance: crosses midnight and spans at most 12 hours.
+export function isNightWindow(from: unknown, to: unknown): boolean {
+  const span = nightWindowMinutes(from, to);
+  return span !== null && span <= MAX_NIGHT_WINDOW_MINUTES;
+}
+
 /// The owner grants a standing allowance on one reply routine. Nothing calls this on its own: a
 /// shop has no allowance until its owner turns one on.
 export function grantAllowance(input: {
@@ -85,11 +103,9 @@ export function grantAllowance(input: {
   const routine = input.routine;
   if (routine.action !== "reply") return { ok: false, refused: "not_a_reply_routine" };
   const { kind, from, to } = routine.trigger;
-  const fromMinute = minutesOf(from);
-  const toMinute = minutesOf(to);
-  // A window that crosses midnight (21:00 to 08:00) is a night. A daytime window is a different
-  // thing to agree to, so it is refused rather than read as one.
-  if (kind !== "window" || fromMinute === null || toMinute === null || fromMinute <= toMinute) {
+  // A window that crosses midnight and spans at most 12 hours (such as 21:00 to 08:00 or 20:00 to 08:00) is a night.
+  // A daytime window or one wider than 12 hours is refused rather than read as one.
+  if (kind !== "window" || !isNightWindow(from, to)) {
     return { ok: false, refused: "not_a_night_window" };
   }
   if (wallMinute(routine.timeZone, input.now) === null) {
@@ -313,13 +329,13 @@ function foldForMoneyCheck(text: string): string {
 
 const FOLDED_NOT_ORDER_STATUS = NOT_ORDER_STATUS.map(foldForMoneyCheck);
 
-/// Whether `now` is inside a window that crosses midnight, in the window's own time zone. A window
-/// that does not cross midnight is never a night, so nothing is inside it.
+/// Whether `now` is inside a valid night window (crossing midnight and at most 12 hours wide), in the window's own
+/// time zone. A window that does not cross midnight or is wider than 12 hours fails closed.
 export function inNightWindow(window: AllowanceWindow, now: number): boolean {
   const from = minutesOf(window.from);
   const to = minutesOf(window.to);
   const minute = wallMinute(window.timeZone, now);
-  if (from === null || to === null || minute === null || from <= to) return false;
+  if (from === null || to === null || minute === null || !isNightWindow(window.from, window.to)) return false;
   return minute >= from || minute < to;
 }
 
