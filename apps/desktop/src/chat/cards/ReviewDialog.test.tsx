@@ -36,7 +36,7 @@ vi.mock("../../state/store", async (original) => {
   };
 });
 
-const { ReviewDialog } = await import("./ReviewDialog");
+const { canOpenReviewDialog, ReviewDialog } = await import("./ReviewDialog");
 
 const SHOP_OWNER: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const SHOP_HELPER: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" };
@@ -327,5 +327,33 @@ describe("ReviewDialog focused approval review (#1152)", () => {
       { running: {}, now: 1_700 },
     );
     expect(repeat.result).toMatchObject({ ok: false, refused: "already_decided" });
+  });
+
+  it("scopes Review button strictly to customer/external/workspace approvals and excludes shell and Kit command cards", () => {
+    expect(canOpenReviewDialog(makeAsk())).toBe(true);
+    expect(canOpenReviewDialog(makeAsk({ approvalKind: "money", words: undefined, recipient: undefined }))).toBe(true);
+    expect(
+      canOpenReviewDialog({
+        kind: "approval",
+        id: "shell-1",
+        ts: 1_000,
+        request_id: "shell-1",
+        title: "Run shell command",
+        command: "rm -rf build/",
+        choices: ["once", "session", "deny"],
+      }),
+    ).toBe(false);
+    expect(
+      canOpenReviewDialog({
+        kind: "approval",
+        id: "kit-1",
+        ts: 1_000,
+        request_id: "kit-1",
+        title: "Install package",
+        command: "npm install foo",
+        choices: ["once", "deny"],
+        tool: { kind: "command", name: "Bash", line: "npm install foo" },
+      }),
+    ).toBe(false);
   });
 });

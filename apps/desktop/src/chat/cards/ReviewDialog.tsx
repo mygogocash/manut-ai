@@ -31,6 +31,25 @@ import { useStillSending } from "./stillSending";
 
 const THAI_RE = /[\u0E00-\u0E7F]/;
 
+const REVIEWABLE_KINDS: ReadonlySet<string> = new Set([
+  "reply",
+  "message",
+  "money",
+  "public_post",
+  "payment_confirmation",
+  "photo_read",
+]);
+
+/** True for customer-facing, external, financial, or scoped workspace approvals that offer the focused review dialog (#1152).
+ *  Local shell and Kit coding-agent command cards keep their direct inline buttons without adding an extra Review button. */
+export function canOpenReviewDialog(item: ApprovalItem): boolean {
+  if (item.outdated || !item.choices.includes("once")) return false;
+  if (item.words !== undefined || Boolean(item.recipient)) return true;
+  if (item.approvalKind && REVIEWABLE_KINDS.has(item.approvalKind)) return true;
+  if (item.shop && item.approvalKind !== "command" && !item.tool) return true;
+  return false;
+}
+
 function langOf(text: string): "th" | undefined {
   return THAI_RE.test(text) ? "th" : undefined;
 }
