@@ -872,3 +872,21 @@ describe("removing a cloud chat from More (item 339c)", () => {
     expect(api.paths().some((p) => p.includes("/removal") || p.endsWith("/remove"))).toBe(false);
   });
 });
+
+describe("UX H01 (#1150): Thai-first Home chat surface on phone", () => {
+  it("renders visible current shop, แชต / งาน / ผลงาน + Code destinations, and returning review route on Home", async () => {
+    const { api } = show();
+    api.state.extraOpen = [approval("req-home-1", { kind: "message", text: "Reply to Khun Ploy" })];
+    fireEvent.click(await screen.findByTestId("shell-tab-home"));
+
+    const surface = await screen.findByTestId("mobile-home-surface");
+    expect(surface.getAttribute("data-shop-id")).toBe("t_1");
+    expect(screen.getByTestId("mobile-current-shop").textContent).toContain("Baan Mali");
+    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
+    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
+    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
+    expect(screen.getByTestId("mobile-dest-code").textContent).toBe("Code");
+    await waitFor(() => expect(screen.getByTestId("mobile-home-surface").getAttribute("data-surface-kind")).toBe("returning"));
+    expect(screen.getByTestId("mobile-review-route")).toBeTruthy();
+  });
+});

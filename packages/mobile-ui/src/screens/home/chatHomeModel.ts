@@ -187,10 +187,12 @@ export function resolveMobileHomeContext(input: {
   live: MobileHomeContext | null;
   retainedNotice?: string | null;
   retainedAt?: number | null;
+  /** When false, keeps resolution pure during React render; call `keepMobileHomeContext` in an effect. Defaults to true. */
+  persist?: boolean;
 }): MobileHomeContext | null {
   if (input.switching) return null;
   if (input.live && !input.offline && !input.refreshFailed) {
-    keepMobileHomeContext(input.live);
+    if (input.persist !== false) keepMobileHomeContext(input.live);
     return input.live;
   }
   const kept = readMobileHomeContext(input.shopId);

@@ -115,6 +115,8 @@ export interface HomeProjectionInput {
   readonly nameOf: (bot: string) => string;
   readonly primaryStarter: string | null;
   readonly codeReachable: boolean;
+  /** When false, keeps projection pure (no module-level cache/counter writes during React render); call `keepHomeSurface` in an effect. Defaults to true. */
+  readonly persist?: boolean;
 }
 
 interface KeptHomeEntry {
@@ -357,7 +359,13 @@ export function buildHomeProjection(input: HomeProjectionInput): HomeChatSurface
             ? "live"
             : "empty";
   const refreshedAt = input.offline || input.refreshFailed ? (input.cachedAt ?? retained?.surface.scope.refreshedAt ?? input.nowMs) : input.nowMs;
-  const seq = retained && (input.offline || input.refreshFailed) ? retained.seq : (refreshCounter += 1);
+  const shouldPersist = input.persist !== false;
+  const seq =
+    retained && (input.offline || input.refreshFailed)
+      ? retained.seq
+      : shouldPersist
+        ? (refreshCounter += 1)
+        : refreshCounter + 1;
 
   const firstAsk = input.asks[0];
   const nextAction: HomeNextAction = firstAsk
@@ -395,10 +403,18 @@ export function buildHomeProjection(input: HomeProjectionInput): HomeChatSurface
   };
 
   // Persist last known returning context for this exact workspace id (never across shops).
-  if (hasLiveData && !input.offline && !input.refreshFailed) {
+  if (shouldPersist && hasLiveData && !input.offline && !input.refreshFailed) {
     setBounded(keptByShop, shopId, { surface, seq }, MAX_KEPT_HOME_SHOPS);
   }
   return surface;
+}
+
+/** Commit a projected returning surface into the bounded per-workspace cache from an effect (keeps render pure). */
+export function keepHomeSurface(surface: HomeChatSurface | null): void {
+  syncGen();
+  if (!surface || surface.kind !== "returning" || surface.retainedAgeAt !== null) return;
+  refreshCounter = Math.max(refreshCounter + 1, surface.scope.refreshSeq);
+  setBounded(keptByShop, surface.scope.shopId, { surface, seq: refreshCounter }, MAX_KEPT_HOME_SHOPS);
 }
 
 /** Helper to read the retained surface for a specific `shopId` (primarily for tests and recovery inspection). */

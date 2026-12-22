@@ -33,6 +33,7 @@ import { useCacheView } from "../runtime/link";
 import {
   buildHomeProjection,
   formatRetainedAge,
+  keepHomeSurface,
   rememberHomeFocus,
   takeHomeFocus,
   type HomeChatSurface,
@@ -622,9 +623,15 @@ export function HomePage() {
         nameOf: (bot) => memberName(s.bots, bot),
         primaryStarter,
         codeReachable: true,
+        persist: false,
       }),
     [currentShopId, currentShopName, s.shops.list, helped, s.shops.switching, offline, conn.trouble, s.botsRead, cacheView, now, s.chats, s.threads, asks, jobs, primaryStarter, s.bots],
   );
+
+  // Persist live returning workspace context outside the render phase so useMemo stays pure.
+  useEffect(() => {
+    keepHomeSurface(surface);
+  }, [surface]);
 
   // Restore focus within this workspace when returning to Home after switching views (UX H01, #1150).
   useEffect(() => {
