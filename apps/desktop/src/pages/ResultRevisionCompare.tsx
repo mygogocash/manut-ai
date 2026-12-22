@@ -3,7 +3,7 @@
 // Embedded inside an opened Artifacts item (MadeList Canvas). Preserves source chat, job, member, versions,
 // review history, and authorized evidence. Never shares, publishes, or activates routines on acceptance.
 import { Button, Tag } from "@manut/ui-kit";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import {
@@ -14,6 +14,8 @@ import {
   type ResultRevisionThread,
   type RevisionStatus,
 } from "./resultRevisions";
+import { createSyntheticMenuReviewState, type MenuPriceReviewState } from "./menuPriceCheck";
+import { MenuPriceReview } from "./MenuPriceReview";
 import "./resultRevisions.css";
 
 export interface ResultRevisionNotice {
@@ -28,6 +30,7 @@ export interface ResultRevisionCompareProps {
   authorized: boolean;
   notice?: ResultRevisionNotice | null;
   comparePair?: { readonly leftRev: number; readonly rightRev: number } | null;
+  menuPriceState?: MenuPriceReviewState | null;
   onRequestChange: (note: string) => void;
   onAccept: (targetRev: number, seenLatestRev: number) => void;
   onOpenCompare: (leftRev: number, rightRev: number) => void;
@@ -52,6 +55,7 @@ export function ResultRevisionCompare({
   authorized,
   notice = null,
   comparePair = null,
+  menuPriceState = null,
   onRequestChange,
   onAccept,
   onOpenCompare,
@@ -62,7 +66,13 @@ export function ResultRevisionCompare({
   const [requestOpen, setRequestOpen] = useState(false);
   const [draftNote, setDraftNote] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [priceCheckOpen, setPriceCheckOpen] = useState(false);
   const inputId = useId();
+  const defaultMenuState = useMemo(
+    () => (thread.kind === "sheet" ? createSyntheticMenuReviewState(thread.shopId) : null),
+    [thread.kind, thread.shopId],
+  );
+  const effectiveMenuState = menuPriceState ?? defaultMenuState;
 
   // Synchronously follow newly created or newly accepted revisions without a one-render flash.
   const defaultRev =
@@ -205,6 +215,18 @@ export function ResultRevisionCompare({
           </Button>
         )}
 
+        {effectiveMenuState && (
+          <Button
+            kind="secondary"
+            onClick={() => setPriceCheckOpen((open) => !open)}
+            testId="made-mpr-toggle"
+          >
+            {priceCheckOpen
+              ? t("made.mpr.hideToggle")
+              : t("made.mpr.toggle", { n: effectiveMenuState.proposedRows.length })}
+          </Button>
+        )}
+
         {sourceEvidence.canReturn && (
           <Button kind="quiet" onClick={onReturnSource} testId="made-rev-return-btn">
             {t("made.rev.returnSource")}
@@ -299,6 +321,10 @@ export function ResultRevisionCompare({
             </ul>
           )}
         </div>
+      )}
+
+      {effectiveMenuState && priceCheckOpen && (
+        <MenuPriceReview state={effectiveMenuState} authorized={authorized} />
       )}
 
       {thread.reviewHistory.length > 0 && (
