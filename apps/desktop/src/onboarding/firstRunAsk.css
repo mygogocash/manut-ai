@@ -47,26 +47,35 @@
 .fra-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .fra-chip {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 30px;
-  padding: 0 11px;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: var(--rad-pill);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--aui-muted);
   font-size: var(--fs-13);
+  line-height: 1.4;
   cursor: pointer;
 }
 
-.fra-chip:hover:not(:disabled) {
-  background: var(--hov);
-  color: var(--ink);
+.fra-chip::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+@media (hover: hover) {
+  .fra-chip:hover:not(:disabled) {
+    background: var(--hov);
+    color: var(--ink);
+  }
 }
 
 .fra-chip[aria-checked="true"] {
@@ -76,9 +85,11 @@
   font-weight: 500;
 }
 
-.fra-chip[aria-checked="true"]:hover:not(:disabled) {
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
+@media (hover: hover) {
+  .fra-chip[aria-checked="true"]:hover:not(:disabled) {
+    background: var(--aui-primary);
+    color: var(--aui-on-primary);
+  }
 }
 
 .fra-chip:disabled {
@@ -102,18 +113,31 @@
 }
 
 .fra-skip {
-  padding: 6px 8px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
   border: 0;
   border-radius: var(--rad);
   background: transparent;
   color: var(--aui-muted);
   font-size: var(--fs-13);
+  line-height: 1.4;
   cursor: pointer;
 }
 
-.fra-skip:hover:not(:disabled) {
-  color: var(--ink);
-  background: var(--hov);
+.fra-skip::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+@media (hover: hover) {
+  .fra-skip:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--hov);
+  }
 }
 
 .fra-skip:disabled {
@@ -122,19 +146,27 @@
 }
 
 .fra-save {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 14px;
+  min-height: 36px;
+  padding: 6px 14px;
   border: 1px solid var(--aui-primary);
   border-radius: var(--rad);
   background: var(--aui-primary);
   color: var(--aui-on-primary);
   font-size: var(--fs-13);
+  line-height: 1.4;
   font-weight: 500;
   cursor: pointer;
+}
+
+.fra-save::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
 }
 
 .fra-save:disabled,
@@ -173,19 +205,44 @@
 }
 
 .fra-starter {
-  padding: 8px 11px;
+  min-height: 44px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--rad);
   background: var(--aui-subtle);
   color: var(--ink);
   font-size: var(--fs-13);
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
 
-.fra-starter:hover {
-  border-color: var(--aui-border-strong);
-  background: var(--hov);
+@media (hover: hover) {
+  .fra-starter:hover {
+    border-color: var(--aui-border-strong);
+    background: var(--hov);
+  }
+}
+
+.fra-chip:focus-visible,
+.fra-skip:focus-visible,
+.fra-save:focus-visible,
+.fra-starter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .fra-chip[aria-checked="true"],
+  .fra-save {
+    border: 2px solid Highlight;
+  }
+  .fra-chip:focus-visible,
+  .fra-skip:focus-visible,
+  .fra-save:focus-visible,
+  .fra-starter:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 
 .row-first-run-ask {

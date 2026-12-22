@@ -31,10 +31,28 @@ describe("controls.css", () => {
 
   it("rings every focusable control on keyboard focus only, 2px in the focus blue", () => {
     const rings = selectorsSetting("outline", "2px solid var(--aui-focus)").join(",");
-    for (const c of [".k-btn", ".ui-ib.k-icon", ".ui-ib.k-send", ".k-chip", ".k-switch", ".k-check", ".k-seg .ui-mode", ".k-tab", ".k-link", ".k-in", ".k-mi"]) {
+    for (const c of [".k-btn", ".ui-ib", ".ui-ib.k-icon", ".ui-ib.k-send", ".k-chip", ".k-switch", ".k-check", ".k-seg .ui-mode", ".k-tab", ".k-link", ".k-in", ".k-mi"]) {
       expect(rings, c).toContain(`${c}:focus-visible`);
     }
     expect(rings).not.toMatch(/:focus(?!-visible)/);
+  });
+
+  it("expands shared icon, chip, toast and tab hit areas to 44px without clipping stacked scripts", () => {
+    const iconHit = selectorsSetting("inset", "-5px").join(",");
+    expect(iconHit).toContain(".ui-ib.k-icon::after");
+    expect(iconHit).toContain(".ui-ib.k-send::after");
+    expect(selectorsSetting("inset", "-9px").join(",")).toContain(".ui-ib::after");
+    expect(selectorsSetting("inset", "-5px 0").join(",")).toContain(".k-toast-act::after");
+    expect(selectorsSetting("inset", "-5px -6px").join(",")).toContain(".k-tab::after");
+    expect(selectorsSetting("inset", "-4px 0").join(",")).toContain(".k-chip::after");
+    expect(selectorsSetting("min-height", "36px").join(",")).toContain(".k-chip");
+    const lh14 = selectorsSetting("line-height", "1.4").join(",");
+    expect(lh14).toContain(".k-btn");
+    expect(lh14).toContain(".k-chip");
+    expect(lh14).toContain(".k-tab");
+    const forced = RULES.filter((r) => r.at.some((a) => /forced-colors\s*:\s*active/i.test(a)));
+    expect(forced.length).toBeGreaterThan(0);
+    expect(forced.map((r) => r.selector).join(",")).toContain(".k-chip[aria-pressed=\"true\"]");
   });
 
   // The general rule gives a held button (disabled, busy, or given a reason) the surface back under the pointer. Each
