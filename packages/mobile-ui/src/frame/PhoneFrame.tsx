@@ -1855,7 +1855,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             onPick: () => go({ kind: "manut" }),
           },
       destinations: {
-        navLabel: f["phone.tabs"],
+        navLabel: `${phoneShopName} · ${f["phone.home"]}`,
         onChat: () => go({ kind: "home" }),
         onJobs: () => go({ kind: "needs" }),
         onResults: () => (briefShown ? openFeed() : go({ kind: "manut" })),
