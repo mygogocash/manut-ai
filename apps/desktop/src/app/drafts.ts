@@ -213,7 +213,8 @@ export interface KeptBoxes {
 }
 
 /** The words of every workspace but the open one, by workspace, for the restart snapshot: a draft typed in a workspace that is not open
- *  when the app quits is still there when it opens (flows/account.md: a draft stays with its workspace, and a sign-out keeps them all).
+ *  when the app quits is still there when it opens (flows/account.md: a draft stays with its workspace, and a session that ended while the
+ *  person was away keeps them all; a sign-out the person chose clears them, `forgetDrafts` below, item 377).
  *  At most `MAX_OTHER_DRAFTS` drafts, the ones written last first, and as many files' words, the ones started last first. Coding chats and
  *  what is filed under none are in `allDrafts`. */
 export function otherDrafts(): Record<string, KeptBoxes> {
@@ -345,6 +346,18 @@ onAdopt((shop) => {
     unsent.set(to, mine);
   }
 });
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): every draft kept on this computer goes, in every workspace, under none and in the
+ *  coding chats, with the marks that one came back short, the revisions and the words of files made by Attach as file. Drafts are kept by
+ *  workspace and chat, not by account, so they cannot be told apart by whose they are. The open workspace stays as it is, and so does
+ *  `revSeq`, so a revision a box took before this never matches a draft written after it (`settleSent`). Every reader is told. */
+export function forgetDrafts(): void {
+  drafts.clear();
+  revs.clear();
+  leftOut.clear();
+  unsent.clear();
+  fns.emitSnapshot();
+}
 
 /** Tests only. */
 export function clearDrafts(): void {

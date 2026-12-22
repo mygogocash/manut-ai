@@ -200,6 +200,20 @@ describe("a window that could not be made", () => {
     expect(r.store.get()).toMatchObject({ away: true, note: null });
   });
 
+  // CodeRabbit on #1180, its sixth round: a deliberate sign-out, or a switch of shop, while the shell makes the window
+  it("closes a window made after the scope moved, before the owner binds the lane to it, and leaves the lane in main", async () => {
+    let make: () => void = () => {};
+    const r = rig({ open: () => new Promise<Registration>((resolve) => (make = () => resolve(made))) });
+    const opening = r.display.open("lane-1");
+    await flush();
+    r.setScope("mock|shop-b");
+    make();
+    expect(await opening).toEqual({ ok: false, reason: "not_available" });
+    expect(r.log).toEqual(["open [opening]", "close [opening]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, laneId: "lane-1", note: "scope" });
+    expect(r.memo.get()).toBeNull();
+  });
+
   it("closes a window that was made when the owner could not take the lane for it, and leaves the lane in main", async () => {
     const r = rig({
       bind: async () => {

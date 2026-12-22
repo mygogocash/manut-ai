@@ -14,7 +14,8 @@
 //!
 //! The words are the person's private text: they are kept in this process's memory only (never the journal, a log or a file), only
 //! while the window may still need them back (held, not sent, unconfirmed, expired), and are dropped once main has them or the person took them
-//! back, and with the session when main prunes it.
+//! back, with the session when main prunes it, and every lane's at once when the person signs out on purpose (item 377,
+//! [`LaneHeld::forget_all`]).
 
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -202,6 +203,15 @@ impl LaneHeld {
     pub fn prune(&mut self, keep: &[String]) {
         self.records.retain(|r| keep.contains(&r.session));
     }
+
+    /// A deliberate sign-out on main's page (item 377, app/signOutClear.ts): every message a lane's own window held for main goes, with its
+    /// words, whatever it waited for. One still held is never handed to a page after it, so a later sign-in never sends the words of the
+    /// person who signed out. One a page took and has not settled is that page's to stop (sessions/windowHeld.ts asks the sign-out count
+    /// before each send), and its settle then finds no record and changes nothing. The words a window could take back (not sent,
+    /// unconfirmed, expired) go too: the same sign-out gives the window's lane back to main, so no window would show them again.
+    pub fn forget_all(&mut self) {
+        self.records.clear();
+    }
 }
 
 #[cfg(test)]
@@ -299,6 +309,30 @@ mod tests {
         // and the expired one's words go back once
         assert_eq!(h.cancel("s1", "w-1").unwrap().text.as_deref(), Some("hello"));
         assert_eq!(h.cancel("s1", "w-1").unwrap().text, None);
+    }
+
+    /// Item 377: a deliberate sign-out forgets every held message of every lane, and its words. None is handed to a page after it, the
+    /// page that took some before it settles none of them, no window is told of one or given its words back, and a lane holds again from
+    /// empty.
+    #[test]
+    fn a_deliberate_sign_out_forgets_every_held_message_and_its_words() {
+        let mut h = LaneHeld::default();
+        h.hold("s1", "w-1", "taken words").unwrap();
+        h.hold("s1", "w-2", "not sent words").unwrap();
+        assert_eq!(h.take("s1", "p1").len(), 2);
+        assert!(h.settle("s1", "w-2", "p1", HeldOutcome::NotSent));
+        h.hold("s1", "w-3", "held words").unwrap();
+        h.hold("s2", "w-1", "another lane's words").unwrap();
+        h.forget_all();
+        assert!(h.records.is_empty(), "no record keeps a word");
+        assert!(h.take("s1", "p2").is_empty() && h.take("s2", "p2").is_empty(), "nothing is handed to a page after the sign-out");
+        assert!(!h.settle("s1", "w-1", "p1", HeldOutcome::WithMain), "the page that took one before it settles nothing");
+        assert!(h.states("s1").is_empty() && h.states("s2").is_empty(), "no window is told of one");
+        assert!(h.cancel("s1", "w-2").is_none() && h.cancel("s1", "w-3").is_none(), "no words are given back");
+        for i in 0..HELD_PER_LANE {
+            h.hold("s1", &format!("n-{i}"), "x").unwrap();
+        }
+        assert_eq!(h.take("s1", "p2").len(), HELD_PER_LANE, "the lane holds again, from empty");
     }
 
     #[test]

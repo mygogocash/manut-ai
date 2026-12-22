@@ -268,7 +268,7 @@ function findLocalTwin<T extends { role?: string; kind?: string; id: string; tex
 export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
   const pairs: [string, string][] = [];
   for (const item of prevItems) {
-    if (item.kind !== "user" || item.held || !item.id.startsWith("local-")) continue;
+    if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
     const twin = findLocalTwin(item, messages);
     if (twin && twin.id !== item.id) pairs.push([item.id, twin.id]);
   }
@@ -304,6 +304,10 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
+    // On its way out and not handed over yet (`leaving`, item 377): no server row can be its twin either, though the history may hold the
+    // same words sent earlier, and a deliberate sign-out must still find it to take it (`drafts.cleared`; CodeRabbit on #1180). Once handed
+    // over (`local.handoff` clears the mark) it is matched as before.
+    if (i.kind === "user" && i.leaving) return true;
     if (ids.has(i.id)) {
       const twin = server.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;

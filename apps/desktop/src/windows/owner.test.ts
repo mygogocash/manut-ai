@@ -2,6 +2,7 @@
 // always the one named, never the chat in view, and every action goes through the path the main window's own composer uses.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
+import { draftGen, raiseDraftGen } from "../app/draftScope";
 import { forgetBuffers, heldBuffer } from "../code/editBuffers";
 import { filesState } from "../code/fileStore";
 import { resetLanes } from "../code/laneStore";
@@ -109,9 +110,21 @@ describe("reading a lane by its id", () => {
     expect(t.access.read({ kind: "lane", laneId: a })).toBeNull();
   });
 
-  it("names the runtime and the shop it is read under", async () => {
+  it("names the runtime and the shop it is read under, and the deliberate sign-outs so far", async () => {
     const t = await setup();
-    expect(JSON.parse(t.access.scope())).toEqual(["mock", t.store.getState().shops.current]);
+    expect(JSON.parse(t.access.scope())).toEqual(["mock", t.store.getState().shops.current, draftGen()]);
+  });
+
+  // Item 377: a sign-out the person chose clears the window's unsent words with every other draft. The scope moves the moment the cleanup
+  // starts, so the window's draft, send and asks are refused as out of scope from then on (laneOwner.ts) and the watch gives the lane back,
+  // closing the window (display.ts), before the shop reads none.
+  it("moves with a deliberate sign-out, and with nothing else that leaves the shop as it is", async () => {
+    const t = await setup();
+    const before = t.access.scope();
+    expect(t.access.scope()).toBe(before);
+    raiseDraftGen();
+    expect(t.access.scope()).not.toBe(before);
+    expect(JSON.parse(t.access.scope())).toEqual(["mock", t.store.getState().shops.current, draftGen()]);
   });
 });
 

@@ -18,7 +18,7 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
   ids persisted up to 200 entries in `manut.chatgptOffer.dismissed`, dropping the oldest past the cap; unhydrated `local-N`
   ids stay in memory for the current run and persist a hashed, positionally anchored `{ shop, chat, hash, at, afterDurableId, occurrenceAfter, afterCount }` entry in
   `manut.chatgptOffer.pendingExplicit`, capped at 50 entries and never keyed by `local-N`, so reloading before `chat.opened`
-  reconciles the exact hydrated runtime id (across loaded chats, unloaded chats with earlier messages, and repeated identical prompts) without colliding with fresh sends after restart). Before a file is chosen, nothing is
+  reconciles the exact hydrated runtime id (across loaded chats, unloaded chats with earlier messages, and repeated identical prompts) without colliding with fresh sends after restart; known limit: if another device concurrently appends an identical prompt within 120 seconds before local hydration finishes, client-side reconciliation cannot distinguish the two without a server-echoed client nonce or durable `message_id` from `chat.send`). Before a file is chosen, nothing is
   read from disk or `chatStore`; choosing an export `.zip` starts a local scan of that file (`scanExport`) and a local read
   of the History index (`reloadHeads`) to preview what was found, clicking *Import* confirms writing to the local store, and
   nothing is uploaded at either step.

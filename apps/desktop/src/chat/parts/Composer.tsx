@@ -14,7 +14,7 @@ import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
 import { draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
-import { draftEpoch, draftShop, isCodingKey, useDraftEpoch } from "../../app/draftScope";
+import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -62,10 +62,12 @@ let boxSeq = 0;
  *  them ("buddy", Manut's own chat), so it is made again when another workspace is shown: it reads that workspace's draft, holds none of
  *  the last one's files and carries none of its walk through earlier prompts (item 361, app/draftScope.ts). It is not made again when the
  *  first workspace is learnt, since that box was open already and the person may be typing in it, nor for a coding chat, which belongs to
- *  no workspace. */
+ *  no workspace. Every box, a coding chat's too, is made again once a deliberate sign-out has cleared what was half done (item 377,
+ *  app/signOutClear.ts): the new one reads the empty draft and holds no file, folder or walk of the old one. */
 export function Composer(props: Parameters<typeof ComposerBox>[0]) {
   const epoch = useDraftEpoch();
-  return <ComposerBox key={isCodingKey(props.bot.name) ? "coding" : epoch} {...props} />;
+  const gen = useDraftGen();
+  return <ComposerBox key={`${gen}:${isCodingKey(props.bot.name) ? "coding" : epoch}`} {...props} />;
 }
 
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
@@ -241,6 +243,11 @@ function ComposerBox({
   // workspace is shown (`Composer`), so everything it writes names this one, however late it writes: the cleanup of a box that was left,
   // and a send that ends after a switch, must not land in the workspace that is open by then (CodeRabbit standard, rules 1 and 5).
   const [home] = useState(draftShop);
+  // The deliberate sign-outs there had been when this box was made (item 377, app/draftScope.ts `draftGen`). One after it cleared every draft,
+  // and the box is made again once it has (`Composer`), so from then on this one writes nothing: not its text as it draws or is left, not a
+  // file's words, and not what a send, a Set aside or a draft's file read that ends later would give back (CodeRabbit standard, rule 1).
+  const [bornGen] = useState(draftGen);
+  const cleared = () => draftGen() !== bornGen;
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat and its workspace)
   const [text, setText] = useState(() => getDraft(bot.name, home));
   /** The words a failed send handed this box (`takeWords`), while they are still in front of its text. The box shows them and what was
@@ -252,23 +259,25 @@ function ComposerBox({
    *  takes the person off the page in the same task writes it by hand, as the box may be gone before it draws. */
   const keepDraft = useCallback(
     (shown: string) => {
+      if (draftGen() !== bornGen) return;
       const typed = typedAfter(front.current, shown);
       if (typed === null) setDraft(bot.name, shown, home);
       else putWordsBack(bot.name, [front.current], typed, home);
     },
-    [bot.name, home],
+    [bot.name, home, bornGen],
   );
   // Whether the draft a walk through earlier prompts began from had come back short (`leftOut`). The prompt on show is written as the
   // draft while the walk lasts (a Retry or a queued message's edit joins onto what the box shows), which clears the mark, so it is put
   // back when the walk returns to that draft or the box is left mid-walk. An edit ends the walk with the person's own text (`edit`).
   const walkShort = useRef(false);
   useEffect(() => {
+    if (draftGen() !== bornGen) return;
     keepDraft(text);
     if (!recall.current && walkShort.current) {
       walkShort.current = false;
       markLeftOut(bot.name, home);
     }
-  }, [keepDraft, text, bot.name, home]);
+  }, [keepDraft, text, bot.name, home, bornGen]);
   const [chips, setChips] = useState<Chip[]>([]);
   /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
@@ -280,11 +289,12 @@ function ComposerBox({
   // this box's own entry among its chat's kept words (app/drafts.ts): a box for the same chat opened later keeps its own beside it
   const [owner] = useState(() => `box-${++boxSeq}`);
   const keepUnsent = useCallback(() => {
+    if (draftGen() !== bornGen) return;
     const kept = [...asWords.current]
       .filter(([id]) => latest.current.some((c) => c.id === id) && !given.current.has(id))
       .map(([, words]) => words);
     setUnsentWords(bot.name, kept, owner, home);
-  }, [bot.name, owner, home]);
+  }, [bot.name, owner, home, bornGen]);
   // as the chips change: a file made, sent, set aside or taken out
   useEffect(() => keepUnsent(), [keepUnsent, chips]);
   /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
@@ -788,7 +798,7 @@ function ComposerBox({
   const takeWords = useRef<(words: readonly string[]) => void>(() => undefined);
   takeWords.current = (words) => {
     const put = words.join("\n\n");
-    if (!put.trim()) return;
+    if (!put.trim() || cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
@@ -803,6 +813,7 @@ function ComposerBox({
   // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
   const takeSpent = useRef<(taken: string) => void>(() => undefined);
   takeSpent.current = (taken) => {
+    if (cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     const left = leftOfReopened(taken, held);
     if (left !== held) edit(left);
@@ -812,8 +823,10 @@ function ComposerBox({
    *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
    *  the words in it and takes them out by their text (`takeSpent`; item 324), else out of the draft this box left, which is then all
    *  that holds the words. That last only while the draft is still the write this box left (`draftRev`): one written since, even to the
-   *  very words or to words that begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). */
+   *  very words or to words that begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). After a
+   *  deliberate sign-out nothing is left of the draft it went from, and a box opened since holds none of its words: nothing changes. */
   const wentFrom = (taken: string) => {
+    if (cleared()) return;
     if (mounted.current) return spend(taken);
     if (handSpent(bot.name, taken, home)) return;
     const rev = leftRev.current;
@@ -861,7 +874,12 @@ function ComposerBox({
   // copies. Its words came as the chat's draft.
   const takeDraftFiles = useRef<(h: Stashed) => void>(() => undefined);
   takeDraftFiles.current = (h) => {
+    // A draft that reaches a box a deliberate sign-out has cleared is not shown, read or handed on: its saved copies go (item 377).
+    if (cleared()) return releaseFiles(h);
     void readFiles(h).then(({ files, missing }) => {
+      // A deliberate sign-out ran while the files were read: the draft they came with is gone, so they join no box, wait for none, and their
+      // saved copies go (item 377).
+      if (cleared()) return releaseFiles(h);
       // The box may have gone while the files were read (the person left the chat or switched workspace), and what was read went with it.
       // The saved copies are still there, so the draft goes on to the box open for this chat now, which opened after this one took it and
       // found none, or waits for the next box to open, and either reads the files again. Nothing is lost with the box.
@@ -883,16 +901,20 @@ function ComposerBox({
   // opened again meanwhile, before the send had ended, and so found none of them. They join it as files that are chosen do, and are kept
   // through the next switch as any other file in it is.
   const takeReturned = useRef<(files: readonly File[]) => void>(() => undefined);
-  takeReturned.current = (files) => add([...files]);
+  takeReturned.current = (files) => {
+    if (!cleared()) add([...files]);
+  };
   useEffect(() => listenForReturned(bot.name, (files) => takeReturned.current(files), home), [bot.name, home]);
   const draftN = store.ui.draft?.n;
   useEffect(() => {
+    // a box a deliberate sign-out has cleared takes nothing more: the one made in its place takes what is handed after the sign-out
+    if (draftGen() !== bornGen) return;
     // a snapshot's picture of a window (item 104), handed as it is
     const own = takeLoose(bot.name, home);
     if (own.length) add(own);
     const h = takeHanded(bot.name, home);
     if (h) takeDraftFiles.current(h);
-  }, [bot.name, home, draftN, add]);
+  }, [bot.name, home, draftN, add, bornGen]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
    *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
@@ -915,6 +937,9 @@ function ComposerBox({
     try {
       // kept for the workspace the box is in: a switch while its files are saved must not move the row to the other one's Drafts
       await stashDraft({ text: body, files: saved, from: bot.name, shop: home });
+      // A deliberate sign-out while the files were saved kept nothing in Drafts (stash.ts `stashDraft`) and cleared the box: nothing of this
+      // draft is left to take out or to say was set aside (item 377).
+      if (cleared()) return;
       // the box may have gone while the files were saved: what the draft took then leaves the draft the box left, or the box open for the chat
       wentFrom(taken);
       setFolders([]);
@@ -965,6 +990,12 @@ function ComposerBox({
   // back (`leftOut`). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
   useEffect(
     () => () => {
+      // A deliberate sign-out cleared this chat's draft and everything kept for it, and is what made the box again (`Composer`): nothing the
+      // box held is kept, not as the draft, not for a restart and not for the next box (item 377).
+      if (draftGen() !== bornGen) {
+        asWords.current.clear();
+        return;
+      }
       // A file a send has taken is the send's, not the box's: Home opens the chat it started, and so leaves, before the send ends, and
       // `latest` still holds the file then. If the send goes, none of its words may come back as a draft, and if it does not, `send`
       // gives them back (`releaseFailed`), since by then the box and its file are gone: their words as the draft, and, when a switch of
@@ -1005,7 +1036,7 @@ function ComposerBox({
       // which write the draft is now, to tell a draft written later (by another box, or by the person typing it again) from this one (`wentFrom`)
       leftRev.current = draftRev(bot.name, home);
     },
-    [bot.name, owner, home, bornEpoch],
+    [bot.name, owner, home, bornEpoch, bornGen],
   );
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
@@ -1066,7 +1097,8 @@ function ComposerBox({
           setSending(false);
         }
       }
-      if (took === false) return;
+      // a deliberate sign-out while it was on its way cleared the box and its chips: nothing is left of them to take out (item 377)
+      if (took === false || cleared()) return;
       settle();
       setFolders([]);
       sentCarried();
@@ -1089,6 +1121,9 @@ function ComposerBox({
         given.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
+      // A deliberate sign-out since Send was pressed cleared what the box held: the send gives nothing back, to this box, to the one open
+      // for the chat now, to the next one or to the draft (item 377).
+      if (cleared()) return;
       // the files are the box's again, and so are their words, kept for a restart
       if (mounted.current) return keepUnsent();
       // the box has gone: its entry held only this send's words, which go back below as the draft or to the box open now
@@ -1119,6 +1154,11 @@ function ComposerBox({
           if ((await c.probe?.()) === false) lost.add(c.id);
         }),
       );
+      // A deliberate sign-out while the files were checked: the message was the signed-out person's, and it does not go after it (item 377).
+      if (cleared()) {
+        releaseFailed();
+        return;
+      }
       if (lost.size) {
         releaseFailed(lost);
         setChips((cur) =>
@@ -1142,6 +1182,8 @@ function ComposerBox({
         releaseFailed();
         return;
       }
+      // a deliberate sign-out while it was on its way cleared the box, its chips and its files' words: nothing is left to settle (item 377)
+      if (cleared()) return;
       settle();
       // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
