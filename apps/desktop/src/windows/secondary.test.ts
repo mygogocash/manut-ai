@@ -483,6 +483,8 @@ describe("what a window's entry can reach", () => {
     ]);
     expect(packages).toEqual([
       "@manut/mask-secrets",
+      "@manut/ui-kit",
+      "@manut/ui-kit/controls.css",
       "@tauri-apps/api/core",
       "@tauri-apps/api/event",
       "@xterm/addon-fit",

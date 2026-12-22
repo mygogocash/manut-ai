@@ -155,8 +155,9 @@ async function stubShell(page: Page) {
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
-/** Every write the app sent to the API's chat, each a message to Buddy (the live feed's ticket and the shop's session are reads). */
-const writes = async (page: Page) => (await calls(page)).filter((c) => c.method !== "GET" && !!c.path?.startsWith("/v1/chat"));
+/** Every message write the app sent to the API's chat (excludes one-time auto-title requests; the live feed's ticket and the shop's session are reads). */
+const writes = async (page: Page) =>
+  (await calls(page)).filter((c) => c.method !== "GET" && !!c.path?.startsWith("/v1/chat") && c.path !== "/v1/chat/threads/title");
 
 test("a read card and a send card over Manut's conversations post nothing before their press, then exactly what they showed, once", async ({ page }) => {
   await stubShell(page);

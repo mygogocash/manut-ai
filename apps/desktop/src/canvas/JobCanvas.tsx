@@ -13,14 +13,14 @@
 // to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short exchange
 // here that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it again with a
 // note, sent once and read again when it ends.
-import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import "../pages/mission.css";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
-import { canStopJobs } from "../lib/shops";
+import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
@@ -30,10 +30,10 @@ import type { Bot } from "../lib/protocol";
 import { chatScope } from "../chat/box/scope";
 import type { Scope } from "../chat/box/carry";
 import { sendAsk } from "../pages/home";
-import { RoutineFormView } from "../pages/CustomizePage";
+import { RoutineDraftPanel } from "../pages/RoutineDraftPanel";
 import { formKeys } from "../pages/formKeys";
-import { answerGuard, pickWords, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
-import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "../pages/routines";
+import { answerGuard, canMakeRoutine, pickWords, rememberStep, replayStep, REPLAY_START, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
+import { validZoneOrDefault } from "../pages/routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
 import { Loading } from "../pages/Loading";
@@ -94,11 +94,10 @@ export interface JobViewProps {
   onTell: () => void;
   /** keeps the words the owner chose as something the team knows */
   onRemember: () => void;
-  /** Do this whenever: Customize's New routine form, filled in from the job, and whether a routine was made from it */
-  routine: RoutinesUi;
-  onRoutine: (a: RoutinesAction) => void;
-  onAddRoutine: () => void;
-  routineAdded: boolean;
+  /** Whether the Turn into routine / Do this whenever entry is offered for this job and caller (#1126). Defaults to false (fail closed). */
+  canMakeRoutine?: boolean;
+  /** Safe draft routine preview & confirmation panel rendered when `panel === "again"` (#1126). */
+  routineDraftPanel?: React.ReactNode;
   /** Replay as a test, and opening the test job it made */
   replay: ReplayUi;
   onReplay: () => void;
@@ -951,9 +950,9 @@ export function JobView(p: JobViewProps) {
             </span>
           )}
           {/* a draft is read, not worked on: its view leaves out the routine to keep and the developers' depth, a press away under See the steps */}
-          {p.kind === "job" && j.again && (
+          {p.kind === "job" && p.canMakeRoutine === true && (
             <button type="button" className="chip first" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
-              {t("job.again", { when: j.again })}
+              {j.again ? t("job.again", { when: j.again }) : t("job.againMake")}
             </button>
           )}
           {p.kind === "job" && (
@@ -962,24 +961,7 @@ export function JobView(p: JobViewProps) {
             </button>
           )}
         </div>
-        {p.panel === "again" && p.routine.form && (
-          <div className="jobfix brain" data-testid="job-again-panel">
-            <p className="hint" data-testid="job-again-hint">
-              {t("job.againHint")}
-            </p>
-            <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
-          </div>
-        )}
-        {p.routine.error && (
-          <p className="msg err" role="alert" data-testid="job-again-error">
-            {p.routine.error}
-          </p>
-        )}
-        {p.routineAdded && (
-          <p className="hint" role="status" data-testid="job-again-added">
-            {t("job.againAdded")}
-          </p>
-        )}
+        {p.panel === "again" && p.routineDraftPanel}
 
         {p.hood && p.kind === "job" && (
           <section className="side2" aria-label={t("job.hood")} data-testid="job-hoodpanel">
@@ -1094,8 +1076,6 @@ export function JobCanvas({
   const [scrubber, setScrubber] = useState<number | null>(null);
   const [panel, setPanel] = useState<JobPanel | null>(null);
   const [wrong, wrongDispatch] = useReducer(wrongReduce, WRONG_START);
-  const [routine, routineDispatch] = useReducer(routinesReduce, ROUTINES_START);
-  const [routineAdded, setRoutineAdded] = useState(false);
   const [replay, setReplay] = useState<ReplayUi>(REPLAY_START);
   const asking = useRef(false);
   const [askError, setAskError] = useState<string | null>(null);
@@ -1149,9 +1129,7 @@ export function JobCanvas({
   // The layout as the latest render has it: an answer that lands after the layout moved reads this, not the render that sent it.
   const coversNow = useRef(covers);
   coversNow.current = covers;
-  // The panel the latest render shows, for a save that settles after another panel was opened.
-  const panelNow = useRef<JobPanel | null>(null);
-  // A correction's own: reopening Something was wrong moves only this on, so a Stop, a replay or a routine still on its way keeps its
+  // A correction's own: reopening Something was wrong moves only this on, so a Stop or replay still on its way keeps its
   // ticket and settles (CodeRabbit on #527).
   const correction = useRef(answerGuard()).current;
   // A canvas that goes (its job closed, another job shown, the app left) answers nobody: its pending requests would otherwise
@@ -1163,7 +1141,6 @@ export function JobCanvas({
     },
     [guard, correction],
   );
-  panelNow.current = panel;
   // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
@@ -1348,9 +1325,25 @@ export function JobCanvas({
   };
 
   // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
+  const owner = isWorkspaceOwner(s.shops, runtimeKind() === "http");
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const mayStopRef = useRef(mayStop);
   mayStopRef.current = mayStop;
+  const eligibleForRoutine = canMakeRoutine(job, owner);
+  const draftPanelFocused = useRef(false);
+
+  // Close the draft routine panel if the caller is no longer the workspace owner or the job is no longer eligible.
+  // Restore focus to the stable canvas container when eligibility loss unmounts both the panel and its entry button
+  // while focus was inside the panel.
+  useLayoutEffect(() => {
+    if (panel === "again" && !eligibleForRoutine) {
+      if (draftPanelFocused.current) {
+        draftPanelFocused.current = false;
+        document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus({ preventScroll: true });
+      }
+      setPanel(null);
+    }
+  }, [panel, eligibleForRoutine]);
 
   // Sends Stop once, automatically retrying once after STOP_RETRY_MS ("Trying again…") before surfacing the error and
   // Pause everyone. If the connection drops offline while waiting to retry, the stop moves into the offline queue.
@@ -1538,19 +1531,13 @@ export function JobCanvas({
         if (handleEscape(e)) e.preventDefault();
       };
 
-  /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
-   *  opens Customize's form filled in from the job, and nothing else: the routine is made only by the form's Add routine. */
+  /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Turn into routine
+   *  opens the safe draft routine preview panel (RoutineDraftPanel), which sends nothing until Save as draft is pressed. */
   const openPanel = (which: JobPanel | null) => {
     if (which === "wrong" && wrong.sent !== null) {
       correction.next();
       wrongDispatch({ type: "reset" });
     }
-    if (which === "again" && job) {
-      setRoutineAdded(false);
-      routineDispatch({ type: "open" });
-      routineDispatch({ type: "set", patch: routineFormFor(job) });
-    }
-    if (which !== "again") routineDispatch({ type: "close" });
     setPanel(which);
   };
 
@@ -1575,37 +1562,6 @@ export function JobCanvas({
     const current = correction.ticket();
     const step = await rememberStep(s, s.shops.current, words);
     if (current()) wrongDispatch(step);
-  };
-
-  /** Add routine: made by `routine.create` for the shop the switcher shows, exactly as Customize's form makes one. */
-  const addRoutine = async () => {
-    if (!routine.form || routine.saving) return;
-    const form = routine.form;
-    routineDispatch({ type: "begin", what: "save" });
-    const current = guard.ticket();
-    const step = await routineDo(routineCallsFor(s, s.shops.current), [], { what: "save", form });
-    if (!current()) return;
-    routineDispatch(step.action);
-    if (step.action.type === "done") {
-      setRoutineAdded(true);
-      // The save is settled, but the panel closes only while it is still the routine form: a person who opened Something was wrong
-      // meanwhile keeps that form and its focus (CodeRabbit on #615).
-      if (panelNow.current === "again") {
-        setPanel(null);
-        // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
-        focusInCanvas("job-again");
-      }
-    }
-  };
-
-  const onRoutine = (a: RoutinesAction) => {
-    routineDispatch(a);
-    if (a.type === "close" && !routine.saving) {
-      setPanel(null);
-      // Esc in the form closes it, and its focused field goes: the canvas takes the focus, so the next Esc closes the canvas and does not
-      // reach the app's Stop (CodeRabbit on #527)
-      focusInCanvas("job-again");
-    }
   };
 
   /** The owner's press of an offer (item 237o): once, with the press's own id. While one is on its way nothing more is sent. A
@@ -1666,6 +1622,18 @@ export function JobCanvas({
     setCopyDraft((await write(job.draft)) ? "done" : "failed");
   };
 
+  const workers = s.bots.filter((b) => !b.is_default);
+  const teamMembers = workers.map((b) => b.name);
+  const pausedMembers = workers.filter((b) => b.paused).map((b) => b.name);
+  // Only report "Paused with everyone" when team-wide pause is actually active, not when every member merely happens to
+  // be paused individually.
+  const teamPaused =
+    workers.some((b) => b.paused_with_everyone === true) ||
+    (s.automations?.some((a) => a.paused_with_everyone === true) ?? false);
+  const memberNames = Object.fromEntries(s.bots.map((b) => [b.name, b.display_name]));
+  // ShopRow has no time zone field yet; derive from the first loaded automation's zone when present, else DEFAULT_TIME_ZONE.
+  const workspaceTimeZone = validZoneOrDefault(s.automations?.find((a) => a.time_zone)?.time_zone);
+
   return (
     <JobView
       load={state}
@@ -1692,10 +1660,39 @@ export function JobCanvas({
       onWrong={wrongDispatch}
       onTell={() => void tell()}
       onRemember={() => void keep()}
-      routine={routine}
-      onRoutine={onRoutine}
-      onAddRoutine={() => void addRoutine()}
-      routineAdded={routineAdded}
+      canMakeRoutine={eligibleForRoutine}
+      routineDraftPanel={
+        panel === "again" && job && eligibleForRoutine ? (
+          <RoutineDraftPanel
+            key={`${shop ?? ""}:${job.id}`}
+            job={job}
+            shop={shop}
+            owner={owner}
+            timeZone={workspaceTimeZone}
+            teamMembers={teamMembers}
+            teamPaused={teamPaused}
+            pausedMembers={pausedMembers}
+            memberNames={memberNames}
+            actions={{
+              routineCreate: s.routineCreate,
+              routineResume: s.routineResume,
+              routineList: s.routineList,
+            }}
+            onClose={() => {
+              draftPanelFocused.current = false;
+              setPanel(null);
+              focusInCanvas("job-again");
+            }}
+            onFocusWithinChange={(inside) => {
+              draftPanelFocused.current = inside;
+            }}
+            onOpenAutomations={(key) => {
+              s.openAutomations(key ?? null);
+              if (coversNow.current) s.closeCanvas();
+            }}
+          />
+        ) : null
+      }
       replay={replay}
       onReplay={() => void replayJob()}
       onOpenReplay={(to) => s.openJob(to)}

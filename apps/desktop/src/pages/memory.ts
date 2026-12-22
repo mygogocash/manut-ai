@@ -3,10 +3,10 @@
 // the owner. The design canvas's board is "Customize: memory and routines" (Brain.dc.html). What makes a fact wait and what
 // Forget keeps are `@manut/shop-memory`'s rules, which the runtime applies (src/runtime/memory.ts); nothing here decides
 // them, and nothing here can use a fact: the page only shows what the runtime says and asks it to act.
-import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, type NotUsedReason } from "@manut/shop-memory";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
-import { factTextRefusal, type MemoryFact } from "../runtime/memory";
+import { factTextRefusal, type MemoryFact, type MemoryNotUsed } from "../runtime/memory";
 import { unavailable } from "./load";
 
 // Where the day is said is the app's own time formatters (src/app/time.ts); the pages keep importing it from here.
@@ -19,31 +19,36 @@ export { dayText };
  *  - `check`: facts whose source changed, with Still true and Correct; any state this app does not know is here too, so a fact
  *    is never shown as used on a guess.
  *  - `waiting`: what a customer said, with "It's true".
- *  - `overruled`: the side of a disagreement the owner did not pick, kept until they forget it. */
+ *  - `overruled`: the side of a disagreement the owner did not pick, kept until they forget it.
+ *  - `notUsed`: facts the team keeps and does not use for their words, whatever their state (item 378: a fact kept before item
+ *    364 that looks like it holds a password or a PIN, a card number or a full ID number), each with the reason and Forget.
+ *    One side of a disagreement stays beside its other side, which the owner can still pick, and says the reason there. */
 export interface FactGroups {
   known: MemoryFact[];
   pairs: [MemoryFact, MemoryFact][];
   check: MemoryFact[];
   waiting: MemoryFact[];
   overruled: MemoryFact[];
+  notUsed: MemoryFact[];
 }
 
 export function groupFacts(facts: readonly MemoryFact[]): FactGroups {
   const byId = new Map(facts.map((f) => [f.id, f]));
-  const groups: FactGroups = { known: [], pairs: [], check: [], waiting: [], overruled: [] };
+  const groups: FactGroups = { known: [], pairs: [], check: [], waiting: [], overruled: [], notUsed: [] };
   const paired = new Set<string>();
   for (const f of facts) {
-    if (f.status === "confirmed") groups.known.push(f);
-    else if (f.status === "waiting") groups.waiting.push(f);
-    else if (f.status === "overruled") groups.overruled.push(f);
-    else if (f.status === "disputed") {
+    if (f.status === "disputed") {
       if (paired.has(f.id)) continue;
       const other = f.disputes === null ? undefined : byId.get(f.disputes);
       if (other && other.id !== f.id && other.status === "disputed" && other.disputes === f.id) {
         groups.pairs.push([f, other]);
         paired.add(other.id);
-      } else groups.check.push(f);
-    } else groups.check.push(f);
+      } else (f.notUsed !== null ? groups.notUsed : groups.check).push(f);
+    } else if (f.notUsed !== null) groups.notUsed.push(f);
+    else if (f.status === "confirmed") groups.known.push(f);
+    else if (f.status === "waiting") groups.waiting.push(f);
+    else if (f.status === "overruled") groups.overruled.push(f);
+    else groups.check.push(f);
   }
   return groups;
 }
@@ -107,6 +112,8 @@ export type MemoryAction =
   | { type: "begin" }
   | { type: "done"; what: "remember" | "confirm" | "pick" | "correct" | "forget" }
   | { type: "failed"; message: string }
+  /** the question's own request was refused, so nothing is left to answer: the question closes, and the words say why */
+  | { type: "closed"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
 
@@ -136,6 +143,10 @@ export function memoryReduce(s: MemoryUi, a: MemoryAction): MemoryUi {
           : { ...s, ask: null, busy: false, error: null };
     case "failed":
       return { ...s, busy: false, error: a.message };
+    // Unlike a refusal of the yes, nothing is left to try again (the fact is gone, or its words changed since the question
+    // asked about them): the question closes, and its words stay to say why.
+    case "closed":
+      return { ...s, ask: null, busy: false, error: a.message };
     case "reset":
       return MEMORY_START;
   }
@@ -172,11 +183,28 @@ const KEPT_REFUSALS = new Map<string, Key>([
   ["looks_like_id_number", "memory.refuse.kept_looks_like_id_number"],
 ]);
 
-/** Whether a kept fact's words look like they hold a password, a card number or a full ID number, which memory refuses since
- *  item 364. Such a fact, kept before then, is never picked or confirmed, so the doubt card offers Forget beside it. */
-export function keptLooksPrivate(text: string): boolean {
+/** What a kept fact's words look like they hold, by this build's reading: a password or a PIN, a card number or a full ID number,
+ *  which memory refuses since item 364, or null when they hold none of these (words over 280 characters are not read). Such a
+ *  fact, kept before then, is never picked or confirmed. The doubt card reads a side by it when the API says nothing of the
+ *  side (`notUsed` null, as an API from before item 378 answers), so the side is drawn as one the API names: with the reason,
+ *  Forget in place of Keep this one, and Forget's question for a fact the team does not use. */
+export function keptPrivateReason(text: string): NotUsedReason | null {
   const refused = factTextRefusal(text);
-  return refused !== null && KEPT_REFUSALS.has(refused);
+  return refused === null || refused === "invalid_text" ? null : refused;
+}
+
+/** Whether a kept fact's words look like they hold a password, a card number or a full ID number (`keptPrivateReason`). */
+export function keptLooksPrivate(text: string): boolean {
+  return keptPrivateReason(text) !== null;
+}
+
+/** Why the team does not use a fact it keeps (item 378), as the page says it beside the fact: what its words look like they hold,
+ *  that the team keeps it but cannot use it, and that Forget is the way to remove it. These are the words a refused "It's true"
+ *  says of the same fact, since they say the same. A reason this build does not know says only that the fact is kept and not
+ *  used, never that it is used. */
+export function notUsedText(reason: MemoryNotUsed): string {
+  const key = reason === "other" ? undefined : KEPT_REFUSALS.get(reason);
+  return t(key ?? "memory.notUsed.other");
 }
 
 export function refusalText(code: string, message: string, aboutFact = true): string {
@@ -277,12 +305,21 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
   if (kept) return { facts: [...facts], action: { type: "failed", message: t(kept) }, reread: false };
   if (todo.what === "pick") return pickFailed(facts, done.code);
   const gone = done.code === "not_found" && todo.what !== "remember";
-  return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action: { type: "failed", message: done.message }, reread: MOVED_ON.has(done.code) };
+  // A Forget that finds its fact gone has nothing left to ask about: its row goes, and its question closes with the words that
+  // say so, rather than stay open on a fact the list no longer has. Any other refusal keeps the question open, to try again.
+  const action: MemoryAction = gone && todo.what === "forget" ? { type: "closed", message: done.message } : { type: "failed", message: done.message };
+  return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action, reread: MOVED_ON.has(done.code) };
 }
 
 /** The codes that leave it unknown whether a change was made: the request may have reached the API and its answer was lost, or
  *  the answer could not be read. */
 const OUTCOME_UNKNOWN = new Set(["unavailable", "offline", "internal"]);
+
+/** Whether a Forget question whose own request failed with `code` stays open on a new request, so that the next press asks
+ *  again (item 364b): only when that request got no answer the page could read (`OUTCOME_UNKNOWN`), which another try may
+ *  get. A refusal (the fact's words changed since they were shown, the shop is no longer the owner's, words of a shape the
+ *  API takes no request for) would be refused again for the same words, so that question closes instead. */
+export const asksAgain = (code: string | undefined): boolean => code !== undefined && OUTCOME_UNKNOWN.has(code);
 
 /** A pick that did not go (item 237w). Refused, nothing changed: both sides stay in doubt, exactly as they were, with a line
  *  saying so and the two choices still there to try again. Its answer lost: it is not said to be done or undone, the line says

@@ -1,12 +1,14 @@
 import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BACKFILL_TASKS, indexRequest, STALE_AFTER_MS } from "../src/approval-index";
+import { BACKFILL_TASKS, endAsksOnRemovalSync, indexRequest, STALE_AFTER_MS } from "../src/approval-index";
 import worker, { type Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
+import { endRemovedAsks } from "../src/member-asks";
 import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall, tenantDelete, tenantPrune, tenantStub } from "../src/tenant-data";
 import { adminFetch, tenantSession, trustedTaskPut } from "./authenticated-fixtures";
 import { joinHelper, plantRequest, setupShop, shopTask } from "./people-fixtures";
+import { namespaceWith, withObjectBinding } from "./object-bindings";
 
 // The shop's approval lookup (approval-index.ts; docs/pilot-api.md, "How the shop's approvals are found"): which task
 // holds each approval-core request, which may still be open, and the settled ones newest first. Through the real Worker
@@ -182,41 +184,6 @@ async function forgetLookup(tenant: string): Promise<void> {
   });
 }
 
-/// Runs `body` with one object's own binding swapped, as when that object's call to another fails, and puts the
-/// original back.
-async function withObjectBinding<T>(stub: DurableObjectStub, binding: "TASK" | "TENANT", replacement: unknown,
-  body: () => Promise<T>): Promise<T> {
-  let original: unknown;
-  await runInDurableObject(stub, (instance) => {
-    const object = instance as unknown as { env: Record<string, unknown> };
-    original = object.env;
-    object.env = { ...object.env, [binding]: replacement };
-  });
-  try {
-    return await body();
-  } finally {
-    await runInDurableObject(stub, (instance) => {
-      (instance as unknown as { env: unknown }).env = original;
-    });
-  }
-}
-
-/// A namespace that hands every call to the real one, except those `answer` takes over.
-function namespaceWith(binding: "TASK" | "TENANT",
-  answer: (request: Request, id: DurableObjectId, real: () => Promise<Response>) => Promise<Response> | null) {
-  const namespace = bindings[binding];
-  return {
-    idFromName: (name: string) => namespace.idFromName(name),
-    get: (id: DurableObjectId) => {
-      const stub = namespace.get(id);
-      return { fetch: (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = new Request(input, init);
-        return answer(request, id, () => stub.fetch(request)) ?? stub.fetch(request);
-      } };
-    },
-  };
-}
-
 /// The requests newest asked first, then by id, as the approvals list orders them, from their records in their tasks.
 async function newestFirst(tenant: string, made: { id: string; taskId: string }[]) {
   const asked = await Promise.all(made.map(async (item) => {
@@ -322,7 +289,8 @@ describe("a request's entry, written before it opens", () => {
     const reply = await proposeReply(tenant, taskId, "a reply");
     const { requestId } = await workerAsks(tenant, taskId);
     for (const id of [reply.id, requestId]) {
-      expect(await lookupValue(tenant, `appr:${tenant}:${id}`)).toEqual({ taskId, at: expect.any(Number) });
+      // Neither is a team member's ask (item 373): a reply no routine claimed, and an executor that is no member.
+      expect(await lookupValue(tenant, `appr:${tenant}:${id}`)).toEqual({ taskId, at: expect.any(Number), asker: null });
       expect(await lookupValue(tenant, `appr-open:${tenant}:${id}`)).toBe(taskId);
     }
     // A proposal no request decides has no entry.
@@ -714,6 +682,17 @@ describe("deleting a shop", () => {
     const done = await proposeReply(tenant, taskId, "done");
     await decideInTask(tenant, taskId, done.id);
     expect(ids((await list(headers, "state=open")).body.approvals)).toEqual([open.id]);
+    // A removal's outbox and the sweep's place in it go too (item 373): Nam asks, is removed, and one sweep step reads
+    // the outbox (the task holds no such request, so the record stays named) and moves the place past it.
+    const asked = await tenantCall(bindings, tenant, "/approvals/asked", { method: "POST",
+      headers: { "content-type": "application/json", "x-approvals": "1" },
+      body: JSON.stringify({ tenant, requestId: crypto.randomUUID(), taskId, member: "nam" }) });
+    expect(asked.status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, tenant), (_instance, state) => {
+      expect(endAsksOnRemovalSync(state.storage.kv, tenant, "nam", [], Date.now())).toBe(1);
+    });
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await lookupKeys(tenant)).toEqual(expect.arrayContaining([`appr-end-turn:${tenant}`]));
     expect((await lookupKeys(tenant)).length).toBeGreaterThan(3);
 
     const deleted = await tenantDelete(bindings, tenant);

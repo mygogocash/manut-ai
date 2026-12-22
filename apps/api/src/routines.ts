@@ -35,8 +35,9 @@
 
 import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
-import type { Fact } from "@manut/shop-memory";
+import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
+import { endRemovedAsks } from "./member-asks";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
@@ -50,7 +51,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ADD_ID, PRESS_ID, ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ADD_ID, createFingerprintDigest, PRESS_ID, RECENT_RUNS_LIMIT, ROUTINE_ID } from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -133,7 +134,7 @@ const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; opt
 };
 
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
-const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
+const SESSION_ROUTES = new Set(["GET /v1/routines", "GET /v1/routines/runs", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
   "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face",
   "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
@@ -186,6 +187,7 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
+  if (route === "GET /v1/routines/runs") return listRoutineRuns(env, tenant, url.searchParams.get("routineId"));
   if (!body) return listRoutines(env, tenant, true);
   if (REMOVAL_FIELDS[route]) {
     return ownerRemoval(route, env, tenant, body, { owner: caller.accountId ?? OWNER_SESSION,
@@ -214,6 +216,11 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     }
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // The removed member's asks end now (item 373): the removal named them in its outbox in the same write, and this
+    // first step of the sweep withdraws them before the answer, so the app's next read shows them ended. A step cut off
+    // changes nothing of the answer: the outbox keeps what it did not reach, the next approvals read sweeps it, and a
+    // decision on one of them withdraws it first (member-asks.ts).
+    if (response.ok && memberRoute.path === "/routines/team/remove") await endRemovedAsks(env, tenant);
     // A change of members answers the team as every team read shows it, preserving `alreadyAddedByThisRequest` on an
     // idempotent `addId` replay so the caller knows its own earlier try succeeded rather than another device winning.
     return json(
@@ -378,6 +385,18 @@ async function change(route: string, env: RoutineEnv, tenant: string, body: Reco
   return json({ error: "not_found" }, 404);
 }
 
+/// `GET /v1/routines/runs?routineId=`: the last `RECENT_RUNS_LIMIT` (10) runs of one routine, newest first, for its owner
+/// (item 365; storage keeps up to 30). Refused 404 when the routine does not belong to this shop.
+async function listRoutineRuns(env: RoutineEnv, tenant: string, routineId: string | null): Promise<Response> {
+  const answer = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId)) return answer({ error: "invalid_request" }, 400);
+  const state = await readRoutines(env, tenant);
+  if (!state) return answer({ error: "routines_unavailable" }, 503);
+  if (!state.routines.some((routine) => routine.id === routineId)) return answer({ error: "not_found" }, 404);
+  const runs = state.recentRuns?.[routineId];
+  return answer({ routineId, runs: Array.isArray(runs) ? runs.slice(0, RECENT_RUNS_LIMIT) : [] });
+}
+
 /// The shop's routines and team. For the shop's own session (`withQuestions`) the read also lists what Buddy has still to
 /// ask the owner, so the app asks for nothing more each minute: the operator's read keeps the answer it always had, since
 /// the console reads the questions with their answers from its own route (`GET /v1/admin/questions`).
@@ -457,27 +476,132 @@ async function readFace(env: RoutineEnv, tenant: string, member: string | null):
   }
 }
 
-const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
 
-/// A routine, switched on. Its clock is written first (routine-setup.ts, the module note).
+/// A routine, switched on by default, or paused as a draft (`draft: true`) with no clock written until the owner turns
+/// it on. An active routine checks any supplied `createId` in the ledger first (so replays succeed during a clock outage
+/// and write no orphan clock), then writes its clock before the store write (routine-setup.ts, the module note).
 async function createRoutine(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
   Promise<Response> {
   if (!Object.keys(body).every((key) => NEW_ROUTINE_FIELDS.includes(key))) return json({ error: "invalid_request" }, 400);
+  if (Object.hasOwn(body, "draft") && body.draft !== true) return json({ error: "invalid_request" }, 400);
+  if (Object.hasOwn(body, "createId") && (typeof body.createId !== "string" || !ADD_ID.test(body.createId))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const isDraft = body.draft === true;
+  const createId = typeof body.createId === "string" ? body.createId : undefined;
   const nowMs = Date.now();
-  const built = buildRoutine(body, { nowMs, paused: false });
+  const built = buildRoutine(body, {
+    nowMs,
+    paused: isDraft,
+    ...(isDraft ? { pausedReason: "draft" as const } : {}),
+    ...(createId !== undefined ? { createId } : {}),
+  });
   if (!built.ok) return json({ error: built.error }, 400);
-  if (!(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
-  return routineAnswer(await routineWrite(env, tenant, "/routines/create", { routine: built.routine, actor }), nowMs);
+  if (!isDraft && createId !== undefined) {
+    const fingerprint = await createFingerprintDigest(built.routine);
+    let lookup: Response;
+    try {
+      lookup = await tenantCall(
+        env,
+        tenant,
+        `/routines/create-id?tenant=${enc(tenant)}&createId=${enc(createId)}&fingerprint=${enc(fingerprint)}`,
+      );
+    } catch {
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    if (lookup.status === 409) {
+      await lookup.body?.cancel();
+      return json({ error: "create_id_reused" }, 409);
+    }
+    if (!lookup.ok) {
+      await lookup.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    const existing = (await lookup.json().catch(() => null)) as
+      | { found: false }
+      | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[] }
+      | null;
+    if (!existing) return json({ error: "routines_unavailable" }, 503);
+    if ("routine" in existing) {
+      return json({ routine: routineView(existing.routine, existing.team, existing.lastRun, nowMs, existing.recentRuns) });
+    }
+  }
+  if (!isDraft && !(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
+  const response = await routineWrite(env, tenant, "/routines/create", {
+    routine: built.routine,
+    actor,
+    ...(createId !== undefined ? { createId } : {}),
+  });
+  if (!response) return json({ error: "routines_unavailable" }, 503);
+  const parsed = (await response.json().catch(() => null)) as
+    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[]; error?: undefined }
+    | { error: string }
+    | null;
+  if (!parsed) return json({ error: "routines_unavailable" }, 503);
+  if ("error" in parsed && parsed.error !== undefined) {
+    if ([400, 404, 409].includes(response.status)) {
+      // Confirmed refusal: this freshly generated candidate id was never persisted, so drop its unused clock.
+      if (!isDraft) await removeClock(env, tenant, built.routine.id);
+      return json({ error: parsed.error }, response.status);
+    }
+    return json({ error: "routines_unavailable" }, 503);
+  }
+  const { routine, team, lastRun, recentRuns } = parsed as {
+    routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[];
+  };
+  // Concurrent create won the createId race and this call became a replay: drop the unused candidate clock while keeping
+  // the winning routine's clock intact.
+  if (!isDraft && routine.id !== built.routine.id) {
+    await removeClock(env, tenant, built.routine.id);
+  }
+  return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
+}
+
+/// Removes this draft-resume attempt's token from the clock's `draftTokens` reference set ONLY when a fresh store read
+/// confirms the routine is still paused as a draft. `ScheduleObject` deletes the clock only if `draftTokens` becomes
+/// empty (and never touches a permanent clock), so a concurrent resume attempt's clock is preserved across any ordering.
+async function cleanupDraftClockIfStillDraft(
+  env: RoutineEnv,
+  tenant: string,
+  routineId: string,
+  ifOwnerToken: string,
+): Promise<void> {
+  const latest = await readRoutines(env, tenant);
+  const current = latest?.routines.find((routine) => routine.id === routineId);
+  if (current && current.paused && current.pausedReason === "draft") {
+    await removeClock(env, tenant, routineId, { ifOwnerToken });
+  }
 }
 
 async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor,
   path: "/routines/pause" | "/routines/resume"): Promise<Response> {
   if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return json({ error: "invalid_request" }, 400);
+  if (path === "/routines/pause") {
+    return routineAnswer(await routineWrite(env, tenant, path, { routineId: body.routineId, actor }), Date.now());
+  }
+  // Write the clock before flipping the routine to active (matching create): a failing schedule object returns 503
+  // `clock_unavailable` with the routine still paused, never 200 `{ paused: false }` without a confirmed clock write.
+  const state = await readRoutines(env, tenant);
+  if (!state) return json({ error: "routines_unavailable" }, 503);
+  const target = state.routines.find((routine) => routine.id === body.routineId);
+  if (!target) return json({ error: "not_found" }, 404);
+  if (state.team.members !== null && !state.team.members.includes(target.member)) {
+    return json({ error: "member_off" }, 409);
+  }
+  const wasDraft = target.paused && target.pausedReason === "draft";
+  const attemptToken = wasDraft ? crypto.randomUUID() : undefined;
+  if (!(await ensureClocks(env, tenant, [target], attemptToken ? { ownerToken: attemptToken } : undefined))) {
+    // `ensureClocks` returning false does not prove ScheduleObject persisted nothing before failing to rearm/ack.
+    // Conditionally clean up only if still a paused draft AND the clock still carries this attempt's `ownerToken`.
+    if (attemptToken) await cleanupDraftClockIfStillDraft(env, tenant, target.id, attemptToken);
+    return json({ error: "clock_unavailable" }, 503);
+  }
   const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor });
-  // Turning a routine on makes sure its clock is there, so a routine whose clock was lost runs again once resumed.
-  if (path === "/routines/resume" && answer?.ok) {
-    const { routine } = (await answer.clone().json()) as { routine: StoredRoutine };
-    await ensureClocks(env, tenant, [routine]);
+  // Never delete a clock when `answer` is null (reply lost after the store may have committed). On a confirmed store
+  // error/refusal, delete conditionally by `ifOwnerToken` only after a fresh read confirms the routine is still a draft.
+  if (answer !== null && !answer.ok && attemptToken) {
+    await cleanupDraftClockIfStillDraft(env, tenant, target.id, attemptToken);
   }
   return routineAnswer(answer, Date.now());
 }
@@ -486,7 +610,7 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
 async function routineAnswer(response: Response | null, nowMs: number): Promise<Response> {
   if (!response) return json({ error: "routines_unavailable" }, 503);
   const body = (await response.json().catch(() => null)) as
-    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; error?: undefined }
+    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[]; error?: undefined }
     | { error: string }
     | null;
   if (!body) return json({ error: "routines_unavailable" }, 503);
@@ -494,8 +618,10 @@ async function routineAnswer(response: Response | null, nowMs: number): Promise<
     return [400, 404, 409].includes(response.status) ? json({ error: body.error }, response.status)
       : json({ error: "routines_unavailable" }, 503);
   }
-  const { routine, team, lastRun } = body as { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null };
-  return json({ routine: routineView(routine, team, lastRun, nowMs) });
+  const { routine, team, lastRun, recentRuns } = body as {
+    routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[];
+  };
+  return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
 }
 
 /// The operator's removal (a session's goes through `ownerRemoval`): the routine and its runs go, then its clock
@@ -545,17 +671,24 @@ type QuestionView = {
   id: string;
   text: string;
   /// The answer as the team now knows it: the owner's fact, its words read from what the team knows. `text` is null
-  /// once the owner had the team forget it.
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  /// once the owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it,
+  /// because its words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number
+  /// (item 378, as on the memory routes' facts): the kind, never the words, so the console can say the answer is kept and
+  /// not used rather than show it as what the team knows.
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: NotUsedReason } | null;
 };
 
 function questionView(question: Question, facts: readonly Fact[]): QuestionView {
-  const fact = question.factId === undefined ? undefined : facts.find((candidate) => candidate.id === question.factId);
+  if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
+  const fact = facts.find((candidate) => candidate.id === question.factId);
+  // Worked out from the words each time, as memory.ts's `shown` does, so it never disagrees with what workers are handed
+  // (`usable`). Words that are not text are left as they came and say nothing.
+  const reason = typeof fact?.text === "string" ? notUsedReason({ text: fact.text }) : null;
   return {
     id: question.id,
     text: question.text,
-    answer: question.factId === undefined ? null
-      : { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" },
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "",
+      ...(reason ? { notUsed: reason } : {}) },
   };
 }
 
@@ -868,7 +1001,8 @@ type AllowedReply =
 ///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
 ///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
 ///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
-///    owner, who gets its card on LINE as for any proposed reply.
+///    owner, who gets its card on LINE as for any proposed reply, unless a removal of its member names it (owner-line.ts
+///    `pushCard`).
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,

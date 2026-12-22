@@ -33,7 +33,9 @@ import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/
 import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
+import { endAsksOnRemovalSync, type AskerAnswer, type Asking } from "./approval-index";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
+import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
@@ -42,6 +44,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { TEAM_ROSTER } from "./team-roster";
 import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
 
@@ -49,8 +52,12 @@ const MAX_BODY_BYTES = 64 * 1024;
 /// The most routines a shop keeps. Far above what a small shop schedules, and it keeps the one record small.
 // @public The web routine contract tests read this declaration by name from the raw source.
 export const MAX_ROUTINES = 50;
-/// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
-const RUNS_KEPT = 30;
+/// Client create ids kept per shop for idempotent `POST /v1/routines` retries, matching `pastAddIds` for team adds.
+export const CREATE_IDS_KEPT = 32;
+/// Runs kept per routine in storage. The audit log keeps every run's outcome for longer.
+export const RUNS_KEPT = 30;
+/// Runs exposed when opening a routine (item 365, docs/design/redesign/flows/more.md: last 10 runs).
+export const RECENT_RUNS_LIMIT = 10;
 /// How long a press of Run it again may be answered, measured from the `pressedAt` its client sent with it. A press older
 /// than this is refused `press_expired` before anything else is read, and its record is kept at least this long, so every
 /// press inside its time is either the same press (answered from its record) or a new one, and none starts a job twice
@@ -71,7 +78,8 @@ export const PRESSES_KEPT = 200;
 /// outcome is unknown, not "still working", and refusing every later press for ever would be saying more than is known.
 /// The run itself is left as it is, `running`, because nothing here knows how it ended.
 export const RUN_HOLDS_PRESS_MS = 30 * 60 * 1000;
-const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+/// The roster (team-roster.ts), the one list of members every part of the backend reads.
+const MEMBERS: readonly WorkerMember[] = TEAM_ROSTER;
 /// The name each member goes by, as the removal approval names the member the owner was asked about.
 const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
 /// Ids this backend mints for routines (`rt-` and a sortable id): no colon, so one routine's run keys never share a
@@ -88,6 +96,13 @@ export const PRESS_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM: AuditActor = { kind: "system" };
 
+/// Why a routine is currently off without being paused by hand: `"member_removed"` when its team member left
+/// (item 365), or `"draft"` when saved as a draft routine before the owner turns it on (#1126).
+export type RoutinePausedReason = "member_removed" | "draft";
+
+/// Partial delivery progress for a run that sent to several recipients (item 365: "2 of 3 sent").
+export type RunProgress = { sent: number; total: number };
+
 export type StoredRoutine = {
   id: string;
   name: string;
@@ -99,6 +114,11 @@ export type StoredRoutine = {
   member: WorkerMember;
   /// Off: its runs are skipped and say so. A template's routines start this way.
   paused: boolean;
+  /// Set when the system turned the routine off (for example, when its team member was removed), so the app says why
+  /// it is off. Cleared when the owner switches the routine back on.
+  pausedReason?: RoutinePausedReason;
+  /// Optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126).
+  createId?: string;
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
@@ -174,6 +194,8 @@ export type RoutineRun = {
   member: WorkerMember;
   /// The job's task, for a run that started one.
   taskId?: string;
+  /// Partial delivery progress when a run sent to several recipients (item 365).
+  progress?: RunProgress;
   /// When the run was last written.
   at: string;
   /// The owner's press that started it (Run it again, item 237t), so the same press sent twice answers this run and
@@ -218,6 +240,8 @@ const keys = {
   allPresses: (tenant: string) => `routine-press:${enc(tenant)}:`,
   face: (tenant: string, member: WorkerMember) => `team-face:${enc(tenant)}:${member}`,
   allFaces: (tenant: string) => `team-face:${enc(tenant)}:`,
+  /// Bounded list of the newest `CREATE_IDS_KEPT` client create ids for idempotent `POST /v1/routines` retries.
+  createIds: (tenant: string) => `routine-create-ids:${enc(tenant)}`,
   /// Whole seconds, base 36 and fixed width, so a routine's runs list in the order of their instants.
   run: (tenant: string, routineId: string, instantMs: number) =>
     `routine-run:${enc(tenant)}:${routineId}:${Math.floor(instantMs / 1000).toString(36).padStart(9, "0")}`,
@@ -285,6 +309,25 @@ export function heldFor(team: Team, member: WorkerMember): "team_paused" | "memb
   return pause;
 }
 
+/// Who an ask about to open is, for the approval lookup's write (approval-index.ts `POST /approvals/asked`, item 373):
+/// the team member whose attempt asks, or the member whose routine claimed a night reply. An executor that is no team
+/// member (the operator's own) and a reply no routine claimed are no member's ask. It is refused when that member is off
+/// the team now (`member_off`), and when the routine a claim names is gone (`routine_gone`): the owner deleted it while
+/// its member drafted, so whose ask it is can no longer be known, and an ask opened as nobody's would outlive the
+/// member's removal. It runs in the lookup's transaction, in the object this store keeps the team in, so it is ordered
+/// with every removal and every deletion.
+export function askerOn(kv: SyncKvStorage, tenant: string, asking: Asking): AskerAnswer {
+  const state = readState(kv, tenant);
+  let member = asking.member;
+  if (asking.routineId !== undefined) {
+    const routine = state.routines.find((candidate) => candidate.id === asking.routineId);
+    if (routine === undefined) return { refused: "routine_gone" };
+    member = routine.member;
+  }
+  if (!isMember(member)) return { asker: null };
+  return memberOn(state.team, member) ? { asker: member } : { refused: "member_off" };
+}
+
 /// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a
 /// running job of the member stops for at its next safe point (job-flow.ts `pausedStop`, item 239), so a member paused
 /// alone stops exactly as Pause everyone stops every member. `member` is an attempt's executor, which may be no worker
@@ -319,12 +362,49 @@ function isMember(value: unknown): value is WorkerMember {
 /// rule included), a member, and only the fields a stored routine has.
 function isStoredRoutine(value: unknown): value is StoredRoutine {
   if (!isRecord(value)) return false;
-  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "createdAt", "template"];
+  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "pausedReason", "createId", "createdAt", "template"];
   if (!Object.keys(value).every((key) => allowed.includes(key))) return false;
   return typeof value.id === "string" && ROUTINE_ID.test(value.id) && checkRoutine(value) === null &&
-    isMember(value.member) && typeof value.paused === "boolean" && typeof value.createdAt === "string" &&
+    isMember(value.member) && typeof value.paused === "boolean" &&
+    (value.pausedReason === undefined ||
+      (value.paused === true && (value.pausedReason === "member_removed" || value.pausedReason === "draft"))) &&
+    (value.createId === undefined || (typeof value.createId === "string" && ADD_ID.test(value.createId))) &&
+    typeof value.createdAt === "string" &&
     Number.isFinite(Date.parse(value.createdAt)) &&
     (value.template === undefined || (typeof value.template === "string" && SHORT_ID.test(value.template)));
+}
+
+type CreateIdRecord = { id: string; routineId: string; fingerprint: string };
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/// Canonical serialization of a routine's semantic creation payload before hashing.
+function createFingerprintInput(routine: StoredRoutine): string {
+  const trigger =
+    routine.trigger.kind === "weekly"
+      ? { kind: "weekly", weekdays: [...new Set(routine.trigger.weekdays)].sort((a, b) => a - b), at: routine.trigger.at }
+      : routine.trigger.kind === "daily"
+        ? { kind: "daily", at: routine.trigger.at }
+        : routine.trigger.kind === "monthly"
+          ? { kind: "monthly", day: routine.trigger.day, at: routine.trigger.at }
+          : routine.trigger.kind === "window"
+            ? { kind: "window", from: routine.trigger.from, to: routine.trigger.to }
+            : { kind: "stockBelow", threshold: routine.trigger.threshold };
+  return JSON.stringify({
+    name: routine.name,
+    action: routine.action,
+    trigger,
+    timeZone: routine.timeZone,
+    asksFirst: routine.asksFirst,
+    member: routine.member,
+    paused: routine.paused,
+    pausedReason: routine.pausedReason ?? null,
+  });
+}
+
+/// SHA-256 hex digest of a routine's semantic creation payload so `routine-create-ids:<tenant>` never stores plain
+/// routine names (which would otherwise linger after a routine is deleted).
+export function createFingerprintDigest(routine: StoredRoutine): Promise<string> {
+  return sha256Hex(createFingerprintInput(routine));
 }
 
 /// The audit entry for a change, by the actor the Worker named (the system when it named none). An actor the log
@@ -343,9 +423,15 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
     const kv = storage.kv;
     if (route === "GET /routines") {
       const state = readState(kv, tenant);
-      const lastRuns = state.routines.flatMap((routine) =>
-        [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: 1 })].map(([, run]) => run));
-      return json({ ...state, lastRuns });
+      const recentRuns: Record<string, RoutineRun[]> = {};
+      const lastRuns: RoutineRun[] = [];
+      for (const routine of state.routines) {
+        const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: RECENT_RUNS_LIMIT })]
+          .map(([, run]) => run);
+        recentRuns[routine.id] = runs;
+        if (runs[0]) lastRuns.push(runs[0]);
+      }
+      return json({ ...state, lastRuns, recentRuns });
     }
     if (route === "GET /routines/face") {
       const member = url.searchParams.get("member");
@@ -358,15 +444,49 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
     if (route === "GET /routines/runs") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
-      return json({ runs: [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run) });
+      const rawLimit = url.searchParams.get("limit");
+      let limit: number | undefined;
+      if (rawLimit !== null) {
+        if (!/^\d{1,3}$/.test(rawLimit)) return json({ error: "invalid_request" }, 400);
+        const parsed = Number(rawLimit);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > RUNS_KEPT) return json({ error: "invalid_request" }, 400);
+        limit = parsed;
+      }
+      const listOptions = limit === undefined
+        ? { prefix: keys.runs(tenant, routineId), reverse: true }
+        : { prefix: keys.runs(tenant, routineId), reverse: true, limit };
+      return json({ runs: [...kv.list<RoutineRun>(listOptions)].map(([, run]) => run) });
     }
     // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
-    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
+    // a night reply's settle, as the last read before it (task-object.ts `settleByAllowance`), so an owner's Turn off
+    // that this object has written stops any settle that reads after it. A routine whose member is off the team has none
+    // that holds (item 373): its member's asks end at the removal, so no settle that reads this after the removal goes
+    // out under its allowance, whatever the outbox's sweep has reached. A settle that read this before the removal may
+    // still go just after it, as a decision that read first may (member-asks.ts), and so may one whose read of the
+    // outbox came before the removal if the member is added again before this read.
     if (route === "GET /routines/allowance") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
-      const routine = readState(kv, tenant).routines.find((candidate) => candidate.id === routineId);
-      return json({ allowance: routine ? activeAllowance(routine) : null });
+      const state = readState(kv, tenant);
+      const routine = state.routines.find((candidate) => candidate.id === routineId);
+      return json({ allowance: routine && memberOn(state.team, routine.member) ? activeAllowance(routine) : null });
+    }
+    if (route === "GET /routines/create-id") {
+      const createId = url.searchParams.get("createId") ?? "";
+      const fingerprint = url.searchParams.get("fingerprint") ?? "";
+      if (!ADD_ID.test(createId) || !SHA256_HEX.test(fingerprint)) return json({ error: "invalid_request" }, 400);
+      const records = kv.get<CreateIdRecord[]>(keys.createIds(tenant)) ?? [];
+      const prior = records.find((record) => record.id === createId);
+      if (!prior) return json({ found: false });
+      if (prior.fingerprint === fingerprint) {
+        const state = readState(kv, tenant);
+        const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+        if (existing) {
+          const hit = changed(kv, tenant, state, existing);
+          return json(hit.body, hit.status);
+        }
+      }
+      return json({ error: "create_id_reused" }, 409);
     }
     if (route === "GET /routines/export") {
       const faces = [...kv.list<string>({ prefix: keys.allFaces(tenant) })].map(([key, data]) =>
@@ -392,7 +512,19 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
   }
   const write = WRITES[route];
   if (!write) return json({ error: "not_found" }, 404);
-  const answer = storage.transactionSync(() => write(storage.kv, tenant, body, actor));
+  // Compute the SHA-256 createId digest asynchronously before entering the synchronous transaction, never trusting any
+  // caller-supplied digest field.
+  const writeBody =
+    route === "POST /routines/create"
+      ? {
+          ...body,
+          createDigest:
+            isStoredRoutine(body.routine) && typeof body.createId === "string" && ADD_ID.test(body.createId)
+              ? await createFingerprintDigest(body.routine)
+              : undefined,
+        }
+      : body;
+  const answer = storage.transactionSync(() => write(storage.kv, tenant, writeBody, actor));
   return json(answer.body, answer.status);
 }
 
@@ -402,22 +534,26 @@ type Write = (kv: SyncKvStorage, tenant: string, body: Record<string, unknown>, 
 const ok = (body: unknown): Answer => ({ status: 200, body });
 const refuse = (status: number, error: string): Answer => ({ status, body: { error } });
 
-/// A routine as a change answers it: with the team and its latest run, which its view needs.
+/// A routine as a change answers it: with the team, its latest run and up to `RECENT_RUNS_LIMIT` recent runs.
 function changed(kv: SyncKvStorage, tenant: string, state: RoutineState, routine: StoredRoutine): Answer {
-  const [latest] = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: 1 })];
-  return ok({ routine, team: state.team, lastRun: latest ? latest[1] : null });
+  const recentRuns = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: RECENT_RUNS_LIMIT })]
+    .map(([, run]) => run);
+  return ok({ routine, team: state.team, lastRun: recentRuns[0] ?? null, recentRuns });
 }
 
-/// A change to one routine: the routine named by `routineId`, changed by `change`, which answers the new routine, or
-/// the same object when nothing changed (then nothing is written and nothing is logged).
-function changeRoutine(action: "routine.paused" | "routine.resumed", change: (routine: StoredRoutine) => StoredRoutine): Write {
+/// A change to one routine: the routine named by `routineId`, changed by `change`, which answers the new routine, a
+/// refusal when the change cannot happen (for example resuming a routine whose member is off the team), or the same
+/// object when nothing changed (then nothing is written and nothing is logged).
+function changeRoutine(action: "routine.paused" | "routine.resumed",
+  change: (routine: StoredRoutine, state: RoutineState) => StoredRoutine | Answer): Write {
   return (kv, tenant, body, actor) => {
     if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     const index = state.routines.findIndex((routine) => routine.id === body.routineId);
     const before = state.routines[index];
     if (!before) return refuse(404, "not_found");
-    const after = change(before);
+    const after = change(before, state);
+    if ("status" in after) return after;
     if (after === before) return changed(kv, tenant, state, before);
     state.routines[index] = after;
     kv.put(keys.state(tenant), state);
@@ -520,21 +656,57 @@ function removal(kv: SyncKvStorage, route: string, tenant: string, body: Record<
 }
 
 const WRITES: Readonly<Record<string, Write>> = {
-  /// `{ routine }`: a routine the Worker built through routine-rules' `createRoutine`.
+  /// `{ routine, createId? }`: a routine the Worker built through routine-rules' `createRoutine`. When `createId` is
+  /// supplied, replaying the same id with the same body returns the existing routine without creating a duplicate, while
+  /// reusing the id with a different body (or after deletion) is refused `409 create_id_reused`. The newest 32 ids are kept
+  /// as SHA-256 digests so deleted routine names never linger in storage.
   "POST /routines/create": (kv, tenant, body, actor) => {
     if (!isStoredRoutine(body.routine)) return refuse(400, "invalid_request");
+    const { createId, createDigest } = body;
+    if (createId !== undefined && (typeof createId !== "string" || !ADD_ID.test(createId))) {
+      return refuse(400, "invalid_request");
+    }
+    if (createId !== undefined && (typeof createDigest !== "string" || !SHA256_HEX.test(createDigest))) {
+      return refuse(400, "invalid_request");
+    }
     const routine = body.routine;
+    if (routine.createId !== createId) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
+    const fingerprint = typeof createDigest === "string" ? createDigest : "";
+    const createRecords = createId !== undefined ? (kv.get<CreateIdRecord[]>(keys.createIds(tenant)) ?? []) : null;
+    if (createId !== undefined && createRecords !== null) {
+      const prior = createRecords.find((record) => record.id === createId);
+      if (prior) {
+        if (prior.fingerprint === fingerprint) {
+          const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+          if (existing) return changed(kv, tenant, state, existing);
+        }
+        return refuse(409, "create_id_reused");
+      }
+    }
     if (state.routines.some((existing) => existing.id === routine.id)) return refuse(409, "already_exists");
     if (state.routines.length >= MAX_ROUTINES) return refuse(409, "full");
     state.routines.push(routine);
     kv.put(keys.state(tenant), state);
+    if (createId !== undefined && createRecords !== null) {
+      kv.put(keys.createIds(tenant), [...createRecords, { id: createId, routineId: routine.id, fingerprint }].slice(-CREATE_IDS_KEPT));
+    }
     audit(kv, tenant, actor, { action: "routine.created", subject: { routineId: routine.id }, outcome: "ok" });
     return changed(kv, tenant, state, routine);
   },
 
-  "POST /routines/pause": changeRoutine("routine.paused", (routine) => routine.paused ? routine : { ...routine, paused: true }),
-  "POST /routines/resume": changeRoutine("routine.resumed", (routine) => routine.paused ? { ...routine, paused: false } : routine),
+  "POST /routines/pause": changeRoutine("routine.paused", (routine) => {
+    if (routine.paused) return routine;
+    const { pausedReason: _cleared, ...rest } = routine;
+    return { ...rest, paused: true };
+  }),
+  "POST /routines/resume": changeRoutine("routine.resumed", (routine, state) => {
+    // A routine whose member is not on the team stays off until that member is added back (item 365).
+    if (!memberOn(state.team, routine.member)) return refuse(409, "member_off");
+    if (!routine.paused) return routine;
+    const { pausedReason: _cleared, ...rest } = routine;
+    return { ...rest, paused: false };
+  }),
 
   /// `{ routineId, role, grantedBy, nowMs }`: the owner turns on night order-status replies without asking on one reply
   /// routine (item 237j). approval-core's `grantAllowance` decides it, so a helper (`role`), a routine that does not reply
@@ -775,8 +947,11 @@ const WRITES: Readonly<Record<string, Write>> = {
   }),
 
   /// `{ member, approval, owner, ownerSessionHash? }`: the member leaves the team, only with a yes for exactly this member,
-  /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted: its routines stay
-  /// and skip their runs as `member_off` until the owner adds it again, and its past work stays where it is.
+  /// and the yes is consumed in the same write, so it removes once. Nothing of the member's is deleted, and its past work
+  /// stays where it is; any enabled routine owned by the removed member turns off automatically with `pausedReason:
+  /// "member_removed"` in the same transaction so the app displays why it is off (item 365). The member's asks that may
+  /// still be open are named in the approval lookup's outbox in the same transaction too (item 373, member-asks.ts), so
+  /// they end even when the sweep the Worker runs next is cut off.
   "POST /routines/team/remove": (kv, tenant, body, actor) => withOwner(kv, tenant, body, (owner, now) => {
     if (!isMember(body.member) || typeof body.approval !== "string") return refuse(400, "invalid_request");
     const member = body.member;
@@ -795,8 +970,22 @@ const WRITES: Readonly<Record<string, Write>> = {
       ...(nextAddIds && Object.keys(nextAddIds).length > 0 ? { addIds: nextAddIds } : {}),
       members: membersWith(state.team, member, false),
     };
+    // Turn off the removed member's enabled routines atomically with the removal so they never keep running and skipping
+    // as `member_off`, while routines the owner already paused by hand keep their own paused state.
+    const disabledRoutines: string[] = [];
+    state.routines = state.routines.map((routine) => {
+      if (routine.member !== member || routine.paused) return routine;
+      disabledRoutines.push(routine.id);
+      return { ...routine, paused: true, pausedReason: "member_removed" };
+    });
     kv.put(keys.state(tenant), state);
+    // Every routine of the member's, paused or not, since a night reply any of them claimed is the member's ask.
+    endAsksOnRemovalSync(kv, tenant, member,
+      state.routines.filter((routine) => routine.member === member).map((routine) => routine.id), now);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
+    for (const routineId of disabledRoutines) {
+      audit(kv, tenant, actor, { action: "routine.paused", subject: { routineId }, reason: "member_removed", outcome: "ok" });
+    }
     return ok({ team: state.team });
   }),
 
@@ -917,10 +1106,20 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ outcome: "settled", run } satisfies ClaimAnswer);
   },
 
-  /// `{ routineId, instant, status, reason?, taskId?, nowMs }`: how a claimed run's job ended. A run that already
-  /// ended is answered as it is, so a retried finish changes nothing.
+  /// `{ routineId, instant, status, reason?, taskId?, progress?, nowMs }`: how a claimed run's job ended. A run that
+  /// already ended is answered as it is, so a retried finish changes nothing.
   "POST /routines/finish": (kv, tenant, body) => {
-    const { routineId, instant, status, reason, taskId, nowMs } = body;
+    const { routineId, instant, status, reason, taskId, progress, nowMs } = body;
+    let cleanProgress: RunProgress | undefined;
+    if (progress !== undefined) {
+      if (!isRecord(progress) || !Object.keys(progress).every((key) => key === "sent" || key === "total") ||
+          typeof progress.sent !== "number" || typeof progress.total !== "number" ||
+          !Number.isSafeInteger(progress.sent) || !Number.isSafeInteger(progress.total) ||
+          progress.total < 1 || progress.sent < 0 || progress.sent > progress.total) {
+        return refuse(400, "invalid_request");
+      }
+      cleanProgress = { sent: progress.sent, total: progress.total };
+    }
     if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(instant) || !isTime(nowMs) ||
         !(status === "done" || status === "failed" || status === "skipped") ||
         !(reason === undefined || (typeof reason === "string" && CODE.test(reason))) ||
@@ -931,7 +1130,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     const run = kv.get<RoutineRun>(key);
     if (!run) return refuse(404, "not_found");
     if (run.status !== "running") return ok({ run });
-    const ended: RoutineRun = { ...run, status, ...(reason ? { reason } : {}), ...(taskId ? { taskId } : {}), at: iso(nowMs) };
+    const ended: RoutineRun = { ...run, status, ...(reason ? { reason } : {}), ...(taskId ? { taskId } : {}),
+      ...(cleanProgress ? { progress: cleanProgress } : {}), at: iso(nowMs) };
     kv.put(key, ended);
     auditPutSync(kv, tenant, { actor: SYSTEM, action: "routine.ran", subject: { routineId, ...(taskId ? { taskId } : {}) },
       outcome: status, ...(reason ? { reason } : {}) }, "routine.ran");
@@ -995,7 +1195,7 @@ function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null,
 
 /// Part of the TenantObject's tenant wipe: the setup, every run and every removal approval.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
+  const doomed = [keys.state(tenant), keys.createIds(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allPresses(tenant) })).keys(),
     ...(await storage.list({ prefix: `routine-removal:${enc(tenant)}:` })).keys(),

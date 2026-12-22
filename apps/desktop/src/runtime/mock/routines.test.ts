@@ -122,7 +122,7 @@ describe("a routine the owner adds", () => {
   it("is built with the package and comes back as the row the list shows, last, switched on, its name trimmed", async () => {
     const { make, rows } = await open();
     const made = await make("  Remind me about parcels  ", "draft", { kind: "daily", at: "15:00" });
-    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, allowanceOffer: false });
+    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, recentRuns: [], member: "pim", pausedReason: null, pausedWithEveryone: false, waitingForYou: false, allowanceOffer: false });
     expect(await rows()).toHaveLength(6);
     expect((await rows()).at(-1)?.id).toBe(made.id);
     expect(new Set((await rows()).map((r) => r.id)).size).toBe(6);
@@ -487,5 +487,156 @@ describe("the owner's night replies, in Practice", () => {
       expect(await refusal(rt.request(op, { shop: null, routine: "night-replies" })), op).toMatchObject({ code: "not_found" });
     }
     expect(await rows()).toEqual(before);
+  });
+});
+
+describe("item 365: Practice last 10 runs, Waiting for you, and Paused with everyone", () => {
+  it("keeps newest 10 runs in recentRuns after 12 runs", async () => {
+    let clock = NOW;
+    const rt = new MockRuntime(new MockHost({ now: () => clock }));
+    await rt.connect();
+    for (let i = 1; i <= 12; i += 1) {
+      clock = NOW + i * 60;
+      await rt.request("routine.run", { shop: OWN_SHOP, routine: "morning-brief", press: `p-${i}`, pressedAt: clock * 1000 });
+    }
+    const brief = (await rt.request("routine.list", {})).routines.find((r: RoutineRow) => r.id === "morning-brief")!;
+    expect(brief.recentRuns).toHaveLength(10);
+    expect(brief.recentRuns![0]!.at).toBe(NOW + 12 * 60);
+    expect(brief.recentRuns!.at(-1)!.at).toBe(NOW + 3 * 60);
+  });
+
+  it("marks an asks-first routine Waiting for you while its approval is open, and clears it once answered", async () => {
+    const { rt, rows } = await open();
+    const asks: { request_id: string; bot: string }[] = [];
+    rt.onAny((ev) => {
+      if ((ev as { event?: string }).event === "approval.request") asks.push(ev as { request_id: string; bot: string });
+    });
+    const books = (await rows()).find((r) => r.asksFirst)!;
+    expect(books.waitingForYou).toBe(false);
+    await rt.request("routine.run", { shop: OWN_SHOP, routine: books.id, press: "p-wait", pressedAt: NOW * 1000 });
+    expect((await rows()).find((r) => r.id === books.id)?.waitingForYou).toBe(true);
+    const ask = asks.at(-1)!;
+    await rt.request("approval.respond", { bot: ask.bot, request_id: ask.request_id, choice: "once" });
+    expect((await rows()).find((r) => r.id === books.id)?.waitingForYou).toBe(false);
+  });
+
+  it("marks enabled routines Paused with everyone with no next run while team is paused", async () => {
+    const { rt, rows } = await open();
+    const all = await rows();
+    const first = all[0]!;
+    const second = all[1]!;
+    await rt.request("routine.pause", { shop: OWN_SHOP, routine: second.id });
+    await rt.request("team.pause", { shop: OWN_SHOP });
+    const pausedRows = await rows();
+    expect(pausedRows.find((r) => r.id === first.id)).toMatchObject({ enabled: true, pausedWithEveryone: true, next: null });
+    expect(pausedRows.find((r) => r.id === second.id)).toMatchObject({ enabled: false, pausedWithEveryone: false, next: null });
+    await rt.request("team.resume", { shop: OWN_SHOP });
+    expect((await rows()).find((r) => r.id === first.id)).toMatchObject({ enabled: true, pausedWithEveryone: false });
+    expect((await rows()).find((r) => r.id === first.id)?.next).not.toBeNull();
+  });
+});
+
+describe("draft routines and createId in Practice (#1126)", () => {
+  it("saves a draft paused with pausedReason 'draft', replays createId idempotently, refuses conflicts, and clears reason on resume", async () => {
+    const { rt, rows } = await open();
+    const before = (await rows()).length;
+    const req = {
+      shop: OWN_SHOP,
+      name: "Draft from task",
+      action: "draft" as const,
+      member: "ton",
+      timeZone: "Asia/Bangkok",
+      trigger: { kind: "daily" as const, at: "09:00" },
+      draft: true as const,
+      createId: "practice-cid-1",
+    };
+    const first = (await rt.request("routine.create", req)).routine;
+    expect(first).toMatchObject({ enabled: false, pausedReason: "draft", createId: "practice-cid-1", next: null, member: "ton", timeZone: "Asia/Bangkok" });
+    const replay = (await rt.request("routine.create", req)).routine;
+    expect(replay.id).toBe(first.id);
+    expect((await rows()).length).toBe(before + 1);
+    expect(await refusal(rt.request("routine.create", { ...req, name: "Different draft" }))).toMatchObject({ code: "create_id_reused" });
+    expect(await refusal(rt.request("routine.create", { ...req, draft: false as unknown as true }))).toMatchObject({ code: "invalid_request" });
+    const resumed = (await rt.request("routine.resume", { shop: OWN_SHOP, routine: first.id })).routine;
+    expect(resumed).toMatchObject({ id: first.id, enabled: true, pausedReason: null });
+    expect(resumed.next).not.toBeNull();
+  });
+
+  it("canonicalizes trigger key order and unsorted/duplicate weekdays, clears createIds on reset() but not deletion, and scopes createIds per workspace", async () => {
+    const { rt, host } = await open();
+    // 1. Canonical trigger replay (unsorted/duplicate weekdays + reordered trigger keys).
+    const first = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Weekly canon",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { at: "09:00", weekdays: [3, 1, 3], kind: "weekly" } as unknown as { kind: "weekly"; weekdays: number[]; at: string },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    const replay = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Weekly canon",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(replay.id).toBe(first.id);
+
+    // 2. Scoped by workspace: the same createId in another owned shop succeeds independently.
+    const secondShop = (await rt.request("shops.make", { name: "Second Practice Shop", ownerName: "Fon", template: null })).shop;
+    const otherFirst = (
+      await rt.request("routine.create", {
+        shop: secondShop.id,
+        name: "Other shop draft",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "daily", at: "10:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(otherFirst.id).not.toBe(first.id);
+
+    // 3. Deleting a routine keeps its createId retained (refuses reuse 409), while host.reset() clears createIds.
+    await removeWith(rt, OWN_SHOP, first.id);
+    expect(
+      await refusal(
+        rt.request("routine.create", {
+          shop: OWN_SHOP,
+          name: "Weekly canon",
+          action: "draft",
+          member: "ton",
+          timeZone: "Asia/Bangkok",
+          trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+          draft: true,
+          createId: "mock-canon-1",
+        }),
+      ),
+    ).toMatchObject({ code: "create_id_reused" });
+
+    host.reset();
+    const afterReset = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Fresh after reset",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "daily", at: "08:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(afterReset.name).toBe("Fresh after reset");
   });
 });

@@ -4,11 +4,48 @@
 //
 // A customer's message text is private. It is hidden until the owner shows it, never searched, and left out of an export
 // unless the owner ticks "Include customer message text" for that export (the tick is not kept for the next one).
-import { hhmm } from "../app/time";
 import { ACTIVITY_KINDS, type ActivityEvent, type ActivityKind } from "../runtime/mission";
 import { toCsv } from "./csv";
 import { byDay, type HistoryDay } from "./history";
+import { computerZone, dateTimeFormatter } from "../lib/zone";
 import { pad } from "../lib/pad";
+
+/** Maximum time to wait when reading the workspace's time zone before falling back to this computer's zone. */
+export const ZONE_READ_TIMEOUT_MS = 2_000;
+
+function zonedParts(ms: number, zone: string): { year: string; month: string; day: string; hour: string; minute: string } | null {
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  const map: Record<string, string> = {};
+  const formatter = dateTimeFormatter(zone);
+  if (!formatter) return null;
+  for (const p of formatter.formatToParts(d)) {
+    if (p.type !== "literal") map[p.type] = p.value;
+  }
+  const { year, month, day, hour, minute } = map;
+  if (!year || !month || !day || !hour || !minute) return null;
+  return {
+    year: year.padStart(4, "0"),
+    month: month.padStart(2, "0"),
+    day: day.padStart(2, "0"),
+    // Some ICU builds still report midnight as 24:00.
+    hour: hour === "24" ? "00" : hour.padStart(2, "0"),
+    minute: minute.padStart(2, "0"),
+  };
+}
+
+/** A moment (ms) as its calendar day `YYYY-MM-DD` in `zone`, or "" when the instant is invalid. */
+export function dayIn(ms: number, zone: string = computerZone() ?? "UTC"): string {
+  const p = zonedParts(ms, zone);
+  return p ? `${p.year}-${p.month}-${p.day}` : "";
+}
+
+/** A moment (ms) as 24-hour `HH:MM` (never "24:00") in `zone`, or "" when the instant is invalid. */
+export function timeIn(ms: number, zone: string = computerZone() ?? "UTC"): string {
+  const p = zonedParts(ms, zone);
+  return p ? `${p.hour}:${p.minute}` : "";
+}
 
 export const ALL = "all";
 
@@ -233,7 +270,7 @@ export interface ExportWords {
 }
 
 
-/** A moment (ms) as its day on this computer, `YYYY-MM-DD`: how a range of dates and the file's day column write a day. */
+/** A moment (ms) as its day on this computer, `YYYY-MM-DD`: how a range of dates writes a day. */
 function dayOf(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -248,16 +285,17 @@ function utcOf(atSec: number): string {
   return Number.isNaN(d.getTime()) ? "" : `${d.toISOString().slice(0, 19)}Z`;
 }
 
-/** The file: a header row and one row per event (its day and time on this computer, the same moment in UTC, who, what, the item,
- *  who approved, how it ended, where, whether it can be undone, a note and the words). The words column holds the shop's own post
+/** The file: a header row and one row per event (its day and time in `zone`, the same moment in UTC, who, what, the item,
+ *  who approved, how it ended, where, whether it can be undone, a note and the words). The file holds the same rows the
+ *  page shows (`exportEvents`), while dates and times are written in `zone`. The words column holds the shop's own post
  *  text always and a customer's message text only when the export was asked to include it, so the message stays out of a file
  *  unless it is chosen. `words.header` has one cell for each of these, in this order. */
-export function exportCsv(events: readonly ActivityEvent[], x: ExportState, nowMs: number, words: ExportWords): string {
+export function exportCsv(events: readonly ActivityEvent[], x: ExportState, nowMs: number, words: ExportWords, zone: string = computerZone() ?? "UTC"): string {
   const rows = exportEvents(events, x, nowMs).map((e) => {
-    const d = new Date(e.at * 1000);
+    const ms = e.at * 1000;
     return [
-      dayOf(e.at * 1000),
-      hhmm(d),
+      dayIn(ms, zone),
+      timeIn(ms, zone),
       utcOf(e.at),
       words.who(e.who),
       words.kind(e.kind),

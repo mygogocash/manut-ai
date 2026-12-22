@@ -15,6 +15,8 @@ import { deliverParts } from "./automationDeliver";
 import { RoutineFormView } from "./RoutineFormView";
 export { deliverParts };
 import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction } from "./routines";
+import { lastRunLine, partialProgressText } from "./routineWords";
+import { RECENT_RUNS_LIMIT } from "../runtime/routines";
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
@@ -289,9 +291,15 @@ export function AutomationsPage() {
   );
 }
 
-function statusText(a: Automation, st: Status = statusOf(a)): string {
+export function statusText(a: Automation, st: Status = statusOf(a)): string {
   const at = toSec(a.last_run_at);
+  if (a.waiting_for_you) return t("routines.waitingForYou");
+  if (st === "paused" && a.paused_reason === "member_removed") return t("routines.offMemberRemovedGeneric");
+  if (st === "paused" && a.paused_reason === "draft") return t("routines.draft.tag");
   if (st === "paused") return t("auto.st.paused");
+  if (a.paused_with_everyone) return t("routines.pausedWithEveryone");
+  const partial = partialProgressText(a.last_progress);
+  if (partial) return partial;
   if (watchOf(a)?.state === "not_readable") return t("watch.st.unreadable");
   if (watchOf(a)) return st === "never" ? t("watch.st.never") : t("watch.st.ok", { at: at ? atWords(at) : "" });
   if (st === "never") return t("auto.st.never");
@@ -322,6 +330,9 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
       <button type="button" className="au-main" onClick={onOpen} aria-current={on ? "true" : undefined}>
         <span className="au-name">
           {w && <span className="au-tag" data-testid="watch-tag">{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
+          {a.paused && a.paused_reason === "draft" && (
+            <span className="au-tag" data-testid="auto-draft-tag">{t("routines.draft.tag")}</span>
+          )}
           {a.name}
         </span>
         {w ? (
@@ -345,7 +356,7 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
   );
 }
 
-function Detail({
+export function Detail({
   a,
   bots,
   busy,
@@ -413,15 +424,41 @@ function Detail({
       </div>
       <div className="au-k">{t("auto.last")}</div>
       <div className="au-v" data-testid="auto-last">
+        {a.waiting_for_you && (
+          <div data-testid="auto-waiting">{t("routines.waitingForYou")}</div>
+        )}
+        {a.paused && a.paused_reason === "member_removed" && (
+          <div data-testid="auto-off-reason">{t("routines.offMemberRemoved", { member: botName })}</div>
+        )}
+        {a.paused && a.paused_reason === "draft" && (
+          <div data-testid="auto-draft-note">{t("routines.draft.nothingRuns")}</div>
+        )}
+        {!a.paused && a.paused_with_everyone && (
+          <div data-testid="auto-paused-everyone">{t("routines.pausedWithEveryone")}</div>
+        )}
         {st === "never" || !last ? (
           t("auto.lastNever")
         ) : (
           (() => {
-            const ran = statusOf({ ...a, paused: false });
-            return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(a, ran), n: a.repeat.completed })} />;
+            const raw = { ...a, paused: false, waiting_for_you: false, paused_with_everyone: false };
+            const ran = statusOf(raw);
+            return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(raw, ran), n: a.repeat.completed })} />;
           })()
         )}
         {a.last_error && st === "failed" && !w && <div className="au-errline">{t("auto.lastError", { error: a.last_error })}</div>}
+        {a.recent_runs && a.recent_runs.length > 0 && (
+          <div data-testid="auto-runs">
+            <div className="au-k">
+              {a.recent_runs.length === 1 ? t("routines.runs.one") : t("routines.runs.title", { count: Math.min(a.recent_runs.length, RECENT_RUNS_LIMIT) })}
+            </div>
+            <ol data-testid="auto-runs-list">
+              {a.recent_runs.slice(0, RECENT_RUNS_LIMIT).map((run, index) => {
+                const line = lastRunLine(run);
+                return line ? <li key={`${run.at}:${run.job ?? index}`}>{line.text}</li> : null;
+              })}
+            </ol>
+          </div>
+        )}
       </div>
       {confirm ? (
         <div

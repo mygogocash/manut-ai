@@ -5,17 +5,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_DRAFT } from "../app/drafts";
 import { setLang } from "../i18n";
+import type { ClarifyAnswers } from "../lib/protocol";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { WindowBridge } from "./bridge";
-import { createLaneActions, DEADLINE_MS, DRAFT_MAX_MS, DRAFT_MS, FLUSH_MS, MAX_DRAFT_CHARS, SETTLE_MS, type LaneActions } from "./laneActions";
+import { answerFits, createLaneActions, DEADLINE_MS, DRAFT_MAX_MS, DRAFT_MS, FLUSH_MS, INTENT_ENVELOPE_BYTES, MAX_DRAFT_CHARS, SETTLE_MS, type LaneActions } from "./laneActions";
 import { bindLaneOwner, POLL_MS, type LaneAccess } from "./laneOwner";
-import type { Intent, Receipt, Result } from "./protocol";
+import { byteLength, LIMITS, PROTOCOL_VERSION, type AskShown, type ClarificationPayload, type Intent, type Receipt, type Result } from "./protocol";
 import { assignedTo, FakeShell, lane } from "./testkit";
-import { createViewClient } from "./viewClient";
+import { createViewClient, type ViewState } from "./viewClient";
 import { createWindowDraft } from "./windowDraft";
 import { MASK } from "../lib/secrets";
 
-type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string; turn?: number };
+type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; answers?: ClarifyAnswers; choice?: string; turn?: number };
 
 const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"] };
 const question: ClarifyItem = { kind: "clarify", id: "clarify-q1", ts: 2, request_id: "q1", question: "Which colour?", choices: ["Blue", "Green"] };
@@ -100,15 +101,29 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
       options.onInterrupt?.();
       return options.interruptResult ?? true;
     },
-    ask: (_t, id) => (id === ask.id ? { item: ask, shop: null, open: true } : null),
-    settle: async (_t, _item, choice) => {
+    // The lane's asks as its chat holds them now, never a copy taken when the rig was made, so a test that revises `items` revises the ask
+    // main reads, as the store would.
+    ask: (_t, id) => {
+      const found = items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === id);
+      return found ? { item: found, shop: null, open: true } : null;
+    },
+    // As the settlement entry judges before it sends (chat/cards/respond.ts `judge`, `judgeQuestion`): what the window was shown must still be
+    // what the ask shows now, or nothing is sent. A press that brings no such check is refused too, so a binding that forgot it fails here.
+    settle: async (_t, item, choice, how) => {
+      const now = items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id);
+      if (!now || !how.seen || how.seen(now) !== null) return { kind: "refused", why: "stale_view", words: "" };
       effects.push({ op: "settle", choice });
       const result = options.settle ? await options.settle() : "accepted";
       return { kind: result } as never;
     },
-    question: (_t, id) => (id === question.id ? { item: question, shop: null, open: true } : null),
-    answer: async (_t, _item, text) => {
-      effects.push({ op: "answer", text });
+    question: (_t, id) => {
+      const found = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === id);
+      return found ? { item: found, shop: null, open: true } : null;
+    },
+    answer: async (_t, item, reply, how) => {
+      const now = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === item.id);
+      if (!now || !how.seen || how.seen(now) !== null) return { kind: "refused", why: "stale_view", words: "" };
+      effects.push(typeof reply === "string" ? { op: "answer", text: reply } : { op: "answer", answers: reply });
       return { kind: "accepted" };
     },
     requestReturn: () => void (requested += 1),
@@ -124,6 +139,13 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
   return { client, bridge, actions };
 }
 const types = (actions: LaneActions, text: string) => actions.type(text);
+/** The stamp of ask `itemId` as the window's view holds it now: what its card names when it is pressed (item 265b). For an ask the view does
+ *  not hold, a stamp main never published. */
+const shownIn = (client: { getSnapshot(): ViewState }, itemId: string): AskShown => {
+  const view = client.getSnapshot().snapshot?.view;
+  const row = view?.kind === "lane" ? view.items.find((i) => i.kind === "ask" && i.itemId === itemId) : undefined;
+  return row?.kind === "ask" ? { renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion } : { renderReceipt: "never-drawn", presentationVersion: 1 };
+};
 
 describe("the words in the box are main's draft", () => {
   it("starts with the draft main holds, and passes typing on as one draft after the last key, never one for each key", async () => {
@@ -516,7 +538,8 @@ describe("an ask is answered once", () => {
     const held = client.getSnapshot().snapshot!.view;
     const row = held.kind === "lane" ? held.items.find((i) => i.kind === "ask") : undefined;
     expect(row).toMatchObject({ itemId: "approval-r1", state: "open" });
-    const outcomes = await drive(Promise.all([actions.answer("approval-r1", "once"), actions.answer("approval-r1", "once"), actions.answer("approval-r1", "deny")]));
+    const shown = shownIn(client, "approval-r1");
+    const outcomes = await drive(Promise.all([actions.answer("approval-r1", shown, "once"), actions.answer("approval-r1", shown, "once"), actions.answer("approval-r1", shown, "deny")]));
     await flush(1_000);
     expect(effects.filter((e) => e.op === "settle")).toEqual([{ op: "settle", choice: "once" }]);
     expect(outcomes.map((o) => o.kind).sort()).toEqual(["done", "unavailable", "unavailable"]);
@@ -524,25 +547,25 @@ describe("an ask is answered once", () => {
   });
 
   it("answers an ask that is not in the view, or is no longer open, or offers no such choice, with nothing asked of main", async () => {
-    const { actions } = await rig(withAsk);
-    expect(await drive(actions.answer("nope", "once"))).toEqual({ kind: "refused", reason: "not_available" });
-    expect(await drive(actions.answer("approval-r1", "always"))).toEqual({ kind: "refused", reason: "not_available" });
+    const { actions, client } = await rig(withAsk);
+    expect(await drive(actions.answer("nope", shownIn(client, "nope"), "once"))).toEqual({ kind: "refused", reason: "not_available" });
+    expect(await drive(actions.answer("approval-r1", shownIn(client, "approval-r1"), "always"))).toEqual({ kind: "refused", reason: "not_available" });
     expect(effects).toEqual([]);
     expect(actions.getState().askNotes["approval-r1"]).toBe("not_taken");
   });
 
   it("says the answer was not taken when someone else settled the ask first, and the ask stays as its row says", async () => {
-    const { actions } = await rig({ ...withAsk, settle: async () => "elsewhere" });
-    const outcome = await drive(actions.answer("approval-r1", "once"));
+    const { actions, client } = await rig({ ...withAsk, settle: async () => "elsewhere" });
+    const outcome = await drive(actions.answer("approval-r1", shownIn(client, "approval-r1"), "once"));
     expect(outcome).toEqual({ kind: "refused", reason: "not_available" });
     expect(actions.getState().askNotes["approval-r1"]).toBe("not_taken");
     expect(effects.filter((e) => e.op === "settle")).toHaveLength(1);
   });
 
-  it("builds the answer again for each attempt from the ask as the view shows it then, so an old receipt is never sent", async () => {
+  it("makes the answer again for each attempt against the view read again, with the receipt the person was shown, and settles once", async () => {
     const received: Intent[] = [];
     let refusals = 1;
-    const { actions } = await rig(withAsk, (b) => ({
+    const { actions, client } = await rig(withAsk, (b) => ({
       ...b,
       enqueue: async (i) => {
         received.push(i);
@@ -551,11 +574,81 @@ describe("an ask is answered once", () => {
     }));
     received.length = 0;
     refusals = 1;
-    expect(await drive(actions.answer("approval-r1", "once"))).toEqual({ kind: "done" });
+    const shown = shownIn(client, "approval-r1");
+    expect(await drive(actions.answer("approval-r1", shown, "once"))).toEqual({ kind: "done" });
     const answers = received.filter((i) => i.action.kind === "approval-response");
     expect(answers).toHaveLength(2);
-    for (const a of answers) expect(a.action).toMatchObject({ kind: "approval-response", itemId: "approval-r1", requestId: "r1", choiceId: "once" });
+    for (const a of answers) expect(a.action).toMatchObject({ kind: "approval-response", itemId: "approval-r1", requestId: "r1", choiceId: "once", ...shown });
     expect(effects.filter((e) => e.op === "settle")).toHaveLength(1);
+  });
+});
+
+// Item 265b (the pre-review of #1212): a press is bound to the presentation the person saw. Main refuses a press on a revised ask as an older
+// view (`stale_sequence`), the runner then makes the intent again against the view read again, and before the fix that intent was made from
+// the revised ask: a pick on "Staging" went as a pick on "Prod", and Allow once on `pnpm test` as one on `pnpm test && rm -rf ~`.
+describe("an answer is bound to the presentation the person pressed on (item 265b)", () => {
+  const interview = (q0: string[], qids: readonly [string, string] = ["env", "note"]): ClarifyItem => ({
+    kind: "clarify",
+    id: "clarify-iv1",
+    ts: 4,
+    request_id: "iv1",
+    question: "",
+    questions: [
+      { qid: qids[0], question: "Target?", choices: q0 },
+      { qid: qids[1], question: "Notes?" },
+    ],
+  });
+  // each case: the ask as the person saw it, the same ask revised under the same ids with as many choices, and the press on what they saw
+  const cases: [string, ChatItem, ChatItem, string | ClarificationPayload][] = [
+    ["an interview whose first question's choices were swapped", interview(["Staging", "Prod"]), interview(["Prod", "Staging"]), { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] }],
+    ["a single-pick question whose choices were swapped", { ...question, choices: ["Blue", "Green"] }, { ...question, choices: ["Green", "Blue"] }, "c0"],
+    ["an approval whose command was revised", { ...ask, command: "pnpm test" }, { ...ask, command: "pnpm test && rm -rf ~" }, "once"],
+    // The cross-model review of #1212: a new ask that shows the same words is a new ask too. The core opens a request id again under a new
+    // generation (reducer.ts replaces the card in place, under the same item id), an approval is revised to the same words (item 237n), or
+    // an interview's questions come under other ids; a press on the first must never settle the second.
+    ["an approval the agent opened again under its request id, in the same words", { ...ask, ask_gen: 1 }, { ...ask, ask_gen: 2 }, "once"],
+    ["an approval revised to the same words at a higher revision", { ...ask, words: "pnpm test", revision: 1 }, { ...ask, words: "pnpm test", revision: 2 }, "once"],
+    ["a question the agent opened again under its request id, in the same words", { ...question, ask_gen: 1 }, { ...question, ask_gen: 2 }, "c0"],
+    ["an interview whose questions kept their words under other ids", interview(["Staging", "Prod"]), interview(["Staging", "Prod"], ["target", "note"]), { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] }],
+  ];
+  const isAnswer = (i: Intent) => i.action.kind === "approval-response" || i.action.kind === "clarification-response";
+
+  it.each(cases)("refuses a press on %s once the window drew the revision, with nothing sent", async (_name, before, after, choice) => {
+    const received: Intent[] = [];
+    const { actions, client } = await rig({ items: [said("a1", "hello"), before] }, (b) => ({ ...b, enqueue: async (i) => (received.push(i), b.enqueue(i)) }));
+    const shown = shownIn(client, before.id);
+    // main publishes the revision and the window holds it, but the press was made on the card the person saw
+    items = [said("a1", "hello"), after];
+    wake();
+    await flush(POLL_MS * 2);
+    expect(shownIn(client, before.id).presentationVersion).toBe(shown.presentationVersion + 1);
+    expect(await drive(actions.answer(before.id, shown, choice))).toEqual({ kind: "refused", reason: "not_available" });
+    expect(received.filter(isAnswer)).toEqual([]);
+    expect(effects).toEqual([]);
+    expect(actions.getState().askNotes[before.id]).toBe("not_taken");
+  });
+
+  it.each(cases)("refuses a press on %s that main turned away as stale, and never makes it again against the revision", async (_name, before, after, choice) => {
+    const received: Intent[] = [];
+    const { actions, client } = await rig({ items: [said("a1", "hello"), before] }, (b) => ({
+      ...b,
+      enqueue: async (i) => {
+        received.push(i);
+        // The agent revises the ask while the press is on its way and before main has published the revision: main refuses the press on its
+        // own check (what the ask shows is no longer what was published), publishes the revision, and the runner reads the view again.
+        if (isAnswer(i)) items = [said("a1", "hello"), after];
+        return b.enqueue(i);
+      },
+    }));
+    const shown = shownIn(client, before.id);
+    expect(await drive(actions.answer(before.id, shown, choice))).toEqual({ kind: "refused", reason: "not_available" });
+    // one press went, with what the person was shown, and main took nothing from it; none was made against the revision
+    expect(received.filter(isAnswer).map((i) => i.action)).toEqual([expect.objectContaining(shown)]);
+    expect(effects).toEqual([]);
+    expect(shownIn(client, before.id).presentationVersion).toBe(shown.presentationVersion + 1);
+    // the revision itself is answered by a press on it, once
+    expect(await drive(actions.answer(before.id, shownIn(client, before.id), choice))).toEqual({ kind: "done" });
+    expect(effects).toHaveLength(1);
   });
 });
 
@@ -564,8 +657,8 @@ describe("answering a question (item 265)", () => {
 
   it("sends a choice as the id main gave it with no words, and the person's own words with the text option, each once", async () => {
     const received: Intent[] = [];
-    const { actions } = await rig(withQuestion, (b) => ({ ...b, enqueue: async (i) => (received.push(i), b.enqueue(i)) }));
-    expect(await drive(actions.answer("clarify-q1", "c1"))).toEqual({ kind: "done" });
+    const { actions, client } = await rig(withQuestion, (b) => ({ ...b, enqueue: async (i) => (received.push(i), b.enqueue(i)) }));
+    expect(await drive(actions.answer("clarify-q1", shownIn(client, "clarify-q1"), "c1"))).toEqual({ kind: "done" });
     const sent = received.filter((i) => i.action.kind === "clarification-response");
     expect(sent.map((i) => i.action)).toEqual([expect.objectContaining({ kind: "clarification-response", itemId: "clarify-q1", requestId: "q1", choiceId: "c1", text: "" })]);
     // main sends the agent's own words for the choice, never the window's copy of them
@@ -573,9 +666,43 @@ describe("answering a question (item 265)", () => {
   });
 
   it("carries the words typed for the text option, and main answers with them", async () => {
-    const { actions } = await rig(withQuestion);
-    expect(await drive(actions.answer("clarify-q1", "other", "Red, please"))).toEqual({ kind: "done" });
+    const { actions, client } = await rig(withQuestion);
+    expect(await drive(actions.answer("clarify-q1", shownIn(client, "clarify-q1"), "other", "Red, please"))).toEqual({ kind: "done" });
     expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: "Red, please" }]);
+  });
+
+  it("answers multi-pick questions and multi-question interviews with issued ids and optional Other text (item 265b)", async () => {
+    const multi: ClarifyItem = { kind: "clarify", id: "clarify-m1", ts: 3, request_id: "m1", question: "Which checks?", choices: ["Lint", "Tests"], multi: true };
+    const { actions: multiActions, client: multiClient } = await rig({ items: [said("a1", "hello"), multi] });
+    expect(await drive(multiActions.answer("clarify-m1", shownIn(multiClient, "clarify-m1"), { choiceIds: ["c0", "other"], text: "Typecheck" }))).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: JSON.stringify(["Lint", "Typecheck"]) }]);
+
+    effects = [];
+    const interview: ClarifyItem = {
+      kind: "clarify",
+      id: "clarify-iv1",
+      ts: 4,
+      request_id: "iv1",
+      question: "",
+      questions: [
+        { qid: "env", question: "Target?", choices: ["Staging", "Prod"] },
+        { qid: "checks", question: "Checks?", choices: ["Lint", "Tests"], multi_select: true },
+        { qid: "note", question: "Notes?" },
+      ],
+    };
+    const { actions: ivActions, client: ivClient } = await rig({ items: [said("a1", "hello"), interview] });
+    expect(
+      await drive(
+        ivActions.answer("clarify-iv1", shownIn(ivClient, "clarify-iv1"), {
+          answers: [
+            { questionId: "q0", choiceIds: ["c1"], text: "" },
+            { questionId: "q1", choiceIds: ["c0", "c1"], text: "" },
+            { questionId: "q2", choiceIds: [], text: "" },
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", answers: { env: "Prod", checks: JSON.stringify(["Lint", "Tests"]), note: null } }]);
   });
 });
 
@@ -840,5 +967,33 @@ describe("while main is away, Send and Stop go through the core, and the words a
     const { actions } = await rig({ draft: `token ${MASK}` }, undefined, { kept });
     expect(actions.getState()).toMatchObject({ text: `token ${MASK}`, locked: true });
     expect(kept.read()).toBe("kept words");
+  });
+});
+
+// Item 265b: an interview's answers together are bounded by what one intent carries, counted as the shell counts it.
+describe("the size of an answer", () => {
+  const row = { itemId: "ask-1", requestId: "r1", renderReceipt: "r-1", presentationVersion: 1 };
+  const action = (text: string) => ({ kind: "clarification-response", ...row, answers: [{ questionId: "q0", choiceIds: ["other"], text }] });
+  const payload = (text: string): ClarificationPayload => ({ answers: [{ questionId: "q0", choiceIds: ["other"], text }] });
+
+  it("fits an answer up to the intent's limit less the envelope, in UTF-8 bytes of its JSON, and not one byte more", () => {
+    const room = LIMITS.intentBytes - INTENT_ENVELOPE_BYTES;
+    const fill = room - byteLength(JSON.stringify(action("")));
+    // characters of three bytes, and ones JSON writes as six (`\u0001`), count as what they take on the wire, not as one character each
+    for (const [wide, size] of [["猫", 3], ["\u0001", 6]] as const) {
+      const at = wide.repeat(Math.floor(fill / size)) + "a".repeat(fill % size);
+      expect(byteLength(JSON.stringify(action(at)))).toBe(room);
+      expect(answerFits(row, payload(at))).toBe(true);
+      expect(answerFits(row, payload(`${at}a`))).toBe(false);
+    }
+  });
+
+  it("holds back more than the largest envelope an intent can have", () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    // every number at its largest, and a lane id at its limit of characters JSON writes as six bytes each
+    const seen = { version: PROTOCOL_VERSION, ownerEpoch: most, scopeGeneration: most, displayGeneration: most, sequence: most, target: { kind: "lane", laneId: "\u0001".repeat(LIMITS.idBytes) } };
+    const envelope = byteLength(JSON.stringify({ kind: "intent", operationId: most, startDeadline: most, seen, action: 0 })) - 1;
+    expect(envelope).toBe(1_047);
+    expect(envelope).toBeLessThan(INTENT_ENVELOPE_BYTES);
   });
 });

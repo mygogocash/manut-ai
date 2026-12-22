@@ -11,6 +11,7 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.tag.done": "完了",
   "canvas.tag.stopped": "停止しました",
   "canvas.tag.look": "確認が必要",
+  "canvas.tag.unconfirmed": "未確認",
   "canvas.tag.paused": "一時停止中",
   "canvas.tag.draft": "下書き",
   "canvas.steps": "手順",
@@ -57,4 +58,5 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.copied": "コピーしました",
   "canvas.copyFailed": "テキストを選択してコピーしてください",
   "canvas.card.open": "{who}の下書きをチャットの横に開く",
+  "canvas.next.unconfirmed": "送信されたかどうか確認できませんでした。もう一度試す前に確認してください。",
 };

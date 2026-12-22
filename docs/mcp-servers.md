@@ -38,6 +38,18 @@ Settings › MCP and Skills gets a section at the top, **Manut AI's servers**, a
     A saved value is never shown again: the field shows that one is kept, and typing a new one replaces it. The name
     `bearer` is the one secret of a bearer token (its keychain account is `<server>/bearer`), so a header may not take
     it, and a header and a token can never share an item.
+  - **Check format** (UX U05): beside Save and Cancel, the form offers **Check format** (`type="button"`, so pressing
+    Enter in a field still submits Save). The button's description explains what Manut AI checks. It compares the
+    name with saved lists, checks the fields and looks for the program on this Mac. It never starts the program or
+    contacts the address, so it cannot tell whether the server answers.
+    After the list and edit checks, both commands validate field formats before program and keychain lookups.
+    `mcp_servers_check` checks for kept items with `vault.kept` without reading their values. It measures the
+    1 MiB list limit with placeholder digests and takes no write lock. Save repeats validation and checks seals.
+    Results appear in one polite `role="status"` region bound to the form's generation (`formGen`). An edit,
+    server switch, project change, close or unmount invalidates the result and drops late answers. A keychain
+    or bridge failure or a timeout after 10,000 ms (`CHECK_TIMEOUT_MS`) shows "Could not check. Nothing was saved."
+    If Check or Save finds a stale edit, the form closes and a list alert explains why. The list controls stay
+    disabled while Manut AI reads the list again.
 - Each server's row shows its name, what it is (a program by the name or path typed; an address by its host alone, since
   a path or query is where a key may have been put), which agents get it ("For Claude Code, Codex and the ACP agents"; an
   address "... and the ACP agents that take an address"; "Off: no agent gets it"), the names of its secrets, and a switch
@@ -302,6 +314,9 @@ The folder rule's own limits:
 
 ## What it does not do yet
 
+- A live connection probe (starting a stdio program or sending an HTTP request to an address to check whether an MCP
+  server answers) and changing newly saved servers to default to `off`: both are left for owner decisions
+  (`docs/decisions/uxu05-mcp-check.md`).
 - A catalogue of ready-made servers for shops (one press for a shop's tools), and their sign-in. Claude Code (`/mcp`)
   and Codex (`codex mcp login`) sign in to an address that asks for one by themselves today; the row says when a chat
   reported "needs sign-in".

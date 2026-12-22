@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, draftRev, getDraft, setDraft } from "../app/drafts";
 import { setDraftShop } from "../app/draftScope";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import { createStore } from "../state/store";
+import { createStore, getStore } from "../state/store";
 import type { Sent } from "./home";
 import { HOME_BOX } from "./home";
 
@@ -58,7 +58,7 @@ describe("a Home send that ends after another workspace is shown", () => {
     clearDrafts();
   });
 
-  it("has what it took settled once the send has gone and before the chat it started is opened, and writes no draft of its own", async () => {
+  it("has what it took settled once the send has gone, writes no draft of its own, and says nothing of it once another workspace is shown", async () => {
     setDraftShop("shop-a");
     await act(async () => root.render(draw()));
     setDraft(HOME_BOX, "the words that go");
@@ -78,7 +78,8 @@ describe("a Home send that ends after another workspace is shown", () => {
       asked.end!(sentTo);
       expect(await result).toBe(true);
     });
-    expect(order).toEqual(["settle", "opened"]);
+    // what the send started is the workspace's it was sent in, so the Home of the one shown now neither says it nor opens it (item 375)
+    expect(order).toEqual(["settle"]);
     // Home wrote neither workspace's draft: what the box settles is the box's to say, by the draft it left (draftWorkspace.test.tsx)
     expect(getDraft(HOME_BOX)).toBe("typed in b");
     setDraftShop("shop-a");
@@ -103,7 +104,82 @@ describe("a Home send that ends after another workspace is shown", () => {
       asked.end!(sentTo);
       expect(await result).toBe(true);
     });
+    expect(order).toEqual(["settle"]);
+  });
+
+  // Item 375: Home says where a send went, and offers to open it, only on the Home of the workspace the send was made in.
+  it("settles what it took and then tells Home where it went, while its workspace is still the one shown", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSend("hello", "send", "cmd", "shop-a", settle);
+    });
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
     expect(order).toEqual(["settle", "opened"]);
+  });
+
+  it("tells Home nothing of a send that ends while a switch is on its way, and settles it", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSend("hello", "send", "cmd", "shop-a", settle);
+    });
+    getStore().dispatch({ type: "shops.switching", to: "shop-b" });
+    try {
+      await act(async () => {
+        asked.end!(sentTo);
+        expect(await result).toBe(true);
+      });
+    } finally {
+      getStore().dispatch({ type: "shops.switching", to: null });
+    }
+    expect(order).toEqual(["settle"]);
+  });
+
+  it("tells Home where it went once its own workspace is shown again", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSend("hello", "send", "cmd", "shop-a", settle);
+    });
+    setDraftShop("shop-b");
+    setDraftShop("shop-a");
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
+    expect(order).toEqual(["settle", "opened"]);
+  });
+
+  // Item 375: the store's actions send only while the workspace the box was opened in is the one shown (state/sendWorkspace.test.tsx), so
+  // Home hands that workspace on with words alone and with files, whichever workspace is shown when the box's send reaches it.
+  it("hands the send the workspace its box was opened in, with words alone and with files", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    setDraftShop("shop-b");
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSend("hello", "send", "enter", "shop-a", settle);
+    });
+    expect(asked.sendAsk.mock.calls[0]![4]).toMatchObject({ shop: "shop-a" });
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
+    await act(async () => {
+      result = composer.props!.onSendFiles!("with a file", [], "send", "enter", "with a file", "shop-a", settle);
+    });
+    expect(asked.sendAsk.mock.calls[1]![4]).toMatchObject({ shop: "shop-a" });
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
   });
 
   it("settles nothing when the send did not go, so the box keeps its words and the chat is not opened", async () => {

@@ -29,13 +29,6 @@ export const RUNS_PROGRAM: Record<string, { opts: string[]; values: string }> = 
 
 export const CHANGES = new Set(["mkdir", "touch", "cp", "mv", "chmod", "install", "tar", "unzip", "zip", "gzip", "gunzip", "dos2unix", "truncate"]);
 
-/** The options of uniq and xxd that take a value: what is left are the files it reads and writes (a second one is the file
- *  it writes). Each program has its own: taking `-c` for one that takes a value, as both once shared, swallowed uniq's
- *  input and hid the file it writes. An option left out here only counts one more file, which asks more, never less. */
-export const UNIQ_VALUES: ReadonlySet<string> = new Set(["-f", "-s", "-w"]);
-
-export const XXD_VALUES: ReadonlySet<string> = new Set(["-c", "-g", "-l", "-n", "-o", "-s"]);
-
 /** Programs that write files the command does not name: a link (`ln`, `link`, `cp -s`) makes a later change to its path
  *  land where the link leads, and a patch names its own files inside. */
 export const WRITES_UNNAMED = new Set(["ln", "link", "patch"]);

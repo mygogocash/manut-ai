@@ -16,6 +16,7 @@ export const look = {
   "look.small": "Small",
   "look.medium": "Medium",
   "look.large": "Large",
+  "look.largest": "Largest",
   "look.pvAsk": "Can you check the 502s?",
   "look.pvAnswer": "Found it: expired keep-alive connections on {path}. Details in {link}.",
   "look.pvLink": "the runbook",

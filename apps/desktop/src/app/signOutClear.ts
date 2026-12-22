@@ -10,11 +10,13 @@
 // holds, while the account's list of workspaces can be empty or old at the moment of a sign-out (offline, or not read yet).
 import { forgetCarried } from "../chat/box/carry";
 import { forgetWaiting } from "../chat/box/later";
+import { forgetReplyDestinations } from "../chat/box/replyDestination";
 import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
 import { laneCleared } from "../sessions/windowHeld";
 import { resetHeld } from "../tasks/pullNotes";
+import { clearAnswers } from "./answers";
 import { announceDraftGen, raiseDraftGen } from "./draftScope";
 import { forgetDrafts } from "./drafts";
 import { forgetResumeDrafts } from "./resumeBoot";
@@ -22,32 +24,37 @@ import { forgetStash } from "./stash";
 
 /** Clears what was half done on this computer, in this order:
  *
- *  1. What is under way writes nothing from now on (`draftGen`): a send, a Set aside, a read of a draft's files, a Bring, a thread's removal,
- *     a window snapshot or a message sent when a limit reset that ends later puts back no words and no files, whichever box or chat it would
- *     have reached. The shell is told too (computer/snapshot.ts `snapshotCleared`), so a window it is reading for a press of the snapshot's
- *     key, the person's who pressed it, is never handed to this page; one it handed over before it heard is dropped here. The shell gives
- *     the sign-out a number of its own, which the page takes up, and no press is opened until it has. And the shell refuses from now on
- *     every send of the lane window open now and forgets the messages a lane's own window held for main (sessions/windowHeld.ts
- *     `laneCleared`), so none is taken for a later sign-in; one this page took before is settled not sent.
+ *  1. What is under way writes nothing from now on (`draftGen` and `clearAnswers`): a send, a Set aside, a read of a draft's files, a Bring,
+ *     a thread's removal, a window snapshot, a message sent when a limit reset or an approval answer that ends later puts back no words,
+ *     no files and no "answered today" count, whichever box or chat it would have reached. The shell is told too (computer/snapshot.ts
+ *     `snapshotCleared`), so a window it is reading for a press of the snapshot's key, the person's who pressed it, is never handed to
+ *     this page; one it handed over before it heard is dropped here. The shell gives the sign-out a number of its own, which the page
+ *     takes up, and no press is opened until it has. And the shell refuses from now on every send of the lane window open now and forgets
+ *     the messages a lane's own window held for main (sessions/windowHeld.ts `laneCleared`), so none is taken for a later sign-in; one
+ *     this page took before is settled not sent.
  *  2. Every place that keeps part of a message not sent is emptied: each chat's draft, its mark and its unsent files' words (app/drafts.ts);
  *     the Drafts list of every workspace with the saved copies of its files, the draft whose Undo is offered, the drafts handed to a chat,
- *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts) and the notes on a pull
- *     request that wait for its lane's box (tasks/pullNotes.ts); the messages each chat holds to send after its running answer, and the
+ *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts), the reply
+ *     destinations carried from Find (chat/box/replyDestination.ts), and the notes on a pull request that wait for its lane's
+ *     box (tasks/pullNotes.ts); the messages each chat holds to send after its running answer, and the
  *     words waiting for a box (the store, `drafts.cleared`); the messages coding chats keep to send when a limit resets (chat/box/later.ts);
  *     and the draft parts of the restart snapshot, written again at once (app/resumeBoot.ts).
+ *     The separate log of answers already given (app/answers.ts) is cleared for every workspace too.
  *  3. What is shown follows: every box is made again, empty, with none of its file chips, folders or other chips (chat/parts/Composer.tsx
  *     keys its box by `draftGen`), and a lane in a window of its own is given back to main (windows/owner.ts puts `draftGen` in its scope).
  *
- *  A second run (Sign out pressed again while the first waits on the API) clears again what was typed between the two. `store` is the
+ *  A second run (for example confirming Sign out on another Settings page while the first waits on the API) clears again what was typed between the two. `store` is the
  *  app's, or a test's. */
 export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): void } = getStore()): void {
   raiseDraftGen();
   snapshotCleared();
   laneCleared();
+  clearAnswers();
   store.dispatch({ type: "drafts.cleared" });
   forgetDrafts();
   forgetStash();
   forgetCarried();
+  forgetReplyDestinations();
   resetHeld();
   forgetWaiting();
   forgetResumeDrafts();

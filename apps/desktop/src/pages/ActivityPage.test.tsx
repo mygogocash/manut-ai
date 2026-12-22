@@ -1,14 +1,15 @@
 // The activity log, drawn with react-dom/server as smoke.test.tsx draws the first screen. The events are the demo runtime's
 // own, started at 10:00 on Sunday 22 November, so what the page shows is what the canvas's Activity board shows, and the
 // filters, the details, the customer's hidden message and the export are each drawn in their states.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { OWNER, type ActivityEvent } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
+import { computerZone } from "../lib/zone";
 import { EXPORT_START, NO_FILTERS, type ExportState, type Filters } from "./activity";
 import { LOADING, type Load } from "./load";
-import { ActivityView, activityWords, csvName, downloadCsv, type ActivityViewProps } from "./ActivityPage";
+import { ActivityView, activityWords, csvName, downloadCsv, readExportZone, type ActivityViewProps } from "./ActivityPage";
 import { saveCsv } from "./saveFile";
 import { withoutTags } from "../withoutTags";
 import { MockHost as SessionMockHost, type MockGlobals } from "../sessions/host";
@@ -315,33 +316,72 @@ describe("Export to CSV", () => {
 });
 
 describe("making the file", () => {
-  const ctx = async () => {
+  const ctx = async (zone = computerZone() ?? "UTC") => {
     const { events } = await demoLog();
-    return { events, words: activityWords((who) => WHO[who]?.name ?? who) };
+    return { events, zone, words: activityWords((who) => WHO[who]?.name ?? who, zone) };
   };
 
-  it("names the file for the day it was made", () => {
-    expect(csvName(NOW)).toBe("manut-activity-2026-11-22.csv");
+  it("names the file activity-YYYY-MM.csv for the month in the chosen time zone (item 360b)", () => {
+    expect(csvName(NOW)).toBe("activity-2026-11.csv");
+    expect(csvName(Date.UTC(2026, 11, 31, 17, 30), "Asia/Bangkok")).toBe("activity-2027-01.csv");
+    expect(csvName(Date.UTC(2026, 11, 31, 17, 30), "UTC")).toBe("activity-2026-12.csv");
   });
 
   it("hands the saver the file with the customer's message left out, and asks nothing of it when no kind is chosen", async () => {
-    const { events, words } = await ctx();
+    // BOOT is a local Date, independent of the pinned fallback zone.
+    const { events, zone, words } = await ctx(Intl.DateTimeFormat().resolvedOptions().timeZone);
     const saved: { name: string; text: string }[] = [];
     const save = async (name: string, text: string) => {
       saved.push({ name, text });
       return "saved" as const;
     };
-    expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("saved");
+    expect(await downloadCsv(events, EXPORT_START, NOW, words, save, zone)).toBe("saved");
     expect(saved).toHaveLength(1);
-    expect(saved[0].name).toBe("manut-activity-2026-11-22.csv");
+    expect(saved[0].name).toBe("activity-2026-11.csv");
     expect(saved[0].text.split("\r\n")).toHaveLength(1 + 12);
-    expect(saved[0].text.startsWith("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
+    const clock = zone === "UTC" ? "Time" : `Time (${zone})`;
+    expect(saved[0].text.startsWith(`Date,${clock},Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n`)).toBe(true);
     // the demo's clock is this computer's, so its UTC cell is that moment in UTC (the unit test in activity.test.ts fixes the instants)
     expect(saved[0].text.split("\r\n")[1]).toMatch(/^2026-11-22,09:30,\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z,Kit,Code,/);
     expect(saved[0].text).not.toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
     expect(saved[0].text).toContain("The spring portfolio is almost here");
-    expect(await downloadCsv(events, { ...EXPORT_START, kinds: [] }, NOW, words, save)).toBe("nothing");
+    expect(await downloadCsv(events, { ...EXPORT_START, kinds: [] }, NOW, words, save, zone)).toBe("nothing");
     expect(saved).toHaveLength(1);
+  });
+
+  it("distinguishes the clock from the full UTC timestamp when both use UTC", () => {
+    expect(activityWords((who) => who, "UTC").header.slice(0, 3)).toEqual(["Date", "Time", "Time (UTC)"]);
+  });
+
+  it("clears the timeout when the saved zone arrives first", async () => {
+    vi.useFakeTimers();
+    try {
+      const summary = { updatedAt: "2026-12-20T15:00:00Z", timeZone: "Asia/Tokyo" };
+      expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary }))).toBe("Asia/Tokyo");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves the workspace zone only when shop matches and Intl accepts it, falling back on error or timeout", async () => {
+    const local = computerZone() ?? "UTC";
+    const summary = { updatedAt: "2026-12-20T15:00:00Z", timeZone: "Asia/Tokyo" };
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary }))).toBe("Asia/Tokyo");
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:other", summary }))).toBe(local);
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: { ...summary, timeZone: "Not/A_Zone" } }))).toBe(local);
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: null }))).toBe(local);
+    expect(await readExportZone("pilot:a", async () => Promise.reject(new Error("offline")))).toBe(local);
+    expect(await readExportZone(null, async () => ({ shop: "pilot:a", summary }))).toBe(local);
+
+    vi.useFakeTimers();
+    try {
+      const pending = readExportZone("pilot:a", () => new Promise(() => {}), 2_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toBe(local);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("includes the customer's message only when that export asks for it", async () => {
@@ -380,7 +420,7 @@ describe("making the file", () => {
     const save = (name: string, text: string) => saveCsv(name, text, host);
     expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("saved");
     const call = g.__manutSessionCalls?.[0];
-    expect(call?.name).toBe("manut-activity-2026-11-22.csv");
+    expect(call?.name).toBe("activity-2026-11.csv");
     expect(call?.data).not.toContain("ขออภัยที่พัสดุล่าช้านะคะ");
     g.__manutSaveCsv = "cancelled";
     expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("cancelled");
@@ -443,20 +483,21 @@ describe("failures in the log (item 360)", () => {
     }
   });
 
-  it("says each status in the export in the same words, and heads the UTC column in every language", () => {
+  it("says each status in the export in the same words, and heads the zone and UTC columns in every language", () => {
     setLang("en");
-    const w = activityWords((who) => who);
+    const w = activityWords((who) => who, "Asia/Bangkok");
     expect([w.status("failed"), w.status("unconfirmed"), w.status("sent")]).toEqual(["Failed", "Not confirmed", "Sent"]);
-    expect(w.header.slice(0, 4)).toEqual(["Date", "Time", "Time (UTC)", "Who"]);
+    expect(w.header.slice(0, 4)).toEqual(["Date", "Time (Asia/Bangkok)", "Time (UTC)", "Who"]);
     expect(w.header).toHaveLength(13);
     for (const lang of ["en", "ja", "ko", "zh"] as const) {
       setLang(lang);
-      // UTC is the one word the same everywhere, and the column must still be told from the local Time column beside it
-      const header = activityWords((who) => who).header;
+      // UTC is the one word the same everywhere, and the column must still be told from the zoned Time column beside it
+      const header = activityWords((who) => who, "Asia/Bangkok").header;
+      expect(header[1], lang).toContain("Asia/Bangkok");
       expect(header[2], lang).toContain("UTC");
       expect(header[2], lang).not.toBe(header[1]);
-      expect(activityWords((who) => who).status("failed").trim(), lang).not.toBe("");
-      expect(activityWords((who) => who).status("unconfirmed").trim(), lang).not.toBe("");
+      expect(activityWords((who) => who, "Asia/Bangkok").status("failed").trim(), lang).not.toBe("");
+      expect(activityWords((who) => who, "Asia/Bangkok").status("unconfirmed").trim(), lang).not.toBe("");
     }
   });
 });

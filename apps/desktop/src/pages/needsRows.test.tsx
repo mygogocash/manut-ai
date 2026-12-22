@@ -9,6 +9,7 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import { createStore, selectAsks } from "../state/store";
+import { getSessions } from "../sessions/sessions";
 import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { NeedsView, needRows, terminalNeedRows, workflowNeedRows, type NeedRow } from "./NeedsPage";
 import type { LiveRun } from "../workflows/runner";
@@ -166,9 +167,14 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
   ];
   const live = (over: Partial<LiveRun> = {}): LiveRun => ({ run: "r1", session: "s1", step: 1, steps, waiting: { kind: "ask", at: T0 }, ...over });
   const runs = [{ id: "r1", name: "Nightly tests" }] as RunRec[];
+  /** The lane's chat key, as the sessions store holds it while the lane's session is open; `null` once the session is closed (item 362). */
+  const laneChat = (key: string | null) => vi.spyOn(getSessions(), "chatKey").mockImplementation((id) => (id === "s1" ? key : null));
+  afterEach(() => vi.restoreAllMocks());
 
   it("is one row naming the workflow and the step's question, which opens the lane's chat and settles nothing", () => {
     setLang("en");
+    // the lane's session is open, so its chat is there: a row whose chat is gone is the next test
+    laneChat("agent:s1");
     const open = vi.fn();
     const rows = workflowNeedRows({ "nightly.json": live() }, runs, T0 + 180_000, open);
     expect(rows).toHaveLength(1);
@@ -184,6 +190,29 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
     // only Look first and the card's own button: no Go on, End the run or Approve is offered here
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(words(html)).not.toMatch(/Go on<|End the run<|Approve</);
+    // its chat is there, so it is not called a deleted one
+    expect(rows[0]!.gone).toBeUndefined();
+    expect(words(html)).not.toContain("From a deleted chat");
+  });
+
+  it("is marked as from a deleted chat when the lane's chat is gone, and has no button to open what is not there", () => {
+    setLang("en");
+    laneChat(null);
+    const open = vi.fn();
+    const rows = workflowNeedRows({ "nightly.json": live() }, runs, T0 + 180_000, open);
+    expect(rows).toHaveLength(1);
+    // still listed: the run waits, whatever happened to the chat it asked in (the flow: "A card whose chat was deleted still shows here")
+    expect(rows[0]).toMatchObject({ key: "workflow:nightly.json:r1:1", who: "Nightly tests", gone: true });
+    const html = renderToString(<NeedsView rows={rows} />);
+    expect(words(html)).toContain("Nightly tests · Waiting since");
+    expect(words(html)).toContain("From a deleted chat");
+    expect(words(html)).toContain("Shall I publish the fix?");
+    // nothing to open: no Look first, and the card is not a button, but it can be reached by J and K
+    expect(html).not.toContain("<button");
+    expect(byId(NeedsView({ rows }), "needs-open")).toHaveLength(0);
+    expect(byId(NeedsView({ rows }), "needs-look")).toHaveLength(0);
+    expect(byId(NeedsView({ rows }), "needs-gone")).toHaveLength(1);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("leaves out a wait step, a message step, a run with no lane yet, and a run that no longer waits", () => {

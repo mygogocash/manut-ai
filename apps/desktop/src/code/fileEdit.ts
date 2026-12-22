@@ -20,7 +20,13 @@ const errorCode = (e: unknown) => typeof e === "string" ? e : e instanceof Error
 export class FileEditorFlow {
   private state: EditState;
   private listeners = changes();
-  constructor(readonly dir: string, file: FileView, private host: FilesHost, private updated: (file: FileView) => void = () => {}) {
+  constructor(
+    readonly dir: string,
+    file: FileView,
+    private host: FilesHost,
+    private updated: (file: FileView) => void = () => {},
+    private onSaved: () => void = () => {},
+  ) {
     const safe = readFile(file);
     this.state = { file: safe, editing: false, text: safe.content, baseline: safe.content, hash: safe.hash ?? "", conflict: null, busy: false, error: null, saved: false, discarding: false, compare: null, disk: null, autoSaving: false, autoPaused: false };
   }
@@ -101,6 +107,7 @@ export class FileEditorFlow {
       // not the saved words: it is not marked saved, and the next auto save writes it. The disk comparison is of a file that has just been
       // written over, so it is closed; the comparison with the saved words stays and now shows what is left.
       this.put({ file, hash: result.hash, baseline: text, conflict: null, saved: this.state.text === text, autoPaused: false, disk: null, compare: this.state.compare === "disk" ? null : this.state.compare });
+      this.onSaved();
       this.updated(file);
     } catch (e) { this.put({ error: errorCode(e), autoPaused: true }); }
     finally { this.put({ busy: false, autoSaving: false }); }

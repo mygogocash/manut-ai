@@ -80,7 +80,7 @@ import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
-import { lastRunRow, shopRoutines, teamRoutineRow } from "./customize";
+import { lastRunRow, routineWaitingForYou, shopRoutines, teamRoutineRow, type RoutineRowContext } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
 import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
@@ -97,7 +97,7 @@ import { chatLinkHandlers } from "./chatLinks";
 import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
-import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RECENT_RUNS_LIMIT, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeThroughAllowance } from "./routineWords";
 import type { ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
@@ -204,7 +204,11 @@ const ROUTINE_REMOVAL_PATH = "/v1/routines/removal";
 const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 /** What the API's refusals of a new routine say in words of their own: its limit, and the package's and the API's own reasons for
  *  what is wrong with one. Any other is "did not make this change" (`not_found` is the generic 404's). */
-const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
+const routineWords = (code: string): string | null =>
+  code === "full" ? t("routines.err.full", { max: MAX_ROUTINES })
+    : code === "member_off" ? t("routines.err.memberOff")
+      : code === "create_id_reused" ? t("routines.err.createIdReused")
+        : problemWords(code);
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
 /** Run it again (item 237t): the owner's route, with exactly `{ routineId, press, pressedAt }`. */
@@ -230,6 +234,8 @@ const allowanceWords = (code: string): string | null =>
 
 /** The shop a read names by id, among its shops. */
 const partOf = (s: ShopSnapshot | null, shop: string): ShopPart | undefined => s?.shops?.find((p) => p.shop.id === shop);
+/** The display names the owner gave the team's members, by roster id, for an ask that ended with its member's removal (item 373). */
+const teamNames = (team: ShopTeam | undefined): ReadonlyMap<string, string> => new Map(Object.entries(team?.names ?? {}));
 
 /** The signature of the shops a read lists and the one it views, so a read that changed none of them stays quiet. */
 const shopsSig = (s: ShopSnapshot | null) => JSON.stringify([s?.shops?.map((p) => [p.shop.id, p.shop.name, p.shop.owner, p.shop.role]) ?? null, s?.viewing ?? null]);
@@ -291,11 +297,30 @@ interface Unsettled {
 type Recent = { records: ShopApproval[] } | { left: Departure };
 
 /** The signature of what a schedule and a team routine show, so a read that changed none of them stays quiet. */
-const scheduleSig = (s: ShopSnapshot) =>
-  JSON.stringify([
+const scheduleSig = (s: ShopSnapshot) => {
+  const waiting = new Set(s.approvals.filter(isAsk).map((a) => a.taskId));
+  return JSON.stringify([
     s.schedules.map((x) => [x.id, x.name, x.revision, x.enabled, x.nextFire, x.hour, x.minute, x.weekdays]),
-    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable, r.allowanceOffer]),
+    (s.routines ?? []).map((r) => [
+      r.id,
+      r.name,
+      r.member,
+      r.when,
+      r.paused,
+      r.pausedReason ?? null,
+      r.createId ?? null,
+      !r.paused && (s.team !== undefined ? s.team.paused : r.pausedWithEveryone === true),
+      routineWaitingForYou(r, waiting),
+      r.next,
+      r.asksFirst,
+      r.allowance?.grantedAt ?? null,
+      r.allowable,
+      r.allowanceOffer,
+      r.lastRun ?? null,
+      r.recentRuns ?? null,
+    ]),
   ]);
+};
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
  *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
@@ -322,7 +347,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -938,6 +963,7 @@ export class HttpHost {
     const part = shop ? partOf(was, shop) : undefined;
     const ctx: DecidedContext = {
       names: helperNames(shop ? (part?.approvals ?? []) : was.approvals, read?.records ?? []),
+      members: teamNames(shop ? part?.work?.team : was.team),
       // to a helper the owner's decision is the owner's, by name, and never "yours"
       ...(part?.shop.role === "helper" ? { owner: part.shop.owner } : {}),
       now: this.now(),
@@ -985,7 +1011,7 @@ export class HttpHost {
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
     const answered = await this.session.write(decisionPath(request.id), { optionId: option.id, seenRevision: ref.revision });
     const names = new Map(snapshot.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
-    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now() });
+    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(snapshot.team) });
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);
@@ -1021,7 +1047,8 @@ export class HttpHost {
     }
     const names = new Map(part.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
     // to a helper the owner's decision is the owner's, by name, and never "yours" or "from your LINE link"
-    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), ...(part.shop.role === "helper" ? { owner: part.shop.owner } : {}) });
+    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(part.work?.team),
+      ...(part.shop.role === "helper" ? { owner: part.shop.owner } : {}) });
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);
@@ -1479,11 +1506,24 @@ export class HttpHost {
   /** Shows the team a change answered, unless the answer of a change sent after it is already shown: the API answers each with the team
    *  as it stood when it made that change, and answers can arrive in any order, so an older one would put a team without the newer hold
    *  over the snapshot every page and the banner read (CodeRabbit on #546). The follow-up read of the change that is shown settles the rest. */
-  private showTeamAnswer(shop: string, ticket: number, answered: ShopTeam): void {
+  private showTeamAnswer(shop: string, ticket: number, answered: ShopTeam, removedMember?: string): void {
     const at = this.teamWrites.get(shop);
     if (at && ticket < at.applied) return;
     if (at) at.applied = ticket;
-    this.showTeam(shop, (w) => ({ ...w, team: answered }));
+    this.showTeam(shop, (w) => ({
+      ...w,
+      team: answered,
+      routines: w.routines.map((r) => {
+        if (removedMember && r.member === removedMember && !r.paused) {
+          return { ...r, paused: true, pausedReason: "member_removed" as const, pausedWithEveryone: false, next: null };
+        }
+        if (r.paused) return r;
+        if (answered.paused) {
+          return r.pausedWithEveryone === true && r.next === null ? r : { ...r, pausedWithEveryone: true, next: null };
+        }
+        return r.pausedWithEveryone ? { ...r, pausedWithEveryone: false } : r;
+      }),
+    }));
   }
 
   private routineTicket(shop: string, routineId: string): number {
@@ -1505,10 +1545,10 @@ export class HttpHost {
   }
 
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
-  private showMembers(shop: ShopRow, json: unknown, ticket: number): TeamState {
+  private showMembers(shop: ShopRow, json: unknown, ticket: number, removedMember?: string): TeamState {
     const answered = decodeTeam(json);
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeamAnswer(shop.id, ticket, answered);
+    this.showTeamAnswer(shop.id, ticket, answered, removedMember);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1566,6 +1606,18 @@ export class HttpHost {
     return {};
   }
 
+  /** Snapshot context for enriching a single routine row (pause-everyone, open asks, tasks). */
+  private routineContext(shopId: string, fallback: ShopWork): RoutineRowContext {
+    const part = this.snapshot ? partOf(this.snapshot, shopId) : null;
+    const current = part?.work ?? fallback;
+    const approvals = part?.approvals ?? this.snapshot?.approvals ?? [];
+    return {
+      teamPaused: current.team.paused,
+      waitingTasks: new Set(approvals.filter(isAsk).map((a) => a.taskId)),
+      tasks: current.tasks,
+    };
+  }
+
   /** Takes the member off only with the yes held for exactly it: `POST /v1/team/remove` with `{ member, approval, expectedShop }`. */
   private async removeMember(member: unknown, approval: unknown, expectedShop?: string): Promise<TeamState> {
     const { shop } = this.teamMember(member, true, expectedShop);
@@ -1573,7 +1625,7 @@ export class HttpHost {
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
     const ticket = this.teamTicket(shop.id);
-    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval, expectedShop: shop.id }, memberWords), ticket);
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval, expectedShop: shop.id }, memberWords), ticket, member as string);
     this.memberRemovals.consumed(approval as string);
     return state;
   }
@@ -1585,11 +1637,11 @@ export class HttpHost {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     const ticket = this.routineTicket(shop.id, routineId);
-    const json = (await this.change(shop, on ? "/v1/routines/resume" : "/v1/routines/pause", { routineId })) as { routine?: unknown } | null;
+    const json = (await this.change(shop, on ? "/v1/routines/resume" : "/v1/routines/pause", { routineId }, routineWords)) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
     this.showRoutineAnswer(shop.id, ticket, routine);
-    return teamRoutineRow(routine);
+    return teamRoutineRow(routine, this.routineContext(shop.id, work));
   }
 
   /** Turns the owner's night-replies allowance on or off for one of `shop`'s routines (item 237j): `POST /v1/routines/allowance` with
@@ -1606,7 +1658,7 @@ export class HttpHost {
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
     this.showRoutineAnswer(shop.id, ticket, routine);
-    return teamRoutineRow(routine);
+    return teamRoutineRow(routine, this.routineContext(shop.id, work));
   }
 
   /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press, pressedAt }`, for a routine the read lists for
@@ -1628,8 +1680,19 @@ export class HttpHost {
     if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));
     // A replayed press answers its own, older run: another device may have finished a newer one since, and the routine's latest run
     // is the newer. The press's answer is returned to the caller either way; only the kept read's latest-run state is guarded.
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId && !newerRun(r.lastRun, run) ? { ...r, lastRun: run } : r)) }));
-    return { run: lastRunRow(run) as RoutineLastRun };
+    this.showTeam(shop.id, (w) => ({
+      ...w,
+      routines: w.routines.map((r) => {
+        if (r.id !== routineId) return r;
+        const base = r.recentRuns ?? (r.lastRun && r.lastRun !== "unknown" ? [r.lastRun] : []);
+        const merged = [run, ...base.filter((one) => (run.taskId !== null && one.taskId !== null ? one.taskId !== run.taskId : one.instant !== run.instant))]
+          .sort((a, b) => b.instant - a.instant)
+          .slice(0, RECENT_RUNS_LIMIT);
+        return { ...r, ...(newerRun(r.lastRun, run) ? {} : { lastRun: run }), recentRuns: merged };
+      }),
+    }));
+    const liveTasks = (this.snapshot ? partOf(this.snapshot, shop.id)?.work?.tasks : null) ?? work.tasks;
+    return { run: lastRunRow(run, liveTasks) as RoutineLastRun };
   }
 
   /** The owner's Not now on the night replies offered for one of `shop`'s routines (item 237p): `POST /v1/routines/allowance/decline`
@@ -1643,7 +1706,7 @@ export class HttpHost {
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
     this.showRoutineAnswer(shop.id, ticket, routine);
-    return teamRoutineRow(routine);
+    return teamRoutineRow(routine, this.routineContext(shop.id, work));
   }
 
   /** A person in no shops has no team to give routines to: only their own sign-in's schedules, which no session changes. The API
@@ -1659,16 +1722,25 @@ export class HttpHost {
    *  it now stands, listed at once, switched on. */
   private async makeRoutine(p: OpMap["routine.create"]["params"]): Promise<{ routine: RoutineRow }> {
     this.noTeam(p.shop);
-    const { shop } = this.ownedTeam(p.shop);
+    const { shop, work } = this.ownedTeam(p.shop);
     const refused = newRoutineRefusal(p);
     if (refused) throw new OpError(refused, problemWords(refused) ?? t("rt.change.refused"));
-    const body = { name: p.name.trim(), action: p.action, trigger: triggerBody(p.trigger), ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }) };
+    const body: Record<string, unknown> = {
+      name: p.name.trim(),
+      action: p.action,
+      trigger: triggerBody(p.trigger),
+      ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }),
+      ...(p.timeZone === undefined ? {} : { timeZone: p.timeZone }),
+      ...(p.member === undefined ? {} : { member: p.member }),
+      ...(p.draft === true ? { draft: true } : {}),
+      ...(p.createId === undefined ? {} : { createId: p.createId }),
+    };
     const json = (await this.change(shop, ROUTINES_PATH, body, routineWords)) as { routine?: unknown } | null;
     // An answer that is no routine is never taken as one made: the read that follows says what the API holds.
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine) throw new OpError("unavailable", t("rt.change.unreadable"));
     this.showTeam(shop.id, (w) => ({ ...w, routines: [...w.routines.filter((r) => r.id !== routine.id), routine] }));
-    return { routine: teamRoutineRow(routine) };
+    return { routine: teamRoutineRow(routine, this.routineContext(shop.id, work)) };
   }
 
   /** Opens the exact removal ask for one of `shop`'s routines (item 238b): `POST /v1/routines/removal` with exactly `{ routineId, name }`,
@@ -2254,6 +2326,17 @@ export class HttpHost {
         // the team's work and a member's threads are told
         if (p.bot === TEAM && isConversationId(p.thread)) throw notFound();
         return notYet();
+      },
+      "thread.rename": (p) => {
+        member(p);
+        if (p.bot === TEAM && this.chat.knows(p.thread)) return this.chat.rename(p.thread, p.title, p.shop);
+        if (p.bot === TEAM && isConversationId(p.thread)) throw notFound();
+        return notYet();
+      },
+      "thread.auto_title": (p) => {
+        member(p);
+        if (p.bot === TEAM && this.chat.knows(p.thread)) return this.chat.autoTitle(p.thread, p.shop);
+        return { thread: p.thread, title: "", generated: false };
       },
       // Show older, in a conversation: the page of messages before the one a screen already shows (chat.ts).
       "thread.older": (p) => {

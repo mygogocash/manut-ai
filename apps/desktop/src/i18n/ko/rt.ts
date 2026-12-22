@@ -125,6 +125,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.expired": "{time}에 만료됐어요",
   "rt.ask.ended": "더 이상 묻지 않아요: 이 요청을 낸 작업이 멈췄어요",
   "rt.ask.withdrawn": "철회됨: 팀이 요청을 거둬들였어요",
+  "rt.ask.memberRemoved": "{name}이(가) 팀에서 제외되었어요",
   "rt.ask.gone": "더 이상 답을 기다리지 않아요",
   "rt.ask.notOffered": "여기서는 그 답을 고를 수 없어요",
   "rt.ask.consent": "워크스페이스가 아직 Manut AI가 대신 보내는 것에 동의하지 않았어요",
@@ -182,6 +183,10 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.removeRefused": "The API did not remove this conversation. It is still in the list.",
   "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this conversation was removed. Check the conversation list before trying again.",
   "rt.chat.removeApproval": "This confirmation cannot remove this conversation. Cancel and choose Remove again.",
+  // what a rename says when the API did not do it, and who may rename (item 366)
+  "rt.chat.renameOwnerOnly": "{shop}에서 채팅 이름을 바꿀 수 있는 사람은 {owner}뿐입니다.",
+  "rt.chat.renameRefused": "API가 채팅 이름을 바꾸지 않았습니다. 이름은 그대로입니다.",
+  "rt.chat.renameUnavailable": "API에서 응답이 없어 채팅 이름이 바뀌었는지 확인할 수 없습니다. 다시 시도하기 전에 채팅 목록을 확인하세요.",
   // a member's name and face on the connected runtime (src/runtime/http/identity.ts)
   "rt.name.tooLong": "Use a name of {max} characters or fewer.",
   "rt.name.oneLine": "Use a name on one line.",

@@ -144,17 +144,23 @@ test("text size moves answers, messages and the composer a step along the board'
   expect(await css(page, "bubble-bot", "font-size")).toBe("15px");
   expect(await css(page, "bubble-user", "font-size")).toBe("14px");
   await appearance(page);
-  await page.getByTestId("text-seg").getByRole("radio", { name: "Large" }).click();
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Large", exact: true }).click();
   await page.getByTestId("bubbles-seg").getByRole("radio", { name: "Soft" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await css(page, "bubble-bot", "font-size")).toBe("20px");
   expect(await css(page, "bubble-user", "font-size")).toBe("17px");
   expect(await page.getByTestId("composer").evaluate((e) => getComputedStyle(e).fontSize)).toBe("17px");
+  await appearance(page);
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Largest", exact: true }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  expect(await css(page, "bubble-bot", "font-size")).toBe("21px");
+  expect(await css(page, "bubble-user", "font-size")).toBe("19px");
+  expect(await page.getByTestId("composer").evaluate((e) => getComputedStyle(e).fontSize)).toBe("19px");
   // the saved look carries every choice, Faces move's too (item 322), at its default here
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("manut.look"))) ?? "{}")).toEqual({
     palette: "manut",
     bubbles: "soft",
-    text: "large",
+    text: "largest",
     width: "medium",
     faces: "move",
     font: "system",
@@ -165,7 +171,7 @@ test("text size moves answers, messages and the composer a step along the board'
   await expect(page.locator("html")).toHaveAttribute("data-palette", "manut");
   // chosen since the board's look: kept
   await expect(page.locator("html")).toHaveAttribute("data-bubbles", "soft");
-  await expect(page.locator("html")).toHaveAttribute("data-text", "large");
+  await expect(page.locator("html")).toHaveAttribute("data-text", "largest");
 });
 
 test("the font is the computer's own until chosen, then changes the whole app and stays after a reload (item 99e)", async ({ page }) => {
@@ -228,16 +234,19 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   await page.screenshot({ path: join(SHOTS, "appearance-dark.png") });
 });
 
-// Item 303: Text size scales the whole interface, not only messages. NOT RUN when written (no Playwright browser on the
-// machine that wrote it): the lead's CI run is its first.
+// Item 303 & 326c: Text size scales the whole interface, not only messages.
 test("text size scales the side menu and Settings too, and the largest size breaks no layout", async ({ page }) => {
   await open(page);
   const menuSize = () => page.getByTestId("nav-settings").evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
   const medium = await menuSize();
   await appearance(page);
-  await page.getByTestId("text-seg").getByRole("radio", { name: "Large" }).click();
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Large", exact: true }).click();
   // the menu's own text moved by the scale (17/15), not only the chat's
   expect(await menuSize()).toBeCloseTo(medium * (17 / 15), 0);
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Largest", exact: true }).click();
+  // Largest moves the whole interface to 125% (1.25) and lets sidebar rows wrap instead of clipping
+  expect(await menuSize()).toBeCloseTo(medium * 1.25, 0);
+  expect(await page.locator(".sb .nav-t").first().evaluate((e) => getComputedStyle(e).whiteSpace)).toBe("normal");
   // nothing in the menu, Settings or the chat is pushed sideways past the window at the largest size
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(await overflow()).toBeLessThanOrEqual(0);
@@ -245,6 +254,6 @@ test("text size scales the side menu and Settings too, and the largest size brea
   expect(await overflow()).toBeLessThanOrEqual(0);
   await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
-  await page.getByTestId("text-seg").getByRole("radio", { name: "Small" }).click();
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Small", exact: true }).click();
   expect(await menuSize()).toBeCloseTo(medium * (14 / 15), 0);
 });

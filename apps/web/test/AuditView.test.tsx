@@ -252,7 +252,7 @@ describe("the Audit page's names for the owner's people", () => {
     expect(read[0]).toContain("Failed");
     expect(read[1]).toContain("Outpost b4c8d1e2 reported how submitting the form went.");
     expect(read[1]).toContain("Failed");
-    expect(read[1]).toContain("The site refused what was submitted and kept the form.");
+    expect(read[1]).toContain("The site would not take the form as it was typed.");
     expect(read[1]).toContain("task t1 · attempt a1 · action req_1 · sign-in s1 · outpost o1 · browser step st1");
     expect(read[2]).toContain("Outpost b4c8d1e2 picked up the approved form to submit.");
     expect(read[4]).toContain("Worker attempt 6f9d1f0e asked an outpost to submit the approved form.");

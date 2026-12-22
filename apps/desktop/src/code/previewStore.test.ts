@@ -321,6 +321,26 @@ describe("Start", () => {
     expect(host.ops()).toEqual(["read", "start", "read", "start"]);
   });
 
+  it("blocks a second concurrent startPreview while the first is awaiting read and clears starting in finally", async () => {
+    let releaseRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      const origRead = host.read.bind(host);
+      host.read = async (dir) => {
+        resolve();
+        await new Promise<void>((r) => (releaseRead = r));
+        return origRead(dir);
+      };
+    });
+    const first = startPreview(KEY, DIR, []);
+    expect(previewRecord(KEY).starting).toBe(true);
+    await readStarted;
+    const second = startPreview(KEY, DIR, []);
+    releaseRead();
+    await Promise.all([first, second]);
+    expect(host.ops()).toEqual(["read", "start"]);
+    expect(previewRecord(KEY).starting).toBe(false);
+  });
+
   it("claims as samples only the names the keychain read covered, not one Start's fresh read added", async () => {
     // the pane asked the keychain about no names; the fresh read of .env.example then adds STRIPE_SECRET_KEY, which the shell may
     // still put a saved real value over, so it is not claimed

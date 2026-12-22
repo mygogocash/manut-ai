@@ -274,4 +274,48 @@ describe("a team routine's last run on the Automations page (item 237t)", () => 
     expect(last(null)).toEqual([null, null]);
     expect(last("unknown")).toEqual([null, null]);
   });
+
+  it("carries paused_with_everyone, waiting_for_you, paused_reason, last_progress and capped recent_runs (item 365)", () => {
+    const runs = Array.from({ length: 12 }, (_, i) => ({
+      status: "done" as const,
+      instant: T0 - i * 60_000,
+      reason: null,
+      taskId: `t-${i + 1}`,
+      ...(i === 0 ? { progress: { sent: 2, total: 3 } } : {}),
+    }));
+    const active: TeamRoutine = { ...routine(runs[0]), recentRuns: runs, next: T0 + 3600_000 };
+    const removed: TeamRoutine = { ...routine(null), id: "rt-2", paused: true, pausedReason: "member_removed" };
+    const rows = automationRows(snap({
+      schedules: [],
+      team: { paused: true, since: T0, members: ["nam", "pim", "ton"], names: {}, faceRevs: {} },
+      approvals: [{
+        taskId: "t-1",
+        record: {
+          status: "pending",
+          request: {
+            id: "req-1",
+            kind: "reply",
+            revision: 1,
+            createdAt: T0,
+            expiresAt: T0 + 600_000,
+            detail: {},
+            options: [{ id: "yes", label: "Send", effect: "approve" }, { id: "no", label: "No", effect: "decline" }],
+          },
+        },
+        standing: { state: "open", reason: "waiting" },
+        passedOn: null,
+        raw: null,
+      }],
+      routines: [active, removed],
+    }));
+    expect(rows[0]).toMatchObject({
+      paused_with_everyone: true,
+      waiting_for_you: true,
+      next_run_at: null,
+      last_progress: { sent: 2, total: 3 },
+    });
+    expect(rows[0]!.recent_runs).toHaveLength(10);
+    expect(rows[1]).toMatchObject({ paused: true, paused_reason: "member_removed" });
+    expect(rows[1]!.paused_with_everyone).toBeUndefined();
+  });
 });

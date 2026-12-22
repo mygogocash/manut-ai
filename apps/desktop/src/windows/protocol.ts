@@ -1,4 +1,4 @@
-import { LIMITS, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type Target, type TerminalTarget } from "./types";
+import { LIMITS, OWN_WORDS, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type Target, type TerminalTarget } from "./types";
 export * from "./types";
 
 type ObjectValue = Record<string, unknown>;
@@ -28,6 +28,18 @@ function text(value: unknown, max: number, nonempty = false): asserts value is s
   }
 }
 function id(value: unknown): void { text(value, LIMITS.idBytes, true); }
+/** Whether `value` is an id the protocol carries: not empty, within `LIMITS.idBytes` in UTF-8, and with no lone surrogate, which a Rust
+ *  string cannot hold (a surrogate pair, such as an emoji's, is one character and is carried). It is the decoders' own check (`id`), so a
+ *  row built only from ids that pass it is never refused for one of them, where one such id would refuse the whole view it is in. */
+export function carriesId(value: string): boolean {
+  try {
+    id(value);
+    return true;
+  } catch (error) {
+    if (error instanceof Invalid) return false;
+    throw error;
+  }
+}
 function choice(value: unknown, options: readonly unknown[]): void {
   if (!options.includes(value)) refuse("malformed");
 }
@@ -120,23 +132,61 @@ const panes = ["diff", "preview", "tests", "files"];
 function askReference(o: ObjectValue): void {
   id(o.itemId); id(o.requestId); id(o.renderReceipt); integer(o.presentationVersion);
 }
+function optionsList(value: unknown): void {
+  array(value, LIMITS.options);
+  if (value.length === 0) refuse("malformed");
+  const ids = new Set<unknown>();
+  for (const option of value) {
+    const p = object(option, ["id", "label"]);
+    id(p.id); text(p.label, LIMITS.labelBytes, true);
+    if (ids.has(p.id)) refuse("malformed");
+    ids.add(p.id);
+  }
+}
+function uniqueChoiceIds(value: unknown, min: number): string[] {
+  array(value, LIMITS.options);
+  if (value.length < min) refuse("malformed");
+  const ids = new Set<string>();
+  for (const entry of value) {
+    id(entry);
+    const s = entry as string;
+    if (ids.has(s)) refuse("malformed");
+    ids.add(s);
+  }
+  return value as string[];
+}
 function item(value: unknown): void {
   if ((value as ObjectValue | null)?.kind === "text") {
     const o = object(value, ["kind", "itemId", "text"]);
     id(o.itemId); text(o.text, LIMITS.textBytes); return;
   }
-  const o = object(value, ["kind", "askKind", "itemId", "requestId", "renderReceipt", "presentationVersion", "title", "exactAction", "options", "state"]);
+  const has = (key: string) => !!value && typeof value === "object" && Object.hasOwn(value, key);
+  const hasMulti = has("multi");
+  const hasQuestions = has("questions");
+  if (hasMulti && hasQuestions) refuse("malformed");
+  const keys = ["kind", "askKind", "itemId", "requestId", "renderReceipt", "presentationVersion", "title", "exactAction", "options", "state", ...(hasMulti ? ["multi"] : []), ...(hasQuestions ? ["questions"] : [])];
+  const o = object(value, keys);
   choice(o.kind, ["ask"]); choice(o.askKind, ["approval", "clarification"]); askReference(o);
   text(o.title, LIMITS.labelBytes); text(o.exactAction, LIMITS.askBytes);
   choice(o.state, ["open", "pending", "settled"]);
-  array(o.options, LIMITS.options);
-  if (o.options.length === 0) refuse("malformed");
-  const ids = new Set<unknown>();
-  for (const option of o.options) {
-    const p = object(option, ["id", "label"]);
-    id(p.id); text(p.label, LIMITS.labelBytes, true);
-    if (ids.has(p.id)) refuse("malformed");
-    ids.add(p.id);
+  optionsList(o.options);
+  if (hasMulti) {
+    if (o.askKind !== "clarification" || o.state === "settled" || o.multi !== true) refuse("malformed");
+  }
+  if (hasQuestions) {
+    if (o.askKind !== "clarification" || o.state === "settled") refuse("malformed");
+    array(o.questions, LIMITS.questions);
+    if (o.questions.length < 2) refuse("malformed");
+    const qids = new Set<unknown>();
+    for (const q of o.questions) {
+      const pq = object(q, ["id", "question", "multi", "options"]);
+      id(pq.id);
+      if (qids.has(pq.id)) refuse("malformed");
+      qids.add(pq.id);
+      text(pq.question, LIMITS.textBytes);
+      choice(pq.multi, [true, false]);
+      optionsList(pq.options);
+    }
   }
 }
 function chunk(o: ObjectValue, field: "text" | "data", max: number): void {
@@ -244,11 +294,48 @@ function action(value: unknown, assigned: Target): void {
       break;
     }
     case "preview-reload": id(object(value, ["kind", "resourceId"]).resourceId); break;
-    case "approval-response": case "clarification-response": {
-      const fields = ["kind", "itemId", "requestId", "renderReceipt", "presentationVersion", "choiceId"];
-      const o = object(value, kind === "clarification-response" ? [...fields, "text"] : fields);
+    case "approval-response": {
+      const o = object(value, ["kind", "itemId", "requestId", "renderReceipt", "presentationVersion", "choiceId"]);
       askReference(o); id(o.choiceId);
-      if (kind === "clarification-response") text(o.text, LIMITS.draftBytes);
+      break;
+    }
+    case "clarification-response": {
+      const has = (key: string) => !!value && typeof value === "object" && Object.hasOwn(value, key);
+      const base = ["kind", "itemId", "requestId", "renderReceipt", "presentationVersion"];
+      const variants = Number(has("choiceId")) + Number(has("choiceIds")) + Number(has("answers"));
+      if (variants !== 1) refuse("malformed");
+      if (has("choiceId")) {
+        // single-pick question (item 265), kept backward-compatible
+        const o = object(value, [...base, "choiceId", "text"]);
+        askReference(o); id(o.choiceId); text(o.text, LIMITS.draftBytes);
+      } else if (has("choiceIds")) {
+        // multi-pick question (item 265b): unique choice ids and free text only when "other" is selected
+        const o = object(value, [...base, "choiceIds", "text"]);
+        askReference(o);
+        const picked = uniqueChoiceIds(o.choiceIds, 1);
+        text(o.text, LIMITS.draftBytes);
+        const hasOther = picked.includes(OWN_WORDS);
+        if (!hasOther && o.text !== "") refuse("malformed");
+        if (hasOther && o.text.trim() === "") refuse("malformed");
+      } else {
+        // multi-question interview (item 265b): bounded per-question entries, each with unique ids and text only for "other"
+        const o = object(value, [...base, "answers"]);
+        askReference(o);
+        array(o.answers, LIMITS.questions);
+        if (o.answers.length === 0) refuse("malformed");
+        const qids = new Set<unknown>();
+        for (const entry of o.answers) {
+          const e = object(entry, ["questionId", "choiceIds", "text"]);
+          id(e.questionId);
+          if (qids.has(e.questionId)) refuse("malformed");
+          qids.add(e.questionId);
+          const picked = uniqueChoiceIds(e.choiceIds, 0);
+          text(e.text, LIMITS.draftBytes);
+          const hasOther = picked.includes(OWN_WORDS);
+          if (!hasOther && e.text !== "") refuse("malformed");
+          if (hasOther && e.text.trim() === "") refuse("malformed");
+        }
+      }
       break;
     }
     default: refuse("malformed");

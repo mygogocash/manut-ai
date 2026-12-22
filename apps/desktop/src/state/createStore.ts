@@ -16,7 +16,24 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
-import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
+import { requestNewChat } from "../app/newChat";
+import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
+import {
+  armChatgptOffer,
+  clearChatgptAutoOfferOnScopeChange,
+  clearLocalPendingExplicitDismissal,
+  computePendingAnchor,
+  confirmLocalSendDelivered,
+  demotePendingExplicitToHeld,
+  discardLatestPendingAttempt,
+  hasCompletedChatResult,
+  isEphemeralMessageId,
+  isLocalPendingMatchedOrBound,
+  promoteHeldExplicitDismissalToPending,
+  reconcileExplicitChatgptOfferId,
+  reconcilePendingExplicitChatgptOffers,
+  recordLiveChatResult,
+} from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -53,7 +70,7 @@ import type {
   PluginRow,
   Msg,
 } from "../lib/protocol";
-import { answersSummary } from "./helpers";
+import { answersSummary, hydratedLocalPairs } from "./helpers";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import {
@@ -121,16 +138,23 @@ export interface Actions {
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). */
   send(text: string, how?: FollowUp): Promise<void>;
+  /** Why words alone from a box opened in workspace `shop` (app/draftScope.ts; absent: the one shown) must not go now, or null when they may
+   *  (item 375): a switch is on its way, or another workspace is shown. `chat.send` names no workspace, so the runtime would take them for
+   *  the one it shows when they arrive. Sends nothing; a box shows the refusal and keeps its words (chat/box/sendWords.ts). */
+  sendRefusal(shop?: string): Error | null;
   /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
    *  "Reply there" chip stays where it is, for that box's own next message. With `files`, they are attached first, as
-   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). */
-  sendAway(bot: string, text: string, files?: OutFile[]): Promise<void>;
+   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). `shop`: the workspace the box was opened in, as for `sendWithFiles`. */
+  sendAway(bot: string, text: string, files?: OutFile[], shop?: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
-  /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
-  /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
-  threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. `shop`: the workspace the box was
+   *  opened in (app/draftScope.ts), else the one shown as it begins; it rejects in words, with nothing more sent, once that workspace is not
+   *  the one shown or a switch is on its way, however far it had got (item 375). */
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string, shop?: string): Promise<void>;
+  /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat, `shop` included. With no files and a
+   *  `shop`, the words alone are looked at the same way before they go. */
+  threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp, shop?: string): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
   interrupt(bot?: string): Promise<void>;
   /** Steer queue, on a held row of `bot`'s main chat (the selected bot's by default). Send now: stop the running
@@ -298,8 +322,8 @@ export interface Actions {
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
   /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
    *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
-   *  `files`, they are attached first, as `sendWithFiles` does (Home's box). */
-  sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. */
+  sendTo(bot: string, text: string, files?: OutFile[], shop?: string): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
   automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
@@ -340,7 +364,8 @@ export interface Actions {
   loadModels(bot?: string, quiet?: boolean): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
-  /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
+  /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). An answer that comes once a
+   *  switch of workspace began, or while one is on its way, is not put on the box shown (item 375). */
   setAgentBox(change: BoxChange, bot: string, thread?: string): Promise<string | null>;
   peek(sessionId: string, limit?: number, bot?: string): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
@@ -384,6 +409,11 @@ export interface Actions {
   moveBot(bot: string, to: number): void;
   /** Open the bot's chat and scroll to / focus one of its ask cards. */
   jumpToAsk(bot: string, id: string, options?: { readonly button?: boolean }): Promise<void>;
+  /** Needs you's Try again (item 362): reads again what the page could not read, so the asks waiting in it reach the page. The team list when it
+   *  never was read; then each online listed member whose chat was never read or whose read failed; then the profiles outside the list.
+   *  Settles when those reads have. Resolves true when the team list is read and the workspace did not change meanwhile. A read that fails
+   *  fails as it always did (`botsRead`, a chat's `openError`), and nothing is answered or sent. */
+  rereadAsks(): Promise<boolean>;
   /** Show terminal session `id` in the main column; null goes back to the selected bot's chat. */
   /** Shows session `id` (null: none). A lane that is in the second window is taken to by bringing that window forward, and main stays where it
    *  is, unless `automatic`: main's own change of view after something it did (the next session once one closes) is no person's request
@@ -460,8 +490,11 @@ export interface Actions {
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
    *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
    *  `choice`: the model, effort and approval level the new thread starts with, set before its first message goes (Home's
-   *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
-  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
+   *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. `shop`: as for
+   *  `sendWithFiles`, and no thread is made once it is refused. A thread made, or picks set, while another workspace was shown or may have
+   *  been is neither shown, opened nor sent to, and it rejects. Once the first message has gone it resolves to the thread, as the message may
+   *  have reached it, and nothing more of it is said in a workspace shown since. */
+  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange; shop?: string }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
@@ -487,6 +520,8 @@ export interface Actions {
   askThreadRemoval(bot: string, thread: string, title: string): Promise<ThreadOps["thread.removal.ask"]["result"]>;
   decideThreadRemoval(bot: string, thread: string, approval: ThreadOps["thread.removal.decide"]["params"]["approval"], approve: boolean): Promise<void>;
   removeThread(bot: string, thread: string, approval?: string): Promise<void>;
+  /** Renames a chat thread by hand (item 366): returns the saved title (masked) or rejects on refusal. */
+  renameThread(bot: string, thread: string, title: string): Promise<string>;
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
@@ -582,7 +617,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 }
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? (() => Date.now());
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
   const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
     if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
@@ -609,12 +644,69 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state, with the number of
-  // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), which its send compares after every wait (`sendHeld`)
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number }>();
+  // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), the workspace it was held in (`shopLeft`) and the switches there
+  // had been then (`shopSwitches`), which its send compares after every wait (`sendHeld`)
+  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number; shop: string; sw: number }>();
   // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
+  /** How many times every page was made to show another workspace (`shop.switched`), for a held message to tell that its chat's rows went
+   *  with the workspace it was held in, even when that workspace is shown again by the time its files are read (item 375). A switch the
+   *  runtime refused shows no other workspace, and counts nothing. */
+  let shopSwitches = 0;
   const interrupting = new Set<string>();
+  // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
+  const customTitleThreads = new Set<string>();
+  const autoTitledThreads = new Set<string>();
+  const titleScopeKey = (shop: string, bot: string, thread: string) => `${shop}\u0000${bot}\u0000${thread}`;
+  const maybeAutoTitle = async (bot: string, thread: string) => {
+    const shop = shopOf();
+    const key = titleScopeKey(shop, bot, thread);
+    if (customTitleThreads.has(key) || autoTitledThreads.has(key)) return;
+    autoTitledThreads.add(key);
+    try {
+      const res = await threadReq("thread.auto_title", { bot, thread, ...(shop ? { shop } : {}) });
+      if (shopOf() !== shop || customTitleThreads.has(key)) return;
+      if (res.generated && res.title) dispatch({ type: "thread.renamed", bot, thread, title: res.title });
+    } catch {
+      // Automatic titling fails quietly and keeps the initial first-words title.
+    }
+  };
+  const MAX_LOCAL_CREATED_AT = 200;
+  const MAX_DROPPED_UNKNOWN_LOCALS = 200;
+  const MAX_CHAT_SNAPSHOT_SINCE = 200;
+  const localMetaById = new Map<string, { createdMs: number; shop: string | null }>();
+  const droppedUnknownLocalIds = new Map<string, { shop: string | null; bot: string; createdMs: number }>();
+  const chatSnapshotSinceMs = new Map<string, number>();
+  const recordChatSnapshotSince = (chatKey: string, sinceMs: number) => {
+    if (chatSnapshotSinceMs.has(chatKey)) chatSnapshotSinceMs.delete(chatKey);
+    chatSnapshotSinceMs.set(chatKey, sinceMs);
+    while (chatSnapshotSinceMs.size > MAX_CHAT_SNAPSHOT_SINCE) {
+      const oldest = chatSnapshotSinceMs.keys().next().value;
+      if (oldest === undefined) break;
+      chatSnapshotSinceMs.delete(oldest);
+    }
+  };
+  const recordLocalMeta = (id: string, createdMs: number, shop?: string | null) => {
+    const existing = localMetaById.get(id);
+    const origShop = existing ? existing.shop : shop !== undefined ? shop : state.shops.current;
+    if (existing) localMetaById.delete(id);
+    localMetaById.set(id, { createdMs, shop: origShop });
+    while (localMetaById.size > MAX_LOCAL_CREATED_AT) {
+      const oldest = localMetaById.keys().next().value;
+      if (oldest === undefined) break;
+      localMetaById.delete(oldest);
+    }
+  };
+  const recordDroppedUnknown = (id: string, shop: string | null, bot: string, createdMs: number) => {
+    if (droppedUnknownLocalIds.has(id)) droppedUnknownLocalIds.delete(id);
+    droppedUnknownLocalIds.set(id, { shop, bot, createdMs });
+    while (droppedUnknownLocalIds.size > MAX_DROPPED_UNKNOWN_LOCALS) {
+      const oldest = droppedUnknownLocalIds.keys().next().value;
+      if (oldest === undefined) break;
+      droppedUnknownLocalIds.delete(oldest);
+    }
+  };
   const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
     if (a.type === "error" && a.message) recordError("chat", a.message);
@@ -626,8 +718,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // A drain that has not handed its message over sends nothing after it either (`sendHeld` compares `draftGen` after every wait), so its
     // reservation goes too: the next person's held message does not wait on a read of the signed-out person's files, which may take long or
     // never end. One that handed its message over keeps its chat's reservation until its send answers (CodeRabbit on #1180).
-    if (a.type === "drafts.cleared") {
+    // A switch of workspace is the same for the rows it takes (reducer.ts `shop.switched`, item 375): a drain of the workspace left sends
+    // nothing after it (`sendHeld` compares `shopSwitches`), so the same member's held message in the workspace shown now does not wait on it.
+    if (a.type === "drafts.cleared" || a.type === "shop.switched") {
+      if (a.type === "shop.switched") shopSwitches += 1;
       held.clear();
+      chatSnapshotSinceMs.clear();
       for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
     }
     const next = reduce(state, a);
@@ -638,7 +734,211 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     state = next;
     // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
     // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
-    if (a.type === "shops") setDraftShop(state.shops.current);
+    if (a.type === "shops") {
+      setDraftShop(state.shops.current);
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      if (state.shops.current !== null && (!prev.shops.loaded || prev.shops.current === state.shops.current)) {
+        // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup
+        // (or on a same-workspace refresh). On an actual workspace switch, state.chats still holds the previous workspace's chats
+        // until showShop() clears and hydrates the new workspace; wait for the new workspace's chat.opened instead.
+        for (const [chatKey, chat] of Object.entries(state.chats)) {
+          if (!chat.loaded) continue;
+          const msgs = chat.items
+            .filter((i): i is MessageItem => i.kind === "user" && !isEphemeralMessageId(i.id))
+            .map((i) => ({ id: i.id, role: "user" as const, text: i.sent ?? i.text, ts: i.ts }));
+          if (msgs.length) {
+            reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs, {
+              snapshotSinceMs: chatSnapshotSinceMs.get(chatKey),
+            });
+          }
+        }
+      }
+    }
+    // Track local send metadata, promote held explicit dismissals into `pendingExplicit` at handoff/steer start (when chat
+    // history is loaded), and clear confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight
+    // steers wait for delivery outcome.
+    if (a.type === "local.user" && !a.replay) {
+      recordLocalMeta(a.id, a.now, state.shops.current);
+    } else if ((a.type === "local.handoff" || a.type === "queue.steering") && a.id) {
+      const handoffId = a.id;
+      const chat = state.chats[a.bot];
+      const item = chat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === handoffId);
+      if (chat && item) {
+        const handoffAtMs = a.type === "local.handoff" ? (a.now ?? now()) : now();
+        const isSteering = a.type === "queue.steering";
+        const handoffAtSec = handoffAtMs / 1000;
+        const wireText = item.sent ?? item.text;
+        recordLocalMeta(handoffId, handoffAtMs);
+        const droppedRec = droppedUnknownLocalIds.get(handoffId);
+        const isResendOfUnknown = droppedRec !== undefined;
+        if (droppedRec) recordDroppedUnknown(handoffId, droppedRec.shop, droppedRec.bot, handoffAtMs);
+        const anchor = computePendingAnchor(
+          chat.items,
+          handoffId,
+          Boolean(chat.loaded),
+          isSteering ? { asAppended: true } : undefined,
+        );
+        if (anchor) {
+          promoteHeldExplicitDismissalToPending(
+            handoffId,
+            {
+              afterDurableId: anchor.afterDurableId,
+              occurrenceAfter: anchor.occurrenceAfter,
+              uncertainBefore: anchor.uncertainBefore,
+              at: handoffAtSec,
+              text: wireText,
+            },
+            { preserveExisting: isResendOfUnknown },
+          );
+        }
+      }
+    } else if (a.type === "queue.steered") {
+      const stillInChat = Boolean(state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id));
+      if (!a.ok && !a.unknown) {
+        if (droppedUnknownLocalIds.has(a.id)) {
+          discardLatestPendingAttempt(a.id, { demoteIfHeld: stillInChat });
+        } else if (stillInChat) {
+          demotePendingExplicitToHeld(a.id);
+        } else {
+          clearLocalPendingExplicitDismissal(a.id);
+          localMetaById.delete(a.id);
+        }
+      } else if (!a.ok && a.unknown && !stillInChat) {
+        if (isEphemeralMessageId(a.id)) {
+          const meta = localMetaById.get(a.id);
+          recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : a.now);
+        }
+      }
+    } else if (a.type === "queue.resend") {
+      const prevRow = prev.chats[a.bot]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      if (prevRow?.steerUnknown && isEphemeralMessageId(a.id)) {
+        const meta = localMetaById.get(a.id);
+        recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : prevRow.ts * 1000);
+      }
+    } else if (a.type === "queue.drop") {
+      const prevChat = prev.chats[a.bot];
+      const dropped = prevChat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      const isUnknownSteer = Boolean(dropped?.steerUnknown) || droppedUnknownLocalIds.has(a.id);
+      if (isUnknownSteer && prevChat?.steering !== a.id) {
+        if (isEphemeralMessageId(a.id)) {
+          const meta = localMetaById.get(a.id);
+          recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : (dropped?.ts ?? 0) * 1000);
+        }
+      } else if (!isUnknownSteer && prevChat?.steering !== a.id) {
+        clearLocalPendingExplicitDismissal(a.id);
+        localMetaById.delete(a.id);
+      }
+    } else if (a.type === "queue.unsent") {
+      if (!droppedUnknownLocalIds.has(a.id)) {
+        clearLocalPendingExplicitDismissal(a.id);
+        localMetaById.delete(a.id);
+      }
+    } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
+      for (const [botKey, chat] of Object.entries(prev.chats)) {
+        for (const item of chat.items) {
+          if (item.kind !== "user" || chat.steering === item.id) continue;
+          const isUnknownSteer = Boolean(item.steerUnknown) || droppedUnknownLocalIds.has(item.id);
+          if (isUnknownSteer) {
+            if (isEphemeralMessageId(item.id)) {
+              const meta = localMetaById.get(item.id);
+              recordDroppedUnknown(item.id, meta ? meta.shop : prev.shops.current, botKey, meta ? meta.createdMs : item.ts * 1000);
+            }
+          } else if (item.held || item.leaving) {
+            clearLocalPendingExplicitDismissal(item.id);
+            localMetaById.delete(item.id);
+          }
+        }
+      }
+    }
+    // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Always pass
+    // every `hydratedLocalPairs` match to `reconcileExplicitChatgptOfferId` so dismissals stay in sync with `applyOpened`,
+    // while passing `{ snapshotSinceMs: a.since, preserveNewerAttempts: droppedUnknownLocalIds.has(localId) }` so a stale
+    // snapshot still promotes the paired durable copy while retaining any newer resend attempt (`at * 1000 >= a.since`)
+    // and keeping its tracking maps intact until resolved. Errored local rows with no server twin (when the snapshot
+    // postdates the send) are confirmed non-delivered so their pending fingerprints are cleared here while keeping their
+    // in-memory dismissal so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or
+    // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
+    // delivered copy in `a.res.messages`.
+    if (a.type === "chat.opened") {
+      if (a.since !== undefined) recordChatSnapshotSince(a.bot, a.since);
+      else chatSnapshotSinceMs.delete(a.bot);
+      const prevItems = prev.chats[a.bot]?.items;
+      const matchedLocalIds = new Set<string>();
+      if (prevItems?.length) {
+        const pairs = hydratedLocalPairs(prevItems, a.res.messages);
+        for (const [localId, durableId] of pairs) {
+          matchedLocalIds.add(localId);
+          const resolved = reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId, {
+            snapshotSinceMs: a.since,
+            preserveNewerAttempts: droppedUnknownLocalIds.has(localId),
+          });
+          if (resolved) {
+            localMetaById.delete(localId);
+            droppedUnknownLocalIds.delete(localId);
+          }
+        }
+        for (const item of prevItems) {
+          if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
+            const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs >= a.since) continue;
+            if (droppedUnknownLocalIds.has(item.id)) {
+              // Keep any unknown earlier steer entry intact until reconcilePendingExplicitChatgptOffers runs below.
+              discardLatestPendingAttempt(item.id, { keepInMemoryDismissal: true });
+            } else {
+              clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
+              localMetaById.delete(item.id);
+            }
+          }
+        }
+      }
+      const matchedPendingKeys = reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages, {
+        snapshotSinceMs: a.since,
+      });
+      if (prevItems?.length) {
+        for (const item of prevItems) {
+          if (item.kind !== "user") continue;
+          const isVisibleUnknown = Boolean(item.steerUnknown) || (Boolean(item.error) && droppedUnknownLocalIds.has(item.id));
+          if (isEphemeralMessageId(item.id) && isVisibleUnknown && !matchedLocalIds.has(item.id)) {
+            if (isLocalPendingMatchedOrBound(item.id, matchedPendingKeys)) {
+              if (confirmLocalSendDelivered(item.id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+                droppedUnknownLocalIds.delete(item.id);
+                localMetaById.delete(item.id);
+              }
+              continue;
+            }
+            const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs >= a.since) continue;
+            clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
+            droppedUnknownLocalIds.delete(item.id);
+            localMetaById.delete(item.id);
+          }
+        }
+      }
+      for (const [id, rec] of [...droppedUnknownLocalIds.entries()]) {
+        if (rec.bot !== a.bot || rec.shop !== state.shops.current) continue;
+        if (prevItems?.some((i) => i.kind === "user" && i.id === id)) continue;
+        if (isLocalPendingMatchedOrBound(id, matchedPendingKeys)) {
+          if (confirmLocalSendDelivered(id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+            droppedUnknownLocalIds.delete(id);
+            localMetaById.delete(id);
+          }
+          continue;
+        }
+        if (a.since !== undefined && rec.createdMs >= a.since) continue;
+        clearLocalPendingExplicitDismissal(id);
+        droppedUnknownLocalIds.delete(id);
+        localMetaById.delete(id);
+      }
+    }
+    // Record completed live (non-hydrated, non-replay) assistant results so restored history or replayed events never burn the pending ChatGPT offer.
+    if (a.type === "event" && a.ev.replay !== true && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done"))) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      const chat = state.chats[key];
+      if (chat && hasCompletedChatResult(chat.items, !!chat.turn)) {
+        recordLiveChatResult(state.shops.current, key);
+      }
+    }
     if (a.type === "event" && a.ev.event === "turn.start") {
       clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
     }
@@ -674,12 +974,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const { bot, session } = chatTarget(key);
     return !(state.threads[bot] ?? []).some((r) => r.thread === session);
   };
-  /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). */
+  /** Why a message made in workspace `shop` (app/draftScope.ts, "" for none) must not go now, or null when it may (item 375). `chat.attach`
+   *  and `chat.send` name no workspace: the runtime takes each for the one it shows when it arrives, so a message made in one and sent once
+   *  another is shown would reach the member of the same name there (Manut's own chat is "buddy" in every workspace). "switching": a switch is
+   *  on its way, and the runtime shows the other workspace from the moment it takes `shops.switch`, before the app knows. "moved": another
+   *  workspace is shown. A switch there and back leaves the message in its own workspace again, and it may go. */
+  const shopLeft = (shop: string): "switching" | "moved" | null =>
+    state.shops.switching !== null ? "switching" : shopOf(shop) !== shopOf() ? "moved" : null;
+  /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). None goes while a switch is on
+   *  its way, nor one held in a workspace no longer shown (`shopLeft`): the switch's `shop.switched` takes those rows, and a switch that did not
+   *  happen lets them go once it has ended (item 375). */
   const flushQueues = () => {
+    if (state.shops.switching !== null) return;
     for (const bot of Object.keys(state.chats)) {
       if (threadGone(bot)) continue;
       const id = queueReady(state, bot);
-      if (id && !flushing.has(bot)) void sendHeld(bot, id);
+      const p = id ? held.get(id) : undefined;
+      if (id && !flushing.has(bot) && !(p && shopLeft(p.shop))) void sendHeld(bot, id);
     }
   };
   const sendHeld = async (bot: string, id: string) => {
@@ -697,6 +1008,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // finds no row left), never offered to send again (CodeRabbit on #1180). A file attached before the sign-out stays where Hermes keeps
       // attachments, with no message that names it.
       const ended = () => draftGen() !== p.gen;
+      // A switch of workspace while its files are read and attached (item 375): the runtime would take what follows for the workspace it shows
+      // by then, so nothing more goes, as after a sign-out. Its row was the other workspace's chat's, which the switch's `shop.switched` takes
+      // with every row still held there (`shopSwitches`), so it stops even when that workspace is shown again by the time a file is read, and a
+      // switch still on its way stops it too, as the runtime may show the other workspace already. Once a file is attached, any move at all
+      // stops it (`writeAt`): the runtime lets go of a file held for the next message whenever it shows another workspace, there and back
+      // included (runtime/http/host.ts `switchTo`), and the message would name a file that is gone.
+      let writeAt: number | null = null;
+      const stop = () => ended() || shopLeft(p.shop) !== null || shopSwitches !== p.sw || (writeAt !== null && shopMoves !== writeAt);
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
@@ -704,24 +1023,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) {
-            const data = await f.read();
-            if (ended()) {
+            if (stop()) {
               dispatch({ type: "queue.unsent", bot, id });
               return;
             }
+            const data = await f.read();
+            if (stop()) {
+              dispatch({ type: "queue.unsent", bot, id });
+              return;
+            }
+            writeAt ??= shopMoves;
             results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: data }));
+            if (stop()) {
+              dispatch({ type: "queue.unsent", bot, id });
+              return;
+            }
           }
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
           files = heldFiles(results);
         }
-        if (ended()) {
+        if (stop()) {
           dispatch({ type: "queue.unsent", bot, id });
           return;
         }
         // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
         // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
         mine.handed = true;
-        dispatch({ type: "local.handoff", bot, id });
+        dispatch({ type: "local.handoff", bot, id, now: now(), sent: wire });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
@@ -730,8 +1058,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
         // again. A send handed over before the sign-out may have reached Hermes: its row stays, marked as any send that failed is, and nothing
-        // sends it again by itself (CodeRabbit on #1180).
-        if (ended() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
+        // sends it again by itself (CodeRabbit on #1180). One that failed after a switch is the same (item 375): no failure is said, or listed in
+        // Report a problem, of a row the workspace shown now never had.
+        if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
         else dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
     } finally {
@@ -764,11 +1093,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  working and takes it in, no interrupt); `queue` holds it (steer queue, the ↵ ↓ × buttons) and sends it when the
    *  turn ends. Where it cannot be steered (files, a Reply there target, a `/` command Hermes runs itself, no turn yet,
    *  the bridge coming back, a refused steer ahead of it) it is held whatever `how` says. False when nothing runs
-   *  there: send it now. */
+   *  there: send it now. `shop`: the workspace it is held in (`sendScope`), the one shown now unless its sender names another. */
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
-  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp) => {
+  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp, shop = draftShop()) => {
     if (!mustHold(state, key)) return false;
-    held.set(id, { bot: key, ...p, gen: draftGen() });
+    held.set(id, { bot: key, ...p, gen: draftGen(), shop, sw: shopSwitches });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
@@ -813,14 +1142,71 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
 
+  /** The workspace a send is made in, and the look each of its writes makes first (item 375). A message with files goes out after its files are
+   *  checked, read and attached, which is later than Send was pressed, and the runtime takes each write for the workspace it shows when it
+   *  arrives (`shopLeft`). So a send takes the workspace its box was opened in (`shop`, app/draftScope.ts), else the one shown as it begins, and
+   *  `look` throws, in words and with nothing more sent, once that workspace is not the one shown or may not be. A box that sent it gives the
+   *  words and the files back to its own workspace's box (Composer.tsx `releaseFailed`), and nothing of it shows in the other workspace.
+   *  Once the send has written something (`wrote`: a file attached, a thread made), any move at all stops it, a switch there and back
+   *  included: the runtime lets go of a file held for the next message whenever it shows another workspace (runtime/http/host.ts `switchTo`),
+   *  and the message would name a file that is gone. `gone` asks the same without throwing, for what follows a send that went. */
+  type SendScope = { shop: string; look: () => void; wrote: () => void; gone: () => boolean };
+  /** The refusal a send made in workspace `shop` meets now, or null when it may go: `shopLeft`'s, or, for a send that wrote something when the
+   *  moves counted were `since` (`shopMoves`), any move since. That last is said as a switch that began, not as another workspace shown: a
+   *  switch the runtime refused counts as a move too, as its reply may have been lost after it moved. A refusal while a switch was answered and
+   *  the list that was to say where the runtime is failed asks for that list again, as `whileShown` does, so a later press can go through. */
+  const refusal = (shop: string, since: number | null = null): Error | null => {
+    const left = shopLeft(shop) ?? (since !== null && shopMoves !== since ? "began" : null);
+    if (!left) return null;
+    if (left === "switching" && switching?.answered) void loadShops();
+    const words = left === "switching" ? "chat.notSentSwitching" : left === "moved" ? "chat.notSentMoved" : "chat.notSentSwitchBegan";
+    return Object.assign(new Error(tr(words)), { code: left === "switching" ? "shop_switching" : "shop_moved" });
+  };
+  const sendScope = (shop: string = draftShop()): SendScope => {
+    let writeAt: number | null = null;
+    const look = () => {
+      const refused = refusal(shop, writeAt);
+      if (refused) throw refused;
+    };
+    // a send pressed while a switch is on its way, or one whose box was opened in a workspace no longer shown, sends nothing at all
+    look();
+    return {
+      shop,
+      look,
+      // the first write only: the moves are counted from the first thing the runtime holds for this send
+      wrote: () => {
+        writeAt ??= shopMoves;
+      },
+      gone: () => shopLeft(shop) !== null || (writeAt !== null && shopMoves !== writeAt),
+    };
+  };
+  /** The scope of `sendTo` and `sendAway`: a send with files, or one from a box that names its workspace (Home's), is looked at as above. Words
+   *  alone from a page that names none (Run now, a page's own box, which do not wait for the answer) are sent as they always were, in the
+   *  workspace shown, with nothing looked at (`docs/decisions/375-send-workspace-switch.md`). */
+  const scopeOf = (files: OutFile[] | undefined, shop: string | undefined): SendScope =>
+    files?.length || shop !== undefined ? sendScope(shop) : { shop: draftShop(), look: () => undefined, wrote: () => undefined, gone: () => false };
+
   /** Attach each file to `bot`'s next message, in order (`chat.attach`). One that cannot be read or attached rejects, so
-   *  nothing is sent (and, for a new thread, none is made). */
-  const attachAll = async (bot: string, files: OutFile[]): Promise<AttachResult[]> => {
+   *  nothing is sent (and, for a new thread, none is made). Its send's `look` comes before each read and each attach, which each take a while
+   *  (item 375), and before a failure is said, so a read or an attach that failed because the workspace moved says that, not that the file
+   *  could not be attached. */
+  const attachAll = async (bot: string, files: OutFile[], scope: SendScope): Promise<AttachResult[]> => {
     const results: AttachResult[] = [];
     for (const f of files) {
+      scope.look();
+      let data: string;
       try {
-        results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+        data = await f.read();
       } catch (e) {
+        scope.look();
+        throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
+      }
+      scope.look();
+      scope.wrote();
+      try {
+        results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: data }));
+      } catch (e) {
+        scope.look();
         throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
       }
     }
@@ -828,18 +1214,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   /** A message with files to `bot`'s main chat (the open one, or one Home sends to without opening it). `attached` is what
    *  attaching them already gave, for a caller that did it first (`sendTo`); without it they are attached here. A message
-   *  that must wait attaches its own files when it goes out, whatever was passed. */
-  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how?: FollowUp, attached?: AttachResult[]): Promise<void> => {
+   *  that must wait attaches its own files when it goes out, whatever was passed. `scope`: the workspace it is made in (`sendScope`), looked
+   *  at again here, as its caller may have waited since it began, and after the last file is attached. */
+  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how: FollowUp | undefined, attached: AttachResult[] | undefined, scope: SendScope): Promise<void> => {
+    scope.look();
     if (!files.length) return sendIn(bot, text, how);
     if (mustHold(state, bot)) {
-      // held with its files: they are attached when it goes out (an attach stages for the very next send)
+      // held with its files: they are attached when it goes out (an attach stages for the very next send), in the workspace it was held in
       const id = `local-${++localSeq}`;
       const t = text.trim();
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-      holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
+      holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) }, undefined, scope.shop);
       return;
     }
-    const results = attached ?? (await attachAll(bot, files));
+    const results = attached ?? (await attachAll(bot, files, scope));
+    // Nothing is awaited from this look to the request, so the bubble and the message are both of the workspace the send was made in.
+    scope.look();
     const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
@@ -852,8 +1242,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
   /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
-   *  its title, the send. */
-  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[]): Promise<void> => {
+   *  its title, the send. `look` is its send's (`sendScope`), as attaching took a while, and nothing is awaited from it to the request. */
+  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[], look: () => void): Promise<void> => {
+    look();
     const key = threadRoute(bot, thread);
     const id = `local-${++localSeq}`;
     const t = text.trim();
@@ -884,34 +1275,46 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "watch.missed", bot, count: rows.length });
     opts.onWatchMissed?.(bot, rows, state);
   };
+  const shopChangedSince = (movesAtSend: number, shopAtSend: string | null) =>
+    shopMoves !== movesAtSend || (shopAtSend !== null && state.shops.current !== shopAtSend);
   const loadChat = async (bot: string) => {
     let res: ChatOpenResult;
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
+      // A read from an earlier workspace or superseded switch never writes its failure into the workspace shown now (CodeRabbit rules 1 and 5).
+      if (shopChangedSince(movesAtSend, shopAtSend)) return;
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
+    if (shopChangedSince(movesAtSend, shopAtSend)) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
   };
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
-   *  One peek per bot at a time. */
-  const peeking = new Set<string>();
+   *  One peek per bot per shop move (`shopMoves`): a peek sent after a move does not wait on one sent before it, while a
+   *  held peek still counts missed watch rows if a refused switch settled back on the same displayed workspace (`shownShopEpoch`). */
+  const peeking = new Map<string, number>();
   const peekAsks = async (bot: string) => {
-    if (peeking.has(bot)) return;
-    peeking.add(bot);
+    const at = shownShopEpoch;
+    const movesAtSend = shopMoves;
+    if (peeking.get(bot) === movesAtSend) return;
+    peeking.set(bot, movesAtSend);
+    const shopAtSend = state.shops.current;
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
+      if (shownShopEpoch !== at || (shopAtSend !== null && state.shops.current !== shopAtSend) || switching !== null) return;
       catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
     } finally {
-      peeking.delete(bot);
+      if (peeking.get(bot) === movesAtSend) peeking.delete(bot);
     }
   };
   /** Every bot outside the list whose chat is not loaded: asked at start, after a reconnect (events were missed),
@@ -974,9 +1377,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Bypass goes only after its card was confirmed for this very chat in this workspace (item 356, chat/box/buddySkip.ts): a new
     // thread handed Home's picks, or any other caller, is refused here and the chat stays as it was
     if (!mayPick(state.shops?.current ?? null, thread ? folderKey(bot, thread) : bot, change.approval)) return tr("box.skip.refused");
+    // `agent.set` names the chat and not the workspace (item 375): an answer that comes once a switch began, or while one is on its way, may
+    // be the box of the chat of that name in the other workspace, and is not put on the box of the one shown.
+    const at = shopMoves;
     try {
       const { box } = await bridge.request("agent.set", { ...(thread ? { bot, session: thread } : { bot }), ...change });
-      dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
+      if (shopMoves === at && state.shops.switching === null) dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
       return null;
     } catch (e) {
       return errText(e);
@@ -1117,6 +1523,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
    *  while the op was out is a move too. */
   let shopMoves = 0;
+  // A refused switch still invalidates team writes, but the visible chats keep their pending reads until the shop actually changes.
+  let shownShopEpoch = 0;
   /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
    *  that answers after it is dropped. */
   let listsAsked = 0;
@@ -1208,9 +1616,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       r = await bridge.request("shops.list", {});
     } catch (e) {
+      if (seq < listShown) return;
       // A runtime that says the person is signed out holds no shop of theirs: the account row and the switcher stop naming
-      // them (a deleted account's shop above all, item 124). Any other refusal keeps the list as it was.
-      if ((e as { code?: unknown } | null)?.code === "signed_out" && state.shops.list.length > 0) {
+      // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
+      // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
+      const code = (e as { code?: unknown } | null)?.code;
+      // A signed-out answer is the newest word on the runtime, so an older list answering after it is dropped (seq < listShown below).
+      if (code === "signed_out") listShown = seq;
+      if (
+        (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
+        (code === "unknown_op" && !state.shops.loaded)
+      ) {
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
       return;
@@ -1226,14 +1642,37 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
     // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
-    if (switching !== null && switching === asked) holdSwitch(null);
-    if (before.loaded && before.current !== state.shops.current) await showShop();
+    const lifted = switching !== null && switching === asked;
+    if (lifted) holdSwitch(null);
+    if (before.loaded && before.current !== state.shops.current) {
+      await showShop();
+    } else if (lifted) {
+      // If the switch settled back on the same workspace (`showShop()` did not run), re-read any online listed or selected
+      // chat, open thread, and unlisted watch peeks whose in-flight reads were dropped by `shopMoves += 1`.
+      const needsRead = (c: Chat | undefined) => (!c?.loaded || Boolean(c.stale)) && !c?.openError;
+      const rereadBots = new Set<string>();
+      for (const b of selectSidebarBots(state)) {
+        if (online(b) && needsRead(state.chats[b.name])) {
+          rereadBots.add(b.name);
+          void loadChat(b.name).catch(b.name === state.selectedBot ? fail : () => {});
+        }
+      }
+      if (state.selectedBot && !rereadBots.has(state.selectedBot) && needsRead(state.chats[state.selectedBot])) {
+        void loadChat(state.selectedBot).catch(fail);
+      }
+      if (state.ui.thread && state.selectedBot) {
+        const tKey = threadKey(state.selectedBot, state.ui.thread);
+        if (needsRead(state.chats[tKey])) void loadThread(state.selectedBot, state.ui.thread);
+      }
+      void Promise.allSettled(peekUnlisted());
+    }
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
     shopMoves += 1;
+    shownShopEpoch += 1;
     dispatch({ type: "shop.switched" });
     // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
     dispatch({ type: "threads.loading", on: true });
@@ -1304,14 +1743,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
       if (gone) missingThreads.add(key);
@@ -1322,6 +1765,37 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** The thread a `session`-tagged event belongs to, when it is one of the bot's threads. */
   const threadOf = (ev: BridgeEvent) => (ev.session ? (state.threads[ev.bot] ?? []).find((r) => r.thread === ev.session) : undefined);
   let threadSeq = 0;
+  /** A new, empty thread of `bot` (`thread.create`), listed, and opened unless `away`; null, with the failure said, when it was not made.
+   *  `scope`: the send that makes it (`newThreadWith`, item 375). The runtime makes the thread in the workspace it shows when the request
+   *  arrives, so once a switch began while it was out nothing of it is listed, opened or shown in the workspace shown by then: the look after
+   *  the answer rejects instead, outside the failure's catch, so the box that sent it says why and no banner is put up in the other workspace.
+   *  A failure that came because the workspace moved is said as that move. It is the store's `newThread`, which `newThreadWith` calls through
+   *  `actions` with its scope, as the store calls itself; a scope is looked at before the request too, since a caller may have waited. */
+  const makeThread = async (bot: string, away = false, scope?: SendScope): Promise<string | null> => {
+    scope?.look();
+    let made: ThreadOps["thread.create"]["result"];
+    try {
+      const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
+      scope?.wrote();
+      made = await threadReq("thread.create", { bot, key });
+    } catch (e) {
+      scope?.look();
+      fail(e);
+      return null;
+    }
+    scope?.look();
+    try {
+      const { model, provider, reasoning, ...row } = made;
+      dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
+      const ck = threadRoute(bot, row.thread);
+      dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning }, now: now() });
+      if (!away) dispatch({ type: "ui.thread", bot, thread: row.thread });
+      return row.thread;
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  };
 
   const actions: Actions = {
     async init() {
@@ -1366,6 +1840,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
+          } else if (tev.event === "thread.renamed") {
+            if (tev.error) customTitleThreads.delete(titleScopeKey(shopOf(), tev.bot, tev.thread));
+            dispatch({ type: "thread.renamed", bot: tev.bot, thread: tev.thread, title: tev.title });
+            if (tev.error) dispatch({ type: "error", message: tev.error });
           }
           else if (tev.event === "thread.split") {
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
@@ -1387,12 +1865,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           }
           // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
           // prepared chat whose first message just gave it an id to be linked by (item 331b)
-          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
+          else {
+            if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
+            if (tev.event === "thread.added" && !tev.session && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
+          }
         } else {
           const row = threadOf(ev);
           if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
-            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            const last = ev.event === "session.title" ? row.last : now() / 1000;
+            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            if (ev.event === "turn.end" && ev.outcome === "done" && ev.session && row.message_count <= 2) {
+              const items = state.chats[threadKey(ev.bot, ev.session)]?.items ?? [];
+              const exchanges = items.filter((i) => i.kind === "user" || i.kind === "assistant").length;
+              if (exchanges <= 2) void maybeAutoTitle(ev.bot, ev.session);
+            }
           }
         }
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
@@ -1477,23 +1964,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (place) dispatch({ type: "ui.navigate", place });
     },
     send: (text, how) => sendIn(state.selectedBot, text, how),
-    async sendAway(bot, text, files) {
+    sendRefusal: (shop) => refusal(shop ?? draftShop()),
+    async sendAway(bot, text, files, shop) {
       if (!text.trim() && !files?.length) return;
+      // the workspace it is sent in, looked at again after each wait (item 375)
+      const scope = scopeOf(files, shop);
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
+      scope.look();
       // without the chat box's chip either way: a message with files never carries one (sendFilesIn)
-      await (files?.length ? sendFilesIn(bot, text, files) : sendIn(bot, text, undefined, false));
+      await (files?.length ? sendFilesIn(bot, text, files, undefined, undefined, scope) : sendIn(bot, text, undefined, false));
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how, to) {
+    async sendWithFiles(text, files, how, to, shop) {
       // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
-      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026). It names the workspace it was opened in
+      // too, for the same reason: a switch meanwhile must not send them to the member of the same name in the workspace shown by now (item 375).
       const bot = to ?? state.selectedBot;
       if (!bot) return;
-      return sendFilesIn(bot, text, files, how);
+      return sendFilesIn(bot, text, files, how, undefined, sendScope(shop));
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);
@@ -1520,6 +2012,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "queue.front", bot, id });
         return;
       }
+      const steerShop = localMetaById.get(id)?.shop ?? state.shops.current;
       dispatch({ type: "queue.steering", bot, id });
       let ok = false;
       let unknown = false;
@@ -1535,8 +2028,37 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       // A deliberate sign-out while Hermes answered (item 377): the cleanup took this row and ended its steering, and a steer of the next
       // person's may be on its way now. This answer is about words that are gone, so it changes nothing: it would end that other steer's
-      // mark and steer its message a second time (CodeRabbit on #1180).
-      if (draftGen() !== p.gen) return;
+      // mark and steer its message a second time (CodeRabbit on #1180). If the steer was confirmed rejected, still clear any pending
+      // explicit ChatGPT dismissal that `drafts.cleared` preserved while steering was in flight; if delivery is unknown, record it under
+      // the originating workspace so a later post-send `chat.opened` retires any unmatched entry.
+      if (draftGen() !== p.gen) {
+        if (!ok && !unknown) {
+          if (droppedUnknownLocalIds.has(id)) {
+            discardLatestPendingAttempt(id);
+          } else {
+            clearLocalPendingExplicitDismissal(id);
+            localMetaById.delete(id);
+          }
+        } else if (!ok && unknown && isEphemeralMessageId(id)) {
+          const createdMs = localMetaById.get(id)?.createdMs ?? now();
+          recordDroppedUnknown(id, steerShop, bot, createdMs);
+        }
+        return;
+      }
+      if (!state.chats[bot]) {
+        if (!ok && !unknown) {
+          if (droppedUnknownLocalIds.has(id)) {
+            discardLatestPendingAttempt(id);
+          } else {
+            clearLocalPendingExplicitDismissal(id);
+            localMetaById.delete(id);
+          }
+        } else if (!ok && unknown && isEphemeralMessageId(id)) {
+          const createdMs = localMetaById.get(id)?.createdMs ?? now();
+          recordDroppedUnknown(id, steerShop, bot, createdMs);
+        }
+        return;
+      }
       dispatch({ type: "queue.steered", bot, id, ok, now: now(), ...(unknown ? { unknown } : {}) });
       // a message typed while this one was steering: steered next, in order
       if (ok) steerNext(bot);
@@ -1642,6 +2164,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
+        // Clear any active inline ChatGPT auto offer from the previous workspace only if this switch is still current.
+        if (switching === mine) clearChatgptAutoOfferOnScopeChange(shop);
       } catch (e) {
         fail(e);
       }
@@ -1649,6 +2173,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
       mine.answered = true;
       await loadShops();
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
@@ -1849,8 +2374,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
-    async sendTo(bot, text, files) {
+    async sendTo(bot, text, files, shop) {
       if (!text.trim() && !files?.length) return;
+      // The workspace it is sent in, looked at again after each wait (item 375): a switch while the chat loads, a file is read or the chat
+      // opens sends nothing, and opens nothing of the workspace shown by then.
+      const scope = scopeOf(files, shop);
       // The files are attached before the chat opens (item 248): one that cannot be sends nothing and opens nothing, so Home,
       // which still holds the words and the pictures, says why. The chat is read first when it never was, because whether an
       // answer runs there decides if the message goes now or waits. One that waits is queued at once, before the chat opens:
@@ -1860,17 +2388,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       let queued = false;
       if (files?.length) {
         if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
+        // a switch while the chat was read: no file of it is read, and nothing is held in a chat of the workspace shown by then
+        scope.look();
         if (mustHold(state, bot)) {
-          // holds it in this same step: sendFilesIn reads the chat's state again before anything is awaited
-          await sendFilesIn(bot, text, files);
+          // holds it in this same step: sendFilesIn looks at the workspace and reads the chat's state again before anything is awaited
+          await sendFilesIn(bot, text, files, undefined, undefined, scope);
           queued = true;
-        } else attached = await attachAll(bot, files);
+        } else attached = await attachAll(bot, files, scope);
       }
+      if (queued) {
+        // Held in its workspace's chat, it is the queue's from here, which sends it only in that workspace (`flushQueues`): the chat opens
+        // while that workspace is still the one shown, and nothing is said to the box, which must not give back what the queue holds.
+        if (!shopLeft(scope.shop) && (state.selectedBot !== bot || state.ui.view !== "chat")) await selectBot(bot);
+        return;
+      }
+      scope.look();
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
-      if (queued) return;
+      scope.look();
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
-      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
+      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false));
     },
     async automationDo(bot, job, action, approval) {
       await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
@@ -1926,7 +2463,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
       const shopJson = JSON.stringify(shop);
-      const askPending = unanswered(shop);
       const prevShopRaw = readStored(SHOP_KEY);
       const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
       const restoreRaw = (key: string, prev: string | null) => {
@@ -1935,18 +2471,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       };
       writeStored(SHOP_KEY, shopJson);
       // Verify every required key before writing ONBOARDED_KEY: a store that takes the small marker but drops the larger
-      // profile or the skipped-question pending flag would otherwise skip setup or permanently drop Manut's follow-up.
+      // profile or the skipped-setup completion marker would otherwise skip setup or immediately re-prompt after Skip.
       let ready = readStored(SHOP_KEY) === shopJson;
-      if (ready && first && askPending) {
-        writeStored(FIRST_RUN_ASK_KEY, "pending");
-        ready = readStored(FIRST_RUN_ASK_KEY) === "pending";
+      if (ready) {
+        // Completing or skipping optional setup suppresses the immediate repeated follow-up prompt on Home, on reload,
+        // and across workspace switches; optional setup remains reachable from Settings › General (UX G01, #1110).
+        writeStored(FIRST_RUN_ASK_KEY, "done");
+        ready = readStored(FIRST_RUN_ASK_KEY) === "done";
       }
       if (ready) writeStored(ONBOARDED_KEY, "1");
       // The workspace exists once this computer holds every required key. A computer that cannot keep it (no storage, or
       // full) restores partial writes, says so, and keeps what was typed, rather than claiming it was made.
       if (!ready || readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
         restoreRaw(SHOP_KEY, prevShopRaw);
-        if (first && askPending) restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
+        restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
         const now = state.ui.firstRun;
         if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
         return;
@@ -1954,29 +2492,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
-      if (first) {
-        if (!askPending) removeStored(FIRST_RUN_ASK_KEY);
-        dispatch({ type: "ui.firstRunAsk", ask: askPending ? "pending" : null });
-      } else if (!askPending) {
-        // Re-running setup from Settings and answering the chips clears any pending in-chat follow-up.
-        writeStored(FIRST_RUN_ASK_KEY, "done");
-        dispatch({ type: "ui.firstRunAsk", ask: null });
-      }
-      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
-      dispatch({ type: "ui.hello", hello: first ? { asks: askPending } : null });
-      // The setup ends on Home, the first chat, wherever the app was behind it.
+      dispatch({ type: "ui.firstRunAsk", ask: null });
+      // Arm the one-time inline ChatGPT import offer for after the user's first result (never a blocking modal on Home).
+      if (first) armChatgptOffer();
+      // The first chat says hello once, after a first run only, without repeating the skipped optional setup prompt.
+      dispatch({ type: "ui.hello", hello: first ? { asks: false } : null });
+      // The setup ends on Home with the composer focused so the person can start their first conversation immediately.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
       if (!cur) return;
       keepShop(cur.draft);
+      writeStored(FIRST_RUN_ASK_KEY, "done");
       writeStored(ONBOARDED_KEY, "1");
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.firstRun", flow: null });
+      dispatch({ type: "ui.firstRunAsk", ask: null });
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     endHello: () => dispatch({ type: "ui.hello", hello: null }),
     async answerFirstRunAsk(answer) {
@@ -2130,6 +2667,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (route) route.open();
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
+    async rereadAsks() {
+      // The workspace the reads were asked in: one that changed meanwhile has its own start, and this one's answers are not its asks.
+      const at = shownShopEpoch;
+      if (state.botsRead !== "read") await reloadBots();
+      if (shownShopEpoch !== at || state.botsRead !== "read") return false;
+      // The start reads only the online members' chats, and a failed read marks its chat loaded, so what is read again is the chat with no
+      // read yet or an error left by one (a string, even an empty one: an error that carried no words is still a failed read).
+      const unread = (name: string) => !state.chats[name]?.loaded || typeof state.chats[name]?.openError === "string";
+      await Promise.allSettled([
+        ...selectSidebarBots(state).filter((b) => online(b) && unread(b.name)).map((b) => loadChat(b.name)),
+        ...selectUnlisted(state).filter((b) => !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
+      ]);
+      return shownShopEpoch === at;
+    },
     openSession(id, options) {
       // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
@@ -2260,34 +2811,39 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     restartScope: (bot) => bridge.request("bots.restart_scope", { bot }),
     reloadPlugins: (bot, name) => bridge.request("plugins.reload", name ? { bot, name } : { bot }),
     loadThreads,
-    async newThread(bot, away = false) {
-      try {
-        const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
-        const r = await threadReq("thread.create", { bot, key });
-        const { model, provider, reasoning, ...row } = r;
-        dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
-        const ck = threadRoute(bot, row.thread);
-        dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning }, now: now() });
-        if (!away) dispatch({ type: "ui.thread", bot, thread: row.thread });
-        return row.thread;
-      } catch (e) {
-        fail(e);
-        return null;
-      }
-    },
+    newThread: makeThread,
     async newThreadWith(bot, first, away = false, extra) {
       const files = extra?.files ?? [];
       const choice = extra?.choice && Object.keys(extra.choice).length ? extra.choice : null;
+      // The workspace the thread and its first message are for (item 375), looked at again after each wait: no thread is made, set or
+      // shown, and nothing is sent, in a workspace shown since, and once a file is attached or the thread made, a switch there and back stops
+      // it too (`sendScope`). As for `sendTo`, words alone from anywhere that names no workspace go as they always did.
+      const scope = scopeOf(files, extra?.shop);
       // the files are attached first: one that cannot be sends nothing and makes no thread, so the box that holds them
       // keeps them and shows why
-      const attached = files.length ? await attachAll(bot, files) : [];
-      const thread = await actions.newThread(bot, away);
+      const attached = files.length ? await attachAll(bot, files, scope) : [];
+      scope.look();
+      // Through `actions`, as the store calls itself, so whatever stands in for `newThread` there (the browser tests hold it open, or make it
+      // fail, e2e/home-box.spec.ts) makes this thread too. The scope goes with it, and is looked at once it answers, whatever answered.
+      const thread = await (actions.newThread as typeof makeThread)(bot, away, scope);
+      scope.look();
       if (!thread) return null;
-      // what was picked before the thread existed is set before its first message goes, so that message is answered as picked
-      const why = choice ? await setAgentBox(choice, bot, thread) : null;
-      if (files.length) await sendThreadFiles(bot, thread, first, files, attached);
-      else if (first.trim()) await actions.threadSend(bot, thread, first);
-      if (why) dispatch({ type: "system.note", bot: threadRoute(bot, thread), text: tr("box.notChanged", { error: why }), now: now() });
+      // What was picked before the thread existed is set before its first message goes, so that message is answered as picked. `agent.set`
+      // names the thread and not the workspace, so it goes only while the thread's workspace is shown, and the message only if it still is.
+      let why: string | null = null;
+      if (choice) {
+        scope.look();
+        why = await setAgentBox(choice, bot, thread);
+        scope.look();
+      }
+      if (files.length) await sendThreadFiles(bot, thread, first, files, attached, scope.look);
+      else if (first.trim()) {
+        scope.look();
+        await actions.threadSend(bot, thread, first);
+      }
+      // The first message has gone, so this resolves to the thread whatever happened since: a refusal now would give the words back to be sent
+      // twice. A pick the agent refused is said in the thread only while its workspace is the one shown, never in another's chat of that name.
+      if (why && !scope.gone()) dispatch({ type: "system.note", bot: threadRoute(bot, thread), text: tr("box.notChanged", { error: why }), now: now() });
       return thread;
     },
     async readThread(bot, thread) {
@@ -2352,15 +2908,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return error;
       }
     },
-    async threadSendWithFiles(bot, thread, text, files, how) {
+    async threadSendWithFiles(bot, thread, text, files, how, shop) {
+      // the workspace the thread's box was opened in, looked at before anything goes, and again before and after each file is read and
+      // attached (item 375); words alone from a caller that names none go as they always did (`scopeOf`)
+      const scope = scopeOf(files, shop);
       if (!files.length) return actions.threadSend(bot, thread, text, how);
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       // held with its files while the thread's turn runs: they are attached when it goes out (sendHeld)
-      if (holdIfBusy(key, id, { text: t, wire: t, files }, { type: "local.user", bot: key, id, text: t, now: now(), files: shown })) return;
-      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files));
+      if (holdIfBusy(key, id, { text: t, wire: t, files }, { type: "local.user", bot: key, id, text: t, now: now(), files: shown }, undefined, scope.shop)) return;
+      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files, scope), scope.look);
     },
     async threadInterrupt(bot, thread) {
       try {
@@ -2421,6 +2980,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       setChatRoute(key, null);
       dispatch({ type: "thread.gone", bot, thread });
+    },
+    async renameThread(bot, thread, title) {
+      const shop = shopOf();
+      const key = titleScopeKey(shop, bot, thread);
+      const wasCustom = customTitleThreads.has(key);
+      customTitleThreads.add(key);
+      try {
+        const res = await threadReq("thread.rename", { bot, thread, title, ...(shop ? { shop } : {}) });
+        if (shopOf() === shop) dispatch({ type: "thread.renamed", bot, thread, title: res.title });
+        return res.title;
+      } catch (e) {
+        if (!wasCustom) customTitleThreads.delete(key);
+        throw e;
+      }
     },
     async answerRoute(bot, id, choice) {
       const card = state.chats[bot]?.items.find((i): i is ThreadRouteItem => i.kind === "threadRoute" && i.id === id);

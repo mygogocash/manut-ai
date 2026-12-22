@@ -1,20 +1,21 @@
 // One simple command's words as a step: `classify`, and the readers that call it and are called back by it (`packageManager`, `tool`, `find`, which read a command inside their own).
 // These live together, in one file, because each calls `classify` and `classify` calls each, and a file may not import the one that imports it.
 import { type Where } from "./types";
-import { has, hasIn, live, operands, optName, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
-import { PKG_ADDRESS, PM_VALUE, script, strangePmOption } from "./packages";
-import { knownOptions } from "./options";
+import { has, hasIn, live, noOptions, operands, optName, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
+import { pkgAddress, PM_OWN, pmNext, script, strangePmOption } from "./packages";
+import { knownOptions, optionsOf } from "./options";
 import { checker, CHECKERS, checkOptions, FRAMEWORKS, RUNNER_FLAGS, RUNNER_JOINED, RUNNER_VALUES } from "./checkers";
 import { parts, resolve, SCP_LIKE, URL_LIKE, within } from "./paths";
 import { git } from "./git";
 import { gh } from "./gh";
 import { search } from "./search";
-import { CHANGES, DELETES, ONLY_TEXT, OPAQUE_PROGRAMS, READS, RUNS_PROGRAM, RUNTIMES, SAFE_VAR, SED_FLAGS, sedSafe, SENDS, THIS_MAC, UNIQ_VALUES, WRITES_UNNAMED, XXD_VALUES } from "./programs";
-import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands, printsEnv } from "./jq";
-import { LISTED_READS, readOptions } from "./reads";
+import { CHANGES, DELETES, ONLY_TEXT, OPAQUE_PROGRAMS, READS, RUNS_PROGRAM, RUNTIMES, SAFE_VAR, SED_FLAGS, sedSafe, SENDS, THIS_MAC, WRITES_UNNAMED } from "./programs";
+import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands, jqOptions, printsEnv } from "./jq";
+import { LISTED_READS, readKind, readOperands } from "./reads";
 import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
+import { fileOptions } from "./writes";
 import { deployer, docker, web } from "./deploy";
 import { phoneTool } from "./phone";
 
@@ -22,21 +23,38 @@ import { phoneTool } from "./phone";
 function packageManager(words: string[], where: Where): Verdict {
   const pm = words[0];
   if (has(words, "-g", "--global", "--location")) return thisMac();
-  const ops = operands(words, 1, PM_VALUE);
-  if (strangePmOption(words, 1, ops.length ? ops[0] : words.length) || (pm === "npm" && strangePmOption(words, 1, words.length))) return unknownProgram(pm);
+  // Only the options this manager reads the next word for step over it (item 287b, the third review of #1221): a shared
+  // list stepped over `publish` in `pnpm -w publish`, which publishes, and read the line as a read.
+  const ops = operands(words, 1, pmNext(pm));
+  if (strangePmOption(words, 1, ops.length ? ops[0] : words.length, pm, true) || (pm === "npm" && strangePmOption(words, 1, words.length, pm, true))) return unknownProgram(pm);
   if (!ops.length) return pm === "yarn" ? v("install", say("kit.say.installAll"), 1) : v("read", say("kit.say.read"));
   const at = ops[0];
   const sub = words[at];
   const head = at + 1;
   const rest = ops.slice(1).map((i) => words[i]);
-  // what a script is handed after its name goes to whatever the script runs
+  // What a script is handed after its name goes to whatever the script runs. A check reads it with the runners' lists. A
+  // build, a format or a dev server, which go alone at a level, takes no option, since what the script runs is not known
+  // and so no list of its options is (item 287b): `pnpm build --config ./other.js` hands the bundler a program to load.
   const handed = (from: number, s: Verdict): Verdict => {
+    if (s.action === "change") return optionsOf({ literal: true }, words.slice(from), true) === null ? s : unknownProgram(pm);
     if (s.action !== "check") return s;
     const known = knownOptions("", words.slice(from), true);
     if (known === "unknown") return unknownProgram(pm);
     return checkOptions("", words.slice(from)) ?? (known === "change" ? v("change", say("kit.say.format"), head) : s);
   };
   if (pm === "yarn" && sub === "global") return thisMac();
+  // A package manager's own subcommand reads the options after it as its own, as npm reads every option, so each must be
+  // one it is read with (item 287b): `pnpm install --config.script-shell=./x.sh` runs every install script through the
+  // shell it names. exec, x and dlx hand theirs to the tool they run, which `tool` reads, and config asks on any below.
+  // pnpm hands view, info and show to npm (`pnpm view --help` prints npm's), so their options are read with npm's lists.
+  // It does so only for its first word (a `switch` on it in pnpm's own code): after an option it runs a program of that
+  // name (item 287b, the fifth review of #1221), and `pnpm --silent view '+!touch pwned' +q package.json` runs vim's
+  // `view`, which runs the command. explain is npm's alone: pnpm, bun and yarn 1 have none, and run a script or a
+  // program of that name (the sixth review).
+  const toNpm = pm === "pnpm" && ["view", "info", "show"].includes(sub) && at === 1;
+  const asProgram = (sub === "explain" && pm !== "npm") || (pm === "pnpm" && ["view", "info", "show"].includes(sub) && at !== 1);
+  const lists = toNpm ? "npm" : pm;
+  if (PM_OWN.has(sub) && !["exec", "x", "dlx", "config"].includes(sub) && strangePmOption(words, head, words.length, lists, false)) return unknownProgram(pm);
   if (["add", "install", "i", "in", "ci"].includes(sub)) {
     if (sub === "ci" || !rest.length) return v("install", say("kit.say.installAll"), head);
     return v("install", rest.length === 1 ? say("kit.say.add1") : say("kit.say.addN", { n: rest.length }), head);
@@ -51,6 +69,9 @@ function packageManager(words: string[], where: Where): Verdict {
   if (["test", "t", "tst"].includes(sub)) return handed(head, v("check", say("kit.say.test")));
   if (sub === "run" || sub === "run-script") {
     const name = rest[0];
+    // the options between `run` and the script's name are the package manager's own (item 287b), read as the subcommands'
+    // are: `pnpm run --config.script-shell=./x.sh build` runs the build through the shell it names
+    if (strangePmOption(words, head, ops.length > 1 ? ops[1] : words.length, pm, true)) return unknownProgram(pm);
     return name ? handed(words.indexOf(name, head) + 1, script(name, head + 1)) : v("read", say("kit.say.read"));
   }
   // dlx fetches the tool from the registry every time; exec (and bun's x) runs the project's own
@@ -66,9 +87,17 @@ function packageManager(words: string[], where: Where): Verdict {
     if (rest[0] !== "get" || after.some((w) => w.startsWith("-")) || rest.slice(1).some((w) => /auth|token|passw|secret|cert|key/i.test(w))) return thisMac();
     return v("read", say("kit.say.read"));
   }
-  if (["ls", "list", "why", "outdated", "view", "info", "show", "root", "bin", "help", "doctor", "explain", "licenses", "--version", "-v"].includes(sub)) {
-    // asking a registry the agent named, or about a package by its address, reaches that computer
-    if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || rest.some((w) => PKG_ADDRESS.test(w))) return sends();
+  if (!asProgram && ["ls", "list", "why", "outdated", "view", "info", "show", "root", "bin", "help", "doctor", "explain", "licenses", "--version", "-v"].includes(sub)) {
+    // Asking a registry the agent named, or about a package by its address, reaches that computer. The address counts in
+    // any word after the subcommand, and joined to an option, whoever reads that option's value (item 287b, the fourth
+    // review of #1221): pnpm hands `view` to npm, which reads `--filter` as a flag, so `pnpm view --filter
+    // git@host:x/y.git` asked that host for the address, while pnpm's own list had stepped over it as the filter's value.
+    // An option joined to its value counts by the value alone (the sixth review): read whole, `--filter=@manut/desktop`
+    // looked like the name `--filter=` followed by the address `manut/desktop`. After `--` npm reads no option, so a word
+    // there counts whole (the seventh review): `-- --x=@github.com:owner/repo` is a package, read as an scp address.
+    const dd = words.indexOf("--", head);
+    const named = words.slice(head).map((w, i) => ((dd < 0 || head + i < dd) && /^-[^=]*=/.test(w) ? w.slice(w.indexOf("=") + 1) : w));
+    if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || named.some(pkgAddress)) return sends();
     return v("read", say("kit.say.read"));
   }
   if (["create", "init", "link"].includes(sub)) return unknownProgram(pm);
@@ -126,8 +155,24 @@ export function classify(words: string[], where: Where): Verdict {
   if (["time", "nohup", "command", "builtin", "exec", "stdbuf", "caffeinate"].includes(name)) return from(1);
   if (name === "nice") return from(words[1] === "-n" ? 3 : 1);
   if (name === "timeout") {
-    const ops = operands(words, 1, new Set(["-s", "--signal", "-k", "--kill-after"]));
-    return ops.length > 1 ? from(ops[1]) : unknownProgram(name);
+    // Its options from macOS's manual (item 287b), GNU's among them, which end at the duration: what follows is the
+    // program's. Any other asks, bundled short ones too.
+    let i = 1;
+    for (; i < words.length && words[i].startsWith("-") && words[i] !== "-"; i++) {
+      const w = words[i];
+      if (w === "--") {
+        i++;
+        break;
+      }
+      if (["-f", "--foreground", "-p", "--preserve-status", "-v", "--verbose"].includes(w)) continue;
+      if (["-k", "--kill-after", "-s", "--signal"].includes(w)) {
+        i++;
+        continue;
+      }
+      if (/^(-[ks].|--(kill-after|signal)=.)/.test(w)) continue;
+      return unknownProgram(name);
+    }
+    return i + 1 < words.length ? from(i + 1) : unknownProgram(name);
   }
   // xargs adds the words it reads to the program's: options (`--pre=sh`), paths outside the project, anything. What it
   // runs is not known until it runs.
@@ -138,16 +183,21 @@ export function classify(words: string[], where: Where): Verdict {
   if (name === "uv" || name === "poetry" || name === "pipenv" || name === "bundle") {
     const sub = words[1];
     if ((sub === "run" || sub === "exec") && words.length > 2) return from(2);
+    // None of their own options was read into a list (item 287b): uv's help gives each subcommand scores of them, an index
+    // to fetch from, a file of settings and a Python to run among them; poetry and pipenv are not installed on the Mac that
+    // read the lists; and macOS's bundler was left for later. So what goes alone takes none, and the reads of `uv pip` keep
+    // their own lists.
     if (name === "uv" && sub === "pip") {
       // `sync` installs and removes packages to match a list, and `compile` writes one
-      if (["install", "uninstall", "sync"].includes(words[2] ?? "")) return v("install", say("kit.say.update"), 3);
-      if (words[2] === "compile") return v("change", say("kit.say.change"), 3);
+      if (["install", "uninstall", "sync"].includes(words[2] ?? "")) return noOptions(words.slice(3)) ? v("install", say("kit.say.update"), 3) : unknownProgram(name);
+      if (words[2] === "compile") return noOptions(words.slice(3)) ? v("change", say("kit.say.change"), 3) : unknownProgram(name);
       // read only with its own options known to change nothing (`--python` runs the program it names)
       return ["list", "show", "freeze", "tree", "check"].includes(words[2] ?? "") && !knownOptions(`uv pip ${words[2]}`, words.slice(3)) ? v("read", say("kit.say.read")) : unknownProgram(name);
     }
     if (name === "uv" && sub === "tool") return thisMac();
-    if (["add", "remove", "sync", "lock", "install", "update"].includes(sub ?? "")) return v("install", say("kit.say.update"), 2);
     if (sub === "publish") return live();
+    if (!noOptions(words.slice(2))) return unknownProgram(name);
+    if (["add", "remove", "sync", "lock", "install", "update"].includes(sub ?? "")) return v("install", say("kit.say.update"), 2);
     if (sub === "build") return v("change", say("kit.say.build"), 2);
     if (["show", "check", "tree", "list"].includes(sub ?? "")) return v("read", say("kit.say.read"));
     return unknownProgram(name);
@@ -159,12 +209,16 @@ export function classify(words: string[], where: Where): Verdict {
   // `glab mr create` opens a merge request as `gh pr create` opens a pull request (item 100b): a push, in its words. With an
   // address among its words, or another project named (`-R`, `--repo`, as item 120 reads `gh pr create -R`), it may go
   // anywhere, and every other glab is a program the dial has not read.
-  if (name === "glab")
-    return words[1] === "mr" && words[2] === "create" && !words.some((w) => URL_LIKE.test(w) || /^(-R|--repo)(=|$)/.test(w) || /^-R./.test(w))
-      ? v("push", say("kit.say.mr"), 3, { saves: true, text: textAfter(words, ["-t", "--title", "-d", "--description", "-m", "--message"]) })
-      : unknownProgram(name);
-  if (["grep", "egrep", "fgrep"].includes(name)) return (search(words, "grep"));
-  if (["rg", "ag"].includes(name)) return (search(words, "rg"));
+  if (name === "glab") {
+    if (words[1] !== "mr" || words[2] !== "create" || words.some((w) => URL_LIKE.test(w) || /^(-R|--repo)(=|$)/.test(w) || /^-R./.test(w))) return unknownProgram(name);
+    const text = textAfter(words, ["-t", "--title", "-d", "--description", "-m", "--message"]);
+    // glab is not installed on the Mac that read the lists (item 287b), so none of its options is on one: with any, it asks
+    // every time and is never kept as a rule (live, as `gh pr create` from another folder is), in a merge request's words,
+    // so the chat still links the request it opens
+    return noOptions(words.slice(3)) ? v("push", say("kit.say.mr"), 3, { saves: true, text }) : v("live", say("kit.say.mr"), undefined, { saves: true, text });
+  }
+  // each by its own list (item 287b, `search.ts`)
+  if (["grep", "egrep", "fgrep", "rg", "ag"].includes(name)) return search(words, where.gnu === true);
   if (name === "find") return find(words, where);
   // A list of files read from a file (`--files0-from`, `--files-from`, tar's `-T`, zip's `-@`): the files it reads, or
   // packs into the project, are named nowhere in the command, so whether they are outside it is not known.
@@ -236,26 +290,25 @@ export function classify(words: string[], where: Where): Verdict {
     return v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) });
   }
   if (name === "export") {
+    // It takes no option (item 287b): bash's `-p` prints every exported variable, keys among them, `-f` exports a function
+    // to the programs it starts, and `-n` takes a variable back, none of them a value set for the next commands.
+    if (words.slice(1).some((w) => w.startsWith("-"))) return v("unknown", say("kit.say.opaque"));
     // a value set for the next commands is read in advance only when it is a harmless one
     // with nothing after it, it prints every variable set, keys among them, as printenv does
     const ops = operands(words, 1);
     return ops.length && ops.every((i) => !words[i].includes("=") || SAFE_VAR.test(words[i])) ? v("read", say("kit.say.read"), undefined, { text: new Set(ops) }) : v("unknown", say("kit.say.opaque"));
   }
-  // `-R` runs tree again in every folder with `-o`, writing a file in each
-  if (name === "tree" && hasIn("LPIHT", words.slice(1), "-o", "-R")) return v("change", say("kit.say.change"), 1);
-  // programs that read, but write their output into a file named after the input (uniq, xxd) or by an option
-  if ((name === "uniq" || name === "xxd") && operands(words, 1, name === "uniq" ? UNIQ_VALUES : XXD_VALUES).length > 1) return v("change", say("kit.say.change"), 1);
-  // lsof's device cache, on a system built with one, is a file it builds and updates
-  if (name === "lsof" && words.some((w) => w.startsWith("-D"))) return v("change", say("kit.say.change"), 1);
-  if ((name === "less" || name === "more") && hasIn("bhjkpPtTxyz#", words.slice(1), "-o", "-O", "--log-file", "--LOG-FILE")) return v("change", say("kit.say.change"), 1);
-  if (name === "file" && hasIn("mfFeP", words.slice(1), "-C", "--compile")) return v("change", say("kit.say.change"), 1);
+  // unset takes no option either (item 287b): bash's `-f` and `-v` and zsh's `-m`, which takes away every variable a
+  // pattern matches, are read nowhere, so with one it asks
+  if (name === "unset" && words.slice(1).some((w) => w.startsWith("-"))) return v("unknown", say("kit.say.opaque"));
   if (name === "hostname" && operands(words, 1).length) return thisMac();
   if (name === "jq" || name === "yq") {
-    // yq's `--split-exp` writes each result into a file its expression names
-    if (hasIn("poIs", words.slice(1), "-i", "--inplace") || (name === "yq" && hasIn("poI", words.slice(1), "-s", "--split-exp"))) return (v("change", say("kit.say.change"), 1));
-    // With `-f` the filter comes from a file, which is not read in advance: it may print the environment (`$ENV`) or, in yq,
-    // load any file (item 120). jq takes the first file it is given as the filter wherever `-f` stands.
-    if (hasIn("L", words.slice(1), "-f", "--from-file")) return unknownProgram(name);
+    // Only the options on jq's list go without an ask (item 287b, `jq.ts`), and yq, which is not installed on the Mac that
+    // read the lists, takes none. Writing in place (`-i`, `--inplace`), yq's files split out by an expression (`-s`,
+    // `--split-exp`), a filter read from a file (`-f`, `--from-file`, which may print the environment or, in yq, load any
+    // file, item 120), a folder of modules (`-L`) and a file read into a variable (`--slurpfile`, `--rawfile`) are none
+    // of them on it, so each asks, as every option the list does not know does.
+    if (!jqOptions(words, name)) return unknownProgram(name);
     const all = jqOperands(words);
     // yq takes its expression after `eval` or `eval-all` (`e`, `ea`) when one is written
     const ops = name === "yq" && ["eval", "e", "eval-all", "ea"].includes(words[all[0]] ?? "") ? all.slice(1) : all;
@@ -282,8 +335,15 @@ export function classify(words: string[], where: Where): Verdict {
     if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
     return (v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) }));
   }
-  if (name === "sort") return (hasIn("ktST", words.slice(1), "-o", "--output") ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read")));
-  if (name === "tee") return (v("change", say("kit.say.change"), 1));
+  if (name === "sort") {
+    // read from its list (item 287b, `reads.ts`): `-o` and `--output` write the file they name, and any option the list
+    // does not have asks, the folder for its temporary files and the program it compresses them with among them
+    const kind = readKind(where.gnu ? "sort (GNU)" : "sort", words.slice(1));
+    if (kind === "unknown") return unknownProgram(name);
+    return kind === "change" ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read"));
+  }
+  // what writes, deletes or packs files is read from its own list too (item 287b, `writes.ts`): any other option asks
+  if (name === "tee") return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
   if (name === "cd" || name === "chdir") return changeFolder(words, where);
   // the folder stack, a script read into this shell and text run as a command can each move the shell anywhere
   if (["pushd", "popd", "source", ".", "eval"].includes(name)) return { ...unknownProgram(name), lost: true };
@@ -298,18 +358,44 @@ export function classify(words: string[], where: Where): Verdict {
   // 234b): any other option asks, as one nobody has read may write, run a program or read what the words do not show.
   // Since item 287 (the owner, 6 Dec 2026: only listed options go without an ask) every other read is too, and one with
   // no list takes no option
-  if ((LISTED_READS.has(name) || READS.has(name)) && !readOptions(where.gnu ? `${name} (GNU)` : name, words.slice(1))) return unknownProgram(name);
-  if (READS.has(name)) return v("read", say("kit.say.read"));
-  if (DELETES.has(name)) return v("delete", say("kit.say.delete"), "exact");
+  if (LISTED_READS.has(name) || READS.has(name)) {
+    const key = where.gnu ? `${name} (GNU)` : name;
+    const kind = readKind(key, words.slice(1));
+    if (kind === "unknown") return unknownProgram(name);
+    // An option on its list that writes a file (item 287b): less's `-o` and `-O`, which copy what it shows into the file
+    // they name, and file's `-C`, which writes a magic.mgc. Their long forms, tree's `-o` and lsof's device cache (`-D`)
+    // are on no list, so they ask.
+    if (kind === "change") return v("change", say("kit.say.change"), 1);
+    // uniq and xxd write their output into a second file they are given, counted once their options are read with their
+    // own list, so an option the list does not know never hides the file it writes
+    if ((name === "uniq" || name === "xxd") && readOperands(key, words.slice(1)).length > 1) return v("change", say("kit.say.change"), 1);
+    return v("read", say("kit.say.read"));
+  }
+  if (DELETES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("delete", say("kit.say.delete"), "exact") : unknownProgram(name);
   if (WRITES_UNNAMED.has(name)) return unknownProgram(name);
-  if (name === "cp" && hasIn("tS", words.slice(1), "-s", "-l", "--symbolic-link", "--link")) return unknownProgram(name);
+  // cp's links (`-s`, `-l`) write a file the command does not name as `ln` does: they are on no list, so they ask below
   // an archive names its own files, links and folders, `..` among them
   if (name === "tar" && (hasIn("fCbTXKNLHV", words.slice(1), "-x", "--extract", "--get") || /^[a-wyzA-Z]*x/.test(words[1] ?? ""))) return unknownProgram(name);
-  if (name === "unzip" && !["-l", "-t", "-v", "-Z", "-p"].includes(words[1] ?? "")) return unknownProgram(name);
-  // gunzip writes the file named after the archive, its ending taken off
-  if ((name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress"))) && words.slice(1).some((w) => !w.startsWith("-") && guardedPath(w.replace(/(\.gz|\.z|-gz|-z|_z)$/i, ""), where))) return unknownProgram(name);
-  if (CHANGES.has(name)) return (v("change", say("kit.say.change"), 1));
-  if (name === "rsync") return words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w)) ? sends() : (v("change", say("kit.say.change"), 1));
+  // it lists, tests or describes the archive: `-p` prints what it holds, a key file's text among it, which the key-file
+  // refusal does not read through a change (item 287b), so it asks
+  if (name === "unzip" && !["-l", "-t", "-v", "-Z"].includes(words[1] ?? "")) return unknownProgram(name);
+  // gunzip writes the file named after the archive, its ending taken off. `--uncompress` is gzip's other name for `-d`
+  // (`gzip -h` on this Mac, item 287b). `-r` is on no list (`writes.ts`): the files it writes are named by no word. This
+  // Mac's gzip takes off `.bz2`, `.xz`, `.lz`, `.zst` and more as well as `.gz` (item 287b, the second review of #1221:
+  // `gzip -df package.json.xz` wrote package.json), so each name is checked with its last ending taken off, with gzip's
+  // endings that have no dot (`-gz`, `-z`, `_z`) taken off, and with a `.tgz` and the like read as the `.tar` it writes.
+  // A word after `--` is a file whatever it starts with.
+  if (name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress", "--uncompress"))) {
+    const end = words.indexOf("--");
+    const files = end < 0 ? words.slice(1).filter((w) => !w.startsWith("-")) : [...words.slice(1, end).filter((w) => !w.startsWith("-")), ...words.slice(end + 1)];
+    const written = (w: string) => [w.replace(/\.[^./\\]+$/, ""), w.replace(/(-gz|-z|_z)$/i, ""), w.replace(/\.t(gz|az|bz2?|xz|zst)$/i, ".tar")];
+    if (files.some((w) => written(w).some((x) => guardedPath(x, where)))) return unknownProgram(name);
+  }
+  if (CHANGES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
+  if (name === "rsync") {
+    if (words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w))) return sends();
+    return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
+  }
   if (THIS_MAC.has(name)) return thisMac();
   if (SENDS.has(name)) return sends();
   if (OPAQUE_PROGRAMS.has(name)) return unknownProgram(name);
@@ -319,7 +405,9 @@ export function classify(words: string[], where: Where): Verdict {
   if (name === "pip" || name === "pip3") return pip(words);
   if (name === "gem") return words[1] === "push" ? live() : words[1] === "install" ? thisMac() : unknownProgram(name);
   if (name === "twine") return words[1] === "upload" ? live() : unknownProgram(name);
-  if (name === "composer") return ["require", "install", "update", "remove"].includes(words[1] ?? "") ? (v("install", say("kit.say.update"), 2)) : unknownProgram(name);
+  // composer is not installed on the Mac that read the lists (item 287b), so it takes no option: `-d` and `--working-dir`
+  // name another project, and a plugin adds options of its own
+  if (name === "composer") return ["require", "install", "update", "remove"].includes(words[1] ?? "") && noOptions(words.slice(2)) ? v("install", say("kit.say.update"), 2) : unknownProgram(name);
   if (["make", "just", "task"].includes(name)) {
     // Read only with its own options that choose how many run at once and how much it says. Any other can name another
     // file of recipes (`-f`, `--justfile`, `-t`), text to read as recipes (`--eval`), the shell they run in (`just
@@ -335,10 +423,18 @@ export function classify(words: string[], where: Where): Verdict {
       }
       if (RUNNER_FLAGS[name].has(w) || RUNNER_JOINED[name].test(w)) continue;
       if (values.has(w.split("=")[0])) {
-        // make's `-j` and `-l` take a number after them only when one is there (GNU make's manual: `-j [jobs]`); no value
-        // option takes a word that starts with `-` (item 120: `make -j --file=other.mk test` runs the other file's test)
+        // make's `-j` and `-l` take a number after them only when one is there (GNU make's manual: `-j [jobs]`), so the
+        // option after them is read as one (item 120: `make -j --file=other.mk test` runs the other file's test, and asks).
+        // Every other value option needs its value and takes the next word whatever it is (getopt, pflag) or refuses to
+        // start (clap), so one that starts with `-`, or none, asks (item 287b, the second review of #1221: `make -C -n
+        // deploy` runs deploy in a folder named `-n`, which was read as a dry run).
         const optional = name === "make" && ["-j", "--jobs", "-l", "--load-average"].includes(w);
-        if (!w.includes("=") && takesWord(words[i + 1]) && (!optional || /^[0-9.]+$/.test(words[i + 1]))) i++;
+        if (!w.includes("=")) {
+          if (optional) {
+            if (/^[0-9.]+$/.test(words[i + 1] ?? "")) i++;
+          } else if (!takesWord(words[i + 1])) return unknownProgram(name);
+          else i++;
+        }
         continue;
       }
       return unknownProgram(name);
@@ -352,20 +448,27 @@ export function classify(words: string[], where: Where): Verdict {
       const task = sub === "run" ? 2 : 1;
       if (!sub || !words[task] || words[task].startsWith("-")) return unknownProgram(name);
       const s = script(words[task], task + 1);
-      if (s.action !== "check") return s;
-      // its own options are read from its list (nx's from none), and the words after `--` as a script's
+      // what asks every time asks whatever its options
+      if (s.action === "live" || s.action === "unknown") return s;
+      // Its own options are read from its list (nx's from none), for a build's task as for a check's since item 287b, and
+      // the words after `--` as a script's. A task that is no check hands them to a program nobody read, so it takes none.
       const rest = words.slice(task + 1);
       const dash = rest.indexOf("--");
       const own = dash >= 0 ? rest.slice(0, dash) : rest;
       if (knownOptions(name, own)) return unknownProgram(name);
       if (dash < 0) return s;
+      if (s.action !== "check") return optionsOf({ literal: true }, rest.slice(dash + 1), true) === null ? s : unknownProgram(name);
       const handed = knownOptions("", rest.slice(dash + 1), true);
       return handed === "unknown" ? unknownProgram(name) : (checkOptions("", rest.slice(dash + 1)) ?? (handed === "change" ? v("change", say("kit.say.format"), task + 1) : s));
     }
-    if (sub === "build" || ["webpack", "rollup", "esbuild", "tsup", "parcel"].includes(name)) return (v("change", say("kit.say.build"), sub ? 2 : 1));
+    if (sub === "deploy") return live();
     // a framework's lint hands its options to the linter, and no list of them was read: with any, it asks
     if (sub === "lint") return words.slice(2).some((w) => w.startsWith("-")) ? unknownProgram(name) : v("check", say("kit.say.check"));
-    if (sub === "deploy") return live();
+    // No framework's or bundler's options were read into a list (item 287b; vite, esbuild and rollup are in this
+    // repository's packages, the rest are not installed on the Mac that read the lists), so a build and a run take none:
+    // `vite --config` and `webpack --config` load the program they name.
+    if (!noOptions(words.slice(sub ? 2 : 1))) return unknownProgram(name);
+    if (sub === "build" || ["webpack", "rollup", "esbuild", "tsup", "parcel"].includes(name)) return (v("change", say("kit.say.build"), sub ? 2 : 1));
     return (v("change", say("kit.say.run"), sub ? 2 : 1));
   }
   // installing an app on a real phone or sending one to a store goes live (item 110); the rest of those tools asks below
@@ -375,7 +478,8 @@ export function classify(words: string[], where: Where): Verdict {
   if (d) return (d);
   if (["docker", "podman"].includes(name)) return (docker(words));
   if (name === "curl" || name === "wget") return (web(name, words));
-  if (RUNTIMES.has(name)) return words[1] === "--version" || words[1] === "-v" ? v("read", say("kit.say.read")) : unknownProgram(name);
+  // the version alone: nothing else rides on it (item 287b)
+  if (RUNTIMES.has(name)) return words.length === 2 && (words[1] === "--version" || words[1] === "-v") ? v("read", say("kit.say.read")) : unknownProgram(name);
   return unknownProgram(name);
 }
 

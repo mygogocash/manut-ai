@@ -29,8 +29,11 @@ vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof import("react")>();
   return {
     ...react,
+    useId: () => "id",
+    useState: <T,>(initial: T | (() => T)) => [typeof initial === "function" ? (initial as () => T)() : initial, () => undefined],
     useMemo: (make: () => unknown) => make(),
-    useRef: () => ({ current: { scrollIntoView: scrolled } }),
+    useRef: (initial: unknown) => ({ current: initial === null ? { scrollIntoView: scrolled } : initial }),
+    useEffect: () => undefined,
     useLayoutEffect: (effect: () => void) => {
       effect();
     },
@@ -928,9 +931,15 @@ describe("the Diff as a review", () => {
   it("shows one file at a time with its place, and Prev and Next that stop at the ends", () => {
     const first = diff({ prefs: prefs("unified", true) });
     const out = html(first);
+    const firstOne = out.slice(out.indexOf('data-testid="lane-diff-one"'));
     expect(out.match(/data-testid="lane-diff-file"/g)).toHaveLength(1);
-    expect(out).toContain("src/checkout.tsx");
-    expect(out).not.toContain("src/promptpay.ts");
+    expect(firstOne).toContain("src/checkout.tsx");
+    expect(firstOne).not.toContain("src/promptpay.ts");
+    // the file column beside it still lists both files and marks the shown one selected
+    expect(byId(first, "lane-diff-files-row").map((r) => [r.props["data-path"], r.props["aria-selected"]])).toEqual([
+      ["src/checkout.tsx", true],
+      ["src/promptpay.ts", false],
+    ]);
     expect(words(first)).toContain("1 of 2");
     expect(byId(first, "lane-diff-prev")[0].props.disabled).toBe(true);
     expect(byId(first, "lane-diff-next")[0].props.disabled).toBe(false);
@@ -944,9 +953,15 @@ describe("the Diff as a review", () => {
     expect(onCurrent).toHaveBeenLastCalledWith({ key: "all\u0000src/promptpay.ts", was: 1 });
     // on the second file the place says so, Prev is back and Next is not
     const second = diff({ prefs: prefs("unified", true), current: { key: "all\u0000src/promptpay.ts", was: 1 }, onCurrent });
+    const secondOut = html(second);
+    const secondOne = secondOut.slice(secondOut.indexOf('data-testid="lane-diff-one"'));
     expect(words(second)).toContain("2 of 2");
-    expect(html(second)).toContain("src/promptpay.ts");
-    expect(html(second)).not.toContain("src/checkout.tsx");
+    expect(secondOne).toContain("src/promptpay.ts");
+    expect(secondOne).not.toContain("src/checkout.tsx");
+    expect(byId(second, "lane-diff-files-row").map((r) => [r.props["data-path"], r.props["aria-selected"]])).toEqual([
+      ["src/checkout.tsx", false],
+      ["src/promptpay.ts", true],
+    ]);
     expect(byId(second, "lane-diff-prev")[0].props.disabled).toBe(false);
     expect(byId(second, "lane-diff-next")[0].props.disabled).toBe(true);
     (byId(second, "lane-diff-prev")[0].props.onClick as () => void)();
@@ -1011,7 +1026,9 @@ describe("the Diff as a review", () => {
     expect(out.match(/aria-expanded="false"/g)).toHaveLength(3);
     expect(text).toContain("and 1 more files");
     expect(text).toContain("and 2 more commits");
-    expect(out).not.toContain("src/start.ts");
+    // the second commit's section is shut in the diff list, while the file column lists its file so a click opens it directly
+    expect(out.slice(out.indexOf('data-testid="lane-diff-list"'))).not.toContain("src/start.ts");
+    expect(out.slice(0, out.indexOf('data-testid="lane-diff-list"'))).toContain("src/start.ts");
   });
 
   it("says in words for a commit whose files could not be read, and for one that changed none, when they are opened", () => {
@@ -1116,7 +1133,8 @@ describe("Viewed and folded files (item 167h)", () => {
     expect(words(p)).toContain("3 generated files");
     expect(words(p)).toContain("1 of 4 viewed");
     expect(byId(p, "lane-diff-file")).toHaveLength(1);
-    expect(html(p)).not.toContain("pnpm-lock.yaml");
+    const listHtml = html(p);
+    expect(listHtml.slice(listHtml.indexOf('data-testid="lane-diff-list"'))).not.toContain("pnpm-lock.yaml");
     const head = byId(p, "lane-diff-generated-head")[0];
     expect(head.props["aria-expanded"]).toBe(false);
     (head.props.onClick as () => void)();
@@ -1301,6 +1319,61 @@ describe("the folder a session with no lane is read in (item 249)", () => {
   it("is none for a lane with a folder of its own, which is read there, and for a session with no folder", () => {
     expect(ownFolderOf({ ...rec, lane: { name: "kit/fix", base: "main", dir: "/lanes/fix", worktree: "/lanes/fix" } })).toBeNull();
     expect(ownFolderOf({ cwd: "", startedAt: 1 })).toBeNull();
+  });
+});
+
+describe("the Diff's file column (item 367)", () => {
+  const DELETED = file("src/old.ts", ["-export const old = 1;"], 0, 1, "delete");
+  const diff = (over: Partial<LanePaneProps> = {}) => props({ files: [CHECKOUT, PROMPTPAY, DELETED], ...over });
+
+  it("lists every file in the scope with its M, A or D mark, and omits the column when empty or waiting", () => {
+    const p = diff();
+    expect(byId(p, "lane-diff-files")).toHaveLength(1);
+    expect(byId(p, "lane-diff-files-row").map((r) => [r.props["data-path"], r.props["data-mark"], r.props["aria-selected"]])).toEqual([
+      ["src/checkout.tsx", "M", false],
+      ["src/promptpay.ts", "A", false],
+      ["src/old.ts", "D", false],
+    ]);
+    expect(byId(props({ files: [] }), "lane-diff-files")).toHaveLength(0);
+    expect(byId(diff({ scopes: { scope: "commits", onScope: vi.fn(), review: null, failed: false } }), "lane-diff-files")).toHaveLength(0);
+  });
+
+  it("picking a file switches to one at a time at that entry and expands it if folded", () => {
+    const onCurrent = vi.fn();
+    const onPrefs = vi.fn();
+    const onFolds = vi.fn();
+    const key = "all\u0000src/promptpay.ts";
+    const p = diff({ onCurrent, onPrefs, onFolds, folds: { ...OPEN_FILES, collapsed: new Set([key]) } });
+    const rows = byId(p, "lane-diff-files-row");
+    (rows[1].props.onClick as () => void)();
+    expect(onCurrent).toHaveBeenCalledExactlyOnceWith({ key, was: 1 });
+    expect(onPrefs).toHaveBeenCalledExactlyOnceWith({ one: true });
+    expect(onFolds).toHaveBeenCalledTimes(1);
+    expect(onFolds.mock.calls[0][0].collapsed.has(key)).toBe(false);
+    // when already one at a time and not collapsed, picking another file only moves current
+    onCurrent.mockClear();
+    onPrefs.mockClear();
+    onFolds.mockClear();
+    const one = diff({ prefs: { layout: "unified", one: true }, onCurrent, onPrefs, onFolds });
+    (byId(one, "lane-diff-files-row")[2].props.onClick as () => void)();
+    expect(onCurrent).toHaveBeenCalledExactlyOnceWith({ key: "all\u0000src/old.ts", was: 2 });
+    expect(onPrefs).not.toHaveBeenCalled();
+    expect(onFolds).not.toHaveBeenCalled();
+  });
+
+  it("keeps the file column visible when a refresh fails and masks secrets in commit group headings", () => {
+    const failed = diff({ read: { failed: true, busy: false, retry: vi.fn() } });
+    expect(byId(failed, "lane-diff-files")).toHaveLength(1);
+    expect(byId(failed, "lane-diff-files-row")).toHaveLength(3);
+    const review: LaneReview = {
+      uncommitted: { files: [], moreFiles: 0 },
+      commits: [{ id: "deadbeef", subject: `rotate ${KEY}`, files: [CHECKOUT], moreFiles: 0, unread: false }],
+      moreCommits: 0,
+    };
+    const out = html(diff({ scopes: { scope: "commits", onScope: vi.fn(), review, failed: false } }));
+    expect(out).toContain('data-testid="lane-diff-files-group"');
+    expect(out).not.toContain(KEY);
+    expect(out).toContain("••••");
   });
 });
 

@@ -28,4 +28,8 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.asFileRoom": "没有空间把这段文字作为文件附上：输入框里已有 {n} 个文件。请移除一个后再试。",
   "cmp.asFileOne": "这里每条消息只能带一个文本文件，而输入框里已经有一个。请先发送或移除它。",
   "cmp.asFileLong": "Manut 最多能读取文件的 {max} 个字符，而这段文字更长。请缩短，或分几次发送。",
+  "cmp.replyDest": "回复至 {place}",
+  "cmp.replyDestPlaceholder": "在 {place} 中回复",
+  "cmp.removeDest": "移除回复目标 {place}",
+  "cmp.newThreadDest": "与 {bot} 的新聊天",
 };

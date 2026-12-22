@@ -312,8 +312,10 @@ type FakeVault = { signIns: SignIn[]; outposts: FakeOutpost[] };
 type FakeRoutine = Omit<Routine, "when" | "next" | "waitsFor" | "lastRun">;
 /// The team as the shop's object keeps it: `members` is null for a shop with no template, where every worker is on.
 type FakeTeam = { paused: boolean; since: string | null; members: WorkerMember[] | null };
-/// One shop's routines: the team, the routines in the order they were made, and the runs kept, oldest first.
-type FakeRoutines = { team: FakeTeam; routines: FakeRoutine[]; runs: RoutineRun[] };
+type FakeCreateId = { id: string; routineId: string; fingerprint: string };
+/// One shop's routines: the team, the routines in the order they were made, the runs kept, oldest first, and the newest
+/// 32 client `createId` records for idempotent create replay.
+type FakeRoutines = { team: FakeTeam; routines: FakeRoutine[]; runs: RoutineRun[]; createIds?: FakeCreateId[] };
 /// An outpost as the vault keeps it, without the credential's digest, which nothing here checks. `status` is read from the clock
 /// as the API reads it, so it is not kept. `beats` is a machine that is awake and beats every 30 seconds, as the desktop app does
 /// while it runs: its last heartbeat is read as the latest of those beats, so the sample Mac stays online while the page is
@@ -940,7 +942,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       db.memory[tenant] = result.state;
       audit(tenant, PRACTICE_OPERATOR, action, { factId: result.fact.id });
     }
-    return result.fact;
+    return factView(result.fact);
+  }
+
+  /// A fact as the API answers it (item 378): one whose words look like they hold a password or a PIN, a card number or a full
+  /// ID number, kept from before memory refused such words, carries `notUsed` with the reason, added on the way out, so what
+  /// is kept never changes by a read.
+  function factView(fact: Fact): Fact {
+    const reason = shopMemory.notUsedReason(fact);
+    return reason ? { ...fact, notUsed: reason } : fact;
   }
 
   /// A shop's people: only its owner for a shop that was never given any.
@@ -1588,7 +1598,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = memoryTenant(tenant);
-        return { tenant: shop, ...shopMemory.exportFacts(memoryOf(shop)) };
+        const kept = shopMemory.exportFacts(memoryOf(shop));
+        return { tenant: shop, ...kept, facts: kept.facts.map(factView) };
       }),
 
     rememberFact: (input) =>
@@ -1904,6 +1915,13 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         const nowMs = now();
         if (!Object.keys(input).every((key) => key === "tenant" || NEW_ROUTINE_FIELDS.includes(key))) throw new ApiError(400, "invalid_request");
         if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") throw new ApiError(400, "invalid_request");
+        const raw = input as Record<string, unknown>;
+        if (Object.hasOwn(raw, "draft") && raw.draft !== true) throw new ApiError(400, "invalid_request");
+        if (Object.hasOwn(raw, "createId") && (typeof raw.createId !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(raw.createId))) {
+          throw new ApiError(400, "invalid_request");
+        }
+        const isDraft = raw.draft === true;
+        const createId = typeof raw.createId === "string" ? raw.createId : undefined;
         const built = makeRule({
           id: sortableId("rt", nowMs, 0),
           name: input.name,
@@ -1917,18 +1935,72 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (!isWorkerMember(member)) throw new ApiError(400, "unknown_member");
         if (!ROUTINE_WORK[member].includes(built.routine.action)) throw new ApiError(400, "wrong_member");
         const state = (db.routines[tenant] ??= routinesOf(tenant));
+        const canonicalTrigger =
+          built.routine.trigger.kind === "weekly"
+            ? { kind: "weekly", weekdays: [...new Set(built.routine.trigger.weekdays)].sort((a, b) => a - b), at: built.routine.trigger.at }
+            : built.routine.trigger.kind === "daily"
+              ? { kind: "daily", at: built.routine.trigger.at }
+              : built.routine.trigger.kind === "monthly"
+                ? { kind: "monthly", day: built.routine.trigger.day, at: built.routine.trigger.at }
+                : built.routine.trigger.kind === "window"
+                  ? { kind: "window", from: built.routine.trigger.from, to: built.routine.trigger.to }
+                  : { kind: "stockBelow", threshold: built.routine.trigger.threshold };
+        const fingerprint = JSON.stringify({
+          name: built.routine.name,
+          action: built.routine.action,
+          trigger: canonicalTrigger,
+          timeZone: built.routine.timeZone,
+          asksFirst: built.routine.asksFirst,
+          member,
+          paused: isDraft,
+          pausedReason: isDraft ? "draft" : null,
+        });
+        if (createId !== undefined) {
+          const prior = (state.createIds ?? []).find((entry) => entry.id === createId);
+          if (prior) {
+            if (prior.fingerprint === fingerprint) {
+              const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+              if (existing) return routineView(existing, state.team, lastRunOf(state.runs, existing.id), nowMs);
+            }
+            throw new ApiError(409, "create_id_reused");
+          }
+        }
         if (state.routines.length >= MAX_ROUTINES) throw new ApiError(409, "full");
         // The trigger is copied, so what the caller still holds is never what the saved world holds.
-        const routine: FakeRoutine = { ...built.routine, trigger: JSON.parse(JSON.stringify(built.routine.trigger)) as RoutineTrigger, member,
-          paused: false, createdAt: iso(nowMs) };
+        const routine: FakeRoutine = {
+          ...built.routine,
+          trigger: JSON.parse(JSON.stringify(built.routine.trigger)) as RoutineTrigger,
+          member,
+          paused: isDraft,
+          ...(isDraft ? { pausedReason: "draft" as const } : {}),
+          ...(createId !== undefined ? { createId } : {}),
+          createdAt: iso(nowMs),
+        };
         state.routines.push(routine);
+        if (createId !== undefined) {
+          state.createIds = [...(state.createIds ?? []), { id: createId, routineId: routine.id, fingerprint }].slice(-32);
+        }
         audit(tenant, PRACTICE_OPERATOR, "routine.created", { routineId: routine.id });
         return routineView(routine, state.team, null, nowMs);
       }),
 
-    pauseRoutine: (input) => run(() => changeRoutine(input, "routine.paused", (routine) => (routine.paused ? routine : { ...routine, paused: true }))),
+    pauseRoutine: (input) =>
+      run(() =>
+        changeRoutine(input, "routine.paused", (routine) => {
+          if (routine.paused) return routine;
+          const { pausedReason: _cleared, ...rest } = routine;
+          return { ...rest, paused: true };
+        }),
+      ),
 
-    resumeRoutine: (input) => run(() => changeRoutine(input, "routine.resumed", (routine) => (routine.paused ? { ...routine, paused: false } : routine))),
+    resumeRoutine: (input) =>
+      run(() =>
+        changeRoutine(input, "routine.resumed", (routine) => {
+          if (!routine.paused) return routine;
+          const { pausedReason: _cleared, ...rest } = routine;
+          return { ...rest, paused: false };
+        }),
+      ),
 
     // The routine and its runs go, as the API's routine and its clock do; the log keeps how each run ended, and here that is nothing.
     removeRoutine: (input) =>
@@ -2347,7 +2419,7 @@ const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
 
 /// The fields a new routine's body may hold besides its tenant (`NEW_ROUTINE_FIELDS` in apps/api/src/routines.ts): a body with any other
 /// is refused as `invalid_request`. A test holds this to the API's own list.
-const NEW_ROUTINE_FIELDS: readonly string[] = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+const NEW_ROUTINE_FIELDS: readonly string[] = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
 
 function auditId(ms: number, seq: number): string {
   return sortableId("aud", ms, seq);
@@ -3283,12 +3355,13 @@ function sampleMemory(at: number): MemoryState {
 }
 
 /// One first-week question as the API answers it: its answer's words read from what the team knows, null once the owner
-/// had the team forget them.
+/// had the team forget them, and `notUsed` when the team keeps that fact but does not use it (item 378), as the API adds it.
 function questionView(question: FakeQuestion, facts: readonly Fact[]): ShopQuestion {
   if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
   const fact = facts.find((candidate) => candidate.id === question.factId);
+  const reason = fact ? shopMemory.notUsedReason(fact) : null;
   return { id: question.id, text: question.text,
-    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" } };
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "", ...(reason ? { notUsed: reason } : {}) } };
 }
 
 /// The three shop templates as the API serves them from `@manut/shop-templates` (`GET /v1/admin/templates`), copied for

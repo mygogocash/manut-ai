@@ -11,7 +11,7 @@ import { getHost } from "../../sessions/host";
 import { agentLabel, folderName, type AgentInfo, type SessionRec } from "../../sessions/agents";
 import { pickTitle } from "../../sessions/titles";
 import { Icon } from "../../ui/icons";
-import { draftGen } from "../../app/draftScope";
+import { draftEpoch, draftGen } from "../../app/draftScope";
 import { carry, type Scope } from "./carry";
 import { appReader } from "./contextReader";
 import { bringContext, refKey, type ThreadRef } from "./threadContext";
@@ -48,9 +48,11 @@ export function bringRows(s: AppState & Actions, sessions: { list: readonly Sess
  *  then joins no box, and the box made after the sign-out never shows the signed-out person's chat. */
 export const bringInto = (key: string, scope: Scope, ref: ThreadRef): Promise<string | null> => {
   const gen = draftGen();
+  // The reader looks up the source's scope again after reading. A switch can change it even for the same chat key.
+  const epoch = draftEpoch();
   return bringContext(ref, { key, scope }, appReader({ store: getStore(), sessions: getSessions(), host: getHost() }), (k, chip) =>
-    draftGen() === gen ? carry(k, chip) : null,
-  );
+    draftGen() === gen && draftEpoch() === epoch ? carry(k, chip) : null,
+  ).then((line) => (draftGen() === gen && draftEpoch() === epoch ? line : null));
 };
 
 /** The list over the box. `rows` reads the chats for what is typed. */

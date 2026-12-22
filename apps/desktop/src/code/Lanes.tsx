@@ -47,6 +47,7 @@ import { changedFiles } from "./changes";
 import { finishedWords, laneMarkOf, markWords } from "./laneMark";
 import { LaneTag } from "./LaneTag";
 import { LaneRowOne, LaneRowView } from "./LaneRowLine";
+import { savedAt, unsavedIn } from "./editBuffers";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
 import { useLaneAway } from "../windows/displayState";
@@ -101,6 +102,11 @@ export interface LaneRow {
   status: LaneStatus;
   /** How many tests the last run passed, when it passed and counted them: the Checked tag says it ("Checked: 14 tests passed"). */
   passed?: number | null;
+  /** The last test run came from a terminal-helper replay after a restart or reconnect (`lane.run.replayed`): local "checked" is not
+   *  treated as verified for the current edits until a live run finishes. */
+  replayed?: boolean;
+  /** When the last local test run finished (ms), from `lane.run.at`; absent when no test ran. */
+  ranAt?: number;
   line: Say | null;
   failed: { names: string[]; more: number };
   /** A turn runs: the step it names (the agent's own words, "" when it names none) and when it began (ms). */
@@ -250,6 +256,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     branch,
     status,
     ...(passed !== undefined ? { passed } : {}),
+    ...(lane.run?.replayed ? { replayed: true } : {}),
+    ...(lane.run ? { ranAt: lane.run.at } : {}),
     // a lane works on a separate branch only while its folder is on it
     line: laneLine({ status, lane, files: i.files, branch: branch?.kind === "own", ask: i.asks[0], time: at === undefined ? undefined : time(at), error }),
     failed: status === "tests_failed" ? failedNames(lane) : { names: [], more: 0 },
@@ -694,7 +702,8 @@ export function LaneLines({ row, now, onOpen, onPull, onFix, backOpen, onBack, p
 function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, root, detailsOpen = false, onDetails, board = false }: { detailsOpen?: boolean; onDetails?: LanesProps["onDetails"]; row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; root?: string; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
   // a list draws each lane as one row (item 353, LaneRowLine.tsx); the Board keeps the card, with each lane's lines under its title
   // with no project folder (a test's list) the row reads no git and holds no review, so it is drawn as the plain function of its props
-  if (!board && !root) return <LaneRowView row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} detailsOpen={detailsOpen} onDetails={onDetails} place={place} mark={mark} below={below?.(row, false)} />;
+  const bufferDir = row.dir ?? row.worktree ?? row.folder ?? null;
+  if (!board && !root) return <LaneRowView row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} detailsOpen={detailsOpen} onDetails={onDetails} place={place} mark={mark} below={below?.(row, false)} unsaved={unsavedIn(bufferDir)} savedAt={savedAt(bufferDir)} />;
   if (!board) return <LaneRowOne row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} below={below} place={place} mark={mark} root={root} detailsOpen={detailsOpen} onDetails={onDetails} />;
   // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);

@@ -510,6 +510,10 @@
 .kitp .lane-rowed .lane-checks[data-tone="run"] {
   color: var(--aui-info);
 }
+.kitp .lane-rowed .lane-checks[data-tone="seen"] {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
 .kitp .lane-rowed .lane-moved {
   display: inline-flex;
   color: var(--aui-warning, var(--aui-muted));
@@ -546,6 +550,87 @@
 }
 .kitp .lane-rowed .lane-details {
   padding: 0 0 4px 26px;
+}
+/* Review evidence panel inside an expanded lane row (UX E01, #1116, LaneEvidence.tsx). */
+.kitp .lane-evidence {
+  margin: 6px 10px 6px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--aui-surface);
+  font-size: var(--fs-12-5);
+}
+.kitp .lane-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.kitp .lane-evidence-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.kitp .lane-evidence-notice {
+  font-size: var(--fs-12);
+  color: var(--aui-danger);
+}
+.kitp .lane-evidence-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.kitp .lane-evidence-meta {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.kitp .lane-evidence-clean {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.kitp .lane-evidence-clean[data-state="clean"] {
+  color: var(--aui-success);
+}
+.kitp .lane-evidence-clean[data-state="unsaved"],
+.kitp .lane-evidence-clean[data-state="dirty"] {
+  color: var(--aui-warning, var(--aui-danger));
+}
+.kitp .lane-evidence-again {
+  margin-left: auto;
+}
+.kitp .lane-evidence-rows {
+  margin: 8px 0 0;
+  display: grid;
+  gap: 4px;
+}
+.kitp .lane-evidence-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.kitp .lane-evidence-row dt {
+  margin: 0;
+  min-width: 68px;
+  font-weight: 500;
+  color: var(--aui-muted);
+}
+.kitp .lane-evidence-row dd {
+  margin: 0;
+  color: var(--ink);
+  min-width: 0;
+}
+.kitp .lane-evidence-rev {
+  font-size: var(--fs-12);
+}
+.kitp .lane-evidence-gaps {
+  margin: 8px 0 0;
+  padding: 0 0 0 18px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  display: grid;
+  gap: 2px;
 }
 .kitp .lane-rowed .banner.kitm {
   margin: 4px 10px 8px;

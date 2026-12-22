@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { syncWords, type LaneRemote } from "./laneRemote";
 import { useLaneRemote } from "./useLaneRemote";
 
-export function LaneSyncView({ remote }: { remote: LaneRemote }) {
+export function LaneSyncView({ remote }: { remote: Pick<LaneRemote, "upstream" | "ahead" | "behind"> }) {
   const say = syncWords(remote);
   if (!say) return null;
   return (

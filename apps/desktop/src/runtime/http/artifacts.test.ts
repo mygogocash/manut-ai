@@ -159,6 +159,31 @@ describe("publishing a page", () => {
     expect(api.to("POST", "/v1/artifacts")).toHaveLength(4);
   });
 
+  it("sends the made item and version its ask holds, in milliseconds, and no source a caller gives or swaps in (item 1132a)", async () => {
+    const { api, req } = await opened();
+    const source = { made: "made-mj9x2k1ab-001-0a1b2c3d", at: (NOW - 120_000) / 1000 };
+    api.on("POST", "/v1/artifacts", { status: 200, json: { artifact: { ...ARTIFACT, source: { made: source.made, at: NOW - 120_000 } } } });
+    const ask = await settledShare(plan({ source }));
+    const made = await req("artifacts.publish", { ask, source: { made: "made-swapped", at: 1 } });
+    expect(made.link).toEqual({ ...ARTIFACT, createdAt: (NOW - 60_000) / 1000, source });
+    // A page with no source goes without one, whatever its caller adds.
+    const plain = await settledShare(plan());
+    await req("artifacts.publish", { ask: plain, source: { made: "made-swapped", at: 1 } });
+    expect(linkCalls(api)).toEqual([
+      ["POST", "/v1/artifacts", OWNER_A, { title: "Menu", kind: "html", text: PAGE, source: { made: source.made, at: NOW - 120_000 } }],
+      ["POST", "/v1/artifacts", OWNER_A, { title: "Menu", kind: "html", text: PAGE }],
+    ]);
+  });
+
+  it("refuses a page whose source the API would refuse, with nothing sent", async () => {
+    const { api, req } = await opened();
+    for (const source of [{ made: "", at: 1 }, { made: "a b", at: 1 }, { made: "made-1", at: -1 }, { made: "made-1", at: Number.NaN }]) {
+      expect(await refusal(req("artifacts.publish", { ask: await settledShare(plan({ source })) })), JSON.stringify(source))
+        .toEqual({ code: "invalid_source", message: t("art.err.source") });
+    }
+    expect(linkCalls(api)).toEqual([]);
+  });
+
   it.each([
     { status: 503, json: { error: "artifacts_unavailable" } },
     { status: 200, json: { artifact: { id: "art-1" } } },
@@ -231,6 +256,24 @@ describe("reading the API's answers", () => {
     expect(decodeLink({ ...ARTIFACT, bytes: "12" })).toBeNull();
     expect(decodeList({ publishing: "maybe", artifacts: [] })).toBeNull();
     expect(decodeList({ publishing: "on", artifacts: [ARTIFACT, { id: "x" }] })).toBeNull();
+  });
+
+  it("reads a link's source in seconds, a link without one as every link before item 1132a, and refuses one it cannot read", () => {
+    const source = { made: "task-9:draft", at: NOW - 120_000 };
+    expect(decodeLink({ ...ARTIFACT, source })?.source).toEqual({ made: "task-9:draft", at: (NOW - 120_000) / 1000 });
+    // A later API may say more about a source: only its two fields are read.
+    expect(decodeLink({ ...ARTIFACT, source: { ...source, kind: "page" } })?.source).toEqual({ made: "task-9:draft", at: (NOW - 120_000) / 1000 });
+    const legacy = decodeLink(ARTIFACT);
+    expect(legacy).toEqual({ ...ARTIFACT, createdAt: (NOW - 60_000) / 1000 });
+    expect(Object.hasOwn(legacy!, "source")).toBe(false);
+    for (const bad of [null, "made-1", { made: "made-1" }, { at: NOW }, { made: "", at: NOW }, { made: "a b", at: NOW },
+      { made: "made-1", at: -1 }, { made: "made-1", at: 1.5 }, { made: "made-1", at: "1" }, { made: 7, at: NOW }]) {
+      expect(decodeLink({ ...ARTIFACT, source: bad }), JSON.stringify(bad)).toBeNull();
+    }
+    // A list holding a link whose source this build cannot read is unreadable whole, as with any other field.
+    expect(decodeList({ publishing: "on", artifacts: [{ ...ARTIFACT, source }, { ...ARTIFACT, id: "art-2", source: { made: "" } }] })).toBeNull();
+    expect(decodeList({ publishing: "on", artifacts: [{ ...ARTIFACT, source }, { ...ARTIFACT, id: "art-2" }] })?.links.map((l) => l.source))
+      .toEqual([{ made: "task-9:draft", at: (NOW - 120_000) / 1000 }, undefined]);
   });
 });
 

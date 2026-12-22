@@ -4,6 +4,28 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (22 Dec 2026)
+
+Newer than every section below; where they differ, this one holds.
+
+- **Stage 0 landed (`d615a7282`, PR #1229).** Moved CI and CodeQL off Depot onto free GitHub-hosted `ubuntu-latest` /
+  `macos-latest` runners (`docs/decisions/2026-12-22-turbo-pipeline.md`), paused CodeRabbit auto-review
+  (`.coderabbit.yaml` `auto_review.enabled: false`, `CR_GATE=off`), and added opt-in `OPEN_PR_SKIP_CR=1`,
+  `OPEN_PR_SKIP_CI=1`, and `TRAIN_SKIP_HEAD_CI=1` flags for `TRAIN=8` merge trains. Baseline local tag
+  `pre-turbo-wave-1` marks `b2f453dca`.
+- **Stage 1 drained (`d426b2987`, Gate G2).** All 28 built feature PRs merged into `alpha` via merge trains (#1188,
+  #1189, #1190, #1202, #1203, #1213, #1192, #1193, #1196, #1197, #1210, #1214, #1215, #1217, #1195, #1199, #1219,
+  #1186, #1200, #1220, #1221, #1226, #1212, #1218, #1198, #1191, #1227, #1201) plus Dependabot Cargo bump #1204;
+  previously verified rows `109d`, `163q`, and `263c` marked done alongside `369` (#1187) and `377` (#1180). Dependabot
+  npm PR #1206 is deferred to Stage 3 so `pnpm-lock.yaml` stays quiet during Stage 2.
+- **Playable Checkpoint #1 verified on `LEAD_WORKTREE` (`d426b2987`).** `@manut/desktop` production build, `@manut/web`
+  production build, and `RUSTFLAGS="-D warnings" cargo check --locked` all pass cleanly.
+- **Disk & worktrees.** Removed dead `~/Library/Caches/manut-ai-cargo-target-377` and pruned all 37 clean merged `t3-*`
+  worktrees (`18Gi` reported free on `/`). Shared Rust target lives at
+  `$HOME/Library/Caches/manut-ai-cargo-target-shared`.
+- **Stage 2 SW1a starting.** Launching 5 parallel builders (`#1150`, `#1115`, `#1114`, `363`, `221l`) with 2 read-only
+  verifiers (`verifier-safety`, `verifier-ux`).
+
 ## Now (20 Dec 2026)
 
 Newer than every section below; where they differ, this one holds.

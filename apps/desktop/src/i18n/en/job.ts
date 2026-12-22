@@ -7,6 +7,7 @@ export const job = {
   "job.step.checked": "Checked",
   "job.step.drafted": "Drafted",
   "job.step.failed": "Failed",
+  "job.step.unconfirmed": "Not confirmed",
   "job.step.cancelled": "Cancelled by you",
   "job.step.partly": "Partly done",
   "job.to.waiting": "Waiting",
@@ -122,4 +123,8 @@ export const job = {
   "job.practice.ask": "Send again: {title}",
   "job.practice.moved": "This job changed since you opened it. Look at it again, then choose.",
   "job.practice.notOffered": "This job does not offer that now.",
+  // Turn a finished task into a draft routine (#1126)
+  "job.againMake": "Turn into routine",
+  "job.routine.partlyOutcome": "{sent} of {total} went out. This routine starts fresh on its schedule and will not resend the missing ones.",
+  "job.routine.partlyOutcomeGeneric": "This task finished partly. This routine starts fresh on its schedule and will not resend what was missed.",
 };

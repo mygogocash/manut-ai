@@ -1141,24 +1141,151 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(count(check, 'data-testid="fact-correct"')).toBe(1);
   });
 
-  it("offers Forget beside a side kept before memory refused private words, which is never picked, and beside no other", () => {
-    const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null });
+  it("offers Forget in place of Keep this one on a side kept before memory refused private words, which is never picked, and on no other", () => {
+    const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
     const html = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")])), routinesPane(ready([])));
     const doubts = between(html, "memory-doubts", "remember-form");
     expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
-    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    // The package refuses a pick of the private side (item 364), so only the other side has the button (item 378).
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(1);
+    expect(doubts).toContain('aria-label="Keep this one: Ships in 2 days"');
+    expect(doubts).not.toContain('aria-label="Keep this one: Ships in 2 days, PIN 4821"');
     expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
-    expect(doubts).toContain('aria-label="Forget: Ships in 2 days, PIN 4821"');
+    // The API (from before item 378) says nothing of the side, and the side is drawn as one it names: the reason under its words,
+    // Forget naming the reason, and Forget's question for a fact the team does not use.
+    expect(count(doubts, 'data-testid="fact-not-used-why"')).toBe(1);
+    expect(doubts).toMatch(/<p[^>]*id="not-used-f2"[^>]*data-testid="fact-not-used-why"/);
+    expect(words(between(doubts, "fact-not-used-why"))).toContain(t("memory.refuse.kept_looks_like_password"));
+    expect(doubts).toMatch(/<button[^>]*aria-label="Forget: Ships in 2 days, PIN 4821"[^>]*aria-describedby="not-used-f2"[^>]*data-testid="fact-forget"/);
+    const asked = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")]), {}, { ask: { kind: "forget", fact: "f2" } }), routinesPane(ready([])));
+    expect(words(between(asked, "forget-question"))).toContain(t("memory.notUsed.forgetAsk"));
+    expect(words(between(asked, "forget-question"))).not.toContain(t("memory.forgetAsk"));
   });
 
   it("shows the side the owner did not pick apart, with only Forget", () => {
-    const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null });
+    const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
     const html = draw(memoryPane(ready([f("f1", "Open until 8", "confirmed"), f("f2", "Open until 6", "overruled")])), routinesPane(ready([])));
     expect(words(between(html, "memory-known", "memory-overruled"))).not.toContain("Open until 6");
     const overruled = between(html, "memory-overruled", "remember-form");
     expect(words(overruled)).toContain("Not used You picked the other one");
     expect(count(overruled, 'data-testid="fact-forget"')).toBe(1);
     expect(count(overruled, "<button")).toBe(1);
+  });
+});
+
+describe("a fact the team keeps but does not use for its words (item 378), as the page draws it", () => {
+  const f = (id: string, text: string, status: MemoryFact["status"], notUsed: MemoryFact["notUsed"] = null, disputes: string | null = null): MemoryFact =>
+    ({ id, text, status, disputes, notUsed, source: { kind: "owner" }, at: 1, correctedAt: null });
+  // Facts kept before item 364 whose words look private (made-up numbers), and one the team uses.
+  const facts = [
+    f("f1", "Closed on Mondays", "confirmed"),
+    f("f2", "Ships in 2 days, door PIN 4821", "confirmed", "looks_like_password"),
+    f("f3", "Pay to card 4111 1111 1111 1111", "waiting", "looks_like_card_number"),
+    f("f4", "Owner's ID 1-2345-67890-12-1", "stale", "looks_like_id_number"),
+    f("f5", "Words a newer reading holds back", "confirmed", "other"),
+  ];
+
+  it("draws each apart from what the team uses, with its words, Not used, the reason and only Forget", () => {
+    const html = draw(memoryPane(ready(facts)), routinesPane(ready([])));
+    const known = between(html, "memory-known", "memory-not-used");
+    expect(count(known, 'data-testid="fact"')).toBe(1);
+    expect(words(known)).toContain("Closed on Mondays");
+    for (const part of ["memory-waiting", "memory-check", "memory-doubts", "memory-overruled"]) expect(html, part).not.toContain(`data-testid="${part}"`);
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(words(kept)).toContain("Kept, not used Each one says why");
+    expect(count(kept, 'data-testid="fact-not-used"')).toBe(4);
+    expect(count(kept, ">Not used</span>")).toBe(4);
+    expect(count(kept, 'data-testid="fact-not-used-why"')).toBe(4);
+    // Forget is the one thing it offers: no Correct, no It's true, no Still true, no pick.
+    expect(count(kept, "<button")).toBe(4);
+    expect(count(kept, 'data-testid="fact-forget"')).toBe(4);
+    for (const id of ["fact-correct", "fact-confirm", "fact-still-true", "fact-pick"]) expect(kept, id).not.toContain(`data-testid="${id}"`);
+    for (const key of ["memory.refuse.kept_looks_like_password", "memory.refuse.kept_looks_like_card_number", "memory.refuse.kept_looks_like_id_number", "memory.notUsed.other"] as const)
+      expect(words(kept), key).toContain(t(key));
+    expect(kept).toMatch(/<button[^>]*aria-label="Forget: Ships in 2 days, door PIN 4821"[^>]*aria-describedby="not-used-f2"[^>]*data-testid="fact-forget"/);
+    expect(kept).toMatch(/<p[^>]*id="not-used-f2"[^>]*data-testid="fact-not-used-why"/);
+  });
+
+  it("says the reason beside one side of a disagreement, in its pair, with Forget in place of Keep this one and the other side to pick", () => {
+    const pair = [f("f6", "Open until 6", "disputed", null, "f7"), f("f7", "Open until 8, gate code 2468", "disputed", "other", "f6")];
+    const html = draw(memoryPane(ready(pair)), routinesPane(ready([])));
+    expect(html).not.toContain('data-testid="memory-not-used"');
+    const doubts = between(html, "memory-doubts", "remember-form");
+    // A pick of the side the team does not use would be refused, so only the other side has Keep this one.
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(1);
+    expect(doubts).toContain('aria-label="Keep this one: Open until 6"');
+    expect(doubts).not.toContain('aria-label="Keep this one: Open until 8, gate code 2468"');
+    // The API's word is enough for Forget, although this build reads nothing private in the words.
+    expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
+    expect(doubts).toMatch(/aria-label="Forget: Open until 8, gate code 2468"[^>]*aria-describedby="not-used-f7"/);
+    expect(words(doubts)).toContain(t("memory.notUsed.other"));
+  });
+
+  it("offers neither side of a disagreement to pick when the team uses neither, and keeps the other side apart once one is forgotten", async () => {
+    const pair = [f("f8", "Gate code 1357", "disputed", "looks_like_password", "f9"), f("f9", "Gate code 2468", "disputed", "looks_like_password", "f8")];
+    const doubts = between(draw(memoryPane(ready(pair)), routinesPane(ready([]))), "memory-doubts", "remember-form");
+    expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
+    expect(doubts).not.toContain('data-testid="fact-pick"');
+    expect(count(doubts, 'data-testid="fact-forget"')).toBe(2);
+    expect(count(doubts, 'data-testid="fact-not-used-why"')).toBe(2);
+    // Forgetting one side leaves the other naming a fact that is gone: it is kept, not used, never a fact to check.
+    const forgets = { memoryForget: async (_shop: string | null, fact: string) => ({ fact }) };
+    const forgot = await memoryDo(memoryCallsFor(forgets as never, null), pair, { what: "forget", fact: "f8", approval: "a1" });
+    const after = draw(memoryPane(ready(forgot.facts)), routinesPane(ready([])));
+    expect(after).not.toContain('data-testid="memory-check"');
+    expect(after).not.toContain('data-testid="memory-doubts"');
+    const kept = between(after, "memory-not-used", "remember-form");
+    expect(count(kept, 'data-testid="fact-not-used"')).toBe(1);
+    expect(words(kept)).toContain("Gate code 2468");
+    expect(kept).not.toContain('data-testid="fact-pick"');
+    expect(kept).not.toContain('data-testid="fact-still-true"');
+  });
+
+  it("asks Forget in its row in words that say it is not used now, and draws every other question as before", () => {
+    const html = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f2" } }), routinesPane(ready([])));
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(words(between(kept, "forget-question"))).toContain(t("memory.notUsed.forgetAsk"));
+    expect(count(html, 'data-testid="forget-question"')).toBe(1);
+    expect(words(kept)).toContain("Ships in 2 days, door PIN 4821");
+    // A reason this build cannot show names no password or number (say only what is known).
+    const odd = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f5" } }), routinesPane(ready([])));
+    expect(words(between(odd, "forget-question"))).toContain(t("memory.notUsed.forgetAskOther"));
+    expect(words(between(odd, "forget-question"))).not.toContain("password or number");
+    expect(t("memory.notUsed.forgetAskOther")).not.toBe(t("memory.notUsed.forgetAsk"));
+    const plain = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f1" } }), routinesPane(ready([])));
+    expect(words(between(plain, "forget-question"))).toContain(t("memory.forgetAsk"));
+    expect(t("memory.notUsed.forgetAsk")).not.toBe(t("memory.forgetAsk"));
+  });
+
+  it("holds Forget while a request is on its way", () => {
+    const html = draw(memoryPane(ready(facts), {}, { busy: true }), routinesPane(ready([])));
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(count(kept, 'disabled=""')).toBe(4);
+  });
+
+  it("draws the part and its words in every language", () => {
+    for (const l of LANGS) {
+      setLang(l);
+      const kept = between(draw(memoryPane(ready(facts)), routinesPane(ready([]))), "memory-not-used", "remember-form");
+      for (const key of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag"] as const) expect(words(kept), `${l} ${key}`).toContain(t(key));
+    }
+  });
+
+  it("forgets one on the demo runtime: the part goes with its last fact, and nothing of its words is drawn", async () => {
+    const host = new MockHost({ now: () => BOOT });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+    // Practice as a build from before item 364 left it: nothing today can write such words, so the test puts them in the
+    // host's own state.
+    const own = host as unknown as { memory: { facts: object[]; nextId: number } };
+    const id = `f${own.memory.nextId}`;
+    own.memory = { ...own.memory, facts: [...own.memory.facts, { id, text: "Ships in 2 days, door PIN 4821", status: "confirmed", createdAt: 1, updatedAt: 1, source: { kind: "owner" } }], nextId: own.memory.nextId + 1 };
+    const before = await drawDemo({}, {}, rt);
+    expect(words(between(before, "memory-not-used", "remember-form"))).toContain("door PIN 4821");
+    await forgetFact(rt, id);
+    const after = await drawDemo({}, {}, rt);
+    expect(after).not.toContain('data-testid="memory-not-used"');
+    expect(after).not.toContain("4821");
   });
 });
 
@@ -1212,5 +1339,84 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
     expect(busy).toMatch(/disabled=""[^>]*data-testid="routine-run"/);
     const lost = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: { ...RUN, note: { routine: r.id, text: "We could not confirm it started.", bad: true } } }));
     expect(lost).toMatch(/role="alert" data-testid="routine-run-note">We could not confirm it started./);
+  });
+
+  it("shows up to the last 10 runs when a routine is opened, with timestamps, statuses, partial progress and See the run (item 365)", async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => ({
+      status: i === 1 ? ("failed" as const) : ("done" as const),
+      at: NOW / 1000 - i * 3600,
+      reason: i === 1 ? "messages_unavailable" : null,
+      job: `job-${i + 1}`,
+      ...(i === 0 ? { progress: { sent: 2, total: 3 } } : {}),
+    }));
+    const r = await row({ member: "nam", lastRun: twelve[0], recentRuns: twelve });
+    const html = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: RUN, viewerZone: "Asia/Bangkok" }, { open: r.id }));
+    expect(html).toContain('aria-expanded="true"');
+    expect(words(between(html, "routine-member", "routine-runs-heading"))).toContain("Member: Nam");
+    expect(words(between(html, "routine-runs-heading", "routine-runs-list"))).toContain("Last 10 runs");
+    expect(count(between(html, "routine-runs-list"), 'data-testid="routine-run-item"')).toBe(10);
+    expect(words(between(html, "routine-runs-list"))).toContain("2 of 3 sent, 22 Nov, 10:00");
+    expect(words(between(html, "routine-runs-list"))).toContain("Failed 22 Nov, 09:00: the messages could not be read");
+    expect(count(between(html, "routine-runs-list"), 'data-testid="routine-run-see"')).toBe(10);
+    expect(html).toContain('aria-label="See the run: 2 of 3 sent, 22 Nov, 10:00"');
+    expect(html).toContain('aria-label="See the run: Failed 22 Nov, 09:00: the messages could not be read"');
+
+    // Empty and unknown run histories are shown honestly and distinctly.
+    const empty = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: null, recentRuns: [] })]), { run: RUN }, { open: r.id }));
+    expect(words(between(empty, "routine-runs-empty"))).toContain("No runs yet.");
+    const unknown = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: "unknown", recentRuns: undefined })]), { run: RUN }, { open: r.id }));
+    expect(words(between(unknown, "routine-runs-unknown"))).toContain("Could not read past runs.");
+
+    // A shop schedule tracks no run history and must not open to a false red error.
+    const schedule = await row({ id: "sched-1", removable: false, member: undefined, lastRun: undefined, recentRuns: undefined });
+    const schedHtml = draw(memoryPane(ready([])), routinesPane(ready([schedule]), { run: RUN }, { open: schedule.id }));
+    expect(schedHtml).not.toContain('data-testid="routine-open"');
+    expect(schedHtml).not.toContain('data-testid="routine-runs-unknown"');
+  });
+
+  it("draws honest routine states: Waiting for you, Paused with everyone, member-removed off reason, and switch mid-save ring (item 365)", async () => {
+    const waiting = await row({ waitingForYou: true });
+    const waitHtml = draw(memoryPane(ready([])), routinesPane(ready([waiting]), { run: RUN }));
+    expect(words(between(waitHtml, "routine-waiting"))).toContain("Waiting for you");
+
+    const pausedAll = await row({ enabled: true, pausedWithEveryone: true, next: null });
+    const pausedAllHtml = draw(memoryPane(ready([])), routinesPane(ready([pausedAll]), { run: RUN }));
+    expect(words(between(pausedAllHtml, "routine-paused-everyone"))).toContain("Paused with everyone");
+    expect(pausedAllHtml).not.toContain('data-testid="routine-run"');
+
+    const removed = await row({ enabled: false, pausedReason: "member_removed", member: "ton", next: null });
+    const removedHtml = draw(memoryPane(ready([])), routinesPane(ready([removed]), { run: RUN }));
+    expect(words(between(removedHtml, "routine-off-reason"))).toContain("Off: Ton was removed from the team");
+    const customHtml = draw(memoryPane(ready([])), routinesPane(ready([removed]), { run: RUN, memberNames: { ton: "P'Ton" } }));
+    expect(words(between(customHtml, "routine-off-reason"))).toContain("Off: P'Ton was removed from the team");
+
+    const switchingHtml = draw(memoryPane(ready([])), routinesPane(ready([waiting]), { run: RUN }, { switching: waiting.id }));
+    expect(switchingHtml).toContain('class="sw busy"');
+    expect(switchingHtml).toContain('aria-busy="true"');
+
+    // Draft routines show the Draft tag and Nothing runs note (#1126).
+    const draftRow = await row({ enabled: false, pausedReason: "draft", next: null });
+    const draftHtml = draw(memoryPane(ready([])), routinesPane(ready([draftRow]), { run: RUN }));
+    expect(words(between(draftHtml, "routine-draft-tag"))).toContain("Draft");
+    expect(words(between(draftHtml, "routine-draft-note"))).toContain("Nothing runs until you turn it on.");
+
+    // Every new routine state string is non-empty across all four dictionaries.
+    for (const l of LANGS) {
+      setLang(l);
+      for (const k of [
+        "routines.waitingForYou",
+        "routines.pausedWithEveryone",
+        "routines.offMemberRemoved",
+        "routines.offMemberRemovedGeneric",
+        "routines.err.memberOff",
+        "routines.last.partial",
+        "routines.last.partialAt",
+        "routines.runs.title",
+        "routines.runs.empty",
+        "routines.runs.unknown",
+      ] as const) {
+        expect(t(k, { member: "Ton", sent: 2, total: 3, when: "10:00", count: 10 }).trim(), `${l}:${k}`).not.toBe("");
+      }
+    }
   });
 });

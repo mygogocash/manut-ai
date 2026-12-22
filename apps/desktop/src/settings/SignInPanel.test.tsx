@@ -150,6 +150,9 @@ describe("with the API the app runs", () => {
     expect(words(html)).toBe("Signed in by email Sign out");
     expect(html).toMatch(/data-testid="dev-sign-out"[^>]*>Sign out</);
     expect(html).not.toContain("the-form");
+    // the mounted polite live region is empty unless a sign-in just landed on this screen
+    expect(html).toMatch(/role="status"[^>]*aria-live="polite"[^>]*data-testid="signin-live"><\/span>/);
+    expect(draw({ signIn: SIGNED_IN, announced: true })).toMatch(/data-testid="signin-live">Signed in<\/span>/);
     // an Apple sign-in shows its tenant as it always did
     expect(words(draw({ signIn: { kind: "signed_in", tenant: "apple:owner-1", signedInAt: 0 } }))).toContain("Signed in as apple:owner-1");
   });
@@ -205,7 +208,21 @@ describe("Practice and Connected in an owner's words", () => {
   });
 
   it("is in the dictionary of every language the app has, written in that language", () => {
-    const keys = ["signin.practice", "signin.connected", "signin.group", "signin.on", "signin.noApi", "onb.welcome.stays", "onb.welcome.noApi"] as const;
+    const keys = [
+      "signin.practice",
+      "signin.connected",
+      "signin.group",
+      "signin.on",
+      "signin.noApi",
+      "signin.announced",
+      "signin.signOut.title",
+      "signin.signOut.body",
+      "signin.signOut.builds",
+      "signin.signOut.stay",
+      "signin.signOut.signingOut",
+      "onb.welcome.stays",
+      "onb.welcome.noApi",
+    ] as const;
     for (const l of LANGS) {
       for (const k of keys) {
         expect(DICT[l][k], `${l} ${k}`).toBeTruthy();

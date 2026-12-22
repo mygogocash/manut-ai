@@ -13,13 +13,16 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
+import { sendWords } from "./box/sendWords";
 import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
+import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { RouteStatusBar } from "./RouteStatusBar";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -89,16 +92,20 @@ export function Chat() {
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
           onStop={() => void s.interrupt()}
           after={
-            bot.name === BUDDY && !helped ? (
-              <FirstRunAskCard
-                where="chat"
-                onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
-              />
-            ) : undefined
+            <>
+              {bot.name === BUDDY && !helped && (
+                <FirstRunAskCard
+                  where="chat"
+                  onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+                />
+              )}
+              <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
+            </>
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
         <Composer
+          routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}
           bot={bot}
           running={!!chat?.turn}
@@ -111,8 +118,12 @@ export function Chat() {
           // the + menu lists a bot's plugins only when the runtime has any (and a Plugins page to manage them on)
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
-          onSend={(text, how) => void s.send(text, how)}
-          onSendFiles={(text, files, how) => s.sendWithFiles(text, files, how, bot.name)}
+          // words alone go only while the box's own workspace is shown: during a switch, or once another is shown, the box keeps them and
+          // says why (item 375)
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}
+          // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
+          // member of the same name in the workspace shown by then (item 375)
+          onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}
           // Buddy's own coding agent takes no message mid-answer (buddy_chat.rs refuses a steer); a member's chat does
           steers={!box}
           onStop={() => void s.interrupt()}

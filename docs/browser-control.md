@@ -347,8 +347,9 @@ The outpost running write steps, this Mac (24 Nov 2026):
   but its approved value, the page marks one as wrong, or the form holds a field the browser itself would refuse to send
   (`submit_refused`), and a press whose answer did not come back is never made again.
 - **The site's answer** must hold for 3 seconds: the page moved, the form or button went, or every field given words was
-  emptied (as a chat empties its box) is `done`; the form kept with every value as typed and a field marked wrong is
-  `submit_refused`; anything else at the end of the step's 45 seconds is `timed_out`, never a guess.
+  emptied (as a chat empties its box) is `done`; the form kept with every value as typed and a field marked wrong after
+  the press is `submit_refused_after_press` (settled `unknown` by the API, since the press already happened; before the
+  press stays `submit_refused`); anything else at the end of the step's 45 seconds is `timed_out`, never a guess.
 - **Not run**: a kind the outpost does not know, a step missing what its kind needs, and a step it held but had not begun
   when it stopped are reported `not_run`, which the API reads as nothing submitted; so is a write it stopped under before
   anything was typed. A page that did not load before anything was typed is `page_unavailable`.
@@ -696,7 +697,8 @@ The step channel's (24 Nov 2026):
   model reads small. Longer is refused without using the step up, so the outpost can cut it and report again.
 - An outpost says a step failed with a code from a fixed list, never free text: `origin_not_allowed`,
   `page_unavailable`, `selector_not_found`, `sign_in_refused`, `grant_refused`, `timed_out`, `browser_error`. (Since
-  added: `submit_refused` and `not_run` for writes, `navigation_refused` and `sign_in_interrupted`, below.)
+  added: `submit_refused` and `not_run` for writes, `navigation_refused` and `sign_in_interrupted`, below, and
+  `submit_refused_after_press` for a refusal seen after the press in item 360b.)
 - An outcome lands in the attempt's events as a tool call (`toolStarted`, then `toolUpdated`), the agent event
   contract's existing kinds, so no reader needs a new one. It lands when it is reported, so a step's row appears once
   it ended; the worker sees an outcome only once it has landed.
@@ -738,9 +740,10 @@ Submitting's (24 Nov 2026):
   write.
 - A write settles from its step's report even when the report cannot land in the attempt (an attempt that ended, consent
   withdrawn): what was done on the site is a fact, and the action's record says what was done. The failures that mean
-  nothing was submitted are the ones an outpost finds before it submits, and `not_run`, a step it did not run at all (a
-  kind it does not know, a step missing what its kind needs, or a stop before anything was typed); `origin_not_allowed`,
-  `timed_out` and `browser_error` may come after, so they settle unknown.
+  nothing was submitted are the ones an outpost finds before it submits (`submit_refused` before the press included),
+  and `not_run`, a step it did not run at all (a kind it does not know, a step missing what its kind needs, or a stop
+  before anything was typed); `origin_not_allowed`, `timed_out`, `browser_error` and `submit_refused_after_press` come
+  after the press, so they settle unknown.
 - A write's proposal names its sign-in as both its connection and its account, its page's origin as its target, and a
   grant revision of 1: a sign-in has no grant revisions.
 - No new audit actions, so the console's Audit page has words for every entry without a change to it.
@@ -784,9 +787,9 @@ The outpost's write steps (24 Nov 2026), each in `docs/decisions.md`:
   day: check boxes, radio buttons and editors too, above. Never a password field, a hidden one or a file.)
 - What goes is exactly what was approved: a page that changes a value once it is typed (formatting an amount, say) is not
   pressed. A text area's line break is compared as the one character it keeps.
-- `done` and `submit_refused` are taken only from what the page shows, held for 3 seconds; a site that keeps the form
-  and says nothing (a settings page) ends `timed_out`, and its write settles as not known. (Replaced on 25 Nov 2026: such a
-  page is loaded anew and read back, below.)
+- `done` and `submit_refused_after_press` (previously `submit_refused`) are taken only from what the page shows after
+  the press, held for 3 seconds; a site that keeps the form and says nothing (a settings page) ends `timed_out`, and its
+  write settles as not known. (Replaced on 25 Nov 2026: such a page is loaded anew and read back, below.)
 - Not run covers a step the outpost did nothing for: a kind it does not know, a step missing what its kind needs (no
   origin it may be on included), a step held but not begun when it stops (before, `browser_error`), and a write it
   stopped under before typing.

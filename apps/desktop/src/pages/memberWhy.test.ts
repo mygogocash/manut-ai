@@ -12,6 +12,10 @@ describe("the job that says why a member needs a look", () => {
     expect(failedJobOf([row("old", "checked", 5), row("new", "failed", 9)])?.id).toBe("new");
   });
 
+  it("keeps the reason when the newest job could not be confirmed", () => {
+    expect(failedJobOf([row("new", "unconfirmed", 9)])?.id).toBe("new");
+  });
+
   it("takes the jobs in any order", () => {
     expect(failedJobOf([row("new", "failed", 9), row("old", "checked", 5)])?.id).toBe("new");
     expect(failedJobOf([row("old", "failed", 5), row("new", "failed", 9)])?.id).toBe("new");

@@ -43,6 +43,10 @@ describe("AppliedLook", () => {
     expect(root.hasAttribute("data-oled")).toBe(false);
     expect(document.documentElement.hasAttribute("data-text")).toBe(false);
     await act(async () => {
+      await store.update({ textSize: "largest" });
+    });
+    expect(document.documentElement.getAttribute("data-text")).toBe("largest");
+    await act(async () => {
       await store.update({ textSize: "small" });
     });
     unmount();

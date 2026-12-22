@@ -599,6 +599,53 @@
 .brain .last.bad {
   color: var(--aui-danger);
 }
+/* Item 365: clickable routine heading to open details and last 10 runs, honest muted look for off/paused routines,
+   waiting-for-you tag, and switch mid-save ring. */
+.brain .routine-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain .routine-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad);
+}
+.brain .tr.off .strong {
+  color: var(--aui-muted);
+}
+.brain .tag.wait {
+  background: var(--warnbg);
+  color: var(--ink);
+}
+.brain .sw.busy::before {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.brain .routine-history {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain .routine-history p {
+  margin: 0;
+}
+.brain .runs-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 /* The card Manut answers the owner's words with: what it read, laid out as two short label and value pairs. */
 .brain [data-testid="routine-card"] {
   margin-top: 10px;
@@ -614,5 +661,78 @@
   margin: 8px 0;
 }
 .brain [data-testid="routine-card"] dd {
+  margin: 0;
+}
+
+/* Draft routine panel from a finished job (#1126): uses the kit's tokens and form classes with zero custom motion. */
+.brain.rdraft {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brain.rdraft:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad);
+}
+.brain .rdraft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.brain .rdraft-partly {
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  color: var(--ink);
+}
+.brain .rdraft-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain .rdraft-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.brain .rdraft-dl dt {
+  color: var(--aui-muted);
+}
+.brain .rdraft-dl dd {
+  margin: 0;
+}
+.brain .rdraft-runs {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.brain .rdraft-confirm {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brain .rdraft-confirm p {
+  margin: 0;
+}
+.brain .rdraft-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brain .rdraft-history {
+  padding: 6px 2px 0;
+}
+.brain .rdraft-history p {
   margin: 0;
 }

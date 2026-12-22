@@ -119,3 +119,90 @@
 .mpage .need-acts > * {
   pointer-events: auto;
 }
+
+/* ---- The page's states (item 362; docs/design/redesign/flows/approvals.md, "Needs you") ---------------------------------- */
+
+/* The column is a place the focus can be put (tabindex -1: after Try again took its banner away, or with nothing waiting), not a
+   control, so it draws no ring of its own. */
+.mpage .col.needs-col:focus {
+  outline: 0;
+}
+
+/* Loading: two cards' shapes in the card's own box, three lines each (who asks, what is asked, the action), 12px apart like the cards.
+   The kit's Skeleton draws them after 0.2s and gives them the Loading move; here only their sizes. */
+.mpage .needs-skel .k-skel-shapes {
+  gap: 12px;
+}
+.mpage .need-skel:hover {
+  border-color: var(--line);
+}
+.mpage .need-skel > .k-skel:nth-child(1),
+.mpage .need-skel > .k-skel:nth-child(3) {
+  height: 14px;
+}
+.mpage .need-skel > .k-skel:nth-child(2) {
+  height: 20px;
+}
+
+/* A card whose chat is gone has nothing to open, so its pointer is the plain one. Its ring when J or K lands on it is the card's own
+   (the rule above, `.need:has(.need-open:focus-visible)`, which takes a div as it takes a button). */
+.mpage .need-open.need-gone {
+  cursor: default;
+}
+
+/* Many waiting (past twenty): a row a member with how many wait, and that member's cards under it once the row is opened. */
+.mpage .needs-groups {
+  gap: 8px;
+}
+.mpage .need-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mpage .need-group-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--ink);
+  text-align: left;
+}
+.mpage .need-group-h:hover {
+  border-color: var(--line-strong);
+}
+.mpage .need-group-h:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mpage .need-group-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.mpage .need-group-n {
+  flex: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+/* the chevron says the row opens; a quarter turn says it is open (no motion, so nothing to turn off) */
+.mpage .need-group-h::after {
+  content: "\203A";
+  flex: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-17);
+  line-height: 1;
+}
+.mpage .need-group-h[aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}
+
+/* "You answered 5 today", under the empty state's words (it takes the empty state's paragraph style). */
+.mpage .empty .empty-note {
+  margin-top: 4px;
+}

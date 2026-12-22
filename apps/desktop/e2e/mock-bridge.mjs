@@ -1570,6 +1570,22 @@ const OPS = {
     setTimeout(() => broadcast({ event: "thread.removed", bot: b.name, thread: p.thread }), 0);
     return { thread: p.thread, archived: true };
   },
+  "thread.rename": (p) => {
+    const b = needBot(p);
+    const f = needThread(p, b);
+    const title = typeof p.title === "string" ? p.title.trim() : "";
+    if (!title || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)) throw new OpError("invalid_title", "Enter a name for this chat.");
+    if ([...title].length > 80) throw new OpError("title_too_long", "Use a name of 80 characters or fewer.");
+    f.title = title;
+    f.titleCustom = true;
+    setTimeout(() => broadcast({ event: "thread.renamed", bot: b.name, thread: p.thread, title }), 0);
+    return { thread: p.thread, title };
+  },
+  "thread.auto_title": (p) => {
+    const b = needBot(p);
+    const f = needThread(p, b);
+    return { thread: p.thread, title: f.title, generated: false };
+  },
   "folder.close": (p) => {
     needBot(p);
     const f = folders.get(p.session);

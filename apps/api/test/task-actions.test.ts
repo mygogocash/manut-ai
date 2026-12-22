@@ -240,6 +240,40 @@ describe("action dispatch", () => {
     expect(calls.count).toBe(1);
   });
 
+  it("settles Linear 200 answers as failed only on explicit success: false, confirmed on a real id, and unknown otherwise (item 360b)", async () => {
+    const connectionId = await storeConnection();
+    const run = async (key: string, body: unknown) => {
+      const id = freshID();
+      expect((await create(id, key)).status).toBe(200);
+      const action = (await (await propose(id, { ...proposal(), connectionId })).json()) as ActionProposalJSON;
+      expect((await decide(id, action.id, { approve: true, by: "founder" })).status).toBe(200);
+      const res = await dispatchAction(namespaces() as never, id, action.id, {
+        tenant: TENANT,
+        grantRevision: 1,
+        fetchImpl: async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as ActionProposalJSON;
+    };
+
+    // Explicit success: false is Linear refusing the create, so failed is right.
+    expect((await run("lin-fail-1", { data: { issueCreate: { success: false, issue: null } } })).state).toBe("failed");
+    // Missing issue, empty/whitespace id, non-string id, null issueCreate or errors without success: false settle unknown.
+    expect((await run("lin-unk-1", { data: { issueCreate: { success: true } } })).state).toBe("unknown");
+    expect((await run("lin-unk-2", { data: { issueCreate: { success: true, issue: { id: "" } } } })).state).toBe("unknown");
+    expect((await run("lin-unk-3", { data: { issueCreate: { success: true, issue: { id: "   " } } } })).state).toBe("unknown");
+    expect((await run("lin-unk-4", { data: { issueCreate: { success: true, issue: { id: 42 } } } })).state).toBe("unknown");
+    expect((await run("lin-unk-5", { data: { issueCreate: null } })).state).toBe("unknown");
+    expect((await run("lin-unk-6", { errors: [{ message: "Internal error" }] })).state).toBe("unknown");
+    expect((await run("lin-unk-7", { data: { issueCreate: { issue: { id: "lin-no-flag" } } } })).state).toBe("unknown");
+    // Real id with success: true settles confirmed with receipt.
+    const ok = await run("lin-ok-1", {
+      data: { issueCreate: { success: true, issue: { id: "lin-42", identifier: "GO-42", title: "Reviewed issue", url: "https://linear/GO-42" } } },
+    });
+    expect(ok.state).toBe("confirmed");
+    expect(ok.dispatch?.providerOperationId).toBe("lin-42");
+  });
+
   it("fails invalid payloads without calling the provider", async () => {
     const id = freshID();
     expect((await create(id, "act-k8")).status).toBe(200);

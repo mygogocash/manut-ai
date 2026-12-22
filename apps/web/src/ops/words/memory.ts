@@ -18,6 +18,12 @@ export const memoryWords = {
     confirmed
       ? `Something a customer said, which ${owner} said is true. Its words are not shown in this console.`
       : `Something a customer said, waiting for ${owner}. Its words are not shown in this console.`,
+  /// The same, for what a customer said that the team keeps but does not use (item 378): its reason says why under it.
+  customerNotUsed: "Something a customer said. Its words are not shown in this console.",
+  /// Stands where the words are of any other fact the team keeps but does not use (item 378). The console does not hold them
+  /// (`withoutNotUsedWords`): they look like they hold a password or a PIN, a card number or a full ID number, and are the owner's
+  /// to see. Where it came from and the reason are under it, and its Forget is relayed by the fact's id.
+  notUsedHidden: "A fact the team keeps. Its words are not shown in this console.",
   shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -34,6 +40,11 @@ export const memoryWords = {
   waitingNote: "Not used until you confirm",
   /// The group's one name for a list or a screen reader: the band's two parts as the plan writes them.
   waitingLabel: "Waiting for your OK: not used until you confirm",
+  /// Facts the team keeps but does not use for their words (item 378: kept before memory refused words that look like a password
+  /// or a PIN, a card number or a full ID number), whatever their state, each with the reason and Forget.
+  notUsedTitle: "Kept, not used",
+  notUsedNote: "Each one says why",
+  notUsedLabel: "Kept, not used: each one says why",
   tellTitle: "Tell Manut something to remember",
 
   // One fact
@@ -48,6 +59,13 @@ export const memoryWords = {
   cancel: "Cancel",
   forgetAsk: (owner: string) =>
     `Forget this fact? The team stops using it and will not learn it again unless ${owner} says it again.`,
+  /// The same question of a fact the team already does not use (item 378), which it cannot stop using. It says to tell the rest
+  /// again without the private part: "unless the owner says it again" would promise what item 364 refuses.
+  forgetAskNotUsed: (owner: string) =>
+    `Forget this fact? The team already doesn't use it, and forgetting removes it for good. If the team still needs the rest, ${owner} can tell it again without the password or number.`,
+  /// The same question when the reason is one this console does not know, which cannot say what the words hold, so it names no
+  /// password or number (`forgetAskNotUsedText`).
+  forgetAskNotUsedOther: "Forget this fact? The team already doesn't use it, and forgetting removes it for good.",
   forgetYes: "Yes, forget it",
   forgetNo: "Keep it",
   forgottenNote: (n: number) =>
@@ -84,6 +102,17 @@ export const memoryWords = {
     "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.",
   looksLikeIdNumberKept:
     "That fact looks like it holds a full ID number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the ID number if it's needed.",
+  // Why a fact kept before item 364 is not used (item 378), said under it: what its words look like they hold, and that the team
+  // keeps it but does not use it. These say what and why, never what to do, since what a customer said has no Forget here; the
+  // row's Forget says that. `notUsedOther` is a reason this console does not know, which still never says the fact is used.
+  notUsedTag: "Not used",
+  notUsedPassword:
+    "It looks like it holds a password or a PIN. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.",
+  notUsedCardNumber:
+    "It looks like it holds a card number. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.",
+  notUsedIdNumber:
+    "It looks like it holds a full ID number. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.",
+  notUsedOther: "The team still keeps it but doesn't use it, for a reason this console can't show.",
   gone: "That fact is already gone. The list was refreshed.",
   saveUnavailable: "The API could not read or save what the team knows. Try again.",
 } as const;
@@ -118,6 +147,28 @@ export function factSourceText(source: FactSource, ownerName: string): string {
       return typeof kind === "string" && kind ? `From ${kind}` : UNKNOWN_SOURCE;
     }
   }
+}
+
+/// Why the team keeps a fact but does not use it (item 378), from the API's `notUsed`: the kind of thing its words look like they
+/// hold, never the words, and for a reason this console does not know, only that it is kept and not used.
+export function notUsedText(reason: string): string {
+  switch (reason) {
+    case "looks_like_password":
+      return memoryWords.notUsedPassword;
+    case "looks_like_card_number":
+      return memoryWords.notUsedCardNumber;
+    case "looks_like_id_number":
+      return memoryWords.notUsedIdNumber;
+    default:
+      return memoryWords.notUsedOther;
+  }
+}
+
+/// Forget's question of a fact the team keeps but does not use (item 378), from the API's `notUsed`: it says to tell the rest again
+/// without the password or number only of a reason this console knows, and for any other it says only that the fact is not used
+/// and that forgetting removes it.
+export function forgetAskNotUsedText(reason: string, owner: string): string {
+  return notUsedText(reason) === memoryWords.notUsedOther ? memoryWords.forgetAskNotUsedOther : memoryWords.forgetAskNotUsed(owner);
 }
 
 /// What the API said to a change in the team's memory that changed nothing: its own refusals in the board's words, and

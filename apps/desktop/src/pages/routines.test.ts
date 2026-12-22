@@ -7,7 +7,7 @@ import { createRoutine, type ActionKind } from "@manut/routine-rules";
 import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import type { RoutineRow } from "../runtime/routines";
+import { mergeRecentRuns, type RoutineRow } from "../runtime/routines";
 import {
   FORM_ACTIONS,
   FORM_START,
@@ -19,6 +19,8 @@ import {
   nameLine,
   nightWindow,
   nextLine,
+  offReasonLine,
+  previewOf,
   whenLine,
   problemText,
   refusalText,
@@ -342,7 +344,7 @@ describe("how the form and the switches move", () => {
   const act = (s: RoutinesUi, ...as: Parameters<typeof routinesReduce>[1][]) => as.reduce(routinesReduce, s);
 
   it("starts with the form closed and nothing on its way", () => {
-    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, error: null });
+    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, open: null, error: null });
   });
 
   it("opens the form as a fresh one each time, and closes it", () => {
@@ -742,5 +744,114 @@ describe("night replies, as the page asks them and as the runtime answers", () =
     expect(nightWindow({ nightReplies: null, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "21:00", to: "08:00" });
     expect(nightWindow({ nightReplies: { from: "22:00", to: "07:00", timeZone: "Asia/Bangkok", since: 1 }, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "22:00", to: "07:00" });
     expect(nightWindow(base)).toBeNull();
+  });
+});
+
+describe("item 365: opening a routine, paused with everyone, and off reason", () => {
+  it("toggles an opened routine, clears it on workspace reset, and clears it when removed", () => {
+    const opened = routinesReduce(ROUTINES_START, { type: "toggleOpen", routine: "r1" });
+    expect(opened.open).toBe("r1");
+    expect(routinesReduce(opened, { type: "toggleOpen", routine: "r1" }).open).toBeNull();
+    expect(routinesReduce(opened, { type: "toggleOpen", routine: "r2" }).open).toBe("r2");
+    expect(routinesReduce(opened, { type: "reset" }).open).toBeNull();
+    const removing = routinesReduce(opened, { type: "begin", what: "remove", routine: "r1" });
+    expect(routinesReduce(removing, { type: "done", what: "remove" }).open).toBeNull();
+  });
+
+  it("hides Next when a routine is paused with everyone", () => {
+    expect(nextLine({ next: NOW / 1000 + 3600, enabled: true, pausedWithEveryone: true, timeZone: "Asia/Bangkok" }, NOW)).toBeNull();
+    expect(nextLine({ next: NOW / 1000 + 3600, enabled: true, pausedWithEveryone: false, timeZone: "Asia/Bangkok" }, NOW)).toContain("Next:");
+  });
+
+  it("names the removed member in offReasonLine, honours custom names, and falls back when unknown", () => {
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: "ton" })).toBe("Off: Ton was removed from the team");
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: "ton" }, { ton: "P'Ton" })).toBe("Off: P'Ton was removed from the team");
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: null })).toBe("Off: its team member was removed");
+    expect(offReasonLine({ enabled: false, pausedReason: null, member: "ton" })).toBeNull();
+    expect(offReasonLine({ enabled: true, pausedReason: "member_removed", member: "ton" })).toBeNull();
+  });
+
+  it("maps member_off refusal to the localized member-off explanation", () => {
+    expect(refusalText("member_off", "raw")).toBe(t("routines.err.memberOff"));
+  });
+
+  it("preserves distinct jobs in mergeRecentRuns when they land in the same second", () => {
+    const first = { status: "done" as const, at: 1_000, reason: null, job: "job-a" };
+    const second = { status: "done" as const, at: 1_000, reason: null, job: "job-b" };
+    expect(mergeRecentRuns([first], second).map((r) => r.job)).toEqual(["job-b", "job-a"]);
+    // Same job still dedupes, and a null-job run at the same instant still dedupes.
+    expect(mergeRecentRuns([first], { ...first, status: "failed" })).toHaveLength(1);
+    expect(mergeRecentRuns([{ status: "running", at: 1_000, reason: null, job: null }], first)).toHaveLength(1);
+  });
+});
+
+describe("safe draft preview across timezones and honest states (#1126)", () => {
+  it("computes the next 3 runs in Asia/Bangkok when the host is America/Los_Angeles at 23:59:30 Bangkok, plus a 22:00-08:00 window", () => {
+    try {
+      pinComputerZone("America/Los_Angeles");
+      // 2026-11-22 23:59:30 Asia/Bangkok == 2026-11-22T16:59:30Z (still 08:59:30 in Los Angeles on 22 Nov).
+      const bkk235930 = Date.UTC(2026, 10, 22, 16, 59, 30);
+      const daily = previewOf({
+        form: { ...FORM_START, name: "Midnight check", action: "brief", when: "daily", at: "00:00" },
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        nowMs: bkk235930,
+        teamPaused: false,
+        teamMembers: ["nam", "pim", "ton"],
+      });
+      expect(daily.state.kind).toBe("ready");
+      expect(daily.nextRunMs).toHaveLength(3);
+      // First run is 30 seconds away on Bangkok's date (2026-11-23 00:00 Bangkok == 2026-11-22T17:00:00Z).
+      expect(daily.nextRunMs[0]! - bkk235930).toBe(30_000);
+      expect(daily.nextRuns[0]).toContain("23 Nov");
+      expect(daily.nextRuns[0]).toContain("00:00");
+      expect(daily.nextRuns[0]).toContain("Bangkok time");
+      expect(daily.nextRuns[1]).toContain("24 Nov");
+      expect(daily.nextRuns[2]).toContain("25 Nov");
+
+      // Night window 22:00-08:00 in Asia/Bangkok at 23:59:30 Bangkok: next 3 window starts are 23, 24, 25 Nov at 22:00 Bangkok.
+      const windowPreview = previewOf({
+        form: { ...FORM_START, name: "Night replies", action: "reply", when: "window", from: "22:00", to: "08:00" },
+        member: "nam",
+        timeZone: "Asia/Bangkok",
+        nowMs: bkk235930,
+        teamPaused: false,
+        teamMembers: ["nam", "pim", "ton"],
+      });
+      expect(windowPreview.state.kind).toBe("ready");
+      expect(windowPreview.when).toContain("22:00");
+      expect(windowPreview.when).toContain("08:00");
+      expect(windowPreview.when).toContain("Bangkok time");
+      expect(windowPreview.asksFirst).toBe(true);
+      expect(windowPreview.nextRunMs).toHaveLength(3);
+      expect(windowPreview.nextRuns[0]).toContain("23 Nov");
+      expect(windowPreview.nextRuns[0]).toContain("22:00");
+      expect(windowPreview.nextRuns[1]).toContain("24 Nov");
+      expect(windowPreview.nextRuns[2]).toContain("25 Nov");
+    } finally {
+      pinComputerZone("Asia/Bangkok");
+    }
+  });
+
+  it("returns no run times for paused team, removed member, and stock triggers", () => {
+    const base = {
+      form: { ...FORM_START, name: "Check", action: "draft" as const, when: "daily" as const, at: "09:00" },
+      member: "pim",
+      timeZone: "Asia/Bangkok",
+      nowMs: NOW,
+      teamPaused: false,
+      teamMembers: ["nam", "pim", "ton"],
+    };
+    const paused = previewOf({ ...base, teamPaused: true });
+    expect(paused.state).toEqual({ kind: "paused_team" });
+    expect(paused.nextRuns).toEqual([]);
+
+    const removed = previewOf({ ...base, teamMembers: ["nam", "ton"] });
+    expect(removed.state.kind).toBe("member_off");
+    expect(removed.nextRuns).toEqual([]);
+
+    const stock = previewOf({ ...base, form: { ...base.form, when: "stock", threshold: "5" } });
+    expect(stock.state).toEqual({ kind: "stock_wait" });
+    expect(stock.nextRuns).toEqual([]);
   });
 });

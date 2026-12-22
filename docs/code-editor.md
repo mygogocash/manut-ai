@@ -804,6 +804,43 @@ draft under the row and sends nothing until Yes, and Remove opens its panel with
 (who works on it, what its state means, the pull request, the ports, the names of the tests that failed, Bring it back) are behind
 the chevron, unchanged. The Board keeps the card.
 
+#### Review evidence and local vs CI checks (UX E01, #1116)
+
+Compact lane rows (`code/LaneRowLine.tsx`) separate local test runs from pull request list checks (`RowParts.checks.source` is
+`"local"` or `"ci"`, named in the tooltip and label). Checks read from the pull request list never receive the green `ok` tone: a
+passing list summary renders in the muted `seen` tone with no checkmark glyph and a title explaining that list reads are not tied
+to the current revision. A local `checked` result receives `ok` only when the test run was not replayed from a prior session
+(`LaneRow.replayed`), the lane's folder has zero unsaved editor buffers (`code/editBuffers.ts`, `unsavedIn` / `useUnsavedIn`), and
+no file was saved in the app's editor after the last test run finished (`savedAt` / `useSavedAt` compared against `LaneRow.ranAt`);
+otherwise it renders as `seen`. Edits made outside the app's editor (for example, in a terminal or an external editor) are not
+caught by `savedAt`. A lane whose files changed after its last test run now carries its own `LaneStatus` of `"stale"` with the tag
+"Tests out of date" instead of "Not run yet" (gap G-23; `code/lane.ts`, `code/laneMark.ts`, `code/ownerCard.ts`).
+
+Expanding a row's chevron mounts the display-only review evidence panel (`code/LaneEvidence.tsx`, evaluated by pure
+`code/evidence.ts`) inside `lane-details`. Helper lanes and lanes without their own folder show one explanatory line instead of an
+unclearable gap list and skip host reads. For a lane with its own folder, the panel reads the folder's HEAD commit (40 or 64
+lowercase hex characters) and cleanliness from `lane_remote::read` (`src-tauri/src/lane_remote.rs`; `clean` is `None` on any git
+error, output at or over `MAX_OUT`, a submodule gitlink of mode `160000` in the index, or HEAD changing mid-read), unsaved editor
+buffers and `savedAt`, the active GitHub account (refreshed on window focus in `LaneEvidence.tsx`, and on focus and visibility
+return in `code/ownerButton.tsx`), and the pull request's per-revision readiness read derived from the shared `tasks/pulls.ts`
+cache (`readyFor` / `readyFailed`). Pressing "Check again" calls `readReadyForced` (the one exception to the five-minute
+`shouldReadReady` throttle, still validating `pullLaneSource`, updating the shared cache, and keeping any earlier read on failure).
+The verdict sits inside one polite live region (`role="status" aria-live="polite"`) whose text updates only when the verdict or
+retry-failure notice changes; when "Check again" fails while an earlier proof exists, the prior read stays visible and the notice
+"Could not check again; showing the read from {time}" is shown and announced.
+
+The panel shows "Verified" only when all of the following hold at the current wall-clock time: local status is `"checked"`, the run
+was not replayed, no file was saved in the app's editor after `ranAt`, unsaved buffers equal 0, the folder is confirmed clean
+(separating "Unsaved edits" from "Uncommitted changes", and showing a loading state while the initial folder read is in flight),
+an open pull request exists (otherwise reporting `no_pull`), both folder and remote heads are valid commit hashes that match, remote
+checks are all safe non-negative integers satisfying `total > 0 && failed === 0 && pending === 0 && passed === total`, both reads
+are strictly younger than `PULLS_MAX_AGE` (5 minutes, captured before `await`) and not later than now, and the active GitHub
+account is known and matches the account that made the remote read. GitLab lanes cannot be verified yet because Manut AI cannot
+confirm the active GitLab account (reported explicitly as `gitlab_account_unsupported`). The Local line shows the local test result
+without printing the folder revision, and the Deployment row always shows `<dt>Deployment</dt><dd>No proof here</dd>` (never "Live"
+or "Deployed"). The panel re-renders via `useOwnerClock` when the earliest fresh read expires without polling the host, drops late
+async reads across worktree or pull switches, and never calls `mergeStart` or alters `ownerStep.ts` or `review.rs`.
+
 ### Starting a lane
 
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and
@@ -1347,10 +1384,13 @@ and where the flows and the code disagreed, are in `docs/decisions/323-redesign-
   or moved one place with Alt+Up and Alt+Down while it has the focus, which it keeps. Only a pinned chat moves and only a pinned
   chat takes a move; the order is kept with the marks, and a move cannot be undone (`sidebar/pinnedDrag.ts`, `ChatRow` in
   `sidebar/ChatList.tsx`).
-- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it finds chats,
-  members, pages, Settings and actions on one score, and with no match its way forward is Ask Manut instead. A chat the person
-  archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to › History away, is
-  where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's rows and the marks.
+- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it shows the
+  active workspace and groups matches into five visible source groups (Chats, Files and drafts, Members, Actions, and Settings),
+  ranking within each group with Paradev's scorer (`rankCommands.ts`), keeping usable local entries navigable while remote sources
+  load, fail, or are offline with an inline scoped Try again, and offering Ask Manut instead when settled sources find nothing. A
+  chat the person archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to
+  › History away, is where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's
+  rows and the marks.
 - **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
   Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
 
@@ -1452,9 +1492,10 @@ turns that state into the one thing every place draws, so no two places can say 
 
 In code mode, an empty command palette leads with **Lanes**, then the open lane's existing palette actions (currently
 Open in the editor, when available), then Go to and Actions. Type a title or branch to find a lane, including from
-outside code mode. Lanes, commands and History's chats share one score from Paradev's lifted `rankCommands.ts`:
-exact titles, prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain
-searchable and the five-chat cap applies after ranking. The final Search History row remains a search-more action.
+outside code mode. Typed queries group matches into **Chats** (including lanes), **Files and drafts**, **Members**,
+**Actions**, and **Settings**, ranking within each group using Paradev's lifted `rankCommands.ts`: exact titles,
+prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain searchable and
+the five-chat cap applies after ranking within Chats. The final Search History row remains a search-more action.
 
 **Option+Command+L** opens the switcher on macOS. Off macOS, `lane-switcher` has **no default key** (an empty list).
 Settings > Shortcuts can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
@@ -1943,9 +1984,12 @@ thing it starts is the lane's preview, when the person presses Start.
   behind", "Level with", or for a branch no remote has "3 not pushed yet" (and nothing for one with none, or in a repository with no
   remote). The remote branch is the upstream when git has one set, else the branch of the same name on `origin`, which a push leaves
   behind as a remote-tracking branch without setting an upstream. It counts what git already holds, at most 1,000 commits each way
-  (shown `999+`), and fetches nothing, so "behind" is as of the last fetch or push (the row's tooltip says so). It is read when the
-  row appears, when the window is looked at again, when the lane's state changes and once a minute, as the main-moved note is, and
-  never two at once, through the same runner and checks as the Diff; a failed read keeps what was shown.
+  (shown `999+`), and fetches nothing, so "behind" is as of the last fetch or push (the row's tooltip says so). It also runs
+  `rev-parse` (for HEAD), `ls-files --stage -z`, and `status --porcelain=v1 -z` under the same 10 s `LIMIT` and `MAX_OUT` cap
+  (re-reading HEAD afterwards so a mid-read commit fails closed to `clean: None`), returning only counts, the branch name, the
+  commit hash, and a cleanliness flag. It is read when the row appears, when the window is looked at again, when the lane's state
+  changes and once a minute, as the main-moved note is, and never two at once, through the same runner and checks as the Diff; a
+  failed read keeps what was shown.
 - **Preview.** The lane's project run with its own dev server in the lane's own folder (`LanePreview.tsx`; see
   [The preview of a lane](#the-preview-of-a-lane)): the command named first with Start, its state as it runs, its page in a frame
   that fills the view while it runs ([The page in the pane](#the-page-in-the-pane)), the names of the
@@ -4222,7 +4266,7 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   Ctrl+Shift+N elsewhere). The note and the selection become a chip above the box; at most eight a message, a selection quoted
   up to 3,000 characters and cut with a line that says how much. On Send each goes first as `> ` lines with `Note: ...` under
   them, a blank line between blocks, the typed message last; the person's bubble draws them as their own quote. Chips are kept
-  by chat key on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
+  by workspace and chat on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
 - **Another chat's context.** A Recent row, a History chat row or a lane's row dragged onto an open chat's box, or Bring context
   from… in the box's + menu (the palette's switcher's chats, then the coding chats; arrows, Enter, Esc), adds one chip: the
   chat's title, which opens to show exactly the text that goes. The text: a line naming the chat, a line saying the app copied
@@ -4231,7 +4275,9 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   person, each masked with `lib/secrets.ts` and capped, 6,000 characters in all. A thread no one opened is read from the runtime
   (`thread.open`, which opens no chat). One chip a chat, three chats a message. The row shows only in a + that already opens a
   menu: a + whose one row is files still opens the picker at once, and there a chat comes in by a drag.
-- **Shop and account.** Each chip names the shop (a team chat) or the agent account (a coding chat) it was made under. A chat of
+- **Shop and account.** Switching workspace changes a team chat's chips. A coding chat keeps its own across workspaces.
+  Older team chips go to the shop they name, or to the first workspace known when they name none. A switch during
+  Bring context cancels the addition. Each chip still names its source shop or coding account. A chat of
   another shop, or of another account of the same agent, is refused in a plain line before anything of it is read; a kept chip
   of another shop is red and never sent. Since item 121 a chip also carries every shop whose chat's context the chat it came
   from took in (kept by chat as `manut.box.through` whenever a send takes chips), and is refused anywhere one of those shops
@@ -4800,8 +4846,12 @@ so having one says nothing of who reads code.
   storage as `manut.code.view` (`owner` or `developer`) beside Code's other choices (`src/code/codeVisitState.ts:15-16`). Each Mac
   account has its own, and two people who share one account share it. No runtime, shop, role or page writes it.
 - **Where:** a row in Settings › Under the hood › Code, with the first visit's three choices (`CodePreferences`,
-  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); and a fourth card on Code's first visit, "What do you want
-  to see of Kit's work?", answered with Kit's note and its one button, or the code too.
+  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); a fourth card on Code's first visit, "What do you want
+  to see of Kit's work?", answered with Kit's note and its one button, or the code too; the Simple / Developer switch at the top right
+  of the Code page (`CodeViewSwitch`, item 328); and the same switch in the main window's open lane header (`LaneViewSwitch`, UX G05
+  #1113, collapsing into an overflow menu on narrow headers while preserving the active lane, drafts, waiting asks, pane state, panel
+  widths, terminal shortcuts and keyboard focus, and blocking unsafe in-flight transitions with a reason). Detached lane windows follow
+  the stored choice in read-only mode with a quiet view indicator and never write it.
 - **The default, decided once.** The first read that finds no choice writes one, at once, from what this Mac already keeps: the
   developer's view for a person who has used Code (a coding session in `manut.sessions.recent`, a project's level in
   `manut.kit.projects`, or a project or an agent chosen on the first visit), so nothing changes under anyone who works there today,
@@ -4994,12 +5044,13 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251b-owner-lane.md`. A la
 (`useCodeView()`), in the main window and in the lane's own window. Nothing it hides is removed: the developer's view is the lane as it
 was, with one new line, and a switch changes what is drawn and nothing that is asked.
 
-- **The owner's lane.** The chat takes the whole width of the lane: no pane, no edge to drag it by, and no line under chips that are not
+- **The owner's lane.** The chat takes the whole width of the lane until the owner opens the preview: no developer pane, no edge to drag it by, and no line under chips that are not
   there. The header keeps the title, Kit's state (the status word, and the lane's tag once a turn has shown something, which is Kit's),
-  the one button and the request's number and state beside it, and the Details panel's toggle. It drops the agent's mark, the folder, the
+  the one button and the request's number and state beside it, a Preview toggle for lanes with their own folder (item 372), and the Details panel's toggle. It drops the agent's mark, the folder, the
   agent's name, the request's link, the branch tag, Fork, Open in a window, and the pane and terminal toggles. A lane whose session
   shows its terminal is that terminal's header in either view, so there is always a way back to the chat. The step's panel and the ask's
   card under the header (`LaneTop`) are drawn in both views.
+- **The owner's preview in the Simple view (item 372).** For a lane with its own folder, the header's Preview toggle (`OwnerPreviewToggle`, `code/OwnerPreviewPane.tsx`) opens a plain-language preview pane (`owner-preview-pane`) beside the chat (or beneath it under 820px) in `LaneSplitView`'s side slot without unmounting `LaneTop` or `ChatPane`. Its open state is kept per lane in `manut.lane.ownerPreview` (`code/ownerPreviewState.ts`, capped at 200 entries with oldest dropped past the cap, and forgotten when the lane closes): closed by default while idle, open by default when a preview is already live or recently ended. Opening the pane reads the folder (`readPreview`, aborted on close or lane switch) and starts no script on open; clicking Start preview runs `startPreview` through the existing `previewStore`, `@manut/preview-command`, `@manut/dev-url`, keychain vault, and localhost-only sandboxed iframe (`allow-scripts allow-same-origin allow-forms`, `no-referrer`) with a titled frame (`Preview of {title}`). The owner preview pane omits commands, file paths, branch names, secret variable names, exit codes, raw shell errors, Design controls, and terminal logs (approval cards from `LaneScriptCards` still show exact commands and folders when `.manut/lane.json` defines run commands, since asks are not shortened). Closing the pane (or pressing Escape) returns focus to the header toggle; while the pane is hidden or the lane is in another window during a live run, `OwnerHeaderPreview` keeps the header's status and Stop button visible.
 - **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
   Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
   switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms. Since item 358 it can be

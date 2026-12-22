@@ -27,14 +27,18 @@ import { historyEntries, threadLane, type HistoryLane } from "./history";
 import { useShowOlder, type OlderView } from "./older";
 import { useJobList } from "./RecentWork";
 import { ShowOlder } from "./ShowOlder";
-import { MoreButton, settledWhy, useRowMenu } from "../sidebar/RowMenu";
+import { MoreButton, settledWhy, useRowMenu, type RenameLine } from "../sidebar/RowMenu";
+import { isRenameKey } from "../sidebar/ChatList";
+import { announce } from "../sidebar/pinnedDrag";
+import { composing } from "../lib/ime";
+import { chatTitleProblemWords, chatTitleToSend } from "../threads/title";
 import { NO_SELECT, useRowSelect, useSelectionEscape, type RowSelect } from "../sidebar/useRowSelect";
 import { threadRowKey, untilWord, useRowMarks, type RowMarks } from "../sidebar/rows";
 import { dragRef } from "../chat/box/threadContext";
 import { removeEntry } from "../threads/RemoveConversation";
 import { shareLine } from "../sidebar/ShareChat";
 import { useShowingCache } from "../runtime/link";
-import { canRemove } from "../threads/types";
+import { canRemove, canRename } from "../threads/types";
 import { getHost, type PastChat } from "../sessions/host";
 import { AgentMark } from "../sessions/AgentMark";
 import { HISTORY_PER_AGENT, pastNote, searchedPast, useBroughtOver, usePastForSearch } from "../importPast/broughtOver";
@@ -79,6 +83,7 @@ export function historyArchive(s: AppState & Actions, marks: RowMarks): HistoryR
       open: () => void s.openThread(e.bot, e.row.thread),
       lane: threadLane(e.bot, who),
       ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
+      ...(canRename(e.row) ? { rename: (title: string) => s.renameThread(e.bot, e.row.thread, title) } : { renameWhy: t("row.renameTask") }),
     }));
 }
 
@@ -91,15 +96,22 @@ function markWord(r: HistoryRowView, nowMs: number): { text: string; tip?: strin
   return null;
 }
 
-/** A chat's menu on its History row: the same Pin, Snooze, Done for now and Archive (or Bring back) as everywhere, and for a
- *  conversation with Buddy a last entry, Remove, which asks first. It keeps state, so it is its own element and `HistoryView` stays a
- *  function of its props. */
-function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
+/** A chat's menu on its History row: the same Rename, Pin, Share…, Snooze, Done for now and Archive (or Bring back) as
+ *  everywhere, and for a conversation with Buddy a last entry, Remove, which asks first. */
+function HistoryMore({ row, keys = [], onRename }: { row: HistoryRowView; keys?: readonly string[]; onRename?: () => void }) {
   const marks = useRowMarks();
   const offline = useShowingCache();
   // the rows selected with it (item 94), when it is one of two or more: the menu acts on all of them
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys, extra: row.remove ? removeEntry(row.remove) : undefined, share: shareLine(row.remove, offline) });
+  const renameLine: RenameLine | undefined =
+    row.rename && onRename
+      ? offline
+        ? { why: t("row.needsConnection") }
+        : { open: onRename }
+      : row.renameWhy
+        ? { why: row.renameWhy }
+        : undefined;
+  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys, extra: row.remove ? removeEntry(row.remove) : undefined, rename: renameLine, share: shareLine(row.remove, offline) });
   return (
     <>
       <MoreButton name={row.title} onOpen={menu.open} className="hist-more" />
@@ -108,8 +120,133 @@ function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly 
   );
 }
 
-/** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, whose one choice brings it back. */
-function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
+/** Inline rename field for a History chat row (item 366), mirroring the sidebar's in-place rename. */
+function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (restoreFocus: boolean) => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const genRef = useRef(0);
+  const mountedRef = useRef(true);
+  const [draft, setDraft] = useState(row.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    return () => {
+      mountedRef.current = false;
+      genRef.current += 1;
+    };
+  }, []);
+  const commit = async (fromBlur: boolean) => {
+    if (saving || !row.rename) return;
+    const checked = chatTitleToSend(draft);
+    if (!checked.ok) {
+      if (fromBlur && checked.code === "empty") {
+        onClose(false);
+        return;
+      }
+      const msg = chatTitleProblemWords(checked.code);
+      setError(msg);
+      announce(msg);
+      inputRef.current?.focus();
+      return;
+    }
+    if (checked.title === row.title) {
+      onClose(!fromBlur);
+      return;
+    }
+    const myGen = ++genRef.current;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await row.rename(checked.title);
+      if (!mountedRef.current || genRef.current !== myGen) return;
+      announce(t("row.renamed", { name: typeof saved === "string" && saved ? saved : checked.title }));
+      onClose(!fromBlur);
+    } catch (err) {
+      if (!mountedRef.current || genRef.current !== myGen) return;
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : typeof err === "object" && err && "message" in err && typeof (err as { message: unknown }).message === "string" && (err as { message: string }).message
+            ? (err as { message: string }).message
+            : t("row.renameInvalid");
+      setError(msg);
+      announce(msg);
+      inputRef.current?.focus();
+    } finally {
+      if (mountedRef.current && genRef.current === myGen) setSaving(false);
+    }
+  };
+  const errId = `hist-rename-err-${row.key}`;
+  return (
+    <div className="rec-rename-wrap grow">
+      <input
+        ref={inputRef}
+        type="text"
+        className="rec-rename"
+        value={draft}
+        readOnly={saving}
+        aria-busy={saving || undefined}
+        aria-label={t("row.renameLabel")}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={error ? errId : undefined}
+        spellCheck={false}
+        data-testid="row-rename-input"
+        onChange={(e) => {
+          if (saving) return;
+          setDraft(e.target.value);
+          if (error) setError(null);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (composing(e)) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void commit(false);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            genRef.current += 1;
+            onClose(true);
+          }
+        }}
+        onBlur={() => {
+          if (saving) return;
+          if (error) {
+            onClose(false);
+            return;
+          }
+          const trimmed = draft.trim();
+          if (!trimmed || trimmed === row.title) {
+            onClose(false);
+            return;
+          }
+          void commit(true);
+        }}
+      />
+      {error && (
+        <span id={errId} className="rec-rename-err" data-testid="row-rename-error">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, including Rename and Bring back. */
+function HistoryArchive({
+  rows,
+  offline = false,
+  renamingKey = null,
+  onRenameStart,
+  onRenameClose,
+}: {
+  rows: HistoryRowView[];
+  offline?: boolean;
+  renamingKey?: string | null;
+  onRenameStart?: (key: string) => void;
+  onRenameClose?: (rowKey: string | undefined, restoreFocus: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   if (rows.length === 0) return null;
   return (
@@ -121,17 +258,42 @@ function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
       </div>
       {open && (
         <ul className="rows">
-          {rows.map((r) => (
-            <li key={r.key} className="hist-li" data-row-key={r.rowKey}>
-              <button type="button" className="rowl" onClick={r.open} data-testid="history-archive-row">
-                <Avatar bot={r.bot} size={24} />
-                <span className="grow">{r.title}</span>
-                <span className="when">{r.who}</span>
-                <span className="when">{r.time}</span>
-              </button>
-              <HistoryMore row={r} />
-            </li>
-          ))}
+          {rows.map((r) => {
+            const isRenaming = renamingKey === r.key && !!r.rename;
+            return (
+              <li key={r.key} className="hist-li" data-row-key={r.rowKey}>
+                {isRenaming ? (
+                  <HistoryRenameInput
+                    row={r}
+                    onClose={(restoreFocus) => {
+                      onRenameClose?.(r.rowKey, restoreFocus);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="rowl"
+                      onClick={r.open}
+                      onKeyDown={(e) => {
+                        if (r.rename && onRenameStart && !offline && isRenameKey(e)) {
+                          e.preventDefault();
+                          onRenameStart(r.key);
+                        }
+                      }}
+                      data-testid="history-archive-row"
+                    >
+                      <Avatar bot={r.bot} size={24} />
+                      <span className="grow">{r.title}</span>
+                      <span className="when">{r.who}</span>
+                      <span className="when">{r.time}</span>
+                    </button>
+                    <HistoryMore row={r} onRename={r.rename && onRenameStart ? () => onRenameStart(r.key) : undefined} />
+                  </>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -160,9 +322,19 @@ export function HistoryView({
   onImport,
   pastMore = "none",
   reading = false,
+  offline = false,
+  renamingKey = null,
+  onRenameStart,
+  onRenameClose,
 }: {
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
   reading?: boolean;
+  /** Showing cached data offline: disables F2 inline rename. */
+  offline?: boolean;
+  /** Row currently open for inline rename (held in HistoryPage so HistoryView stays a hook-free function of its props). */
+  renamingKey?: string | null;
+  onRenameStart?: (key: string) => void;
+  onRenameClose?: (rowKey: string | undefined, restoreFocus: boolean) => void;
   /** Bring over… (item 101e): opens the offer of Claude Code and Codex work; not drawn without it */
   onImport?: () => void;
   /** History lists fewer past conversations of an agent than the folders brought over hold: a line under the list says so */
@@ -276,79 +448,98 @@ export function HistoryView({
               <ul className="rows">
                 {d.rows.map((r) => {
                   const st = r.tag ? { word: r.tag.word, tag: r.tag.cls } : STATUS[r.status];
+                  const isRenaming = renamingKey === r.key && !!r.rename;
                   return (
                     <li key={r.key} className="hist-li" data-flip={r.key} data-place={r.place} data-row-key={r.rowKey} data-sel={select.selected(r.rowKey) || undefined}>
-                      <button
-                        type="button"
-                        className="rowl"
-                        onClick={(e) => select.click(e, r.rowKey, r.open)}
-                        onKeyDown={(e) => select.keyDown(e, r.rowKey)}
-                        // a chat's row dragged onto an open chat's box brings its context (item 97); a job has no chat to bring
-                        {...(r.rowKey && !r.kind ? dragRef({ kind: "thread", bot: r.bot, thread: r.key.slice(r.bot.length + 1) }) : {})}
-                        data-testid="history-row"
-                        data-kind={r.kind}
-                      >
-                        {r.lane && laneVaries && (
-                          <span className="tag kind" data-testid="history-kind">
-                            {t(LANE_WORD[r.lane])}
-                          </span>
-                        )}
-                        {r.kind === "past" && r.agent ? (
-                          <span className="hist-agent" aria-hidden="true">
-                            <AgentMark agent={r.agent} size={18} />
-                          </span>
-                        ) : r.kind === "chatgpt" ? (
-                          <span className="hist-gpt" aria-hidden="true">
-                            <MenuIcon row="history" />
-                          </span>
-                        ) : (
-                          <Avatar bot={r.bot} size={24} />
-                        )}
-                        <span className="grow hist-title">
-                          {r.title}
-                          {r.line && (
-                            <span className="hist-line" data-testid="history-line">
-                              {r.line}
+                      {isRenaming ? (
+                        <HistoryRenameInput
+                          row={r}
+                          onClose={(restoreFocus) => {
+                            onRenameClose?.(r.rowKey, restoreFocus);
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="rowl"
+                            onClick={(e) => select.click(e, r.rowKey, r.open)}
+                            onKeyDown={(e) => {
+                              if (r.rename && onRenameStart && !offline && isRenameKey(e)) {
+                                e.preventDefault();
+                                onRenameStart(r.key);
+                                return;
+                              }
+                              select.keyDown(e, r.rowKey);
+                            }}
+                            // a chat's row dragged onto an open chat's box brings its context (item 97); a job has no chat to bring
+                            {...(r.rowKey && !r.kind ? dragRef({ kind: "thread", bot: r.bot, thread: r.key.slice(r.bot.length + 1) }) : {})}
+                            data-testid="history-row"
+                            data-kind={r.kind}
+                          >
+                            {r.lane && laneVaries && (
+                              <span className="tag kind" data-testid="history-kind">
+                                {t(LANE_WORD[r.lane])}
+                              </span>
+                            )}
+                            {r.kind === "past" && r.agent ? (
+                              <span className="hist-agent" aria-hidden="true">
+                                <AgentMark agent={r.agent} size={18} />
+                              </span>
+                            ) : r.kind === "chatgpt" ? (
+                              <span className="hist-gpt" aria-hidden="true">
+                                <MenuIcon row="history" />
+                              </span>
+                            ) : (
+                              <Avatar bot={r.bot} size={24} />
+                            )}
+                            <span className="grow hist-title">
+                              {r.title}
+                              {r.line && (
+                                <span className="hist-line" data-testid="history-line">
+                                  {r.line}
+                                </span>
+                              )}
                             </span>
+                            {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
+                            {r.kind === "past" && r.folder && (
+                              <span className="tag" data-testid="history-folder">
+                                {r.folder}
+                              </span>
+                            )}
+                            {r.kind === "chatgpt" && (
+                              <span className="tag" data-testid="history-from-chatgpt">
+                                {t("gpt.from")}
+                              </span>
+                            )}
+                            <span className="when">{r.who}</span>
+                            {st && <span className={st.tag}>{t(st.word)}</span>}
+                            {(() => {
+                              const m = markWord(r, nowMs);
+                              return m && (
+                                <span className="tag" title={m.tip} data-testid="history-mark">
+                                  {m.text}
+                                </span>
+                              );
+                            })()}
+                            <span className="when">{r.time}</span>
+                            {select.selected(r.rowKey) && <span className="vh">, {t("row.selected")}</span>}
+                          </button>
+                          {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} onRename={r.rename && onRenameStart ? () => onRenameStart(r.key) : undefined} />}
+                          {r.gptRemove && (
+                            <button
+                              type="button"
+                              className="hist-more"
+                              aria-label={t("gpt.removeRow", { name: r.gptRemove.title })}
+                              title={t("gpt.removeRow", { name: r.gptRemove.title })}
+                              aria-haspopup="dialog"
+                              onClick={() => r.gptRemove && openChatgpt({ kind: "remove", ids: [r.gptRemove.id], title: r.gptRemove.title })}
+                              data-testid="history-gpt-remove"
+                            >
+                              <NameIcon name="trash" />
+                            </button>
                           )}
-                        </span>
-                        {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
-                        {r.kind === "past" && r.folder && (
-                          <span className="tag" data-testid="history-folder">
-                            {r.folder}
-                          </span>
-                        )}
-                        {r.kind === "chatgpt" && (
-                          <span className="tag" data-testid="history-from-chatgpt">
-                            {t("gpt.from")}
-                          </span>
-                        )}
-                        <span className="when">{r.who}</span>
-                        {st && <span className={st.tag}>{t(st.word)}</span>}
-                        {(() => {
-                          const m = markWord(r, nowMs);
-                          return m && (
-                            <span className="tag" title={m.tip} data-testid="history-mark">
-                              {m.text}
-                            </span>
-                          );
-                        })()}
-                        <span className="when">{r.time}</span>
-                        {select.selected(r.rowKey) && <span className="vh">, {t("row.selected")}</span>}
-                      </button>
-                      {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} />}
-                      {r.gptRemove && (
-                        <button
-                          type="button"
-                          className="hist-more"
-                          aria-label={t("gpt.removeRow", { name: r.gptRemove.title })}
-                          title={t("gpt.removeRow", { name: r.gptRemove.title })}
-                          aria-haspopup="dialog"
-                          onClick={() => r.gptRemove && openChatgpt({ kind: "remove", ids: [r.gptRemove.id], title: r.gptRemove.title })}
-                          data-testid="history-gpt-remove"
-                        >
-                          <NameIcon name="trash" />
-                        </button>
+                        </>
                       )}
                     </li>
                   );
@@ -396,7 +587,15 @@ export function HistoryView({
             </p>
           )}
         </div>
-        {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
+        {archive && archive.length > 0 && (
+          <HistoryArchive
+            rows={archive}
+            offline={offline}
+            renamingKey={renamingKey}
+            onRenameStart={onRenameStart}
+            onRenameClose={onRenameClose}
+          />
+        )}
         {older && <ShowOlder view={older} />}
       </div>
     </MenuPageFrame>
@@ -475,7 +674,12 @@ function useGptHits(query: string, heads: readonly ChatHead[]): { hits: Readonly
 export function HistoryPage() {
   const s = useStore();
   const [query, setQuery] = useState("");
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const offline = useShowingCache();
   const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setRenamingKey(null);
+  }, [s.shops.current]);
   const find = s.ui.findSeq;
   const findQuery = s.ui.findQuery;
   useEffect(() => {
@@ -535,6 +739,21 @@ export function HistoryPage() {
       onImport={canImport() ? () => openImport() : undefined}
       pastMore={pastNote(past.more, typed, pastFound)}
       reading={reading}
+      offline={offline}
+      renamingKey={renamingKey}
+      onRenameStart={setRenamingKey}
+      onRenameClose={(rowKey, restoreFocus) => {
+        setRenamingKey(null);
+        if (restoreFocus && rowKey) {
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLElement>(
+                `[data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-row"], [data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-archive-row"]`,
+              )
+              ?.focus(),
+          );
+        }
+      }}
     />
   );
 }

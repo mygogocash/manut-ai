@@ -76,7 +76,8 @@ pub enum Failure {
     SelectorNotFound,
     SignInRefused,
     GrantRefused,
-    /// A write step's site refused what was submitted and kept the form, or would not let it be submitted as typed.
+    /// A write step's site would not let the form be submitted as typed before anything was pressed (the button stayed
+    /// off, a field changed on input or was marked wrong). Nothing was pressed, so the API settles it as failed.
     SubmitRefused,
     /// The outpost did not do what the step asks: a kind it does not know, a step missing what its kind needs, or a
     /// stop before the step began or, for a write, before anything was typed. The API reads it as nothing submitted.
@@ -90,6 +91,9 @@ pub enum Failure {
     SignInInterrupted,
     TimedOut,
     BrowserError,
+    /// A write step's site kept the form with an error after the submit or button was pressed. Because the press
+    /// already happened, nobody can state that nothing went through, so the API settles the write as unknown.
+    SubmitRefusedAfterPress,
 }
 
 impl Failure {
@@ -106,6 +110,7 @@ impl Failure {
             Failure::SignInInterrupted => "sign_in_interrupted",
             Failure::TimedOut => "timed_out",
             Failure::BrowserError => "browser_error",
+            Failure::SubmitRefusedAfterPress => "submit_refused_after_press",
         }
     }
 }
@@ -411,10 +416,11 @@ mod tests {
             json!({ "tenant": "pilot:shop", "outpostId": "op-1", "stepId": "s-1", "outcome": "failed", "code": "not_run" }));
         let codes: Vec<&str> = [Failure::OriginNotAllowed, Failure::PageUnavailable, Failure::SelectorNotFound, Failure::SignInRefused,
             Failure::GrantRefused, Failure::SubmitRefused, Failure::NotRun, Failure::NavigationRefused, Failure::SignInInterrupted,
-            Failure::TimedOut, Failure::BrowserError].iter().map(|f| f.code()).collect();
+            Failure::TimedOut, Failure::BrowserError, Failure::SubmitRefusedAfterPress].iter().map(|f| f.code()).collect();
         // the API's STEP_FAILURES, in its order
         assert_eq!(codes, ["origin_not_allowed", "page_unavailable", "selector_not_found", "sign_in_refused", "grant_refused",
-            "submit_refused", "not_run", "navigation_refused", "sign_in_interrupted", "timed_out", "browser_error"]);
+            "submit_refused", "not_run", "navigation_refused", "sign_in_interrupted", "timed_out", "browser_error",
+            "submit_refused_after_press"]);
     }
 
     #[test]

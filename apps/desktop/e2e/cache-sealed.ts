@@ -220,6 +220,10 @@ export function sealedCacheCases(): void {
     await openHood(page);
     await page.getByTestId("settings-nav-developer").click();
     await page.getByTestId("dev-sign-out").click();
+    await page.getByTestId("signout-ask-veil").click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId("dev-sign-out")).toBeFocused();
+    await page.getByTestId("dev-sign-out").click();
+    await page.getByTestId("signout-confirm").click();
     await expect.poll(async () => {
       const { disk, key } = await held(page);
       return [Object.keys(disk), key];

@@ -37,7 +37,7 @@ import { memberName } from "../lib/lead";
 import type { Action } from "./reducer";
 import { createStore, type Actions, type Store } from "./createStore";
 
-export { BUBBLE_STYLES, CHAT_WIDTHS, FONT_CHOICES, PALETTES, MENU_PAGES, isMenuPage } from "./types";
+export { BUBBLE_STYLES, CHAT_WIDTHS, FONT_CHOICES, PALETTES, TEXT_SIZES, MENU_PAGES, isMenuPage } from "./types";
 export type {
   PanelTabId, Step, Turn, SubagentRow, Fanout, MessageItem, SentFile, OutFile, ActivityItem, AskExpiry, ApprovalItem,
   ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, ThreadLinkItem,

@@ -837,18 +837,20 @@ type ReadStepKind = (typeof READ_STEP_KINDS)[number];
 /// step's origins do not include, and the outpost stopped there. `page_unavailable`: the page did not load.
 /// `selector_not_found`: nothing on the page matched the read's selector. `sign_in_refused`: the site refused the
 /// saved password, so the worker reports the sign-in broken (`signInBroken`). `grant_refused`: the redeem was refused,
-/// so there was nothing to type. `submit_refused`: a write step's site refused what was submitted and kept the form, so
-/// nothing changed. `not_run`: the outpost did not do what the step asks (a kind it does not know, a step missing what
-/// its kind needs, or a stop before the step began or, for a write, before anything was typed), so nothing was
-/// submitted. `navigation_refused`: a write step, before it pressed anything, had the page or one of its frames try to go
-/// off the step's origins; the outpost refused it and stopped, so nothing was submitted. `sign_in_interrupted`: the site
-/// asked for more than the saved sign-in (a check that you are a person, a code sent to a phone, "verify it's you"), so
-/// the outpost stopped there; the sign-in was not refused, so the worker does not report it broken. `timed_out` and
-/// `browser_error`: anything else.
+/// so there was nothing to type. `submit_refused`: a write step's site would not let the form be submitted as typed
+/// before anything was pressed (or an older outpost's refusal), so nothing was submitted. `not_run`: the outpost did
+/// not do what the step asks (a kind it does not know, a step missing what its kind needs, or a stop before the step
+/// began or, for a write, before anything was typed), so nothing was submitted. `navigation_refused`: a write step,
+/// before it pressed anything, had the page or one of its frames try to go off the step's origins; the outpost refused
+/// it and stopped, so nothing was submitted. `sign_in_interrupted`: the site asked for more than the saved sign-in (a
+/// check that you are a person, a code sent to a phone, "verify it's you"), so the outpost stopped there; the sign-in
+/// was not refused, so the worker does not report it broken. `timed_out` and `browser_error`: anything else.
+/// `submit_refused_after_press`: a write step's site kept the form with an error after the submit or button was pressed,
+/// so nobody can state that nothing went through (settles `unknown`).
 // @public The web contract tests read this declaration by name from the raw source.
 export const STEP_FAILURES = ["origin_not_allowed", "page_unavailable", "selector_not_found", "sign_in_refused",
   "grant_refused", "submit_refused", "not_run", "navigation_refused", "sign_in_interrupted", "timed_out",
-  "browser_error"] as const;
+  "browser_error", "submit_refused_after_press"] as const;
 
 /// A step lives two minutes from when it is queued, or until its grant ends if that is sooner. An outpost asks for its
 /// steps every few seconds and a page loads in seconds, so a step normally ends well inside a minute; two leave room for

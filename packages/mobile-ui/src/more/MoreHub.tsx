@@ -12,12 +12,29 @@
 // - at most two are pinned, and a third asks which of the two to replace, in a dialog that takes the focus.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { keepTab } from "../frame/AskSheet";
+import { ChatItem, focusBeforeTraySwitch, type CloudChats } from "../frame/ChatRow";
 import { DotsIcon, PinIcon } from "../frame/icons";
 import { isPinnableTab, type PinnableTab } from "../prefsSchema";
+import { cloudReadsEn } from "../strings/cloudReads";
 import { fill, type MoreWords } from "../strings/frame";
 import { replaceTab, toggleTab } from "./pins";
 import { usePrefs } from "./usePrefs";
 import "./more.css";
+
+/** The workspace's cloud chats shown under the bento grid on More (item 339c), reusing the drawer's exact row menu,
+ *  settle-once removal approval flow, share sheet entry, offline refusal, and pending/failed status UI. */
+export interface MoreCloudChats extends CloudChats {
+  /** Section heading above the cloud chats ("Chats"); defaults to `cloudReadsEn.chatsHeading`. */
+  readonly heading?: string;
+  /** Accessible name template for each row's actions button ("Actions for {title}"); defaults to `cloudReadsEn.chatActions`. */
+  readonly actionsLabel?: string;
+  /** Workspace id this chat list belongs to, keying open swipe trays so switching workspaces never carries a tray across. */
+  readonly workspace?: string;
+  /** Opens a cloud chat when tapped. */
+  readonly open: (id: string) => void;
+  /** Announces failed/pending status via `role="alert"` / `role="status"` (true by default; false on tablet when the sidebar Drawer already announces it). */
+  readonly announceStatus?: boolean;
+}
 
 /** The members' hues a tile's icon wears (`--face-<hue>-wear`, item 335a). Never the working blue: blue means Working only. */
 export type Hue = "mali" | "kit" | "nok" | "ploy" | "arm" | "t1" | "t2";
@@ -41,7 +58,7 @@ export const HOLD_MS = 500;
 /** How far a finger may drift while it rests, in CSS pixels, before it is a scroll and not a hold. */
 const DRIFT_PX = 10;
 
-export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly MoreTile[] }) {
+export function MoreHub({ words, tiles, cloud = null }: { words: MoreWords; tiles: readonly MoreTile[]; cloud?: MoreCloudChats | null | undefined }) {
   const { prefs, update } = usePrefs();
   const known = new Set<string>(tiles.map((t) => t.id));
   // Pins this host cannot open are not counted, as the tab bar leaves them out.
@@ -52,12 +69,33 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
   const [menu, setMenu] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<PinnableTab | null>(null);
   const [said, setSaid] = useState("");
+  const [swiped, setSwiped] = useState<string | null>(null);
   const held = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const fired = useRef(false);
   const back = useRef<HTMLElement | null>(null);
   const titleId = useId();
+  const chatsTitleId = useId();
   const dialog = useRef<HTMLDivElement>(null);
+  const chatsRef = useRef<HTMLElement>(null);
   const byId = new Map(tiles.map((t) => [t.id, t] as const));
+  const cloudWorkspace = cloud?.workspace ?? null;
+  const swipeKey = (id: string) => `${cloudWorkspace ?? ""}\n${id}`;
+  const hasCloudActions = cloud !== null && (cloud.remove !== undefined || cloud.share !== undefined);
+  const openSwiped =
+    swiped !== null && hasCloudActions && cloud.chats.some((c) => swipeKey(c.id) === swiped) ? swiped : null;
+  const setSwipe = (key: string, on: boolean) => {
+    if (on && openSwiped !== null && openSwiped !== key) focusBeforeTraySwitch(chatsRef.current);
+    setSwiped(on ? key : (was) => (was === key ? null : was));
+  };
+  useEffect(() => {
+    setSwiped(null);
+  }, [cloudWorkspace]);
+  useEffect(() => {
+    if (swiped !== null && openSwiped === null) setSwiped(null);
+  }, [swiped, openSwiped]);
+  useEffect(() => {
+    if (choosing !== null) setSwiped(null);
+  }, [choosing]);
 
   const save = (tabs: readonly string[]) => update({ pinnedTabs: tabs.filter(isPinnableTab) });
   const toggle = (tile: MoreTile) => {
@@ -241,6 +279,79 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
         <p className="mh-hint" data-testid="more-hint" inert={choosing !== null || undefined}>
           {words.hint}
         </p>
+        {cloud && (cloud.chats.length > 0 || cloud.failed || cloud.pending) && (
+          <section
+            ref={chatsRef}
+            className="mh-chats"
+            aria-labelledby={chatsTitleId}
+            data-testid="more-cloud-chats"
+            inert={choosing !== null || undefined}
+          >
+            <h2 id={chatsTitleId} className="mh-chats-title">
+              {cloud.heading ?? cloudReadsEn.chatsHeading}
+            </h2>
+            {(cloud.failed || cloud.pending) && (
+              <div
+                className="mh-chats-note"
+                role={cloud.announceStatus !== false && cloud.failed ? "alert" : undefined}
+                data-testid={cloud.failed ? "more-cloud-chats-error" : "more-cloud-chats-pending"}
+              >
+                {cloud.failed ? (
+                  <p>{cloud.failed.text}</p>
+                ) : (
+                  <p
+                    role={cloud.announceStatus !== false ? "status" : undefined}
+                    aria-live={cloud.announceStatus !== false ? "polite" : undefined}
+                    aria-atomic={cloud.announceStatus !== false ? "true" : undefined}
+                  >
+                    {cloud.pending!.text}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="pf-row"
+                  onClick={(cloud.failed ?? cloud.pending!).retry}
+                  data-testid="more-cloud-chats-retry"
+                >
+                  {(cloud.failed ?? cloud.pending!).retryLabel}
+                </button>
+              </div>
+            )}
+            {cloud.chats.length > 0 && (
+              <div className="mh-chats-card">
+                <ul className="pf-rows">
+                  {cloud.chats.map((chat) => {
+                    const key = swipeKey(chat.id);
+                    return (
+                      <ChatItem
+                        key={chat.id}
+                        chat={{ title: chat.title, sub: cloud.where, state: null, id: chat.id }}
+                        labels={{ chatActions: cloud.actionsLabel ?? cloudReadsEn.chatActions }}
+                        here={false}
+                        pinned={false}
+                        canPin={false}
+                        onRemove={cloud.remove ? () => cloud.remove!({ id: chat.id, title: chat.title }) : undefined}
+                        onShare={cloud.share ? () => cloud.share!({ id: chat.id, title: chat.title }) : undefined}
+                        {...(cloud.shareWords ? { shareWords: cloud.shareWords } : {})}
+                        removeOffline={cloud.offline ?? false}
+                        {...(cloud.removeWords ? { removeWords: cloud.removeWords } : {})}
+                        open={openSwiped === key}
+                        setOpen={(on) => setSwipe(key, on)}
+                        go={() => cloud.open(chat.id)}
+                        pin={() => undefined}
+                        testId="more-cloud-chat"
+                        pinTestId="more-chat-pin"
+                        shareTestId="more-chat-share"
+                        removeTestId="more-chat-remove"
+                        dataAttr="cloud"
+                      />
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </section>
+        )}
         <p className="k-vh" role="status" data-testid="more-said">
           {said}
         </p>

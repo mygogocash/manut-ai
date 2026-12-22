@@ -57,4 +57,10 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.refuse.kept_looks_like_password": "这条内容看起来含有密码或 PIN。团队仍记着它，但不能使用，因为团队使用的内容可能出现在它对任何人的回答里。请先点“忘掉”，需要的话去掉密码或 PIN 再告诉团队。",
   "memory.refuse.kept_looks_like_card_number": "这条内容看起来含有卡号。团队仍记着它，但不能使用，因为团队使用的内容可能出现在它对任何人的回答里。请先点“忘掉”，需要的话去掉卡号再告诉团队。",
   "memory.refuse.kept_looks_like_id_number": "这条内容看起来含有完整的证件号码。团队仍记着它，但不能使用，因为团队使用的内容可能出现在它对任何人的回答里。请先点“忘掉”，需要的话去掉证件号码再告诉团队。",
+  "memory.notUsed.title": "记着但不使用",
+  "memory.notUsed.note": "每条都写了原因",
+  "memory.notUsed.tag": "不使用",
+  "memory.notUsed.other": "团队仍记着这条内容，但没有使用，原因在这个版本的应用里无法显示。如果不需要，请点“忘掉”。",
+  "memory.notUsed.forgetAsk": "要忘掉这条吗？团队已经不使用它了，忘掉后会彻底删除。如果团队还需要其余内容，请去掉密码或号码后再告诉团队。",
+  "memory.notUsed.forgetAskOther": "要忘掉这条吗？团队已经不使用它了，忘掉后会彻底删除。",
 };

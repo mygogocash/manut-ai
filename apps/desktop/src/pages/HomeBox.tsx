@@ -19,12 +19,14 @@
 // controls, no teammates and no + for it (a lane is started with words alone), and Send's tooltip says where the lane starts.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
+import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
+import { shopOf } from "../app/draftScope";
 import type { Away } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
@@ -46,7 +48,8 @@ export interface HomeBoxProps {
   away?: Away;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
-  /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so) */
+  /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so). Told only while the
+   *  workspace the box was opened in is the one shown, with no switch on its way (item 375): what it started is that workspace's. */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
@@ -144,8 +147,9 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   }, []);
 
   /** Send what the box holds where the mode says. A thread that could not be made, or a file that could not be attached, sends
-   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. */
-  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void): Promise<boolean> => {
+   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. `shop`: the workspace the box was
+   *  opened in, which the send goes to only while it is still the one shown (item 375). */
+  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void, shop?: string): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
@@ -159,7 +163,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
       const choice = fresh && box ? liveChoice(box, picks) : undefined;
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
-      const to = await sendAsk(s, route, sent, stay, { files, choice }, (p) => startNextLane(getSessions(), p));
+      const to = await sendAsk(s, route, sent, stay, { files, choice, shop }, (p) => startNextLane(getSessions(), p));
       if (!to) {
         setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
@@ -172,7 +176,10 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // leave a box that opened again showing the words that went.
       settle?.();
       setPicks({});
-      onSent(to, sent, stay);
+      // A switch since Send was pressed (item 375): the send went in the workspace the box was opened in, and what it started is that
+      // workspace's, so this Home neither says where it went nor offers to open it. The words went all the same, and are settled above.
+      const moved = shop !== undefined && (store.getState().shops.switching !== null || shopOf(shop) !== shopOf());
+      if (!moved) onSent(to, sent, stay);
       return true;
     } finally {
       going.current = false;
@@ -189,6 +196,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
       <Composer
+        routeStatus={(attached) => <RouteStatusBar chatKey={HOME_BOX} bot={member ?? null} homeRoute={route} toolRequested={attached} />}
         bot={bot}
         running={false}
         offline={false}
@@ -208,8 +216,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
             ? t("home.sendLane", { folder: folderName(lane.folder), agent: lane.agentWord })
             : t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })
         }
-        onSend={(text, _how, key, _shop, settle) => go(text, [], key, settle)}
-        onSendFiles={lane ? undefined : (text, files, _how, key, _taken, _shop, settle) => go(text, files, key, settle)}
+        onSend={(text, _how, key, shop, settle) => go(text, [], key, settle, shop)}
+        onSendFiles={lane ? undefined : (text, files, _how, key, _taken, shop, settle) => go(text, files, key, settle, shop)}
         onSendingFiles={(on) => {
           checking.current = on;
           // after the Composer's own failure handling, which has put a failed send's words back as the draft

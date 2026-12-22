@@ -26,7 +26,7 @@ import type { ShopRow } from "../../lib/protocol";
 import { decodeApprovals, type ShopApproval } from "./approvals";
 import type { ApiSession, Answer } from "./session";
 import { isObj } from "../../lib/guards";
-import { RUN_STATUSES, type RunStatus } from "../routines";
+import { CREATE_ID, RECENT_RUNS_LIMIT, RUN_STATUSES, type RoutinePausedReason, type RunProgress, type RunStatus } from "../routines";
 
 /** One member's run of a task (an attempt, apps/api task-object.ts), as the task's export keeps it. */
 export interface ShopAttempt {
@@ -103,6 +103,12 @@ export interface TeamRoutine {
   /** null when the API did not say */
   asksFirst: boolean | null;
   paused: boolean;
+  /** why the routine was turned off automatically (item 365: `"member_removed"` when its team member left) */
+  pausedReason?: RoutinePausedReason;
+  /** optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126) */
+  createId?: string;
+  /** true when the routine itself is on but held by Pause everyone on the team (item 365) */
+  pausedWithEveryone?: boolean;
   /** ms of its next run; null while it, the team or its member is off, or while it waits on an event */
   next: number | null;
   /** the trigger as the API sent it: a member's Schedule tab says a daily, weekly or monthly one in the app's language */
@@ -114,18 +120,21 @@ export interface TeamRoutine {
   /** its newest run as the API listed it (item 237t), null when it has never run, and "unknown" when the API sent none or one this
    *  build cannot read. A read kept from before the field existed has none, which is read as "unknown" too. */
   lastRun?: TeamRun | null | "unknown";
+  /** up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; API keeps 30). Absent on older APIs. */
+  recentRuns?: TeamRun[];
   /** whether the owner is offered that allowance now (item 237p): the routine's asks were approved unchanged often enough in a
    *  row. It grants nothing. False when the API did not say, so an older API never shows a card. */
   allowanceOffer: boolean;
 }
 
 /** One run of a routine (`RoutineRun` in apps/api/src/routine-store.ts): its status, the instant it was meant for in ms, why as a code,
- *  and the job's task once one started. */
+ *  the job's task once one started, and optional partial delivery progress. */
 export interface TeamRun {
   status: RunStatus;
   instant: number;
   reason: string | null;
   taskId: string | null;
+  progress?: RunProgress;
 }
 
 /** One of Buddy's first-week questions the owner has not answered, as an owner session's `GET /v1/routines` lists it (item 238a,
@@ -474,6 +483,12 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       unreadable.push(v);
       continue;
     }
+    const paused = v.paused === true;
+    const pausedReason =
+      paused && (v.pausedReason === "member_removed" || v.pausedReason === "draft") ? v.pausedReason : undefined;
+    const pausedWithEveryone = !paused && v.pausedWithEveryone === true ? true : undefined;
+    const createId = typeof v.createId === "string" && CREATE_ID.test(v.createId) ? v.createId : undefined;
+    const recentRuns = decodeRecentRuns(v.recentRuns);
     routines.push({
       id: routineId,
       name: str(v.name),
@@ -482,12 +497,16 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       when: str(v.when),
       timeZone: str(v.timeZone),
       asksFirst: typeof v.asksFirst === "boolean" ? v.asksFirst : null,
-      paused: v.paused === true,
+      paused,
+      ...(pausedReason ? { pausedReason } : {}),
+      ...(createId ? { createId } : {}),
+      ...(pausedWithEveryone ? { pausedWithEveryone } : {}),
       next: ms(v.next),
       trigger: isObj(v.trigger) ? v.trigger : null,
       allowance: decodeAllowance(v.allowance),
       allowable: v.allowable === true,
       lastRun: decodeRun(v.lastRun),
+      ...(recentRuns !== undefined ? { recentRuns } : {}),
       allowanceOffer: v.allowanceOffer === true,
     });
   }
@@ -497,6 +516,17 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
 /** A run's reason and task as the API keeps them: a code, and a task id (`routine-store.ts`'s own checks). */
 const RUN_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const RUN_TASK = /^[A-Za-z0-9._:-]{1,256}$/;
+
+/** Partial delivery progress on a run: whole numbers with `0 <= sent <= total` and `total >= 1`. */
+function decodeProgress(v: unknown): RunProgress | undefined {
+  if (!isObj(v)) return undefined;
+  const { sent, total } = v;
+  if (typeof sent !== "number" || typeof total !== "number" || !Number.isSafeInteger(sent) || !Number.isSafeInteger(total)) {
+    return undefined;
+  }
+  if (total < 1 || sent < 0 || sent > total) return undefined;
+  return { sent, total };
+}
 
 /** A routine's last run as the API lists it: null for never, and "unknown" for anything this build cannot read whole, so a run it
  *  cannot read is never shown as one that did not happen. */
@@ -508,7 +538,22 @@ export function decodeRun(v: unknown): TeamRun | null | "unknown" {
   if (!status || instant === null) return "unknown";
   const reason = typeof v.reason === "string" && RUN_CODE.test(v.reason) ? v.reason : null;
   const taskId = typeof v.taskId === "string" && RUN_TASK.test(v.taskId) ? v.taskId : null;
-  return { status, instant, reason, taskId };
+  const progress = decodeProgress(v.progress);
+  return { status, instant, reason, taskId, ...(progress ? { progress } : {}) };
+}
+
+/** Up to `RECENT_RUNS_LIMIT` (10) recent runs as the API lists them, newest first; undefined when the API did not send a list
+ *  or sent only entries this build cannot read. */
+function decodeRecentRuns(v: unknown): TeamRun[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const runs: TeamRun[] = [];
+  for (const item of v) {
+    if (runs.length >= RECENT_RUNS_LIMIT) break;
+    const decoded = decodeRun(item);
+    if (decoded !== null && decoded !== "unknown") runs.push(decoded);
+  }
+  if (v.length > 0 && runs.length === 0) return undefined;
+  return runs;
 }
 
 /** A routine's night-replies allowance as the API lists it, or null for none, one taken back, one for a scope this build does not

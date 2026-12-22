@@ -116,7 +116,9 @@ const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 /// replies in front of the owner at once.
 const OPEN_STATES = new Set(["proposed", "approved", "dispatching"]);
 
-type ViewState = ActionProposalJSON["state"];
+/// How the owner's link shows a reply: its action's state, or `withdrawn` once its request ended because the team member
+/// who asked was removed (item 373), which no decision can settle any more and which never sent anything.
+type ViewState = ActionProposalJSON["state"] | "withdrawn";
 
 export type ApprovalView = {
   shopName: string;
@@ -205,6 +207,8 @@ export function originOf(value: string | undefined): string | null {
 /// expired, whether or not anything has touched it since: the task object
 /// marks expiry lazily, when a decision or dispatch finds it.
 export function viewState(action: ActionProposalJSON, nowMs: number): ViewState {
+  // Its request was withdrawn while it waited, so the action was never decided and never will be.
+  if (action.withdrawal !== undefined && action.state === "proposed") return "withdrawn";
   if (action.state === "proposed" && Date.parse(action.expiresAt) <= nowMs) return "expired";
   return action.state;
 }
@@ -574,6 +578,8 @@ async function decideByLink(
   }
   const before = await loadView(env, claim);
   if (!before) return json({ error: "link_invalid" }, 404);
+  // Ended because its member was removed (item 373): the page shows it so, and nothing is decided or sent.
+  if (before.view.state === "withdrawn") return json({ error: "withdrawn", view: before.view }, 409);
   if (before.action.state !== "proposed") return json({ error: "already_decided", view: before.view }, 409);
   if (approve && before.view.needsConsent) return json({ error: "consent_required" }, 403);
 
@@ -606,7 +612,13 @@ async function decideByLink(
     // Lost a race with another decision on the same reply.
     if (settled.result.refused === "already_decided") return raced(env, claim);
     if (settled.result.refused === "expired") return json({ error: "link_expired" }, 410);
-    // Withdrawn, not permitted, or an option or revision the link never showed: nothing this link can decide.
+    // Withdrawn because its member was removed, by the sweep or by this very decision reading the removal first
+    // (task-object.ts `removalsFor`): the page shows the reply as ended.
+    if (settled.action?.withdrawal !== undefined) {
+      const ended = await loadView(env, claim);
+      return ended ? json({ error: "withdrawn", view: ended.view }, 409) : json({ error: "link_invalid" }, 404);
+    }
+    // Not permitted, or an option or revision the link never showed: nothing this link can decide.
     return json({ error: "link_invalid" }, 404);
   }
   const action = settled.action;

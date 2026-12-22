@@ -852,8 +852,9 @@ struct PressWire {
 /// open (loaded fresh, so the form holds only what the site put there), on the step's origin, with nothing refused on
 /// the way, and the form and every field are found on it; then each value is set in order, the form is submitted or its
 /// button pressed once, and the site's answer must hold before it is taken: `done` when it took the write,
-/// `submit_refused` when it kept the form with an error. Anything still undecided at the end of the step's time is
-/// `timed_out`, never a guess either way: the API then settles the write as not known.
+/// `submit_refused_after_press` when it kept the form with an error after the press (settled as not known by the API).
+/// A refusal before the press stays `submit_refused` (nothing was pressed). Anything still undecided at the end of the
+/// step's time is `timed_out`, never a guess either way: the API then settles the write as not known.
 ///
 /// A navigation the guard refused, of the page or of any of its frames, is read by when it happened. Before the press,
 /// it stops the write with nothing sent (`navigation_refused`, which the API settles as failed): what was approved was a
@@ -1037,7 +1038,7 @@ fn sent(browser: &dyn Browser, watch: &Watch, args: &dyn Fn(Option<&str>) -> Vec
     })?;
     match answer.as_str() {
         "sent" => Ok(None),
-        "refused" => Err(Failure::SubmitRefused),
+        "refused" => Err(Failure::SubmitRefusedAfterPress),
         "away" => Err(Failure::OriginNotAllowed),
         _ => saved(browser, watch, &|| args(None), url, origins, until, pace),
     }
@@ -2066,13 +2067,13 @@ mod tests {
         assert_eq!(run_step(&write(), &answering, &api, &AtomicBool::new(false), &slow), Outcome::Done(None));
         assert_eq!(*answering.opened.lock().unwrap(), [PAGE.to_string()]);
         let refusing = settings_page(vec!["kept", "refused"], "saved");
-        assert_eq!(run_step(&write(), &refusing, &api, &AtomicBool::new(false), &slow), Outcome::Failed(Failure::SubmitRefused));
+        assert_eq!(run_step(&write(), &refusing, &api, &AtomicBool::new(false), &slow), Outcome::Failed(Failure::SubmitRefusedAfterPress));
         assert_eq!(*refusing.opened.lock().unwrap(), [PAGE.to_string()]);
         // Every code a write can end with once pressed is one the API reads as not known, or done.
         for failure in [Failure::PageUnavailable, Failure::SelectorNotFound, Failure::SubmitRefused, Failure::NotRun, Failure::NavigationRefused] {
             assert_eq!(after_press(failure), Failure::BrowserError, "{failure:?}");
         }
-        for failure in [Failure::TimedOut, Failure::BrowserError, Failure::OriginNotAllowed] {
+        for failure in [Failure::TimedOut, Failure::BrowserError, Failure::OriginNotAllowed, Failure::SubmitRefusedAfterPress] {
             assert_eq!(after_press(failure), failure);
         }
     }
@@ -2080,7 +2081,7 @@ mod tests {
     #[test]
     fn says_how_the_site_answered_a_write_and_never_guesses() {
         let api = vault(&[]);
-        assert_eq!(run(&write(), &form_page(vec!["pressed"], "refused"), &api), Outcome::Failed(Failure::SubmitRefused));
+        assert_eq!(run(&write(), &form_page(vec!["pressed"], "refused"), &api), Outcome::Failed(Failure::SubmitRefusedAfterPress));
         assert_eq!(run(&write(), &form_page(vec!["pressed"], "away"), &api), Outcome::Failed(Failure::OriginNotAllowed));
         // Still undecided at the end of its time (a site that keeps the form and says nothing): not known, never a refusal.
         assert_eq!(run(&write(), &form_page(vec!["pressed"], "pending"), &api), Outcome::Failed(Failure::TimedOut));

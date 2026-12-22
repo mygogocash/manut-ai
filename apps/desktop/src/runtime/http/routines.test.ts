@@ -591,3 +591,53 @@ describe("removing a routine from the Automations page (item 238c)", () => {
     expect(sent(api).slice(before).every((c) => c[1] !== "/v1/routines/remove")).toBe(true);
   });
 });
+
+describe("draft createId canonical trigger replay in HTTP testkit (#1126)", () => {
+  it("treats unsorted/duplicate weekdays and reordered trigger keys as the same createId replay", async () => {
+    const { req } = await opened();
+    const first = (
+      await req(
+        "routine.create",
+        make({
+          draft: true,
+          createId: "http-canon-1",
+          trigger: { at: "09:00", weekdays: [3, 1, 3], kind: "weekly" },
+        }),
+      )
+    ).routine;
+    const replay = (
+      await req(
+        "routine.create",
+        make({
+          draft: true,
+          createId: "http-canon-1",
+          trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+        }),
+      )
+    ).routine;
+    expect(replay.id).toBe(first.id);
+    expect(first.createId).toBe("http-canon-1");
+    expect((await req("routine.list", { fresh: true })).routines.find((r: { id: string }) => r.id === first.id)?.createId).toBe("http-canon-1");
+    const dailyFirst = (
+      await req(
+        "routine.create",
+        make({
+          draft: true,
+          createId: "http-canon-2",
+          trigger: { at: "08:00", kind: "daily" },
+        }),
+      )
+    ).routine;
+    const dailyReplay = (
+      await req(
+        "routine.create",
+        make({
+          draft: true,
+          createId: "http-canon-2",
+          trigger: { kind: "daily", at: "08:00" },
+        }),
+      )
+    ).routine;
+    expect(dailyReplay.id).toBe(dailyFirst.id);
+  });
+});

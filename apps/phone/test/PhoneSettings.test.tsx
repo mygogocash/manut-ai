@@ -159,6 +159,9 @@ describe("the look prefs, from the store", () => {
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Large"));
     await waitFor(() => expect(document.documentElement.getAttribute("data-text")).toBe("large"));
     expect(prefs.get()).toMatchObject({ theme: "dark", oledDark: true, textSize: "large" });
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Largest"));
+    await waitFor(() => expect(document.documentElement.getAttribute("data-text")).toBe("largest"));
+    expect(prefs.get()).toMatchObject({ theme: "dark", oledDark: true, textSize: "largest" });
   });
 });
 

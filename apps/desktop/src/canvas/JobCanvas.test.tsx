@@ -10,8 +10,7 @@ import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { LOADING, type Load } from "../pages/load";
 import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps, type StopProps } from "./JobCanvas";
-import { REPLAY_START, routineFormFor, WRONG_START, type WrongUi } from "../pages/jobActions";
-import { ROUTINES_START } from "../pages/routines";
+import { canMakeRoutine, REPLAY_START, WRONG_START, type WrongUi } from "../pages/jobActions";
 import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
@@ -39,6 +38,7 @@ const tagOf = (html: string, testid: string) => html.match(new RegExp(`<[a-z0-9]
 
 function draw(over: Partial<JobViewProps> & { load: Load<Job> }) {
   setLang("en");
+  const eligible = over.load.kind === "ready" ? canMakeRoutine(over.load.value, true) : false;
   return renderToString(
     <JobView
       kind="job"
@@ -62,10 +62,7 @@ function draw(over: Partial<JobViewProps> & { load: Load<Job> }) {
       onWrong={noop}
       onTell={noop}
       onRemember={noop}
-      routine={ROUTINES_START}
-      onRoutine={noop}
-      onAddRoutine={noop}
-      routineAdded={false}
+      canMakeRoutine={eligible}
       replay={REPLAY_START}
       onReplay={noop}
       onOpenReplay={noop}
@@ -207,23 +204,51 @@ describe("Something was wrong", () => {
   });
 });
 
-describe("Do this whenever", () => {
-  it("is Customize's own New routine form, filled in from the job, saying the press starts nothing and a reply asks first", async () => {
+describe("Turn into routine (fail closed in JobView)", () => {
+  it("fails closed when canMakeRoutine is omitted and renders nothing when panel is 'again' without routineDraftPanel", async () => {
     const value = await demoJob("late-parcels");
-    const html = draw({ load: { kind: "ready", value }, panel: "again", routine: { ...ROUTINES_START, form: routineFormFor(value) } });
-    expect(html).toContain('data-testid="job-again-panel"');
-    expect(html).toContain('data-testid="routine-form"');
-    expect(html).toContain('value="When invoices are overdue: Reply to clients whose invoices are overdue."');
-    expect(html).toMatch(/<option value="reply" selected="">/);
-    expect(html).toContain('data-testid="routine-asks"');
-    expect(words(html)).toContain("Pressing here starts nothing: it runs at the time you choose, and anything that replies or sends asks you first.");
-    expect(html).toContain('data-testid="routine-add"');
-  });
+    const omitted = renderToString(
+      <JobView
+        load={{ kind: "ready", value }}
+        kind="job"
+        onKind={noop}
+        who="Nam"
+        nowMs={NOW}
+        onClose={noop}
+        onNeeds={noop}
+        onPauseAll={noop}
+        openStep={null}
+        onStep={noop}
+        allSteps={false}
+        onAllSteps={noop}
+        onCopyDraft={noop}
+        copyDraft="idle"
+        hood={false}
+        onHood={noop}
+        panel="again"
+        onPanel={noop}
+        wrong={WRONG_START}
+        onWrong={noop}
+        onTell={noop}
+        onRemember={noop}
+        replay={REPLAY_START}
+        onReplay={noop}
+        onOpenReplay={noop}
+        onAsk={async () => true}
+        onCopy={noop}
+        copy="idle"
+      />,
+    );
+    expect(omitted).not.toContain('data-testid="job-again"');
+    expect(omitted).not.toContain('data-testid="job-again-panel"');
+    expect(omitted).not.toContain('data-testid="routine-form"');
 
-  it("says a routine was added, and shows a refusal in the runtime's words", async () => {
-    const value = await demoJob("late-parcels");
-    expect(words(draw({ load: { kind: "ready", value }, routineAdded: true }))).toContain("Added to your routines.");
-    expect(draw({ load: { kind: "ready", value }, routine: { ...ROUTINES_START, error: "Not yet: Connected mode cannot." } })).toMatch(/role="alert"[^>]*data-testid="job-again-error"[^>]*>Not yet: Connected mode cannot\./);
+    const withPanel = draw({
+      load: { kind: "ready", value },
+      panel: "again",
+      routineDraftPanel: <div data-testid="job-again-panel">draft preview</div>,
+    });
+    expect(withPanel).toContain('data-testid="job-again-panel"');
   });
 });
 
@@ -297,19 +322,20 @@ describe("a job that is still going, and ones that sent nothing", () => {
     expect(text).toMatch(/Cost ฿0\.45/);
   });
 
-  it("leaves out Sent to when it wrote to nobody, and Do this whenever when there is no rule to keep", async () => {
+  it("leaves out Sent to when it wrote to nobody, and still offers Turn into routine on an eligible finished job without a repeat rule", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("daily-summary") }, who: "Ton" });
     const text = words(html);
     expect(text).not.toContain("Sent to");
     expect(text).not.toContain("Going to");
-    expect(html).not.toContain('data-testid="job-again"');
+    expect(html).toMatch(/<button[^>]*data-testid="job-again"[^>]*>Turn into routine<\/button>/);
     expect(html).toContain('data-testid="job-wrong"');
     expect(text).toContain("It went only to you.");
   });
 
-  it("says a proposal waits for the owner, and names the day when the job began on another day", async () => {
+  it("says a proposal waits for the owner, leaves out Turn into routine, and names the day when the job began on another day", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("teaser-post") }, who: "Pim" });
     expect(html).toMatch(/<span class="tag warn">Proposed \d\d:\d\d<\/span>/);
+    expect(html).not.toContain('data-testid="job-again"');
     expect(words(html)).toContain("Yesterday");
   });
 });
@@ -435,11 +461,11 @@ describe("what a press does", () => {
     setLang("en");
     const value = await demoJob("late-parcels");
     const onPanel = vi.fn();
-    const others = { onTell: vi.fn(), onRemember: vi.fn(), onAddRoutine: vi.fn(), onReplay: vi.fn(), onRoutine: vi.fn() };
+    const others = { onTell: vi.fn(), onRemember: vi.fn(), onReplay: vi.fn() };
     const props: JobViewProps = {
       load: { kind: "ready", value }, kind: "job", onKind: noop, who: "Nam", nowMs: NOW, onClose: noop, onNeeds: noop, onPauseAll: noop,
       openStep: null, onStep: noop, allSteps: false, onAllSteps: noop, onCopyDraft: noop, copyDraft: "idle", hood: true, onHood: noop, panel: null, onPanel,
-      wrong: WRONG_START, onWrong: noop, routine: ROUTINES_START, routineAdded: false, replay: REPLAY_START, onOpenReplay: noop,
+      wrong: WRONG_START, onWrong: noop, canMakeRoutine: true, replay: REPLAY_START, onOpenReplay: noop,
       onAsk: async () => true, onCopy: noop, copy: "idle", ...others,
     };
     const tree = JobView(props);

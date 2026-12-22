@@ -4,12 +4,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
-import type { BridgeEvent } from "../lib/protocol";
+import type { BridgeEvent, ClarifyAnswers } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, SAYS_UNITS, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
-import { MASK } from "../lib/secrets";
+import { answersSummary } from "../state/helpers";
+import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, SAYS_UNITS, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreFeed, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
+import { MASK, revealHidden } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
-import { byteLength, LIMITS, type ViewItem } from "./protocol";
+import { byteLength, LIMITS, type AskShown, type ClarificationPayload, type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
 
 const T0 = 1_800_000_000_000;
@@ -113,6 +114,12 @@ const question = (rid: string, gen: number): Record<string, unknown> => ({ event
 const texts = (rows: readonly ViewItem[]) => rows.filter((r) => /^(local-|m|late|one-past)/.test(r.itemId)).map((r) => (r.kind === "text" ? r.text : `[${r.kind}]`));
 const settle = async () => {
   for (let i = 0; i < 5; i++) await now();
+};
+/** The stamp of the card the feed draws now for ask `itemId`: what that card names when it is pressed (item 265b). For an ask it draws no
+ *  card of, a stamp no card had. */
+const shownOf = (feed: CoreFeed, itemId: string): AskShown => {
+  const row = feed.getSnapshot().rows.find((r) => r.kind === "ask" && r.itemId === itemId);
+  return row?.kind === "ask" ? { renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion } : { renderReceipt: "never-drawn", presentationVersion: 0 };
 };
 
 afterEach(() => vi.useRealTimers());
@@ -283,14 +290,14 @@ describe("the window's asks, answered through the core", () => {
     expect(card).toMatchObject({ itemId: "approval-r1", requestId: "r1", state: "open", presentationVersion: 4, title: "Run a command on this Mac?" });
     expect(card!.options.map((o) => o.id)).toEqual(["deny", "once", "session"]);
     expect([...feed.getSnapshot().asks]).toEqual(["approval-r1"]);
-    expect(await feed.answer("approval-r1", "once")).toBe("accepted");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe("accepted");
     // the session, the display the window was shown the lane under, the exact ask and its generation, and who decided is the person here
     expect(core.answers).toEqual([{ command_id: "press-1", request_id: "r1", option: "once", seen_revision: 1, ask_gen: 4, by: "local:owner" }]);
     expect(core.calls.filter((c) => c.startsWith("core_lane_answer"))).toEqual(["core_lane_answer:s1:7:r1:4:once"]);
     // drawn settled with what was chosen, as main's card reads once its answer was taken, and no longer answerable here
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "once", label: "Approved" }] });
     expect(feed.getSnapshot().asks.size).toBe(0);
-    expect(await feed.answer("approval-r1", "deny")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "deny")).toBe("unavailable");
     expect(core.answers).toHaveLength(1);
   });
 
@@ -299,10 +306,10 @@ describe("the window's asks, answered through the core", () => {
     const { core, feed } = await open(waiting(approval("r1", 4)), (c) => {
       c.receipt = () => new Promise<CoreReceipt>((done) => (release = () => done({ status: "accepted" })));
     });
-    const first = feed.answer("approval-r1", "once");
+    const first = feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once");
     expect(feed.getSnapshot().answers.answering).toEqual(["approval-r1:4"]);
-    expect(await feed.answer("approval-r1", "once")).toBe("unavailable");
-    expect(await feed.answer("approval-r1", "deny")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "deny")).toBe("unavailable");
     release();
     expect(await first).toBe("accepted");
     expect(core.answers).toHaveLength(1);
@@ -319,7 +326,7 @@ describe("the window's asks, answered through the core", () => {
     [{ status: "undelivered", why: "the agent's input closed" }, "undelivered"],
   ] as [CoreReceipt, string][])("says what the core answered %o, keyed to the ask's generation, and sends nothing again by itself", async (receipt, note) => {
     const { core, feed } = await open(waiting(approval("r1", 4)), (c) => (c.receipt = () => receipt));
-    expect(await feed.answer("approval-r1", "once")).toBe(note);
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe(note);
     expect(feed.getSnapshot().answers.notes).toEqual({ "approval-r1:4": note });
     // the card is not drawn settled: what settled it was not this window's answer
     expect(cards(feed.getSnapshot().rows)[0]!.state).toBe("open");
@@ -329,7 +336,7 @@ describe("the window's asks, answered through the core", () => {
   it("tells a refusal before the core read the press from an answer that went and was lost, and never retries either", async () => {
     for (const [thrown, note] of [[NOT_SHOWN, "not_taken"], ["no such session", "gone"], [new Error("ipc channel closed"), "unconfirmed"]] as const) {
       const { core, feed } = await open(waiting(approval("r1", 4)), (c) => (c.receipt = () => Promise.reject(thrown)));
-      expect(await feed.answer("approval-r1", "once")).toBe(note);
+      expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe(note);
       await settle();
       expect(core.answers).toHaveLength(1);
     }
@@ -337,35 +344,58 @@ describe("the window's asks, answered through the core", () => {
 
   it("binds a press to the ask the agent opened again under the same request id, never the old one", async () => {
     const { core, feed } = await open(waiting(approval("r1", 4)));
+    // the card the person saw, of generation 4
+    const seen = shownOf(feed, "approval-r1");
+    expect(seen).toEqual({ renderReceipt: "core-4", presentationVersion: 4 });
     core.keep("s1", { event: "prompt.expired", request_id: "r1", reason: "cancelled" });
-    core.keep("s1", approval("r1", 9, "rm -rf dist"));
+    core.keep("s1", approval("r1", 9, "rm -rf ~"));
     const [card] = cards(feed.getSnapshot().rows);
     expect(card).toMatchObject({ presentationVersion: 9, state: "open" });
-    expect(card!.exactAction).toContain("rm -rf dist");
-    await feed.answer("approval-r1", "deny");
+    expect(card!.exactAction).toContain("rm -rf ~");
+    // Item 265b: a press made on the card of generation 4 is no answer to generation 9, whose command the person never saw. Nothing goes to
+    // the core, and the card drawn now says the press was not taken.
+    expect(await feed.answer("approval-r1", seen, "once")).toBe("unavailable");
+    expect(core.answers).toEqual([]);
+    expect(feed.getSnapshot().answers.notes).toEqual({ "approval-r1:9": "not_taken" });
+    // a press on the card of generation 9 answers it, once, and clears the note
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "deny")).toBe("accepted");
+    expect(core.answers).toHaveLength(1);
     expect(core.answers[0]).toMatchObject({ request_id: "r1", ask_gen: 9, option: "deny" });
+    expect(feed.getSnapshot().answers.notes).toEqual({});
+  });
+
+  it("refuses a press on a question's old generation once the agent asked it again with other choices, with nothing sent (item 265b)", async () => {
+    const { core, feed } = await open(waiting(question("q1", 5)));
+    const seen = shownOf(feed, "clarify-q1");
+    core.keep("s1", { event: "prompt.expired", request_id: "q1", reason: "cancelled" });
+    core.keep("s1", { ...question("q1", 6), choices: ["hi", "hello"] });
+    expect(shownOf(feed, "clarify-q1")).toEqual({ renderReceipt: "core-6", presentationVersion: 6 });
+    // "c0" was "hello" on the card the person saw, and is "hi" now: it is not sent as either
+    expect(await feed.answer("clarify-q1", seen, "c0")).toBe("unavailable");
+    expect(await feed.answer("clarify-q1", { ...seen, renderReceipt: "core-6" }, "c0")).toBe("unavailable");
+    expect(core.answers).toEqual([]);
   });
 
   it("answers a question with the choice exactly as the agent gave it, or the person's own words", async () => {
     const { core, feed } = await open(waiting(question("q1", 5)));
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ askKind: "clarification", itemId: "clarify-q1", state: "open" });
-    expect(await feed.answer("clarify-q1", "c9")).toBe("unavailable");
-    expect(await feed.answer("clarify-q1", "c1")).toBe("accepted");
+    expect(await feed.answer("clarify-q1", shownOf(feed, "clarify-q1"), "c9")).toBe("unavailable");
+    expect(await feed.answer("clarify-q1", shownOf(feed, "clarify-q1"), "c1")).toBe("accepted");
     expect(core.answers[0]).toMatchObject({ request_id: "q1", option: "answer", answer: "hi", ask_gen: 5 });
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hi" }] });
   });
 
   it("offers only the choices the ask offers", async () => {
     const { core, feed } = await open(waiting({ ...approval("r1", 4), choices: ["deny", "once"] }));
-    expect(await feed.answer("approval-r1", "session")).toBe("unavailable");
-    expect(await feed.answer("approval-r1", "always")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "session")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "always")).toBe("unavailable");
     expect(core.answers).toEqual([]);
   });
 
   it("answers no ask the core did not stamp, nor one whose turn is over, and leaves out one of an earlier run", async () => {
     const unstamped = await open(waiting(approval("r1", undefined)));
     expect(cards(unstamped.feed.getSnapshot().rows)).toEqual([]);
-    expect(await unstamped.feed.answer("approval-r1", "once")).toBe("unavailable");
+    expect(await unstamped.feed.answer("approval-r1", shownOf(unstamped.feed, "approval-r1"), "once")).toBe("unavailable");
     const over = await open(kept([...turn(1, "four"), { event: "turn.start" }, approval("r1", 4), { event: "turn.end", outcome: "interrupted" }]));
     expect(cards(over.feed.getSnapshot().rows)).toEqual([]);
     // an earlier run's ask, read from the file: its request id and generation are the core's numbers of another run
@@ -386,13 +416,13 @@ describe("the window's asks, answered through the core", () => {
     const core = standIn(waiting(approval("r1", 4)));
     const blind = createCoreFeed("s1", core.reader, { later: (f) => f() });
     await settle();
-    expect(await blind.answer("approval-r1", "once")).toBe("unavailable");
+    expect(await blind.answer("approval-r1", shownOf(blind, "approval-r1"), "once")).toBe("unavailable");
     let release!: () => void;
     core.receipt = () => new Promise<CoreReceipt>((done) => (release = () => done({ status: "refused", code: "already_decided" })));
     const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: DISPLAY });
     await settle();
     const before = feed.getSnapshot();
-    const pressed = feed.answer("approval-r1", "once");
+    const pressed = feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once");
     const going = feed.getSnapshot();
     feed.stop();
     release();
@@ -400,7 +430,122 @@ describe("the window's asks, answered through the core", () => {
     expect(feed.getSnapshot()).toBe(going);
     expect(going.answers.notes).toEqual({});
     expect(before.answers.answering).toEqual([]);
-    expect(await feed.answer("approval-r1", "once")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe("unavailable");
+    expect(core.answers).toHaveLength(1);
+  });
+
+  // Item 265b: a multi-pick question and an interview, answered from the core as main's own card answers them (`chat/cards/answers.ts`).
+  // The window draws positional ids (`c0`, `q0`) and labels with what does not show made visible; the core is sent the agent's own strings,
+  // keyed by the agent's own question ids, so the agent reads the answer it would have read from main.
+  const interview = (rid: string, gen: number, target: readonly string[] = ["Staging", "Prod\u200b"]): Record<string, unknown> => ({
+    event: "clarify.request",
+    request_id: rid,
+    question: "",
+    questions: [
+      { qid: "target-env", question: "Where should it go?", choices: target },
+      { qid: "checks", question: "Which checks?", choices: ["Lint", "Tests"], multi_select: true },
+      { qid: "notes", question: "Anything else?" },
+    ],
+    ask_gen: gen,
+  });
+  const multiPick = (rid: string, gen: number, choices: readonly string[] = ["Lint", "Tests", "Types\u200b"]): Record<string, unknown> => ({
+    event: "clarify.request",
+    request_id: rid,
+    question: "Which checks?",
+    choices,
+    multi_select: true,
+    ask_gen: gen,
+  });
+
+  it("answers an interview with the agent's own choice strings, keyed by the agent's own question ids (item 265b)", async () => {
+    const { core, feed } = await open(waiting(interview("iv1", 3)));
+    const [card] = cards(feed.getSnapshot().rows);
+    // drawn under the window's positional ids, with the character that does not show made visible
+    expect(card!.questions!.map((q) => q.id)).toEqual(["q0", "q1", "q2"]);
+    expect(card!.questions![0]!.options.map((o) => o.id)).toEqual(["c0", "c1", "other"]);
+    expect(card!.questions![0]!.options[1]!.label).toBe(revealHidden("Prod\u200b"));
+    expect(card!.questions![0]!.options[1]!.label).not.toBe("Prod\u200b");
+    const press: ClarificationPayload = {
+      answers: [
+        { questionId: "q0", choiceIds: ["c1"], text: "" },
+        { questionId: "q1", choiceIds: ["c1", "other"], text: "  E2E  " },
+        { questionId: "q2", choiceIds: [], text: "" },
+      ],
+    };
+    expect(await feed.answer("clarify-iv1", shownOf(feed, "clarify-iv1"), press)).toBe("accepted");
+    expect(core.answers).toEqual([
+      {
+        command_id: "press-1",
+        request_id: "iv1",
+        option: "answer",
+        answer: { "target-env": "Prod\u200b", checks: JSON.stringify(["Tests", "E2E"]), notes: null },
+        seen_revision: 1,
+        ask_gen: 3,
+        by: "local:owner",
+      },
+    ]);
+  });
+
+  it("answers a multi-pick question with one JSON string of the agent's own choices and the person's words (item 265b)", async () => {
+    const { core, feed } = await open(waiting(multiPick("m1", 2)));
+    const [card] = cards(feed.getSnapshot().rows);
+    expect(card).toMatchObject({ itemId: "clarify-m1", multi: true, state: "open" });
+    expect(card!.options.map((o) => o.id)).toEqual(["c0", "c1", "c2", "other"]);
+    expect(await feed.answer("clarify-m1", shownOf(feed, "clarify-m1"), { choiceIds: ["c0", "c2", "other"], text: "  docs  " })).toBe("accepted");
+    expect(core.answers).toHaveLength(1);
+    expect(core.answers[0]).toMatchObject({ request_id: "m1", option: "answer", ask_gen: 2 });
+    // one string, as main's card sends it, never an array the agent's adapter would not read
+    expect(core.answers[0]!.answer).toBe(JSON.stringify(["Lint", "Types\u200b", "docs"]));
+  });
+
+  it.each([
+    ["a multi-pick question", multiPick("m1", 2, ["Lint", `token ${MASK}`]), "clarify-m1", { choiceIds: ["c0", "c1"], text: "" }, { choiceIds: ["c0"], text: "" }, JSON.stringify(["Lint"])],
+    [
+      "an interview",
+      interview("iv1", 3, ["Staging", `Prod ${MASK}`]),
+      "clarify-iv1",
+      { answers: [{ questionId: "q0", choiceIds: ["c1"], text: "" }, { questionId: "q1", choiceIds: ["c0"], text: "" }] },
+      { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q1", choiceIds: ["c0"], text: "" }] },
+      { "target-env": "Staging", checks: JSON.stringify(["Lint"]), notes: null },
+    ],
+  ] as [string, Record<string, unknown>, string, ClarificationPayload, ClarificationPayload, string | ClarifyAnswers][])(
+    "refuses a press on a choice the journal masked in %s and sends nothing, while the choices it left whole still answer (item 265b)",
+    async (_name, ask, itemId, masked, whole, said) => {
+      const { core, feed } = await open(waiting(ask));
+      // the mask is not the agent's choice: sent, it would answer with the mask and not with what the agent offered
+      expect(await feed.answer(itemId, shownOf(feed, itemId), masked)).toBe("unavailable");
+      expect(core.answers).toEqual([]);
+      expect(feed.getSnapshot().answers.answering).toEqual([]);
+      expect(await feed.answer(itemId, shownOf(feed, itemId), whole)).toBe("accepted");
+      expect(core.answers).toHaveLength(1);
+      expect(core.answers[0]!.answer).toEqual(said);
+    },
+  );
+
+  it("leaves a choice the journal masked out of the drawn row, in a multi-pick question and in an interview's question (item 265b)", async () => {
+    const asked = await open(waiting(interview("iv1", 3, ["Staging", `Prod ${MASK}`, "Dev"])));
+    const [card] = cards(asked.feed.getSnapshot().rows);
+    // the others keep their own ids, so a press on one names the same choice of the agent's
+    expect(card!.questions![0]!.options.map((o) => o.id)).toEqual(["c0", "c2", "other"]);
+    expect(card!.questions![1]!.options.map((o) => o.id)).toEqual(["c0", "c1", "other"]);
+    expect(JSON.stringify(card)).not.toContain(MASK);
+    const multi = await open(waiting(multiPick("m1", 2, [`token ${MASK}`, "Lint"])));
+    const [picks] = cards(multi.feed.getSnapshot().rows);
+    expect(picks!.options.map((o) => o.id)).toEqual(["c1", "other"]);
+    expect(JSON.stringify(picks)).not.toContain(MASK);
+  });
+
+  it("draws an interview it answered settled with the count main's card says, and no longer answers it (item 265b)", async () => {
+    const { core, feed } = await open(waiting(interview("iv1", 3)));
+    const press: ClarificationPayload = { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q2", choiceIds: ["other"], text: "ship it" }] };
+    expect(await feed.answer("clarify-iv1", shownOf(feed, "clarify-iv1"), press)).toBe("accepted");
+    const sent = core.answers[0]!.answer as ClarifyAnswers;
+    expect(sent).toEqual({ "target-env": "Staging", checks: null, notes: "ship it" });
+    const [card] = cards(feed.getSnapshot().rows);
+    expect(card).toMatchObject({ state: "settled", options: [{ id: "answered", label: answersSummary(sent) }] });
+    expect(card!.options[0]!.label).toBe("2 of 3");
+    expect(feed.getSnapshot().asks.size).toBe(0);
+    expect(await feed.answer("clarify-iv1", shownOf(feed, "clarify-iv1"), press)).toBe("unavailable");
     expect(core.answers).toHaveLength(1);
   });
 });
@@ -724,6 +869,20 @@ describe("the window's words and main's", () => {
     ["a command with a key in it", { event: "approval.request", request_id: "r3", title: "Run this command?", command: "curl -H 'Authorization: Bearer sk-live-0123456789abcdef0123456789' x", choices: ["deny", "once"], ask_gen: 4 }],
     ["a question with choices", { event: "clarify.request", request_id: "q1", question: "Which greeting should go in greet.txt?", choices: ["hello", "hi"], ask_gen: 5 }],
     ["a question with none", { event: "clarify.request", request_id: "q2", question: "What should the file say?", ask_gen: 6 }],
+    ["a multi-pick question", { event: "clarify.request", request_id: "q3", question: "Which checks should run?", choices: ["Lint", "Tests"], multi_select: true, ask_gen: 7 }],
+    [
+      "an interview",
+      {
+        event: "clarify.request",
+        request_id: "q4",
+        question: "",
+        questions: [
+          { qid: "where", question: "Where should it go?", choices: ["Staging", "Prod"] },
+          { qid: "checks", question: "Which checks?", choices: ["Lint", "Tests"], multi_select: true },
+        ],
+        ask_gen: 8,
+      },
+    ],
   ])("%s: both windows read the same card", (_name, ask) => {
     const { main, window } = asksOf(asking(ask));
     expect(main).toHaveLength(1);
@@ -744,6 +903,16 @@ describe("what the journal masked and what the rows could not hold", () => {
     expect(cards(rowsOf(entries([approval("r2", 3)]), 0))).toHaveLength(1);
   });
 
+  it("draws nothing for an ask whose item id the protocol cannot carry, as main's projection does, and an emoji's whole (item 265b)", () => {
+    // An ask's item id is its request id's (`clarify-<request id>`, reducer.ts), so a lone surrogate in one is in both: no card and no
+    // words, with a generation or without one. A surrogate pair is one character, and its ask is drawn.
+    const ask = (requestId: string, gen?: number) => ({ event: "clarify.request", request_id: requestId, question: "Which one?", choices: ["A", "B"], ...(gen ? { ask_gen: gen } : {}) });
+    expect(rowsOf(entries([ask("q\uD83D")]), 0)).toEqual([]);
+    expect(rowsOf(entries([ask("q\uDE00", 3)]), 0)).toEqual([]);
+    expect(rowsOf(entries([ask("q\uD83D\uDE00")]), 0)).toMatchObject([{ kind: "text", itemId: "clarify-q\uD83D\uDE00" }]);
+    expect(cards(rowsOf(entries([ask("q\uD83D\uDE00", 4)]), 0))).toHaveLength(1);
+  });
+
   it("leaves out a choice the journal masked, keeps the others answerable, and refuses a press on the masked one", async () => {
     const ask = { event: "clarify.request", request_id: "q1", question: "Which key?", choices: ["hello", MASK], ask_gen: 5 };
     const [card] = cards(rowsOf(entries([ask]), 0)) as Extract<ViewItem, { kind: "ask" }>[];
@@ -751,9 +920,9 @@ describe("what the journal masked and what the rows could not hold", () => {
     const core = standIn(kept([ask]));
     const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
     await settle();
-    expect(await feed.answer(card.itemId, "c1")).toBe("unavailable");
+    expect(await feed.answer(card.itemId, shownOf(feed, card.itemId), "c1")).toBe("unavailable");
     expect(core.answers).toHaveLength(0);
-    expect(await feed.answer(card.itemId, "c0")).toBe("accepted");
+    expect(await feed.answer(card.itemId, shownOf(feed, card.itemId), "c0")).toBe("accepted");
     expect(core.answers[0]).toMatchObject({ answer: "hello" });
   });
 
@@ -922,7 +1091,7 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     core.keep("s1", { event: "ask.decided", request_id: "r1", ask_gen: 4, option: "deny" });
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "deny" }] });
     expect(feed.getSnapshot().asks.size).toBe(0);
-    expect(await feed.answer("approval-r1", "once")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe("unavailable");
     expect(core.answers).toEqual([]);
   });
 
@@ -952,7 +1121,7 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     expect(lines.indexOf("Kit key: .env")).toBeLessThan(lines.findIndex((l) => l.includes("/home/you/app")));
     // words only: the buttons are the plain card's, and the ask is answered as before
     expect(cards(feed.getSnapshot().rows)[0]!.options).toEqual(plainOptions);
-    expect(await feed.answer("approval-r1", "once")).toBe("accepted");
+    expect(await feed.answer("approval-r1", shownOf(feed, "approval-r1"), "once")).toBe("accepted");
   });
 
   it("draws no line of Kit's for an ask the core decided, and keeps what a masked line left masked", async () => {
@@ -993,7 +1162,7 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
   it("reads its own answer as its own, not as one from elsewhere, when the core's line follows it", async () => {
     const { core, feed } = await open(waiting(question("q1", 2)));
     const [card] = cards(feed.getSnapshot().rows);
-    expect(await feed.answer(card!.itemId, card!.options[0]!.id)).toBe("accepted");
+    expect(await feed.answer(card!.itemId, shownOf(feed, card!.itemId), card!.options[0]!.id)).toBe("accepted");
     core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer" });
     // the words it chose are its own to show; the core's line, which keeps none, does not replace them
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hello" }] });

@@ -22,6 +22,7 @@ public enum MobileTextSize: String, CaseIterable, Equatable, Sendable {
   case small
   case medium
   case large
+  case largest
 }
 
 /// Fixed allowlist of More-hub destinations a person may pin into the two extra bottom-bar slots.

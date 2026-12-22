@@ -2,7 +2,7 @@
 // options each takes harmlessly, and `readOptions`, which asks whether a line's options are all of them.
 // Its own file because, as `options.ts`'s lists for the checks, they are long and are changed by reading a program's own
 // documentation, not by changing code.
-import { optionsOf, valuesOf, type Known } from "./options";
+import { optionNames, optionsOf, valuesOf, type Known } from "./options";
 
 // ---- the everyday reads' options (item 234) -----------------------------------------------------------------------
 //
@@ -28,7 +28,7 @@ const GIT_DIGITS = "-0 -1 -2 -3 -4 -5 -6 -7 -8 -9";
 
 /** The diff options git's diff, log, show and stash show share (git-diff(1)). Left out: `--ext-diff` and `--textconv`, which
  *  run the program the person's settings name for a file (`diff.external`, a driver's `textconv`), and `--output`, which
- *  the git reading already takes as a change. */
+ *  the git reading takes out before it reads the rest with these, and reads as a change (`outputOf` in `git.ts`). */
 const GIT_DIFF_FLAGS = [
   "-p -u --patch -s --no-patch --raw --patch-with-raw --indent-heuristic --no-indent-heuristic --minimal --patience --histogram",
   "--compact-summary --numstat --shortstat --cumulative --summary --patch-with-stat -z --name-only --name-status --no-color",
@@ -91,12 +91,13 @@ const GH_REPO = "-R --repo";
 const GH_JSON_REPO = `${GH_JSON} ${GH_REPO}`;
 
 /** kubectl's own options that every read takes (`kubectl options`): which cluster, context, user and namespace of the
- *  person's own settings, how long to wait, and `--profile`, which the kubectl reading has already taken as a change
- *  for any profile but `none` (it writes one). Left out: `--as` and the rest of another identity, a key, a password or a
- *  certificate on the line, `--insecure-skip-tls-verify`, and `-v` and `--vmodule`, which log the requests and responses. */
+ *  person's own settings, how long to wait, and `--profile`, `--profile-output` and `--cache-dir`, which the kubectl
+ *  reading takes as a change once the rest of the line is on its list (any profile but `none` writes one, and the cache
+ *  is a folder it writes). Left out: `--as` and the rest of another identity, a key, a password or a certificate on the
+ *  line, `--insecure-skip-tls-verify`, and `-v` and `--vmodule`, which log the requests and responses. */
 const KUBECTL_FLAGS = "--disable-compression --match-server-version --warnings-as-errors";
 
-const KUBECTL_VALUES = "--cluster --context --user -n --namespace --request-timeout --log-flush-frequency --profile";
+const KUBECTL_VALUES = "--cluster --context --user -n --namespace --request-timeout --log-flush-frequency --profile --profile-output --cache-dir";
 
 /** helm's own options that every read takes (`pkg/cli/environment.go`): which namespace and context of the person's own
  *  settings, how fast to ask, and color. Left out: a token, another identity or a certificate for the cluster, and the
@@ -210,8 +211,9 @@ const READ_OPTIONS: Record<string, Known> = {
     values: "--max-depth -C --context -B --before-context -A --after-context --threads -f -e -m --max-count",
     optional: "--color",
   },
-  // `--add-file` reads a file into the archive it prints, which is checked as any path is
-  "git archive": { flags: `-v --verbose --worktree-attributes -l --list ${GIT_DIGITS}`, values: "--format --prefix --add-file --add-virtual-file --mtime" },
+  // `--add-file` reads a file into the archive it prints, which is checked as any path is; `-o` and `--output` write the
+  // archive into the file they name, a change (item 287b)
+  "git archive": { flags: `-v --verbose --worktree-attributes -l --list ${GIT_DIGITS}`, values: "--format --prefix --add-file --add-virtual-file --mtime", outputs: "-o --output" },
   "git reflog list": {},
   "git reflog exists": {},
   "git stash show": {
@@ -359,7 +361,7 @@ const SUM = { flags: "-b -t -w -z --binary --help --ignore-missing --quiet --sta
 // The owner answered on 6 Dec 2026 that everything that goes alone is read from an allow-list of its options (item 287,
 // item 112's question). Until then the reads below went alone with any option but the few their reading looked for, so
 // each now has a list read from its own manual on the Mac that built it (macOS 27, `man <name>`, its SYNOPSIS and
-// OPTIONS, BSD's options), and a read with no list here (tree, fd, less, tac, true) takes no option at all: any other option asks.
+// OPTIONS, BSD's options), and a read with no list here (tree, fd, tac, true) takes no option at all: any other option asks.
 // Left out, and why, where an option of the manual is not on its list: `--libxo` (du, df, wc, uptime), whose arguments
 // can name a file it writes; hexdump's `-f` and file's `-f`, `-m` and `-M`, which read a file named only as an option's
 // value; and lsof's `+`-forms, which this reader does not take as options. Nothing on a list writes, runs a program or
@@ -386,12 +388,14 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
   fold: { flags: "-b -s", values: "-w" },
   rev: {},
   uniq: { flags: "-c -d -i -u --count --repeated --ignore-case --unique", values: "-f -s --skip-fields --skip-chars", optional: "-D --all-repeated" },
-  // `xxd -h`, as installed (2025-08-24): `-s` is left out, since its form `-ps` would read the file after it as its value
-  xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -r -p", values: "-c -g -l -n -o -R" },
-  // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands), `-o` and `-O` (a log it
-  // writes, read as a change before the list), `-t` and `-T` (a tags file)
-  less: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
-  more: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
+  // `xxd -h`, as installed (2025-08-24), read through `xxdWords`, since xxd never bundles. `-r` is on no list (item 287b,
+  // the second review of #1221): it writes the bytes a dump describes into the file it is given
+  xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -p", values: "-c -g -l -n -o -s -R" },
+  // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands) and `-t` and `-T` (a tags
+  // file). `-o` and `-O` copy what it shows into the file they name, which makes it a change (item 287b); their long
+  // forms are not on the list, so they ask
+  less: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#", outputs: "-o -O" },
+  more: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#", outputs: "-o -O" },
   basename: { flags: "-a", values: "-s" },
   dirname: {},
   realpath: { flags: "-q" },
@@ -417,7 +421,8 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
   od: { flags: "-a -B -b -c -D -d -e -F -f -H -h -I -i -L -l -O -o -s -v -X -x", values: "-A -j -N -t" },
   hexdump: { flags: "-b -c -C -d -o -v -x", values: "-e -n -s" },
   strings: { flags: `-a -o ${DIGITS}`, values: "-t -n" },
-  file: { flags: "-b -c -d -D -h -i -I -k -L -n -N -p -r -s -v -z --exclude-quiet --extension --mime-encoding --mime-type --help", values: "-P" },
+  // `-C` (`--compile`) writes a magic.mgc into the folder it runs in, which makes it a change (item 287b)
+  file: { flags: "-b -c -d -D -h -i -I -k -L -n -N -p -r -s -v -z --exclude-quiet --extension --mime-encoding --mime-type --help", values: "-P", changes: "-C --compile" },
   md5: { flags: "-p -q -r -t -x", values: "-c -s" },
   md5sum: SUM,
   sha1sum: SUM,
@@ -433,20 +438,100 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
 
 for (const [name, k] of Object.entries(MORE_READ_OPTIONS)) READ_OPTIONS[name] = k;
 
+// ---- sort (item 287b) -------------------------------------------------------------------------------------------------
+//
+// sort 2.3-Apple, as macOS 27.3 has it (`man sort`); which of its long options take their value only when it is joined
+// was tried on this Mac: `--check` does (`--check quiet` reads a file named quiet), and `--parallel`, which the manual
+// writes with no value, takes the next word. `-o` and `--output` write what it sorts into the file they name, a change
+// whose path is checked as any path is. Left out, so they ask: `-T` and `--temporary-directory`, which write its temporary
+// files into the folder they name; `--compress-program`, which runs a program; `--random-source`, which reads the file it
+// names behind an `=`; and `--files0-from`, which reads the files to sort from a file no path check reaches. A GNU system
+// has no list for it, so there every option asks.
+READ_OPTIONS.sort = {
+  flags: [
+    "-c -C -m --merge -u --unique -s -b --ignore-leading-blanks -d --dictionary-order -f --ignore-case -g",
+    "--general-numeric-sort -h --human-numeric-sort -i --ignore-nonprinting -M --month-sort -n --numeric-sort -R",
+    "--random-sort -r --reverse -V --version-sort -z --zero-terminated --debug --radixsort --mergesort --qsort --heapsort",
+    "--mmap --version --help",
+  ].join(" "),
+  values: "-S --buffer-size -k --key -t --field-separator --batch-size --parallel --sort",
+  optional: "--check",
+  outputs: "-o --output",
+};
+
 /** The programs read from their own list wherever they stand: the others here are read by their family's reading. */
 export const LISTED_READS = new Set(["cat", "ls"]);
 
-/** Whether every option of a read is on its list (item 234). A key with no list takes none. */
-export const readOptions = (key: string, args: readonly string[]) => optionsOf({ ...READ_OPTIONS[key], literal: true }, args) === null;
+/** Whether every option of a read is on its list (item 234). A key with no list takes none. An option that writes (item
+ *  287b: less's `-o`, file's `-C`, sort's `-o`) is not one a read takes, so it is not on the list for this question. */
+export const readOptions = (key: string, args: readonly string[]) => readKind(key, args) === null;
+
+/** A word of xxd longer than its option that xxd reads as `optionsOf` does: a number joined to `-c`, `-g`, `-l`, `-o` or
+ *  `-s`, or a colour joined to `-R`. */
+const XXD_JOINED = /^-([cglos](0x[0-9a-fA-F]+|[0-9]+)|R(always|auto|never))$/;
+
+/** xxd's options that take a value (its list's `values`). */
+const XXD_VALUES = new Set(["-c", "-g", "-l", "-n", "-o", "-s", "-R"]);
+
+/** xxd's words as its list reads them, or null when one asks (item 287b, the second review of #1221). xxd reads an option
+ *  by its first two letters and never bundles (tried on this Mac): `-rn` is `-r` and `-pc` is `-p` (`xxd -pc /dev/null
+ *  package.json` empties package.json, the file it writes, whose name was read as one it reads), and a value option
+ *  written longer (`-cols`, `-len`, `-name`, `-seek`) takes the next word. So a word longer than its option goes only as a
+ *  value joined to its option (`XXD_JOINED`); the help's own `-ps` asks, as it did before. xxd also stops reading options
+ *  at its first file, or at `-` for the standard input, and takes the next word as the file it writes whatever it is
+ *  (item 287b, the third review of #1221): `xxd src/a.bin -p` writes a file named `-p` (tried on this Mac). So the words
+ *  from the first file on are files, after a `--` for `optionsOf`, and one after the first that starts with `-`, but `-`
+ *  alone for the standard output, asks. A value option written apart takes the next word whatever it is, so that word is
+ *  its value, never the first file. */
+function xxdWords(args: readonly string[]): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w === "--") return [...out, ...args.slice(i)];
+    if (!w.startsWith("-") || w === "-") {
+      const files = args.slice(i);
+      return files.slice(1).some((f) => f.startsWith("-") && f !== "-") ? null : [...out, "--", ...files];
+    }
+    if (w.length > 2 && !XXD_JOINED.test(w)) return null;
+    out.push(w);
+    if (XXD_VALUES.has(w) && i + 1 < args.length) out.push(args[++i]);
+  }
+  return out;
+}
+
+/** The words a read's list reads: xxd's as `xxdWords` gives them, every other's as they are. */
+const listWords = (key: string, args: readonly string[]) => (key === "xxd" ? xxdWords(args) : [...args]);
+
+/** What a read's options make of it (item 287b): null when each is on its list and none writes, `change` when each is on
+ *  its list and one writes a file (less's `-o`, file's `-C`, sort's `-o`), `unknown` when one is not on its list. */
+export const readKind = (key: string, args: readonly string[]) => {
+  const words = listWords(key, args);
+  return words === null ? "unknown" : optionsOf({ ...READ_OPTIONS[key], literal: true }, words);
+};
 
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);
 
 /** The words of a read that are no option and no option's value, read with its list (item 234b): what it names. */
 export function readOperands(key: string, args: readonly string[]): string[] {
+  const words = listWords(key, args);
+  // words its list cannot read are each counted, so a file they write is never missed
+  if (words === null) return [...args];
   const out: string[] = [];
-  optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
+  optionsOf({ ...READ_OPTIONS[key], literal: true }, words, false, undefined, (w) => out.push(w));
   return out;
+}
+
+/** Whether a read's options set one of the flags `names`, read with its list (item 287b): as the program reads its words,
+ *  so a flag bundled with others counts (`-nd`), and one that is an option's value (`git clean -e -n`) or follows `--`
+ *  does not. None counts while an option is not on the list, since the words after it cannot be read. */
+export function readFlag(key: string, args: readonly string[], names: string): boolean {
+  const want = optionNames(names);
+  let set = false;
+  const kind = optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, undefined, (n) => {
+    if (want.has(n)) set = true;
+  });
+  return set && kind !== "unknown";
 }
 
 /** A pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …), with the `+`, `-` or space git lets stand between `%` and a

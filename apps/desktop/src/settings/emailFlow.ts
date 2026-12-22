@@ -155,6 +155,18 @@ export class EmailFlow {
     this.set({ email: text, notice: null });
   };
 
+  /** Leaving the Email box (item 370, flows/account.md): an address that is non-empty and not valid says so at once,
+   *  before Send code is pressed. An empty box says nothing on blur because the field is focused on load, so tabbing
+   *  or clicking past it without typing must not flash an error. */
+  readonly blurEmail = (): void => {
+    const s = this.state;
+    if (s.step !== "email" || s.busy !== null) return;
+    if (!s.email.trim()) return;
+    if (!normalizeEmail(s.email) && s.notice?.kind !== "badAddress") {
+      this.set({ notice: { kind: "badAddress" } });
+    }
+  };
+
   /** Typing or pasting in the Code box: only its digits are kept, at most six. */
   readonly setCode = (text: string): void => {
     if (this.state.step !== "code") return;

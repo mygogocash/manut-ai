@@ -401,6 +401,86 @@ test("answers a question with a choice or with the person's own words, each carr
   await expect(page.getByTestId("second-ask-words")).toHaveCount(0);
 });
 
+test("answers a multi-pick question and a multi-question interview with checkboxes, radios, optional Other, and single Submit (item 265b)", async ({ page }) => {
+  const multi = (over: Record<string, unknown> = {}) =>
+    ask({
+      askKind: "clarification",
+      itemId: "clarify-m1",
+      requestId: "m1",
+      title: "Which checks should run?",
+      exactAction: "",
+      multi: true,
+      options: [
+        { id: "c0", label: "Lint" },
+        { id: "c1", label: "Unit tests" },
+        { id: "other", label: "Something else (added to your picks)" },
+      ],
+      ...over,
+    });
+  await open(page, lane([text("a1", "Checking options"), multi()]));
+  await expect(page.getByTestId("second-ask-answer")).toBeDisabled();
+  await page.getByTestId("second-ask-c0").check();
+  await page.getByTestId("second-ask-words").fill("Typecheck");
+  await expect(page.getByTestId("second-ask-answer")).toBeEnabled();
+  await page.getByTestId("second-ask-answer").click();
+  await expect.poll(async () => (await kinds(page, "clarification-response")).length, { timeout: 10_000 }).toBe(1);
+  expect((await kinds(page, "clarification-response"))[0].action).toEqual({
+    kind: "clarification-response",
+    itemId: "clarify-m1",
+    requestId: "m1",
+    renderReceipt: "receipt-1",
+    presentationVersion: 1,
+    choiceIds: ["c0", "other"],
+    text: "Typecheck",
+  });
+  await publish(page, lane([text("a1", "Checking options"), ask({ askKind: "clarification", itemId: "clarify-m1", requestId: "m1", title: "Which checks should run?", exactAction: "", renderReceipt: "settled", state: "settled", options: [{ id: "answered", label: '["Lint","Typecheck"]' }] })]));
+  await expect(page.getByTestId("second-ask-settled")).toContainText("Lint");
+
+  // Multi-question interview: single-select radio (with arrow-key navigation), multi-select checkboxes + Other, and skipped free-text.
+  const interview = (over: Record<string, unknown> = {}) =>
+    ask({
+      askKind: "clarification",
+      itemId: "clarify-iv1",
+      requestId: "iv1",
+      renderReceipt: "receipt-iv1",
+      presentationVersion: 1,
+      title: "3 questions",
+      exactAction: "",
+      options: [{ id: "submit", label: "Submit" }],
+      questions: [
+        { id: "q0", question: "Which target?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "c1", label: "Production" }, { id: "other", label: "Something else" }] },
+        { id: "q1", question: "Which checks?", multi: true, options: [{ id: "c0", label: "Lint" }, { id: "c1", label: "Tests" }, { id: "other", label: "Something else (added to your picks)" }] },
+        { id: "q2", question: "Release note?", multi: false, options: [{ id: "other", label: "Your answer (optional)" }] },
+      ],
+      ...over,
+    });
+  await publish(page, lane([text("a1", "Interview"), interview()]));
+  await expect(page.getByTestId("second-ask-interview")).toBeVisible();
+  await expect(page.getByTestId("second-ask-count")).toContainText("0 of 3 answered");
+  await page.getByTestId("second-iv-q0-c0").click();
+  await page.getByTestId("second-iv-q0-c0").press("ArrowDown");
+  await expect(page.getByTestId("second-iv-q0-c1")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("second-iv-q1-c0").check();
+  await page.getByTestId("second-iv-q1-words").fill("E2E");
+  await expect(page.getByTestId("second-ask-count")).toContainText("2 of 3 answered");
+  await page.getByTestId("second-ask-submit").click();
+  await expect.poll(async () => (await kinds(page, "clarification-response")).length, { timeout: 10_000 }).toBe(2);
+  expect((await kinds(page, "clarification-response"))[1].action).toEqual({
+    kind: "clarification-response",
+    itemId: "clarify-iv1",
+    requestId: "iv1",
+    renderReceipt: "receipt-iv1",
+    presentationVersion: 1,
+    answers: [
+      { questionId: "q0", choiceIds: ["c1"], text: "" },
+      { questionId: "q1", choiceIds: ["c0", "other"], text: "E2E" },
+      { questionId: "q2", choiceIds: [], text: "" },
+    ],
+  });
+  await publish(page, lane([text("a1", "Interview"), ask({ askKind: "clarification", itemId: "clarify-iv1", requestId: "iv1", title: "3 questions", exactAction: "", renderReceipt: "settled", state: "settled", options: [{ id: "answered", label: "2 of 3" }] })]));
+  await expect(page.getByTestId("second-ask-settled")).toHaveText("Answered: 2 of 3");
+});
+
 
 test("says the answer was not taken when main refuses it, and leaves the ask to be answered again", async ({ page }) => {
   await open(page, lane([ask()]));
@@ -487,5 +567,53 @@ for (const [theme, lang] of [["dark", "en"], ["light", "en"], ["dark", "ja"]] as
     );
     await expect(page.getByTestId("second-ask-once")).toBeVisible();
     await page.screenshot({ path: join(SHOTS!, `lane-view-${theme}-${lang}.png`) });
+  });
+}
+
+for (const theme of ["dark", "light"] as const) {
+  test(`pictures: multipick and interview in ${theme}`, async ({ page }) => {
+    test.skip(!SHOTS, "set LANE_VIEW_SHOTS=<dir> to keep pictures");
+    await page.setViewportSize({ width: 1100, height: 820 });
+    await page.addInitScript((t) => (localStorage.setItem("manut.theme", t), localStorage.setItem("manut.lang", "en")), theme);
+    await open(
+      page,
+      lane(
+        [
+          text("a1", "Before I run the release, please confirm these."),
+          ask({
+            askKind: "clarification",
+            itemId: "clarify-m1",
+            requestId: "m1",
+            title: "Which checks should run?",
+            exactAction: "",
+            multi: true,
+            options: [
+              { id: "c0", label: "Lint and typecheck" },
+              { id: "c1", label: "Desktop unit tests" },
+              { id: "other", label: "Something else (added to your picks)" },
+            ],
+          }),
+          ask({
+            askKind: "clarification",
+            itemId: "clarify-iv1",
+            requestId: "iv1",
+            renderReceipt: "receipt-iv1",
+            title: "3 questions",
+            exactAction: "",
+            options: [{ id: "submit", label: "Submit" }],
+            questions: [
+              { id: "q0", question: "Which target environment?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "c1", label: "Production" }, { id: "other", label: "Something else" }] },
+              { id: "q1", question: "Which artifacts to keep?", multi: true, options: [{ id: "c0", label: "Screenshots" }, { id: "c1", label: "Trace archive" }, { id: "other", label: "Something else (added to your picks)" }] },
+              { id: "q2", question: "Release note?", multi: false, options: [{ id: "other", label: "Your answer (optional)" }] },
+            ],
+          }),
+        ],
+        { title: "Release checklist" },
+      ),
+    );
+    await page.getByTestId("second-ask-c0").check();
+    await page.getByTestId("second-iv-q0-c0").click();
+    await page.getByTestId("second-iv-q1-c0").check();
+    await page.screenshot({ path: join(SHOTS!, `lane-multipick-${theme}.png`) });
   });
 }

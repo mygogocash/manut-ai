@@ -68,9 +68,14 @@ describe("what a step does", () => {
   });
 
   it("glab mr create opens a merge request, a push as gh pr create is; any other glab is not read (item 100b)", () => {
+    const plain = read("glab mr create");
+    expect(plain).toMatchObject({ action: "push", saves: true, outside: [], say: { key: "kit.say.mr" } });
+    expect(plain.rule).toEqual({ words: ["glab", "mr", "create"], action: "push" });
+    // glab is not installed on the Mac that read the option lists (item 287b), so with any option it asks every time and
+    // is never kept as a rule, in a merge request's words still, which the chat reads to link the request it opens
     const c = read('glab mr create --title "PromptPay QR" --description "Adds a QR." --yes');
-    expect(c).toMatchObject({ action: "push", saves: true, outside: [], say: { key: "kit.say.mr" } });
-    expect(c.rule).toEqual({ words: ["glab", "mr", "create"], action: "push" });
+    expect(c).toMatchObject({ action: "live", saves: true, outside: [], say: { key: "kit.say.mr" } });
+    expect(c.rule).toBeNull();
     // an address among its words may send it to any host, and glab's other commands are not read
     for (const line of ["glab mr create --repo https://gitlab.example.com/g/p --fill", "glab mr merge 12", "glab api projects/1", "glab mr list", "glab repo delete g/p"])
       expect([line, action(line)]).toEqual([line, "unknown"]);
@@ -116,7 +121,8 @@ describe("what a step does", () => {
       expect([line, action(line)]).toEqual([line, "read"]);
     expect(action("sed -i '' 's/foo/bar/g' src/a.ts")).toBe("change");
     expect(action("sed -i 's/a/b/w x' src/a.ts")).toBe("unknown");
-    expect(action("tree -o out.txt")).toBe("change");
+    // tree takes no option since item 287b (it is not installed on the Mac that read the lists), so its `-o` asks
+    expect(action("tree -o out.txt")).toBe("unknown");
   });
 
   it("never reads git as a read when an option could run a program or point it elsewhere", () => {
@@ -229,7 +235,11 @@ describe("what a step does", () => {
   });
 
   it("calls a reading program that writes a file a change", () => {
-    for (const line of ["uniq a.txt b.txt", "xxd -r dump.hex out.bin", "xxd a.bin a.hex", "less -o log.txt a.txt", "file -C -m magic"]) expect([line, action(line)]).toEqual([line, "change"]);
+    // xxd's `-r`, which writes the bytes a dump describes, is on no list since item 287b's second review, so it asks
+    for (const line of ["uniq a.txt b.txt", "xxd -p dump.bin out.hex", "xxd a.bin a.hex", "less -o log.txt a.txt", "file -C"]) expect([line, action(line)]).toEqual([line, "change"]);
+    expect(action("xxd -r dump.hex out.bin")).toBe("unknown");
+    // file's `-m` reads the magic file it names, which is not on its list (item 287), so with it `-C` asks (item 287b)
+    expect(action("file -C -m magic")).toBe("unknown");
     expect(action("uniq in.txt .git/hooks/pre-commit")).toBe("unknown");
     expect(read("uniq a.txt /tmp/b.txt").outside).toEqual(["/tmp/b.txt"]);
     for (const line of ["uniq a.txt", "xxd a.bin", "less a.txt", "file a.png"]) expect([line, action(line)]).toEqual([line, "read"]);

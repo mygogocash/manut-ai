@@ -2,7 +2,7 @@
 // a lane started as a person's own is, its steps go in order as each turn ends, an ask makes it wait and is never answered by it,
 // a failed step and a stop end it, one run of a workflow at a time, the switch, the clock, and the lane read at Kit's most careful
 // level whatever the project's dial says.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessions } from "../sessions/sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createStore, selectAsks, type ApprovalItem, type BridgeLike } from "../state/store";
@@ -230,12 +230,14 @@ async function setup(
     sinks.get(sid)?.(ev);
     await settle();
   };
+  /** Item 272c: `ev` handed to the lane's sink, with nothing awaited after it, as the event arrives. */
+  const emitNow = (sid: string, ev: ChatEvent) => sinks.get(sid)?.(ev);
   /** The lane's turn for its step: it starts, and ends as `outcome` says. */
   const turn = async (sid: string, outcome = "done", error?: string) => {
     await emit(sid, { event: "turn.start" });
     await emit(sid, { event: "turn.end", outcome, ...(error ? { error } : {}) });
   };
-  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, shell, host: folder, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
+  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, emitNow, turn, settle, storage, files, allow, projects, checked, starts, shell, host: folder, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
 }
 
 beforeEach(() => {
@@ -1230,6 +1232,210 @@ describe("a run that survives a restart (item 272)", () => {
     expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_unsure", reached: 2, done: 1 });
   });
 
+  describe("an ask that only reads inside the lane (item 272c)", () => {
+    const RUNS_KEY = "manut.workflows.runs";
+    const BARRED_KEY = "manut.workflows.barred";
+    const choices = ["deny", "once", "session"];
+    /** Asks as the shell sends them from the lane: the agent's own tool call (`tool`) beside the words for the person. */
+    const readAsk = (request_id: string, path: string) => ({ event: "approval.request", request_id, title: "Allow Read?", command: path, cwd: LANE, choices, tool: { kind: "read", name: "Read", paths: [path], cwd: LANE } });
+    const cmdAsk = (request_id: string, line: string) => ({ event: "approval.request", request_id, title: "Run this command?", command: line, cwd: LANE, choices, tool: { kind: "command", name: "Bash", line, cwd: LANE } });
+    const editAsk = (request_id: string, path: string) => ({ event: "approval.request", request_id, title: `Allow Edit to change ${path}?`, command: "", cwd: LANE, choices, tool: { kind: "edit", name: "Edit", paths: [path], cwd: LANE } });
+    const approved = (t: T) => t.inputs.filter((i) => i.kind === "approve").map((i) => (i as { request_id: string }).request_id);
+    /** The run as a restart would read it. */
+    const stored = (t: T) => JSON.parse(t.storage.get(RUNS_KEY) ?? "[]")[0] as { asked?: number; state: string };
+    /** A run of three steps whose first ended done and whose second was sent and made `asks` when the app closed. */
+    const inStep2 = async (asks: ChatEvent[]) => {
+      const t = await setup();
+      await t.wf.runNow("nightly.json");
+      await t.settle();
+      const sid = t.live()!.session!;
+      await t.turn(sid);
+      await t.emit(sid, { event: "turn.start" });
+      for (const a of asks) await t.emit(sid, a);
+      return { t, sid };
+    };
+    const restart = async (t: T, sid: string, over: Partial<SavedSession> = {}) => {
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, over)] });
+      await t2.settle();
+      return t2;
+    };
+
+    it("does not count a read of the lane's own files: after a restart the step is sent again, as one that never asked", async () => {
+      const { t, sid } = await inStep2([readAsk("h1", "src/app.ts"), cmdAsk("h2", "rg -n TODO src")]);
+      // Kit's dial let both reads go alone, and neither became the step's marker
+      expect(approved(t)).toEqual(["h1", "h2"]);
+      expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1 });
+      expect(t.runs()[0].asked).toBeUndefined();
+      expect(stored(t).asked).toBeUndefined();
+      const t2 = await restart(t, sid);
+      expect(t2.sent).toEqual(["Fix what fails."]);
+      expect(t2.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, resumed: 1 });
+    });
+
+    it("counts every other ask as it arrives, and never sends that step again after a restart", async () => {
+      const counted: [string, ChatEvent][] = [
+        // Kit's dial lets the tests go alone, but they run the project's own code
+        ["a check", cmdAsk("x", "pnpm test")],
+        ["an edit", editAsk("x", "src/app.ts")],
+        ["a command that writes a file", cmdAsk("x", "cat src/app.ts > src/copy.ts")],
+        ["a push", cmdAsk("x", "git push")],
+        ["a request to another computer", cmdAsk("x", "curl https://example.com/hook")],
+        ["a read in the developer's own folder", readAsk("x", `${DEV}/src/app.ts`)],
+        ["a read outside the project", readAsk("x", "/etc/hosts")],
+        ["a file that looks like it holds keys", readAsk("x", ".env")],
+        ["a git step the person's settings decide", cmdAsk("x", "git status")],
+        ["an MCP server's tool", { event: "approval.request", request_id: "x", title: "Allow post_message?", command: "#general", cwd: LANE, choices, tool: { kind: "other", name: "mcp__slack__post_message", server: "slack" } }],
+        ["an ask with no tool", { event: "approval.request", request_id: "x", title: "Allow Read?", command: "src/app.ts", cwd: LANE, choices }],
+        ["a tool the shell could not read whole", { ...readAsk("x", "src/app.ts"), tool: { kind: "read", name: "Read", paths: "src/app.ts", cwd: LANE } }],
+        ["a kind of the connected runtime's", { ...readAsk("x", "src/app.ts"), kind: "money" }],
+      ];
+      for (const [what, ask] of counted) {
+        const { t, sid } = await inStep2([ask]);
+        expect(t.runs()[0].asked, what).toBe(2);
+        expect(stored(t).asked, what).toBe(2);
+        const t2 = await restart(t, sid);
+        expect(t2.sent, what).toEqual([]);
+        expect(t2.runs()[0], what).toMatchObject({ state: "stopped", why: "resume_asked", reached: 2, done: 1 });
+      }
+    });
+
+    it("stores a counted ask's marker in the very task the ask arrives in, with nothing awaited, and none for a read", async () => {
+      const { t, sid } = await inStep2([]);
+      t.emitNow(sid, readAsk("h1", "src/app.ts"));
+      expect(stored(t).asked).toBeUndefined();
+      t.emitNow(sid, cmdAsk("x1", "pnpm test"));
+      // read back at once: a person's answer, or one the dial gives after a wait (a commit, a git step), comes only after this
+      expect(stored(t).asked).toBe(2);
+      await t.settle();
+      expect(approved(t)).toEqual(["h1", "x1"]);
+    });
+
+    it("counts a read when the run cannot tell which lane's chat it came from", async () => {
+      const { t, sid } = await inStep2([]);
+      // nothing names the lane's chat, so nothing says which folders Kit's dial follows the shell into: the read counts
+      const key = vi.spyOn(t.ss, "chatKey").mockReturnValue(null);
+      t.emitNow(sid, readAsk("h1", "src/app.ts"));
+      key.mockRestore();
+      expect(stored(t).asked).toBe(2);
+      await t.settle();
+      // Kit's dial still let the read go alone: this item only decides what the run counts
+      expect(approved(t)).toEqual(["h1"]);
+      expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, asked: 2 });
+    });
+
+    it("counts a read when looking up the lane throws, and still stores the marker", async () => {
+      const { t, sid } = await inStep2([]);
+      // a sessions store that throws as the run looks up the lane has said nothing about it: the read counts, as an unknown lane's does
+      const key = vi.spyOn(t.ss, "chatKey").mockImplementation(() => {
+        throw new Error("a store being taken down");
+      });
+      t.emitNow(sid, readAsk("h1", "src/app.ts"));
+      key.mockRestore();
+      expect(stored(t).asked).toBe(2);
+      await t.settle();
+      expect(approved(t)).toEqual(["h1"]);
+      expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, asked: 2 });
+    });
+
+    it("counts a step whose read was followed by an ask that counts, and a later read does not take the marker away", async () => {
+      const { t, sid } = await inStep2([readAsk("h1", "src/app.ts"), cmdAsk("x1", "pnpm add qrcode"), cmdAsk("h2", "cat README.md")]);
+      expect(t.runs()[0].asked).toBe(2);
+      expect(stored(t).asked).toBe(2);
+      const t2 = await restart(t, sid);
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    });
+
+    it("counts a read once an earlier command may have left the lane's shell in a folder nobody can name", async () => {
+      const t = await setup();
+      await t.wf.runNow("nightly.json");
+      await t.settle();
+      const sid = t.live()!.session!;
+      // step 1 reads a script into the shell, which may move it anywhere (Kit's dial follows the shell's folder from then on)
+      await t.emit(sid, { event: "turn.start" });
+      await t.emit(sid, cmdAsk("x1", "source ./env.sh"));
+      await t.emit(sid, { event: "approval.resolved", request_id: "x1", choice: "once" });
+      await t.emit(sid, { event: "turn.end", outcome: "done" });
+      // step 2's read names a file from the ask's own folder, but the shell may be elsewhere, so the dial does not let it go alone
+      await t.emit(sid, { event: "turn.start" });
+      await t.emit(sid, cmdAsk("h1", "cat src/app.ts"));
+      expect(approved(t)).toEqual([]);
+      expect(t.runs()[0]).toMatchObject({ reached: 2, done: 1, asked: 2 });
+    });
+
+    it("keeps an earlier step's marker as that step's: a later step that only read is sent again", async () => {
+      const t = await setup();
+      await t.wf.runNow("nightly.json");
+      await t.settle();
+      const sid = t.live()!.session!;
+      await t.emit(sid, { event: "turn.start" });
+      await t.emit(sid, editAsk("x1", "src/app.ts"));
+      await t.emit(sid, { event: "approval.resolved", request_id: "x1", choice: "once" });
+      await t.emit(sid, { event: "turn.end", outcome: "done" });
+      await t.emit(sid, { event: "turn.start" });
+      await t.emit(sid, readAsk("h1", "src/app.ts"));
+      expect(t.runs()[0]).toMatchObject({ reached: 2, done: 1, asked: 1 });
+      const t2 = await restart(t, sid);
+      expect(t2.sent).toEqual(["Fix what fails."]);
+    });
+
+    it("ends and bars the run when the storage does not keep a counted ask's marker", async () => {
+      const { t, sid } = await inStep2([]);
+      const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: () => void } }).localStorage;
+      const keep = ls.setItem;
+      // a full storage refuses the runs list and every removal, but keeps the tiny barred key
+      ls.setItem = (k, v) => {
+        if (k !== BARRED_KEY) throw new Error("quota");
+        keep(k, v);
+      };
+      ls.removeItem = () => {
+        throw new Error("denied");
+      };
+      await t.emit(sid, cmdAsk("x1", "pnpm test"));
+      expect(t.live()).toBeUndefined();
+      expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+      expect(JSON.parse(t.storage.get(BARRED_KEY)!)).toEqual([t.runs()[0].id]);
+      // the stored record still reads as a running step that never asked: the barred key is what stops a restart
+      expect(stored(t)).toMatchObject({ state: "running" });
+      expect(stored(t).asked).toBeUndefined();
+      const t2 = await restart(t, sid);
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    });
+
+    it("writes nothing for a read, so a storage that refuses every write neither bars nor ends the run", async () => {
+      const { t, sid } = await inStep2([]);
+      const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+      const tried: string[] = [];
+      ls.setItem = (k) => {
+        tried.push(k);
+        throw new Error("quota");
+      };
+      await t.emit(sid, readAsk("h1", "src/app.ts"));
+      expect(tried.filter((k) => k.startsWith("manut.workflows"))).toEqual([]);
+      expect(t.storage.get(BARRED_KEY)).toBeUndefined();
+      expect(t.live()).toMatchObject({ step: 1 });
+      expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1 });
+      expect(t.runs()[0].asked).toBeUndefined();
+    });
+
+    it("leaves a step in flight in a lane the terminal helper kept unsent, though its only ask was a read (resume_unsure)", async () => {
+      const { t, sid } = await inStep2([readAsk("h1", "src/app.ts")]);
+      expect(stored(t).asked).toBeUndefined();
+      const t2 = await restart(t, sid, { daemonKept: true });
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_unsure", reached: 2, done: 1 });
+    });
+
+    it("still stops a run whose stored record marks its step as asked, as an app before this item wrote it", async () => {
+      const { t, sid } = await inStep2([readAsk("h1", "src/app.ts")]);
+      t.storage.set(RUNS_KEY, JSON.stringify(t.runs().map((r) => ({ ...r, asked: 2 }))));
+      const t2 = await restart(t, sid);
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked", reached: 2, done: 1 });
+    });
+  });
+
   describe("Go on from the next step (item 272b)", () => {
     it("goes on from the step after the one that asked, which is never sent again", async () => {
       const { t, sid } = await closedInStep2(true);
@@ -1946,6 +2152,9 @@ describe("steps that ask, wait or choose (item 273)", () => {
 });
 
 describe("a workflow's own level (item 273)", () => {
+  // The change each case asks is `mkdir src/qr`, with no option: `kitAsks.ts` reads the tools as GNU's on a Linux machine
+  // (`gnuHere`, from `navigator.platform`), where a file program takes no option since item 287b, so `mkdir -p` would ask
+  // on CI's Linux runner and go alone on a Mac. These cases are about the level, not the platform.
   const ask = (request_id: string, command: string) => ({ event: "approval.request", request_id, title: "Run this command?", command, cwd: LANE, choices: ["deny", "once", "session"] });
   const approvals = (t: Awaited<ReturnType<typeof setup>>) => t.inputs.filter((i) => i.kind === "approve").map((i) => (i as { request_id: string }).request_id);
 
@@ -1957,7 +2166,7 @@ describe("a workflow's own level (item 273)", () => {
     const sid = t.live()!.session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", workflowLevel: "edits_and_safe_commands" });
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     // an install is above its level, and the project's kept rule for it is not the lane's
     await t.emit(sid, ask("w2", "pnpm add qrcode"));
     expect(approvals(t)).toEqual(["w1"]);
@@ -1970,7 +2179,7 @@ describe("a workflow's own level (item 273)", () => {
     await t.settle();
     const sid = t.live()!.session!;
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     expect(approvals(t)).toEqual([]);
   });
 
@@ -1982,7 +2191,7 @@ describe("a workflow's own level (item 273)", () => {
     const sid = t.live()!.session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)?.workflowLevel).toBeUndefined();
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     expect(approvals(t)).toEqual([]);
   });
 });

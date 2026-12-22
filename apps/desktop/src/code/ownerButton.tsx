@@ -8,7 +8,7 @@
 // again". Never because time has passed: time only takes the button back, through one local timer set for the moment the read the
 // button came from turns `PULLS_MAX_AGE` old, which draws the line again from that read and asks the host for nothing.
 import { Button } from "@manut/ui-kit";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { readReady, readyFailed, readyFor, shouldReadReady, usePullsVersion, type LanePull, type ReadyRead } from "../tasks/pulls";
@@ -48,34 +48,58 @@ export function useOwnerRead(pull: LanePull | null, host: TaskHost = taskHost())
   const [told, setTold] = useState<number | null>(null);
   const want = source ? `${source}:${repo}#${number}` : "";
   const known = account?.for === want ? account : null;
+  const accountGen = useRef({ n: 0 });
 
-  // the account gh acts as, asked once for each request the lane shows (the shell keeps gh's answer)
-  useEffect(() => {
-    if (!source) return;
-    let live = true;
-    const set = (id: string | undefined) => live && setAccount({ for: want, id });
-    if (source !== "github") set(undefined);
-    else void host.ghAccounts().then((a) => set(activeAccount(source, a)), () => set(undefined));
-    return () => {
-      live = false;
-    };
-  }, [host, source, want]);
-
-  const read = useCallback(
-    (now: number) => {
-      if (source && known) void readReady(host, source, repo, number, now, known.id);
+  // Ask which account gh acts as, guarded by a generation ref so a late answer after unmount, request switch or a newer check is dropped.
+  const askAccount = useCallback(
+    (fresh: boolean, onKnown?: (id: string | undefined) => void) => {
+      if (!source) return;
+      const box = accountGen.current;
+      const my = ++box.n;
+      const apply = (id: string | undefined) => {
+        if (box.n !== my) return;
+        setAccount((prev) => (prev?.for === want && prev.id === id ? prev : { for: want, id }));
+        onKnown?.(id);
+      };
+      if (source !== "github") {
+        apply(undefined);
+        return;
+      }
+      void host.ghAccounts(fresh).then(
+        (a) => apply(activeAccount(source, a)),
+        () => apply(undefined),
+      );
     },
-    [host, source, repo, number, known],
+    [host, source, want],
   );
 
-  // a request the lane shows with no read of it (or an old one) is read; the limit makes a second lane's ask a no-op
-  useEffect(() => read(Date.now()), [read]);
+  // the account gh acts as, asked once when the request changes (and invalidated on unmount or switch)
+  useEffect(() => {
+    const box = accountGen.current;
+    askAccount(false);
+    return () => {
+      box.n++;
+    };
+  }, [askAccount]);
 
-  // the lane's window is back: read again, under the same limit
+  const read = useCallback(
+    (now: number, id: string | undefined = known?.id) => {
+      if (source) void readReady(host, source, repo, number, now, id);
+    },
+    [host, source, repo, number, known?.id],
+  );
+
+  // a request the lane shows with no read of it (or an old one) is read once the account is known
+  useEffect(() => {
+    if (known) read(Date.now(), known.id);
+  }, [known, read]);
+
+  // the lane's window is back: ask for the active account again (fresh) and read again under the same limit
   useEffect(() => {
     if (!source) return;
     const back = () => {
-      if (document.visibilityState !== "hidden") read(Date.now());
+      if (document.visibilityState === "hidden") return;
+      askAccount(true, (id) => read(Date.now(), id));
     };
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
@@ -83,7 +107,7 @@ export function useOwnerRead(pull: LanePull | null, host: TaskHost = taskHost())
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [source, read]);
+  }, [source, askAccount, read]);
 
   const check = useCallback(() => {
     if (!source || !known) return;

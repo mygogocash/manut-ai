@@ -5,7 +5,7 @@
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
 import { openTransition, decideTransition, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
-import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, pick as pickFact, propose, remember as rememberFact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
+import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, notUsedReason, pick as pickFact, propose, remember as rememberFact, type Fact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
 import { cacheKey, encodeSnapshot, NoKeychain, openFile, sealFile, type CacheStore } from "./cache";
 import { TICKET_PROTOCOL, type FeedSocket } from "./feed";
@@ -694,6 +694,10 @@ export interface ServedShops {
   /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
    *  note to Buddy, which the API gives the model and does not keep; `sentOnFrom`: the title the API gives the model as the mark) */
   chatAnswer: (text: string, sent: { note?: string; sentOnFrom?: string }) => { text: string; stopReason?: string };
+  /** Optional refusal for `POST /v1/chat/threads/rename`; null to succeed. */
+  chatRenameRefusal: FakeAnswer | null;
+  /** Optional short title returned by `POST /v1/chat/threads/title` (null returns `{ generated: false }`). */
+  chatTitle: ((thread: FakeChatThread) => string | null) | null;
 }
 
 /** One conversation as apps/api's chat keeps it (chat-store.ts), its times as the API answers them. */
@@ -702,6 +706,8 @@ export interface FakeChatThread {
   title: string;
   createdAt: string;
   updatedAt: string;
+  titleCustom?: true;
+  titleGenerated?: true;
   messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
     file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number } }[];
 }
@@ -845,6 +851,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chatModelRefusal: null,
     seedChat: () => undefined,
     chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
+    chatRenameRefusal: null,
+    chatTitle: null,
   };
   /** The shop a shop-session request is for, or the 401 to answer; null when the bearer is not a shop session. */
   const shopOf = (req: Recorded): { shop: string; role: "owner" | "helper" } | FakeAnswer | null => {
@@ -933,8 +941,28 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
       owned(req, (_shop, w) => {
         const routine = w.routines.find((r) => r.id === (req.body as { routineId?: unknown })?.routineId);
         if (!routine) return { status: 404, json: { error: "not_found" } };
-        routine.paused = paused;
+        if (!paused && typeof routine.member === "string" && !w.team.members.includes(routine.member)) {
+          return { status: 409, json: { error: "member_off" } };
+        }
+        if (routine.paused !== paused) {
+          routine.paused = paused;
+          delete routine.pausedReason;
+        }
         if (paused) routine.next = null;
+        else if (routine.next === null && routine.trigger && (routine.trigger as { kind?: string }).kind !== "stockBelow") {
+          const built = createRoutine({
+            id: String(routine.id),
+            name: String(routine.name),
+            action: routine.action as ActionKind,
+            trigger: routine.trigger as Trigger,
+            timeZone: String(routine.timeZone),
+            asksFirst: Boolean(routine.asksFirst),
+          });
+          if (built.ok) {
+            const next = nextRun(built.routine, now());
+            routine.next = next === null ? null : iso(next);
+          }
+        }
         return { status: 200, json: { routine } };
       }),
     );
@@ -1072,8 +1100,14 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
 }
 
 /** What apps/api's `memory.ts` answers a session: its own shop's facts (`GET /v1/memory`) and the owner's four changes, each a body of
- *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. */
+ *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. A fact whose words look private, kept
+ *  from before item 364, carries `notUsed` with the reason on the way out (item 378), as the API adds it, and the record is left as
+ *  it was. */
 function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
+  const shown = (f: Fact) => {
+    const reason = notUsedReason(f);
+    return reason ? { ...f, notUsed: reason } : f;
+  };
   const STATUS: Record<string, number> = {
     invalid_text: 400, looks_like_password: 400, looks_like_card_number: 400, looks_like_id_number: 400, invalid_source: 400,
     not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409,
@@ -1084,11 +1118,11 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
   api.on("GET", "/v1/memory", (req) =>
     owned(req, (shop) => {
       const state = stateOf(shop);
-      return { status: 200, json: { tenant: shop, facts: state.facts, forgottenCount: state.forgotten.length } };
+      return { status: 200, json: { tenant: shop, facts: state.facts.map(shown), forgottenCount: state.forgotten.length } };
     }),
   );
   type Done = { ok: true; state: MemoryState; reply: unknown } | { ok: false; reason: string };
-  const fact = (r: Result): Done => (r.ok ? { ok: true, state: r.state, reply: r.fact } : { ok: false, reason: r.reason });
+  const fact = (r: Result): Done => (r.ok ? { ok: true, state: r.state, reply: shown(r.fact) } : { ok: false, reason: r.reason });
   const change = (path: string, keys: readonly string[], run: (state: MemoryState, body: Record<string, unknown>) => Done) =>
     api.on("POST", path, (req) =>
       owned(req, (shop) => {
@@ -1106,7 +1140,7 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
   // "Which is right?" (item 237w): answers both sides, as the API does.
   change("/v1/memory/pick", ["id"], (state, body) => {
     const r = pickFact(state, body.id as string, now());
-    return r.ok ? { ok: true, state: r.state, reply: { fact: r.fact, overruled: r.overruled } } : { ok: false, reason: r.reason };
+    return r.ok ? { ok: true, state: r.state, reply: { fact: shown(r.fact), overruled: shown(r.overruled) } } : { ok: false, reason: r.reason };
   });
   change("/v1/memory/correct", ["id", "text"], (state, body) => fact(correctFact(state, body.id as string, body.text as string, now())));
   const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
@@ -1365,6 +1399,40 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     threads.splice(at, 1);
     return { status: 200, json: { id: body.id } };
   }));
+  api.on("POST", "/v1/chat/threads/rename", (req) => owned(req, (shop) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !("id" in body) || !("title" in body) ||
+        !Object.keys(body).every((k) => k === "id" || k === "title" || k === "expectedShop") ||
+        typeof body.id !== "string" || typeof body.title !== "string") {
+      return { status: 400, json: { error: "invalid_request" } };
+    }
+    if ("expectedShop" in body && body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+    const trimmed = body.title.trim();
+    if (!trimmed || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(trimmed)) return { status: 400, json: { error: "invalid_title" } };
+    if ([...trimmed].length > 80) return { status: 400, json: { error: "title_too_long", maxChars: 80 } };
+    if (served.chatRenameRefusal) return served.chatRenameRefusal;
+    const c = served.chat[shop]?.find((x) => x.id === body.id);
+    if (!c) return { status: 404, json: { error: "thread_not_found" } };
+    c.title = trimmed;
+    c.titleCustom = true;
+    return { status: 200, json: { thread: { ...view(c), titleCustom: true } } };
+  }));
+  api.on("POST", "/v1/chat/threads/title", (req) => owned(req, (shop) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !("id" in body) ||
+        !Object.keys(body).every((k) => k === "id" || k === "expectedShop") || typeof body.id !== "string") {
+      return { status: 400, json: { error: "invalid_request" } };
+    }
+    if ("expectedShop" in body && body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+    const c = served.chat[shop]?.find((x) => x.id === body.id);
+    if (!c) return { status: 404, json: { error: "thread_not_found" } };
+    if (c.titleCustom || c.titleGenerated) return { status: 200, json: { thread: view(c), generated: false } };
+    c.titleGenerated = true;
+    const next = served.chatTitle?.(c)?.trim() ?? "";
+    if (!next) return { status: 200, json: { thread: view(c), generated: false } };
+    c.title = next;
+    return { status: 200, json: { thread: view(c), generated: true } };
+  }));
 }
 
 const WORK: Record<string, readonly ActionKind[]> = { nam: ["reply"], pim: ["draft", "send"], ton: ["brief", "draft", "send", "pay", "delete"] };
@@ -1374,16 +1442,21 @@ const WORK: Record<string, readonly ActionKind[]> = { nam: ["reply"], pim: ["dra
  *  and a routine that is not there is 404. */
 function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void {
   let made = 0;
+  const createIdsByShop = new Map<string, { id: string; routineId: string; fingerprint: string }[]>();
   api.on("POST", "/v1/routines", (req) =>
-    owned(req, (_shop, w) => {
+    owned(req, (shop, w) => {
       const body = req.body;
-      const FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+      const FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
       if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).every((k) => FIELDS.includes(k))) return { status: 400, json: { error: "invalid_request" } };
       const input = body as Record<string, unknown>;
       if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") return { status: 400, json: { error: "invalid_request" } };
-      made += 1;
+      if (Object.hasOwn(input, "draft") && input.draft !== true) return { status: 400, json: { error: "invalid_request" } };
+      if (Object.hasOwn(input, "createId") && (typeof input.createId !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(input.createId))) {
+        return { status: 400, json: { error: "invalid_request" } };
+      }
+      const isDraft = input.draft === true;
       const built = createRoutine({
-        id: `rt-made-${String(made).padStart(4, "0")}`,
+        id: `rt-made-${String(made + 1).padStart(4, "0")}`,
         name: input.name as string,
         action: input.action as ActionKind,
         trigger: input.trigger as Trigger,
@@ -1395,13 +1468,48 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       const member = input.member === undefined ? (routine.action === "reply" ? "nam" : "ton") : input.member;
       if (typeof member !== "string" || !(member in WORK)) return { status: 400, json: { error: "unknown_member" } };
       if (!WORK[member].includes(routine.action)) return { status: 400, json: { error: "wrong_member" } };
+      const createId = typeof input.createId === "string" ? input.createId : undefined;
+      const canonicalTrigger =
+        routine.trigger.kind === "weekly"
+          ? { kind: "weekly", weekdays: [...new Set(routine.trigger.weekdays)].sort((a, b) => a - b), at: routine.trigger.at }
+          : routine.trigger.kind === "daily"
+            ? { kind: "daily", at: routine.trigger.at }
+            : routine.trigger.kind === "monthly"
+              ? { kind: "monthly", day: routine.trigger.day, at: routine.trigger.at }
+              : routine.trigger.kind === "window"
+                ? { kind: "window", from: routine.trigger.from, to: routine.trigger.to }
+                : { kind: "stockBelow", threshold: routine.trigger.threshold };
+      const fingerprint = JSON.stringify({
+        name: routine.name,
+        action: routine.action,
+        trigger: canonicalTrigger,
+        timeZone: routine.timeZone,
+        asksFirst: routine.asksFirst,
+        member,
+        paused: isDraft,
+        pausedReason: isDraft ? "draft" : null,
+      });
+      if (createId !== undefined) {
+        const records = createIdsByShop.get(shop) ?? [];
+        const prior = records.find((r) => r.id === createId);
+        if (prior) {
+          if (prior.fingerprint === fingerprint) {
+            const existing = w.routines.find((r) => r.id === prior.routineId);
+            if (existing) return { status: 200, json: { routine: existing } };
+          }
+          return { status: 409, json: { error: "create_id_reused" } };
+        }
+      }
       if (w.routines.length >= 50) return { status: 409, json: { error: "full" } };
-      const next = nextRun(routine, now());
+      made += 1;
+      const next = isDraft ? null : nextRun(routine, now());
       const view: Record<string, unknown> = {
         ...routine,
         member,
         when: describeTrigger(routine),
-        paused: false,
+        paused: isDraft,
+        ...(isDraft ? { pausedReason: "draft" } : {}),
+        ...(createId !== undefined ? { createId } : {}),
         next: next === null ? null : iso(next),
         ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" } : {}),
         createdAt: iso(now()),
@@ -1410,6 +1518,10 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
         allowable: routine.action === "reply" && routine.trigger.kind === "window" && routine.trigger.from > routine.trigger.to,
       };
       w.routines.push(view);
+      if (createId !== undefined) {
+        const records = [...(createIdsByShop.get(shop) ?? []), { id: createId, routineId: routine.id, fingerprint }].slice(-32);
+        createIdsByShop.set(shop, records);
+      }
       return { status: 200, json: { routine: view } };
     }),
   );

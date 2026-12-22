@@ -9,14 +9,18 @@
 // The open item's menu (item 237q2; the board's row menu) holds Rename, Download and Delete…. It sits on the open item, not on
 // the row: a row is an option of a listbox, which holds no button of its own. Rename and Delete… are offered only for an item the
 // person may change (`changeable`); Delete… shows the removal ask in the canvas (madeChanges.ts does the work).
+import { Button, Tag, TextLink } from "@manut/ui-kit";
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
+import type { ArtifactLink } from "../runtime/artifacts";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem } from "../runtime/made";
 import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
+import { sizeText } from "./artifacts";
 import { filterMade, latestEvent, type MadeChip, type MadeState } from "./made";
 import type { ChangeNote, ChangeState } from "./madeChanges";
+import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
 /** How many rows keep the list's shape while it is read (the board's "Five skeleton rows"). */
@@ -48,6 +52,25 @@ export interface MadeViewProps {
   onAsk: () => void;
   /** the open item's Rename, Download and Delete (item 237q2); absent draws no menu */
   changes?: ChangeProps;
+  /** live artifact links on made items and their inline Stop sharing ask (item 1132b); absent draws no sharing marks */
+  links?: MadeLinksProps;
+}
+
+export interface MadeLinksProps {
+  state: MadeLinksState;
+  offline: boolean;
+  /** true when another ask on the page is open, so two asks never open at once */
+  otherAskOpen: boolean;
+  stop: LinkStopState | null;
+  copiedLink: string | null;
+  notice: LinkNotice;
+  onRetryLinks: () => void;
+  onOpenSharing: () => void;
+  onOpenLink: (link: ArtifactLink) => void;
+  onCopyLink: (link: ArtifactLink) => void;
+  onStartStop: (item: MadeItem, link: ArtifactLink) => void;
+  onConfirmStop: () => void;
+  onCancelStop: () => void;
 }
 
 export interface ChangeProps {
@@ -72,10 +95,23 @@ export function menuLines(item: MadeItem): MenuLine[] {
 const LINE_ICON = { rename: "pencil", download: "arrow-down-to-line", delete: "trash" } as const;
 
 /** The open item's menu button and its menu. Esc, a choice and Tab close it; Esc gives focus back to the button. */
-function ItemMenu({ item, c, button }: { item: MadeItem; c: ChangeProps; button: React.RefObject<HTMLButtonElement | null> }) {
+function ItemMenu({
+  item,
+  c,
+  button,
+  held = false,
+}: {
+  item: MadeItem;
+  c: ChangeProps;
+  button: React.RefObject<HTMLButtonElement | null>;
+  held?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const lines = menuLines(item);
+  useEffect(() => {
+    if (held) setOpen(false);
+  }, [held]);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLElement>("button")?.focus();
@@ -86,8 +122,9 @@ function ItemMenu({ item, c, button }: { item: MadeItem; c: ChangeProps; button:
     return () => document.removeEventListener("mousedown", onDown);
   }, [open, button]);
   if (lines.length === 0) return null;
-  const busy = c.state.kind !== "idle";
+  const busy = c.state.kind !== "idle" || held;
   const pick = (line: MenuLine) => {
+    if (busy) return;
     setOpen(false);
     if (line === "rename") c.onRename(item);
     else if (line === "download") {
@@ -287,7 +324,239 @@ export const madeFocusAfterDelete = (): HTMLElement | null => {
     at('[data-testid="made-more"]:not([disabled])') ?? at('[data-testid="made-chip"][aria-checked="true"]') ?? at('[data-testid="made"]');
 };
 
-function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean }) {
+/** The inline removal ask for one live link of a made item (item 1132b): names the item and when the link was shared,
+ *  states that the item itself is kept, starts focus on Keep it, moves focus to Try again on refusal/error, and handles Esc
+ *  without closing the canvas behind it. */
+function LinkStopAsk({
+  stop,
+  when,
+  offline,
+  onConfirm,
+  onCancel,
+}: {
+  stop: LinkStopState;
+  when: string;
+  offline: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const askRef = useRef<HTMLDivElement>(null);
+  const title = t("made.links.stopAskTitle", { title: stop.madeTitle, when });
+  const bodyId = `made-link-stop-body-${stop.link.id}`;
+  useEffect(() => {
+    askRef.current?.querySelector<HTMLButtonElement>('[data-testid="made-link-stop-no"]')?.focus();
+  }, []);
+  useEffect(() => {
+    if (stop.phase === "error") {
+      askRef.current?.querySelector<HTMLButtonElement>('[data-testid="made-link-stop-retry"]')?.focus();
+    }
+  }, [stop.phase, stop.errorCount]);
+  const busy = stop.phase === "busy";
+  return (
+    <div
+      ref={askRef}
+      tabIndex={-1}
+      className="art-ask made-link-ask"
+      role="alertdialog"
+      aria-modal="false"
+      aria-label={title}
+      aria-describedby={bodyId}
+      data-testid="made-link-ask"
+      data-link-id={stop.link.id}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!busy) onCancel();
+      }}
+    >
+      <b>{title}</b>
+      <p className="art-warn" id={bodyId} data-testid="made-link-ask-body">
+        {t("made.links.stopAskBody")}
+      </p>
+      <div className="art-btns">
+        {stop.phase === "error" ? (
+          <Button
+            kind="danger"
+            why={offline ? t("shr.offline") : undefined}
+            onClick={() => {
+              askRef.current?.focus();
+              onConfirm();
+            }}
+            testId="made-link-stop-retry"
+          >
+            {t("made.retry")}
+          </Button>
+        ) : (
+          <Button
+            kind="danger"
+            why={offline ? t("shr.offline") : undefined}
+            busy={busy}
+            busyLabel={t("shr.stopping")}
+            onClick={() => {
+              askRef.current?.focus();
+              onConfirm();
+            }}
+            testId="made-link-stop-yes"
+          >
+            {t("shr.stop")}
+          </Button>
+        )}
+        <Button
+          kind="secondary"
+          disabled={busy}
+          onClick={() => {
+            askRef.current?.focus();
+            onCancel();
+          }}
+          testId="made-link-stop-no"
+        >
+          {t("shr.keep")}
+        </Button>
+      </div>
+      {stop.error && (
+        <p className="art-msg err" data-testid="made-link-stop-err">
+          {stop.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The Shared section on an open made item (item 1132b): lists every live link pointing to this item, shows who can open it
+ *  and that it stays open until stopped, marks links whose item changed after sharing, and offers Open, Copy link and Stop
+ *  sharing using the shared UI kit controls. Restores focus to the row's Stop sharing button (or a safe fallback) on close. */
+function SharedSection({
+  item,
+  nowMs,
+  links,
+  readyLinks,
+}: {
+  item: MadeItem;
+  nowMs: number;
+  links: MadeLinksProps;
+  readyLinks: Extract<MadeLinksState, { kind: "ready" }> | null;
+}) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const itemLinks = readyLinks ? linksOf(readyLinks.links, item.id) : [];
+  const activeStop = links.stop && links.stop.madeId === item.id ? links.stop : null;
+  const wasStop = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = wasStop.current;
+    const cur = activeStop ? activeStop.link.id : null;
+    wasStop.current = cur;
+    if (prev !== null && cur === null) {
+      const same = sectionRef.current?.querySelector<HTMLButtonElement>(
+        `[data-link-id="${CSS.escape(prev)}"] [data-testid="made-link-stop"]`,
+      );
+      const next =
+        same
+        ?? sectionRef.current?.querySelector<HTMLButtonElement>('[data-testid="made-link-stop"]')
+        ?? document.querySelector<HTMLElement>('[data-testid="made-share"]')
+        ?? document.querySelector<HTMLElement>('[data-testid="made-close"]')
+        ?? madeFocusFallback();
+      next?.focus();
+    }
+  }, [activeStop]);
+
+  if (itemLinks.length === 0 && !activeStop) return null;
+  const lastKnown = Boolean(readyLinks?.lastKnown);
+
+  return (
+    <section ref={sectionRef} className="made-shared" aria-labelledby="made-shared-h" data-testid="made-shared">
+      <div className="made-shared-head">
+        <h3 className="made-shared-title" id="made-shared-h">
+          {t("made.links.heading")}
+        </h3>
+        {lastKnown && (
+          <Tag tone="wait" testId="made-shared-last-known">
+            {t("made.links.lastKnown")}
+          </Tag>
+        )}
+      </div>
+      {links.offline && (
+        <p className="l2 made-shared-offline" data-testid="made-shared-offline">
+          {t("made.links.offlineNote")}
+        </p>
+      )}
+      <dl className="made-shared-facts" data-testid="made-shared-facts">
+        <dt>{t("shr.who")}</dt>
+        <dd>{t("shr.anyone")}</dd>
+        <dt>{t("shr.when")}</dt>
+        <dd>{t("shr.noEnd")}</dd>
+      </dl>
+      <ul className="made-shared-list" data-testid="made-shared-list">
+        {itemLinks.map((link) => {
+          const when = linkWhenText(link.createdAt, nowMs);
+          const changed = link.source ? changedSince(item.at, link.source.at) : false;
+          const askingThis = activeStop !== null && activeStop.link.id === link.id;
+          const stopHeld = links.otherAskOpen || (links.stop !== null && !askingThis);
+          return (
+            <li key={link.id} className="made-shared-row" data-testid="made-link-row" data-link-id={link.id}>
+              <div className="made-shared-row-info">
+                <span className="l1" data-testid="made-link-meta">
+                  {t("made.links.meta", { when, size: sizeText(link.bytes) })}
+                </span>
+                {changed && (
+                  <span className="made-shared-changed" data-testid="made-link-changed">
+                    {t("made.links.changed")}
+                  </span>
+                )}
+              </div>
+              <div className="art-btns made-shared-btns">
+                {link.url && (
+                  <>
+                    <Button
+                      kind="quiet"
+                      disabled={activeStop?.phase === "busy"}
+                      aria-label={t("made.links.openNamed", { title: item.title, when })}
+                      onClick={() => links.onOpenLink(link)}
+                      testId="made-link-open"
+                    >
+                      {t("art.open")}
+                    </Button>
+                    <Button
+                      kind="quiet"
+                      disabled={activeStop?.phase === "busy"}
+                      aria-label={t("made.links.copyNamed", { title: item.title, when })}
+                      onClick={() => links.onCopyLink(link)}
+                      testId="made-link-copy"
+                    >
+                      {links.copiedLink === link.id ? t("art.copied") : t("art.copy")}
+                    </Button>
+                  </>
+                )}
+                {!askingThis && (
+                  <Button
+                    kind="secondary"
+                    why={links.offline ? t("shr.offline") : undefined}
+                    disabled={links.offline ? undefined : stopHeld}
+                    aria-label={t("made.links.stopNamed", { title: item.title, when })}
+                    onClick={() => links.onStartStop(item, link)}
+                    testId="made-link-stop"
+                  >
+                    {t("shr.stop")}
+                  </Button>
+                )}
+              </div>
+              {askingThis && activeStop && (
+                <LinkStopAsk
+                  stop={activeStop}
+                  when={when}
+                  offline={links.offline}
+                  onConfirm={links.onConfirmStop}
+                  onCancel={links.onCancelStop}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLinks: Extract<MadeLinksState, { kind: "ready" }> | null }) {
   const { item } = p;
   const c = p.changes;
   const change = c && c.state.kind !== "idle" && c.state.id === item.id ? c.state : null;
@@ -318,7 +587,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean }) {
         <h2 className="made-canvas-title">{item.title}</h2>
         <span className="made-canvas-end">
           <span className={`made-tag ${item.status}`} data-testid="made-canvas-tag">{t(`made.status.${item.status}` as Key)}</span>
-          {c && <ItemMenu item={item} c={c} button={menuBtn} />}
+          {c && <ItemMenu item={item} c={c} button={menuBtn} held={p.links?.stop !== null && p.links?.stop !== undefined} />}
         </span>
       </div>
       {change?.kind === "renaming" && c && <RenameForm s={change} c={c} />}
@@ -339,11 +608,12 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean }) {
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
       {p.note && <p className="art-msg err" data-testid="made-note">{p.note}</p>}
+      {p.links && <SharedSection item={item} nowMs={p.nowMs} links={p.links} readyLinks={p.readyLinks} />}
     </section>
   );
 }
 
-function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
+function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; readyLinks: Extract<MadeLinksState, { kind: "ready" }> | null }) {
   const refs = useRef(new Map<string, HTMLLIElement>());
   const onKey = (e: KeyboardEvent, i: number) => {
     const item = items[i];
@@ -360,22 +630,36 @@ function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
   const focusable = items.some((i) => i.id === p.open) ? p.open : items[0]?.id;
   return (
     <ul className="rows made-rows" role="listbox" aria-label={t("made.list")} data-testid="made-list">
-      {items.map((item, i) => (
-        <li key={item.id} ref={(el) => { if (el) refs.current.set(item.id, el); else refs.current.delete(item.id); }} role="option"
-          aria-selected={p.open === item.id} tabIndex={focusable === item.id ? 0 : -1} className={`rowl made-row${p.open === item.id ? " on" : ""}`}
-          onClick={() => p.onOpen(item.id)} onKeyDown={(e) => onKey(e, i)} data-testid="made-item" data-id={item.id} data-kind={item.kind}>
-          <span className="made-kind" aria-hidden="true">{t(`made.kind.${item.kind}` as Key)}</span>
-          <span className="grow">
-            <span className="l1 made-title" title={item.title}>{item.title}</span>
-            <span className="l2">{t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })}</span>
-          </span>
-          {item.status === "making" ? (
-            <span className="made-ring" role="img" aria-label={t("made.status.making")} data-testid="made-tag" data-status="making" />
-          ) : (
-            <span className={`made-tag ${item.status}`} data-testid="made-tag" data-status={item.status}>{t(`made.status.${item.status}` as Key)}</span>
-          )}
-        </li>
-      ))}
+      {items.map((item, i) => {
+        const itemLinks = readyLinks ? linksOf(readyLinks.links, item.id) : [];
+        return (
+          <li key={item.id} ref={(el) => { if (el) refs.current.set(item.id, el); else refs.current.delete(item.id); }} role="option"
+            aria-selected={p.open === item.id} tabIndex={focusable === item.id ? 0 : -1} className={`rowl made-row${p.open === item.id ? " on" : ""}`}
+            onClick={() => p.onOpen(item.id)} onKeyDown={(e) => onKey(e, i)} data-testid="made-item" data-id={item.id} data-kind={item.kind}>
+            <span className="made-kind" aria-hidden="true">{t(`made.kind.${item.kind}` as Key)}</span>
+            <span className="grow">
+              <span className="l1 made-title" title={item.title}>{item.title}</span>
+              <span className="l2">{t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })}</span>
+              {itemLinks.length > 0 && (
+                <span className="made-link-mark-wrap">
+                  <Tag
+                    tone={readyLinks?.lastKnown ? "wait" : "ok"}
+                    testId="made-link-mark"
+                    extra={{ "data-count": String(itemLinks.length), "data-last-known": readyLinks?.lastKnown ? "1" : "0" }}
+                  >
+                    {markText(itemLinks.length, Boolean(readyLinks?.lastKnown))}
+                  </Tag>
+                </span>
+              )}
+            </span>
+            {item.status === "making" ? (
+              <span className="made-ring" role="img" aria-label={t("made.status.making")} data-testid="made-tag" data-status="making" />
+            ) : (
+              <span className={`made-tag ${item.status}`} data-testid="made-tag" data-status={item.status}>{t(`made.status.${item.status}` as Key)}</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -386,7 +670,7 @@ function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
 function useSaid(events: Record<string, string | null>): string | null {
   const prev = useRef<Record<string, string | null> | null>(null);
   const latest = useRef<string | null>(null);
-  const said = latestEvent(prev.current ?? events, events, latest.current, ["list", "note", "copied"]);
+  const said = latestEvent(prev.current ?? events, events, latest.current, ["list", "links", "note", "copied", "linkNotice", "linkCopied"]);
   useEffect(() => {
     prev.current = events;
     latest.current = said.key;
@@ -398,16 +682,27 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   const s = p.state;
   const items = s.kind === "ready" ? filterMade(s.items, p.chip) : [];
   const open = s.kind === "ready" ? (s.items.find((i) => i.id === p.open) ?? null) : null;
+  // Links are matched onto made items only when both belong to the same workspace (CodeRabbit rule 5).
+  const readyLinks =
+    p.links?.state.kind === "ready" && (s.kind !== "ready" || s.shop === null || p.links.state.shop === s.shop)
+      ? p.links.state
+      : null;
+  const linksFailed =
+    p.links?.state.kind === "failed" || (readyLinks !== null && readyLinks.checkFailed === true);
+  const unsourcedCount = readyLinks ? unsourcedLinks(readyLinks.links).length : 0;
   // One polite live region for what happens on this list, so a change is said once and never as an interruption: a copy that worked or
-  // failed, why Share… cannot be used, a read or a next page that failed. The visible messages stay where they are with no alert role
-  // of their own, so none is said twice (CodeRabbit on #863).
+  // failed, why Share… cannot be used, a read or a next page that failed, or a sharing link's check/stop outcome. The visible messages
+  // stay where they are with no status or alert role of their own, so none is said twice (CodeRabbit on #863).
   // The latest event is said (`latestEvent`), so a Show more that fails after a Copy that failed is still said, and so is a Copy that
   // fails after a Show more that failed: the live region's text must
   // change for it to be announced (CodeRabbit on #915).
   const events = {
     list: s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null,
+    links: linksFailed ? t("made.links.checkFailed") : null,
     note: p.note ?? null,
     copied: p.copied ? t("made.copied") : null,
+    linkNotice: p.links?.notice ? p.links.notice.text : null,
+    linkCopied: p.links?.copiedLink ? t("art.copied") : null,
   };
   const said = useSaid(events);
   // A rename or delete whose item the list no longer holds (it was deleted or renamed elsewhere, or its delete went through and the answer
@@ -448,6 +743,19 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
         <p className={`art-msg${c.note?.kind === "err" ? " err" : ""}`} aria-live="polite" data-testid="made-change-note">
           {c.note?.text ?? ""}
         </p>
+      )}
+      {p.links?.notice && (
+        <p className={`art-msg ${p.links.notice.kind === "err" ? "err" : "ok"}`} data-testid="made-links-note">
+          {p.links.notice.text}
+        </p>
+      )}
+      {linksFailed && p.links && (
+        <div className="art-why made-links-failed" role="note" data-testid="made-links-failed">
+          <span>{t("made.links.checkFailed")}</span>
+          <Button kind="quiet" onClick={p.links.onRetryLinks} testId="made-links-retry">
+            {t("made.retry")}
+          </Button>
+        </div>
       )}
       {orphan && c && (
         <div className="made-orphan" data-testid="made-orphan">
@@ -491,7 +799,7 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
                   <button type="button" className="btn ghost" onClick={() => p.onChip("all")} data-testid="made-showall">{t("made.showAll")}</button>
                 </div>
               ) : (
-                <Rows items={items} p={p} />
+                <Rows items={items} p={p} readyLinks={readyLinks} />
               )}
               {s.next !== null && (
                 <button type="button" className="btn ghost made-more" disabled={s.more === "reading"} onClick={p.onMore} data-testid="made-more">
@@ -502,9 +810,21 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
               {s.capped && <p className="art-warn" role="note" data-testid="made-capped">{t("made.capped", { max: MADE_HELD_MAX })}</p>}
               {s.older && <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>}
             </div>
-            {open && <Canvas {...p} item={open} practice={p.practice === true} />}
+            {open && <Canvas {...p} item={open} practice={p.practice === true} readyLinks={readyLinks} />}
           </div>
         </>
+      )}
+      {unsourcedCount > 0 && p.links && (
+        <div className="art-why made-unsourced" role="note" data-testid="made-unsourced">
+          <span>
+            {unsourcedCount === 1
+              ? t("made.links.unsourcedOne")
+              : t("made.links.unsourcedMany", { n: unsourcedCount })}
+          </span>
+          <TextLink onClick={p.links.onOpenSharing} testId="made-unsourced-sharing">
+            {t("made.links.openSharing")}
+          </TextLink>
+        </div>
       )}
     </section>
   );

@@ -275,4 +275,50 @@ describe("closing", () => {
     r.finder.refresh();
     expect(r.last()).toEqual({ index: 34, count: 63, capped: false });
   });
+
+  it("exposes currentMatch and focuses newly prepended older-page matches via focusNewMatch", () => {
+    const r = rig([block("m10:0", "Latest message without term")]);
+    r.finder.search("deposit");
+    expect(r.finder.currentMatch()).toBeNull();
+
+    const prevKeys = r.finder.blockKeys();
+    r.set([block("m2:0", "Earlier deposit rule"), block("m10:0", "Latest message without term")]);
+    r.finder.refresh();
+    expect(r.finder.focusNewMatch(prevKeys)).toBe(true);
+    expect(r.last()).toEqual({ index: 0, count: 1, capped: false });
+    expect(r.finder.currentMatch()?.block.key).toBe("m2:0");
+    expect(r.finder.currentMatch()?.block.text).toBe("Earlier deposit rule");
+    expect(r.log.at(-1)).toBe("show m2:0@8");
+  });
+
+  it("focusNewMatch ignores newly appended bottom blocks and skips leading top+* day dividers when finding prepended older blocks", () => {
+    const r = rig([block("top+1:0", "Today"), block("m10:0", "Existing deposit message")]);
+    r.finder.search("deposit");
+    expect(r.last()).toEqual({ index: 0, count: 1, capped: false });
+    const prevKeys = r.finder.blockKeys();
+    r.log.length = 0;
+
+    // A new message streamed at the bottom while an older page was loading must not steal focus.
+    r.set([
+      block("top+1:0", "Today"),
+      block("m10:0", "Existing deposit message"),
+      block("m11:0", "Streamed deposit reply at bottom"),
+    ]);
+    r.finder.refresh();
+    expect(r.finder.focusNewMatch(prevKeys)).toBe(false);
+    expect(r.last()).toEqual({ index: 0, count: 2, capped: false });
+    expect(r.log).toEqual([]);
+
+    // Prepending an older block after the leading "Today" divider and above m10 focuses the prepended match.
+    r.set([
+      block("top+1:0", "Today"),
+      block("m2:0", "Older deposit rule"),
+      block("m10:0", "Existing deposit message"),
+      block("m11:0", "Streamed deposit reply at bottom"),
+    ]);
+    r.finder.refresh();
+    expect(r.finder.focusNewMatch(prevKeys)).toBe(true);
+    expect(r.last()).toEqual({ index: 0, count: 3, capped: false });
+    expect(r.finder.currentMatch()?.block.key).toBe("m2:0");
+  });
 });

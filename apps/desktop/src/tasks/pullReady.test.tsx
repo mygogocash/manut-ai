@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { MaskingTaskHost, MockTaskHost, TauriTaskHost, type MockTaskCall, type MockTasks, type TaskHost } from "./host";
-import { dropPull, notePulls, PULLS_MAX_AGE, pullFor, readPulls, readReady, readyFailed, readyFor, resetPulls, shouldReadReady, usePullsVersion } from "./pulls";
+import { dropPull, notePulls, PULLS_MAX_AGE, pullFor, readPulls, readReady, readReadyForced, readyFailed, readyFor, resetPulls, shouldReadReady, usePullsVersion } from "./pulls";
 import { NOTHING_SAID, type PullReady, type TaskItem } from "./types";
 
 const NOW = 1_000_000;
@@ -355,6 +355,59 @@ describe("telling those who watch the cache", () => {
     expect(v2).toBeGreaterThan(v1);
     await readReady(host, "github", "o/r", 12, NOW + PULLS_MAX_AGE + 1_000);
     expect(version()).toBe(v2);
+  });
+
+  it("readReadyForced skips shouldReadReady while keeping pullLaneSource, tried, firstSeen, failure preservation, bump, and late-answer drop", async () => {
+    const acct = "alice@github.com";
+    // Invalid repo or number is still refused
+    const { host: badHost, ready: badReady } = readyHost(said());
+    await readReadyForced(badHost, "github", "-bad/repo", 12, NOW, acct);
+    await readReadyForced(badHost, "github", "o/r", 0, NOW, acct);
+    expect(badReady).not.toHaveBeenCalled();
+
+    // Forces a read inside PULLS_MAX_AGE, keeps firstSeen when head/updated match, and resets tried
+    const { host, ready } = readyHost(
+      said({ head: A, updated: U1 }),
+      said({ head: A, updated: U1, checks: { passed: 0, failed: 1, pending: 0, total: 1 } }),
+      new Error("offline"),
+    );
+    await readReady(host, "github", "o/r", 12, NOW, acct);
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(shouldReadReady("github", "o/r", 12, NOW + 1_000, acct)).toBe(false);
+
+    await readReadyForced(host, "github", "o/r", 12, NOW + 1_000, acct);
+    expect(ready).toHaveBeenCalledTimes(2);
+    expect(readyFor("github", "o/r", 12, acct)).toMatchObject({
+      readAt: NOW + 1_000,
+      headSince: NOW,
+      said: { checks: { passed: 0, failed: 1, pending: 0, total: 1 } },
+    });
+    // Subsequent throttled readReady respects the forced read's tried stamp
+    expect(shouldReadReady("github", "o/r", 12, NOW + 1_000 + PULLS_MAX_AGE - 1, acct)).toBe(false);
+
+    // Forced read failure keeps the prior read and sets readyFailed true
+    await readReadyForced(host, "github", "o/r", 12, NOW + 2_000, acct);
+    expect(readyFailed("github", "o/r", 12, acct)).toBe(true);
+    expect(readyFor("github", "o/r", 12, acct)?.readAt).toBe(NOW + 1_000);
+
+    // Late answer from an older readReady must not overwrite a newer readReadyForced answer
+    let resolveSlow!: (v: PullReady) => void;
+    let call = 0;
+    const racingHost = {
+      kind: "mock",
+      ready: vi.fn(() => {
+        call++;
+        if (call === 1) return new Promise<PullReady>((resolve) => { resolveSlow = resolve; });
+        return Promise.resolve(said({ head: B }));
+      }),
+    } as unknown as TaskHost;
+    const slow = readReady(racingHost, "github", "o/r", 99, NOW, acct);
+    const fast = readReadyForced(racingHost, "github", "o/r", 99, NOW + 500, acct);
+    await fast;
+    expect(readyFor("github", "o/r", 99, acct)?.said.head).toBe(B);
+    resolveSlow(said({ head: A }));
+    await slow;
+    expect(readyFor("github", "o/r", 99, acct)?.said.head).toBe(B);
   });
 });
 

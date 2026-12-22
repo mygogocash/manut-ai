@@ -89,10 +89,11 @@ describe("the daily summary", () => {
     const { api, req } = await opened();
     api.on("GET", SUMMARY_PATH, { status: 200, json: SWITCH });
     expect(await req("updates.summary", {})).toEqual({ shop: SHOP_A.id,
-      summary: { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 } });
-    api.on("POST", SUMMARY_PATH, { status: 200, json: { ...SWITCH, on: true, hour: 19 } });
+      summary: SWITCH });
+    const updatedAt = "2026-12-20T15:00:00Z";
+    api.on("POST", SUMMARY_PATH, { status: 200, json: { ...SWITCH, on: true, hour: 19, updatedAt } });
     expect(await req("updates.setSummary", { shop: SHOP_A.id, on: true, hour: 19, minute: 0 })).toMatchObject({ shop: SHOP_A.id,
-      summary: { on: true, hour: 19 } });
+      summary: { on: true, hour: 19, updatedAt } });
     const sent = api.to("POST", SUMMARY_PATH);
     expect(sent.map((c) => [c.bearer, c.body])).toEqual([[shopToken(SHOP_A.id, "owner"), { on: true, hour: 19, minute: 0 }]]);
   });

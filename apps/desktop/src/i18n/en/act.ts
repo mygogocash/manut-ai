@@ -112,6 +112,7 @@ export const act = {
   "act.exp.downloaded": "Downloaded",
   "act.csv.date": "Date",
   "act.csv.time": "Time",
+  "act.csv.timeIn": "Time ({zone})",
   // the same moment in UTC, beside the local time (flows/more.md, Activity; item 360)
   "act.csv.utc": "Time (UTC)",
   "act.csv.event": "Event",

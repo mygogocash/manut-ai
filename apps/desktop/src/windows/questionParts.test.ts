@@ -8,7 +8,7 @@ import ts from "@typescript/typescript6";
 import { describe, expect, it } from "vitest";
 import type { ClarifyItem } from "../state/types";
 import { LIMITS } from "./protocol";
-import { OWN_WORDS, questionAnswer, questionParts } from "./questionParts";
+import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, windowQuestionParts } from "./questionParts";
 
 const SRC_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -130,29 +130,143 @@ describe("questionParts and questionAnswer", () => {
     const wrapped = questionParts(makeQuestion({ question: longQuestion, choices: ["Yes"] }));
     expect(wrapped?.exactAction).toBe(longQuestion);
 
-    // Multi-question interviews, multi-select questions, and expired questions stay words only.
+    // Expired questions stay words only.
     expect(questionParts(makeQuestion({ expired: "timeout" }))).toBeNull();
-    expect(questionParts(makeQuestion({ multi: true }))).toBeNull();
-    expect(
-      questionParts(
-        makeQuestion({
-          questions: [
-            { qid: "q-1", question: "First?" },
-            { qid: "q-2", question: "Second?" },
-          ],
-        }),
-      ),
-    ).toBeNull();
+
+    // Multi-pick questions carry multi: true, and enforce the same option/label byte limits (item 265b).
+    const multi = questionParts(makeQuestion({ multi: true, choices: ["Staging", "Dev"] }));
+    expect(multi).toEqual({
+      title: "Which target should run?",
+      exactAction: "",
+      multi: true,
+      options: [
+        { id: "c0", label: "Staging" },
+        { id: "c1", label: "Dev" },
+        { id: OWN_WORDS, label: expect.any(String) },
+      ],
+    });
+    expect(questionParts(makeQuestion({ multi: true, choices: maxChoices }))?.multi).toBe(true);
+    expect(questionParts(makeQuestion({ multi: true, choices: [...maxChoices, "Too many"] }))).toBeNull();
+
+    // Multi-question interviews carry positional q0..qN-1 ids and enforce question/option/text limits (item 265b).
+    const iv = questionParts(
+      makeQuestion({
+        questions: [
+          { qid: "target_env", question: "Which target?", choices: ["Staging", "Prod"] },
+          { qid: "checks", question: "Which checks?", choices: ["Lint", "Tests"], multi_select: true },
+          { qid: "notes", question: "Any notes?" },
+        ],
+      }),
+    );
+    expect(iv).toMatchObject({
+      exactAction: "",
+      options: [{ id: "submit", label: expect.any(String) }],
+      questions: [
+        { id: "q0", question: "Which target?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "c1", label: "Prod" }, { id: OWN_WORDS, label: expect.any(String) }] },
+        { id: "q1", question: "Which checks?", multi: true, options: [{ id: "c0", label: "Lint" }, { id: "c1", label: "Tests" }, { id: OWN_WORDS, label: expect.any(String) }] },
+        { id: "q2", question: "Any notes?", multi: false, options: [{ id: OWN_WORDS, label: expect.any(String) }] },
+      ],
+    });
+    const maxQs = Array.from({ length: LIMITS.questions }, (_, i) => ({ qid: `id-${i}`, question: `Q${i}?`, choices: ["Yes"] }));
+    expect(questionParts(makeQuestion({ questions: maxQs }))?.questions).toHaveLength(LIMITS.questions);
+    expect(questionParts(makeQuestion({ questions: [...maxQs, { qid: "over", question: "One too many?" }] }))).toBeNull();
+    expect(questionParts(makeQuestion({ questions: [{ qid: "a", question: "Q1?", choices: maxChoices }, { qid: "b", question: "Q2?" }] }))).not.toBeNull();
+    expect(questionParts(makeQuestion({ questions: [{ qid: "a", question: "Q1?", choices: [...maxChoices, "Over"] }, { qid: "b", question: "Q2?" }] }))).toBeNull();
+    expect(questionParts(makeQuestion({ questions: [{ qid: "a", question: "q".repeat(LIMITS.textBytes) }, { qid: "b", question: "Q2?" }] }))).not.toBeNull();
+    expect(questionParts(makeQuestion({ questions: [{ qid: "a", question: "q".repeat(LIMITS.textBytes + 1) }, { qid: "b", question: "Q2?" }] }))).toBeNull();
   });
 
-  it("maps choice ids and own words cleanly and refuses invalid ids or blank text", () => {
+  it("maps choice ids and own words cleanly and refuses invalid ids, mismatched shapes, or smuggled text", () => {
     const q = makeQuestion({ choices: ["Alpha", "Beta"] });
     expect(questionAnswer(q, "c0", "")).toBe("Alpha");
     expect(questionAnswer(q, "c1", "")).toBe("Beta");
+    expect(questionAnswer(q, "c0", "smuggled")).toBeNull();
     expect(questionAnswer(q, "c2", "")).toBeNull();
     expect(questionAnswer(q, "c01", "")).toBeNull();
     expect(questionAnswer(q, OWN_WORDS, "  custom answer  ")).toBe("custom answer");
     expect(questionAnswer(q, OWN_WORDS, "   ")).toBeNull();
+    expect(clarificationAnswer(q, { choiceIds: ["c0"], text: "" })).toBeNull();
+
+    // Multi-pick mapping: exact agent strings + optional trimmed other as JSON array.
+    const mq = makeQuestion({ multi: true, choices: ["Alpha — fast", "Beta — safe"] });
+    expect(questionMultiAnswer(mq, ["c0", "c1"], "")).toBe(JSON.stringify(["Alpha — fast", "Beta — safe"]));
+    expect(questionMultiAnswer(mq, ["c1", OWN_WORDS], "  Gamma  ")).toBe(JSON.stringify(["Beta — safe", "Gamma"]));
+    expect(questionMultiAnswer(mq, [OWN_WORDS], "Only custom")).toBe(JSON.stringify(["Only custom"]));
+    expect(questionMultiAnswer(mq, [], "")).toBeNull();
+    expect(questionMultiAnswer(mq, ["c0", "c0"], "")).toBeNull();
+    expect(questionMultiAnswer(mq, ["c0"], "smuggled")).toBeNull();
+    expect(questionMultiAnswer(mq, [OWN_WORDS], "   ")).toBeNull();
+    expect(questionMultiAnswer(mq, ["c9"], "")).toBeNull();
+    expect(clarificationAnswer(mq, { choiceId: "c0", text: "" })).toBeNull();
+
+    // Interview mapping: positional q0..qN-1 back to original qids, with skipped, single, multi, and other.
+    const iv = makeQuestion({
+      questions: [
+        { qid: "env", question: "Target?", choices: ["Staging", "Prod"] },
+        { qid: "checks", question: "Checks?", choices: ["Lint", "Tests"], multi_select: true },
+        { qid: "note", question: "Notes?" },
+      ],
+    });
+    expect(
+      questionInterviewAnswers(iv, [
+        { questionId: "q0", choiceIds: ["c1"], text: "" },
+        { questionId: "q1", choiceIds: ["c0", OWN_WORDS], text: "  Typecheck  " },
+        { questionId: "q2", choiceIds: [], text: "" },
+      ]),
+    ).toEqual({
+      env: "Prod",
+      checks: JSON.stringify(["Lint", "Typecheck"]),
+      note: null,
+    });
+    expect(questionInterviewAnswers(iv, [{ questionId: "q0", choiceIds: ["c0", "c1"], text: "" }])).toBeNull();
+    expect(questionInterviewAnswers(iv, [{ questionId: "q0", choiceIds: ["c0"], text: "smuggled" }])).toBeNull();
+    expect(questionInterviewAnswers(iv, [{ questionId: "q0", choiceIds: [], text: "smuggled" }])).toBeNull();
+    expect(questionInterviewAnswers(iv, [{ questionId: "q2", choiceIds: [OWN_WORDS], text: "   " }])).toBeNull();
+    expect(questionInterviewAnswers(iv, [{ questionId: "q9", choiceIds: [], text: "" }])).toBeNull();
+    expect(questionInterviewAnswers(iv, [{ questionId: "q0", choiceIds: [], text: "" }, { questionId: "q0", choiceIds: [], text: "" }])).toBeNull();
+    expect(clarificationAnswer(iv, { choiceId: "c0", text: "" })).toBeNull();
+    expect(clarificationAnswer(iv, { choiceIds: ["c0"], text: "" })).toBeNull();
+  });
+});
+
+// Item 265b (cross-model review of #1212): what the window draws must be what the protocol carries, or main's view of the lane is refused
+// whole while main has already given the question's controls to the window, and nobody can answer it.
+describe("what the window can carry of a question", () => {
+  // the shapes text can take around surrogates: a lone high one, a lone low one, a low one before a high one, and a pair (an emoji),
+  // which is one character and must never be taken for a lone one
+  const HIGH = "\uD83D";
+  const LOW = "\uDE00";
+  const EMOJI = "\uD83D\uDE00";
+
+  it("is words for a request id that is empty or holds a lone surrogate, and for an item id that holds one, and a card for an emoji in either", () => {
+    // the card's parts are there: only what the protocol carries of the ids makes it words
+    expect(questionParts(makeQuestion({ request_id: "" }))).not.toBeNull();
+    expect(windowQuestionParts(makeQuestion({ request_id: "" }))).toBeNull();
+    for (const lone of [HIGH, LOW, `${LOW}${HIGH}`]) {
+      expect(windowQuestionParts(makeQuestion({ request_id: `req-${lone}` }))).toBeNull();
+      expect(windowQuestionParts(makeQuestion({ id: `q-${lone}` }))).toBeNull();
+    }
+    expect(windowQuestionParts(makeQuestion({ id: `clarify-${EMOJI}`, request_id: EMOJI }))).not.toBeNull();
+  });
+
+  it("shows a lone surrogate in a question's words as the replacement mark, keeps an emoji whole, and answers with the agent's own strings", () => {
+    const single = makeQuestion({ question: `Which ${HIGH}target?`, choices: [`Staging${LOW}`, `Dev ${EMOJI}`] });
+    const parts = windowQuestionParts(single)!;
+    expect(parts.title).toBe("Which \uFFFDtarget?");
+    expect(parts.options.map((o) => o.label).slice(0, 2)).toEqual(["Staging\uFFFD", `Dev ${EMOJI}`]);
+    // the window's copy is the only thing changed: a pick answers with the choice exactly as the agent gave it
+    expect(clarificationAnswer(single, { choiceId: "c0", text: "" })).toBe(`Staging${LOW}`);
+    expect(clarificationAnswer(single, { choiceId: "c1", text: "" })).toBe(`Dev ${EMOJI}`);
+    const iv = makeQuestion({
+      questions: [
+        { qid: "env", question: `Target ${LOW}${HIGH}?`, choices: [`Prod${HIGH}`, "Dev"] },
+        { qid: "note", question: `Notes ${EMOJI}?` },
+      ],
+    });
+    const ivParts = windowQuestionParts(iv)!;
+    expect(ivParts.questions!.map((q) => q.question)).toEqual(["Target \uFFFD\uFFFD?", `Notes ${EMOJI}?`]);
+    expect(ivParts.questions![0]!.options[0]!.label).toBe("Prod\uFFFD");
+    expect(clarificationAnswer(iv, { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] })).toEqual({ env: `Prod${HIGH}`, note: null });
   });
 });
 

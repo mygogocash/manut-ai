@@ -147,8 +147,8 @@ export type Action =
        *  hand-over (`local.handoff`) or a failure clears it. */
       leaving?: boolean;
     }
-  /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
-  | { type: "local.handoff"; bot: string; id: string }
+  /** Row `id` is being handed to the agent now: it can be the row a turn starts with (refreshing `ts` and final wire `sent` when supplied). */
+  | { type: "local.handoff"; bot: string; id: string; now?: number; sent?: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
@@ -248,6 +248,8 @@ export type Action =
   | { type: "threads.loading"; on: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
+  /** One thread's title changed (manual rename or one-time auto-title): updates only its title without moving its day/order. */
+  | { type: "thread.renamed"; bot: string; thread: string; title: string }
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
@@ -806,7 +808,20 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       });
     case "local.handoff":
       return state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id && (i.preparing || i.leaving))
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ preparing: _p, leaving: _l, ...m }) => m)(i) : i))))
+        ? touchChat(state, a.bot, (c) =>
+            withItems(
+              c,
+              c.items.map((i) =>
+                i.kind === "user" && i.id === a.id
+                  ? (({ preparing: _p, leaving: _l, ...m }) => ({
+                      ...m,
+                      ...(a.now !== undefined ? { ts: a.now / 1000 } : {}),
+                      ...(a.sent !== undefined ? { sent: a.sent } : {}),
+                    }))(i)
+                  : i,
+              ),
+            ),
+          )
         : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
@@ -959,6 +974,17 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       const i = list.findIndex((r) => r.thread === a.row.thread);
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "thread.renamed": {
+      const list = state.threads[a.bot];
+      if (!list) return state;
+      let changed = false;
+      const rows = list.map((r) => {
+        if (r.thread !== a.thread || r.title === a.title) return r;
+        changed = true;
+        return { ...r, title: a.title };
+      });
+      return changed ? { ...state, threads: { ...state.threads, [a.bot]: rows } } : state;
     }
     case "thread.note":
       return touchChat(state, a.bot, (c) => {

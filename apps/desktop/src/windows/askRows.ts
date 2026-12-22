@@ -12,8 +12,8 @@ import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
 import { clip, MARK, wellFormed } from "./laneWords";
-import { byteLength, LIMITS, type ViewItem } from "./protocol";
-import { questionParts, type AskParts } from "./questionParts";
+import { byteLength, carriesId, LIMITS, type ViewItem } from "./protocol";
+import { clarifyWords, windowQuestionParts, type AskParts } from "./questionParts";
 
 // The words of an ask are the ones its card shows (chat/cards/Cards.slot.tsx), from the same functions: the title, the command with its
 // keys masked as `showCommand` does (a browser write's sentence is read whole, as the API wrote it, and a computer use ask is drawn
@@ -50,12 +50,8 @@ function approvalLines(item: ApprovalItem): string[] {
 /** An approval's words as one text, for an ask drawn as words only. */
 export const approvalWords = (item: ApprovalItem): string => approvalLines(item).join("\n");
 
-/** A question's words as one text, for a question drawn as words only. */
-export function clarifyWords(item: ClarifyItem): string {
-  const lines = [item.question, ...(item.choices ?? [])];
-  for (const q of item.questions ?? []) lines.push(q.question, ...(q.choices ?? []));
-  return lines.filter(Boolean).map(revealHidden).join("\n");
-}
+// A question's words live beside `windowQuestionParts`, which measures them, in the leaf module main's card can import.
+export { clarifyWords };
 
 /** What main's card reads of an approval, besides the approval: its buttons, the lines Kit says under the command, and the rule Always
  *  allow would keep (code/KitCardParts.tsx). A projection that has no card of main's to read gives the plain card's buttons. */
@@ -70,9 +66,13 @@ export function askParts(item: ApprovalItem, card: CardReading = plainCard(item)
   if (item.outdated || item.passOn || item.shop) return null;
   const options = card.buttons.map((b) => ({ id: buttonId(b), label: t(b.label) }));
   if (options.length === 0) return null;
-  const lines = approvalLines(item);
+  const written = approvalLines(item);
   // Kit's words go under the command as the card draws them, after it and before the plan and the folder
-  if (card.says.length) lines.splice(Math.min(lines.length, 2), 0, ...card.says);
+  if (card.says.length) written.splice(Math.min(written.length, 2), 0, ...card.says);
+  // A lone surrogate, which the protocol refuses and an agent's command can carry, is the replacement mark, as main's card draws it, so
+  // one cannot refuse the whole view (item 265b, as a question's words). A surrogate pair is one character and stays, and the size is
+  // the same, since `byteLength` counts a lone surrogate as the three bytes of the mark. The answer is a button, never these words.
+  const lines = written.map(wellFormed);
   const rule = card.rule;
   // a title the protocol cannot carry as a title is not cut: the whole of it goes with the rest, under the card's plain one
   if (byteLength(lines[0]) > LIMITS.labelBytes) return { title: t("card.approvalNeeded"), exactAction: lines.join("\n"), options, rule };
@@ -103,7 +103,8 @@ export interface AskStamper {
  *  answered from a window; null otherwise, and the ask is words. `items` is the chat the ask is in, which says whether it is still open. */
 export function askRow(item: ApprovalItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
   const parts = asks && asks.approvals !== false ? askParts(item, asks.card?.(item)) : null;
-  if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  // a request id the protocol cannot carry (`carriesId`: empty, over its cap, or with a lone surrogate) is words, as a question's is
+  if (!asks || !parts || !carriesId(item.request_id)) return null;
   // what the card would show is not what is pending once the journal masked it: no button may stand for the original action
   // (the raw fields are read, since the card's own masking of a key it was given whole also writes the mask)
   if (asks.journalMasked && [item.command, item.plan, item.title, item.cwd, item.tool?.line, item.tool?.shownLine].some((f) => typeof f === "string" && f.includes(MASK))) return null;
@@ -114,14 +115,30 @@ export function askRow(item: ApprovalItem, shop: string | null, items: readonly 
   return null;
 }
 
-/** A question as a card with its choices while it is open, and as its answer once it has one (item 265); null otherwise, and it is words. */
+/** A question as a card with its choices while it is open, and as its answer once it has one (items 265 and 265b); null otherwise, and it is words. */
 export function questionRow(item: ClarifyItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
-  const found = asks?.questions ? questionParts(item) : null;
-  if (!asks || !found || byteLength(item.request_id) > LIMITS.idBytes) return null;
-  // a choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
-  const parts = asks.journalMasked ? { ...found, options: found.options.filter((o) => !o.label.includes(MASK)) } : found;
+  // the one test main's card and main's answer path use too, so a question this draws as words is never refused in main (item 265b)
+  const found = asks?.questions ? windowQuestionParts(item) : null;
+  if (!asks || !found) return null;
+  // A choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
+  const parts = asks.journalMasked
+    ? {
+        ...found,
+        options: found.options.filter((o) => !o.label.includes(MASK)),
+        ...(found.questions ? { questions: found.questions.map((q) => ({ ...q, options: q.options.filter((o) => !o.label.includes(MASK)) })) } : {}),
+      }
+    : found;
   const ref = { kind: "ask", askKind: "clarification", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
-  if (item.answer === undefined && askOpen(items as ChatItem[], item)) return { ...ref, ...asks.live(item, parts, shop), options: parts.options, state: asks.pending(item) ? "pending" : "open" };
+  if (item.answer === undefined && askOpen(items as ChatItem[], item)) {
+    return {
+      ...ref,
+      ...asks.live(item, parts, shop),
+      options: parts.options,
+      state: asks.pending(item) ? "pending" : "open",
+      ...(parts.multi ? { multi: true as const } : {}),
+      ...(parts.questions ? { questions: parts.questions } : {}),
+    };
+  }
   if (item.answer !== undefined) {
     // the answer is the person's own words, so it is masked as their messages are, and cut to a label as the settled line shows it
     const label = clip(maskSecrets(wellFormed(item.answer)), LIMITS.labelBytes) || MARK;

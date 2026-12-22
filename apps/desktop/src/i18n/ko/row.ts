@@ -52,6 +52,14 @@ export const row: Record<keyof typeof en, string> = {
   // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
   // connection while the API cannot be reached
   "row.rename": "이름 바꾸기",
+  "row.renameLabel": "채팅 이름 바꾸기",
+  "row.renameEmpty": "채팅 이름을 입력하세요.",
+  "row.renameTooLong": "이름은 {max}자 이하로 입력하세요.",
+  "row.renameOneLine": "이름은 한 줄로 입력하세요.",
+  "row.renameInvalid": "이 이름은 채팅에 사용할 수 없습니다.",
+  "row.renameTask": "팀 작업 채팅은 작업 이름을 유지합니다.",
+  "row.renamed": "{name}(으)로 이름을 바꿨습니다",
+  "row.renameFailed": "채팅 이름을 바꾸지 못했습니다: {error}",
   "row.share": "공유…",
   "row.soon": "아직 사용할 수 없습니다",
   "row.needsConnection": "연결이 필요합니다",

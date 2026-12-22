@@ -88,7 +88,7 @@ test("Manut opens the lead's own chat and is lit for it; My team is lit for anot
   await expect(page.getByTestId("menu-team")).not.toHaveAttribute("aria-current", /.+/);
 });
 
-test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename is not here yet, and Share… says where to turn sharing on", async ({ page }) => {
+test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename works in place, and Share… says where to turn sharing on", async ({ page }) => {
   await begin(page);
   const r = row(page, "Late parcels");
   await r.hover();
@@ -100,8 +100,7 @@ test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divide
   expect(ids.slice(0, 3)).toEqual(["row-rename", "row-pin", "row-share"]);
   expect(ids.slice(-2)).toEqual(["|", "row-remove"]);
   await expect(menu.getByTestId("row-remove")).toHaveText("Delete…");
-  await expect(menu.getByTestId("row-rename")).toHaveAttribute("aria-disabled", "true");
-  await expect(menu.getByTestId("row-rename")).toHaveAttribute("title", "Not available yet");
+  await expect(menu.getByTestId("row-rename")).not.toHaveAttribute("aria-disabled", "true");
   // sharing chats by link is off until the person turns it on (gap-share-chat), so Share… offers nothing and says where
   await expect(menu.getByTestId("row-share")).toHaveAttribute("aria-disabled", "true");
   await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Artifacts");
@@ -113,6 +112,35 @@ test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divide
   await ask.getByTestId("remove-cancel").click();
   await expect(ask).toHaveCount(0);
   expect(await calls(/^thread\.(remove|archive)$/)).toEqual([]);
+});
+
+test("Rename in place from the menu (Enter saves) and F2 on a focused row (Escape cancels)", async ({ page }) => {
+  await begin(page);
+  const r = row(page, "Late parcels");
+  await r.hover();
+  await r.getByTestId("row-more").click();
+  await page.getByTestId("row-menu").getByTestId("row-rename").click();
+  const input = page.getByTestId("row-rename-input");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Late parcels");
+  // Empty shows validation error and keeps the old title.
+  await input.fill("   ");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("row-rename-error")).toBeVisible();
+  await input.fill("Holiday parcel tracker");
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveCount(0);
+  const renamed = row(page, "Holiday parcel tracker");
+  await expect(renamed).toHaveCount(1);
+  await expect(renamed.getByTestId("menu-recent")).toBeFocused();
+  // F2 on the focused row opens rename again; Escape cancels and leaves the saved name intact.
+  await page.keyboard.press("F2");
+  await expect(page.getByTestId("row-rename-input")).toBeFocused();
+  await page.getByTestId("row-rename-input").fill("Discarded name");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("row-rename-input")).toHaveCount(0);
+  await expect(row(page, "Holiday parcel tracker")).toHaveCount(1);
+  await expect(row(page, "Holiday parcel tracker").getByTestId("menu-recent")).toBeFocused();
 });
 
 test("the delete key on a focused chat row opens the same question, and Escape leaves the chat where it was", async ({ page }) => {
@@ -138,7 +166,9 @@ test("Pin from the keyboard moves the chat out of Today into Pinned, and the foc
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("row-menu");
   await expect(menu).toBeVisible();
-  // Rename is drawn but cannot be pressed, so the focus starts on Pin
+  // Rename is first and enabled (item 366), so focus starts on Rename and ArrowDown moves to Pin.
+  await expect(menu.getByTestId("row-rename")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(menu.getByTestId("row-pin")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);

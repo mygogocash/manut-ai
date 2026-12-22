@@ -6,7 +6,7 @@ import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { OpError } from "../runtime/mock/host";
 import { createStore } from "../state/store";
-import { answerGuard, rememberStep, replayStep, tellStep } from "./jobActions";
+import { answerGuard, canMakeRoutine, partialOutcomeLine, rememberStep, replayStep, routineDraftFor, tellStep } from "./jobActions";
 import { routineCallsFor, routineDo } from "./routines";
 import { correctionText, routineFormFor, WRONG_START, wrongReduce, type WrongAction, type WrongUi } from "./jobActions";
 import { formParams, formProblem, FORM_START } from "./routines";
@@ -163,5 +163,71 @@ describe("the steps, against Practice and a runtime that refuses", () => {
     expect(await actions.missionJob(made.made!.id)).toMatchObject({ stage: "drafted", recipients: [] });
     const refusing = { missionReplay: () => Promise.reject(new OpError("not_yet", t("rt.notYet"))) };
     expect(await replayStep(refusing, "task-1")).toEqual({ busy: false, made: null, error: t("rt.notYet") });
+  });
+});
+
+describe("draft routine eligibility and safe prefill (#1126)", () => {
+  it("offers Turn into routine ONLY to the workspace owner on sent, checked, or partly jobs", () => {
+    const allowed = ["sent", "checked", "partly"] as const;
+    const refused = ["proposed", "approved", "working", "paused", "failed", "cancelled", "drafted", "unconfirmed"] as const;
+    for (const stage of allowed) {
+      expect(canMakeRoutine({ stage } as never, true), `owner ${stage}`).toBe(true);
+      expect(canMakeRoutine({ stage } as never, false), `helper ${stage}`).toBe(false);
+    }
+    for (const stage of refused) {
+      expect(canMakeRoutine({ stage } as never, true), `owner ${stage}`).toBe(false);
+      expect(canMakeRoutine({ stage } as never, false), `helper ${stage}`).toBe(false);
+    }
+    expect(canMakeRoutine(null, true)).toBe(false);
+  });
+
+  it("names partial delivery outcome cleanly for partly jobs and returns null for other stages", () => {
+    expect(
+      partialOutcomeLine({
+        stage: "partly",
+        recipients: [
+          { name: "A", status: "delivered" },
+          { name: "B", status: "read" },
+          { name: "C", status: "failed" },
+        ],
+      }),
+    ).toContain("2 of 3 went out");
+    expect(partialOutcomeLine({ stage: "checked", recipients: [{ name: "A", status: "read" }] })).toBeNull();
+  });
+
+  it("masks secrets BEFORE cutting to 80 code points and prefills only reusable fields (no recipients, draft, files, or ids)", () => {
+    // Secret starts at char 70 and crosses the 80-character boundary; redacting after cutting would leak half the key.
+    const prefix = "a".repeat(70) + " ";
+    const secret = "sk-proj-1234567890abcdefghijklmnop";
+    const job = {
+      id: "job-secret-99",
+      goal: `${prefix}${secret}`,
+      again: null,
+      bot: "nam",
+      recipients: [{ name: "Ploy", status: "delivered" as const }],
+      draft: "Private draft message to Ploy",
+      files: ["invoice.pdf"],
+      approvalId: "ap-123",
+      allowanceId: "alw-456",
+    };
+    const draft = routineDraftFor(job, { teamMembers: ["nam", "pim", "ton"], timeZone: "Asia/Bangkok" });
+    expect([...draft.name].length).toBeLessThanOrEqual(80);
+    expect(draft.name).not.toContain("sk-proj-");
+    expect(draft.name).not.toContain("1234567890");
+    expect(draft.action).toBe("reply");
+    expect(draft.member).toBe("nam");
+    expect(draft.timeZone).toBe("Asia/Bangkok");
+    // Only reusable fields exist on the draft object.
+    expect(Object.keys(draft).sort()).toEqual(["action", "at", "day", "from", "member", "name", "threshold", "timeZone", "to", "weekdays", "when"]);
+    expect(JSON.stringify(draft)).not.toContain("Ploy");
+    expect(JSON.stringify(draft)).not.toContain("Private draft message");
+    expect(JSON.stringify(draft)).not.toContain("invoice.pdf");
+    expect(JSON.stringify(draft)).not.toContain("job-secret-99");
+    expect(JSON.stringify(draft)).not.toContain("ap-123");
+    expect(JSON.stringify(draft)).not.toContain("alw-456");
+
+    // Member is left unset if removed from the team or unable to perform the picked action.
+    expect(routineDraftFor(job, { teamMembers: ["pim", "ton"], timeZone: "Asia/Bangkok" }).member).toBe("");
+    expect(routineDraftFor({ ...job, bot: "ton" }, { teamMembers: ["nam", "pim", "ton"], timeZone: "Asia/Bangkok" }).member).toBe("");
   });
 });

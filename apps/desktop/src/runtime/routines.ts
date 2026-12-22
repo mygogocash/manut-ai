@@ -24,6 +24,25 @@ import { createRoutine, describeTrigger, proposedTiming, type ActionKind, type R
 import { t, type Key } from "../i18n";
 import type { RemovalApproval } from "./removalIntent";
 
+/** The most recent runs shown when a routine is opened (item 365; API keeps 30 in storage). */
+export const RECENT_RUNS_LIMIT = 10;
+
+/** Why a routine is currently off without being paused by hand: `"member_removed"` when its team member left (item 365),
+ *  or `"draft"` when saved as a draft routine before the owner turns it on (#1126). */
+export type RoutinePausedReason = "member_removed" | "draft";
+
+/** Client create id shape for idempotent `routine.create` retries (`ADD_ID` in apps/api/src/routine-store.ts). */
+export const CREATE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
+
+/** How many client create ids the API remembers per workspace (`CREATE_IDS_KEPT` in apps/api/src/routine-store.ts). */
+export const CREATE_IDS_KEPT = 32;
+
+/** Partial delivery progress for a run that sent some and not all (item 365: "2 of 3 sent"). */
+export interface RunProgress {
+  sent: number;
+  total: number;
+}
+
 /** A routine as the Routines list shows it. */
 export interface RoutineRow {
   id: string;
@@ -62,10 +81,24 @@ export interface RoutineRow {
    *  (an API that sends none, or one this build cannot read), which the page says differently from never. Left out for a row that
    *  has no runs the runtime can report (a shop schedule), which the page shows no line for. */
   lastRun?: RoutineLastRun | null | "unknown";
+  /** up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; API keeps 30). Omitted when the
+   *  runtime cannot report runs for this row (a schedule, or an older API whose last run could not be read). */
+  recentRuns?: RoutineLastRun[];
+  /** which team member runs this routine (`nam`, `pim`, `ton`), or null when unknown */
+  member?: string | null;
+  /** why the routine was turned off automatically (item 365: `"member_removed"` when its team member was removed), or null when on
+   *  or paused by hand */
+  pausedReason?: RoutinePausedReason | null;
+  /** true when the routine itself is switched on but held by Pause everyone on the team (item 365) */
+  pausedWithEveryone?: boolean;
+  /** true when a run of this routine currently has an open ask waiting for the owner in Needs you (item 365) */
+  waitingForYou?: boolean;
   /** whether the owner is offered night replies for this routine now (item 237p, `@manut/member-grants`' offer.ts): its asks were
    *  approved unchanged five times in a row, it is allowable, none holds and no Not now rests. It grants nothing: the card on the
    *  Manut page only opens the night-replies confirm above. False when the runtime cannot say. */
   allowanceOffer: boolean;
+  /** optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126) for exact reconciliation */
+  createId?: string;
 }
 
 /** The statuses a routine's run has (`RunStatus` in apps/api/src/routine-store.ts). */
@@ -73,12 +106,19 @@ export const RUN_STATUSES = ["running", "done", "failed", "skipped", "missed"] a
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /** One run of a routine as the list shows it: how it went, when it was meant for (seconds), why as the runtime's code (never words),
- *  and the job it started, which See the run opens. */
+ *  the job it started, which See the run opens, and partial delivery progress when it sent some and not all. */
 export interface RoutineLastRun {
   status: RunStatus;
   at: number;
   reason: string | null;
   job: string | null;
+  progress?: RunProgress | null;
+}
+
+/** Merges a run into an existing recent-runs list (newest first, deduped by job or instant, capped at `RECENT_RUNS_LIMIT`). */
+export function mergeRecentRuns(existing: readonly RoutineLastRun[] | undefined, run: RoutineLastRun): RoutineLastRun[] {
+  const rest = (existing ?? []).filter((one) => (run.job !== null && one.job !== null ? one.job !== run.job : one.at !== run.at));
+  return [run, ...rest].sort((a, b) => b.at - a.at).slice(0, RECENT_RUNS_LIMIT);
 }
 
 /** A routine Manut read from the owner's words, to show as a card the owner confirms (item 237t). It is only a proposal: nothing is
@@ -111,6 +151,14 @@ export interface NewRoutine {
   trigger: Trigger;
   /** left out, a routine that replies, sends, pays or deletes asks first and a brief or a draft does not */
   asksFirst?: boolean;
+  /** explicit IANA time zone so the saved routine matches the preview */
+  timeZone?: string;
+  /** team member assigned to run this routine (`nam`, `pim`, `ton`) */
+  member?: string;
+  /** when true, saved paused with `pausedReason: "draft"` and no clock until resumed */
+  draft?: true;
+  /** stable idempotency key so retrying after an unknown save outcome creates at most one routine */
+  createId?: string;
 }
 
 /** How many routines one shop's team keeps (`MAX_ROUTINES` in apps/api/src/routine-store.ts); a new one past it is refused
@@ -125,13 +173,24 @@ export type NewRoutineRefusal = RoutineRefusal | "invalid_request";
  *  null when it would take it: the package's own (`createRoutine`, so a routine that replies, sends, pays or deletes and says it
  *  need not ask is `must_ask_first`, never quietly changed). The form sends no time zone and no member, so those refusals are
  *  the API's alone. A runtime refuses with it before sending. */
-export function newRoutineRefusal(p: { name: unknown; action: unknown; trigger: unknown; asksFirst?: unknown }): NewRoutineRefusal | null {
+export function newRoutineRefusal(p: {
+  name: unknown;
+  action: unknown;
+  trigger: unknown;
+  asksFirst?: unknown;
+  timeZone?: unknown;
+  draft?: unknown;
+  createId?: unknown;
+}): NewRoutineRefusal | null {
   if (p.asksFirst !== undefined && typeof p.asksFirst !== "boolean") return "invalid_request";
+  if (p.draft !== undefined && p.draft !== true) return "invalid_request";
+  if (p.createId !== undefined && (typeof p.createId !== "string" || !CREATE_ID.test(p.createId))) return "invalid_request";
   const made = createRoutine({
     id: "preview",
     name: p.name as string,
     action: p.action as ActionKind,
     trigger: p.trigger as Trigger,
+    ...(p.timeZone === undefined ? {} : { timeZone: p.timeZone as string }),
     ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }),
   });
   return made.ok ? null : made.reason;

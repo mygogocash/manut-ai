@@ -9,6 +9,7 @@ export const canvas = {
   "canvas.tag.done": "Done",
   "canvas.tag.stopped": "Stopped",
   "canvas.tag.look": "Needs a look",
+  "canvas.tag.unconfirmed": "Not confirmed",
   "canvas.tag.paused": "Paused",
   "canvas.tag.draft": "Draft",
   "canvas.steps": "Steps",
@@ -55,4 +56,5 @@ export const canvas = {
   "canvas.copied": "Copied",
   "canvas.copyFailed": "Select the text to copy",
   "canvas.card.open": "Open {who}'s draft beside the chat",
+  "canvas.next.unconfirmed": "We could not confirm whether this went out. Check before you try it again.",
 };

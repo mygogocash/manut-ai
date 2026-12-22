@@ -25,6 +25,8 @@ import {
   offeredModes,
   sendAsk,
   settledAsks,
+  startedHere,
+  type Started,
   type StartLane,
   workingMembers,
 } from "./home";
@@ -199,9 +201,22 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
     const startLane = vi.fn<StartLane>(() => "s7");
     expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, {}, startLane)).toEqual({ to: "main", bot: "buddy" });
     expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, {}, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
-    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined);
+    // no files, and no workspace named (the box names one, below)
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, undefined);
     expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, {});
     expect(startLane).not.toHaveBeenCalled();
+  });
+
+  // Item 375: the store sends only while the workspace the box was opened in is the one shown (state/sendWorkspace.test.tsx).
+  it("hands each of the team's routes the workspace the box was opened in", async () => {
+    const a = spies();
+    const extra = { shop: "shop-a" };
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, extra);
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", true, extra);
+    await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, extra);
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
+    expect(a.sendAway).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
+    expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, { shop: "shop-a" });
   });
 });
 
@@ -484,5 +499,25 @@ describe("how an ask's action is drawn", () => {
     expect(actClass("rm -rf build && pnpm test", false)).toBe("act");
     expect(isQuote("git commit -m fix", false)).toBe(false);
     expect(actClass("printf 'Status: \"ok\"'", false)).toBe("act");
+  });
+});
+
+// Item 375: the line Home shows after Cmd+Enter says where a send of one workspace went, so it is drawn only on that workspace's Home.
+describe("the line that says where a send went", () => {
+  const line: Started = { sent: { to: "thread", bot: "kami", thread: "t1" }, words: "Explain yesterday", shop: "shop-a" };
+
+  it("is drawn on the Home of the workspace it was sent in", () => {
+    expect(startedHere(line, "shop-a")).toBe(line);
+  });
+
+  it("is drawn on no other workspace's Home, nor on a Home that shows none", () => {
+    expect(startedHere(line, "shop-b")).toBeNull();
+    expect(startedHere(line, null)).toBeNull();
+  });
+
+  it("is drawn where no workspace is known, for a send made where none was", () => {
+    const noShop: Started = { ...line, shop: null };
+    expect(startedHere(noShop, null)).toBe(noShop);
+    expect(startedHere(noShop, "shop-a")).toBeNull();
   });
 });
