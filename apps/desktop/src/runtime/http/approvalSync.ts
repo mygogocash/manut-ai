@@ -77,7 +77,8 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
 }
 
 interface ShopSyncState {
-  sessionSeq: number;
+  /** Null until the first snapshot binds this workspace's session generation; avoids wiping pre-snapshot settlements. */
+  sessionSeq: number | null;
   lastReadSeq: number;
   /** Currently open approvals by requestId. */
   open: Map<string, ShopApproval>;
@@ -106,7 +107,7 @@ export interface ApprovalSyncBook {
   isSettled(shopId: string, requestId: string, revision: number): boolean;
   recordSettled(shopId: string, requestId: string, revision: number): boolean;
   markHistoryOnce(shopId: string, requestId: string, revision: number, atMs: number): boolean;
-  removeOpen(shopId: string, requestId: string): number;
+  removeOpen(shopId: string, requestId: string, maxRevision?: number): number;
   clearShop(shopId: string): void;
   clearAll(): void;
   shopCount(): number;
@@ -117,7 +118,7 @@ export interface ApprovalSyncBook {
 export function createApprovalSyncBook(): ApprovalSyncBook {
   const shops = new Map<string, ShopSyncState>();
 
-  const ensureShop = (shopId: string, sessionSeq: number): ShopSyncState => {
+  const ensureShop = (shopId: string, sessionSeq: number | null): ShopSyncState => {
     let state = shops.get(shopId);
     if (!state) {
       state = {
@@ -139,7 +140,7 @@ export function createApprovalSyncBook(): ApprovalSyncBook {
   return {
     applySnapshot(shopId, input) {
       const existing = shops.get(shopId);
-      if (existing) {
+      if (existing && existing.sessionSeq !== null) {
         // Drop snapshots from an older sign-in session or an out-of-order older read sequence.
         if (input.sessionSeq < existing.sessionSeq) {
           return { applied: false, open: [...existing.open.values()], settledIds: [...existing.settledRevision.keys()] };
@@ -150,7 +151,10 @@ export function createApprovalSyncBook(): ApprovalSyncBook {
       }
 
       const state = ensureShop(shopId, input.sessionSeq);
-      if (input.sessionSeq > state.sessionSeq) {
+      if (state.sessionSeq === null) {
+        // First snapshot after an earlier phone reconciliation binds the session without wiping recorded settlements.
+        state.sessionSeq = input.sessionSeq;
+      } else if (input.sessionSeq > state.sessionSeq) {
         // New sign-in session starts with clean per-workspace state so prior-account approvals never bleed across.
         state.sessionSeq = input.sessionSeq;
         state.lastReadSeq = 0;
@@ -190,7 +194,7 @@ export function createApprovalSyncBook(): ApprovalSyncBook {
     },
 
     recordSettled(shopId, requestId, revision) {
-      const state = ensureShop(shopId, 0);
+      const state = ensureShop(shopId, null);
       const prev = state.settledRevision.get(requestId) ?? 0;
       const already = revision <= prev;
       if (!already) setBounded(state.settledRevision, requestId, revision, MAX_SYNC_RECORDS_PER_SHOP);
@@ -202,17 +206,21 @@ export function createApprovalSyncBook(): ApprovalSyncBook {
     },
 
     markHistoryOnce(shopId, requestId, revision, atMs) {
-      const state = ensureShop(shopId, 0);
+      const state = ensureShop(shopId, null);
       const key = scopedApprovalKey(shopId, requestId, revision);
       if (state.historyEmitted.has(key)) return false;
       setBounded(state.historyEmitted, key, atMs, MAX_HISTORY_LEDGER_PER_SHOP);
       return true;
     },
 
-    removeOpen(shopId, requestId) {
+    removeOpen(shopId, requestId, maxRevision) {
       const state = shops.get(shopId);
       if (!state) return 0;
-      state.open.delete(requestId);
+      const openItem = state.open.get(requestId);
+      // When maxRevision is given, preserve any newer open revision for the same request id.
+      if (openItem && (maxRevision === undefined || openItem.record.request.revision <= maxRevision)) {
+        state.open.delete(requestId);
+      }
       return state.open.size;
     },
 
@@ -394,12 +402,14 @@ export function reconcilePhoneToDesktopOutcome(input: ReconcilePhoneToDesktopInp
     };
   }
 
-  // Attach explicit phone/link provenance so desktop cards show "Answered on your phone" instead of a vague fallback.
-  const via = rawClosing.via ?? (input.decidedVia === "desktop" ? undefined : input.decidedVia);
+  // Attach explicit phone/link provenance only for resolved decisions, never for expired or cancelled requests
+  // (matching apps/desktop/src/chat/cards/respond.ts `expiredLabel`).
+  const isResolved = rawClosing.reason === "resolved";
+  const via = isResolved ? (rawClosing.via ?? (input.decidedVia === "desktop" ? undefined : input.decidedVia)) : undefined;
   const closing: Closing = via ? { ...rawClosing, via } : rawClosing;
 
   const newlySettled = book.recordSettled(input.shopId, req.id, input.seenRevision);
-  const openRemaining = book.removeOpen(input.shopId, req.id);
+  const openRemaining = book.removeOpen(input.shopId, req.id, input.seenRevision);
   const historyEmitted = book.markHistoryOnce(input.shopId, req.id, input.seenRevision, input.ctx.now);
 
   if (!newlySettled && !historyEmitted) {
@@ -426,8 +436,9 @@ export function reconcilePhoneToDesktopOutcome(input: ReconcilePhoneToDesktopInp
   const detail = detailOf(req);
   const safeBody = detail.text ? maskSecrets(detail.text) : null;
   const decidedAtMs = decision && decision.decidedAt > 0 ? decision.decidedAt : input.ctx.now;
-  const approvalNote =
-    via === "phone"
+  const approvalNote = !isResolved
+    ? (closing.note ?? t("card.notAnswered"))
+    : via === "phone"
       ? t("card.answeredOnPhone")
       : via === "link"
         ? t("card.answeredFromLink")

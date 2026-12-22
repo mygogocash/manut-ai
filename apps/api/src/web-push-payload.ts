@@ -61,7 +61,8 @@ export function isMinimalPushPayload(plaintext: Uint8Array): boolean {
 
 /// Builds the canonical minimal UTF-8 workspace push payload carrying only the schema version, marker, and clamped count.
 export function encodeWorkspacePushPayload(count: number): Uint8Array {
-  const clamped = Math.max(1, Math.min(MAX_WORKSPACE_PUSH_COUNT, Math.trunc(count)));
+  const safe = Number.isFinite(count) ? Math.trunc(count) : 1;
+  const clamped = Math.max(1, Math.min(MAX_WORKSPACE_PUSH_COUNT, safe));
   return encoder.encode(JSON.stringify({ v: 1, k: "workspace", n: clamped }));
 }
 

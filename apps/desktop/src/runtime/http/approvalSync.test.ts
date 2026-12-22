@@ -400,4 +400,102 @@ describe("monotonic sync snapshots and single-entry phone-to-desktop history (#1
       setLang("en");
     }
   });
+
+  it("preserves phone reconciliation across the first lagging snapshot, keeps newer open revisions, and never labels timeout/cancelled as answered on phone (#207)", () => {
+    // Case 1: phone decision reconciles BEFORE the first snapshot arrives (sessionSeq: 1).
+    const book = createApprovalSyncBook();
+    const openRev1 = makeApproval({ id: "req-lag", taskId: "task-lag", revision: 1 });
+    const settledRev1 = makeApproval({ id: "req-lag", taskId: "task-lag", revision: 1, status: "decided" });
+
+    const reconciledFirst = reconcilePhoneToDesktopOutcome({
+      book,
+      shopId: "shop-a",
+      approval: settledRev1,
+      seenRevision: 1,
+      chatKey: "nam",
+      decidedVia: "phone",
+      ctx: baseCtx(),
+      actionState: "confirmed",
+    });
+    expect(reconciledFirst.applied).toBe(true);
+    expect(reconciledFirst.historyEmitted).toBe(true);
+
+    // First lagging snapshot arrives with sessionSeq: 1 echoing req-lag@1 as open: must adopt sessionSeq without wiping settled/history.
+    const snap = book.applySnapshot("shop-a", {
+      sessionSeq: 1,
+      readSeq: 1,
+      open: [openRev1],
+      recent: [],
+    });
+    expect(snap.applied).toBe(true);
+    expect(snap.open).toEqual([]);
+    expect(book.isSettled("shop-a", "req-lag", 1)).toBe(true);
+
+    // Re-reconciling must still be blocked as duplicate with zero second ActivityEvent.
+    const dupAfterSnap = reconcilePhoneToDesktopOutcome({
+      book,
+      shopId: "shop-a",
+      approval: settledRev1,
+      seenRevision: 1,
+      chatKey: "nam",
+      decidedVia: "phone",
+      ctx: baseCtx(),
+      actionState: "confirmed",
+    });
+    expect(dupAfterSnap.duplicateBlocked).toBe(true);
+    expect(dupAfterSnap.historyEmitted).toBe(false);
+    expect(dupAfterSnap.activityEvent).toBeNull();
+
+    // Case 2: reconciling a superseded rev 1 must NOT delete an already-open rev 2 from the book.
+    const openRev2 = makeApproval({ id: "req-rev", taskId: "task-rev", revision: 2 });
+    const supersededRev1 = makeApproval({
+      id: "req-rev",
+      taskId: "task-rev",
+      revision: 1,
+      status: "withdrawn",
+      standing: { state: "superseded", reason: "withdrawn" },
+    });
+    book.applySnapshot("shop-a", { sessionSeq: 1, readSeq: 2, open: [openRev2], recent: [] });
+    expect(book.openCount("shop-a")).toBe(1);
+    const supersededOutcome = reconcilePhoneToDesktopOutcome({
+      book,
+      shopId: "shop-a",
+      approval: supersededRev1,
+      seenRevision: 1,
+      chatKey: "nam",
+      decidedVia: "phone",
+      ctx: baseCtx(),
+    });
+    expect(supersededOutcome.applied).toBe(true);
+    expect(book.openCount("shop-a")).toBe(1);
+    expect(supersededOutcome.needsUpdate?.openRemaining).toBe(1);
+    // Case 3a: cancelled/superseded must NOT carry via: "phone" or "Answered on your phone".
+    expect(supersededOutcome.taskStatus?.closing.reason).toBe("cancelled");
+    expect(supersededOutcome.taskStatus?.closing.via).toBeUndefined();
+    expect(supersededOutcome.activityEvent?.approval).not.toBe(t("card.answeredOnPhone"));
+    expect(supersededOutcome.activityEvent?.approval).toBe(supersededOutcome.taskStatus?.closing.note);
+
+    // Case 3b: expired/timeout must NOT carry via: "phone" or "Answered on your phone".
+    const expiredAsk = makeApproval({
+      id: "req-exp",
+      taskId: "task-exp",
+      revision: 1,
+      status: "expired",
+      standing: { state: "expired", reason: "expired", expiredAt: T0 + 30_000 },
+    });
+    const expiredOutcome = reconcilePhoneToDesktopOutcome({
+      book,
+      shopId: "shop-a",
+      approval: expiredAsk,
+      seenRevision: 1,
+      chatKey: "nam",
+      decidedVia: "phone",
+      ctx: baseCtx(),
+    });
+    expect(expiredOutcome.applied).toBe(true);
+    expect(expiredOutcome.taskStatus?.closing.reason).toBe("timeout");
+    expect(expiredOutcome.taskStatus?.closing.via).toBeUndefined();
+    expect(expiredOutcome.activityEvent?.approval).not.toBe(t("card.answeredOnPhone"));
+    expect(expiredOutcome.activityEvent?.approval).toBe(expiredOutcome.taskStatus?.closing.note);
+  });
 });

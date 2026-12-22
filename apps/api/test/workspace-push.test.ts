@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKSPACE_ALERT_MANY, WORKSPACE_ALERT_ONE, WORKSPACE_ALERT_TITLE } from "../src/apns";
 import { tenantStub } from "../src/tenant-data";
 import { trustedTaskPut } from "./authenticated-fixtures";
-import { contentKeys, ecdh, encryptPayload } from "../src/web-push-payload";
+import { contentKeys, ecdh, encodeWorkspacePushPayload, encryptPayload, isMinimalPushPayload } from "../src/web-push-payload";
 import { pushTiming, sendPending, WORKSPACE_KINDS, type WorkspaceKind } from "../src/workspace-push";
 import {
   admin,
@@ -543,6 +543,8 @@ describe("the sealed payload (RFC 8291)", () => {
     const emptySealed = await encryptPayload(to, new Uint8Array(0));
     expect(emptySealed).not.toBeNull();
     expect(await open(emptySealed!, to)).toBe("");
+    expect(isMinimalPushPayload(encodeWorkspacePushPayload(Number.NaN))).toBe(true);
+    expect(isMinimalPushPayload(encodeWorkspacePushPayload(Number.POSITIVE_INFINITY))).toBe(true);
 
     // Every non-minimal payload must be refused at the encryption boundary so private content never leaves in a push.
     for (const bad of [
