@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type OpenedLink } from "@manut/mobile-ui";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type MobileLang, type OpenedLink } from "@manut/mobile-ui";
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
@@ -211,7 +211,14 @@ export function OwnerApp({ cloud: transport }: {
   const { api, mode } = useApiSetup();
   // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
   const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
-  const s = appStrings();
+  const [lang, setLang] = useState<MobileLang>("en");
+  const s = appStrings(lang);
+  const languageControl = useMemo(() => ({ current: lang, choose: setLang }), [lang]);
+  useEffect(() => {
+    if (typeof document !== "undefined" && (lang === "th" || document.documentElement.lang === "th")) {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
   // The owner's app keeps its own words in English (docs/web-app.md), reading only the English sign-in table so `/app/`
   // never bundles the join page's five-language invite copy.
   const js = signInEn;
@@ -726,6 +733,7 @@ export function OwnerApp({ cloud: transport }: {
             linkedChat={chatPath}
             mode={mode}
             feed={briefFeed}
+            language={languageControl}
           />
         </Suspense>
       </div>

@@ -1,0 +1,26 @@
+import type { id as en } from "../en/id";
+
+export const id: Record<keyof typeof en, string> = {
+  "id.changePic": "เปลี่ยนรูป",
+  "id.changePicOf": "เปลี่ยนรูปของ {bot}",
+  "id.savingPic": "กำลังบันทึกรูป",
+  "id.defaultFace": "ใช้หน้าเริ่มต้น",
+  "id.rename": "เปลี่ยนชื่อ",
+  "id.botName": "ชื่อ",
+  "id.saving": "กำลังบันทึก…",
+  "id.save": "บันทึก",
+  "id.cancel": "ยกเลิก",
+  "id.nameHint": "เปลี่ยนเฉพาะชื่อที่แสดง รหัสยังคงเป็น {id} ปล่อยว่างไว้ถ้าจะใช้รหัสนั้น",
+  "id.loading": "กำลังโหลด",
+  "id.unreadable": "อ่านรายละเอียดของสมาชิกในทีมคนนี้ไม่ได้",
+  "id.elsewhere1": "แชตที่อื่น",
+  "id.elsewhere": "แชตที่อื่น",
+  "id.skill1": "ทักษะ",
+  "id.skills": "ทักษะ",
+  "id.routine1": "งานประจำ",
+  "id.routines": "งานประจำ",
+  "id.lastActive": "ใช้งานล่าสุด",
+  "id.since": "ตั้งแต่ {date}",
+  "id.picKinds": "ใช้รูป PNG, JPEG หรือ WebP",
+  "id.picUnreadable": "อ่านรูปนี้ไม่ได้",
+};

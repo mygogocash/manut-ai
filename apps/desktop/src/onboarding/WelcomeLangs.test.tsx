@@ -20,17 +20,20 @@ function deferred() {
 
 /** Boot the i18n module with English in place alone and the three loaders given, then mount Welcome as the store would:
  *  the shown language follows `setLanguage`, which is `switchLang` here. */
-async function mount(loaders: Record<"ja" | "ko" | "zh", () => Promise<Words>>) {
+async function mount(loaders: Record<"ja" | "ko" | "zh", () => Promise<Words>> & { th?: () => Promise<Words> }) {
   vi.resetModules();
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "manut.lang" ? "en" : "1"), setItem: () => {} });
-  vi.doMock("../i18n/dictionaries.eager", () => ({ startDictionaries: () => ({ en }), loaders: { en: async () => en, ...loaders } }));
+  vi.doMock("../i18n/dictionaries.eager", () => ({
+    startDictionaries: () => ({ en }),
+    loaders: { en: async () => en, th: async () => word("th"), ...loaders },
+  }));
   const i18n = await import("../i18n");
   const { Welcome } = await import("./Onboarding");
   await i18n.ready;
   const host = document.createElement("div");
   document.body.append(host);
   const root: Root = createRoot(host);
-  const shown = { lang: "en" as "en" | "ja" | "ko" | "zh" };
+  const shown = { lang: "en" as "en" | "th" | "ja" | "ko" | "zh" };
   const draw = () =>
     root.render(<Welcome lang={shown.lang} onEvent={() => {}} onLang={(l) => void i18n.switchLang(l).then((ok) => ok && ((shown.lang = l), draw()))} />);
   await act(async () => draw());

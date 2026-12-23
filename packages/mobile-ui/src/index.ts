@@ -4,7 +4,7 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
-export { attachEn, editorWords, fileWords, machineManagementWords, macEn, plainWords, previewWords, simWords, type MacStrings, type PlainWords } from "./strings/mac";
+export { attachEn, attachTh, editorWords, fileWords, machineManagementWords, macEn, plainWords, previewWords, simWords, type MacStrings, type PlainWords } from "./strings/mac";
 export { answerOf, ApprovalCard, approvalWords, CommandBox, NoteBanner, PlainFiles, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
@@ -21,7 +21,7 @@ export { browserScanner, type Scanner } from "./mac/scan";
 export type { MacChatTarget, OpenedLink } from "./mac/opened";
 export { PRACTICE_DIGITS, PRACTICE_MAC_OFF, PRACTICE_REPORT, PRACTICE_TAKES_MS, practiceBackend, type PracticeBackend } from "./mac/practice";
 // The whole table of the owner's web app and the phone (item rfd2 moved it from apps/web/src/app/strings.ts).
-export { appStrings, en as appEn, type AppStrings, type Who } from "./strings/app";
+export { appStrings, detectMobileLang, en as appEn, MOBILE_LANG_NAMES, MOBILE_LANGS, th as appTh, type AppStrings, type MobileLang, type Who } from "./strings/app";
 export { useMachines } from "./mac/useMachines";
 export { SEARCH_DEBOUNCE_MS, SEARCH_QUERY_MAX, SEARCH_RESULT_LIMIT, type HostSettings, type SettingsPrefs, type TextSize, type Theme } from "./settings/model";
 export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";

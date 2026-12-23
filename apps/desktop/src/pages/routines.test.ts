@@ -153,11 +153,12 @@ describe("when a routine next runs, said quietly", () => {
   });
 
   it("says it in each language: its own label, the day in that language's words, and the same clock", () => {
-    const days: Record<string, string> = { en: "Monday", ko: "월요일", ja: "月曜日", zh: "星期一" };
+    const days: Record<string, string> = { en: "Monday", th: "วันจันทร์", ko: "월요일", ja: "月曜日", zh: "星期一" };
+    const clocks: Record<string, string> = { th: "08:00 น." };
     for (const l of LANGS) {
       setLang(l);
       const said = next({ next: bkk(23, 8) });
-      expect(said, l).toBe(t("routines.next", { when: `${days[l]} 08:00` }));
+      expect(said, l).toBe(t("routines.next", { when: `${days[l]} ${clocks[l] ?? "08:00"}` }));
       expect(said, l).toContain("08:00");
     }
   });

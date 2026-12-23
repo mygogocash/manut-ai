@@ -147,8 +147,9 @@ describe("the account menu", () => {
   it("lists the app's languages, each in its own words, with a tick on the one in use", () => {
     setLang("en");
     const html = renderToString(<AccountMenu {...props({ lang: "ko", startStep: "lang" })} />);
-    expect(items(html)).toEqual(["acct-back", "acct-lang-en", "acct-lang-ko", "acct-lang-ja", "acct-lang-zh"]);
+    expect(items(html)).toEqual(["acct-back", "acct-lang-en", "acct-lang-th", "acct-lang-ko", "acct-lang-ja", "acct-lang-zh"]);
     expect([...html.matchAll(/aria-checked="true"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1])).toEqual(["acct-lang-ko"]);
+    expect(html).toMatch(/lang="th" data-testid="acct-lang-th"/);
     expect(html).toMatch(/lang="ja" data-testid="acct-lang-ja"/);
   });
 

@@ -73,20 +73,21 @@ describe("the everyday English words (item 308)", () => {
 });
 
 describe("the everyday words in the other languages", () => {
-  it("carries the same replaced key in all four dictionaries", async () => {
+  it("carries the same replaced key in all five dictionaries", async () => {
     const { DICT } = await import("./index");
     for (const key of ["nav.addBot", "ask.offline", "thread.new", "thread.kind.chat", "mode.open", "outpost.title", "outposts.title", "vault.title", "vault.add.save"] as const) {
-      for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l][key], `${l} ${key}`).not.toBe(en[key]);
+      for (const l of ["th", "ja", "ko", "zh"] as const) expect(DICT[l][key], `${l} ${key}`).not.toBe(en[key]);
     }
   });
 });
 
-describe("the retired words in ja, ko and zh", () => {
+describe("the retired words in th, ja, ko and zh", () => {
   // bot, thread, teammate and conversation in each language's own words (the Chinese had three words for thread).
-  const RETIRED = { ja: /ボット|スレッド|会話/, ko: /봇|스레드|대화/, zh: /机器人|线程|消息列|话题|队友|对话/ } as const;
+  const RETIRED = { th: /บอต|บอท|เธรด/, ja: /ボット|スレッド|会話/, ko: /봇|스레드|대화/, zh: /机器人|线程|消息列|话题|队友|对话/ } as const;
   // outpost, vault and operator in each language's own words (item 308d). Korean 보관함 means Archive in history/row,
   // so conn.* checks 보관함 separately below without flagging Archive.
   const RETIRED_MACHINERY = {
+    th: /เอาต์โพสต์|ห้องนิรภัย|โอเปอเรเตอร์/,
     ja: /アウトポスト|保管庫|オペレーター/,
     ko: /아웃포스트|금고|운영자/,
     zh: /前哨|保险库|保管库|运营人员|运营者/,
@@ -94,7 +95,7 @@ describe("the retired words in ja, ko and zh", () => {
 
   it("are gone from every everyday key", async () => {
     const { DICT } = await import("./index");
-    for (const l of ["ja", "ko", "zh"] as const) {
+    for (const l of ["th", "ja", "ko", "zh"] as const) {
       const hits = everyday.filter(([key]) => RETIRED[l].test(DICT[l][key as keyof (typeof DICT)[typeof l]] ?? "")).map(([key]) => `${l} ${key}`);
       expect(hits).toEqual([]);
     }
@@ -102,7 +103,7 @@ describe("the retired words in ja, ko and zh", () => {
 
   it("do not say outpost, vault or operator in any everyday key (item 308d)", async () => {
     const { DICT } = await import("./index");
-    for (const l of ["ja", "ko", "zh"] as const) {
+    for (const l of ["th", "ja", "ko", "zh"] as const) {
       const hits = everyday
         .filter(([key]) => RETIRED_MACHINERY[l].test(DICT[l][key as keyof (typeof DICT)[typeof l]] ?? ""))
         .map(([key]) => `${l} ${key}`);
@@ -126,19 +127,19 @@ describe("review fixes on the other languages (item 308)", () => {
 
   it("translates the permanent-deletion warning and gives watch errors a next step in every language", async () => {
     const { DICT } = await import("./index");
-    for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l]["thread.chatRemoveBody"], l).not.toBe(en["thread.chatRemoveBody"]);
+    for (const l of ["th", "ja", "ko", "zh"] as const) expect(DICT[l]["thread.chatRemoveBody"], l).not.toBe(en["thread.chatRemoveBody"]);
     expect(en["watch.why.scope"]).toContain("Ask the team member");
     expect(en["watch.why.noToken"]).toContain("Ask the team member");
-    for (const l of ["ja", "ko", "zh"] as const) {
+    for (const l of ["th", "ja", "ko", "zh"] as const) {
       for (const k of ["watch.why.scope", "watch.why.noToken"] as const) expect(DICT[l][k].length, `${l} ${k}`).toBeGreaterThan(DICT[l][k].split(/[。.]/)[0].length + 3);
     }
   });
 });
 
 describe("the Start chat button in the other languages (item 308c review)", () => {
-  it("is translated in ja, ko and zh, and each cost line names the button by the same words", async () => {
+  it("is translated in th, ja, ko and zh, and each cost line names the button by the same words", async () => {
     const { DICT } = await import("./index");
-    for (const l of ["ja", "ko", "zh"] as const) {
+    for (const l of ["th", "ja", "ko", "zh"] as const) {
       const button = DICT[l]["reach.buddy.open.yesBtn"];
       expect(button, l).not.toBe(en["reach.buddy.open.yesBtn"]);
       expect(DICT[l]["reach.buddy.open.cost"], l).toContain(button);
