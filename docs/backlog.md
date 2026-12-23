@@ -6,36 +6,21 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 13, waiting on another item 6, waiting on the owner 26, later 21, parked 4.
+In flight 0, ready to build 0, waiting on another item 6, waiting on the owner 27, later 21, parked 4.
 
-## In flight (2)
+## In flight (0)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 376 | `chore/lead-tools-376` | The lead's own tools after 14 Dec: the opening of `.claude/skills/lead-merge/SKILL.md` still says alpha goes to main when the owner decides, where the Promote alpha ... | Sonnet |
-| 379 | `docs/align-offline-approvals` | Two documents corrected to what the product does (the owner, 15 Dec 2026, `docs/decisions/2026-12-15-owner-answers.md`; both found by the cross-check of the UX roadmap's ... | Sonnet |
 
-## Ready to build (13)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 203b | Restore missing escape text in `secrets.test.ts` comment and `docs/decisions/203-*.md` (left by 203). Lane G. Size S | Sonnet |
-| 205g | Carry a lane's stderr secret-masking scanner across a terminal daemon handover (left by 205f; the >8 ms tail rule stays with the owner). Lane C. Size M | Opus |
-| 221l | What 221k left (`docs/decisions/221k-window-helper-turns.md`): the window's Stop for a kept lane's running turn, which has no turn number to stop it by, so Stop there ... | Opus |
-| 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
-| 247c | One trace row per model call on a lane's trace (left by 247b; baht display for coding agent tokens waits on the owner). Lane G. Size S | Sonnet |
-| 258d | Preserve session context when switching OpenCode, Grok and Gemini between chat and terminal instead of starting a fresh terminal view (left by 258). Lane G. Size M | Sonnet |
-| 293c | Extend "Move it out" to Go, `.env` and JSON files (and multiple keys at once), and pass kept secrets to non-preview commands (left by 293b). Lane C. Size M | Opus |
-| 300e | Clean up remaining old sample ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, API/packages tests and Rust fixtures (left by 300d). Lane G. Size M | Sonnet |
-| 359b | What 359 left (`docs/decisions/359-team-pages.md`): the connected app's invite field refuses the owner's own address, which needs the API to keep the owner's verified ... | Opus |
-| 363 | The approval card's honest states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Answer and Ends): Sending… and Still sending after 10 seconds; a ... | Opus |
-| 368 | Delete a chat with Undo (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`): an 8-second Undo, and a running turn asked to stop first. Size M | Opus |
-| 371 | The workspace's name and switcher (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/account.md`): the name typed at first run reaches the workspace, not this Mac ... | Sonnet |
-| 374 | Night replies (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:345-365`): a window across midnight may be up to 23 hours 59 where the spec allows 12 ... | Opus |
 
 ## Waiting on another item (6)
 
@@ -48,7 +33,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
 
-## Waiting on the owner (26)
+## Waiting on the owner (27)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -61,6 +46,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 237p2 | What 237p (#860) left: on a real workspace a routine with no allowance opens no counted asks, so the allowance offer never appears there ... | the owner |
+| 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | the owner |
 | 237z | The To review boards no row builds (237d; `docs/decisions/237d-canvas-rest.md`, its first decision): Away, Welcome back, Privacy, Pim's posts calendar, a live page's ... | the owner |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
 | 258c | Whether a scratch folder may be deleted from the disk (`docs/decisions/258-start-sessions.md`, 5 Dec; 258b did not decide it): today Remove from list never touches ... | the owner |

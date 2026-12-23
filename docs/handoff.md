@@ -4,6 +4,39 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (23 Dec 2026)
+
+Newer than every section below; where they differ, this one holds.
+
+- **Stages 0 to 3 complete on `alpha` (`7bd26bc13`).** The turbo swarm pipeline moved CI off Depot onto free GitHub-hosted
+  `ubuntu-latest` / `macos-latest` runners (#1229), paused CodeRabbit auto-review (`CR_GATE=off`, `TRAIN=8`,
+  `TRAIN_SKIP_HEAD_CI=1`), drained all 28 Stage 1 built feature PRs + Dependabot Cargo #1204 (Gate G2), built and
+  merged all 35 Stage 2 playable features (6 core + 29 UX items, all 5 Critical Paths, all P0 safety items, and #1163
+  UX F01 69-journey validation cap in #1282, Gate G3), and completed all Stage 3 real leftovers + Dependabot #1206
+  compat + read-only Swarm `qa-pass` + P1/P2 fixes (Gate G4).
+- **Stage 2 merged PRs (35/35, Trains 5 to 12):**
+  - Core (6): #1242 (`221l`), #1245 (`363`), #1249 (`359b`), #1250 (`368`), #1254 (`374`), #1265 (`371`).
+  - UX (29): #1239 (`#1115`), #1240 (`#1114`), #1241 (`#1150` CP #1), #1243 (`#1118`), #1244 (`#1111`),
+    #1246 (`#1155` CP #2), #1247 (`#1119`), #1248 (`#1123`), #1251 (`#1125`), #1252 (`#1151`), #1253 (`#1117`),
+    #1255 (`#1156` CP #3), #1257 (`#1120`), #1258 (`#1122`), #1259 (`#1158` CP #4), #1260 (`#1127`),
+    #1261 (`#1159`), #1262 (`#1121`), #1263 (`#1134`), #1264 (`#1162`), #1266 (`#1124`), #1268 (`#1129`),
+    #1269 (`#1160` CP #5), #1271 (`#1152` P0), #1274 (`#1157`), #1275 (`#1153` P0), #1276 (`#1154` P0),
+    #1279 (`#1161` P0), #1282 (`#1163` UX F01 cap). (UX #1126 and #1128 had already landed in Stage 1 via #1218 and #1219.)
+- **Stage 3 merged PRs (6/6 real leftovers + Dependabot #1206 + QA fixes):**
+  - Leftovers: #1270 (`203b`), #1272 (`258d`), #1273 (`247c`), #1277 (`205g`), #1278 (`293c`), #1283 (`300e`/`300f` #1238).
+  - Earlier stale `started` rows marked done: `376` (#1185), `379` (#1183).
+  - Dependabot npm group #1206 superseded cleanly by #1281 (all 10 npm updates + `oxlint 1.98.0`, `@codemirror/view 6.44.3`
+    dedupe, `jsdom 31.3.0` default phone `matchMedia` setup); stale #1206 closed.
+  - Read-only Swarm `qa-pass` completed across 4 tracks (`safety`: 0 P0 / 0 P1; `desktop`: 0 P0 / 0 P1; `ios`: 0 P0 / 0 P1
+    with `aarch64-apple-ios-sim` Rust + all 8 Swift plugins verified; `webshell`: 0 P0 / 3 P1s fixed in #1284 alongside
+    `photo_read_grant` `main_window_only` parity, `offer.ts` em-dash cleanup, `apps/phone/.gitignore`, and
+    `e2e/thread-context.spec.ts` flake hardening).
+- **Playable Checkpoints #1 and #2 verified green on `LEAD_WORKTREE`.** Desktop build, web build, and
+  `RUSTFLAGS="-D warnings" cargo check --locked` all green; zero orphaned `cc-item*` worktrees remain.
+- **Deferred / Needs Owner (intentionally untouched):** `237y` (Needs Owner / canvas-enabled session; `$HOME/Developer/manut-ai-artifacts`
+  absent locally), `211b` (`later`), `233b` (blocked on `184`), Wave E `S1-S6` deferred, and live external/owner-gated
+  items (`#1009` desktop Thai dictionary, `#109` macOS notarization, `#187` physical iPhone/APNs/passkeys, production deploys).
+
 ## Now (22 Dec 2026)
 
 Newer than every section below; where they differ, this one holds.
