@@ -185,5 +185,189 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(gb.checkout_problem(), "docs/plan.md here differs from origin/alpha")
 
 
+class ProjectSync(unittest.TestCase):
+    """project_sync resolves node IDs once and passes them to gh project item-edit so a large sync does not burn GraphQL
+    quota re-resolving project, item and field names on every edit."""
+
+    FIELDS = {
+        "fields": [
+            {"id": "FID_BACKLOG", "name": "Backlog", "options": [
+                {"id": "OID_IN_FLIGHT", "name": IN_FLIGHT},
+                {"id": "OID_READY", "name": READY},
+                {"id": "OID_DONE", "name": DONE},
+            ]},
+            {"id": "FID_STATUS", "name": "Status", "options": [
+                {"id": "OID_TODO", "name": "Todo"},
+                {"id": "OID_IN_PROGRESS", "name": "In Progress"},
+                {"id": "OID_STATUS_DONE", "name": "Done"},
+            ]},
+        ]
+    }
+
+    def test_board_state_keeps_item_ids_beside_field_values(self):
+        board = {"items": [
+            {"id": "PVTI_1", "content": {"type": "Issue", "url": A}, "backlog": READY, "status": "Todo"},
+            {"id": "PVTI_2", "content": {"type": "Issue", "url": B}, "Backlog": DONE, "Status": "Done"},
+            {"id": "PVTI_DRAFT", "content": {"type": "DraftIssue", "title": "note"}, "status": "Todo"},
+            {"content": {"type": "Issue", "url": C}},
+        ], "totalCount": 4}
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "gh", return_value=board):
+            now, item_ids = gb.board_state()
+        self.assertEqual(now, {K(A): (READY, "Todo"), K(B): (DONE, "Done"), K(C): (None, None)})
+        self.assertEqual(item_ids, {K(A): "PVTI_1", K(B): "PVTI_2"})
+
+    def test_an_unchanged_board_makes_no_project_view_or_edit_calls(self):
+        calls = []
+
+        def fake_gh(*args, **_):
+            calls.append(args)
+            if args[:2] == ("project", "field-list"):
+                return self.FIELDS
+            if args[:2] == ("project", "item-list"):
+                return {"items": [
+                    {"id": "PVTI_1", "content": {"url": A}, "backlog": READY, "status": "Todo"},
+                ], "totalCount": 1}
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "EDIT_PAUSE", 0), \
+             mock.patch.object(gb, "gh", side_effect=fake_gh):
+            gb.project_sync({"1": ({}, "ready")}, {"1": {"url": A}}, [], None)
+        self.assertEqual([c[:2] for c in calls], [("project", "field-list"), ("project", "item-list")])
+
+    def test_edits_use_node_ids_resolved_once_instead_of_url_and_field_names(self):
+        calls = []
+
+        def fake_gh(*args, **_):
+            calls.append(args)
+            if args[:2] == ("project", "field-list"):
+                return self.FIELDS
+            if args[:2] == ("project", "item-list"):
+                return {"items": [
+                    {"id": "PVTI_1", "content": {"url": A}, "backlog": READY, "status": "Todo"},
+                    {"id": "PVTI_2", "content": {"url": B}, "backlog": IN_FLIGHT, "status": "Todo"},
+                ], "totalCount": 2}
+            if args[:2] == ("project", "view"):
+                return {"id": "PVT_20"}
+            if args[:2] == ("project", "item-edit"):
+                return ""
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "EDIT_PAUSE", 0), \
+             mock.patch.object(gb, "gh", side_effect=fake_gh):
+            gb.project_sync({"2": ({}, "started")}, {"1": {"url": A}, "2": {"url": B}}, ["1"], None)
+
+        views = [c for c in calls if c[:2] == ("project", "view")]
+        edits = [c for c in calls if c[:2] == ("project", "item-edit")]
+        self.assertEqual(len(views), 1)
+        self.assertEqual(edits, [
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_2",
+             "--field-id", "FID_STATUS", "--single-select-option-id", "OID_IN_PROGRESS"),
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_1",
+             "--field-id", "FID_BACKLOG", "--single-select-option-id", "OID_DONE"),
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_1",
+             "--field-id", "FID_STATUS", "--single-select-option-id", "OID_STATUS_DONE"),
+        ])
+        for edit in edits:
+            self.assertNotIn("--url", edit)
+            self.assertNotIn("--field", edit)
+            self.assertNotIn("--value", edit)
+
+    def test_added_item_id_is_reused_for_its_backlog_and_status_edits(self):
+        calls = []
+
+        def fake_gh(*args, **_):
+            calls.append(args)
+            if args[:2] == ("project", "field-list"):
+                return self.FIELDS
+            if args[:2] == ("project", "item-list"):
+                return {"items": [], "totalCount": 0}
+            if args[:2] == ("project", "view"):
+                return {"id": "PVT_20"}
+            if args[:2] == ("project", "item-add"):
+                return {"id": "PVTI_NEW"}
+            if args[:2] == ("project", "item-edit"):
+                return ""
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "EDIT_PAUSE", 0), \
+             mock.patch.object(gb, "gh", side_effect=fake_gh):
+            gb.project_sync({"1": ({}, "started")}, {"1": {"url": A}}, [], None)
+
+        adds = [c for c in calls if c[:2] == ("project", "item-add")]
+        edits = [c for c in calls if c[:2] == ("project", "item-edit")]
+        self.assertEqual(len(adds), 1)
+        self.assertIn("--format", adds[0])
+        self.assertIn("json", adds[0])
+        self.assertEqual(edits, [
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_NEW",
+             "--field-id", "FID_BACKLOG", "--single-select-option-id", "OID_IN_FLIGHT"),
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_NEW",
+             "--field-id", "FID_STATUS", "--single-select-option-id", "OID_IN_PROGRESS"),
+        ])
+
+    def test_creating_backlog_field_refetches_its_node_ids(self):
+        calls = []
+        field_list_count = 0
+
+        def fake_gh(*args, **_):
+            nonlocal field_list_count
+            calls.append(args)
+            if args[:2] == ("project", "field-list"):
+                field_list_count += 1
+                if field_list_count == 1:
+                    return {"fields": [self.FIELDS["fields"][1]]}
+                return self.FIELDS
+            if args[:2] == ("project", "field-create"):
+                return ""
+            if args[:2] == ("project", "item-list"):
+                return {"items": [
+                    {"id": "PVTI_1", "content": {"url": A}, "backlog": None, "status": "Todo"},
+                ], "totalCount": 1}
+            if args[:2] == ("project", "view"):
+                return {"id": "PVT_20"}
+            if args[:2] == ("project", "item-edit"):
+                return ""
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "EDIT_PAUSE", 0), \
+             mock.patch.object(gb, "gh", side_effect=fake_gh):
+            gb.project_sync({"1": ({}, "ready")}, {"1": {"url": A}}, [], None)
+
+        self.assertEqual(field_list_count, 2)
+        self.assertTrue(any(c[:2] == ("project", "field-create") for c in calls))
+        edits = [c for c in calls if c[:2] == ("project", "item-edit")]
+        self.assertEqual(edits, [
+            ("project", "item-edit", "--project-id", "PVT_20", "--id", "PVTI_1",
+             "--field-id", "FID_BACKLOG", "--single-select-option-id", "OID_READY"),
+        ])
+
+    def test_missing_ids_fall_back_to_name_based_item_edit(self):
+        calls = []
+
+        def fake_gh(*args, **_):
+            calls.append(args)
+            if args[:2] == ("project", "field-list"):
+                return self.FIELDS
+            if args[:2] == ("project", "item-list"):
+                return {"items": [
+                    {"content": {"url": A}, "backlog": READY, "status": "Todo"},
+                ], "totalCount": 1}
+            if args[:2] == ("project", "view"):
+                return {"id": "PVT_20"}
+            if args[:2] == ("project", "item-edit"):
+                return ""
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(gb, "PROJECT", "20"), mock.patch.object(gb, "EDIT_PAUSE", 0), \
+             mock.patch.object(gb, "gh", side_effect=fake_gh):
+            gb.project_sync({}, {"1": {"url": A}}, ["1"], None)
+
+        edits = [c for c in calls if c[:2] == ("project", "item-edit")]
+        self.assertEqual(edits, [
+            ("project", "item-edit", "20", "--owner", "mygogocash", "--url", A, "--field", "Backlog", "--value", DONE),
+            ("project", "item-edit", "20", "--owner", "mygogocash", "--url", A, "--field", "Status", "--value", "Done"),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
