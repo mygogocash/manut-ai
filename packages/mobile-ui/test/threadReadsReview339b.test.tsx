@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { cloudClient, threadPresenceOf, useWorkspaceReads, type CloudReply, type CloudRequest, type CloudWorkspace } from "../src";
 
-const OWNER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER: CloudWorkspace = { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 const row = (id: string, title: string) => ({ id, title, createdAt: "2026-12-05T01:00:00Z", updatedAt: "2026-12-05T01:00:00Z" });
 
 describe("threadPresenceOf", () => {

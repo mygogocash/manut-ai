@@ -8,7 +8,7 @@ import { adoptShared, pageRead, pageReadDone, sharedPause, useSharedPause } from
 
 const paused: TeamState = { paused: true, since: 1_000, members: ["nam"], routines: 0, running: [], holds: "team" };
 /** Two shops of one owner, as `shops.current` names them. */
-const A = "pilot:baan-mali";
+const A = "pilot:northlight";
 const B = "pilot:ran-dok";
 afterEach(() => sharedPause.clear());
 

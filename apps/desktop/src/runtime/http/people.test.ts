@@ -79,7 +79,7 @@ const helperJson = (over: Record<string, unknown> = {}) => ({
 const inviteJson = (over: Record<string, unknown> = {}) => ({
   id: "inv-beam",
   name: "Beam",
-  identity: { kind: "line", id: "beam.baanmali" },
+  identity: { kind: "line", id: "beam.northlight" },
   status: "pending",
   createdAt: iso(NOW - 40 * 60_000),
   expiresAt: iso(NOW - 40 * 60_000 + 7 * 86_400_000),
@@ -236,7 +236,7 @@ describe("reading the people", () => {
       // An API that says neither hours nor grants (as one from before item 237k) means none of either.
       helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } }],
       invites: [
-        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: SHOWN },
+        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.northlight" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: SHOWN },
       ],
       away: null,
     });
@@ -463,7 +463,7 @@ describe("inviting a helper", () => {
     const { ask } = await setup({ shops: true });
     const a = SHOP_A.id;
     // Beam already has an invite waiting; Mint is already a helper.
-    expect(await refusal(ask("people.invite", { shop: a, name: "Beam again", identity: { kind: "line", id: "beam.baanmali" } }))).toEqual({ code: "already_invited", message: t("people.err.alreadyInvited") });
+    expect(await refusal(ask("people.invite", { shop: a, name: "Beam again", identity: { kind: "line", id: "beam.northlight" } }))).toEqual({ code: "already_invited", message: t("people.err.alreadyInvited") });
     expect(await refusal(ask("people.invite", { shop: a, name: "Mint again", identity: { kind: "email", address: "MINT@example.com" } }))).toEqual({ code: "already_helper", message: t("people.err.alreadyHelper") });
   });
 

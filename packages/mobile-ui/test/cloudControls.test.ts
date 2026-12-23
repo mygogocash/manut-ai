@@ -129,18 +129,18 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     expect(write).toEqual({ ok: true, value: { status: 401, body: { error: "signed_out" } } });
     expect(sent.filter((r) => r.path === "/v1/web/routines/pause")).toHaveLength(1);
 
-    const del = await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    const del = await client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }]);
     expect(del).toEqual({ ok: true, value: { status: 401, body: { error: "signed_out" } } });
     expect(sent.filter((r) => r.path === "/v1/web/account/deletion")).toHaveLength(1);
   });
 
   it("sends exact { owned: [{ shop, name }] } on accountDeletion and forgets Keychain jar on 200 { deleted: true }", async () => {
     const { client, sent, forgotten } = makeTransport(() => ({ status: 200, body: { deleted: true } }));
-    const extra = [{ shop: SHOP, name: "Baan Mali", extra: "drop-me" } as { shop: string; name: string }];
+    const extra = [{ shop: SHOP, name: "Northlight Studio", extra: "drop-me" } as { shop: string; name: string }];
     const res = await client.accountDeletion(extra);
     expect(res).toEqual({ ok: true, value: { status: 200, body: { deleted: true } } });
     expect(sent).toEqual([
-      { method: "POST", path: "/v1/web/account/deletion", body: { owned: [{ shop: SHOP, name: "Baan Mali" }] } },
+      { method: "POST", path: "/v1/web/account/deletion", body: { owned: [{ shop: SHOP, name: "Northlight Studio" }] } },
     ]);
     expect(forgotten()).toBe(1);
   });
@@ -160,7 +160,7 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
       },
     };
     const client = cloudClient(transport);
-    const pending = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }], () => order.push("confirmed"));
+    const pending = client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }], () => order.push("confirmed"));
     await vi.waitFor(() => expect(forgets).toBe(1));
     expect(order).toEqual(["confirmed", "forget"]);
     releaseForget();
@@ -178,7 +178,7 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
       forget: async () => (forgets += 1, true),
     };
     const client2 = cloudClient(transport2);
-    const late = client2.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    const late = client2.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }]);
     const signing = client2.signIn("b@b.co", "123456");
     await vi.waitFor(() => expect(sentPaths).toEqual(["/v1/web/account/deletion"]));
     expect(sentPaths).not.toContain("/v1/web/sign-in");
@@ -229,7 +229,7 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
       },
     };
     const client = cloudClient(transport);
-    const deleting = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }], () => order.push("signed-out"));
+    const deleting = client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }], () => order.push("signed-out"));
     await vi.waitFor(() => expect(order).toContain("forget"));
     const signing = client.signIn("a@b.co", "123456");
     await Promise.resolve();
@@ -257,10 +257,10 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     const client = cloudClient(transport);
     // A read first, so the client is warm and the second deletion is not queued behind the first by the cold-start gate.
     await client.approvals(SHOP, "open");
-    const one = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    const one = client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }]);
     await vi.waitFor(() => expect(deletions).toBe(1));
     // The second call is answered and finished first; it must not release the barrier the first still holds.
-    await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    await client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }]);
     const signing = client.signIn("a@b.co", "123456");
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(order).not.toContain("/v1/web/sign-in");
@@ -281,7 +281,7 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
       forget: async () => jarWorks,
     };
     const client = cloudClient(transport);
-    const deleted = await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    const deleted = await client.accountDeletion([{ shop: SHOP, name: "Northlight Studio" }]);
     expect(deleted).toEqual({ ok: true, value: { status: 200, body: { deleted: true }, jarCleanupFailed: true } });
     const blocked = await client.signIn("a@b.co", "123456");
     expect(blocked.ok).toBe(false);
@@ -547,7 +547,7 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
   it("blocks all mutations cleanly when offline without calling transport or mutating held deletion state", async () => {
     let online = false;
     const { client, sent } = makeTransport(() => ({ status: 200, body: {} }));
-    const ws: CloudWorkspace = { id: SHOP, name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const ws: CloudWorkspace = { id: SHOP, name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
     const factory = createCloudControlsFactory({ isOnline: () => online, save: () => {} });
     const bundle = factory({
       client,
@@ -563,7 +563,7 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     expect(await bundle.customize!.remember("Closed Sunday")).toEqual({ ok: false, code: "network" });
     expect(await bundle.sites!.remove("si-1")).toEqual({ ok: false, code: "network" });
     expect(await bundle.data!.exportData()).toEqual({ ok: false, code: "network" });
-    expect(await bundle.data!.deleteAccount([{ shop: SHOP, name: "Baan Mali" }])).toEqual({ ok: false, code: "network" });
+    expect(await bundle.data!.deleteAccount([{ shop: SHOP, name: "Northlight Studio" }])).toEqual({ ok: false, code: "network" });
     expect(sent).toHaveLength(0);
     // Pre-flight offline refusal never sent the deletion, so nothing was held.
     expect(hasHeldCloudDeletion()).toBe(false);
@@ -585,9 +585,9 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     let deletedCount = 0;
     let endedCount = 0;
     const { client, forgotten } = makeTransport(() => replies.shift() ?? { status: 400, body: { error: "name_mismatch" } });
-    const ws: CloudWorkspace = { id: SHOP, name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const ws: CloudWorkspace = { id: SHOP, name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
     const api = cloudDataApi(client, SHOP, [ws], { onDeleted: () => (deletedCount += 1), onEnded: () => (endedCount += 1) });
-    const conf = [{ shop: SHOP, name: "Baan Mali" }];
+    const conf = [{ shop: SHOP, name: "Northlight Studio" }];
 
     expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "deletion_incomplete" });
     expect(api.pending()).toEqual(conf);
@@ -610,7 +610,7 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
   });
 
   it("scopes factory strictly by owner vs helper role and picks active workspace safely", () => {
-    const ownerWs: CloudWorkspace = { id: "ws_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const ownerWs: CloudWorkspace = { id: "ws_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
     const helperWs: CloudWorkspace = { id: "ws_2", name: "Noi Studio", ownerName: "Noi", role: "helper", you: "h-1", ready: true };
     const unreadyWs: CloudWorkspace = { id: "ws_3", name: "Pending", ownerName: "Fon", role: "owner", you: "o-1", ready: false };
 
@@ -1328,7 +1328,7 @@ describe("a held account deletion belongs to the person and the deletion that ma
   });
 
   it("builds export filenames with linear trimming across dashes, punctuation-only names, and long inputs", () => {
-    expect(cloudExportName("---Baan Mali Shop---", NOW)).toBe("manut-ai-export-baan-mali-shop-2026-12-07.json");
+    expect(cloudExportName("---Northlight Studio---", NOW)).toBe("manut-ai-export-northlight-studio-2026-12-07.json");
     expect(cloudExportName("...!!!...", NOW)).toBe("manut-ai-export-workspace-2026-12-07.json");
     expect(cloudExportName(`${"-".repeat(50_000)}Shop!`, NOW)).toBe("manut-ai-export-shop-2026-12-07.json");
   });

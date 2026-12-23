@@ -2489,8 +2489,8 @@ function keptMembers(value: unknown): string[] | null {
 function seed(at: number): FakeDb {
   const ago = (minutes: number) => new Date(at - minutes * MINUTE_MS).toISOString();
   const later = (minutes: number) => new Date(at + minutes * MINUTE_MS).toISOString();
-  const tenant = "shop_baanmali";
-  const connectionId = "line_baanmali";
+  const tenant = "shop_northlight";
+  const connectionId = "line_northlight";
   const message = (
     id: string,
     minutesAgo: number,
@@ -2738,7 +2738,7 @@ function seed(at: number): FakeDb {
         connectionId,
         tenant,
         channelId: "2001234567",
-        botUserId: "Ubaanmalibot",
+        botUserId: "Unorthlightbot",
         channelSecret: PRACTICE_CHANNEL_SECRET,
       },
     ],

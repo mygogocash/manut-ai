@@ -13,7 +13,7 @@ import { CopyChatLink } from "./ChatLinkEntry";
 import { copyChatLink, drainChatLinks, followChatLink, type ChatLinkDeps } from "./chatLinkOpen";
 
 const CHAT = "cht-mq3k9x2ab-7fd-1a2b3c4d";
-const OWNED: ShopRow = { id: "pilot:baan-mali", name: "Northlight Studio", owner: "Fon", role: "owner" };
+const OWNED: ShopRow = { id: "pilot:northlight", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const OTHER: ShopRow = { id: "pilot:sabai-tea", name: "Sabai Tea", owner: "Fon", role: "owner" };
 const HELPED: ShopRow = { id: "pilot:khao-soi", name: "Khao Soi Nimman", owner: "Lek", role: "helper" };
 
@@ -150,7 +150,7 @@ describe("following a chat link", () => {
 });
 
 describe("Copy link", () => {
-  const LINK = `https://dev.manut.xyz/open/chat/pilot:baan-mali/${CHAT}`;
+  const LINK = `https://dev.manut.xyz/open/chat/pilot:northlight/${CHAT}`;
   const item = (over: Partial<RecentItem> = {}): RecentItem => ({ key: "k", title: "Songkran", open: () => {}, rowKey: "thread:buddy:k", ...over });
   const menu = (it: RecentItem) => {
     const extra = rowExtra(it, false);

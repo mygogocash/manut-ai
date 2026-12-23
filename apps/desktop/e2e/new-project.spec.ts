@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { codeTab, openCode } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
-const SITE = "/home/you/code/baanmali-site";
-const APP = "/home/you/code/baanmali-app";
+const SITE = "/home/you/code/northlight-site";
+const APP = "/home/you/code/northlight-app";
 const NEW = "/home/you/code/shop-site";
 // a project's own icon with a script and a link in it: drawn only as an image, neither may run
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 16 16"><script>window.__iconRan = true</script><a xlink:href="javascript:window.__iconRan=true"><rect width="16" height="16" rx="4" fill="#2f6f4f"/><path d="M4 8h8M8 4v8" stroke="#fff" stroke-width="2"/></a></svg>`;

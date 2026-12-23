@@ -40,7 +40,7 @@ type SignIn = {
 function create(tenant: string, overrides: Record<string, unknown> = {}) {
   return adminFetch(`${API}/v1/admin/vault/sign-ins`, { method: "POST", headers: OPERATOR,
     body: JSON.stringify({ tenant, site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"],
-      username: "baan.mali@example.com", password: PASSWORD, members: ["nam", "ton"], ...overrides }) });
+      username: "northlight@example.com", password: PASSWORD, members: ["nam", "ton"], ...overrides }) });
 }
 
 async function created(tenant: string, overrides: Record<string, unknown> = {}): Promise<SignIn> {
@@ -86,7 +86,7 @@ describe("vault sign-ins", () => {
     expect(text).not.toContain(PASSWORD);
     const { signIn } = JSON.parse(text) as { signIn: SignIn };
     expect(signIn).toEqual({ id: expect.any(String), site: "Shopee Seller Centre",
-      origins: ["https://seller.shopee.co.th"], username: "baan.mali@example.com", members: ["nam", "ton"],
+      origins: ["https://seller.shopee.co.th"], username: "northlight@example.com", members: ["nam", "ton"],
       state: "working", passwordSet: true, passwordSetAt: expect.any(String), brokenAt: null, brokenBy: null,
       lastUsedAt: null, lastUsedBy: null, createdAt: expect.any(String) });
 
@@ -177,7 +177,7 @@ describe("vault sign-ins", () => {
     const [stored] = await vaultRecords(tenant);
     expect(stored).toMatchObject({ id: signIn.id, username: "", sealed: { keyTag: "", iv: "", data: "" },
       removedAt: expect.any(String) });
-    expect(JSON.stringify(stored)).not.toContain("baan.mali@example.com");
+    expect(JSON.stringify(stored)).not.toContain("northlight@example.com");
 
     expect((await audit(tenant)).at(-1)).toEqual({ actor: { kind: "operator", email: null },
       action: "signin.removed", subject: { signInId: signIn.id }, outcome: "ok" });

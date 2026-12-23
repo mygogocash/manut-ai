@@ -161,7 +161,7 @@ describe("mobile prefs schema and fail-closed validation", () => {
       { pinnedIds: Array.from({ length: 21 }, (_, i) => `id_${i}`) },
       { activeWorkspace: "" },
       { activeWorkspace: "a".repeat(129) },
-      { activeWorkspace: "Baan Mali" },
+      { activeWorkspace: "Northlight Studio" },
       { activeWorkspace: "https://manut.xyz" },
       { activeWorkspace: 123 },
     ];

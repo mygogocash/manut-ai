@@ -41,7 +41,7 @@ import {
   type ThreadChip,
 } from "./carry";
 
-const SHOP = { shop: "baan-mali" };
+const SHOP = { shop: "northlight" };
 
 class Mem implements CarryStorage {
   data = new Map<string, string>();

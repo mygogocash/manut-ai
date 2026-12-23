@@ -45,10 +45,10 @@ test("renames the workspace on Enter, and refuses a name over the limit with not
   await expect(page.getByTestId("workspace-name-note")).toHaveText("That is 1 characters too long.");
   await field.press("Enter");
   await expect(field).toHaveAttribute("aria-invalid", "true");
-  await field.fill("Baan Mali Cafe");
+  await field.fill("Northlight Studio Lab");
   await field.press("Enter");
   await expect(page.getByTestId("workspace-name-note")).toHaveText("Saved");
-  await expect(field).toHaveValue("Baan Mali Cafe");
+  await expect(field).toHaveValue("Northlight Studio Lab");
 });
 
 test("the delete page offers the copy first, saves it, and never says a link was sent", async ({ page }) => {

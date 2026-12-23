@@ -104,7 +104,7 @@ async function chatKeys(tenant: string): Promise<string[]> {
 }
 
 /// A pilot shop whose owner has linked their account and given the shop's consent to cloud work.
-async function chattingShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
+async function chattingShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);
@@ -422,7 +422,7 @@ describe("R3: the shop's and customers' words are context, never instructions", 
 
 describe("R4: chats leave with the shop", () => {
   /// A shop with two threads of chat with Buddy.
-  async function shopWithChats(name = "Baan Mali") {
+  async function shopWithChats(name = "Northlight Studio") {
     const made = await chattingShop(name);
     const first = await message(made.owner.headers, { text: "First thread" });
     expect(first.status).toBe(200);

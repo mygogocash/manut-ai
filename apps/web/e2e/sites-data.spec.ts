@@ -113,8 +113,8 @@ for (const scheme of ["light", "dark"] as const) {
 
       const download = page.waitForEvent("download");
       await page.getByTestId("export").tap();
-      expect((await download).suggestedFilename()).toMatch(/^manut-ai-export-shop-baanmali-\d{4}-\d{2}-\d{2}\.json$/);
-      await expect(page.getByTestId("export-said")).toContainText("Saved as manut-ai-export-shop-baanmali-");
+      expect((await download).suggestedFilename()).toMatch(/^manut-ai-export-shop-northlight-\d{4}-\d{2}-\d{2}\.json$/);
+      await expect(page.getByTestId("export-said")).toContainText("Saved as manut-ai-export-shop-northlight-");
 
       // Back from the question deletes nothing: the chat is there when Data controls is opened again.
       const post = page.locator('[data-chat="cht-practice-1"]');

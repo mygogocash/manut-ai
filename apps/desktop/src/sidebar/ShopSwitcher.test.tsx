@@ -75,16 +75,16 @@ describe("the shop switcher", () => {
 
   it("tells equal workspace names apart by owner and ordinal in the switcher (item 371)", () => {
     setLang("en");
-    const dupOwnerA: ShopRow = { id: "pilot:1", name: "Baan Mali", owner: "Fon", role: "owner" };
-    const dupHelperB: ShopRow = { id: "pilot:2", name: "Baan Mali", owner: "Noi", role: "helper" };
-    const dupOwnerC: ShopRow = { id: "pilot:3", name: "baan mali", owner: "Fon", role: "owner" };
+    const dupOwnerA: ShopRow = { id: "pilot:1", name: "Willow Studio", owner: "Fon", role: "owner" };
+    const dupHelperB: ShopRow = { id: "pilot:2", name: "Willow Studio", owner: "Noi", role: "helper" };
+    const dupOwnerC: ShopRow = { id: "pilot:3", name: "willow studio", owner: "Fon", role: "owner" };
     const uniqueD: ShopRow = { id: "pilot:4", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
     const items = shopItems([dupOwnerA, dupHelperB, dupOwnerC, uniqueD], dupOwnerA.id);
     expect(items).toEqual([
-      { id: "pilot:1", name: "Baan Mali", role: "Owner · Fon #1", current: true },
-      { id: "pilot:2", name: "Baan Mali", role: "Helper · Noi", current: false },
-      { id: "pilot:3", name: "baan mali", role: "Owner · Fon #2", current: false },
+      { id: "pilot:1", name: "Willow Studio", role: "Owner · Fon #1", current: true },
+      { id: "pilot:2", name: "Willow Studio", role: "Helper · Noi", current: false },
+      { id: "pilot:3", name: "willow studio", role: "Owner · Fon #2", current: false },
       { id: "pilot:4", name: "Northlight Studio", role: "Owner", current: false },
     ]);
 
@@ -100,7 +100,7 @@ describe("the shop switcher", () => {
 
     // WorkspaceMenu renders the disambiguated roles directly in its menu items.
     const html = renderToString(
-      <WorkspaceMenu name="Baan Mali" list={[dupOwnerA, dupHelperB]} current={dupOwnerA.id} onSwitch={noop} onNew={noop} startOpen />,
+      <WorkspaceMenu name="Willow Studio" list={[dupOwnerA, dupHelperB]} current={dupOwnerA.id} onSwitch={noop} onNew={noop} startOpen />,
     );
     expect(html).toContain("Owner · Fon");
     expect(html).toContain("Helper · Noi");
@@ -132,8 +132,8 @@ describe("command palette workspace switch command (item 371)", () => {
     setLang("en");
     clearWorkspaceSwitchPlaces();
     const switchTo = vi.fn();
-    const dup1: ShopRow = { id: "ws-a", name: "Baan Mali", owner: "Fon", role: "owner" };
-    const dup2: ShopRow = { id: "ws-b", name: "Baan Mali", owner: "Noi", role: "helper" };
+    const dup1: ShopRow = { id: "ws-a", name: "Willow Studio", owner: "Fon", role: "owner" };
+    const dup2: ShopRow = { id: "ws-b", name: "Willow Studio", owner: "Noi", role: "helper" };
     const other: ShopRow = { id: "ws-c", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
 
     // Single workspace offers nothing to switch to.
@@ -144,7 +144,7 @@ describe("command palette workspace switch command (item 371)", () => {
     });
     const rows = flat(buildGroups(ctx, "switch", [])).filter((r) => r.id.startsWith("do:workspace-switch:"));
     expect(rows.map((r) => ({ id: r.id, label: r.label, hint: r.hint }))).toEqual([
-      { id: "do:workspace-switch:ws-b", label: "Switch workspace: Baan Mali", hint: "Helper · Noi" },
+      { id: "do:workspace-switch:ws-b", label: "Switch workspace: Willow Studio", hint: "Helper · Noi" },
       { id: "do:workspace-switch:ws-c", label: "Switch workspace: Ran Pa Noi", hint: "Helper" },
     ]);
     rows[0]!.run();

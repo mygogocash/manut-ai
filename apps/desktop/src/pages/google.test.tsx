@@ -45,10 +45,10 @@ const SHEET = {
     { month: "2026-09", at: at(10, 3), rows: 38, outcome: "unknown" as const },
   ],
 };
-const WORKING: ShopGoogle = { shop: "pilot:baan-mali", state: "working", connectedAt: at(9, 1), sheet: SHEET };
-const NONE: ShopGoogle = { shop: "pilot:baan-mali", state: "none" };
-const BROKEN: ShopGoogle = { shop: "pilot:baan-mali", state: "broken", since: at(11, 24, 8), reason: "invalid_grant", sheet: SHEET };
-const OFF: ShopGoogle = { shop: "pilot:baan-mali", state: "off" };
+const WORKING: ShopGoogle = { shop: "pilot:northlight", state: "working", connectedAt: at(9, 1), sheet: SHEET };
+const NONE: ShopGoogle = { shop: "pilot:northlight", state: "none" };
+const BROKEN: ShopGoogle = { shop: "pilot:northlight", state: "broken", since: at(11, 24, 8), reason: "invalid_grant", sheet: SHEET };
+const OFF: ShopGoogle = { shop: "pilot:northlight", state: "off" };
 
 const props = (over: Partial<GoogleProps> = {}): GoogleProps => ({
   state: { kind: "ready", value: WORKING },
@@ -235,7 +235,7 @@ describe("how a change reaches the runtime", () => {
   it("opens Google's page once and waits, and the address is in no state, no action and no word", async () => {
     const { fake, sent, opened } = calls();
     const step = await googleConnect(fake, NONE);
-    expect(sent).toEqual(["connect pilot:baan-mali"]);
+    expect(sent).toEqual(["connect pilot:northlight"]);
     expect(opened).toEqual([CONSENT]);
     expect(step).toEqual({ data: NONE, action: { type: "waiting", until: NOW / 1000 + 600 } });
     for (const secret of ["SECRET-STATE-55", "SECRET-CHALLENGE-77", "accounts.google.test"]) {
@@ -282,7 +282,7 @@ describe("how a change reaches the runtime", () => {
   it("asks Ton for the month with the shop the row was read for, and says what came of it", async () => {
     const { fake, sent } = calls();
     expect(await googleBooks(fake, WORKING, "2026-10")).toEqual({ data: WORKING, action: { type: "done", notice: t("google.asked"), asked: true } });
-    expect(sent).toEqual(["books pilot:baan-mali 2026-10"]);
+    expect(sent).toEqual(["books pilot:northlight 2026-10"]);
     const drafted = await googleBooks(calls({ books: async () => ({ outcome: "drafted" }) }).fake, WORKING, "2026-10");
     expect(drafted.action).toEqual({ type: "done", notice: "Ton kept a draft of October 2026 and sent nothing, because Google Sheets is still in its practice days." });
     const empty = await googleBooks(calls({ books: async () => ({ outcome: "empty" }) }).fake, WORKING, "2026-10");
@@ -338,7 +338,7 @@ describe("how a change reaches the runtime", () => {
     const gone = calls({ status: async () => (read.push("status"), NONE) });
     expect(await googleDisconnect(gone.fake, WORKING)).toEqual({ data: NONE, action: { type: "done", notice: "Google Sheets is disconnected." } });
     // The token is revoked first, then the row reads where the shop stands now.
-    expect(gone.sent).toEqual(["disconnect pilot:baan-mali"]);
+    expect(gone.sent).toEqual(["disconnect pilot:northlight"]);
     expect(read).toEqual(["status"]);
     const loose = calls({ disconnect: async () => ({ revoked: false }), status: async () => NONE });
     expect((await googleDisconnect(loose.fake, WORKING)).action).toEqual({

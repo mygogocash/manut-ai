@@ -935,7 +935,7 @@ describe("the Connections page in the console, over the practice world", () => {
     await waitFor(() => expect(within(rowWith(SIGN_INS, "Accounting portal")).getByText("May be used by Nam and Ton.")).toBeTruthy());
     // Still broken: who may use it is all that changed.
     expect(within(rowWith(SIGN_INS, "Accounting portal")).getByText("Broken")).toBeTruthy();
-    expect((await api.listAudit("shop_baanmali", { limit: 1 })).entries[0]).toMatchObject({ action: "signin.members_changed",
+    expect((await api.listAudit("shop_northlight", { limit: 1 })).entries[0]).toMatchObject({ action: "signin.members_changed",
       actor: { kind: "operator" }, subject: { signInId: "8a1b4c6d-3e52-4f70-b8c9-0d1e2f3a4b5c" } });
   });
 
@@ -965,7 +965,7 @@ describe("the Connections page in the console, over the practice world", () => {
       JSON.stringify(window.history.state),
     ].join("\n");
     expect(written.length).toBeGreaterThan(0);
-    for (const text of [everywhere(), JSON.stringify(await api.exportShop("shop_baanmali"))]) {
+    for (const text of [everywhere(), JSON.stringify(await api.exportShop("shop_northlight"))]) {
       expect(text).not.toContain(credential);
       expect(text).not.toContain(credential.slice(4));
     }

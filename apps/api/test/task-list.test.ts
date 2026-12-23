@@ -268,7 +268,7 @@ describe("the shop's tasks, from the owner's session", () => {
   });
 
   it("shows a shop's session its own shop's tasks and never another shop's", async () => {
-    const mali = await setupShop("Baan Mali");
+    const mali = await setupShop("Northlight Studio");
     const paNoi = await setupShop("Ran Pa Noi");
     const fon = await signIn();
     const ownerOfMali = await linkedOwner(mali, fon);

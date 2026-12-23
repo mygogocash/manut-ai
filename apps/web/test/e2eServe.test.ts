@@ -57,7 +57,7 @@ describe("resolveE2eResponse", () => {
   const assets = sampleAssets();
 
   it("serves plain /app/ without shell=1 and the shell bundle with shell=1, including query and subpath variants", () => {
-    for (const url of ["/app", "/app/", "/app/index.html", "/app/?demo=machines", "/app/chat/shop_baanmali/cht-1"]) {
+    for (const url of ["/app", "/app/", "/app/index.html", "/app/?demo=machines", "/app/chat/shop_northlight/cht-1"]) {
       const reply = resolveE2eResponse("GET", url, assets);
       expect(reply.status, url).toBe(200);
       expect(reply.contentType).toBe("text/html; charset=utf-8");
@@ -65,7 +65,7 @@ describe("resolveE2eResponse", () => {
       expect(decode(reply.body), url).toBe("<html>app-plain</html>");
     }
 
-    for (const url of ["/app/?shell=1", "/app/index.html?shell=1", "/app/?demo=machines&shell=1", "/app/chat/shop_baanmali/cht-1?shell=1"]) {
+    for (const url of ["/app/?shell=1", "/app/index.html?shell=1", "/app/?demo=machines&shell=1", "/app/chat/shop_northlight/cht-1?shell=1"]) {
       const reply = resolveE2eResponse("GET", url, assets);
       expect(reply.status, url).toBe(200);
       expect(decode(reply.body), url).toBe("<html>app-shell</html>");

@@ -45,7 +45,7 @@ vi.mock("../state/store", () => ({ useStore: () => store, getStore: () => ({ get
 
 const { WorkspaceRows, WorkspaceDeletePage, lengthNote, renameCheck, sendResult, sendText, untilText, WS_DELETE_PAGE } = await import("./WorkspaceRows");
 
-const A: ShopRow = { id: "pilot:baan-mali", name: "Baan Mali", owner: "Fon", role: "owner" };
+const A: ShopRow = { id: "pilot:northlight", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const B: ShopRow = { id: "pilot:second", name: "Second", owner: "Fon", role: "owner" };
 const HELPED: ShopRow = { id: "pilot:other", name: "Other", owner: "Nok", role: "helper" };
 
@@ -115,15 +115,15 @@ describe("Settings › General's workspace group", () => {
 
   it("saves on Enter, to the workspace the switcher shows, and says Saved once it is", async () => {
     draw("rows");
-    type("Baan Mali Cafe");
+    type("Northlight Studio Lab");
     enter();
     const sent = next("workspace.rename");
-    expect(sent.params).toEqual({ shop: A.id, name: "Baan Mali Cafe" });
+    expect(sent.params).toEqual({ shop: A.id, name: "Northlight Studio Lab" });
     expect(q("workspace-name-save")?.getAttribute("aria-disabled")).toBe("true");
     expect(q("workspace-name-note")?.textContent).toBe("");
-    await act(async () => sent.resolve({ shop: A.id, name: "Baan Mali Cafe" }));
+    await act(async () => sent.resolve({ shop: A.id, name: "Northlight Studio Lab" }));
     expect(q("workspace-name-note")?.textContent).toBe(t("wsx.saved"));
-    expect(field().value).toBe("Baan Mali Cafe");
+    expect(field().value).toBe("Northlight Studio Lab");
   });
 
   it("refuses the limit plus one with nothing sent", async () => {
@@ -141,7 +141,7 @@ describe("Settings › General's workspace group", () => {
     type("Taken");
     enter();
     await act(async () => next("workspace.rename").reject({ code: "owner_only", message: "" }));
-    expect(field().value).toBe("Baan Mali");
+    expect(field().value).toBe("Northlight Studio");
     expect(q("workspace-name-note")?.textContent).toBe(t("wsx.renameFailed"));
     type("Lost");
     enter();
@@ -187,7 +187,7 @@ describe("the delete page", () => {
     draw("delete");
     press(q("workspace-copy-save"));
     await act(async () => next("workspace.export").resolve({ shop: A.id, text: "{}" }));
-    expect(saved).toEqual([{ name: "Baan Mali.json", text: "{}" }]);
+    expect(saved).toEqual([{ name: "Northlight Studio.json", text: "{}" }]);
     expect(q("workspace-copy-said")?.textContent).toBe(t("wsx.del.copied"));
   });
 

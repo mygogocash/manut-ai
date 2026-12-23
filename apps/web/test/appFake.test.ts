@@ -6,7 +6,7 @@ import { ApiError, type WebAnswer } from "../src/api";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 
-const BAAN_MALI = PRACTICE_SHOPS[0]!.id;
+const NORTHLIGHT = PRACTICE_SHOPS[0]!.id;
 const KHAO_SOI = PRACTICE_SHOPS[1]!.id;
 const EMAIL = "fon@northlight.example";
 
@@ -62,21 +62,21 @@ describe("signing in to practice", () => {
   it("keeps nothing in the browser's storage, and forgets the sign-in on signing out", async () => {
     const { storage, writes } = recordingStorage();
     const api = await signedIn({ storage });
-    await api.webApprovals(BAAN_MALI, "open");
-    await api.webDecide({ shop: BAAN_MALI, requestId: "practice-bm-late", optionId: "approve", seenRevision: 1 });
+    await api.webApprovals(NORTHLIGHT, "open");
+    await api.webDecide({ shop: NORTHLIGHT, requestId: "practice-bm-late", optionId: "approve", seenRevision: 1 });
     await api.webSignOut();
     expect(writes).toEqual([]);
     expect(await api.webShops()).toEqual({ signedIn: false, emailSignIn: true });
-    expect(await api.webApprovals(BAAN_MALI, "open")).toEqual({ status: 401, body: { error: "session_ended", shop: BAAN_MALI } });
+    expect(await api.webApprovals(NORTHLIGHT, "open")).toEqual({ status: 401, body: { error: "session_ended", shop: NORTHLIGHT } });
   });
 });
 
 describe("the practice workspaces", () => {
   it("lists what waits, newest asked first, and what was answered lately, as approval-core's wire records", async () => {
     const api = await signedIn();
-    expect(ids(await api.webApprovals(BAAN_MALI, "open"))).toEqual(["practice-bm-books", "practice-bm-free", "practice-bm-late"]);
-    expect(ids(await api.webApprovals(BAAN_MALI, "recent"))).toEqual(["practice-bm-mint", "practice-bm-old"]);
-    const recent = (await api.webApprovals(BAAN_MALI, "recent")).body as Listed;
+    expect(ids(await api.webApprovals(NORTHLIGHT, "open"))).toEqual(["practice-bm-books", "practice-bm-free", "practice-bm-late"]);
+    expect(ids(await api.webApprovals(NORTHLIGHT, "recent"))).toEqual(["practice-bm-mint", "practice-bm-old"]);
+    const recent = (await api.webApprovals(NORTHLIGHT, "recent")).body as Listed;
     expect(recent.approvals.map((one) => one.standing.state)).toEqual(["decided", "expired"]);
     expect(ids(await api.webApprovals(KHAO_SOI, "open"))).toEqual(["practice-ksn-books", "practice-ksn-taken", "practice-ksn-hours"]);
     const helperBooks = ((await api.webApprovals(KHAO_SOI, "open")).body as Listed).approvals[0]!.record.request;
@@ -89,14 +89,14 @@ describe("the practice workspaces", () => {
     const api = await signedIn();
     const decide = (shop: string, requestId: string, optionId = "approve", seenRevision = 1) =>
       api.webDecide({ shop, requestId, optionId, seenRevision });
-    const sent = await decide(BAAN_MALI, "practice-bm-late");
+    const sent = await decide(NORTHLIGHT, "practice-bm-late");
     expect(sent.status).toBe(200);
     expect(bodyOf(sent).action).toBe("confirmed");
     expect(bodyOf(sent).result).toMatchObject({ ok: true, decision: { decidedBy: "owner-fon", role: "owner", optionId: "approve" } });
-    expect(bodyOf(await decide(BAAN_MALI, "practice-bm-free")).action).toBe("failed");
+    expect(bodyOf(await decide(NORTHLIGHT, "practice-bm-free")).action).toBe("failed");
     expect(bodyOf(await decide(KHAO_SOI, "practice-ksn-hours")).action).toBe("unknown");
-    expect(bodyOf(await decide(BAAN_MALI, "practice-bm-books", "decline")).action).toBe("rejected");
-    const again = await decide(BAAN_MALI, "practice-bm-late", "decline");
+    expect(bodyOf(await decide(NORTHLIGHT, "practice-bm-books", "decline")).action).toBe("rejected");
+    const again = await decide(NORTHLIGHT, "practice-bm-late", "decline");
     expect(again.status).toBe(409);
     expect(bodyOf(again)).toMatchObject({ error: "already_decided", action: "confirmed",
       result: { ok: false, refused: "already_decided", decision: { decidedBy: "owner-fon" } } });
@@ -114,7 +114,7 @@ describe("the practice workspaces", () => {
     expect(taken.status).toBe(409);
     expect(bodyOf(taken)).toMatchObject({ error: "already_decided", action: "confirmed",
       result: { decision: { decidedBy: "owner-link", role: "owner" } } });
-    const unknown = await api.webDecide({ shop: BAAN_MALI, requestId: "practice-none", optionId: "approve", seenRevision: 1 });
+    const unknown = await api.webDecide({ shop: NORTHLIGHT, requestId: "practice-none", optionId: "approve", seenRevision: 1 });
     expect(unknown.status).toBe(404);
   });
 });

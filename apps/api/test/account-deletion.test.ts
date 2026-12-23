@@ -176,7 +176,7 @@ async function stillSignedIn(person: { headers: { authorization?: string } }): P
 }
 
 /// A shop with LINE, an owner signed in with Apple (keeping their token) and linked to it, and a helper.
-async function ownedShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> & {
+async function ownedShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> & {
   person: SignedIn & { code?: string } } }> {
   const shop = await setupShop(name);
   const person = await appleSignIn();
@@ -328,7 +328,7 @@ describe("who may ask", () => {
 
   it("deletes only the asker's own account: another person's shop cannot be named, and nothing of theirs goes", async () => {
     const mine = await ownedShop("Khao Hom");
-    const theirs = await ownedShop("Baan Mali");
+    const theirs = await ownedShop("Northlight Studio");
     // Naming someone else's shop, with its exact name, as if it were one's own: refused, with one's own list.
     const refused = await deleteAccount(mine.owner.person, [{ shop: theirs.shop.tenant, name: theirs.shop.name }]);
     expect(refused).toEqual({ status: 409, body: { error: "owned_changed", owned: [{ id: mine.shop.tenant, name: "Khao Hom" }] } });
@@ -343,13 +343,13 @@ describe("who may ask", () => {
   });
 
   it("asks for the shop's own name, and a wrong one deletes nothing", async () => {
-    const { shop, owner } = await ownedShop("Baan Mali");
+    const { shop, owner } = await ownedShop("Northlight Studio");
     const wrong = await deleteAccount(owner.person, [{ shop: shop.tenant, name: "Baan Mal" }]);
     expect(wrong).toEqual({ status: 409, body: { error: "name_mismatch", shop: shop.tenant } });
     expect(await listedShops()).toContain(shop.tenant);
     expect(await accountRecord(owner.person.tenant)).toBeNull();
     // Outer spaces and how an accent was typed do not count, as for the operator's name.
-    expect((await deleteAccount(owner.person, [{ shop: shop.tenant, name: "  Baan Mali " }])).status).toBe(200);
+    expect((await deleteAccount(owner.person, [{ shop: shop.tenant, name: "  Northlight Studio " }])).status).toBe(200);
   });
 });
 
@@ -559,7 +559,7 @@ describe("a shop the account no longer owns", () => {
   it("is refused before a shop the account still owns is touched", async () => {
     const first = await ownedShop("Khao Hom");
     const person = first.owner.person;
-    const other = await setupShop("Baan Mali");
+    const other = await setupShop("Northlight Studio");
     await linkedOwner(other, person);
     const both = [{ shop: first.shop.tenant, name: first.shop.name }, { shop: other.tenant, name: other.name }];
     await stopAtDecision(person, both);
@@ -899,7 +899,7 @@ describe("a shop the person began to make and never finished", () => {
 describe("a helper", () => {
   it("deletes their account and leaves the shop, which keeps all of its data", async () => {
     const { shop, owner } = await ownedShop();
-    const email = `mint-${crypto.randomUUID()}@baanmali.example`;
+    const email = `mint-${crypto.randomUUID()}@northlight.example`;
     const person = await appleSignIn({ email });
     const invited = await admin<{ inviteUrl: string }>("POST", "/v1/admin/people/invites",
       { tenant: shop.tenant, name: "Mint", identity: { kind: "email", address: email } });

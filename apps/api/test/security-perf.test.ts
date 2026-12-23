@@ -76,7 +76,7 @@ describe("sensitive API response caching headers", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         provider: "apple",
-        identityToken: await appleIdentity({ sub, email: "sec@baanmali.example", email_verified: true }),
+        identityToken: await appleIdentity({ sub, email: "sec@northlight.example", email_verified: true }),
         nonce: "people-nonce",
         deviceId: "sec-device-1",
       }),
@@ -146,7 +146,7 @@ describe("sensitive API response caching headers", () => {
     expect(revoked.headers.get("cache-control")).toBe("no-store");
     await revoked.body?.cancel();
 
-    const email = `sec-email-${crypto.randomUUID()}@baanmali.example`;
+    const email = `sec-email-${crypto.randomUUID()}@northlight.example`;
     const codeReq = await SELF.fetch(`${API}/v1/auth/email/code`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -193,7 +193,7 @@ describe("sensitive API response caching headers", () => {
   });
 
   it("sets cache-control: no-store on shops, self-serve, account deletion, reseal, redo, stripe, and admin pilot routes", async () => {
-    const person = await signIn(`owner-${crypto.randomUUID()}@baanmali.example`);
+    const person = await signIn(`owner-${crypto.randomUUID()}@northlight.example`);
     const personHeaders = { authorization: `Bearer ${person.accessToken}`, "content-type": "application/json" };
 
     const shopsList = await SELF.fetch(`${API}/v1/shops`, { headers: personHeaders });
@@ -214,7 +214,7 @@ describe("sensitive API response caching headers", () => {
     const closedNew = await SELF.fetch(`${API}/v1/shops/new`, {
       method: "POST",
       headers: personHeaders,
-      body: JSON.stringify({ name: "Baan Mali", ownerName: "Mint", template: null }),
+      body: JSON.stringify({ name: "Northlight Studio", ownerName: "Mint", template: null }),
     });
     expect(closedNew.headers.get("cache-control")).toBe("no-store");
     await closedNew.body?.cancel();
@@ -222,7 +222,7 @@ describe("sensitive API response caching headers", () => {
     const closedFirst = await SELF.fetch(`${API}/v1/shops/first`, {
       method: "POST",
       headers: personHeaders,
-      body: JSON.stringify({ name: "Baan Mali", ownerName: "Mint" }),
+      body: JSON.stringify({ name: "Northlight Studio", ownerName: "Mint" }),
     });
     expect(closedFirst.headers.get("cache-control")).toBe("no-store");
     await closedFirst.body?.cancel();

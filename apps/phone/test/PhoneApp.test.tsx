@@ -190,7 +190,7 @@ describe("signing in to Manut AI's cloud", () => {
           jar.signedIn = true;
           return { status: 200, body: JSON.stringify({ signedIn: true, accessToken: SECRET }) };
         case "/v1/web/shops":
-          return { status: 200, body: JSON.stringify({ shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o", ready: true, token: SECRET }] }) };
+          return { status: 200, body: JSON.stringify({ shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o", ready: true, token: SECRET }] }) };
         case "/v1/web/sign-out":
           return { status: 200, body: JSON.stringify({ signedOut: true, shopsEnded: 1 }) };
         default:
@@ -220,7 +220,7 @@ describe("signing in to Manut AI's cloud", () => {
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     fireEvent.click(await screen.findByRole("button", { name: f["phone.yourMac"] }));
     const signedIn = await screen.findByTestId("cloud-account");
-    expect(await within(signedIn).findByText("Baan Mali")).toBeTruthy();
+    expect(await within(signedIn).findByText("Northlight Studio")).toBeTruthy();
     // Neither the token an answer carried, nor the used code, is anywhere on the page.
     expect(view.container.innerHTML).not.toContain(SECRET);
     expect(view.container.innerHTML).not.toContain("123456");

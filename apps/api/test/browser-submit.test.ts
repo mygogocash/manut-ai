@@ -127,7 +127,7 @@ async function landed(s: Shop, attemptId: string): Promise<unknown[]> {
 /// added, so one added today only drafts.
 async function addSignIn(tenant: string, options: { members?: string[]; daysAgo?: number } = {}): Promise<string> {
   const response = await adminFetch(`${API}/v1/admin/vault/sign-ins`, { method: "POST", headers: OPERATOR,
-    body: JSON.stringify({ tenant, site: SITE, origins: ORIGINS, username: "baan.mali@example.com",
+    body: JSON.stringify({ tenant, site: SITE, origins: ORIGINS, username: "northlight@example.com",
       password: `pw-${crypto.randomUUID()}`, members: options.members ?? ["nam", "ton"] }) });
   expect(response.status).toBe(200);
   const signInId = ((await response.json()) as { signIn: { id: string } }).signIn.id;

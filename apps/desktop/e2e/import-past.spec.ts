@@ -25,7 +25,7 @@ test.beforeEach(resetMock);
 const SHOTS = process.env.MANUT_SHOTS || "";
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/shop-api";
-const SITE = "/home/you/code/baanmali-site";
+const SITE = "/home/you/code/northlight-site";
 const OTHER = "/home/you/code/not-brought";
 const now = () => Date.now() / 1000;
 
@@ -62,7 +62,7 @@ async function setup(page: Page, theme: "dark" | "light" = "light", codes: boole
       // item 310: the launch looks only for someone who said in the setup that they write code
       if (codes === true) localStorage.setItem("manut.shop", JSON.stringify({ person: "", shop: "", does: ["coding"], role: "", members: [] }));
       // item 310b: a profile the setup before 329 saved has no "what you do" list
-      if (codes === "old") localStorage.setItem("manut.shop", JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "Candles", places: ["line"], main: "line" }));
+      if (codes === "old") localStorage.setItem("manut.shop", JSON.stringify({ person: "Fon", shop: "Northlight Studio", sells: "Candles", places: ["line"], main: "line" }));
       localStorage.removeItem("manut.resume");
       // one project the person added before: found again, it is marked as one already
       localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [site], added: [site] }));

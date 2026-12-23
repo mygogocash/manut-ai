@@ -58,7 +58,7 @@ const quiet: ModelProvider = { id: "quiet", missing: null, async complete() {
   return { text: "Noted.", stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
 } };
 
-async function chattingShop(name = "Baan Mali") {
+async function chattingShop(name = "Northlight Studio") {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);

@@ -9,7 +9,7 @@ import type { CloudControlsBundle, CloudControlsInput } from "../src/controls/cl
 import { rememberWorkspace, usePhoneControls, type UsePhoneControlsInput } from "../src/frame/usePhoneControls";
 import { DEFAULT_MOBILE_PREFS } from "../src/prefsSchema";
 
-const OWNER: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER: CloudWorkspace = { id: "t_a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 const BUNDLE: CloudControlsBundle = { scheduled: null, customize: null, sites: null, data: null, readBudget: null, hasPendingDeletion: false };
 
 function setup() {

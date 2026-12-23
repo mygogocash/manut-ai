@@ -27,8 +27,8 @@ import { phoneStrings, phoneWords } from "./words";
 
 const T0 = Date.UTC(2026, 11, 22, 10, 0, 0);
 
-const WS_OWNER: CloudWorkspace = { id: "shop-a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true };
-const WS_HELPER: CloudWorkspace = { id: "shop-a", name: "Baan Mali", ownerName: "Fon", role: "helper", you: "helper-1", ready: true };
+const WS_OWNER: CloudWorkspace = { id: "shop-a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true };
+const WS_HELPER: CloudWorkspace = { id: "shop-a", name: "Northlight Studio", ownerName: "Fon", role: "helper", you: "helper-1", ready: true };
 const WS_OTHER: CloudWorkspace = { id: "shop-b", name: "Khao Soi", ownerName: "Lek", role: "owner", you: "owner-1", ready: true };
 
 function approvalEntry(over: {

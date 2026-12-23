@@ -369,25 +369,25 @@ describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
 
   it("adds the member again from its own template, in the shop that removed it", async () => {
     const asked: string[] = [];
-    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:baan-mali", add: async (m) => (asked.push(m), back) });
+    const out = await undoRemoval({ member: "pim", shop: "pilot:northlight", viewing: () => "pilot:northlight", add: async (m) => (asked.push(m), back) });
     expect(out).toEqual({ kind: "restored", team: back });
     expect(asked).toEqual(["pim"]);
   });
 
   it("asks the runtime nothing once another of the owner's shops is shown: team.add names no shop, so it would add the member there", async () => {
     const add = vi.fn(async () => back);
-    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:ran-dok", add });
+    const out = await undoRemoval({ member: "pim", shop: "pilot:northlight", viewing: () => "pilot:ran-dok", add });
     expect(out).toEqual({ kind: "elsewhere" });
     expect(add).not.toHaveBeenCalled();
   });
 
   it("reads the shop as Undo is pressed, not as the toast was made, so a switch and a switch back leave it working", async () => {
-    let shown = "pilot:baan-mali";
+    let shown = "pilot:northlight";
     const add = vi.fn(async () => back);
     shown = "pilot:ran-dok";
-    expect(await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => shown, add })).toEqual({ kind: "elsewhere" });
-    shown = "pilot:baan-mali";
-    expect(await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => shown, add })).toEqual({ kind: "restored", team: back });
+    expect(await undoRemoval({ member: "pim", shop: "pilot:northlight", viewing: () => shown, add })).toEqual({ kind: "elsewhere" });
+    shown = "pilot:northlight";
+    expect(await undoRemoval({ member: "pim", shop: "pilot:northlight", viewing: () => shown, add })).toEqual({ kind: "restored", team: back });
     expect(add).toHaveBeenCalledTimes(1);
   });
 
@@ -409,7 +409,7 @@ describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
 
   it("says switching, not failed, when the store refused it before it went out because a switch of shops is on its way (CodeRabbit, 5 Dec 2026)", async () => {
     const refused = Object.assign(new Error("Shops are switching."), { code: "shop_switching" });
-    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:baan-mali", add: () => Promise.reject(refused) });
+    const out = await undoRemoval({ member: "pim", shop: "pilot:northlight", viewing: () => "pilot:northlight", add: () => Promise.reject(refused) });
     expect(out).toEqual({ kind: "switching" });
   });
 
@@ -420,21 +420,21 @@ describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
 });
 
 describe("what the dialog does once the member is on the team (CodeRabbit, 5 Dec 2026)", () => {
-  const still = { current: "pilot:baan-mali", switching: null };
+  const still = { current: "pilot:northlight", switching: null };
 
   it("opens Customize for the sign-in after Connect while the shop the member was added in is still the one shown", () => {
-    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: true, later: false });
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:northlight", shops: still })).toEqual({ customize: true, later: false });
     expect(afterAdd({ connect: true, signIn: true, addedIn: null, shops: { current: null, switching: null } })).toEqual({ customize: true, later: false });
   });
 
   it("leaves the sign-in for later instead once another shop is shown, or while a switch is on its way: Customize would be that shop's", () => {
-    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: { current: "pilot:ran-dok", switching: null } })).toEqual({ customize: false, later: true });
-    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: { current: "pilot:baan-mali", switching: "pilot:ran-dok" } })).toEqual({ customize: false, later: true });
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:northlight", shops: { current: "pilot:ran-dok", switching: null } })).toEqual({ customize: false, later: true });
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:northlight", shops: { current: "pilot:northlight", switching: "pilot:ran-dok" } })).toEqual({ customize: false, later: true });
   });
 
   it("says the sign-in is for later when the person chose later, and says nothing of a sign-in for a role that has none", () => {
-    expect(afterAdd({ connect: false, signIn: true, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: false, later: true });
-    expect(afterAdd({ connect: false, signIn: false, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: false, later: false });
+    expect(afterAdd({ connect: false, signIn: true, addedIn: "pilot:northlight", shops: still })).toEqual({ customize: false, later: true });
+    expect(afterAdd({ connect: false, signIn: false, addedIn: "pilot:northlight", shops: still })).toEqual({ customize: false, later: false });
   });
 });
 
@@ -476,13 +476,13 @@ describe("what the dialog says of an add that did not go through (CodeRabbit, 5 
 
 describe("where a removal's Undo stands on the shelf (CodeRabbit, 5 Dec 2026)", () => {
   it("is one place for a member of a shop, so the next removal of it and its return find the same one", () => {
-    expect(undoKey("pilot:baan-mali", "pim")).toBe(undoKey("pilot:baan-mali", "pim"));
+    expect(undoKey("pilot:northlight", "pim")).toBe(undoKey("pilot:northlight", "pim"));
   });
 
   it("is another place for another member, and for the same member in another shop", () => {
-    expect(undoKey("pilot:baan-mali", "pim")).not.toBe(undoKey("pilot:baan-mali", "nam"));
-    expect(undoKey("pilot:baan-mali", "pim")).not.toBe(undoKey("pilot:ran-dok", "pim"));
-    expect(undoKey(null, "pim")).not.toBe(undoKey("pilot:baan-mali", "pim"));
+    expect(undoKey("pilot:northlight", "pim")).not.toBe(undoKey("pilot:northlight", "nam"));
+    expect(undoKey("pilot:northlight", "pim")).not.toBe(undoKey("pilot:ran-dok", "pim"));
+    expect(undoKey(null, "pim")).not.toBe(undoKey("pilot:northlight", "pim"));
   });
 
   it("is told apart by what its parts are, not by how they run together", () => {

@@ -3,8 +3,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
 
-const ROOT = "/home/you/code/baanmali-site";
-const KEPT = "/home/you/.manut/lanes/baanmali-site/kept";
+const ROOT = "/home/you/code/northlight-site";
+const KEPT = "/home/you/.manut/lanes/northlight-site/kept";
 const REPO = "northlight/site";
 type Call = { op: string; cwd?: string; branch?: string; source?: unknown; mode?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as any).__manutSessionCalls ?? []) as Call[]);

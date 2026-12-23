@@ -121,8 +121,8 @@ describe("the Shops table", () => {
     await loaded();
     expect(screen.getByRole("heading", { name: "Workspaces" })).toBeTruthy();
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Workspace", "Plan", "This month", "State"]);
-    const [baanMali, sabaiTea] = table();
-    expect(baanMali).toEqual(["Northlight Studio", "Free trialDay 5 of 14", "฿412.50", "1 failed"]);
+    const [northlight, sabaiTea] = table();
+    expect(northlight).toEqual(["Northlight Studio", "Free trialDay 5 of 14", "฿412.50", "1 failed"]);
     // Past half the cap, the cap and the level are said in words under the figure.
     expect(sabaiTea).toEqual(["Willow Tutoring", "PaidPaid 20 November", "฿1,204.00of ฿2,000.00Over half of the cap", "OK"]);
   });

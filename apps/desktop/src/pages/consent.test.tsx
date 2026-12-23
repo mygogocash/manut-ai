@@ -22,7 +22,7 @@ import { withoutTags } from "../withoutTags";
 /** Thursday 3 December 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 11, 3, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0) => new Date(2026, month - 1, day, hour).getTime() / 1000;
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 const given: CloudConsent = { shop: SHOP, cloudWork: true, at: at(11, 24, 9) };
 const takenBack: CloudConsent = { shop: SHOP, cloudWork: false, at: at(12, 1, 9) };
 const never: CloudConsent = { shop: SHOP, cloudWork: false, at: null };

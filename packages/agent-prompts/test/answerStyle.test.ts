@@ -146,7 +146,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
   it("buddyPrompt preserves immutable approval rules, fences and masks style instructions, and drops hostile instructions fail-closed", () => {
     const withStyle = buddyPrompt({
-      shop: { name: "Baan Mali" },
+      shop: { name: "Northlight Studio" },
       memory: emptyState(),
       team: [{ name: "Nam", role: "customer messages" }],
       practice: true,
@@ -170,7 +170,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
     // Direct caller bypassing UI validation with approval-weakening instructions: omitted fail-closed, approval rule intact.
     const withHostile = buddyPrompt({
-      shop: { name: "Baan Mali" },
+      shop: { name: "Northlight Studio" },
       memory: emptyState(),
       team: [],
       practice: false,
@@ -185,7 +185,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
   it("buildBuddyChat preserves talk-only approval boundaries and fences/masks workspace answer style", () => {
     const built = buildBuddyChat({
-      shop: { name: "Baan Mali" },
+      shop: { name: "Northlight Studio" },
       memory: emptyState(),
       history: [],
       newest: "Summarize today.",
@@ -207,7 +207,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
     // Hostile instructions are dropped fail-closed while talk-only rules stay intact.
     const hostileBuilt = buildBuddyChat({
-      shop: { name: "Baan Mali" },
+      shop: { name: "Northlight Studio" },
       memory: emptyState(),
       history: [],
       newest: "Summarize today.",
@@ -225,7 +225,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
   it("buildRequest preserves draft-only approval rules, requires mask for non-empty instructions, and drops hostile instructions", () => {
     const base = {
-      shop: { name: "Baan Mali" },
+      shop: { name: "Northlight Studio" },
       memory: emptyState(),
       job: { member: "nam" as const, conversation: [], newest: "How much is jasmine soap?" },
       model: "claude-haiku-4-5",
@@ -276,7 +276,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
 
   it("lets Detailed replace Buddy's default short-sentences direction in both builders, and keeps it with no length", () => {
     const short = "a few short sentences";
-    const base = { shop: { name: "Baan Mali" }, memory: emptyState(), team: [], practice: false, mask };
+    const base = { shop: { name: "Northlight Studio" }, memory: emptyState(), team: [], practice: false, mask };
     const detailed = buddyPrompt({ ...base, answerStyle: { tone: "plain", length: "detailed", instructions: "" } });
     expect(detailed).not.toContain(short);
     expect(detailed).toContain("Answer length: thorough");
@@ -284,7 +284,7 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
     expect(buddyPrompt(base)).toContain(short);
     const chat = (answerStyle?: AnswerStyle): string => {
       const built = buildBuddyChat({
-        shop: { name: "Baan Mali" },
+        shop: { name: "Northlight Studio" },
         memory: emptyState(),
         history: [],
         newest: "Hi",

@@ -121,7 +121,7 @@ describe("a read (R10)", () => {
   it("of a chat now of another shop is refused before anything of it is read, and so is a press after the shop changed", async () => {
     const team = { kind: "thread" as const, bot: "buddy", thread: "t1" };
     const r = rig({ scopes: { "fold:buddy:t1": { shop: "khao-man-gai" } } });
-    r.list([{ ref: team, title: "Orders this week", scope: { shop: "baanmali" } }]);
+    r.list([{ ref: team, title: "Orders this week", scope: { shop: "northlight" } }]);
     r.calls.length = 0;
     await r.turn(read("1"));
     expect(r.calls.filter((c) => ["held", "read", "lane", "ask"].includes(c))).toEqual([]);
@@ -129,7 +129,7 @@ describe("a read (R10)", () => {
     expect(r.lines().at(-1)).toContain("which is now a chat of another workspace. Manut AI never reaches across workspaces");
 
     // listed and opened under the same shop, then the shop changes before the press: refused, the card is gone, nothing sent
-    r.scopes["fold:buddy:t1"] = { shop: "baanmali" };
+    r.scopes["fold:buddy:t1"] = { shop: "northlight" };
     await r.turn(read("1"));
     const [card] = r.cards();
     expect(card.ask.kind).toBe("read");
@@ -142,12 +142,12 @@ describe("a read (R10)", () => {
 
   it("of a team chat leaves the chat that read it carrying that shop on (item 121)", async () => {
     const team = { kind: "thread" as const, bot: "buddy", thread: "t1" };
-    const r = rig({ scopes: { "fold:buddy:t1": { shop: "baanmali" } } });
-    r.list([{ ref: team, title: "Orders this week", scope: { shop: "baanmali" } }]);
+    const r = rig({ scopes: { "fold:buddy:t1": { shop: "northlight" } } });
+    r.list([{ ref: team, title: "Orders this week", scope: { shop: "northlight" } }]);
     await r.turn(read("Orders this week"));
     expect(throughOf("agent:s1")).toEqual([]);
     expect(await r.reach.answer("s1", r.cards()[0].id, true)).toEqual({ ok: true });
-    expect(throughOf("agent:s1")).toEqual(["baanmali"]);
+    expect(throughOf("agent:s1")).toEqual(["northlight"]);
   });
 
   it("of a coding chat under another account of the same agent is refused", async () => {
@@ -234,7 +234,7 @@ describe("a read (R10)", () => {
 
 describe("adding to the list", () => {
   it("refuses the chat itself, a chat of another shop or account, and the same chat twice; keeps a coding chat's link", () => {
-    const r = rig({ scopes: { "agent:s1": { through: ["baanmali"] }, "fold:buddy:t1": { shop: "khao-man-gai" }, "agent:s3": {} }, titles: { "fold:buddy:t1": "Orders" } });
+    const r = rig({ scopes: { "agent:s1": { through: ["northlight"] }, "fold:buddy:t1": { shop: "khao-man-gai" }, "agent:s3": {} }, titles: { "fold:buddy:t1": "Orders" } });
     r.recs.set("s3", { id: "s3", agent: "codex", cwd: "/w/app", startedAt: 0, status: "running", view: "chat", linkId: "l3" });
     expect(r.reach.add("s1", { kind: "session", id: "s1" })).toBe("That is the chat you are in.");
     expect(r.reach.add("s1", { kind: "thread", bot: "buddy", thread: "t1" })).toBe("Orders is in another workspace, so Kit cannot reach it from here.");

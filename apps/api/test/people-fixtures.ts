@@ -180,7 +180,7 @@ async function lineSign(raw: string): Promise<string> {
 export type Shop = { tenant: string; connectionId: string; name: string };
 
 /// A pilot shop with its LINE connection, as the operator console makes one.
-export async function setupShop(name = "Baan Mali"): Promise<Shop> {
+export async function setupShop(name = "Northlight Studio"): Promise<Shop> {
   const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", { name, ownerName: "Fon" });
   expect(created.status).toBe(200);
   const connected = await admin<{ connectionId: string }>("POST", "/v1/admin/pilot/line-connections", {
@@ -313,7 +313,7 @@ export type Helper = { id: string; email: string; person: SignedIn; headers: { a
 
 /// A helper the owner invited by email who signed in with Apple as that address and joined: their id and their first
 /// device's helper session.
-export async function joinHelper(shop: Shop, name = "Mint", email = `${name.toLowerCase()}-${crypto.randomUUID()}@baanmali.example`):
+export async function joinHelper(shop: Shop, name = "Mint", email = `${name.toLowerCase()}-${crypto.randomUUID()}@northlight.example`):
   Promise<Helper> {
   const made = await invite(shop, name, { kind: "email", address: email });
   expect(made.status).toBe(200);

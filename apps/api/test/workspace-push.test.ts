@@ -549,7 +549,7 @@ describe("the sealed payload (RFC 8291)", () => {
     // Every non-minimal payload must be refused at the encryption boundary so private content never leaves in a push.
     for (const bad of [
       '{"v":1,"k":"workspace","n":1,"text":"Customer message"}',
-      '{"v":1,"k":"workspace","n":1,"shop":"Baan Mali"}',
+      '{"v":1,"k":"workspace","n":1,"shop":"Northlight Studio"}',
       '{"v":1,"k":"workspace","n":1,"url":"/approve/secret-token"}',
       '{"v":1,"k":"workspace","n":0}',
       '{"v":1,"k":"workspace","n":100}',
@@ -612,7 +612,7 @@ describe("where events come from", () => {
   it("counts the first-week questions a new shop is made with, and none from a shop made without a template", async () => {
     const make = (tenant: string, setup: Record<string, unknown> | null) => tenantStub(bindings, tenant).fetch("https://tenant/pilot/shop",
       { method: "POST", headers: { "content-type": "application/json", "x-pilot": "1" },
-        body: JSON.stringify({ tenant, name: "Baan Mali", ownerName: "Fon", taskId: `pilot-task-${crypto.randomUUID()}`,
+        body: JSON.stringify({ tenant, name: "Northlight Studio", ownerName: "Fon", taskId: `pilot-task-${crypto.randomUUID()}`,
           ...(setup ? { template: "cafe", setup } : {}) }) });
     const withQuestions = fresh();
     expect((await make(withQuestions, { template: "cafe", members: ["pim"], routines: [routine],

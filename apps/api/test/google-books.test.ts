@@ -100,21 +100,21 @@ describe("a month of the books, asked, approved once and sent once", () => {
     // The sheet was made, once, in the owner's Drive, with one tab and no rows.
     expect(world.google.creates()).toHaveLength(1);
     const [sheet] = [...world.google.sheets.values()];
-    expect(sheet).toMatchObject({ title: "Manut AI books: Baan Mali", tabs: ["Books"], rows: [] });
+    expect(sheet).toMatchObject({ title: "Manut AI books: Northlight Studio", tabs: ["Books"], rows: [] });
 
     const [listed] = await openApprovals(owner.headers);
     expect(listed?.record.request).toMatchObject({ id: asked.body.requestId, kind: "command", revision: 1 });
     const detail = listed!.record.request.detail as unknown as BooksDetail;
     expect(detail).toMatchObject({ operationType: "google.sheets.append", month, rows: 2,
-      sheet: { id: sheet!.id, title: "Manut AI books: Baan Mali", tab: "Books" },
+      sheet: { id: sheet!.id, title: "Manut AI books: Northlight Studio", tab: "Books" },
       totals: { sales: "฿2,040.83", salesCount: 2, refunds: "฿0", refundsCount: 0, expenses: "฿0", expensesCount: 0,
         net: "฿2,040.83" }, flags: 0 });
     expect(detail.lines.map((line) => [line.ref, line.amountSatang])).toEqual([["SP-2291", 129033], ["SP-2292", 75050]]);
-    expect(detail.text).toBe(`Append the books for ${month} to the Google Sheet "Manut AI books: Baan Mali", tab "Books": ` +
+    expect(detail.text).toBe(`Append the books for ${month} to the Google Sheet "Manut AI books: Northlight Studio", tab "Books": ` +
       "a header row, then 2 rows. Sales ฿2,040.83 (2 entries), refunds ฿0 (0), expenses ฿0 (0), net sales ฿2,040.83.");
     // The connection keeps the sheet's id, never its contents, as its one granted resource under a new revision.
     const now = await status(owner);
-    expect(now.connection?.sheet).toEqual({ id: sheet!.id, title: "Manut AI books: Baan Mali", tab: "Books",
+    expect(now.connection?.sheet).toEqual({ id: sheet!.id, title: "Manut AI books: Northlight Studio", tab: "Books",
       url: `https://docs.google.com/spreadsheets/d/${sheet!.id}/edit`, appended: [] });
     expect((await vaultRecords(shop))[`conn:${now.connection!.id}`]).toMatchObject({ resourceIds: [sheet!.id],
       grantRevision: 2 });
@@ -271,7 +271,7 @@ describe("a month of the books, asked, approved once and sent once", () => {
     const title = (named!.record.request.detail as unknown as BooksDetail).sheet.title;
     expect(title).toBe(`Fon's books 2026 ${"x".repeat(200 - "Fon's books 2026 ".length)}`);
     expect([...title]).toHaveLength(200);
-    expect(sheetTitle("Baan\nMali  ")).toBe("Manut AI books: Baan Mali");
+    expect(sheetTitle("Northlight\nStudio  ")).toBe("Manut AI books: Northlight Studio");
     expect(plainTitle(`\t${"ก".repeat(150)}`, 100)).toBe("ก".repeat(100));
   });
 
@@ -359,7 +359,7 @@ describe("a month of the books, asked, approved once and sent once", () => {
     expect(world.google.appends()).toEqual([]);
     const [seen] = await openApprovals(helper.headers);
     expect(seen?.record.request.detail).toEqual({ actionId: asked.body.requestId, operationType: "google.sheets.append",
-      month, sheet: { title: "Manut AI books: Baan Mali" }, ownerOnly: true,
+      month, sheet: { title: "Manut AI books: Northlight Studio" }, ownerOnly: true,
       text: `Ton asks to append the books for ${month} to the owner's Google Sheet. Only the owner sees the books and can ` +
         "approve it." });
     expect(JSON.stringify(seen)).not.toContain("฿");

@@ -2,7 +2,7 @@
   {
     "kind": "pty",
     "session": 7,
-    "folder": "/home/you/code/baanmali-preorder",
+    "folder": "/home/you/code/northlight-portal",
     "pid": 4242,
     "started": 1795491078871,
     "argv": ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "dev"],
@@ -11,7 +11,7 @@
   {
     "kind": "chat",
     "session": 2,
-    "folder": "/home/you/code/baanmali-preorder",
+    "folder": "/home/you/code/northlight-portal",
     "pid": 4400,
     "started": null,
     "argv": ["/bin/zsh", "-c", "vitest --watch"],
@@ -20,7 +20,7 @@
   {
     "kind": "preview",
     "session": 1,
-    "folder": "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr",
+    "folder": "/home/you/.manut/lanes/northlight-portal/promptpay-qr",
     "pid": 4500,
     "started": 1795491090000,
     "argv": ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "run", "dev"],

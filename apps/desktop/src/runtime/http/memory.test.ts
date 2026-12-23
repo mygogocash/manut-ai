@@ -22,7 +22,7 @@ const SHOP_C = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon", role: "
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 
 /** What Northlight Studio's team has learned: four facts the owner's own data gave, and one a customer said, which waits. */
-const BAAN_MALI = () =>
+const NORTHLIGHT = () =>
   learned(
     { text: "Free shipping on orders over ฿800", source: { kind: "document", name: "price list", date: Date.UTC(2026, 10, 3, 12) }, at: T0 - 5000 },
     { text: "Reply warmly and end with ค่ะ", source: { kind: "edits", count: 12 }, at: T0 - 4000 },
@@ -34,7 +34,7 @@ const BAAN_MALI = () =>
 async function opened(list = [SHOP_A, SHOP_B]) {
   const api = fakeApi();
   const shops = serveShops(api, list, {}, () => NOW);
-  shops.memory[SHOP_A.id] = BAAN_MALI();
+  shops.memory[SHOP_A.id] = NORTHLIGHT();
   const disk = memoryCacheStore();
   const cache = new ShopCache(disk);
   const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault: memoryVault(storedSession(NOW)), onEnd: () => cache.clear() });
@@ -613,7 +613,7 @@ describe("a change that got no answer", () => {
 describe("Memory's doubts over the API (item 237w)", () => {
   /** Northlight Studio's memory with "Open until 6" from its sheet and "Open until 8" from its calendar, which disagree. */
   function disagreeing(shops: { memory: Record<string, unknown> }) {
-    const base = BAAN_MALI();
+    const base = NORTHLIGHT();
     const six = propose(base, "Open until 6", { kind: "document", name: "opening hours", date: T0 }, T0);
     if (!six.ok) throw new Error("six");
     const eight = propose(six.state, "Open until 8", { kind: "connection", name: "Google Calendar", detail: "calendar" }, T0, six.fact.id);
@@ -691,7 +691,7 @@ describe("a fact kept before item 364 whose words look private, over the API (it
   /** Northlight Studio's memory with facts an older API kept before memory refused such words: nothing today can write them, so
    *  they are put in the record as they were left. */
   function keptFromBefore(shops: { memory: Record<string, MemoryState> }, extra: Partial<Fact>[] = []): MemoryState {
-    const base = BAAN_MALI();
+    const base = NORTHLIGHT();
     const old: Fact[] = [
       { id: "f6", text: PIN, status: "confirmed", createdAt: T0, updatedAt: T0, source: { kind: "owner" } },
       { id: "f7", text: CARD, status: "waiting", createdAt: T0, updatedAt: T0, source: { kind: "customer", chat: "chat-1" } },

@@ -16,7 +16,7 @@ function shop(overrides: Partial<GateShop> & Pick<GateShop, "tenant" | "name">):
 }
 
 // Measured at 10:00 in Bangkok on 22 December 2026.
-const BAAN_MALI = shop({ tenant: "t1", name: "Northlight Studio", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 16,
+const NORTHLIGHT = shop({ tenant: "t1", name: "Northlight Studio", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 16,
   trialEnded: true, paid: true, paidAt: "2026-12-21T05:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes",
   lastDecisionAt: "2026-12-20T08:00:00.000Z" });
 const SABAI_TEA = shop({ tenant: "t2", name: "Willow Tutoring", trialStartedAt: "2026-12-06T03:00:00.000Z", day: 17,
@@ -50,7 +50,7 @@ function tableRows(): string[][] {
 
 describe("the Pilot gate view", () => {
   it("shows the two shares against their lines and every workspace's trial, payment and activity", async () => {
-    renderGate(gateOf([BAAN_MALI, SABAI_TEA, SOM_TAM, KANOM_JEEN], { counted: 2, paid: measure(1, 50, 25, true),
+    renderGate(gateOf([NORTHLIGHT, SABAI_TEA, SOM_TAM, KANOM_JEEN], { counted: 2, paid: measure(1, 50, 25, true),
       active: measure(1, 50, 50, true), status: "on_track" }));
 
     expect(await screen.findByText("On track")).toBeTruthy();
@@ -84,7 +84,7 @@ describe("the Pilot gate view", () => {
     const own = shop({ tenant: "t5", name: "Khao Hom", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 16, trialEnded: true,
       paid: true, paidAt: "2026-12-21T05:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes", selfServe: true, inCohort: false });
     const added = shop({ tenant: "t6", name: "Baan Fon", selfServe: true, inCohort: true });
-    renderGate(gateOf([BAAN_MALI, own, added], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
+    renderGate(gateOf([NORTHLIGHT, own, added], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
       status: "on_track" }));
     expect(await screen.findByText("1 of 3 counted")).toBeTruthy();
     const rows = tableRows();
@@ -145,7 +145,7 @@ describe("the Pilot gate view", () => {
   });
 
   it("names each workspace left out because its owner said yes to deleting it, and why, under the workspaces it counts", async () => {
-    const gate = gateOf([BAAN_MALI, SOM_TAM], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
+    const gate = gateOf([NORTHLIGHT, SOM_TAM], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
       status: "on_track" });
     renderGate({ ...gate, leftOut: [
       { tenant: "t2", name: "Willow Tutoring", reason: "deletion_confirmed", confirmedAt: "2026-12-12T08:00:00.000Z",
@@ -248,7 +248,7 @@ describe("the Pilot gate in the console", () => {
     expect(tableRows()[0]).toEqual(["Northlight Studio", "10 November", "Day 15 Trial ended", "Not yet", "Yes", "23 November 05:18"]);
     // Customers' order payments stay in each shop's PromptPay tab: this form is the shop paying Manut AI.
     expect(screen.queryByRole("tab", { name: "PromptPay" })).toBeNull();
-    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
+    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_northlight");
     expect((within(form).getByLabelText("Amount in baht") as HTMLInputElement).value).toBe("499");
     const list = within(form.parentElement!).getByRole("region", { name: "Northlight Studio's payments to Manut AI" });
     expect(await within(list).findByText("None recorded yet.")).toBeTruthy();
@@ -269,7 +269,7 @@ describe("the Pilot gate in the console", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Record payment" }));
     expect((await within(form).findByRole("status")).textContent).toBe(
       "Recorded ฿499 from Northlight Studio, slip KB-20261124-0001.");
-    expect(record).toHaveBeenCalledWith({ tenant: "shop_baanmali", amountSatang: 49900, slipRef: "KB-20261124-0001",
+    expect(record).toHaveBeenCalledWith({ tenant: "shop_northlight", amountSatang: 49900, slipRef: "KB-20261124-0001",
       slipNote: "KBank 09:41" });
     const list = within(form.parentElement!).getByRole("region", { name: "Northlight Studio's payments to Manut AI" });
     expect(await within(list).findByText("฿499, slip KB-20261124-0001")).toBeTruthy();
@@ -281,13 +281,13 @@ describe("the Pilot gate in the console", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Record payment" }));
     expect((await within(form).findByRole("alert")).textContent).toBe(
       "This slip is already recorded for Northlight Studio. Nothing was recorded again.");
-    expect(await api.listSubscriptionPayments("shop_baanmali")).toHaveLength(1);
+    expect(await api.listSubscriptionPayments("shop_northlight")).toHaveLength(1);
   });
 
   it("leaves Northlight Studio out once Fon says yes to deleting it and names it, never a deletion page's demo workspace", async () => {
     const { api } = await openGate();
     expect(tableRows().map((row) => row[0])).toContain("Northlight Studio");
-    const asked = await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" });
+    const asked = await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" });
     if (!isAwaitingOwner(asked)) throw new Error("expected Fon to be asked first");
     const token = decodeURIComponent(asked.confirmUrl.split("/delete/")[1]!);
     expect(await api.decideDeletion(token, true)).toMatchObject({ state: "deleted" });
@@ -303,7 +303,7 @@ describe("the Pilot gate in the console", () => {
     // Northlight Studio was the one shop past its day 14, so nothing is counted now, and its payments are no longer offered.
     expect(screen.getByText("Not enough data yet")).toBeTruthy();
     const form = screen.getByRole("form", { name: "Record a subscription payment" });
-    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).not.toBe("shop_baanmali");
+    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).not.toBe("shop_northlight");
   });
 
   it("shows each workspace's own payments, and a workspace in the side menu goes back to its own page", async () => {
@@ -332,7 +332,7 @@ describe("the Pilot gate's payment link", () => {
   const ON = { ...SWITCHES, stripePayments: true };
   const LINK: CheckoutLink = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
     amountSatang: 49900, currency: "thb", createdAt: "2026-12-22T03:00:00.000Z", expiresAt: "2026-12-23T03:00:00.000Z" };
-  const GATE = gateOf([BAAN_MALI, SABAI_TEA], { counted: 2, paid: measure(1, 50, 25, true), active: measure(1, 50, 50, true),
+  const GATE = gateOf([NORTHLIGHT, SABAI_TEA], { counted: 2, paid: measure(1, 50, 25, true), active: measure(1, 50, 50, true),
     status: "on_track" });
 
   function renderWith(overrides: Partial<PilotApi>) {
@@ -411,6 +411,6 @@ describe("the Pilot gate's payment link", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Make a payment link for Northlight Studio" }));
     expect((await within(section).findByRole("alert")).textContent).toMatch(
       /^Stripe's key is not set on this API \(STRIPE_SECRET_KEY\), so no link was made\./);
-    expect(create).toHaveBeenCalledWith("shop_baanmali");
+    expect(create).toHaveBeenCalledWith("shop_northlight");
   });
 });

@@ -58,7 +58,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const address = (name = "fon") => `${name}-${crypto.randomUUID()}@baanmali.example`;
+const address = (name = "fon") => `${name}-${crypto.randomUUID()}@northlight.example`;
 
 function freshIp(): string {
   const groups = crypto.randomUUID().replaceAll("-", "").slice(0, 24).match(/.{4}/g)!;
@@ -176,11 +176,11 @@ async function ownerAndHelper(template?: string): Promise<{
   let owned: Shop;
   if (template) {
     const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops",
-      { name: "Baan Mali", ownerName: "Fon", template });
+      { name: "Northlight Studio", ownerName: "Fon", template });
     expect(created.status).toBe(200);
-    owned = { tenant: created.body.tenant, connectionId: "", name: "Baan Mali" };
+    owned = { tenant: created.body.tenant, connectionId: "", name: "Northlight Studio" };
   } else {
-    owned = await setupShop("Baan Mali");
+    owned = await setupShop("Northlight Studio");
   }
   const accountId = await linkAccount(owned, person);
   const helped = await setupShop("Khao Soi Nimman");
@@ -1072,7 +1072,7 @@ describe("vault sign-ins, outposts and Google Sheets", () => {
       shop: owned.tenant,
       site: "Shopee Seller",
       origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"],
-      username: "baanmali",
+      username: "northlight",
       password: secretPw,
       members: ["nam"],
     });
@@ -1114,7 +1114,7 @@ describe("vault sign-ins, outposts and Google Sheets", () => {
       shop: owned.tenant,
       signInId,
       origins: ["https://seller.shopee.co.th"],
-      username: "baanmali",
+      username: "northlight",
       password: null,
     });
     expect(narrowed.status).toBe(200);
@@ -1365,12 +1365,12 @@ describe("self-serve shop creation, owner link code, consent, export and account
     // Drop access cookie to prove refresh-then-delete still emits only Max-Age=0 clear cookies.
     browser.jar.delete(ACCESS_COOKIE);
     const deleted = await browser.send("POST", "/v1/web/account/deletion", {
-      owned: [{ shop: owned.tenant, name: "Baan Mali" }],
+      owned: [{ shop: owned.tenant, name: "Northlight Studio" }],
     });
     expect(deleted.status).toBe(200);
     expect(deleted.body).toEqual({
       deleted: true,
-      shops: [{ id: owned.tenant, name: "Baan Mali" }],
+      shops: [{ id: owned.tenant, name: "Northlight Studio" }],
       left: [{ id: helped.tenant, name: "Khao Soi Nimman" }],
     });
     expect(browser.jar.size).toBe(0);
@@ -1641,7 +1641,7 @@ describe("a receipt's read (item 331j): only the workspace's owner reads it, and
         amountSatang: 49900,
         currency: "thb",
         paidAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-        business: "Baan Mali",
+        business: "Northlight Studio",
       },
     });
     expect(Number.isInteger((read.body.receipt as { amountSatang: number }).amountSatang)).toBe(true);

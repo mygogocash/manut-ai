@@ -103,8 +103,8 @@ describe("the shell keeps the chosen workspace across a reload", () => {
 
   async function draw(storage: ActiveWorkspaceStorage, signedIn = true, shops = [...PRACTICE_SHOPS]) {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const pretend = practiceBackend();
     const element = (signed: boolean) => (
       <OwnerShell s={s} view="more" signedIn={signed} waiting={0} practice={null} mode="live" prefs={createMemoryPrefsStore()}

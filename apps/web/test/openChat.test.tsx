@@ -48,7 +48,7 @@ describe("a chat link's shape", () => {
     }
     // A path under `/open/chat/` that names no chat is still the hand-off page, which shows the one "can't open" card.
     expect(matchRoute(`/open/chat/${CHAT.workspace}`)).toEqual({ name: "openChat", ref: null });
-    expect(isChatRef("shop_baanmali", CHAT.chat)).toBe(true);
+    expect(isChatRef("shop_northlight", CHAT.chat)).toBe(true);
     expect(isChatRef("shop?x=1", CHAT.chat)).toBe(false);
   });
 });

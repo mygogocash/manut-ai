@@ -28,7 +28,7 @@ import { readCanSendWhy, sendToCompanion } from "../src/cloud/companion";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
-const WS_A: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
+const WS_A: CloudWorkspace = { id: "t_a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
 const WS_B: CloudWorkspace = { id: "t_b", name: "Khao Soi", ownerName: "Lek", role: "owner", you: "o-b", ready: true };
 
 function approval(id: string, kind = "reply") {
@@ -144,7 +144,7 @@ describe("approvals read and decision (rules 2, 4)", () => {
     await waitFor(() => expect(reopening).toBe(true));
     hook.rerender({ live: false });
     await act(async () => {
-      release({ status: 200, body: { signedIn: true, shops: [{ id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true }] } });
+      release({ status: 200, body: { signedIn: true, shops: [{ id: "t_a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-a", ready: true }] } });
       await pending;
     });
     expect(decisions).toBe(1);

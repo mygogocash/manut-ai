@@ -82,7 +82,7 @@ function makeWireRequest(
     detail: {
       action: "chat.thread.remove",
       tenant: "t_1",
-      shopName: "Baan Mali",
+      shopName: "Northlight Studio",
       threadId: "cht-1",
       title: "Restock jasmine rice",
       ...overrides.detail,
@@ -1231,7 +1231,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const store = new InMemoryApprovalStore({ now: () => T0 });
     const spent = new Set<string>();
     let seq = 0;
-    const shops = opts?.shops ?? [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }];
+    const shops = opts?.shops ?? [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }];
     const threadsByShop: Record<string, { id: string; title: string }[]> = opts?.threadsByShop ?? {
       t_1: [
         { id: "cht-1", title: "Restock jasmine rice" },
@@ -2017,7 +2017,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(true);
     const transport = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -2057,7 +2057,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     let t1ReturnProbe = false;
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -2122,7 +2122,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(true);
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -2183,7 +2183,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const step3Gate = deferred<void>();
     const sentRemove = deferred<void>();
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     const transport: CloudTransport = {
@@ -2231,7 +2231,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const erasuresBefore = offlineErasures(offline);
     role = "helper";
     await act(async () => {
-      shopsGate.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role, you: "o-1", ready: true }] } });
+      shopsGate.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role, you: "o-1", ready: true }] } });
     });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     await act(async () => {
@@ -2248,7 +2248,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const clearOnly = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
     role = "owner";
     const base2 = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     const second = renderFrame(base2, {
@@ -2275,7 +2275,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const sentRemove3 = deferred<void>();
     const step3Gate3 = deferred<void>();
     const base3 = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     let clearScopeCalls3 = 0;
@@ -2317,7 +2317,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     await sentRemove3.promise;
     await act(async () => {
-      shopsGate3.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "helper", you: "o-1", ready: true }] } });
+      shopsGate3.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "helper", you: "o-1", ready: true }] } });
     });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     // First clearScope came from owner-loss and failed; releasing the held Step 3 uncertainty must trigger a new cleanup attempt.
@@ -2336,7 +2336,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const step3Gate1 = deferred<void>();
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -2419,7 +2419,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(true);
     let loseOwnerNow = false;
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [
           { id: "cht-1", title: "Restock jasmine rice" },
@@ -2431,7 +2431,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       ...base,
       send: async (r) => {
         if (loseOwnerNow && r.method === "POST" && r.path === "/v1/web/shops") {
-          return { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "helper", you: "o-1", ready: true }] } };
+          return { status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "helper", you: "o-1", ready: true }] } };
         }
         if (loseOwnerNow && r.method === "GET" && r.path === "/v1/web/chat/threads") {
           return { status: 401, body: { error: "session_ended" } };
@@ -2482,7 +2482,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const heldCheck = deferred<CloudReply>();
     const checkStarted = deferred<void>();
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Private payroll discussion" }] },
     });
     const transport: CloudTransport = {
@@ -2545,7 +2545,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(true);
     const heldCheck = deferred<CloudReply>();
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [
           { id: "cht-1", title: "Restock jasmine rice" },
@@ -2596,7 +2596,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(true);
     const heldCheck = deferred<CloudReply>();
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [
           { id: "cht-1", title: "Restock jasmine rice" },
@@ -2674,7 +2674,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
 
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     const transport: CloudTransport = {
@@ -2771,7 +2771,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Second shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -2910,7 +2910,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
       },
@@ -2952,7 +2952,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     savedRecords = existing64;
     const base2 = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_other", name: "Other shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -3001,7 +3001,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -3094,7 +3094,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     let probes = 0;
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_help", name: "Helper Shop", ownerName: "Noi", role: "helper", you: "h-1", ready: true },
       ],
       threadsByShop: {
@@ -3112,7 +3112,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
               status: 200,
               body: {
                 shops: [
-                  { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: false },
+                  { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: false },
                   { id: "t_help", name: "Helper Shop", ownerName: "Noi", role: "helper", you: "h-1", ready: true },
                 ],
               },
@@ -3216,7 +3216,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     let mode: "expire" | "uncertain" | "ok" = "expire";
@@ -3366,7 +3366,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {
@@ -3494,7 +3494,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const step3Gate = deferred<void>();
     const enteredStep3 = deferred<void>();
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
       },
@@ -3570,7 +3570,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       savePendingRemovals: async () => ({ ok: false, refusal: "failed" }),
     };
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     let failFirstThreads = true;
@@ -3688,7 +3688,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const viewNoScope = renderFrame(frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     }), offlineNoScope);
     const sideNoScope = await screen.findByRole("navigation", { name: f["phone.menu"] });
@@ -3728,7 +3728,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
     let existsProbeCalls = 0;
     const baseExistsRace = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
     const viewExistsRace = renderFrame(
@@ -3844,7 +3844,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-2", title: "Confirm Friday shift" }] },
     });
     const view = renderFrame(base, offline);
@@ -3876,7 +3876,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     let shopsCalls = 0;
     let holdShops = false;
     const base1 = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Private supplier note" }] },
     });
     const transport1: CloudTransport = {
@@ -4096,7 +4096,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const baseA = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: {
         t_1: [
           { id: "cht-1", title: "Restock jasmine rice" },
@@ -4210,7 +4210,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const baseB = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-2", title: "Confirm Friday shift" }] },
     });
     const viewB = renderFrame(baseB, offlineB);
@@ -4269,7 +4269,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       },
     };
     const base = frameCloud({
-      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-2", title: "Confirm Friday shift" }] },
     });
     const view = renderFrame(base, offline);
@@ -4329,7 +4329,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     };
     const base = frameCloud({
       shops: [
-        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
         { id: "t_2", name: "Second shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
       ],
       threadsByShop: {

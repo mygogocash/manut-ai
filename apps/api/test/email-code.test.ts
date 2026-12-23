@@ -50,7 +50,7 @@ describe("a code", () => {
   });
 
   it("is kept as an HMAC under the link secret in its own domain, never as the code or its plain hash", async () => {
-    const account = await emailAccount("mint@baanmali.example");
+    const account = await emailAccount("mint@northlight.example");
     const mac = await macEmailCode(SECRET, account, "123456");
     expect(mac).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(mac).toBe(await macEmailCode(SECRET, account, "123456"));
@@ -66,7 +66,7 @@ describe("a code", () => {
     expect(mac).not.toContain("123456");
     expect(await sha256Hex("123456")).not.toBe(mac);
     // One code is good for one address, under one secret.
-    expect(await macEmailCode(SECRET, await emailAccount("fon@baanmali.example"), "123456")).not.toBe(mac);
+    expect(await macEmailCode(SECRET, await emailAccount("fon@northlight.example"), "123456")).not.toBe(mac);
     expect(await macEmailCode(SECRET, account, "123457")).not.toBe(mac);
     expect(await macEmailCode(`${SECRET}-other`, account, "123456")).not.toBe(mac);
     await expect(macEmailCode(undefined, account, "123456")).rejects.toThrow("approval_link_secret_unset");
@@ -273,7 +273,7 @@ describe("where an ask came from", () => {
   });
 
   it("is kept as an HMAC under the link secret in its own domain, one for each address and one for none", async () => {
-    const account = await emailAccount("mint@baanmali.example");
+    const account = await emailAccount("mint@northlight.example");
     const group = "2001:db8:aaaa:bbbb::/64";
     const forAddress = await macCodeSource(SECRET, group, account);
     const forDay = await macCodeSource(SECRET, group);
@@ -291,7 +291,7 @@ describe("where an ask came from", () => {
     expect(forAddress).toBe(await sign(`manut-ai/email-code-source/v1.${JSON.stringify([1, account, group])}`));
     expect(forDay).toBe(await sign(`manut-ai/email-code-source/v1.${JSON.stringify([1, null, group])}`));
     // Two addresses' records never share a source's tag, nor does the day's record with either; nor do two sources.
-    expect(await macCodeSource(SECRET, group, await emailAccount("fon@baanmali.example"))).not.toBe(forAddress);
+    expect(await macCodeSource(SECRET, group, await emailAccount("fon@northlight.example"))).not.toBe(forAddress);
     expect(forDay).not.toBe(forAddress);
     expect(await macCodeSource(SECRET, "2001:db8:aaaa:bbbc::/64", account)).not.toBe(forAddress);
     // Nor is one a code's MAC, nor made without the secret.
@@ -351,7 +351,7 @@ describe("the record kept per address", () => {
       .toEqual({ code: { mac: MAC, exp: T0, wrong: 2 }, sent: SENT });
     expect(readCodeRecord({ sent: [] })).toEqual({ sent: [] });
     // Nothing but a send's time and its source's tag is read back.
-    expect(readCodeRecord({ sent: [{ at: T0, from: HERE, address: "mint@baanmali.example" }] })).toEqual({ sent: SENT });
+    expect(readCodeRecord({ sent: [{ at: T0, from: HERE, address: "mint@northlight.example" }] })).toEqual({ sent: SENT });
     for (const value of [undefined, null, "record", [], { sent: "x" }, { sent: [-1] }, { sent: [T0] },
       { sent: [{ at: -1, from: HERE }] }, { sent: [{ at: T0 }] }, { sent: [{ at: T0, from: "192.0.2.17" }] },
       { sent: [{ at: T0, from: 7 }] }, { sent: SENT, code: "123456" },
@@ -370,13 +370,13 @@ describe("the record kept per address", () => {
 
 describe("the address and the identity", () => {
   it("normalizes an address by the one rule Apple's verified email follows", () => {
-    expect(normalizeEmail(" Mint@BaanMali.Example ")).toBe("mint@baanmali.example");
-    for (const value of [42, null, "", "not an address", "a@b@c", "two words@baanmali.example", `${"a".repeat(250)}@b.co`]) {
+    expect(normalizeEmail(" Mint@Northlight.Example ")).toBe("mint@northlight.example");
+    for (const value of [42, null, "", "not an address", "a@b@c", "two words@northlight.example", `${"a".repeat(250)}@b.co`]) {
       expect(normalizeEmail(value)).toBeUndefined();
     }
-    expect(codeRequestAddress({ email: " Mint@BaanMali.Example " })).toBe("mint@baanmali.example");
-    for (const body of [null, [], {}, { email: "not an address" }, { email: "mint@baanmali.example", shop: "x" },
-      { address: "mint@baanmali.example" }]) {
+    expect(codeRequestAddress({ email: " Mint@Northlight.Example " })).toBe("mint@northlight.example");
+    for (const body of [null, [], {}, { email: "not an address" }, { email: "mint@northlight.example", shop: "x" },
+      { address: "mint@northlight.example" }]) {
       expect(codeRequestAddress(body)).toBeNull();
     }
   });
@@ -393,12 +393,12 @@ describe("the address and the identity", () => {
       expect(plainAddress(email), email).toBeNull();
       expect(codeRequestAddress({ email }), email).toBeNull();
     }
-    expect(plainAddress(" Mint+Shop@BaanMali.Example ")).toBe("mint+shop@baanmali.example");
+    expect(plainAddress(" Mint+Shop@Northlight.Example ")).toBe("mint+shop@northlight.example");
   });
 
   it("takes exactly a provider, an address, six digits and a device id to sign in", () => {
-    const good = { provider: "email", email: "Mint@BaanMali.Example", code: "012345", deviceId: "device-1" };
-    expect(emailExchange(good)).toEqual({ address: "mint@baanmali.example", code: "012345", deviceId: "device-1" });
+    const good = { provider: "email", email: "Mint@Northlight.Example", code: "012345", deviceId: "device-1" };
+    expect(emailExchange(good)).toEqual({ address: "mint@northlight.example", code: "012345", deviceId: "device-1" });
     for (const body of [
       { ...good, provider: "apple" }, { ...good, code: "12345" }, { ...good, code: "1234567" }, { ...good, code: "12 345" },
       { ...good, code: 12345 }, { ...good, code: "١٢٣٤٥٦" }, { ...good, deviceId: "" }, { ...good, deviceId: "d".repeat(129) },
@@ -410,9 +410,9 @@ describe("the address and the identity", () => {
   });
 
   it("names an email identity's tenant by the address's hash, never by the address, and never as an Apple one", async () => {
-    const account = await emailAccount("mint@baanmali.example");
+    const account = await emailAccount("mint@northlight.example");
     const tenant = emailTenant(account);
-    expect(tenant).toBe(`email:${await sha256Hex("mint@baanmali.example")}`);
+    expect(tenant).toBe(`email:${await sha256Hex("mint@northlight.example")}`);
     expect(tenant).toMatch(/^email:[0-9a-f]{64}$/);
     expect(tenant).not.toContain("mint");
     // An Apple tenant is `apple:<sub>`, whatever the subject says, so the two never meet.
@@ -503,12 +503,12 @@ async function caught(run: () => Promise<unknown>): Promise<{ text: string; erro
 
 describe("the sender port", () => {
   const FROM = { EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: "Manut AI" };
-  const EMAIL = () => codeEmail("mint@baanmali.example", "123456");
+  const EMAIL = () => codeEmail("mint@northlight.example", "123456");
 
   it("comes from the owner's address, under the product's name until they name it", () => {
     expect(senderOf({ EMAIL_FROM_ADDRESS: " Codes@Manut.Test " })).toEqual({ email: "codes@manut.test", name: "Manut AI" });
-    expect(senderOf({ EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: " Baan Mali " }))
-      .toEqual({ email: "codes@manut.test", name: "Baan Mali" });
+    expect(senderOf({ EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: " Northlight Studio " }))
+      .toEqual({ email: "codes@manut.test", name: "Northlight Studio" });
     expect(senderOf({})).toBeNull();
     expect(senderOf({ EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: "x".repeat(65) })).toBeNull();
     // An address that would end Resend's "<address>" early, or add a second one, is no address to send from.
@@ -521,8 +521,8 @@ describe("the sender port", () => {
   it("writes the sender as Resend's from, quoting a name that holds a special", () => {
     expect(fromField({ email: "codes@manut.test", name: "Manut AI" })).toBe("Manut AI <codes@manut.test>");
     expect(fromField({ email: "codes@manut.test", name: "บ้านมะลิ" })).toBe("บ้านมะลิ <codes@manut.test>");
-    expect(fromField({ email: "codes@manut.test", name: "Baan Mali, Chiang Mai" }))
-      .toBe("\"Baan Mali, Chiang Mai\" <codes@manut.test>");
+    expect(fromField({ email: "codes@manut.test", name: "Northlight Studio, Chiang Mai" }))
+      .toBe("\"Northlight Studio, Chiang Mai\" <codes@manut.test>");
     expect(fromField({ email: "codes@manut.test", name: "Evil <evil@example.com>" }))
       .toBe("\"Evil <evil@example.com>\" <codes@manut.test>");
     expect(fromField({ email: "codes@manut.test", name: "Ton \"the books\" \\ Mali" }))
@@ -540,7 +540,7 @@ describe("the sender port", () => {
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, "content-type": "application/json",
       "idempotency-key": email.idempotencyKey, "user-agent": "manut-api" });
-    expect(JSON.parse(init.body as string)).toEqual({ from: "Manut AI <codes@manut.test>", to: ["mint@baanmali.example"],
+    expect(JSON.parse(init.body as string)).toEqual({ from: "Manut AI <codes@manut.test>", to: ["mint@northlight.example"],
       subject: "Your Manut AI sign-in code", text: email.text });
     // A redirect is never followed with the key, and a hung connection is given up.
     expect(init.redirect).toBe("manual");
@@ -553,8 +553,8 @@ describe("the sender port", () => {
   it("sends each code's email under an idempotency key of its own, which names neither the address nor the code", async () => {
     const service = resend();
     const sender = senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!;
-    const first = codeEmail("mint@baanmali.example", "123456");
-    const second = codeEmail("mint@baanmali.example", "123456");
+    const first = codeEmail("mint@northlight.example", "123456");
+    const second = codeEmail("mint@northlight.example", "123456");
     await sender.send(first);
     await sender.send(second);
     const keys = service.asked.map(({ init }) => (init.headers as Record<string, string>)["idempotency-key"]);
@@ -601,7 +601,7 @@ describe("the sender port", () => {
       expect(failureOf(status)).toBe(code);
       // Resend's body names the address it refused, as its 403 for an unverified domain does; none of it is kept.
       const service = resend(() => Response.json({ statusCode: status, name: "validation_error",
-        message: `You can only send testing emails to your own email address (mint@baanmali.example) ${KEY}` },
+        message: `You can only send testing emails to your own email address (mint@northlight.example) ${KEY}` },
         { status, ...(status === 302 ? { headers: { location: "https://elsewhere.example/emails" } } : {}) }));
       const failure = await senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!.send(EMAIL())
         .then(() => null, (error: unknown) => error);
@@ -636,7 +636,7 @@ describe("the sender port", () => {
   it("logs each failure as its code alone: never the key, the address or the code", async () => {
     const answers: [() => Response | Promise<Response>, string][] = [
       ...REFUSALS.map(([status, code]): [() => Response, string] => [() => Response.json(
-        { name: "validation_error", message: `mint@baanmali.example ${KEY}` }, { status }), code]),
+        { name: "validation_error", message: `mint@northlight.example ${KEY}` }, { status }), code]),
       [() => Promise.reject(new TypeError(`Invalid header value: "Bearer ${KEY}"`)), "E_RESEND_UNREACHABLE"],
     ];
     for (const [answer, code] of answers) {
@@ -654,12 +654,12 @@ describe("the sender port", () => {
   it("sends to the test outbox whenever the test switch is on in a test Worker, even beside a Resend key", async () => {
     const service = resend();
     const before = testOutbox().length;
-    const email = codeEmail("outbox@baanmali.example", "654321");
+    const email = codeEmail("outbox@northlight.example", "654321");
     await senderFor({ ...FROM, RESEND_API_KEY: KEY, TEST_EMAIL_OUTBOX: "on", PUBLIC_API_ORIGIN: "https://api.manut.test" },
       service.fetchImpl)!.send(email);
     expect(service.fetchImpl).not.toHaveBeenCalled();
     expect(testOutbox().length).toBe(before + 1);
-    expect(testOutbox().at(-1)).toMatchObject({ to: "outbox@baanmali.example", idempotencyKey: email.idempotencyKey,
+    expect(testOutbox().at(-1)).toMatchObject({ to: "outbox@northlight.example", idempotencyKey: email.idempotencyKey,
       from: { email: "codes@manut.test", name: "Manut AI" } });
   });
 
@@ -669,7 +669,7 @@ describe("the sender port", () => {
     for (const origin of [undefined, "https://dev.manut.xyz", "http://api.manut.test", "https://api.manut.test:8443"]) {
       await senderFor({ ...FROM, RESEND_API_KEY: KEY, TEST_EMAIL_OUTBOX: "on",
         ...(origin === undefined ? {} : { PUBLIC_API_ORIGIN: origin }) }, service.fetchImpl)!
-        .send(codeEmail("real@baanmali.example", "654321"));
+        .send(codeEmail("real@northlight.example", "654321"));
     }
     expect(service.fetchImpl).toHaveBeenCalledTimes(4);
     expect(testOutbox().length).toBe(before);
@@ -679,12 +679,12 @@ describe("the sender port", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     /// A sender that refuses with `error`, as any implementation of the port may.
     const refusing = (error: unknown): EmailSender => ({ send: () => Promise.reject(error) });
-    const refusal = Object.assign(new Error("recipient mint@baanmali.example is refused (code 123456)"),
+    const refusal = Object.assign(new Error("recipient mint@northlight.example is refused (code 123456)"),
       { code: "E_RESEND_FORBIDDEN" });
     await expect(deliver(refusing(refusal), EMAIL())).resolves.toBeUndefined();
     expect(logged.mock.calls).toEqual([["email code not sent", "E_RESEND_FORBIDDEN"]]);
     // A failure that is not one of the sender's codes is logged as unknown, whatever it carries.
-    await deliver(refusing(Object.assign(new Error("x"), { code: "mint@baanmali.example" })), EMAIL());
+    await deliver(refusing(Object.assign(new Error("x"), { code: "mint@northlight.example" })), EMAIL());
     await deliver(refusing("123456"), EMAIL());
     expect(logged.mock.calls.slice(1)).toEqual([["email code not sent", "unknown"], ["email code not sent", "unknown"]]);
     expect(JSON.stringify(logged.mock.calls)).not.toMatch(/123456|mint@/);
@@ -693,8 +693,8 @@ describe("the sender port", () => {
 
 describe("the email", () => {
   it("is plain English with the code in the body only, ten minutes, and that it can be ignored", () => {
-    const email = codeEmail("mint@baanmali.example", "042917");
-    expect(email.to).toBe("mint@baanmali.example");
+    const email = codeEmail("mint@northlight.example", "042917");
+    expect(email.to).toBe("mint@northlight.example");
     expect(email.subject).toBe("Your Manut AI sign-in code");
     expect(email.subject).not.toMatch(/\d/);
     expect(email.text).toContain("Your Manut AI sign-in code is 042917.");
@@ -704,10 +704,10 @@ describe("the email", () => {
   });
 
   it("carries an idempotency key of its own, a new one for every code, or the one it is given", () => {
-    const keys = Array.from({ length: 20 }, () => codeEmail("mint@baanmali.example", "042917").idempotencyKey);
+    const keys = Array.from({ length: 20 }, () => codeEmail("mint@northlight.example", "042917").idempotencyKey);
     expect(new Set(keys).size).toBe(20);
     for (const key of keys) expect(key.startsWith(IDEMPOTENCY_PREFIX)).toBe(true);
-    expect(codeEmail("mint@baanmali.example", "042917", "sign-in-code/fixture").idempotencyKey)
+    expect(codeEmail("mint@northlight.example", "042917", "sign-in-code/fixture").idempotencyKey)
       .toBe("sign-in-code/fixture");
   });
 });

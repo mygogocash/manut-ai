@@ -15,7 +15,7 @@ test("tells equal workspace names apart in the switcher and offers 'switch' in c
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
 
-  // Inject three workspaces into the store (two sharing "Baan Mali" with distinct owners + one distinct workspace).
+  // Inject three workspaces into the store (two sharing "Willow Studio" with distinct owners + one distinct workspace).
   await page.evaluate(async () => {
     const { getStore } = (await import("/src/state/store.ts" as string)) as typeof import("../src/state/store");
     const store = getStore();
@@ -24,8 +24,8 @@ test("tells equal workspace names apart in the switcher and offers 'switch' in c
       current: "pilot:a",
       left: [],
       list: [
-        { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" },
-        { id: "pilot:b", name: "Baan Mali", owner: "Noi", role: "helper" },
+        { id: "pilot:a", name: "Willow Studio", owner: "Fon", role: "owner" },
+        { id: "pilot:b", name: "Willow Studio", owner: "Noi", role: "helper" },
         { id: "pilot:c", name: "Northlight Studio", owner: "Fon", role: "owner" },
       ],
     });
@@ -34,16 +34,16 @@ test("tells equal workspace names apart in the switcher and offers 'switch' in c
   // 1. Open the workspace switcher in the sidebar and confirm equal names are told apart cleanly.
   const trigger = page.getByTestId("shop-switch");
   await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText("Baan Mali");
+  await expect(trigger).toContainText("Willow Studio");
   await trigger.click();
 
   const menu = page.getByTestId("shop-menu");
   await expect(menu).toBeVisible();
   const rows = menu.getByTestId("shop-item");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText("Baan Mali");
+  await expect(rows.nth(0)).toContainText("Willow Studio");
   await expect(rows.nth(0)).toContainText("Owner · Fon");
-  await expect(rows.nth(1)).toContainText("Baan Mali");
+  await expect(rows.nth(1)).toContainText("Willow Studio");
   await expect(rows.nth(1)).toContainText("Helper · Noi");
   await expect(rows.nth(2)).toContainText("Northlight Studio");
   await expect(rows.nth(2)).toContainText("Owner");
@@ -63,9 +63,9 @@ test("tells equal workspace names apart in the switcher and offers 'switch' in c
   await expect(search).toBeVisible();
   await search.fill("switch");
 
-  const switchBaan = page.locator('[data-testid="palette-row"]').filter({ hasText: "Switch workspace: Baan Mali" });
+  const switchWillow = page.locator('[data-testid="palette-row"]').filter({ hasText: "Switch workspace: Willow Studio" });
   const switchNorthlight = page.locator('[data-testid="palette-row"]').filter({ hasText: "Switch workspace: Northlight Studio" });
-  await expect(switchBaan).toBeVisible();
-  await expect(switchBaan).toContainText("Helper · Noi");
+  await expect(switchWillow).toBeVisible();
+  await expect(switchWillow).toContainText("Helper · Noi");
   await expect(switchNorthlight).toBeVisible();
 });

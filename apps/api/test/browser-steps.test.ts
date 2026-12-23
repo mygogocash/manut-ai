@@ -22,7 +22,7 @@ const API = "https://api.manut.test";
 const SITE = "Shopee Seller Centre";
 const ORIGINS = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
 const ORDERS = "https://seller.shopee.co.th/portal/sale/order";
-const USERNAME = "baan.mali@example.com";
+const USERNAME = "northlight@example.com";
 // Made up for each run and never a real password, so a search for it finds only what this file stored.
 const PASSWORD = `pw-${crypto.randomUUID()}`;
 

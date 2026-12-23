@@ -146,7 +146,7 @@ export class PracticePeople {
         id,
         kind: "message",
         expiresAt: now * 1000 + 600_000,
-        detail: { action: "people.invite", tenant: shop, shopName: "Baan Mali", name: kept, identity: who },
+        detail: { action: "people.invite", tenant: shop, shopName: "Northlight Studio", name: kept, identity: who },
         options: [
           { id: "approve", label: "Approve invite", effect: "approve" },
           { id: "decline", label: "Cancel", effect: "decline" },

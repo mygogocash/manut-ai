@@ -99,7 +99,7 @@ async function usage(tenant: string): Promise<Usage> {
 }
 
 async function ownedShop(): Promise<{ shop: Shop; headers: { authorization: string } }> {
-  const shop = await setupShop("Baan Mali");
+  const shop = await setupShop("Northlight Studio");
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);
   return { shop, headers: owner.headers };

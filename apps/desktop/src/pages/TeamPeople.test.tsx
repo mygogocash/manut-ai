@@ -20,11 +20,11 @@ const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, 
 
 const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, hours: null, mayHours: false, sees: { sales: true, chats: false } };
 const nid: ShopHelper = { id: "helper-nid", name: "Nid", identity: { kind: "email", address: "nid@example.com" }, joinedAt: at(11, 9, 9), devices: 1, hours: null, mayHours: false, sees: { sales: false, chats: true } };
-const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
+const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.northlight" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
 const tum: ShopInvite = { id: "inv-tum", name: "Tum", identity: { kind: "email", address: "tum@example.com" }, state: "pending", createdAt: at(11, 22, 14, 5), expiresAt: at(11, 29, 14, 5), link: "https://dev.manut.xyz/join/token-tum" };
 const old: ShopInvite = { id: "inv-old", name: "Ice", identity: { kind: "email", address: "ice@example.com" }, state: "expired", createdAt: at(11, 10, 9), expiresAt: at(11, 17, 9), link: null };
 const lost: ShopInvite = { ...beam, id: "inv-lost", name: "Lost", link: null };
-const people = (over: Partial<ShopPeople> = {}): ShopPeople => ({ shop: "pilot:baan-mali", owner: { name: "Fon", devices: 1 }, helpers: [mint], invites: [beam, old], away: null, ...over });
+const people = (over: Partial<ShopPeople> = {}): ShopPeople => ({ shop: "pilot:northlight", owner: { name: "Fon", devices: 1 }, helpers: [mint], invites: [beam, old], away: null, ...over });
 const covering: ShopAway = { helperId: "helper-mint", name: "Mint", until: at(11, 27, 23, 59), inForce: true };
 
 const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
@@ -356,7 +356,7 @@ describe("offline", () => {
 });
 
 describe("the invite's card (CodeRabbit, 5 Dec 2026)", () => {
-  const ask = { name: "Beam", contact: "beam.baanmali" };
+  const ask = { name: "Beam", contact: "beam.northlight" };
   const card = (online: boolean) => renderToString(<InviteCard ask={ask} p={props()} online={online} />);
 
   it("holds Make invite link while the connection is down, with the one reason, though the name and the address are fine", () => {

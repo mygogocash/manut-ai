@@ -1,5 +1,5 @@
 // Buddy's model menu on the Connected runtime (item 238ib; the API is item 238i, `GET` and `POST /v1/chat/model`; docs/connected-writes.md, 7),
-// over a stubbed desktop shell. The person owns Baan Mali, so Manut's chat box has a model menu: the pill names the model the API holds (the
+// over a stubbed desktop shell. The person owns Northlight Studio, so Manut's chat box has a model menu: the pill names the model the API holds (the
 // cheap one until the owner picks), each model shows its price in baht from whole satang, and picking one sends exactly `{ model }` to
 // `POST /v1/chat/model` with the owner session. The choice is the whole team's, so the menu has no reasoning control and says so. A
 // refusal leaves the pill on what the API holds, with the reason. It runs on the app's own runtime (`__MANUT_IN_PROCESS__`).
@@ -55,7 +55,7 @@ async function stubShell(page: Page) {
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-      const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       const menu = [
         { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
         { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },

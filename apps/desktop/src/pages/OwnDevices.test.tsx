@@ -25,7 +25,7 @@ vi.mock("../runtime", () => ({
 
 const { OwnDevicesView, useOwnDevices } = await import("./OwnDevices");
 
-const A = "pilot:baan-mali";
+const A = "pilot:northlight";
 const B = "pilot:second";
 const NOW_S = Math.floor(new Date(2026, 11, 9, 10, 0).getTime() / 1000);
 const list = (shop: string, ...others: string[]): OwnDevices => ({

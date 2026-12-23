@@ -53,7 +53,7 @@ function questionsOf(template: string): Asked[] {
 
 /// A pilot shop as the operator makes one, from a template when one is named. It has no LINE connection, which nothing
 /// here needs.
-async function shopFrom(template?: string, name = "Baan Mali"): Promise<Shop> {
+async function shopFrom(template?: string, name = "Northlight Studio"): Promise<Shop> {
   const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops",
     { name, ownerName: "Fon", ...(template === undefined ? {} : { template }) });
   expect(created.status).toBe(200);
@@ -256,7 +256,7 @@ describe("the first-week questions, from the owner's session", () => {
     const ownerOfKhaoHom = await linkedOwner(khaoHom);
     const words = "Candles are ฿290.";
     expect((await answerAs(ownerOfMali.headers, "q1", words)).status).toBe(200);
-    // Khao Hom's q1 is still asked, and the words Baan Mali's owner gave are no fact of Khao Hom's.
+    // Khao Hom's q1 is still asked, and the words Northlight Studio's owner gave are no fact of Khao Hom's.
     expect(await listed(ownerOfKhaoHom.headers)).toEqual(questionsOf("handmade"));
     expect(await factsOf(khaoHom.tenant)).toEqual([]);
     expect((await answerAs(ownerOfKhaoHom.headers, "q1", words)).status).toBe(200);

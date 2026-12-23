@@ -9,7 +9,7 @@ import { FeedCard } from "../src/cloud/CloudPages";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings } from "./words";
 
-const OWNER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER: CloudWorkspace = { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 const WORDS = {
   "mfeed.title": "Updates",
   "mfeed.empty": "All caught up.",

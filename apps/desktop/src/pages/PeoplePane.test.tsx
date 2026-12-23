@@ -55,10 +55,10 @@ import { withoutTags } from "../withoutTags";
 /** Tuesday 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 
 const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } };
-const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
+const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.northlight" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
 const tum: ShopInvite = { id: "inv-tum", name: "Tum", identity: { kind: "email", address: "tum@example.com" }, state: "pending", createdAt: at(11, 22, 14, 5), expiresAt: at(11, 29, 14, 5), link: "https://dev.manut.xyz/join/token-tum" };
 const old: ShopInvite = { id: "inv-old", name: "Ice", identity: { kind: "email", address: "ice@example.com" }, state: "expired", createdAt: at(11, 10, 9), expiresAt: at(11, 17, 9), link: null };
 const people = (over: Partial<ShopPeople> = {}): ShopPeople => ({ shop: SHOP, owner: { name: "Fon", devices: 1 }, helpers: [mint], invites: [beam], away: null, ...over });
@@ -243,13 +243,13 @@ describe("sign-in and safety", () => {
 
 describe("what is typed", () => {
   it("reads one box as a LINE ID or an email, as the canvas has one box for both", () => {
-    expect(identityOf("  beam.baanmali ")).toEqual({ kind: "line", id: "beam.baanmali" });
+    expect(identityOf("  beam.northlight ")).toEqual({ kind: "line", id: "beam.northlight" });
     expect(identityOf(" tum@example.com ")).toEqual({ kind: "email", address: "tum@example.com" });
     expect([contactKind(""), contactKind("  "), contactKind("beam"), contactKind("a@b.co")]).toEqual([null, null, "line", "email"]);
   });
 
   it("is ready to send only with a name the shop keeps and an account the rules accept", () => {
-    expect(inviteReady("Beam", "beam.baanmali")).toBe(true);
+    expect(inviteReady("Beam", "beam.northlight")).toBe(true);
     expect(inviteReady("Beam", "beam@example.com")).toBe(true);
     for (const [name, contact] of [["", "beam"], ["  ", "beam"], ["Beam", ""], ["Beam", "   "], ["Beam", "no-at@"], ["Beam", "a b@c.com"], ["x".repeat(81), "beam"], ["Beam\u0007", "beam"]]) {
       expect(inviteReady(name, contact), `${name} / ${contact}`).toBe(false);
@@ -297,7 +297,7 @@ describe("what is typed", () => {
     it("holds the form's send for the owner's own account, and for nothing else it did not hold", () => {
       expect(inviteReady("Me", "fon@example.com", owner)).toBe(false);
       expect(inviteReady("Mint", "mint@example.com", owner)).toBe(true);
-      expect(inviteReady("Beam", "beam.baanmali", owner)).toBe(true);
+      expect(inviteReady("Beam", "beam.northlight", owner)).toBe(true);
       // a malformed address is still not ready, whoever the owner is
       expect(inviteReady("Mint", "no-at@", owner)).toBe(false);
     });
@@ -335,8 +335,8 @@ describe("what is typed", () => {
 describe("how the page moves between asking, waiting and done", () => {
   it("opens the form with empty fields, takes what is typed only while it is open, and closes it on Cancel", () => {
     expect(ui({ type: "name", text: "x" }).ask).toBeNull();
-    const open = ui({ type: "openInvite" }, { type: "name", text: "Beam" }, { type: "contact", text: "beam.baanmali" });
-    expect(open.ask).toEqual({ kind: "invite", name: "Beam", contact: "beam.baanmali" });
+    const open = ui({ type: "openInvite" }, { type: "name", text: "Beam" }, { type: "contact", text: "beam.northlight" });
+    expect(open.ask).toEqual({ kind: "invite", name: "Beam", contact: "beam.northlight" });
     expect(open.at).toBe("who");
     expect(peopleReduce(open, { type: "cancel" }).ask).toBeNull();
   });
@@ -780,7 +780,7 @@ describe("the page, drawn", () => {
       return byTestId(p, "people-contact-note").map((e) => words(renderToString(e.props.children as ReactNode)));
     };
     expect(note("")).toEqual([]);
-    expect(note("beam.baanmali")).toEqual(["Signing in with LINE is not built yet, so an invite for a LINE ID cannot be opened until it is. To invite someone now, use their email address."]);
+    expect(note("beam.northlight")).toEqual(["Signing in with LINE is not built yet, so an invite for a LINE ID cannot be opened until it is. To invite someone now, use their email address."]);
     expect(note("beam@example.com")).toEqual(["This invite opens only for someone who signs in with an Apple ID that uses this address."]);
   });
 

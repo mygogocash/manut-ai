@@ -54,7 +54,7 @@ describe("exporting a workspace's data", () => {
     expect((await within(panel).findByRole("status")).textContent).toBe(
       "Exported as northlight-studio-export-2026-11-23.json. It holds customer messages, so give it only to Fon.",
     );
-    expect(exportShop).toHaveBeenCalledWith("shop_baanmali");
+    expect(exportShop).toHaveBeenCalledWith("shop_northlight");
     expect(downloads).toEqual([
       { name: "northlight-studio-export-2026-11-23.json", href: "blob:https://web.test/download-1", attached: true },
     ]);
@@ -62,7 +62,7 @@ describe("exporting a workspace's data", () => {
     expect(blobs[0]!.type).toBe("application/json");
     // Saved whole and as the API sent it: the same JSON, neither reshaped nor re-indented.
     const text = await blobs[0]!.text();
-    const answer = await api.exportShop("shop_baanmali");
+    const answer = await api.exportShop("shop_northlight");
     expect(text).toBe(JSON.stringify(answer));
     expect(JSON.parse(text)).toEqual(answer);
   });
@@ -364,7 +364,7 @@ describe("deleting a live workspace: waiting for its owner", () => {
     );
     expect(screen.getByText("Deletion waiting for Fon")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Northlight Studio" })).toBeTruthy();
-    expect(await api.listMessages("shop_baanmali")).toHaveLength(7);
+    expect(await api.listMessages("shop_northlight")).toHaveLength(7);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -372,7 +372,7 @@ describe("deleting a live workspace: waiting for its owner", () => {
     const api = fakeApi();
     // Asked from an earlier visit to the console: this one knows of it only through the shop list.
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    const asked = await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" });
+    const asked = await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" });
     if (!isAwaitingOwner(asked)) throw new Error("Northlight Studio is live, so its owner is asked");
     const panel = await openShopData(api);
 
@@ -408,7 +408,7 @@ describe("deleting a live workspace: waiting for its owner", () => {
     const api = fakeApi();
     const listAll = api.listShops;
     vi.spyOn(api, "listShops").mockImplementation(async () => (await listAll()).map((shop) =>
-      shop.tenant === "shop_baanmali"
+      shop.tenant === "shop_northlight"
         ? { ...shop, deletion: { state: "expired" as const, confirmUrl: "https://web.test/delete/old",
           expiresAt: "2026-11-23T02:00:00Z" } }
         : shop));
@@ -424,7 +424,7 @@ describe("deleting a live workspace: waiting for its owner", () => {
     const listAll = api.listShops;
     // As the API lists it: the owner's yes, and the deletion that has not finished.
     vi.spyOn(api, "listShops").mockImplementation(async () => (await listAll()).map((shop) =>
-      shop.tenant === "shop_baanmali"
+      shop.tenant === "shop_northlight"
         ? { ...shop, deletion: { state: "deleting" as const, confirmUrl: "https://web.test/delete/yes",
           expiresAt: "2026-11-24T02:00:00Z", decidedAt: "2026-11-23T02:30:00Z" }, deleting: { shopRecord: true } }
         : shop));
@@ -443,7 +443,7 @@ describe("deleting a live workspace: waiting for its owner", () => {
 
     expect((await screen.findByRole("status")).textContent).toMatch(
       /^Deleted Northlight Studio (at|on 23 November at) 10:00\. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments\.$/);
-    expect(remove).toHaveBeenCalledWith({ tenant: "shop_baanmali", confirmName: "Northlight Studio" });
+    expect(remove).toHaveBeenCalledWith({ tenant: "shop_northlight", confirmName: "Northlight Studio" });
   });
 });
 

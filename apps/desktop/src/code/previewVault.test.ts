@@ -12,20 +12,20 @@ describe("the keychain, through the shell", () => {
   it("hands a value to the shell once, and asks back only which names are kept", async () => {
     const v = new TauriPreviewVault();
     invoke.mockResolvedValueOnce(undefined);
-    await v.save("/Users/fon/baanmali", "PROMPTPAY_SHOP_ID", "made-up-1234");
-    expect(invoke).toHaveBeenLastCalledWith("preview_secret_save", { root: "/Users/fon/baanmali", name: "PROMPTPAY_SHOP_ID", value: "made-up-1234" });
+    await v.save("/Users/fon/northlight", "PROMPTPAY_SHOP_ID", "made-up-1234");
+    expect(invoke).toHaveBeenLastCalledWith("preview_secret_save", { root: "/Users/fon/northlight", name: "PROMPTPAY_SHOP_ID", value: "made-up-1234" });
     // the shell answers names; a name the page did not ask about, or anything else, is dropped
     invoke.mockResolvedValueOnce(["PROMPTPAY_SHOP_ID", "OTHER", 3]);
-    expect(await v.kept("/Users/fon/baanmali", ["PROMPTPAY_SHOP_ID", "STRIPE_KEY"])).toEqual(["PROMPTPAY_SHOP_ID"]);
-    expect(invoke).toHaveBeenLastCalledWith("preview_secrets_kept", { root: "/Users/fon/baanmali", names: ["PROMPTPAY_SHOP_ID", "STRIPE_KEY"] });
+    expect(await v.kept("/Users/fon/northlight", ["PROMPTPAY_SHOP_ID", "STRIPE_KEY"])).toEqual(["PROMPTPAY_SHOP_ID"]);
+    expect(invoke).toHaveBeenLastCalledWith("preview_secrets_kept", { root: "/Users/fon/northlight", names: ["PROMPTPAY_SHOP_ID", "STRIPE_KEY"] });
     // no command reads a value back
     expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("preview_secret_read");
     invoke.mockResolvedValueOnce(undefined);
-    await v.remove("/Users/fon/baanmali", "PROMPTPAY_SHOP_ID");
-    expect(invoke).toHaveBeenLastCalledWith("preview_secret_remove", { root: "/Users/fon/baanmali", name: "PROMPTPAY_SHOP_ID" });
+    await v.remove("/Users/fon/northlight", "PROMPTPAY_SHOP_ID");
+    expect(invoke).toHaveBeenLastCalledWith("preview_secret_remove", { root: "/Users/fon/northlight", name: "PROMPTPAY_SHOP_ID" });
     // no names, no call
     invoke.mockClear();
-    expect(await v.kept("/Users/fon/baanmali", [])).toEqual([]);
+    expect(await v.kept("/Users/fon/northlight", [])).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
   });
 

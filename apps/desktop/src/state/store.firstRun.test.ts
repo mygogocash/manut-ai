@@ -544,11 +544,11 @@ describe("the first run in the store", () => {
     await store.actions.init();
     expect(store.getState().shops.list.find((s) => s.id === OWN_SHOP)?.name).toBe("My workspace");
 
-    toChips(store, "Baan Mali");
+    toChips(store, "Northlight Studio");
     await store.actions.firstRunMake();
 
-    expect(renames).toEqual([{ shop: OWN_SHOP, name: "Baan Mali" }]);
-    expect(store.getState().shops.list.find((s) => s.id === OWN_SHOP)?.name).toBe("Baan Mali");
+    expect(renames).toEqual([{ shop: OWN_SHOP, name: "Northlight Studio" }]);
+    expect(store.getState().shops.list.find((s) => s.id === OWN_SHOP)?.name).toBe("Northlight Studio");
   });
 
   it("shows 'Couldn't open <name>.' instead of raw transport errors when switching workspaces fails (item 371)", async () => {

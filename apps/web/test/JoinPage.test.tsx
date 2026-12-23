@@ -8,7 +8,7 @@ import { JoinPage } from "../src/join/JoinPage";
 import { deferred, renderWithApi, stubApi } from "./helpers";
 
 const TOKEN = "inv1.cGlsb3Q6YmFhbi1tYWxp.4f2a9c0e";
-const SHOP = { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon" };
+const SHOP = { id: "pilot:northlight", name: "Northlight Studio", ownerName: "Fon" };
 const JOINED = {
   answer: "joined" as const,
   shop: SHOP,

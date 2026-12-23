@@ -226,7 +226,7 @@ describe("the rules the page keeps", () => {
   it("reads a typed name as the API does: outer spaces and how an accent was typed do not count", () => {
     expect(sameName("  Northlight Studio ", "Northlight Studio")).toBe(true);
     expect(sameName("Café", "Café")).toBe(true);
-    expect(sameName("baan mali", "Northlight Studio")).toBe(false);
+    expect(sameName("willow bakery", "Northlight Studio")).toBe(false);
     expect(namesTyped([], {})).toBe(true);
     expect(namesTyped([SHOP], { "pilot:a": "Northlight Studio" })).toBe(true);
     expect(namesTyped([SHOP], {})).toBe(false);

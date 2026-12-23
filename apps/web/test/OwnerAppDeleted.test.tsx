@@ -65,7 +65,7 @@ describe("a read still out when the account is deleted", () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
     window.history.replaceState(null, "", "/app/?shell=1");
     renderWithApi(<OwnerApp />, api, "fake");
-    fireEvent.change(await screen.findByLabelText("Email", {}, { timeout: 5000 }), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email", {}, { timeout: 5000 }), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByText(/Practice mode: no email was sent/);
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
@@ -99,7 +99,7 @@ describe("a read still out when the account is deleted", () => {
       release({ status: 200, body: { result: { ok: true }, action: "unknown" } });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "next@baanmali.example" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "next@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByText(/Practice mode: no email was sent/);
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });

@@ -37,7 +37,7 @@ function vault(tenant: string) {
 async function signIn(tenant: string, password = PASSWORD): Promise<string> {
   const response = await adminFetch(`${API}/v1/admin/vault/sign-ins`, { method: "POST", headers: OPERATOR,
     body: JSON.stringify({ tenant, site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"],
-      username: "baan.mali@example.com", password, members: ["nam"] }) });
+      username: "northlight@example.com", password, members: ["nam"] }) });
   expect(response.status).toBe(200);
   return ((await response.json()) as { signIn: { id: string } }).signIn.id;
 }

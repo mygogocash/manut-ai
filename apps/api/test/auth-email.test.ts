@@ -37,7 +37,7 @@ beforeEach(async () => {
 
 type Session = { accessToken: string; refreshToken: string; csrf: string; expiresIn: number; tenant: string };
 
-const address = (name = "mint") => `${name}-${crypto.randomUUID()}@baanmali.example`;
+const address = (name = "mint") => `${name}-${crypto.randomUUID()}@northlight.example`;
 
 function post(path: string, body: unknown): Promise<Response> {
   return SELF.fetch(`${API}${path}`, { method: "POST", headers: { "content-type": "application/json" },
@@ -418,7 +418,7 @@ describe("how often a code is sent", () => {
   it("refuses an address a mail header would read as someone else's mailbox, and keeps and sends nothing", async () => {
     const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "never" }));
     const outbox = testOutbox().length;
-    for (const email of ["x<victim@baanmali.example>", "a,victim@baanmali.example", "\"a\"@baanmali.example"]) {
+    for (const email of ["x<victim@northlight.example>", "a,victim@northlight.example", "\"a\"@northlight.example"]) {
       // Through the Worker, which answers before waking the auth object...
       const asked = await askCode(email);
       expect(asked.status, email).toBe(400);

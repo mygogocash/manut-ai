@@ -73,7 +73,7 @@ function storedKeys(shop: Shop): Promise<string[]> {
 }
 
 /// A shop with its owner's session, as the desktop holds one.
-async function ownedShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: { authorization: string }; accountId: string }> {
+async function ownedShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: { authorization: string }; accountId: string }> {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   return { shop, owner: owner.headers, accountId: owner.accountId };

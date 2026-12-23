@@ -46,7 +46,7 @@ type Sample = {
 };
 
 export const PRACTICE_SHOPS: readonly WebShop[] = [
-  { id: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true },
+  { id: "shop_northlight", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true },
   // The join page's demo shop (`DEMO_JOIN_SHOP` in fake.ts), where the practice person helps.
   { id: "pilot:practice-khao-soi-nimman", name: "Noi Photography", ownerName: "Lek", role: "helper", you: "helper-noi",
     ready: true },
@@ -86,7 +86,7 @@ function helperBooks(id: string): Record<string, unknown> {
 }
 
 const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
-  shop_baanmali: [
+  shop_northlight: [
     { id: "practice-bm-late", kind: "reply", askedAgo: 25, sends: "confirmed",
       detail: reply("practice-bm-late", "ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ") },
     { id: "practice-bm-free", kind: "reply", askedAgo: 12, sends: "failed",

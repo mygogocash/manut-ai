@@ -56,7 +56,7 @@ function recording() {
   return { asked, direct };
 }
 
-async function chattingTeam(name = "Baan Mali") {
+async function chattingTeam(name = "Northlight Studio") {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);

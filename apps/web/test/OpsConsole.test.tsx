@@ -143,7 +143,7 @@ describe("the operator console", () => {
 
     expect((await within(form).findByRole("status")).textContent).toBe("Recorded. Order NL-2310, ฿1,290.50.");
     expect(record).toHaveBeenCalledWith({
-      tenant: "shop_baanmali",
+      tenant: "shop_northlight",
       orderRef: "NL-2310",
       amountSatang: 129050,
       promptPayId: "0812345678",
