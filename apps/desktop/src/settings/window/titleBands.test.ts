@@ -18,7 +18,7 @@ function firstBands(): { file: string; classes: string; key: string }[] {
   const files = (readdirSync(SRC, { recursive: true }) as string[]).map((f) => f.split("\\").join("/")).filter((f) => f.endsWith(".tsx") && !f.endsWith(".test.tsx"));
   for (const file of files) {
     const text = readFileSync(join(SRC, file), "utf8");
-    for (const m of text.matchAll(/className=\{?"(st-gh st-gh0[^"]*)"[^>]*>\s*\{t\("([^"]+)"\)\}/g)) out.push({ file, classes: m[1]!, key: m[2]! });
+    for (const m of text.matchAll(/className=\{?"(st-gh st-gh0[^"]*)"[^>]*>\s*\{t\("([^"]+)"\)\}/g)) out.push({ file, classes: m[1], key: m[2] });
   }
   return out;
 }

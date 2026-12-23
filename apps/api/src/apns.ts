@@ -168,7 +168,7 @@ export async function providerToken(env: ApnsBindings, keyId: string): Promise<s
       await response.body?.cancel();
       return null;
     }
-    const { jwt } = (await response.json()) as { jwt?: unknown };
+    const { jwt } = await response.json<{ jwt?: unknown }>();
     return typeof jwt === "string" && jwt.length > 0 ? jwt : null;
   } catch {
     return null;

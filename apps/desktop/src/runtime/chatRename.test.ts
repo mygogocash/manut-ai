@@ -37,7 +37,7 @@ async function openedConnected(work: Record<string, Partial<ShopWorkJson>> = {},
   const host = new HttpHost({ session, cache });
   const rt = new HttpRuntime(host);
   const events: BridgeEvent[] = [];
-  rt.onAny((ev) => events.push(ev as BridgeEvent));
+  rt.onAny((ev) => events.push(ev));
   await rt.connect();
   const req = rt.request.bind(rt) as unknown as Req;
   return { api, shops, host, rt, req, events };
@@ -67,7 +67,7 @@ describe("Practice (MockHost) chat rename and one-time auto-title", () => {
     const renamed = host.handle("thread.rename", { bot: "nam", thread, title: "  October sale  ", shop: OWN_SHOP }) as { thread: string; title: string };
     expect(renamed).toEqual({ thread, title: "October sale" });
     expect(events.some((e) => e.event === "thread.renamed" && e.thread === thread && e.title === "October sale")).toBe(true);
-    expect((host.handle("thread.list", { bot: "nam" }) as { threads: ThreadRow[] }).threads[0]!.title).toBe("October sale");
+    expect((host.handle("thread.list", { bot: "nam" }) as { threads: ThreadRow[] }).threads[0].title).toBe("October sale");
     expect((host.handle("thread.open", { bot: "nam", thread }) as { title: string }).title).toBe("October sale");
 
     // Secrets are masked before cutting.
@@ -308,17 +308,17 @@ describe("Store renameThread and automatic titling integration", () => {
     expect(after?.last).toBe(beforeLast);
 
     // turn.end on the manually renamed chat does NOT request auto-title.
-    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-old", outcome: "done" } as BridgeEvent);
+    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-old", outcome: "done" });
     await vi.runAllTimersAsync();
     expect(autoCalls).toEqual([]);
 
     // turn.end on a legacy chat with message_count > 2 does NOT request auto-title.
-    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-legacy", outcome: "done" } as BridgeEvent);
+    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-legacy", outcome: "done" });
     await vi.runAllTimersAsync();
     expect(autoCalls).toEqual([]);
 
     // turn.end on a chat not manually renamed requests auto-title once and applies it.
-    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-new", outcome: "done" } as BridgeEvent);
+    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-new", outcome: "done" });
     await vi.runAllTimersAsync();
     expect(autoCalls).toEqual(["t-new"]);
     expect(store.getState().threads.nam?.find((r) => r.thread === "t-new")?.title).toBe("Auto Short Name");

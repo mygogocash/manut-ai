@@ -89,7 +89,7 @@ export async function readPayments(env: Pick<TenantDataEnv, "TENANT">, tenant: s
       await response.body?.cancel();
       return null;
     }
-    const { payments } = (await response.json()) as { payments?: unknown };
+    const { payments } = await response.json<{ payments?: unknown }>();
     return Array.isArray(payments) ? payments.filter(isRecord) as Payment[] : null;
   } catch {
     return null;
@@ -145,7 +145,7 @@ async function readShop(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Pro
       await response.body?.cancel();
       return undefined;
     }
-    const { shop } = (await response.json()) as { shop?: PilotShopRecord };
+    const { shop } = await response.json<{ shop?: PilotShopRecord }>();
     return shop && typeof shop.name === "string" ? shop : undefined;
   } catch {
     return undefined;
@@ -167,7 +167,7 @@ async function firstConnectedMs(env: Pick<TenantDataEnv, "CRED">, tenant: string
       await response.body?.cancel();
       return undefined;
     }
-    const { createdAt } = (await response.json()) as { createdAt?: unknown };
+    const { createdAt } = await response.json<{ createdAt?: unknown }>();
     const ms = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
     return Number.isFinite(ms) ? ms : null;
   } catch {

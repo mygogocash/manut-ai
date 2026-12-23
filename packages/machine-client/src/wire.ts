@@ -145,7 +145,7 @@ type Raw = Record<string, unknown>;
 const obj = (value: unknown): Raw | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Raw) : null);
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
-const strs = (value: unknown): string[] | null => (Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null);
+const strs = (value: unknown): string[] | null => (Array.isArray(value) && value.every((v) => typeof v === "string") ? (value) : null);
 const STATES: readonly string[] = ["working", "needs_you", "done"];
 const state = (value: unknown): ChatState | null => (typeof value === "string" && STATES.includes(value) ? (value as ChatState) : null);
 

@@ -15,7 +15,7 @@ export function Loading({ label, testId, strip = true, rows = 3 }: { label: stri
       <span className="vh">{label}</span>
       {strip && <div className="skel mo-loading wide" aria-hidden="true" />}
       {Array.from({ length: rows }, (_, i) => {
-        const [a, b] = LINES[i % LINES.length]!;
+        const [a, b] = LINES[i % LINES.length];
         return (
           <div className="skel-row" key={i} aria-hidden="true">
             <div className="skel mo-loading dot" />

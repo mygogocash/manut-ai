@@ -222,7 +222,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
             </Group>
           )}
 
-          {(prefs || host.language !== undefined) && (
+          {(prefs || host.language !== undefined || host.languagePicker !== undefined) && (
             <Group title={w["phone.set.general"]} id={`${id}-general`}>
               {prefs && (
                 <>
@@ -258,7 +258,20 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                   </li>
                 </>
               )}
-              {host.language !== undefined && <Row label={w["phone.set.language"]} value={host.language} testId="settings-language" />}
+              {host.languagePicker ? (
+                <li className="pm-li pm-stack">
+                  <span className="pm-label">{w["phone.set.language"]}</span>
+                  <Segmented
+                    label={w["phone.set.language"]}
+                    value={host.languagePicker.current}
+                    options={[...host.languagePicker.options]}
+                    onChange={(next) => host.languagePicker?.choose(next)}
+                    testId="settings-language"
+                  />
+                </li>
+              ) : (
+                host.language !== undefined && <Row label={w["phone.set.language"]} value={host.language} testId="settings-language" />
+              )}
             </Group>
           )}
 

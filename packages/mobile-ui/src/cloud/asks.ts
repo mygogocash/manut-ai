@@ -79,7 +79,7 @@ const DETAIL_FIELDS = ["actionId", "operationType", "targetResourceId", "recipie
 function narrowDetail(detail: unknown): AskDetail | undefined {
   if (!isObj(detail)) return undefined;
   const kept: AskDetail = {};
-  for (const field of DETAIL_FIELDS) if (typeof detail[field] === "string") kept[field] = detail[field] as string;
+  for (const field of DETAIL_FIELDS) if (typeof detail[field] === "string") kept[field] = detail[field];
   return Object.keys(kept).length ? kept : undefined;
 }
 
@@ -87,7 +87,7 @@ function narrowDetail(detail: unknown): AskDetail | undefined {
 function shownRecord(record: WireRecord): WireRecord {
   const { detail, ...request } = record.request;
   const kept = narrowDetail(detail);
-  return { ...record, request: { ...request, ...(kept ? { detail: kept } : {}) } } as WireRecord;
+  return { ...record, request: { ...request, ...(kept ? { detail: kept } : {}) } };
 }
 
 /** What a request shows, as this app reads it: `{}` when it shows nothing this app puts into words. */

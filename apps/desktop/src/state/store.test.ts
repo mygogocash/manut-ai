@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { teamKey } from "../runtime";
 import { MADE_SHOP } from "../runtime/mock/shops";
-import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type Actions, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Actions, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
@@ -26,7 +26,7 @@ const realTurn = (bot: string): BridgeEvent[] => [
 function run(state: AppState, evs: BridgeEvent[], t = T0, step = 500): AppState {
   let s = state;
   evs.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev, now: t + i * step } as Action);
+    s = reduce(s, { type: "event", ev, now: t + i * step });
   });
   return s;
 }
@@ -1141,7 +1141,7 @@ describe("store", () => {
       expect(store.getState().shops.switching).toBe("b");
       await allRefused(store.actions);
       expect(teamCalls(f)).toEqual([]);
-      switches[0]!.open();
+      switches[0].open();
       await switching;
       expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
       const answers: unknown[] = [];
@@ -1192,7 +1192,7 @@ describe("store", () => {
       const switching = store.actions.switchShop("b");
       await tick();
       await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
-      switches[0]!.open();
+      switches[0].open();
       await switching;
       expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
       await expect(store.actions.teamPause()).resolves.toEqual(teamOf("a"));
@@ -1215,12 +1215,12 @@ describe("store", () => {
       await tick();
       expect(store.getState().shops.switching).toBe("c");
       io.refuse.add("b");
-      switches[0]!.open();
+      switches[0].open();
       await first;
       // the older switch was refused and its list read, and the newer one is still on its way
       expect(store.getState().shops).toMatchObject({ current: "a", switching: "c" });
       await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
-      switches[1]!.open();
+      switches[1].open();
       await second;
       expect(store.getState().shops).toMatchObject({ current: "c", switching: null });
     });
@@ -1299,7 +1299,7 @@ describe("store", () => {
       await expect(a.teamResume()).rejects.toMatchObject({ code: "shop_switching" });
       expect(teamCalls(f)).toEqual([]);
       // Once that switch is answered and listed, the team ops go, and to the shop the runtime shows.
-      switches[0]!.open();
+      switches[0].open();
       await again;
       expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
       expect(await a.teamResume()).toEqual(teamOf("b"));
@@ -1343,7 +1343,7 @@ describe("store", () => {
       await expect.poll(() => io.listWaiting).toBe(false);
       await tick();
       expect(store.getState().shops).toMatchObject({ current: "a", switching: "c" });
-      switches[0]!.open();
+      switches[0].open();
       await going;
       expect(store.getState().shops).toMatchObject({ current: "c", switching: null });
     });
@@ -1447,7 +1447,7 @@ describe("store", () => {
         }
         if (op === "team.state") return { ...teamOf("a"), members: ["nam"] };
         return baseReq(op as never, params as never);
-      }) as unknown as typeof f.bridge.request;
+      });
       const replayed = await store.actions.teamAdd("nam", "replay-1234");
       expect(replayed).toMatchObject({ members: ["nam"], alreadyAddedByThisRequest: true });
       const raced = await store.actions.teamAdd("nam", "raced-1234").catch((e) => e);
@@ -2058,7 +2058,7 @@ describe("SESSIONS chats in the same reducer", () => {
   it("a folder chat's events (tagged session) land under their own key and never move the bot's chat", () => {
     let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(), now: T0 });
     const key = folderKey("kami", "f1");
-    s = run(s, realTurn("kami").map((e) => ({ ...e, session: "f1" }) as BridgeEvent));
+    s = run(s, realTurn("kami").map((e) => ({ ...e, session: "f1" })));
     s = reduce(s, { type: "event", ev: { event: "bot.status", bot: "kami", session: "f1", status: "online", running: true }, now: T0 });
     expect(s.chats[key].messages.map((m) => m.text)).toEqual(["`echo manut-probe` 결과 `manut-probe`가 출력됐고 exit code는 0입니다."]);
     expect(s.chats[key].lastTurn?.steps.map((x) => x.detail)).toEqual(["echo manut-probe"]);
@@ -2258,7 +2258,7 @@ describe("a reopened chat keeps the words before a question once", () => {
 });
 
 describe("a turn that says when its work began (`since`, Connected's chat)", () => {
-  const turnOf = (s: AppState) => selectTimeline(s, "buddy").flatMap((i) => (i.kind === "activity" ? [i.turn] : []))[0]!;
+  const turnOf = (s: AppState) => selectTimeline(s, "buddy").flatMap((i) => (i.kind === "activity" ? [i.turn] : []))[0];
   const answered = (since: number | undefined) =>
     run(initialState(), [
       { event: "turn.start", bot: "buddy", ...(since === undefined ? {} : { since }) },

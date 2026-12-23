@@ -56,8 +56,8 @@ describe("ordering of presses (item 324b, #710)", () => {
     press();
     press();
     // the later press succeeds first; the earlier one then fails, which must not show a failure
-    await act(async () => settle[1]!(true));
-    await act(async () => settle[0]!(false));
+    await act(async () => settle[1](true));
+    await act(async () => settle[0](false));
     expect(host.querySelector('[data-testid="folder-permission-failed"]')).toBeNull();
     act(() => root.unmount());
     host.remove();

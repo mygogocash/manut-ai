@@ -6,6 +6,7 @@ import type { ChatEvent } from "./host";
 import {
   CORE_DISK_KEY,
   CORE_PROCESS_KEY,
+  CORE_TABLE_KEY,
   MOCK_CHATS,
   MOCK_CHAT_EVENTS,
   MOCK_JOURNAL_ENTRIES,
@@ -15,13 +16,17 @@ import {
   MOCK_NOTICE_TEXT,
   MOCK_PULL_COMMANDS,
   MOCK_PULL_OUTPUT,
+  MOCK_QUEUE_MAX_PER_SESSION,
   MOCK_SESSION_EFFECTS,
   MOCK_STREAM_HOLD,
   MOCK_STREAM_HOLD_MAX,
   MOCK_STREAM_MAX,
+  MOCK_TEST_COMMANDS,
+  MOCK_TEST_OUTPUT,
   MockCore,
   pullCandidate,
   readStreams,
+  testCandidate,
   type KeyStore,
 } from "./mockCore";
 
@@ -63,7 +68,7 @@ describe("the journal", () => {
     const c = w.page();
     const id = c.start("claude", "s1", () => undefined);
     c.record(id, { event: "message", id: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here" });
-    const e = c.journalRead("s1").entries[0]!.event;
+    const e = c.journalRead("s1").entries[0].event;
     expect(String(e.text)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
     expect(e.id).toBe("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
   });
@@ -75,8 +80,8 @@ describe("the journal", () => {
     for (let i = 0; i < MOCK_JOURNAL_ENTRIES + 1; i++) c.record(id, { event: "turn.start" });
     const all = JSON.parse(w.disk.map.get(CORE_DISK_KEY)!).s1.entries as { seq: number }[];
     expect(all).toHaveLength(MOCK_JOURNAL_ENTRIES);
-    expect(all[0]!.seq).toBe(2);
-    expect(all[all.length - 1]!.seq).toBe(MOCK_JOURNAL_ENTRIES + 1);
+    expect(all[0].seq).toBe(2);
+    expect(all[all.length - 1].seq).toBe(MOCK_JOURNAL_ENTRIES + 1);
   });
 
   it("keeps a file for MOCK_JOURNAL_SESSIONS sessions and no event of one more, never dropping another's", () => {
@@ -99,9 +104,9 @@ describe("the journal", () => {
     for (let i = 0; i < MOCK_JOURNAL_PAGE + 1; i++) c.record(id, { event: "turn.start" });
     const first = c.journalRead("s1");
     expect(first.entries).toHaveLength(MOCK_JOURNAL_PAGE);
-    expect(first.entries[0]!.seq).toBe(2);
+    expect(first.entries[0].seq).toBe(2);
     expect(first.more).toBe(true);
-    const next = c.journalRead("s1", first.entries[0]!.seq);
+    const next = c.journalRead("s1", first.entries[0].seq);
     expect(next.entries.map((e) => e.seq)).toEqual([1]);
     expect(next.more).toBe(false);
   });
@@ -240,7 +245,7 @@ describe("a chat's record and its adoption", () => {
     expect(replay.filter((e) => e.event === "approval.request").map((e) => e.request_id)).toEqual(["r2"]);
     expect(replay.map((e) => e.event).slice(-2)).toEqual(["session.live", "exit"]);
     expect(replay[replay.length - 1]).toMatchObject({ code: 2, error: "gone" });
-    expect(w.page().list()[0]!.exited).toBe(true);
+    expect(w.page().list()[0].exited).toBe(true);
   });
 
   // Item 221c: as the Rust core does before any page hears an ask, so a lane's window can bind its press to the exact ask.
@@ -334,8 +339,8 @@ describe("a turn end's notice", () => {
     const id = a.start("claude", "s1", () => undefined);
     const seqs: number[] = [];
     for (let i = 0; i < MOCK_NOTICES + 1; i++) seqs.push(a.record(id, end()).chat_seq as number);
-    expect(a.takeNotice(id, seqs[0]!)).toBeNull();
-    expect(a.takeNotice(id, seqs[1]!)).not.toBeNull();
+    expect(a.takeNotice(id, seqs[0])).toBeNull();
+    expect(a.takeNotice(id, seqs[1])).not.toBeNull();
     a.record(id, say("x".repeat(MOCK_NOTICE_TEXT + 1)));
     const s = a.record(id, end()).chat_seq as number;
     expect(a.takeNotice(id, s)!.text).toHaveLength(MOCK_NOTICE_TEXT);
@@ -380,7 +385,7 @@ describe("the outbox", () => {
     const id = a.start("claude", "s1", () => undefined);
     const e = a.record(id, end("done"));
     a.takeWork("s1");
-    a.doneWork([(e.outbox as string[])[0]!]);
+    a.doneWork([(e.outbox as string[])[0]]);
     // a page that went before finishing the rest leaves the rest to the next page; the one done is not handed over again
     expect(w.page().takeWork("s1").map((x) => x.kind)).toEqual(["agent_title", "branch", "title_run"]);
   });
@@ -424,7 +429,7 @@ describe("the outbox", () => {
     for (let i = 0; i < MOCK_SESSION_EFFECTS / 4 + 1; i++) a.record(id, end("done"));
     const got = a.takeWork("s1");
     expect(got).toHaveLength(MOCK_SESSION_EFFECTS);
-    expect(got[0]!.kind).toBe("finished");
+    expect(got[0].kind).toBe("finished");
     expect(got.map((x) => x.turn)).not.toContain(1);
   });
 });
@@ -465,7 +470,7 @@ describe("a pull request's link", () => {
     a.record(id, end("done"));
     const commands = (a.takeWork("s1").find((x) => x.kind === "pull_link")!.payload as { commands: { command: string }[] }).commands;
     expect(commands).toHaveLength(MOCK_PULL_COMMANDS);
-    expect(commands[MOCK_PULL_COMMANDS - 1]!.command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
+    expect(commands[MOCK_PULL_COMMANDS - 1].command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
     const long = "a".repeat(MOCK_PULL_OUTPUT + 1);
     expect(pullCandidate(ran("gh pr create", `${long}END`))!.output).toHaveLength(MOCK_PULL_OUTPUT);
     expect(String(pullCandidate(ran("gh pr create", `${long}END`))!.output).endsWith("END")).toBe(true);
@@ -543,7 +548,7 @@ describe("the running turn's words", () => {
     a.record(id, { event: "delta", text: "Reading " });
     a.record(id, { event: "delta", text: "the key sk-ant-api03-AbCdEfGhIj" });
     a.record(id, { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl\n" });
-    const kept = readStreams(w.disk).s1!;
+    const kept = readStreams(w.disk).s1;
     expect(kept.turn_id).toMatch(/^ct-[0-9a-f]{16}-1$/);
     expect(kept.text.startsWith("Reading the key ")).toBe(true);
     expect(kept.text).not.toContain("AbCdEfGhIjKlMn");
@@ -583,9 +588,9 @@ describe("the running turn's words", () => {
     a.record(id, { event: "turn.start" });
     const line = `${"a".repeat(63)}\n`;
     a.record(id, { event: "delta", text: line.repeat(MOCK_STREAM_MAX / line.length) });
-    expect([readStreams(w.disk).s1!.text.length, readStreams(w.disk).s1!.cut]).toEqual([MOCK_STREAM_MAX, false]);
+    expect([readStreams(w.disk).s1.text.length, readStreams(w.disk).s1.cut]).toEqual([MOCK_STREAM_MAX, false]);
     a.record(id, { event: "delta", text: "b" });
-    const cut = readStreams(w.disk).s1!;
+    const cut = readStreams(w.disk).s1;
     expect([cut.text.length <= MOCK_STREAM_MAX, cut.cut, cut.text.startsWith("a"), cut.text.endsWith("\nb")]).toEqual([true, true, true, true]);
   });
 
@@ -604,7 +609,7 @@ describe("the running turn's words", () => {
     const stream = saved.chats.find((c) => c.session === "s1")?.stream;
     expect(stream?.raw.length).toBeLessThanOrEqual(MOCK_STREAM_HOLD_MAX);
     expect(JSON.stringify(stream).length).toBeLessThan(MOCK_STREAM_MAX + MOCK_STREAM_HOLD_MAX + 1024);
-    const kept = readStreams(w.disk).s1!;
+    const kept = readStreams(w.disk).s1;
     expect(kept.cut).toBe(true);
     expect(kept.text.length).toBeLessThanOrEqual(MOCK_STREAM_MAX);
     expect(kept.text).toContain("the key ");
@@ -621,7 +626,181 @@ describe("the running turn's words", () => {
     a.record(id, { event: "turn.start" });
     a.record(id, { event: "delta", text: `${"plain words of an answer\n".repeat(1024)}machine example.com login alice\n${" ".repeat(8193)}` });
     a.record(id, { event: "delta", text: "password hunter2secret\n" });
-    expect(readStreams(w.disk).s1!.text).toContain("password ••••");
+    expect(readStreams(w.disk).s1.text).toContain("password ••••");
     expect([...w.disk.map.values()].some((v) => v.includes("hunter2secret"))).toBe(false);
+  });
+});
+
+describe("cards, acting effects and test lines (item 219a)", () => {
+  it("shows an unsettled card again across reloads, settles it once, and marks an interrupted carry-out uncertain", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.postWork("s1", 4, "start_helpers", "done", { ask: { id: "s1:4:start_helpers" } });
+    expect(id).toBe("s1:4:start_helpers");
+    // posting the same effect again keeps the first
+    expect(a.postWork("s1", 4, "start_helpers", "done", { ask: { id: "different" } })).toBe(id);
+    const firstTake = a.takeWork("s1");
+    expect(firstTake).toHaveLength(1);
+    expect(firstTake[0]).toMatchObject({ id, class: "card", state: "taken", answer: null });
+    // an unsettled card is never removed by doneWork
+    a.doneWork([id]);
+    // reload before settling: card goes back to waiting and is shown to the new page
+    const b = w.page();
+    const secondTake = b.takeWork("s1");
+    expect(secondTake).toHaveLength(1);
+    expect(secondTake[0]).toMatchObject({ id, class: "card", state: "taken", answer: null });
+    // settle once with idempotent receipt and refusal on a second press
+    expect(b.settleWork(id, "cmd-1", "start")).toEqual({ status: "accepted", answer: "start" });
+    expect(b.settleWork(id, "cmd-1", "start")).toEqual({ status: "accepted", answer: "start" });
+    expect(b.settleWork(id, "cmd-2", "notNow")).toEqual({ status: "refused", code: "already_decided", answer: "start" });
+    // reload before doneWork: settled card whose carrying-out did not finish comes back uncertain with its answer
+    const c = w.page();
+    const thirdTake = c.takeWork("s1");
+    expect(thirdTake).toHaveLength(1);
+    expect(thirdTake[0]).toMatchObject({ id, class: "card", state: "uncertain", answer: "start" });
+    c.doneWork([id]);
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("keeps an untaken acting effect waiting across reloads and turns an interrupted taken one uncertain", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.postWork("s1", 4, "workflow_step", "done", { run: "r1", file: "nightly.json", step: 1, text: "Step 2" });
+    // page reloads before taking: next page still receives it as taken
+    const b = w.page();
+    const taken = b.takeWork("s1");
+    expect(taken).toHaveLength(1);
+    expect(taken[0]).toMatchObject({ id, class: "acts", state: "taken" });
+    // retake never hands an acting effect over twice to the same page
+    expect(b.takeWork("s1", true)).toEqual([]);
+    // page reloads after taking before doneWork: next page receives it as uncertain, never taken again
+    const c = w.page();
+    const unsure = c.takeWork("s1");
+    expect(unsure).toHaveLength(1);
+    expect(unsure[0]).toMatchObject({ id, class: "acts", state: "uncertain" });
+    c.doneWork([id]);
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("raises test_lines for test commands with trailing change markers and bounds command count and output", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "tool.end", command: "ls", output: "a" });
+    a.record(id, { event: "tool.end", command: "pnpm test", output: "2 passed", ok: true });
+    a.record(id, { event: "tool.diff", files: [{ path: "a.ts" }] });
+    a.record(id, { event: "tool.diff", files: [{ path: "b.ts" }] });
+    const ended = a.record(id, end("done"));
+    const tl = a.takeWork("s1").find((x) => x.kind === "test_lines")!;
+    expect(ended.outbox).toContain(tl.id);
+    expect(tl.payload).toEqual({
+      events: [{ event: "tool.end", command: "pnpm test", output: "2 passed", ok: true }, { event: "tool.diff" }],
+    });
+    // bounded command count and truncated output tail
+    a.record(id, { event: "turn.start" });
+    for (let i = 0; i < MOCK_TEST_COMMANDS + 2; i++) {
+      a.record(id, { event: "tool.end", command: `pnpm test ${i}`, output: "ok", ok: true });
+    }
+    a.record(id, end("done"));
+    const evs = (a.takeWork("s1").find((x) => x.kind === "test_lines")!.payload as { events: { command: string }[] }).events;
+    expect(evs).toHaveLength(MOCK_TEST_COMMANDS);
+    expect(evs[evs.length - 1].command).toBe(`pnpm test ${MOCK_TEST_COMMANDS + 1}`);
+    const long = "z".repeat(MOCK_TEST_OUTPUT + 50);
+    const trimmed = testCandidate({ event: "tool.end", command: "vitest run", output: `${long}TAIL`, ok: true })!;
+    expect(String(trimmed.output)).toHaveLength(MOCK_TEST_OUTPUT);
+    expect(String(trimmed.output).endsWith("TAIL")).toBe(true);
+  });
+});
+
+describe("steer queue and durable session commands (items 218b and 219b)", () => {
+  it("holds waiting items in FIFO order, enforces bounds, #1122 turn_ended, steer/now rules, and #1180 sign-out clear", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+
+    expect(a.queueHold("s1", "l1", "first")).toEqual({ status: "held", id: "l1" });
+    expect(a.queueHold("s1", "l1", "dup")).toEqual({ status: "refused", code: "duplicate" });
+    expect(a.queueHold("../bad", "l2", "nope")).toEqual({ status: "refused", code: "invalid" });
+    expect(a.queueHold("s1", "l2", "second", ["/tmp/a.png"])).toEqual({ status: "held", id: "l2" });
+    expect(a.queueHold("s1", "l3", "third")).toEqual({ status: "held", id: "l3" });
+
+    // Edit/delete removes from queue and returns text
+    expect(a.queuePick(id, "s1", "l3", "edit", true).outcome).toEqual({ status: "removed", text: "third" });
+
+    // Steer with image moves to front instead of steering
+    expect(a.queuePick(id, "s1", "l2", "steer", true)).toEqual({ outcome: { status: "front" } });
+    expect(a.queueList("s1").map((x) => x.id)).toEqual(["l2", "l1"]);
+
+    // Steer plain text while running removes and returns steerText
+    expect(a.queuePick(id, "s1", "l1", "steer", true)).toEqual({ outcome: { status: "steered" }, steerText: "first" });
+
+    // Send now moves to front and marks interrupt; duplicate Send now returns front without second interrupt
+    expect(a.queueHold("s1", "l4", "fourth")).toEqual({ status: "held", id: "l4" });
+    expect(a.queuePick(id, "s1", "l4", "now", true)).toEqual({ outcome: { status: "interrupt" }, interrupt: true });
+    expect(a.queuePick(id, "s1", "l2", "now", true)).toEqual({ outcome: { status: "front" } });
+    expect(a.onTurnEndQueue("s1", true)).toMatchObject({ kind: "send", item: { id: "l2", text: "second" } });
+
+    // Real stop drops all waiting items
+    expect(a.onTurnEndQueue("s1", true)).toEqual({ kind: "drop", ids: ["l4"] });
+
+    // #1122: when no turn runs, now/steer returns turn_ended with text without sending or interrupting
+    a.record(id, end("done"));
+    expect(a.queueHold("s1", "l5", "late click")).toEqual({ status: "held", id: "l5" });
+    expect(a.queuePick(id, "s1", "l5", "now", true)).toEqual({ outcome: { status: "turn_ended", text: "late click" } });
+    expect(a.queueList("s1")).toEqual([]);
+
+    // #1180 sign-out clears everything, bumps generation, and emits message.dropped
+    a.record(id, { event: "turn.start" });
+    expect(a.queueHold("s1", "l6", "private")).toEqual({ status: "held", id: "l6" });
+    const dropped = a.queueClear();
+    expect(dropped).toEqual([{ session: "s1", id: "l6" }]);
+    expect(a.queueList("s1")).toEqual([]);
+    expect(a.isSteerGenCurrent(0)).toBe(false);
+
+    // Per-session bound enforced
+    for (let i = 1; i <= MOCK_QUEUE_MAX_PER_SESSION; i++) {
+      expect(a.queueHold("s1", `cap-${i}`, `msg ${i}`)).toEqual({ status: "held", id: `cap-${i}` });
+    }
+    expect(a.queueHold("s1", "cap-over", "too many")).toEqual({ status: "refused", code: "full" });
+  });
+
+  it("replays away-drained user.message to the adopting page and persists targeted session commands with masking", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    // Detach page (reload), record away user message, then adopt
+    const b = w.page();
+    b.recordAwayUserMessage(id, "local-s2", "drained sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
+    const replay = b.adopt(id, "s1", () => undefined);
+    const replayedUser = replay.find((e) => e.event === "user.message");
+    expect(replayedUser).toBeDefined();
+    expect(replayedUser?.id).toBe("local-s2");
+    expect(String(replayedUser?.text)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+
+    // Targeted session commands persist immediately under CORE_TABLE_KEY, mask secrets, and journal session.*
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    b.sessionCommand(10, { kind: "upsert", record: { id: "s1", agent: "claude", cwd: "/w/app", startedAt: 1, view: "chat", running: true, title: `fix ${secret}` } });
+    b.sessionCommand(11, { kind: "upsert", record: { id: "s2", agent: "codex", cwd: "/w/app", startedAt: 2, view: "chat", running: false } });
+    b.sessionCommand(12, { kind: "patch", id: "s1", patch: { title: null, model: "sonnet" } });
+    b.sessionCommand(13, { kind: "move", id: "s2", to: "s1", after: true });
+    b.sessionCommand(14, { kind: "set_hold", hold: true });
+
+    expect(w.disk.map.get(CORE_TABLE_KEY)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    const read = b.sessionsRead();
+    expect(read.saved).toBe(true);
+    expect(read.list.map((r) => (r as { id: string }).id)).toEqual(["s1", "s2"]);
+    expect((read.list[0] as Record<string, unknown>).title).toBeUndefined();
+    expect((read.list[0] as Record<string, unknown>).model).toBe("sonnet");
+    expect(b.manualHold()).toBe(true);
+
+    b.sessionCommand(15, { kind: "remove", id: "s2" });
+    expect(b.sessionsRead().list.map((r) => (r as { id: string }).id)).toEqual(["s1"]);
+    const events = b.journalRead("s1").entries.map((e) => e.event.event);
+    expect(events).toContain("session.created");
+    expect(events).toContain("session.updated");
+    const s2Events = b.journalRead("s2").entries.map((e) => e.event.event);
+    expect(s2Events).toEqual(["session.created", "session.moved", "session.removed"]);
   });
 });

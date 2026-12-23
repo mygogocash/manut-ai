@@ -1,7 +1,7 @@
 // What a SESSIONS chat keeps of the agent's work: a step's diff, one todo list that changes in place, the thinking
 // text (capped), and the agent's own rewind taking the last message back. Pure reducer checks.
 import { describe, expect, it } from "vitest";
-import { initialState, parsePlan, reduce, turnHasActivity, THINKING_MAX, type Action, type AppState } from "./store";
+import { initialState, parsePlan, reduce, turnHasActivity, THINKING_MAX, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
@@ -17,7 +17,7 @@ function at(evs: Record<string, unknown>[], s0?: AppState): AppState {
       now: T0,
     });
   evs.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 });
   });
   return s;
 }

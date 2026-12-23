@@ -12,7 +12,7 @@ import { t } from "../i18n";
 
 const UUID = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
 const OPENCODE_ID = "ses_e34e28c01ffeKlpLA61p3XV1cy";
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 beforeEach(() => {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 });
@@ -63,7 +63,7 @@ test("a switch that succeeds clears the session's old note and keeps other sessi
   const s = await setup("codex");
   // a note a refusal (or a failed model change) left on this session
   s.chatInput.mockRejectedValueOnce(new Error("no"));
-  await s.ss.setModel(s.id, { id: "m", label: "m" } as Parameters<typeof s.ss.setModel>[1]);
+  await s.ss.setModel(s.id, { id: "m", label: "m" });
   expect(s.ss.getState().notes[s.id]).toBeTruthy();
   await s.ss.setView(s.id, "terminal");
   expect(s.row().view).toBe("terminal");
@@ -183,10 +183,10 @@ test("what the refused close replays is held to the daemon's ordinals, so the sa
   // replay skip it, and a workflow step would never hear its turn end), so the reconnect handing it back is skipped, and an older one with it.
   expect(heard).toEqual(["chat-9:5"]);
   s.sinks[0](turn);
-  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:4" } as ChatEvent);
+  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:4" });
   expect(heard).toEqual(["chat-9:5"]);
   // a later ordinal still applies
-  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:6" } as ChatEvent);
+  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:6" });
   expect(heard).toEqual(["chat-9:5", "chat-9:6"]);
 });
 
@@ -234,8 +234,8 @@ test("a watcher that closes the session on the first drained event hears no more
     if (heard.length === 1) s.ss.close(id);
   });
   await refusedWith(s, (sink) => {
-    sink({ event: "turn.start", daemon_event: "chat-9:5" } as ChatEvent);
-    sink({ event: "turn.start", daemon_event: "chat-9:6" } as ChatEvent);
+    sink({ event: "turn.start", daemon_event: "chat-9:5" });
+    sink({ event: "turn.start", daemon_event: "chat-9:6" });
   });
   expect(heard).toEqual(["chat-9:5"]);
 });
@@ -245,8 +245,8 @@ test("every event of the refused close's drain carries one drain number, so a wo
   const heard: ChatEvent[] = [];
   s.ss.onChatEvent((_id, ev) => heard.push(ev));
   await refusedWith(s, (sink) => {
-    sink({ event: "turn.end", daemon_event: "chat-9:5" } as ChatEvent);
-    sink({ event: "turn.end", daemon_event: "chat-9:6" } as ChatEvent);
+    sink({ event: "turn.end", daemon_event: "chat-9:5" });
+    sink({ event: "turn.end", daemon_event: "chat-9:6" });
   });
   expect(heard.map((e) => e.daemon_event)).toEqual(["chat-9:5", "chat-9:6"]);
   const drains = heard.map((e) => e.held_drain);
@@ -259,13 +259,13 @@ test("a reconnect's replayed turn end that came while the close waited is delive
   const heard: ChatEvent[] = [];
   s.ss.onChatEvent((_id, ev) => heard.push(ev));
   // a reconnect is in its replay when the close begins
-  s.sinks[0]({ event: "session.kept", reconnecting: true } as ChatEvent);
+  s.sinks[0]({ event: "session.kept", reconnecting: true });
   heard.length = 0;
   await refusedWith(s, (sink) => {
-    sink({ event: "message", role: "assistant", text: "first answer", replay: true, daemon_event: "chat-9:7" } as unknown as ChatEvent);
-    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" } as ChatEvent);
-    sink({ event: "message", role: "assistant", text: "later answer", replay: true, daemon_event: "chat-9:9" } as unknown as ChatEvent);
-    sink({ event: "session.live" } as ChatEvent);
+    sink({ event: "message", role: "assistant", text: "first answer", replay: true, daemon_event: "chat-9:7" });
+    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" });
+    sink({ event: "message", role: "assistant", text: "later answer", replay: true, daemon_event: "chat-9:9" });
+    sink({ event: "session.live" });
   });
   const ends = heard.filter((e) => e.event === "turn.end");
   expect(ends).toHaveLength(1);
@@ -279,10 +279,10 @@ test("a reconnect that begins while the close waits still holds its replayed tur
   s.ss.onChatEvent((_id, ev) => heard.push(ev));
   await refusedWith(s, (sink) => {
     // the reconnect starts inside the close, so only the drain sees its markers
-    sink({ event: "session.kept", reconnecting: true } as ChatEvent);
-    sink({ event: "message", role: "assistant", text: "the answer", replay: true, daemon_event: "chat-9:7" } as unknown as ChatEvent);
-    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" } as ChatEvent);
-    sink({ event: "session.live" } as ChatEvent);
+    sink({ event: "session.kept", reconnecting: true });
+    sink({ event: "message", role: "assistant", text: "the answer", replay: true, daemon_event: "chat-9:7" });
+    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" });
+    sink({ event: "session.live" });
   });
   const ends = heard.filter((e) => e.event === "turn.end");
   expect(ends).toHaveLength(1);

@@ -167,7 +167,7 @@ describe("a Home send that ends after another workspace is shown", () => {
     await act(async () => {
       result = composer.props!.onSend("hello", "send", "enter", "shop-a", settle);
     });
-    expect(asked.sendAsk.mock.calls[0]![4]).toMatchObject({ shop: "shop-a" });
+    expect(asked.sendAsk.mock.calls[0][4]).toMatchObject({ shop: "shop-a" });
     await act(async () => {
       asked.end!(sentTo);
       expect(await result).toBe(true);
@@ -175,7 +175,7 @@ describe("a Home send that ends after another workspace is shown", () => {
     await act(async () => {
       result = composer.props!.onSendFiles!("with a file", [], "send", "enter", "with a file", "shop-a", settle);
     });
-    expect(asked.sendAsk.mock.calls[1]![4]).toMatchObject({ shop: "shop-a" });
+    expect(asked.sendAsk.mock.calls[1][4]).toMatchObject({ shop: "shop-a" });
     await act(async () => {
       asked.end!(sentTo);
       expect(await result).toBe(true);

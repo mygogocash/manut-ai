@@ -41,9 +41,9 @@ function issueShape(payload: unknown): LinearIssue {
     id: node.id,
     identifier: typeof node.identifier === "string" ? node.identifier : node.id,
     title: typeof node.title === "string" ? node.title : "(no title)",
-    state: typeof state?.name === "string" ? (state.name as string) : "unknown",
+    state: typeof state?.name === "string" ? (state.name) : "unknown",
     priority: typeof node.priority === "number" ? node.priority : 0,
-    assignee: typeof assignee?.name === "string" ? (assignee.name as string) : "unassigned",
+    assignee: typeof assignee?.name === "string" ? (assignee.name) : "unassigned",
     updatedAt: typeof node.updatedAt === "string" ? node.updatedAt : "",
     url: typeof node.url === "string" ? node.url : "",
   };
@@ -131,7 +131,7 @@ async function graphql(
     throw new ConnectorError("network", `provider_${response.status}`);
   }
   try {
-    const payload = (await response.json()) as { data?: unknown; errors?: { message?: string }[] };
+    const payload = await response.json<{ data?: unknown; errors?: { message?: string }[] }>();
     if (payload.errors?.length) throw new ConnectorError("schema", "provider_graphql_error");
     return payload;
   } catch (error) {

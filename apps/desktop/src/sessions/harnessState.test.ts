@@ -7,7 +7,7 @@ import { createStore, type BridgeLike } from "../state/store";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 import { laneOf } from "../code/laneStore";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 function setup(agent: "claude" | "codex" | "omp") {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -47,7 +47,7 @@ async function started(agent: "claude" | "codex" | "omp") {
   t.ss.setDraft(id, { cwd: "/w/proj" });
   await t.ss.start(id, "hi");
   const key = t.ss.chatKey(id)!;
-  return { ...t, id, chat: () => t.store.getState().chats[key]!, rec: () => t.ss.getState().list.find((r) => r.id === id)! };
+  return { ...t, id, chat: () => t.store.getState().chats[key], rec: () => t.ss.getState().list.find((r) => r.id === id)! };
 }
 
 test("H4: an agent that never answers in chat mode ends the message and the session with a plain reason", async () => {

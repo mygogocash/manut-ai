@@ -17,8 +17,8 @@ export type AnswerSay = "answered" | "quiet" | null;
  *  something the person sent, since an opening greeting is no turn and cost nothing to report. */
 export function lastAnswerOf(items: readonly { id: string; kind: string }[]): { id: string | undefined; cost: boolean } {
   for (let at = items.length - 1; at >= 0; at--) {
-    if (items[at]!.kind !== "assistant") continue;
-    return { id: items[at]!.id, cost: items.slice(0, at).some((i) => i.kind === "user") };
+    if (items[at].kind !== "assistant") continue;
+    return { id: items[at].id, cost: items.slice(0, at).some((i) => i.kind === "user") };
   }
   return { id: undefined, cost: false };
 }

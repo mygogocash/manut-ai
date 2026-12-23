@@ -156,7 +156,7 @@ export function setProjectWorktrees(project: string, patch: { [K in keyof Projec
     if (v === null || v === undefined) delete own[k];
     else own[k] = v;
   }
-  if (Object.keys(own).length) all[key] = own as ProjectWorktrees;
+  if (Object.keys(own).length) all[key] = own;
   else delete all[key];
   write(PROJECTS_KEY, JSON.stringify(parseProjectWorktrees(JSON.stringify(all))));
   listeners.emit();

@@ -308,8 +308,8 @@ describe("shellChallenges (item 206b)", () => {
     const issued = await challenges.issue(BINDING, 0);
     expect(ok.said.map(([cmd]) => cmd)).toEqual(["remote_passkey_begin", "remote_passkey_issue"]);
     // The page names no origin: the shell binds the check to the one it kept when the switch turned on (item 206d).
-    expect(ok.said[0]![1]).toBeUndefined();
-    expect(ok.said[1]![1]).toEqual({ binding: BINDING });
+    expect(ok.said[0][1]).toBeUndefined();
+    expect(ok.said[1][1]).toEqual({ binding: BINDING });
     // The nonce is the shell's, and the bytes the phone signs are recomputed from it as the phone does.
     expect(issued).toEqual({ id: NONCE, nonce: fromBase64Url(NONCE), challenge: await decisionChallenge(fromBase64Url(NONCE), BINDING), expiresAt: 61_000 });
     const refused = fakeShell({ remote_passkey_begin: () => { throw "invalid"; } });

@@ -54,7 +54,7 @@ describe("exact computer cards and Connected progress properties", () => {
         const turn = selectTimeline(ended, "buddy").flatMap((i) => i.kind === "activity" ? [i.turn] : [])[0];
         expect(turn?.startedAt).toBe(expected);
         expect(turn?.endedAt).toBe(receivedAt + duration);
-        expect(turn!.endedAt! - turn!.startedAt).toBeGreaterThanOrEqual(0);
+        expect(turn.endedAt! - turn.startedAt).toBeGreaterThanOrEqual(0);
       }), propertyOptions);
   });
 });

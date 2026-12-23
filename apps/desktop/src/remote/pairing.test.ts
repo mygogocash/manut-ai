@@ -151,9 +151,9 @@ describe("pairing a phone", () => {
     const { commit, phone } = await startPairing(offer);
     socket.send(commit);
     await waitFor(() => frames.length === 1);
-    socket.send(await phone.receiveKey(frames[0]!));
+    socket.send(await phone.receiveKey(frames[0]));
     await waitFor(() => frames.length === 2);
-    const { checkCode } = await phone.receiveConfirm(frames[1]!);
+    const { checkCode } = await phone.receiveConfirm(frames[1]);
     expect(await h.remote.typeCode(checkCode)).toBe(true);
     // The grant and the passkey request went out; the phone makes no passkey.
     await waitFor(() => frames.length === 4);

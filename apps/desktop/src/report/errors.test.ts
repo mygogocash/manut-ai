@@ -38,7 +38,7 @@ describe("recordError", () => {
 
   it("hears the page's uncaught errors and refused promises", () => {
     const fns: Record<string, (e: unknown) => void> = {};
-    watchPageErrors({ addEventListener: (n: string, f: unknown) => void (fns[n] = f as (e: unknown) => void) } as never);
+    watchPageErrors({ addEventListener: (n: string, f: unknown) => void (fns[n] = f as (e: unknown) => void) });
     fns.error({ message: "boom" });
     fns.unhandledrejection({ reason: new Error("refused") });
     expect(recentErrors().map((e) => e.text)).toEqual(["refused", "boom"]);

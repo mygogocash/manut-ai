@@ -64,13 +64,13 @@ describe("Settings › Sharing", () => {
   it("takes a question back only when its row is gone from the list read again", () => {
     const rows = chatRows("pilot:a", [CHAT]);
     expect(questionLost(null, rows)).toBe(false);
-    expect(questionLost(rows[0]!.key, rows)).toBe(false);
+    expect(questionLost(rows[0].key, rows)).toBe(false);
     expect(questionLost("artifact:gone", rows)).toBe(true);
   });
 
   it("disables the Stop sharing of an open question too when the connection is lost, with why", () => {
     const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
-    const html = draw({ asking: page!, offline: true });
+    const html = draw({ asking: page, offline: true });
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*data-testid="sharing-confirm"/);
   });
 
@@ -84,9 +84,9 @@ describe("Settings › Sharing", () => {
     const next = keepUnread(earlier, read);
     // The chat list was read and is empty; the artifact list was not, so its row stays and its question stays open.
     expect(next.map((r) => r.title)).toEqual(["Menu"]);
-    expect(questionLost(earlier[1]!.key, next)).toBe(false);
+    expect(questionLost(earlier[1].key, next)).toBe(false);
     // A list that was read and no longer holds the row does take the question back.
-    expect(questionLost(earlier[0]!.key, next)).toBe(true);
+    expect(questionLost(earlier[0].key, next)).toBe(true);
   });
 
   it("does not draw a stopped link back when the list read after the stop fails", async () => {
@@ -94,9 +94,9 @@ describe("Settings › Sharing", () => {
     const read = await readLinks(true, true, {
       artifactsList: async () => { throw new Error("offline"); },
       chatLinksList: async () => { throw new Error("offline"); },
-    } as unknown as Parameters<typeof readLinks>[2]);
+    });
     // The chat stop was confirmed, so its row is forgotten first; the artifact row, never stopped, stays through the failure.
-    const next = keepUnread(withoutRow(earlier, earlier[0]!.key), read);
+    const next = keepUnread(withoutRow(earlier, earlier[0].key), read);
     expect(next.map((r) => r.title)).toEqual(["Menu"]);
     expect(withoutRow(earlier, "nothing").length).toBe(2);
   });
@@ -119,7 +119,7 @@ describe("Settings › Sharing", () => {
 
   it("asks before an artifact link is stopped, since its page is removed for good", () => {
     const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
-    const text = words(draw({ asking: page! }));
+    const text = words(draw({ asking: page }));
     expect(text).toContain("Stop sharing “Menu”? Its page is removed and the link stops at once. This can't be undone.");
     expect(text).toContain("Keep it");
   });

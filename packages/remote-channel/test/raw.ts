@@ -6,7 +6,7 @@ import { HOST_ID } from "./support";
 /// protocol's order on purpose, which the package itself never lets a caller do.
 
 const subtle = crypto.subtle;
-export const enc = (value: string): Bytes => new TextEncoder().encode(value) as Bytes;
+export const enc = (value: string): Bytes => new TextEncoder().encode(value);
 
 export function cat(...parts: Uint8Array[]): Bytes {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));

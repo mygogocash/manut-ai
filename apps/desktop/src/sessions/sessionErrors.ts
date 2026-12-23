@@ -27,9 +27,9 @@ export const NO_ASK_PATH = /^(.+) does not ask before it runs a command or chang
  *  keeps it equal to the shell's. */
 export const OMP_PROJECT_CODE = /^(.+) did not start because this folder holds its own code or variables for it \((.+)\), which would run or apply as it starts, before anything asks you\.$/;
 
-/** The shell's sentence when a Qwen Code or Cursor chat did not start in a folder holding that agent's own settings files,
- *  which no switch of theirs leaves out (`refusal` in project_files.rs, item 233), naming what it found. A test keeps it
- *  equal to the shell's. */
+/** The shell's sentence when a chat did not start in a folder holding that agent's own project settings, hooks, plugins
+ *  or MCP files, which no switch of theirs leaves out (`refusal` in project_files.rs, items 233 and 233b), naming what
+ *  it found. A test keeps it equal to the shell's. */
 export const PROJECT_FILES = /^(.+) did not start because this folder holds its own settings for it \((.+)\), which could run a program or let a tool run before anything asks you\.$/;
 
 /** The shell's sentence for a message that starts with an agent's own command that turns its asks off (`no_asks_command`
@@ -70,7 +70,7 @@ export const errText = (e: unknown) =>
         : e instanceof Error
           ? e.message
           : typeof e === "object" && e && "message" in e
-            ? String((e as { message: unknown }).message)
+            ? String((e).message)
             : String(e),
       tr,
     ),

@@ -28,8 +28,8 @@ function fakeLink(role: ShopRole = "owner", answer: (c: Call) => ShopAnswer = ()
     viewed: async () => ({ shop: SHOP, role }),
     roleAt: (shop: string) => (shop === SHOP ? role : undefined),
     inShops: () => true,
-    read: async (shop: string | null, path: string) => answer(calls[calls.push({ method: "GET", shop, path }) - 1]!),
-    write: async (shop: string | null, path: string, body: unknown) => answer(calls[calls.push({ method: "POST", shop, path, body }) - 1]!),
+    read: async (shop: string | null, path: string) => answer(calls[calls.push({ method: "GET", shop, path }) - 1]),
+    write: async (shop: string | null, path: string, body: unknown) => answer(calls[calls.push({ method: "POST", shop, path, body }) - 1]),
     departed: () => new OpError("left", "left"),
   } as unknown as OwnerLink;
   return { link, calls };

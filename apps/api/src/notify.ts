@@ -84,7 +84,7 @@ export async function notifyRoute(request: Request, url: URL, env: NotifyEnv): P
       await response.body?.cancel();
       return json({ error: "notify_unavailable" }, 503);
     }
-    const answer = (await response.json()) as Record<string, unknown>;
+    const answer = await response.json<Record<string, unknown>>();
     if (path === "/notify/device/remove") return json(answer);
     return json({ ...answer, available: { webPush: webPushKey(env), apns: apnsConfig(env) !== null ? "on" : "off" },
       kinds: kindsFor(caller.role) });

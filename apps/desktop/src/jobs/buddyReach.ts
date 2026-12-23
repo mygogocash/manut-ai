@@ -299,7 +299,7 @@ export function createBuddyReach(deps: BuddyReachDeps) {
       const key = keyOf(p.bot, p.session);
       if (!active(key)) return params;
       const entries = listOf(key).map((e) => ({ n: e.n, title: e.title }));
-      return { ...p, note: buddyNote(entries, BUDDY_GRAMMAR) } as OpParams<K>;
+      return { ...p, note: buddyNote(entries, BUDDY_GRAMMAR) };
     },
     /** An event of Buddy's, before the store takes it: a turn of a chat with a list is marked so (the store then keeps its reach blocks
      *  out of the bubble), and what it says is kept for its end to read. */

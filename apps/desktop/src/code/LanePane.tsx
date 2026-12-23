@@ -260,7 +260,7 @@ function TestRepairControls({ repair, time }: { repair: TestRepairViewProps; tim
           )}
           {ledger.verdict === "retry_passed" && ledger.records.length > 0 && (
             <p className="lp-repair-ok" data-testid="test-repair-retry-pass">
-              {t("testRepair.retryPassNote", { at: time(ledger.records[ledger.records.length - 1]!.at) })}
+              {t("testRepair.retryPassNote", { at: time(ledger.records[ledger.records.length - 1].at) })}
             </p>
           )}
           {supersededCount > 0 && (

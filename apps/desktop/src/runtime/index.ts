@@ -111,7 +111,7 @@ export class PracticeRuntime implements RuntimeAdapter {
   }
 
   onAny(handler: (ev: BridgeEvent) => void): () => void {
-    return this.on("*" as EventName, handler as (ev: EventOf<EventName>) => void);
+    return this.on("*" as EventName, handler);
   }
 
   onStatus(handler: (s: RuntimeStatus) => void): () => void {

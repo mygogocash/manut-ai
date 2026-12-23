@@ -34,7 +34,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 function byId(p: MakeShopViewProps, id: string) {
   const found = drawn(MakeShopView(p)).filter((e) => e.props["data-testid"] === id);
   expect(found, id).toHaveLength(1);
-  return found[0]!;
+  return found[0];
 }
 
 afterEach(() => setLang("en"));

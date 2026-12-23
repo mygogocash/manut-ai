@@ -13,7 +13,7 @@ const CHAT: Run[] = [
   { key: "a2:0", text: "The Checkout total adds the shipping twice. สวัสดีครับ ยอดรวมผิด" },
 ];
 
-const at = (runs: readonly Run[], query: string, o?: Parameters<typeof findAll>[2]) => findAll(runs, query, o).matches.map((m) => [runs[m.block]!.key, m.start, m.end]);
+const at = (runs: readonly Run[], query: string, o?: Parameters<typeof findAll>[2]) => findAll(runs, query, o).matches.map((m) => [runs[m.block].key, m.start, m.end]);
 
 describe("finding across messages and steps", () => {
   it("finds a word in every run it is in, in the order the chat shows them", () => {

@@ -70,7 +70,7 @@ describe("the check of what ChatGPT remembered", () => {
     // Every change to what the line says, counted, so a line said again at a key that changes nothing would show.
     let changes = 0;
     new MutationObserver((records) => (changes += records.length)).observe(said, { childList: true, characterData: true, subtree: true });
-    const box = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]')[1]!;
+    const box = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]')[1];
     const save = () => host.querySelector<HTMLButtonElement>('[data-testid="gpt-mem-save"]')!;
 
     await act(async () => type(box(), "Pays with card 4111 1111 1111 1111"));
@@ -91,7 +91,7 @@ describe("the check of what ChatGPT remembered", () => {
     expect(changes).toBe(once);
 
     // Another fact taking the same reason is said too, by its own number.
-    const first = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]')[0]!;
+    const first = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]')[0];
     await act(async () => type(first(), "Runs a bakery, card 5555 5555 5555 4444"));
     expect(said.textContent).toBe(`Thing 1: ${reason}`);
     expect(changes).toBeGreaterThan(once);
@@ -117,24 +117,24 @@ describe("the check of what ChatGPT remembered", () => {
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => root.render(<Dialog text={"Runs a bakery\nPays by transfer"} />));
-    const press = (id: string, i = 0) => act(async () => host.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)[i]!.click());
+    const press = (id: string, i = 0) => act(async () => host.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)[i].click());
     const boxes = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]');
     const said = () => host.querySelector<HTMLElement>('[data-testid="gpt-mem-said"]')!.textContent;
     const reason = t("memory.refuse.looks_like_card_number");
     await press("gpt-mem-next");
     expect(boxes()).toHaveLength(2);
 
-    await act(async () => type(boxes()[1]!, "Pays with card 4111 1111 1111 1111"));
+    await act(async () => type(boxes()[1], "Pays with card 4111 1111 1111 1111"));
     expect(said()).toBe(`Thing 2: ${reason}`);
     // Thing 1 removed: that fact is thing 1 now, and its reason is still tied to its box.
     await press("gpt-mem-remove", 0);
     expect(boxes()).toHaveLength(1);
     expect(said()).toBe("");
-    expect(document.getElementById(boxes()[0]!.getAttribute("aria-describedby")!)?.textContent).toBe(reason);
+    expect(document.getElementById(boxes()[0].getAttribute("aria-describedby")!)?.textContent).toBe(reason);
 
     // A line said in one list is not said under the next one made from the words.
-    await act(async () => type(boxes()[0]!, "Pays with card"));
-    await act(async () => type(boxes()[0]!, "Pays with card 4111 1111 1111 1111"));
+    await act(async () => type(boxes()[0], "Pays with card"));
+    await act(async () => type(boxes()[0], "Pays with card 4111 1111 1111 1111"));
     expect(said()).toBe(`Thing 1: ${reason}`);
     await press("gpt-mem-back");
     await press("gpt-mem-next");

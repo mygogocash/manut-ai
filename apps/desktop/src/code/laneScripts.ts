@@ -45,7 +45,7 @@ export class MockScriptHost implements ScriptHost {
   async read(worktree: string): Promise<LaneScripts> {
     worktree = this.g.__manutLanes?.find((l) => l.dir === worktree)?.worktree ?? worktree;
     const view = { ...NONE, ...(this.g.__manutMockLaneScripts?.[worktree] ?? this.g.__manutMockLaneScripts?.[this.project(worktree)]) };
-    for (const kind of ["setup", "teardown", "run"] as const) if (view[kind]) view[kind] = { ...view[kind]!, allowed: this.allowed.get(this.key(worktree, kind)) === view[kind]!.hash };
+    for (const kind of ["setup", "teardown", "run"] as const) if (view[kind]) view[kind] = { ...view[kind], allowed: this.allowed.get(this.key(worktree, kind)) === view[kind].hash };
     return { ...view, worktree };
   }
   private async checked(worktree: string, kind: ScriptKind, hash: string) {

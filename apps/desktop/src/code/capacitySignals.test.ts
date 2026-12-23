@@ -105,7 +105,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
 
     // Stale reading drops numeric percent and sets limitKnown=false.
     const staleReport = buildCapacityComparison({
-      agents: [AGENTS[0]!],
+      agents: [AGENTS[0]],
       sessions: [],
       groups: GROUPS,
       usageProviders: staleUsage,
@@ -118,7 +118,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
 
     // Changed account refuses to reuse prior account's usage percent.
     const changedReport = buildCapacityComparison({
-      agents: [AGENTS[0]!],
+      agents: [AGENTS[0]],
       sessions: [],
       groups: GROUPS,
       lastSeenAccounts: { claude: "personal" },
@@ -138,7 +138,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
 
     // Signed out account is explicitly marked signed_out.
     const signedOutReport = buildCapacityComparison({
-      agents: [AGENTS[1]!],
+      agents: [AGENTS[1]],
       sessions: [],
       groups: GROUPS,
       accountStatus: { "codex:default": { logged_in: false, email: null, plan: null, method: null } },
@@ -152,7 +152,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
     const mixedReport = buildCapacityComparison({
       agents: AGENTS,
       sessions: [],
-      groups: [GROUPS[0]!],
+      groups: [GROUPS[0]],
       nowMs: NOW_MS,
     });
     expect(mixedReport.options.find((o) => o.agentId === "claude")?.state).toBe("unknown");
@@ -162,7 +162,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
 
   it("detects plan limit from session errors, enforces authorization boundary, and clears tracked accounts on sign-out", () => {
     const limitedReport = buildCapacityComparison({
-      agents: [AGENTS[0]!],
+      agents: [AGENTS[0]],
       sessions: [
         {
           id: "s-lim",
@@ -180,7 +180,7 @@ describe("capacitySignals read-only comparison (#1129)", () => {
 
     // Unauthorized workspace redacts account labels and reports unknown fail-closed.
     const unauth = buildCapacityComparison({
-      agents: [AGENTS[0]!],
+      agents: [AGENTS[0]],
       sessions: [],
       groups: GROUPS,
       nowMs: NOW_MS,

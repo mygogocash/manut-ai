@@ -694,7 +694,7 @@ describe("a shop the person owns", () => {
 
   it("round-trips optional team.memberLimit and rejects invalid values (item 327b)", () => {
     const capped = owned();
-    capped.shops![0]!.work!.team.memberLimit = 2;
+    capped.shops![0].work!.team.memberLimit = 2;
     const read = decodeCached(encodeSnapshot(capped), NOW);
     expect(read.kind).toBe("usable");
     if (read.kind !== "usable") return;

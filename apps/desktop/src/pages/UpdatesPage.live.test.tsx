@@ -115,7 +115,7 @@ describe("the Updates page, mounted", () => {
     const olderCalls: { fail: () => void; finish: (f: Feed) => void }[] = [];
     let firsts = 0;
     h.updatesList = (cursor) => {
-      if (cursor) return new Promise((done, fail) => olderCalls.push({ finish: done as (f: Feed) => void, fail: () => fail(new Error("down")) }));
+      if (cursor) return new Promise((done, fail) => olderCalls.push({ finish: done, fail: () => fail(new Error("down")) }));
       firsts += 1;
       // Only the first page read answers; the ones after a shop switch stay pending, so the feed on screen is still the first.
       return firsts === 1 ? Promise.resolve({ ...page, shop: h.st.shops.current }) : new Promise(() => {});
@@ -127,10 +127,10 @@ describe("the Updates page, mounted", () => {
     await click(q("upd-older"));
     expect(olderCalls).toHaveLength(2);
     // The first request fails while the second is still on its way: the banner is the second's to raise, not the first's.
-    await act(async () => olderCalls[0]!.fail());
+    await act(async () => olderCalls[0].fail());
     expect(q("upd-older-failed")).toBeNull();
     expect(q("upd-older")?.getAttribute("aria-busy")).toBe("true");
-    await act(async () => olderCalls[1]!.finish({ shop: "pilot:a", posts: [post("more", now - 9_000_000)], next: null }));
+    await act(async () => olderCalls[1].finish({ shop: "pilot:a", posts: [post("more", now - 9_000_000)], next: null }));
     expect(q("upd-older-failed")).toBeNull();
   });
 
@@ -163,7 +163,7 @@ describe("the Updates page, mounted", () => {
     await act(async () => finishSave({ shop: "pilot:a", summary: sw(true) }));
     expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
     // the older read answers last, with the value from before the save: it must not undo it
-    await act(async () => reads[1]!({ shop: "pilot:a", summary: sw(false) }));
+    await act(async () => reads[1]({ shop: "pilot:a", summary: sw(false) }));
     expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -300,7 +300,7 @@ describe("the Updates page, mounted", () => {
     await click(q("upd-older"));
     expect(asked).toEqual(["pilot:a", "pilot:b"]);
     // shop A's page answers while B's is still on its way: B stays loading, so a second click asks nothing again
-    await act(async () => finish["pilot:a"]!({ shop: "pilot:a", posts: [post("late", now - 9_000_000)], next: null }));
+    await act(async () => finish["pilot:a"]({ shop: "pilot:a", posts: [post("late", now - 9_000_000)], next: null }));
     expect(q("upd-older")?.getAttribute("aria-busy")).toBe("true");
     await click(q("upd-older"));
     expect(asked).toEqual(["pilot:a", "pilot:b"]);

@@ -88,7 +88,7 @@ describe("a visit by the local road", () => {
     const words = door.carried.filter((c): c is string => typeof c === "string");
     const hellos = words.filter((w) => w.includes('"hello"')).map((w) => JSON.parse(w) as Record<string, unknown>);
     expect(hellos).toHaveLength(1);
-    expect(Object.keys(hellos[0]!).sort()).toEqual(["device", "nonce", "proof", "t", "ts", "v"]);
+    expect(Object.keys(hellos[0]).sort()).toEqual(["device", "nonce", "proof", "t", "ts", "v"]);
     expect(words.join("\n")).not.toContain(phone.secrets().token);
   });
 

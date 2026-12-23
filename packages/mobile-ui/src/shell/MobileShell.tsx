@@ -268,7 +268,7 @@ export function MobileShell(props: MobileShellProps) {
             {/* One level-one heading a page: where the page draws its own, the title stays in the bar for the eye and the focus
                 handoff but is no heading at all (a div), so the document's heading list has the page's alone. */}
             {props.titleHidden ? (
-              <div ref={props.titleRef as Ref<HTMLDivElement>} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden="true">
+              <div ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden="true">
                 {props.title}
               </div>
             ) : (

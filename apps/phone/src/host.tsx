@@ -6,7 +6,7 @@
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type CloudControlsFactory, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps, MacTab, type PracticeBackend, type AppStrings } from "@manut/mobile-ui";
+import { MobileHostProvider, MOBILE_LANG_NAMES, MOBILE_LANGS, type CloudControlsFactory, type CloudTransport, type HostSettings, type MobileHost, type MobileLang, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps, MacTab, type PracticeBackend, type AppStrings } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
 import { phoneControls } from "./controls";
@@ -86,14 +86,16 @@ export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
   device?: PhoneDevice;
   /** The live More and Settings cloud controls factory (item 344d); the phone's own unless a test injects seams. */
   controls?: CloudControlsFactory | null;
+  /** Optional language switcher (English / Thai) offered inside Settings. */
+  language?: { current: MobileLang; choose: (lang: MobileLang) => void };
 }
 
 /** The shared frame inside this app's host. */
-export function PhoneFrame({ s, backend, practice, cloud = null, offline = null, start, pinnedTabs, prefs, device: given, controls, ...rest }: PhoneFrameProps) {
+export function PhoneFrame({ s, backend, practice, cloud = null, offline = null, start, pinnedTabs, prefs, device: given, controls, language, ...rest }: PhoneFrameProps) {
   // One host for as long as the words, the backend, Practice mode, the cloud, the copy, the device, the controls and the
   // starting place stay the same, so the Your Mac page is not drawn anew on every render of the frame.
   const startHost = start?.host, startChat = start?.chat;
-  // What Settings shows that only this app knows: its version, its language (English today), and, with the real vault and not
+  // What Settings shows that only this app knows: its version, its language (with live English/Thai switcher when wired), and, with the real vault and not
   // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. Signed-in workspace switching, Budget, Data
   // controls and Sign out join through `controls` once the person signs in to the cloud (item 344d).
   const live = practice === null;
@@ -101,10 +103,20 @@ export function PhoneFrame({ s, backend, practice, cloud = null, offline = null,
     () =>
       phoneHost(s, backend, practice, cloud, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, offline, prefs, {
         version: APP_VERSION,
-        language: "English",
+        ...(language
+          ? {
+              languagePicker: {
+                current: language.current,
+                options: MOBILE_LANGS.map((code) => ({ value: code, label: MOBILE_LANG_NAMES[code] })),
+                choose: (next) => {
+                  if (next === "en" || next === "th") language.choose(next);
+                },
+              },
+            }
+          : { language: s.locale === "th" ? MOBILE_LANG_NAMES.th : MOBILE_LANG_NAMES.en }),
         ...(live ? { faceId: true } : {}),
       }, given, controls === undefined ? realControls() : controls),
-    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, live, given, controls],
+    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, live, given, controls, language],
   );
   return (
     <MobileHostProvider host={host}>

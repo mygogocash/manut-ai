@@ -139,8 +139,8 @@ describe("the form for changing a server", () => {
 
   it("shows a value as kept for a secret that has one and has not been renamed, and not for the one that has none", () => {
     const f = formFrom(PROGRAM);
-    expect(isKept(f, f.secrets[0]!)).toBe(true);
-    expect(isKept(f, f.secrets[1]!)).toBe(false);
+    expect(isKept(f, f.secrets[0])).toBe(true);
+    expect(isKept(f, f.secrets[1])).toBe(false);
     // renamed: the shell keeps nothing under a name the server did not have
     expect(isKept(f, { name: "SHOP_KEY_2", value: "" })).toBe(false);
     expect(isKept(f, { name: " SHOP_KEY ", value: "" })).toBe(true);
@@ -153,11 +153,11 @@ describe("the form for changing a server", () => {
   it("shows no value as kept for a server held back because its values were sealed to something else", () => {
     for (const withheld of ["changed", "earlier"] as const) {
       const f = formFrom({ ...PROGRAM, withheld });
-      expect(isKept(f, f.secrets[0]!), withheld).toBe(false);
+      expect(isKept(f, f.secrets[0]), withheld).toBe(false);
     }
     for (const withheld of ["reference", "agent_folder", "unmarked"] as const) {
       const f = formFrom({ ...PROGRAM, withheld });
-      expect(isKept(f, f.secrets[0]!), withheld).toBe(true);
+      expect(isKept(f, f.secrets[0]), withheld).toBe(true);
     }
   });
 
@@ -165,7 +165,7 @@ describe("the form for changing a server", () => {
     const f = formFrom(BEARER);
     expect(f.bearer).toBe(true);
     expect(f.secrets).toEqual([{ name: "", value: "" }]);
-    expect(isKept(f, f.secrets[0]!)).toBe(true);
+    expect(isKept(f, f.secrets[0])).toBe(true);
     // headers are another way in: the bearer token's value is not theirs, so there is nothing kept for a row named bearer
     const headers = withBearer(f, false);
     expect(headers.secrets).toEqual([]);
@@ -346,11 +346,12 @@ describe("every refusal the shell can give has words", () => {
 });
 
 describe("the words of this feature", () => {
-  it("have no em-dash and no Thai in any language", () => {
+  it("have no em-dash in any language, and no Thai in non-Thai dictionaries", () => {
     for (const l of LANGS) {
       for (const [k, v] of Object.entries(DICT[l])) {
         if (!k.startsWith("mcp.app.")) continue;
-        expect(v, `${l} ${k}`).not.toMatch(/—|[฀-๿]/);
+        expect(v, `${l} ${k}`).not.toMatch(/—/);
+        if (l !== "th") expect(v, `${l} ${k}`).not.toMatch(/[฀-๿]/);
       }
     }
   });

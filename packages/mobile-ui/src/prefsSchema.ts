@@ -396,7 +396,7 @@ function copyPatch(patch: MobilePrefsPatch): MobilePrefsPatch {
     const value = copy[key];
     if (Array.isArray(value)) copy[key] = [...value];
   }
-  return copy as MobilePrefsPatch;
+  return copy;
 }
 
 /** True when the patch carries at least one field a store would accept, so it could change some stored state. */

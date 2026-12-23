@@ -23,7 +23,7 @@ export function computerAsk(v: unknown): ComputerAsk | null {
   const c = v as Record<string, unknown>;
   const text = (x: unknown) => (typeof x === "string" ? clean(x) : undefined);
   if (!ACTS.includes(c.act as ComputerAsk["act"]) || typeof c.app !== "string" || !clean(c.app)) return null;
-  const menu = Array.isArray(c.menu) && c.menu.every((m) => typeof m === "string") ? (c.menu as string[]).map(clean) : undefined;
+  const menu = Array.isArray(c.menu) && c.menu.every((m) => typeof m === "string") ? (c.menu).map(clean) : undefined;
   if (c.menu !== undefined && !menu) return null;
   for (const k of ["window", "control", "text", "keys"]) if (c[k] !== undefined && text(c[k]) === undefined) return null;
   // typing that replaces what a field holds is drawn only with how much it holds, and that count rides on nothing else

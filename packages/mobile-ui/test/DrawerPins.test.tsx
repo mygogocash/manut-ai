@@ -123,7 +123,7 @@ describe("the first group of rows", () => {
     const { go } = draw();
     fireEvent.click(screen.getByTestId("phone-row-home"));
     fireEvent.click(screen.getByTestId("phone-row-more"));
-    expect(go.mock.calls.map((c) => (c[0] as Page).kind)).toEqual(["home", "more"]);
+    expect(go.mock.calls.map((c) => (c[0]).kind)).toEqual(["home", "more"]);
   });
 });
 
@@ -281,7 +281,7 @@ describe("the foot", () => {
     const onSearch = vi.fn(), onSettings = vi.fn();
     const { go } = draw({ canStart: true, host: { onSearch, onSettings } });
     fireEvent.click(screen.getByTestId("phone-row-new"));
-    expect((go.mock.calls[0]![0] as Page).kind).toBe("new");
+    expect((go.mock.calls[0]![0]).kind).toBe("new");
     fireEvent.click(screen.getByRole("button", { name: f["phone.search"] }));
     fireEvent.click(screen.getByRole("button", { name: f["phone.account"] }));
     expect(onSearch).toHaveBeenCalledOnce();

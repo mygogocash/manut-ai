@@ -972,7 +972,7 @@ export function ChatgptInlineOffer({
         hadFocusRef.current = true;
       }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocusRef.current = false;
+        if (!e.currentTarget.contains(e.relatedTarget)) hadFocusRef.current = false;
       }}
     >
       <InlineOfferView trigger={trigger} onYes={onYes} onNo={onNo} />

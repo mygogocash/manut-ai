@@ -57,7 +57,7 @@ async function setup(extra: Partial<ConstructorParameters<typeof Server>[0]> = {
   const pushSession = vi.fn();
   const server = new Server({ chats: new FakeChats(), actions: new FakeChats().actions, phones: { has: (id) => paired.has(id), grant: (id) => levels.get(id), passkey: (id) => keys.get(id), seen }, challenges, rp: RP, now: () => now, push: () => {}, work, revoke, pushSession, ...extra });
   let seq = 0;
-  const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++seq })), session))[0]!;
+  const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++seq })), session))[0];
   const sign = async (challenge: Record<string, unknown>, device = A, shape: { origin?: string; flags?: number } = {}) => {
     const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: device, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
     const a = await auth.get(device)!.get(RP, bytes, shape);
@@ -395,7 +395,7 @@ it("keeps nothing for a connection narrowed while the person used their passkey"
 it("tells every watching channel the new role once it is kept", async () => {
   const s = await setup();
   s.levels.set(A, MANAGE);
-  s.work.status.mockImplementation(async () => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], role: s.role().kind === "projects" ? { kind: "projects", projects: ["p1"] } : { kind: s.role().kind } as RoleStatus }));
+  s.work.status.mockImplementation(async () => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], role: s.role().kind === "projects" ? { kind: "projects", projects: ["p1"] } : { kind: s.role().kind } }));
   await s.send({ t: "status" }, B, "two");
   s.advance(5_000);
   expect((await s.act(setRole({ kind: "projects", projects: ["p1"] }))).t).toBe("done");
@@ -445,7 +445,7 @@ it("refuses a file it would not take before any passkey challenge, and never cut
   // The longest file goes whole.
   const whole = { name: "notes.txt", text: "ก".repeat(20_000) };
   expect((await s.act(withFile(whole))).t).toBe("done");
-  expect(s.work.sendFile.mock.calls[0]![2]).toEqual(whole);
+  expect(s.work.sendFile.mock.calls[0][2]).toEqual(whole);
 });
 
 it("binds the passkey to the exact file, and a message with only a file needs no words", async () => {
@@ -467,7 +467,7 @@ it("hands the agent the file as the shell's gate gives it back, and refuses what
   const s = await setup({ core });
   expect((await s.act(withFile({ name: "notes.txt", text: "key ghp_secret" }))).t).toBe("done");
   expect(core.admit).toHaveBeenCalledWith(A, "send_file", "full");
-  expect(s.work.sendFile.mock.calls[0]![2]).toEqual({ name: "notes.txt", text: "key ••••" });
+  expect(s.work.sendFile.mock.calls[0][2]).toEqual({ name: "notes.txt", text: "key ••••" });
   file.mockResolvedValueOnce({ refused: "file_too_long" });
   s.issue.mockClear();
   expect(await s.send(withFile(note))).toMatchObject({ t: "refused", reason: "file_too_long" });

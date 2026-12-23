@@ -345,7 +345,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
             tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
           }}
           onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            if (!e.currentTarget.contains(e.relatedTarget)) {
               tabsHadFocus.current = false;
               tabsCanvasRef.current = null;
             }

@@ -90,7 +90,7 @@ describe("the settings of one agent", () => {
   });
 
   it("a display name is its name everywhere the app names it", async () => {
-    const host = new MockHost({ __manutMockAgents: ["claude", "gemini"] } as Record<string, unknown>);
+    const host = new MockHost({ __manutMockAgents: ["claude", "gemini"] });
     await host.providerSave("claude", { name: "Claude at work" });
     await host.providerSave("gemini", { name: "Gemini" });
     const agents = await host.agents();
@@ -142,7 +142,7 @@ describe("the settings of one agent", () => {
   });
 
   it("the page shows every setting with a line on what it does, and the command a chat and a terminal run", async () => {
-    const host = new MockHost({ __manutMockAgents: ["claude", "dsh"] } as Record<string, unknown>);
+    const host = new MockHost({ __manutMockAgents: ["claude", "dsh"] });
     await host.providerSave("claude", { args: ["--model=opus"] });
     const views = await host.providers();
     const html = renderToString(<ProviderDetail v={views.find((v) => v.id === "claude")!} signin={{ logged_in: true, email: "me@example.com", plan: "pro" }} onSaved={() => {}} />);
@@ -200,7 +200,7 @@ describe("Cursor's and Antigravity's sign-in (item 101a)", () => {
 
 describe("the switch of an agent whose program is not installed (item 307)", () => {
   it("shows the stored preference and is not disabled, so it can be turned off or on before installing", async () => {
-    const host = new MockHost({ __manutMockAgents: ["claude"] } as Record<string, unknown>);
+    const host = new MockHost({ __manutMockAgents: ["claude"] });
     const v = { ...(await host.providers()).find((x) => x.id === "claude")!, found: null, off: false };
     const html = renderToString(<ProviderSwitch v={v} onChange={() => {}} />);
     expect(html).toContain('aria-checked="true"');

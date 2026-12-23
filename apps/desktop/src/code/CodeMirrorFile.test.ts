@@ -16,12 +16,12 @@ it("loads a pack on demand and highlights each used kind once it has loaded", as
   for (const [name, source] of [["a.tsx", "const a: number = 1"], ["a.js", "let a = 1"], ["a.json", '{"a":1}'], ["a.html", "<h1>Hello</h1>"], ["a.css", "a { color: red }"], ["a.md", "# Title"], ["a.py", "a = 1"], ["a.rs", "fn main() {}"]]) {
     // Before the pack has loaded the file is plain text, so nothing is parsed yet (a.tsx and a.js share a pack, so start cold each time).
     resetLanguagesForTest();
-    const cold = sourceState(name!, source!);
+    const cold = sourceState(name, source);
     expect(cold.sliceDoc()).toBe(source);
     expect(syntaxTree(cold).length).toBe(0);
-    expect(await loadLanguage(name!)).not.toBeNull();
-    const state = sourceState(name!, source!);
-    expect(syntaxTree(state).length).toBe(source!.length);
+    expect(await loadLanguage(name)).not.toBeNull();
+    const state = sourceState(name, source);
+    expect(syntaxTree(state).length).toBe(source.length);
     expect(state.sliceDoc()).toBe(source);
   }
   expect(await loadLanguage("unknown.txt")).toBeNull();

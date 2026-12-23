@@ -25,7 +25,7 @@ import { HttpRuntime } from "../runtime/http/index";
 import { ApiSession } from "../runtime/http/session";
 import { fakeApi, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto } from "../runtime/http/testkit";
 import { RUNTIME_KEY } from "../runtime/setting";
-import type { AgentId, SessionRec } from "../sessions/agents";
+import type { SessionRec } from "../sessions/agents";
 import type { ChatEvent, SessionHost } from "../sessions/host";
 import { createSessions } from "../sessions/sessions";
 import { answerSoFar, createStore, type BridgeLike, type ShareAskItem } from "../state/store";
@@ -48,7 +48,7 @@ const file = (path: string, content: string, over: Partial<FileView> = {}): File
 function fakeStorage(): Storage {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k),
-    clear: () => m.clear(), key: () => null, length: 0 } as Storage;
+    clear: () => m.clear(), key: () => null, length: 0 };
 }
 
 /** The Connected runtime over a fake API serving shop A's owner, its links empty and publishing open. */
@@ -79,7 +79,7 @@ afterEach(() => {
   forgetStartedRuntime();
 });
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 /** Session `s1`, a running Claude Code chat in a lane of its own, with the share cards' deps as the sessions store hands them over:
  *  the real switch, the real runtime's two ops, a stand-in shell read and a stand-in way to tell the agent, each counted. */
@@ -230,7 +230,7 @@ describe("1. the agent's ask is the Artifacts page's own, with the file's whole 
     ["an empty file", "pages/empty.html", { "pages/empty.html": file("pages/empty.html", "") }, "This file is empty."],
     ["a file that is not text", "pages/logo.html", { "pages/logo.html": file("pages/logo.html", "", { kind: "binary", hash: undefined }) }, "It is not a text file."],
   ])("refuses %s with words, and asks nothing", async (_what, path, files, why) => {
-    const r = await rig({ files: files as Record<string, FileView | string> });
+    const r = await rig({ files: files });
     await r.turn(asking({ path }));
     expect(r.cards()).toEqual([]);
     expect(r.lines().at(-1)).toContain(why);
@@ -557,10 +557,10 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
     ["DSH", { agent: "dsh" }, true],
     ["oh-my-pi", { agent: "omp" }, true],
     ["OpenCode", { agent: "opencode" }, true],
-    ["an ACP agent added in Settings", { agent: "acp:goose" as AgentId }, true],
+    ["an ACP agent added in Settings", { agent: "acp:goose" }, true],
     ["OmO, which runs in its terminal", { agent: "omo" }, false],
     ["pi, which runs in its terminal", { agent: "pi" }, false],
-    ["the Shell", { agent: "shell" as AgentId }, false],
+    ["the Shell", { agent: "shell" }, false],
     ["Claude Code opened in its terminal", { agent: "claude", open: "terminal" }, false],
     ["an oh-my-hermes folder chat", { agent: "omh" }, false],
     ["a draft", { status: "draft" }, false],
@@ -666,9 +666,9 @@ describe("in the sessions store", () => {
     const text = asking({ path: "pages/menu.html", title: "Menu" });
     t.emit({ event: "turn.start" });
     t.emit({ event: "delta", text: text.slice(0, -6) });
-    expect(t.chat()!.turn!.share).toBe(true);
-    expect(answerSoFar(t.chat()!.turn!)).toBe("The menu page is ready.");
-    expect(t.chat()!.turn!.status).toBe("Writing a request to share a file");
+    expect(t.chat().turn!.share).toBe(true);
+    expect(answerSoFar(t.chat().turn!)).toBe("The menu page is ready.");
+    expect(t.chat().turn!.status).toBe("Writing a request to share a file");
     t.emit({ event: "delta", text: text.slice(-6) });
     t.emit({ event: "message", id: "m1", text });
     t.emit({ event: "turn.end", outcome: "done" });

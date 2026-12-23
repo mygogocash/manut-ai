@@ -292,7 +292,7 @@ export function RemoteView(props: RemoteViewProps) {
         onSwitch={(on) => props.onLocal?.(on)} onAccept={() => props.onLocalAccept?.()} onCancel={() => props.onLocalDecline?.()} />}
       {connected.length > 0 && (
         <div className="st-note rm-live" role="status" data-testid="remote-connected">
-          {connected.length === 1 ? t("rm.connected", { name: connected[0]!.name }) : t("rm.connectedMany", { n: connected.length })}
+          {connected.length === 1 ? t("rm.connected", { name: connected[0].name }) : t("rm.connectedMany", { n: connected.length })}
         </div>
       )}
       {consenting && (

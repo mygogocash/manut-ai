@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { t } from "../../i18n";
 import { modeLabel } from "../../sessions/controls";
-import { agentDef, type AgentId } from "../../sessions/agents";
+import { agentDef } from "../../sessions/agents";
 
 export interface SkipCardProps {
   /** the agent whose mode it is (`claude`, `codex`) */
@@ -22,7 +22,7 @@ export interface SkipCardProps {
 
 export function SkipCard({ agent, mode, scope, onCancel, onConfirm, children }: SkipCardProps) {
   const name = modeLabel(mode, agent);
-  const who = agentDef(agent as AgentId).label;
+  const who = agentDef(agent).label;
   const lane = scope === "lane";
   return (
     <ConfirmDialog

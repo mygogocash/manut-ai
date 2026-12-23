@@ -248,7 +248,7 @@ export type PlainWords = {
   tool: (tool: string) => string;
 };
 
-export const plainWords: Record<"en" | "ja" | "ko" | "zh", PlainWords> = {
+export const plainWords: Record<"en" | "th" | "ja" | "ko" | "zh", PlainWords> = {
   en: {
     run: "Run a command on this Mac?",
     change: (file) => `Change the file ${file}?`,
@@ -262,6 +262,20 @@ export const plainWords: Record<"en" | "ja" | "ko" | "zh", PlainWords> = {
     readAny: "Read files on this Mac?",
     fetch: "Open a page on the web?",
     tool: (tool) => `Use the tool ${tool}?`,
+  },
+  th: {
+    run: "รันคำสั่งบน Mac เครื่องนี้?",
+    change: (file) => `แก้ไฟล์ ${file}?`,
+    changeN: (n) => `แก้ ${n} ไฟล์?`,
+    changeAny: "แก้ไฟล์บน Mac เครื่องนี้?",
+    delete: (file) => `ลบไฟล์ ${file}?`,
+    deleteN: (n) => `ลบ ${n} ไฟล์?`,
+    deleteAny: "ลบไฟล์บน Mac เครื่องนี้?",
+    read: (file) => `อ่านไฟล์ ${file}?`,
+    readN: (n) => `อ่าน ${n} ไฟล์?`,
+    readAny: "อ่านไฟล์บน Mac เครื่องนี้?",
+    fetch: "เปิดหน้าเว็บบนอินเทอร์เน็ต?",
+    tool: (tool) => `ใช้เครื่องมือ ${tool}?`,
   },
   ja: {
     run: "この Mac でコマンドを実行しますか？",
@@ -800,4 +814,23 @@ export const macEn: MacStrings = {
   practice: "There is no Mac in practice: paste any text to pair with a pretend one, which is forgotten when the page reloads.",
   practiceDigits: "There is no Mac in practice to type these into.",
   practiceTypeDigits: "Type them for me",
+};
+
+export const attachTh: AttachWords = {
+  attach: "แนบไฟล์ข้อความ",
+  title: "แนบไฟล์ข้อความ",
+  chooseFile: "เลือกไฟล์ข้อความ",
+  pasteLabel: "หรือวางข้อความที่นี่",
+  nameLabel: "ชื่อไฟล์ (ไม่บังคับ)",
+  addPasted: "แนบข้อความ",
+  cancel: "ยกเลิก",
+  textOnly: "รองรับเฉพาะไฟล์ข้อความตอนนี้ ยังส่งรูปภาพและ PDF ไม่ได้",
+  remove: (name) => `เอา ${name} ออก`,
+  chars: (count) => `${count.toLocaleString()} ตัวอักษร`,
+  why: {
+    binary: "ส่งได้เฉพาะไฟล์ข้อความ ยังส่งรูปภาพและ PDF ไม่ได้",
+    too_long: "ไฟล์นี้ยาวเกิน 20,000 ตัวอักษร ส่งแยกเป็นส่วนๆ แทนนะ",
+    empty: "ไฟล์นี้ว่างเปล่า",
+    bad_name: "ชื่อไฟล์ต้องเป็นบรรทัดเดียว ไม่เกิน 120 ตัวอักษร และไม่มีเครื่องหมายคำพูดคู่",
+  },
 };

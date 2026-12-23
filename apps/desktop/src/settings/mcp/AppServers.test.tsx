@@ -328,7 +328,7 @@ describe("the form to add a server", () => {
     expect(holding).toHaveLength(1);
     expect(holding[0]).toContain('type="password"');
     expect(words(html)).not.toContain(SECRET);
-    expect(html.replace(holding[0]!, "")).not.toContain(SECRET);
+    expect(html.replace(holding[0], "")).not.toContain(SECRET);
   });
 
   it("says the part of the form a refusal is about, and marks that field", () => {
@@ -475,12 +475,12 @@ describe("every language", () => {
         // the words of the page are the dictionary's, so nothing is English that is not English in every language
         if (l !== "en") expect(text, l).not.toContain(t("mcp.app.when", undefined, "en"));
       }
-      expect(words(states[0]!), l).toContain(t("mcp.app.why.form.file"));
-      expect(words(states[0]!), l).toContain(t("mcp.app.when"));
+      expect(words(states[0]), l).toContain(t("mcp.app.why.form.file"));
+      expect(words(states[0]), l).toContain(t("mcp.app.when"));
       // the list's rows: an address that is on, one that is off, and a program missing a value
-      expect(words(states[0]!), l).toContain(t("mcp.app.agents.address"));
-      expect(words(states[0]!), l).toContain(t("mcp.app.agents.off"));
-      expect(words(states[0]!), l).toContain(t("mcp.app.missing", { names: "OTHER_KEY" }));
+      expect(words(states[0]), l).toContain(t("mcp.app.agents.address"));
+      expect(words(states[0]), l).toContain(t("mcp.app.agents.off"));
+      expect(words(states[0]), l).toContain(t("mcp.app.missing", { names: "OTHER_KEY" }));
     }
   });
 });

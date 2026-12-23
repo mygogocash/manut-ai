@@ -3,13 +3,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildResume, joinResume, parseResume, RESUME_KEY, SESSIONS_IN_CORE, viewOnly, type SavedSession } from "./resume";
 import { readCoreSessions, type CoreSessionsPort } from "./coreSessions";
-import type { CoreSessions } from "../sessions/sessionTable.gen";
+import type { CoreSessions, SessionCommand } from "../sessions/sessionTable.gen";
+import type { SessionMutation } from "../sessions/sessions";
 
 const f = vi.hoisted(() => ({
   restore: vi.fn(), getState: vi.fn(),
-  resumed: Promise.resolve() as Promise<void>,
+  resumed: Promise.resolve(),
   list: [] as Record<string, unknown>[],
   waiting: new Set<string>(),
+  onMut: null as ((m: SessionMutation) => void) | null,
 }));
 vi.mock("../state/store", () => ({
   getStore: () => ({ getState: f.getState, resumed: f.resumed, subscribe: () => () => {} }),
@@ -19,6 +21,10 @@ vi.mock("../sessions/sessions", () => ({
   getSessions: () => ({
     getState: () => ({ list: f.list }), restore: f.restore, subscribe: () => () => {}, chatKey: () => null, savedHelperRounds: () => null,
     savedTaskLane: (id: string) => (f.waiting.has(id) ? { first: "Work on this issue.", title: "#1 Issue", place: 0 } : null), savedPlaceHeld: () => false,
+    onMutation: (fn: (m: SessionMutation) => void) => {
+      f.onMut = fn;
+      return () => { if (f.onMut === fn) f.onMut = null; };
+    },
   }),
 }));
 vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: () => {}, onDraftChange: () => () => {}, otherDrafts: () => ({}) }));
@@ -26,7 +32,7 @@ vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), 
 let values: Map<string, string>;
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
-  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set();
+  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set(); f.onMut = null;
   values = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
@@ -45,17 +51,22 @@ function stored(sessions: SavedSession[], at: number, inCore = false) {
   values.set(RESUME_KEY, JSON.stringify(inCore ? viewOnly(snap) : snap));
   return snap;
 }
-/** A stand-in core holding `list` saved at `at` (`saved: false` with no list), recording each save. */
-function core(list: SavedSession[] | null, at = 0, o: { refuse?: boolean; read?: "fails" | "hangs" } = {}) {
+/** A stand-in core holding `list` saved at `at` (`saved: false` with no list), recording each save and command. */
+function core(list: SavedSession[] | null, at = 0, o: { refuse?: boolean; refuseMutate?: boolean; read?: "fails" | "hangs" } = {}) {
   const saves: { at: number; list: SavedSession[] }[] = [];
+  const commands: { at: number; command: SessionCommand }[] = [];
   const port: CoreSessionsPort = {
     read: () => o.read === "fails" ? Promise.reject(new Error("no such command")) : o.read === "hangs" ? new Promise(() => {}) : Promise.resolve<CoreSessions>({ v: 1, saved: !!list, at, list: list ?? [] }),
     save: vi.fn(async (when: number, l: readonly SavedSession[]) => {
       if (o.refuse) throw new Error("too_large");
       saves.push({ at: when, list: [...l] });
     }),
+    mutate: vi.fn(async (when: number, command: SessionCommand) => {
+      if (o.refuseMutate) throw new Error("mutate_failed");
+      commands.push({ at: when, command });
+    }),
   };
-  return { port, saves };
+  return { port, saves, commands };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const kept = () => JSON.parse(values.get(RESUME_KEY) ?? "null") as Record<string, unknown> | null;
@@ -87,7 +98,7 @@ describe("the boot reads the list from the core", () => {
     expect(f.restore).not.toHaveBeenCalled();
     await booting;
     expect(f.restore).toHaveBeenCalledOnce();
-    const [sessions, manual, at] = f.restore.mock.calls[0]!;
+    const [sessions, manual, at] = f.restore.mock.calls[0];
     expect((sessions as SavedSession[]).map((s) => s.id)).toEqual(["s1", "s2"]);
     expect([manual, at]).toEqual([false, 5]);
     expect(kept()).toMatchObject({ view: "session", session: "s1" });
@@ -102,7 +113,7 @@ describe("the boot reads the list from the core", () => {
     expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false, 3);
     await settle();
     expect(c.saves).toHaveLength(1);
-    expect(c.saves[0]!.list.map((s) => s.id)).toEqual(["s1"]);
+    expect(c.saves[0].list.map((s) => s.id)).toEqual(["s1"]);
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE, bot: "kami", panelOpen: true, view: "session", session: "s1" });
     // a snapshot whose list has not changed sends nothing more to the core
     boot.saveResumeNow();
@@ -232,8 +243,8 @@ describe("the boot reads the list from the core", () => {
     flushResume();
     await settle();
     expect(c.saves).toHaveLength(1);
-    expect(c.saves[0]!.list.find((s) => s.id === "s2")).toBeDefined();
-    expect(c.saves[0]!.list.find((s) => s.id === "s2")?.queued).toBeUndefined();
+    expect(c.saves[0].list.find((s) => s.id === "s2")).toBeDefined();
+    expect(c.saves[0].list.find((s) => s.id === "s2")?.queued).toBeUndefined();
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
 });
@@ -307,5 +318,66 @@ describe("readCoreSessions", () => {
   it("is null for an answer of another shape", async () => {
     const port = { read: async () => ({ v: 1, saved: "yes" }) as unknown as CoreSessions, save: async () => {} };
     expect(await readCoreSessions(port)).toBeNull();
+  });
+});
+
+describe("targeted core commands (item 218b)", () => {
+  it("sends upsert, move, and remove immediately to port.mutate before the 400ms debounce timer fires", async () => {
+    vi.useFakeTimers();
+    try {
+      f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running", agentSession: "a" }];
+      stored([], 3, true);
+      const c = core([row("s1")], 2);
+      const boot = await import("./resumeBoot");
+      await boot.bootResume(c.port);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.onMut).not.toBeNull();
+
+      // Add s2 and emit upsert without advancing the 400ms debounce timer.
+      f.list = [{ id: "s2", agent: "codex", cwd: "/w/till", startedAt: 2, view: "chat", status: "draft" }, ...f.list];
+      f.onMut!({ kind: "upsert", id: "s2" });
+      f.onMut!({ kind: "move", id: "s2", to: "s1", after: true });
+      f.onMut!({ kind: "remove", id: "s1" });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(c.commands.map((x) => x.command.kind)).toEqual(["upsert", "move", "remove"]);
+      expect(c.commands[0].command).toMatchObject({ kind: "upsert", record: { id: "s2", agent: "codex", draft: true } });
+      expect(c.commands[1].command).toEqual({ kind: "move", id: "s2", to: "s1", after: true });
+      expect(c.commands[2].command).toEqual({ kind: "remove", id: "s1" });
+      expect(c.commands[0].at).toBeLessThan(c.commands[1].at);
+      expect(c.commands[1].at).toBeLessThan(c.commands[2].at);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to storing the full session list in manut.resume if port.mutate refuses", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+    stored([], 3, true);
+    const c = core([row("s1")], 2, { refuseMutate: true });
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    await settle();
+    f.onMut!({ kind: "upsert", id: "s1" });
+    await settle();
+    expect(kept()?.sessionsIn).toBeUndefined();
+    expect(parseResume(values.get(RESUME_KEY))?.sessions.map((s) => s.id)).toEqual(["s1"]);
+  });
+
+  it("persists set_hold true and false into the core for machine update holds and manual boot drops", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+    stored([], 3, true);
+    const c = core([row("s1")], 2);
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    await settle();
+
+    const release = boot.holdResumeForMachineUpdate();
+    await settle();
+    expect(c.commands.some((x) => x.command.kind === "set_hold" && x.command.hold === true)).toBe(true);
+
+    release();
+    await settle();
+    expect(c.commands.at(-1)?.command).toEqual({ kind: "set_hold", hold: false });
   });
 });

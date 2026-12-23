@@ -336,7 +336,7 @@ export class TaskObject extends DurableObject {
       }
       let nowMs = Date.now();
       try {
-        const body = (await request.json()) as { nowMs?: unknown };
+        const body = await request.json<{ nowMs?: unknown }>();
         if (typeof body.nowMs === "number" && Number.isFinite(body.nowMs)) nowMs = body.nowMs;
       } catch {
         // No body on the worker-built call is fine; the server clock stands.
@@ -1331,7 +1331,7 @@ export class TaskObject extends DurableObject {
         await response.body?.cancel();
         return "unavailable";
       }
-      const body = (await response.json()) as { allowance?: unknown };
+      const body = await response.json<{ allowance?: unknown }>();
       if (body.allowance === null) return null;
       return standingAllowanceOf(body.allowance) ?? "unavailable";
     } catch {

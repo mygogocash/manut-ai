@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Activity from "./Activity.slot";
 import Cards from "../cards/Cards.slot";
-import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
+import { initialState, reduce, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent, DiffFile } from "../../lib/protocol";
 import { resetCodeView, setCodeView } from "../../code/codeView";
 import { turnLineState, turnSummary } from "./turnLine";
@@ -28,8 +28,8 @@ const events = (bot: string, end: BridgeEvent | null, ask = false): BridgeEvent[
   ...(end ? [end] : []),
 ];
 const build = (bot: string, end: BridgeEvent | null, ask = false): AppState =>
-  events(bot, end, ask).reduce((s, ev, i) => reduce(s, { type: "event", ev, now: T0 + i * 1000 } as Action), initialState());
-const activity = (s: AppState, bot: string): ActivityItem => s.chats[bot]!.items.find((i): i is ActivityItem => i.kind === "activity")!;
+  events(bot, end, ask).reduce((s, ev, i) => reduce(s, { type: "event", ev, now: T0 + i * 1000 }), initialState());
+const activity = (s: AppState, bot: string): ActivityItem => s.chats[bot].items.find((i): i is ActivityItem => i.kind === "activity")!;
 const done: BridgeEvent = { event: "turn.end", bot: LANE, outcome: "done" };
 
 const kept = new Map<string, string>();
@@ -112,11 +112,11 @@ describe("a turn that waits on an ask", () => {
   });
 
   it("draws the ask's card whole and the same in both views", () => {
-    const card = s.chats[LANE]!.items.find((i) => i.kind === "approval")!;
+    const card = s.chats[LANE].items.find((i) => i.kind === "approval")!;
     setCodeView("owner");
-    const owner = renderToString(<Cards bot={LANE} item={card as never} />);
+    const owner = renderToString(<Cards bot={LANE} item={card} />);
     setCodeView("developer");
-    const developer = renderToString(<Cards bot={LANE} item={card as never} />);
+    const developer = renderToString(<Cards bot={LANE} item={card} />);
     expect(owner).toContain("pnpm add qrcode");
     expect(owner).toBe(developer);
   });

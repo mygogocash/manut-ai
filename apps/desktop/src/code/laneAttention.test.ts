@@ -76,9 +76,9 @@ describe("lane attention classification and filtering (UX E05, #1119)", () => {
     );
 
     expect(hits.map((h) => h.row.id)).toEqual(["green-7"]);
-    expect(hits[0]!.staleLocal).toBe(true);
-    expect(hits[0]!.reasons).toContain("stale_edited");
-    expect(hits[0]!.reasonText).toContain("edited");
+    expect(hits[0].staleLocal).toBe(true);
+    expect(hits[0].reasons).toContain("stale_edited");
+    expect(hits[0].reasonText).toContain("edited");
   });
 
   it("flags replayed local checks, unsaved buffers, and >5m stale local runs even when CI is green", () => {
@@ -148,12 +148,12 @@ describe("lane attention classification and filtering (UX E05, #1119)", () => {
     );
 
     expect(hits.map((h) => h.row.id)).toEqual(["a1", "b1"]);
-    expect(hits[0]!.duplicateTitle).toBe(true);
-    expect(hits[1]!.duplicateTitle).toBe(true);
-    expect(hits[0]!.scopeLabel).toContain("portal-one");
-    expect(hits[0]!.scopeLabel).toContain("kit/pay-a");
-    expect(hits[1]!.scopeLabel).toContain("portal-two");
-    expect(hits[1]!.scopeLabel).toContain("kit/pay-b");
+    expect(hits[0].duplicateTitle).toBe(true);
+    expect(hits[1].duplicateTitle).toBe(true);
+    expect(hits[0].scopeLabel).toContain("portal-one");
+    expect(hits[0].scopeLabel).toContain("kit/pay-a");
+    expect(hits[1].scopeLabel).toContain("portal-two");
+    expect(hits[1].scopeLabel).toContain("kit/pay-b");
   });
 
   it("steps Next and Prev cleanly with wrap-around and preserves terminal and text-input shortcuts", () => {
@@ -216,24 +216,24 @@ describe("lane attention classification and filtering (UX E05, #1119)", () => {
 
     const pRows = attentionLaneRows(ctx);
     expect(pRows).toHaveLength(2);
-    expect(pRows[0]!.keywords).toContain("waiting");
-    expect(pRows[0]!.hint).toContain("alpha");
-    expect(pRows[0]!.keywords).toContain(pRows[0]!.hint);
-    expect(pRows[1]!.keywords).toContain("failed");
-    expect(pRows[1]!.hint).toContain("beta");
-    expect(pRows[1]!.keywords).toContain(pRows[1]!.hint);
+    expect(pRows[0].keywords).toContain("waiting");
+    expect(pRows[0].hint).toContain("alpha");
+    expect(pRows[0].keywords).toContain(pRows[0].hint);
+    expect(pRows[1].keywords).toContain("failed");
+    expect(pRows[1].hint).toContain("beta");
+    expect(pRows[1].keywords).toContain(pRows[1].hint);
 
     const nextDef = LANE_ATTENTION_ACTIONS.find((a) => a.id === "lane-attention-next")!;
     const retDef = LANE_ATTENTION_ACTIONS.find((a) => a.id === "lane-attention-return")!;
     expect(retDef.offer(ctx)).toHaveLength(0);
 
-    nextDef.offer(ctx)[0]!.run();
+    nextDef.offer(ctx)[0].run();
     expect(open).toHaveBeenCalledWith("s2");
     expect(peekReturnContext()?.fromLaneId).toBe("s1");
 
     const retOffers = retDef.offer({ ...ctx, lanes: { codeMode: true, rows, current: "s2", open } });
     expect(retOffers).toHaveLength(1);
-    retOffers[0]!.run();
+    retOffers[0].run();
     expect(open).toHaveBeenLastCalledWith("s1");
     expect(peekReturnContext()).toBeNull();
   });

@@ -103,7 +103,7 @@ describe("Thai voice draft editing and safety (#1151)", () => {
       </MobileHostProvider>,
     );
 
-    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
     const base = "ลูกค้าชื่อ  ราคา 350 บาท";
     fireEvent.change(field, { target: { value: base } });
     const cursorAt = "ลูกค้าชื่อ ".length;
@@ -145,7 +145,7 @@ describe("Thai voice draft editing and safety (#1151)", () => {
         <Composer label="Message" sendLabel="Send" locked={false} send={send} mic={{ asking: false, scopeKey: "shop-1:manut" }} />
       </MobileHostProvider>,
     );
-    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
     fireEvent.change(field, { target: { value: "ออเดอร์คุณนุ่น 2 กล่อง" } });
 
     // Start, speak partial words, then press Cancel -> exact pre-dictation text restored
@@ -186,7 +186,7 @@ describe("Thai voice draft editing and safety (#1151)", () => {
         <Composer label="Message" sendLabel="Send" locked={false} send={send} mic={{ asking: false, scopeKey: "shop-a:chat-1" }} />
       </MobileHostProvider>,
     );
-    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
     fireEvent.change(field, { target: { value: "ข้อความร้าน A" } });
     fireEvent.click(screen.getByTestId("chat-mic"));
     await settle();
@@ -213,7 +213,7 @@ describe("Thai voice draft editing and safety (#1151)", () => {
         <Composer label="Message" sendLabel="Send" locked={false} send={send} mic={{ asking: false }} />
       </MobileHostProvider>,
     );
-    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
     fireEvent.change(field, { target: { value: "กำลังพิมพ์" } });
 
     // Native isComposing=true on Cmd+Enter must NOT submit

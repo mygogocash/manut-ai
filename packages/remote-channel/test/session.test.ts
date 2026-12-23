@@ -136,7 +136,7 @@ describe("the session handshake", () => {
         macProof = bytes.slice(67);
         return bytes;
       },
-      finish: (bytes) => Uint8Array.from([...bytes.slice(0, 2), ...(macProof ?? [])]) as Bytes,
+      finish: (bytes) => Uint8Array.from([...bytes.slice(0, 2), ...(macProof ?? [])]),
     });
     expect(outcome).toBe("mac at finish");
   });
@@ -190,7 +190,7 @@ describe("the session handshake", () => {
     offCurve.fill(0, 2 + 16 + 1);
     offCurve[2 + 16 + 64] = 1;
     expect(await refusal(() => acceptSession(offCurve, { hostId: HOST_ID, secretFor: () => K }))).toBe("malformed");
-    const compressed = Uint8Array.from([...started.hello.slice(0, 18), 0x02, ...started.hello.slice(19)]) as Bytes;
+    const compressed = Uint8Array.from([...started.hello.slice(0, 18), 0x02, ...started.hello.slice(19)]);
     expect(await refusal(() => acceptSession(compressed, { hostId: HOST_ID, secretFor: () => K }))).toBe("malformed");
   });
 

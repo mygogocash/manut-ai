@@ -151,7 +151,7 @@ class GeneratedChat {
   /** The `at`-th item that `which` takes, wrapping, or -1 when it takes none. */
   #pick(at: number, which: (item: SourceItem) => boolean): number {
     const places = this.items.flatMap((item, i) => (which(item) ? [i] : []));
-    return places.length ? places[at % places.length]! : -1;
+    return places.length ? places[at % places.length] : -1;
   }
 
   apply(s: Step): void {

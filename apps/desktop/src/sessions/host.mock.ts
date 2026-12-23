@@ -111,7 +111,13 @@ export interface MockCall {
     | "daemon.quit"
     | "outbox.take"
     | "outbox.done"
-    | "notice.take";
+    | "outbox.post"
+    | "outbox.settle"
+    | "notice.take"
+    | "queue.hold"
+    | "queue.pick"
+    | "queue.list"
+    | "queue.clear";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
   /** daemon.stopAll: the number the card named; daemon.quit: the answer and whether it was saved; daemon.set: what it set */
@@ -521,9 +527,15 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   chatAdopt?: SessionHost["chatAdopt"];
   outboxTake?: SessionHost["outboxTake"];
   outboxDone?: SessionHost["outboxDone"];
+  outboxPost?: SessionHost["outboxPost"];
+  outboxSettle?: SessionHost["outboxSettle"];
   journalRead?: SessionHost["journalRead"];
   journalPrune?: SessionHost["journalPrune"];
   chatNotice?: SessionHost["chatNotice"];
+  queueHold?: SessionHost["queueHold"];
+  queuePick?: SessionHost["queuePick"];
+  queueList?: SessionHost["queueList"];
+  queueClear?: SessionHost["queueClear"];
   askSays?: SessionHost["askSays"];
   laneTake?: SessionHost["laneTake"];
   laneSettle?: SessionHost["laneSettle"];
@@ -534,7 +546,11 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.core = core;
     g.__manutMockCoreAway = (session, events) => {
       const id = core.chatOf(session);
-      if (id !== undefined) for (const ev of events) core.record(id, ev, true);
+      if (id === undefined) return;
+      for (const ev of events) {
+        core.record(id, ev, true);
+        if (ev.event === "turn.end" && ev.replay !== true) this.drainCoreQueue(id, ev.outcome === "interrupted", true);
+      }
     };
     g.__manutMockCoreRestart = () => MockCore.restart(sessionStorage);
     this.chatList = async () => core.list();
@@ -548,7 +564,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         this.noteEdits(at.cwd, ev);
         onEvent(ev);
       }
-      const chat = new MockChat(at.agent as AgentId, (ev) => {
+      const chat = new MockChat(at.agent, (ev) => {
         this.noteEdits(at.cwd, ev);
         this.coreEmit(id, ev);
       }, core.agentSession(id), at.cwd, { seq: core.lastMessage(id) });
@@ -564,6 +580,16 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.outboxDone = async (ids) => {
       this.log({ op: "outbox.done", keep: [...ids] });
       core.doneWork(ids);
+    };
+    this.outboxPost = async (session, turn, kind, outcome, payload) => {
+      const id = core.postWork(session, turn, kind, outcome, payload);
+      this.log({ op: "outbox.post", session, keep: [id] });
+      return id;
+    };
+    this.outboxSettle = async (id, commandId, answer) => {
+      const receipt = core.settleWork(id, commandId, answer);
+      this.log({ op: "outbox.settle", keep: [id], answer });
+      return receipt;
     };
     // item 221e: what a lane's own window held for main, taken from the store the window's stood-in shell writes, and the shell's
     // `lane-held` heard as a change of that store from the other page
@@ -586,11 +612,80 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       this.log({ op: "notice.take", id, size: seq, answer: notice ? "given" : "none" });
       return notice;
     };
+    this.queueHold = async (session, id, text, images) => {
+      const res = core.queueHold(session, id, text, images);
+      this.log({ op: "queue.hold", session, id, answer: res.status });
+      return res;
+    };
+    this.queuePick = async (chatId, session, id, choice, steers) => {
+      const res = core.queuePick(chatId, session, id, choice, steers);
+      this.log({ op: "queue.pick", session, id, answer: `${choice}:${res.outcome.status}` });
+      if (res.interrupt) {
+        try {
+          await this.chatInput(chatId, { kind: "interrupt" });
+        } catch (e) {
+          core.queueCancelSendingNow(session);
+          throw e;
+        }
+      } else if (res.steerText !== undefined) {
+        try {
+          await this.chatInput(chatId, { kind: "steer", id, text: res.steerText });
+        } catch {
+          core.queuePutFront(session, id, res.steerText);
+          return { status: "front" };
+        }
+      }
+      return res.outcome;
+    };
+    this.queueList = async (session) => {
+      const items = core.queueList(session);
+      this.log({ op: "queue.list", session, keep: items.map((x) => x.id) });
+      return items;
+    };
+    this.queueClear = async () => {
+      const dropped = core.queueClear();
+      this.log({ op: "queue.clear", keep: dropped.map((x) => x.id) });
+    };
+  }
+  /** Drain or drop session `id`'s core-held steer queue when a turn ends, mirroring `agent_chat/live.rs::drain_steer_queue`. */
+  private drainCoreQueue(id: number, interrupted: boolean, away: boolean): void {
+    const core = this.core;
+    const session = core?.chatSession(id);
+    if (!core || !session) return;
+    const action = core.onTurnEndQueue(session, interrupted);
+    if (action.kind === "drop") {
+      for (const lid of action.ids) core.record(id, { event: "message.dropped", id: lid }, away);
+      return;
+    }
+    if (action.kind !== "send") return;
+    const { item, gen } = action;
+    if (away) {
+      if (!core.isSteerGenCurrent(gen)) return;
+      core.record(id, { event: "message.taken", id: item.id, handover: true }, true);
+      core.recordAwayUserMessage(id, item.id, item.text);
+      return;
+    }
+    setTimeout(() => {
+      if (!core.isSteerGenCurrent(gen) || !this.chats.has(id)) return;
+      core.record(id, { event: "message.taken", id: item.id, handover: true });
+      void this.chatInput(id, {
+        kind: "send",
+        id: item.id,
+        text: item.text,
+        ...(item.images.length ? { images: item.images } : {}),
+      }).catch((e) => {
+        core.record(id, { event: "message.send_failed", id: item.id, error: e instanceof Error ? e.message : String(e) });
+        this.drainCoreQueue(id, false, false);
+      });
+    }, 0);
   }
   /** An event of a recorded chat's agent: the core records it, and sends it to the page that listens. */
   private coreEmit(id: number, ev: ChatEvent) {
     if (ev.event === "exit") this.core?.exit(id, typeof ev.code === "number" ? ev.code : null, typeof ev.error === "string" ? ev.error : "");
-    else this.core?.record(id, ev);
+    else {
+      this.core?.record(id, ev);
+      if (ev.event === "turn.end" && ev.replay !== true) this.drainCoreQueue(id, ev.outcome === "interrupted", false);
+    }
   }
 
   private turns?: TurnFilesHost;
@@ -1197,7 +1292,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // as the shell's `start_bypass` (item 355): a mode that skips every ask starts only Claude Code's Bypass, on the lane's own
     // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
     if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
-    if (recorded) this.core!.start(agent, session!, onEvent, cwd);
+    if (recorded) this.core!.start(agent, session, onEvent, cwd);
     const out = recorded ? (ev: ChatEvent) => this.coreEmit(id, ev) : onEvent;
     const c = new MockChat(agent, (ev) => {
       this.noteEdits(cwd, ev);
@@ -1590,7 +1685,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "title.run", purpose: req.purpose, key: req.key, titleModel: req.model, titleEffort: req.effort });
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
-    const w = (a ?? {}) as Partial<TitleWords>;
+    const w = (a ?? {});
     return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
@@ -1928,7 +2023,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       const file = typeof path === "string" ? (staged?.contents?.[path] as { content?: unknown } | undefined)?.content : undefined;
       return typeof file === "string" ? needs(file) : needs(text);
     };
-    return readSearch({ ...(raw as object), hits: hits.map((h: unknown) => {
+    return readSearch({ ...(raw), hits: hits.map((h: unknown) => {
       const hit = h && typeof h === "object" ? h as { path?: unknown; text?: unknown } : null;
       return hit && typeof hit.text === "string" ? { ...hit, text: hidden(hit.path, hit.text) ? MASK : maskSecrets(hit.text) } : h;
     }) });

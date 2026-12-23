@@ -13,7 +13,6 @@ import {
   isValidSharedItemId,
   isValidTenant,
   readMember,
-  type CompanyRole,
   type Grant,
   type MemberRecord,
   type StoredMemberRecord,
@@ -384,8 +383,8 @@ export class CompanyObject extends DurableObject {
     if (role === "owner" && member.role !== "owner") {
       return Response.json({ error: "owner_required" }, { status: 403 });
     }
-    const nextRole = (role ?? current.role) as CompanyRole;
-    const nextStatus = (status ?? current.status) as "active" | "revoked";
+    const nextRole = (role ?? current.role);
+    const nextStatus = (status ?? current.status);
     if (current.role === "owner" && current.status === "active" && (nextRole !== "owner" || nextStatus !== "active")) {
       const otherOwners = Object.entries(state.members).filter(
         ([id, rec]) => id !== target && rec.role === "owner" && rec.status === "active",
@@ -804,7 +803,7 @@ export class CompanyObject extends DurableObject {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const ids = (await this.ctx.storage.get<string[]>("company-tasks")) ?? [];
-    const doomed = new Set(taskIds as string[]);
+    const doomed = new Set(taskIds);
     const kept = ids.filter((id) => !doomed.has(id));
     if (kept.length !== ids.length) {
       await this.ctx.storage.put("company-tasks", kept);

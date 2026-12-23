@@ -49,9 +49,9 @@
 // lane (`swapped`, kept as skipped with why).
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
-import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
-import { getSessions, type SessionsStore } from "../sessions/sessions";
-import type { ChatEvent } from "../sessions/host";
+import { chatAgents, offeredAgents } from "../sessions/agents";
+import { getSessions, type SessionsStore, type WorkflowOutboxHandler, type WorkflowStepPayload } from "../sessions/sessions";
+import type { ChatEvent, OutboxEffect } from "../sessions/host";
 import { getStore, type Store } from "../state/store";
 import { workDir } from "../code/laneBranch";
 import { t as tr } from "../i18n";
@@ -84,7 +84,8 @@ import {
 } from "./hooks";
 
 /** What a run needs of the sessions store: the very calls a person's own lane goes through. */
-type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent" | "resume">;
+type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent" | "resume"> &
+  Partial<Pick<SessionsStore, "onOutboxWorkflow" | "postWorkflowStep" | "doneWorkflowStep" | "outboxSettling">>;
 
 /** A run going now. `steps` are the workflow's as it started, so a file changed meanwhile does not change a run half done. */
 export interface LiveRun {
@@ -316,6 +317,12 @@ export function createWorkflows(deps: WorkflowDeps) {
 
   /** Run `runId` ended (once: a later end of the same run changes nothing). Skipped: it started nothing after all. */
   const endRun = (runId: string, end: Exclude<RunState, "running">, why?: EndWhy | BlockWhy, detail?: string) => {
+    pendingOutboxEnd.delete(runId);
+    const deferred = pendingOutboxStep.get(runId);
+    if (deferred) {
+      pendingOutboxStep.delete(runId);
+      void deps.sessions().doneWorkflowStep?.(deferred.effect.id);
+    }
     const hit = Object.entries(state.live).find(([, l]) => l.run === runId);
     if (!hit) return;
     const live = { ...state.live };
@@ -407,7 +414,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       setRefused(wf.file, null);
       // marked first: `endRun` lets the place go whether or not the record below was kept before a throw
       kept = true;
-      addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0, ...(state.live[wf.file]?.stopAfter ? { stop: state.live[wf.file]!.stopAfter } : {}) });
+      addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0, ...(state.live[wf.file]?.stopAfter ? { stop: state.live[wf.file].stopAfter } : {}) });
       const ss = deps.sessions();
       if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
       // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
@@ -436,7 +443,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
         // step 1 is always a message (file.ts); item 273: the lane carries the workflow's level, read under the project's dial
         const first = wf.steps[0].kind === "say" ? wf.steps[0].text : "";
-        const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first, unattended, made, ...(wf.level ? { level: wf.level } : {}), ...(still ? { still } : {}) });
+        const started = await ss.startWorkflowLane({ agent: wf.agent, cwd: project.real, workflow: wf.name, first, unattended, made, ...(wf.level ? { level: wf.level } : {}), ...(still ? { still } : {}) });
         if (started === "withdrawn") {
           endRun(id, "skipped", "withdrawn");
           setRefused(wf.file, "withdrawn");
@@ -563,7 +570,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);
     // a turn end held through a reconnect carries the answer it completed with (`held_answer`), so a later turn's answer from the
     // same outage never picks this step's branch (CodeRabbit on #600)
-    finished(file, l, typeof ev.held_answer === "string" ? ev.held_answer : undefined);
+    const turnSeq = typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0 && Array.isArray(ev.outbox) ? ev.chat_seq : undefined;
+    finished(file, l, typeof ev.held_answer === "string" ? ev.held_answer : undefined, turnSeq);
   };
 
   /** The agent's last answer in `sid`'s chat, for an `if` step; empty when it has none. */
@@ -586,18 +594,106 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (key) deps.store().dispatch({ type: "system.note", bot: key, text, now: now() });
   };
 
+  /** Late turn-end info delivered from the core outbox while a resumed run was still verifying its file and allowance (item 219a). */
+  const pendingOutboxEnd = new Map<string, { turn: number; answer: string }>();
+  /** A `taken` `workflow_step` delivered while a resumed run was still checking its file, allowance and project (item 219a): held
+   *  until `goOn` sends it once verified, or `endRun` marks it done without sending. */
+  const pendingOutboxStep = new Map<string, { effect: OutboxEffect; payload: WorkflowStepPayload }>();
+
+  /** Send one `say` step to session `sid` and end the run if sending fails. */
+  const sendStep = (runId: string, sid: string, text: string): Promise<void> =>
+    deps
+      .sessions()
+      .send(sid, text)
+      .then(
+        (ok) => {
+          if (!ok) endRun(runId, "failed", "send");
+        },
+        (e) => endRun(runId, "failed", "send", errText(e)),
+      );
+
+  /** Validate a `workflow_step` outbox payload. */
+  const stepPayloadOf = (e: OutboxEffect): WorkflowStepPayload | null => {
+    const p = e.payload;
+    if (!p || typeof p !== "object") return null;
+    const o = p as Partial<WorkflowStepPayload>;
+    if (typeof o.run !== "string" || typeof o.file !== "string" || typeof o.step !== "number" || typeof o.text !== "string") return null;
+    return o as WorkflowStepPayload;
+  };
+
+  /** Outbox handler registered with `sessions.ts` (item 219a): executes `taken` workflow steps once, turns `uncertain` steps into
+   *  `resume_unsure` (never re-sending by itself), and records turns that ended while no page listened. */
+  const outboxHandler: WorkflowOutboxHandler = {
+    async runStep(e: OutboxEffect): Promise<boolean> {
+      const payload = stepPayloadOf(e);
+      if (!payload) return false;
+      const l = state.live[payload.file];
+      if (!l || l.run !== payload.run || l.session !== e.session) {
+        return state.runs.some((r) => r.id === payload.run && r.state !== "running");
+      }
+      if (l.stopAfter) {
+        endRun(l.run, "stopped", l.stopAfter);
+        return true;
+      }
+      if (!workflowSettings().on) {
+        endRun(l.run, "stopped", "off");
+        return true;
+      }
+      if (l.resuming) {
+        pendingOutboxStep.set(l.run, { effect: e, payload });
+        return false;
+      }
+      patchRun(l.run, { reached: payload.step + 1 });
+      setLive(payload.file, { ...l, step: payload.step, waiting: undefined });
+      await sendStep(l.run, e.session, payload.text);
+      return true;
+    },
+    async uncertainStep(e: OutboxEffect): Promise<boolean> {
+      const payload = stepPayloadOf(e);
+      if (!payload) return false;
+      const l = state.live[payload.file];
+      const rec = state.runs.find((r) => r.id === payload.run);
+      if ((!l || l.run !== payload.run) && !rec) return false;
+      if ((l && l.run === payload.run) || rec?.state === "running") {
+        if (rec && rec.reached < payload.step + 1) patchRun(payload.run, { reached: payload.step + 1 });
+        endRun(payload.run, "stopped", "resume_unsure");
+        noteInLane(e.session, tr("wf.why.resume_unsure"));
+      }
+      return true;
+    },
+    async turnEnded(sid: string, turn: number, outcome: string, answer: string): Promise<void> {
+      const hit = Object.entries(state.live).find(([, l]) => l.session === sid);
+      if (!hit) return;
+      const [file, l] = hit;
+      if (l.waiting) return;
+      if (l.resuming) {
+        if (outcome === "done" && l.step >= 0) {
+          patchRun(l.run, { done: l.step + 1 });
+          pendingOutboxEnd.set(l.run, { turn, answer });
+        } else if (outcome === "error") endRun(l.run, "failed", "turn");
+        else if (outcome === "interrupted") endRun(l.run, "stopped", "interrupted");
+        else endRun(l.run, "failed", "ended");
+        return;
+      }
+      if (outcome === "error") return endRun(l.run, "failed", "turn");
+      if (outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
+      if (outcome !== "done") return endRun(l.run, "failed", "ended");
+      finished(file, l, answer, turn);
+    },
+  };
+
   /** Step `l.step` ended done: that is kept first (item 272), so a restart from here goes on with the next step, and the run then
    *  goes on from the step after it. */
-  const finished = (file: string, l: LiveRun, answer?: string) => {
+  const finished = (file: string, l: LiveRun, answer?: string, turnSeq?: number) => {
     if (l.step >= 0) patchRun(l.run, { done: l.step + 1 });
-    advance(file, l, l.step + 1, answer);
+    advance(file, l, l.step + 1, answer, turnSeq);
   };
 
   /** Run `l` of `file` goes on from step `from` (0-based; "end" or past the last: done): each `if` on the way chooses the next
    *  step from the agent's last answer, and the walk stops at the first message (sent), ask or wait. Every jump goes forward
    *  (file.ts), so no step is seen twice and the walk ends. Stop after this step and Workflows turned off are heard first, as
    *  a step's end is where a run stops. */
-  const advance = (file: string, l: LiveRun, from: number | "end", answer?: string) => {
+  const advance = (file: string, l: LiveRun, from: number | "end", answer?: string, turnSeq?: number) => {
     if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
     const sid = l.session;
@@ -611,25 +707,40 @@ export function createWorkflows(deps: WorkflowDeps) {
       i = to === "end" ? "end" : to - 1;
     }
     const step = l.steps[i];
-    patchRun(l.run, { reached: i + 1 });
     if (step.kind === "ask") {
+      patchRun(l.run, { reached: i + 1 });
       setLive(file, { ...l, step: i, waiting: { kind: "ask", at: now() } });
       noteInLane(sid, tr("wfstep.lane.ask", { step: i + 1, text: step.text }));
       return;
     }
     if (step.kind === "wait") {
+      patchRun(l.run, { reached: i + 1 });
       setLive(file, { ...l, step: i, waiting: { kind: "wait", until: now() + step.minutes * 60_000 } });
       return;
     }
     if (step.kind !== "say") return;
+    const ss = deps.sessions();
+    if (turnSeq !== undefined && ss.postWorkflowStep) {
+      // Keep `live` updated without bumping `reached` until the core outbox hands the step over as `taken` (item 219a).
+      setLive(file, { ...l, step: i, waiting: undefined });
+      void ss
+        .postWorkflowStep(sid, turnSeq, "done", { run: l.run, file, step: i, text: step.text })
+        .then((posted) => {
+          if (!posted) {
+            const cur = state.live[file];
+            if (!cur || cur.run !== l.run) return;
+            if (cur.stopAfter) return endRun(l.run, "stopped", cur.stopAfter);
+            if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
+            patchRun(l.run, { reached: i + 1 });
+            void sendStep(l.run, sid, step.text);
+          }
+        })
+        .catch(() => endRun(l.run, "failed", "send"));
+      return;
+    }
+    patchRun(l.run, { reached: i + 1 });
     setLive(file, { ...l, step: i, waiting: undefined });
-    void deps
-      .sessions()
-      .send(sid, step.text)
-      .then(
-        (ok) => !ok && endRun(l.run, "failed", "send"),
-        (e) => endRun(l.run, "failed", "send", errText(e)),
-      );
+    void sendStep(l.run, sid, step.text);
   };
 
   /** Each run whose wait is over goes on to its next step. */
@@ -682,9 +793,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (!r) return endRun(l.run, "stopped", "app_closed");
     const key = deps.sessions().chatKey(sid);
     const turn = !!(key && deps.store().getState().chats[key]?.turn);
+    const finishPendingStep = (runId: string) => {
+      const deferred = pendingOutboxStep.get(runId);
+      if (!deferred) return;
+      pendingOutboxStep.delete(runId);
+      void deps.sessions().doneWorkflowStep?.(deferred.effect.id);
+    };
     if (l.stopAfter) {
       // a turn still running keeps the workflow reserved: the run ends when that turn does, as any stop after a step
-      if (turn) return setLive(file, { run: l.run, session: sid, step: l.step, steps: l.steps, stopAfter: l.stopAfter });
+      if (turn) {
+        finishPendingStep(l.run);
+        return setLive(file, { run: l.run, session: sid, step: l.step, steps: l.steps, stopAfter: l.stopAfter });
+      }
       return endRun(l.run, "stopped", l.stopAfter);
     }
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
@@ -694,9 +814,28 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (plan.go === "end") return endRun(l.run, "stopped", plan.why);
     patchRun(l.run, { resumed: (r.resumed ?? 0) + 1 });
     const next: LiveRun = { run: l.run, session: sid, step: plan.step, steps: l.steps, ...(l.stopAfter ? { stopAfter: l.stopAfter } : {}) };
-    if (plan.go === "wait") return setLive(file, next);
+    if (plan.go === "wait") {
+      finishPendingStep(l.run);
+      return setLive(file, next);
+    }
+    const deferred = pendingOutboxStep.get(l.run);
+    if (deferred) {
+      pendingOutboxStep.delete(l.run);
+      if (deferred.payload.step === plan.step) {
+        pendingOutboxEnd.delete(l.run);
+        patchRun(l.run, { reached: deferred.payload.step + 1 });
+        setLive(file, { ...next, step: deferred.payload.step, waiting: undefined });
+        void sendStep(l.run, sid, deferred.payload.text).finally(() => {
+          void deps.sessions().doneWorkflowStep?.(deferred.effect.id);
+        });
+        return;
+      }
+      void deps.sessions().doneWorkflowStep?.(deferred.effect.id);
+    }
+    const ended = pendingOutboxEnd.get(l.run);
+    pendingOutboxEnd.delete(l.run);
     // item 273: the step to send may be an ask or a wait (or an `if`), which `advance` takes up again from the start of that step
-    advance(file, next, plan.step);
+    advance(file, next, plan.step, ended?.answer, ended?.turn);
   };
 
   /** A run's lane closed, failed to start or ended, or the person turned it into its agent's terminal (which stops the chat's
@@ -715,8 +854,8 @@ export function createWorkflows(deps: WorkflowDeps) {
         // in the same lane folder and Ask mode; the run was allowed and was checked again just now, as a new run is before its
         // lane starts. Ended by the person before the app closed, or a Resume that did not take: the run ends with it.
         if (!r) endRun(l.run, "stopped", "closed_lane");
+        else if (r.status === "starting" || deps.sessions().outboxSettling?.(l.session)) continue;
         else if (r.status === "running") goOn(file, l, l.session);
-        else if (r.status === "starting") continue;
         else if (l.resuming === "lane" && r.paused) {
           // a paused lane runs no turn: when the plan sends nothing, its agent is not started only to be left idle
           const rec = state.runs.find((x) => x.id === l.run);
@@ -1099,6 +1238,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       saveRuns(state.runs);
       const ss = deps.sessions();
       offs.push(ss.onChatEvent(onEvent), ss.subscribe(check));
+      if (ss.onOutboxWorkflow) offs.push(ss.onOutboxWorkflow(outboxHandler));
       timer = setInterval(() => void tick(), TICK_MS);
       // the runs left going are picked up before the clock's first look, so a time due now finds their workflow still running
       void refresh()

@@ -56,13 +56,13 @@ it("names the editors this machine has, ids only, and none when they cannot be r
 });
 
 it("counts an open ask after the turn ends, and preparing lanes and agent terminals before a chat exists", () => {
-  const s = setup(), chat = s.d.store.getState().chats["agent:s1"]!;
+  const s = setup(), chat = s.d.store.getState().chats["agent:s1"];
   chat.turn = null;
   chat.items.push({ kind: "approval", id: "a1", request_id: "a1", ts: 1, title: "Run checks", command: "pnpm test", choices: ["once", "deny"] });
   expect(machineActivity(s.d)).toEqual({ turns: [], asks: 1 });
   const ask = chat.items.find((item) => item.kind === "approval")!;
   if (ask.kind === "approval") ask.resolved = "deny";
-  const row = s.d.sessions.getState().list[0]!;
+  const row = s.d.sessions.getState().list[0];
   row.status = "starting"; row.startedAt = 1; row.title = "Check /tmp/private/project";
   expect(machineActivity(s.d)).toEqual({ turns: [{ id: '["agent:s1","starting:1"]', title: "Check [path]" }], asks: 0 });
   row.status = "running"; row.view = "terminal";
@@ -89,7 +89,7 @@ it("lists opaque project ids and their shell-read identity, and starts only a li
 it("a terminal may start only in home or in the folder of a project the machine listed, found by its opaque id", async () => {
   const s = setup();
   const folder = terminalFolder(knownMachineProjects(s.d));
-  const id = (await s.work.projects())[0]!.id;
+  const id = (await s.work.projects())[0].id;
   expect(await folder(null)).toBeNull();
   expect(await folder(id)).toBe("/private/till");
   // A folder named by its path, a parent of it, a relative one, home spelled out or a near miss of the id are all unknown.
@@ -161,11 +161,11 @@ it("re-encodes and scales a large raster, closing the decoder after use", async 
 // A machine's role (docs/multi-machine.md, part 14; item 278e): what `status` says of it, and the second place a start outside it is refused,
 // just before the lane opens. The first place, before any passkey challenge, is serve.ts's and is tested in work.test.ts.
 const kept = (...ids: string[]): MachineRole => ({ kind: "projects", projects: ids.map((id) => ({ id, name: `Name of ${id}` })) });
-const aStart = async (s: ReturnType<typeof setup>) => ({ project: (await s.work.projects())[0]!.id, agent: "claude", title: "Check", message: "Tests" });
+const aStart = async (s: ReturnType<typeof setup>) => ({ project: (await s.work.projects())[0].id, agent: "claude", title: "Check", message: "Tests" });
 
 it("says the machine's role in status: its kind, and for These projects only the ids it lists now, never a name", async () => {
   const s = setup();
-  const id = (await s.work.projects())[0]!.id;
+  const id = (await s.work.projects())[0].id;
   expect((await s.work.status()).role).toEqual({ kind: "any" });
   s.setRole({ kind: "named" });
   expect((await s.work.status()).role).toEqual({ kind: "named" });
@@ -274,7 +274,7 @@ it("hands a phone's text file to the chat's lane masked, after the level is chec
   expect(await s.work.sendFile!("buddy", "Read this", file, () => null)).toBe("no_chat");
   expect(s.routeFile).not.toHaveBeenCalled();
   expect(await s.work.sendFile!("agent:s1", "Read this", file, () => null)).toBeNull();
-  const [id, text, handed] = s.routeFile.mock.calls[0]!;
+  const [id, text, handed] = s.routeFile.mock.calls[0];
   expect([id, text, handed.name]).toEqual(["s1", "Read this", "notes.txt"]);
   expect(handed.text).not.toContain(key);
   expect(handed.text).toContain("••••");
@@ -293,7 +293,7 @@ function withKeep(s: ReturnType<typeof setup>, keeps = true) {
 it("keeps a role from afar with this machine's own names for its projects", async () => {
   const s = setup();
   const { work, keep } = withKeep(s);
-  const id = (await s.work.projects())[0]!.id;
+  const id = (await s.work.projects())[0].id;
   expect(await work.checkRole!({ kind: "projects", projects: [id] })).toBeNull();
   expect(await work.setRole!({ kind: "projects", projects: [id] }, () => null)).toBeNull();
   expect(keep).toHaveBeenLastCalledWith({ kind: "projects", projects: [{ id, name: "till" }] });
@@ -309,7 +309,7 @@ it("keeps a role from afar with this machine's own names for its projects", asyn
 it("keeps nothing for a project this machine does not list, a connection narrowed meanwhile, or a role that could not be kept", async () => {
   const s = setup();
   const { work, keep } = withKeep(s);
-  const id = (await s.work.projects())[0]!.id;
+  const id = (await s.work.projects())[0].id;
   expect(await work.checkRole!({ kind: "projects", projects: [id, "gone-id"] })).toBe("no_project");
   expect(await work.setRole!({ kind: "projects", projects: [id, "gone-id"] }, () => null)).toBe("no_project");
   expect(await work.setRole!({ kind: "named" }, () => "level")).toBe("level");

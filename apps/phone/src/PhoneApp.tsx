@@ -5,12 +5,12 @@
 // after the person closed it.
 import { Button } from "@manut/ui-kit";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { classifyMobileRoute, type AppStrings } from "@manut/mobile-ui";
+import { classifyMobileRoute, type AppStrings, type MobileLang } from "@manut/mobile-ui";
 import { useColorScheme } from "@manut/ui-kit";
 import { BareFrame, PhoneFrame } from "./host";
 import { createPhonePrefsStore } from "./prefs";
 import type { PhoneSetup, VaultWatch } from "./setup";
-import type { PhoneWords } from "./strings";
+import { phoneStrings, phoneWordsFor, type PhoneWords } from "./strings";
 
 type Practice = ReturnType<PhoneSetup["practice"]>;
 
@@ -26,6 +26,16 @@ function readInitialUnsupportedRoute(initialRoute?: string | null): string | nul
 }
 
 export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: AppStrings; words: PhoneWords; setup: PhoneSetup; watch: VaultWatch; clock?: () => number; initialRoute?: string | null }) {
+  const initialLang: MobileLang = s.locale === "th" ? "th" : "en";
+  const [lang, setLang] = useState<MobileLang>(initialLang);
+  const activeS = useMemo(() => (lang === initialLang ? s : phoneStrings(lang)), [lang, initialLang, s]);
+  const activeWords = useMemo(() => (lang === initialLang ? words : phoneWordsFor(lang)), [lang, initialLang, words]);
+  const languageControl = useMemo(() => ({ current: lang, choose: setLang }), [lang]);
+  useEffect(() => {
+    if (typeof document !== "undefined" && (lang === "th" || document.documentElement.lang === "th")) {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
   const scheme = useColorScheme();
   const vault = useSyncExternalStore(watch.subscribe, watch.get);
   const live = setup.live;
@@ -54,6 +64,7 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
   const same = {
     ...(clock ? { clock } : {}),
     ...(unsupportedRoute !== null ? { unsupportedRoute, onDismissUnsupportedRoute: dismissUnsupportedRoute } : {}),
+    language: languageControl,
   };
   const routeCheck = classifyMobileRoute(unsupportedRoute);
   // The pins: kept on this phone for a real session, and in memory only in Practice mode, which writes nothing (src/prefs.ts).
@@ -65,24 +76,24 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
     // Practice says so for as long as it lasts, at the top of every page, as the shell's compact "Practice · Exit" pill
     // (item 336), with the way out of it where there is one. A screen reader hears the whole sentence.
     const note = live
-      ? { note: words.frame["phone.practiceNote"], exit: () => setPractice(null) }
-      : { note: words.practiceOnly, testId: "phone-practice-only" };
-    body = <PhoneFrame key={`practice-${round}`} s={s} words={words} backend={practice.backend} practice={practice.practice} practiceNote={note} prefs={practicePrefs} {...same} />;
+      ? { note: activeWords.frame["phone.practiceNote"], exit: () => setPractice(null) }
+      : { note: activeWords.practiceOnly, testId: "phone-practice-only" };
+    body = <PhoneFrame key={`practice-${round}`} s={activeS} words={activeWords} backend={practice.backend} practice={practice.practice} practiceNote={note} prefs={practicePrefs} {...same} />;
   } else if (live && (vault.refusal === "cancelled" || vault.refusal === "locked")) {
     // The vault was not opened, so the pages would only say the Macs could not be read. This says why, and asks again.
     body = (
       <BareFrame>
         {!routeCheck.supported && (
           <section className="pf-card-box" data-testid="phone-unsupported-route" role="alert">
-            <p>{routeCheck.kind === "deferred_link" ? words.unsupportedLink : words.unsupportedRoute}</p>
+            <p>{routeCheck.kind === "deferred_link" ? activeWords.unsupportedLink : activeWords.unsupportedRoute}</p>
             {routeCheck.label && <p className="hint">{routeCheck.label}</p>}
             <Button kind="secondary" onClick={dismissUnsupportedRoute}>
-              {words.frame["phone.home"]}
+              {activeWords.frame["phone.home"]}
             </Button>
           </section>
         )}
         <section className="pf-card-box" data-testid="phone-locked">
-          <p role="alert">{vault.refusal === "locked" ? words.vaultLocked : words.vaultCancelled}</p>
+          <p role="alert">{vault.refusal === "locked" ? activeWords.vaultLocked : activeWords.vaultCancelled}</p>
           <Button
             kind="primary"
             onClick={() => {
@@ -90,7 +101,7 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
               setRound((n) => n + 1);
             }}
           >
-            {words.unlock}
+            {activeWords.unlock}
           </Button>
         </section>
       </BareFrame>
@@ -99,8 +110,8 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
     body = (
       <PhoneFrame
         key={`live-${round}`}
-        s={s}
-        words={words}
+        s={activeS}
+        words={activeWords}
         backend={live}
         practice={null}
         cloud={setup.cloud}
@@ -109,8 +120,8 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
         unpaired={
           vault.machines === 0 ? (
             <section className="pf-card-box" aria-labelledby="phone-try-title" data-testid="phone-try">
-              <h2 id="phone-try-title">{words.tryWithoutMac}</h2>
-              <p className="hint">{words.tryWithoutMacBody}</p>
+              <h2 id="phone-try-title">{activeWords.tryWithoutMac}</h2>
+              <p className="hint">{activeWords.tryWithoutMacBody}</p>
               <Button
                 kind="secondary"
                 onClick={() => {
@@ -118,7 +129,7 @@ export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: A
                   setPractice(setup.practice());
                 }}
               >
-                {words.tryWithoutMac}
+                {activeWords.tryWithoutMac}
               </Button>
             </section>
           ) : null

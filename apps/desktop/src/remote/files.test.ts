@@ -60,7 +60,7 @@ async function setup(offer: { files?: boolean; host?: FilesDeps["host"] } = {}) 
   const server = new Server({ chats, actions: chats.actions, phones: { has: () => true, grant: (id) => grants.get(id), passkey: () => key.passkey, seen: async () => {} },
     challenges: new DecisionChallenges(), rp: RP, now: () => clock.now, push: () => {}, ...(offer.files === false ? {} : { files }) });
   let seq = 0;
-  const send = async (p: Record<string, unknown>) => (await server.handle(A, new TextEncoder().encode(JSON.stringify({ ...p, id: ++seq })), "one"))[0]!;
+  const send = async (p: Record<string, unknown>) => (await server.handle(A, new TextEncoder().encode(JSON.stringify({ ...p, id: ++seq })), "one"))[0];
   const sign = async (c: Record<string, unknown>) => {
     const signed = await decisionChallenge(fromBase64Url(String(c.nonce)), { deviceId: A, requestId: String(c.binding), revision: 1, optionId: String(c.option) });
     const a = await auth.get(RP, signed);
@@ -336,7 +336,7 @@ it("passes the shell's refusal of a save on only as a fixed word: a masked or cu
     expect(JSON.stringify(answer)).not.toMatch(/Users/);
   }
   // an answer the page cannot read is not known to be anything, and is refused as unwritten rather than shown as saved
-  s.host.laneFileSave.mockResolvedValueOnce({ status: "saved", hash: "short" } as FileSaved);
+  s.host.laneFileSave.mockResolvedValueOnce({ status: "saved", hash: "short" });
   expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH })).toMatchObject({ t: "refused", reason: "unwritten" });
 });
 

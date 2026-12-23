@@ -146,12 +146,12 @@ export function createRoutine(input: RoutineInput): RoutineResult {
   const asksFirst =
     input.asksFirst === undefined ? ACTIONS.includes(action) && mustAskFirst(action) : input.asksFirst;
   const routine: Routine = {
-    id: typeof input.id === "string" ? input.id.trim() : (input.id as never),
-    name: typeof input.name === "string" ? input.name.trim() : (input.name as never),
+    id: typeof input.id === "string" ? input.id.trim() : (input.id),
+    name: typeof input.name === "string" ? input.name.trim() : (input.name),
     action,
-    timeZone: input.timeZone === undefined ? DEFAULT_TIME_ZONE : (input.timeZone as string),
+    timeZone: input.timeZone === undefined ? DEFAULT_TIME_ZONE : (input.timeZone),
     trigger: input.trigger,
-    asksFirst: asksFirst as boolean,
+    asksFirst: asksFirst,
   };
   const reason = checkRoutine(routine);
   return reason ? { ok: false, reason } : { ok: true, routine };

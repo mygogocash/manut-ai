@@ -25,7 +25,8 @@ const K = bytesOf(32, 0x5a);
 
 /// Node's own printer, as a log would use it, reached without Node's type definitions, which this
 /// package does not depend on.
-const { inspect } = (await import("node:util" as string)) as { inspect: (value: unknown, options?: object) => string };
+const nodeUtil: string = "node:util";
+const { inspect } = (await import(nodeUtil)) as { inspect: (value: unknown, options?: object) => string };
 
 /// Every way a secret could be written into a string: hex in both cases, base64url, base64 and
 /// the forms `JSON.stringify` and Node's printer give a byte array.

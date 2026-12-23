@@ -36,7 +36,7 @@ const view = (over: Partial<DisplayView> = {}): DisplayView => ({ target: sessio
 
 /** A shell that says what the test says, and a hint the test can send. */
 function fakeShell(first: DisplayView | null = view()) {
-  const now = { value: first as DisplayView | null };
+  const now = { value: first };
   let wake: (() => void) | null = null;
   let unlistened = 0;
   const source: FocusSource = {

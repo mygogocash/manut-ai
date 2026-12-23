@@ -20,3 +20,5 @@ at: number,
  * The records, each as the page saved it, masked.
  */
 list: unknown[], };
+
+export type SessionCommand = { "kind": "upsert", record: Record<string, unknown>, } | { "kind": "patch", id: string, patch: Record<string, unknown>, } | { "kind": "remove", id: string, } | { "kind": "move", id: string, to: string, after: boolean, } | { "kind": "replace", list: unknown[], } | { "kind": "set_hold", hold: boolean, };

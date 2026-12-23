@@ -263,7 +263,7 @@ export async function readRoutines(env: Pick<TenantDataEnv, "TENANT">, tenant: s
       await response.body?.cancel();
       return null;
     }
-    return (await response.json()) as RoutineState & { lastRuns: RoutineRun[]; recentRuns?: Record<string, RoutineRun[]> };
+    return await response.json<RoutineState & { lastRuns: RoutineRun[]; recentRuns?: Record<string, RoutineRun[]> }>();
   } catch {
     return null;
   }

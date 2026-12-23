@@ -128,7 +128,7 @@ describe("the messages the window held for main", () => {
     const held = createHeldSends({ reader: fake(many).reader });
     await settle();
     expect(held.getSnapshot().items).toHaveLength(HELD_SHOWN);
-    expect(held.getSnapshot().items[0]!.command_id).toBe("w-1");
+    expect(held.getSnapshot().items[0].command_id).toBe("w-1");
     held.dispose();
   });
 });

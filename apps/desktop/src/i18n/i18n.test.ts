@@ -8,8 +8,8 @@ const keys = Object.keys(DICT.en) as Key[];
 describe("i18n", () => {
   afterEach(() => setLang("en"));
 
-  it("carries every key in en, ko, ja and zh, none empty", () => {
-    expect(LANGS).toEqual(["en", "ko", "ja", "zh"]);
+  it("carries every key in en, th, ko, ja and zh, none empty", () => {
+    expect(LANGS).toEqual(["en", "th", "ko", "ja", "zh"]);
     for (const l of LANGS) {
       expect(Object.keys(DICT[l]).sort(), l).toEqual([...keys].sort());
       for (const k of keys) expect(DICT[l][k].trim(), `${l} ${k}`).not.toBe("");
@@ -35,8 +35,8 @@ describe("i18n", () => {
     for (const l of LANGS) for (const [k, v] of Object.entries(DICT[l])) expect(v, `${l} ${k}`).not.toMatch(banned);
   });
 
-  it("names the run list Plans: 계획, 計画, 计划", () => {
-    expect(LANGS.map((l) => t("plans.tab", undefined, l))).toEqual(["Plans", "계획", "計画", "计划"]);
+  it("names the run list Plans: แผนงาน, 계획, 計画, 计划", () => {
+    expect(LANGS.map((l) => t("plans.tab", undefined, l))).toEqual(["Plans", "แผนงาน", "계획", "計画", "计划"]);
   });
 
   it("fills slots, and leaves a slot it has no value for as written", () => {
@@ -66,9 +66,11 @@ describe("i18n", () => {
     expect(readLang(fresh, ["zh-CN", "en-US"])).toBe("zh");
     expect(readLang(fresh, ["zh-TW"])).toBe("zh");
     expect(readLang(fresh, ["zh-Hans-CN"])).toBe("zh");
+    expect(readLang(fresh, ["th-TH", "en-US"])).toBe("th");
     expect(readLang(fresh, ["ja-JP"])).toBe("ja");
     expect(readLang(fresh, ["ko-KR"])).toBe("ko");
     expect(readLang(fresh, ["fr-FR", "de"])).toBe("en");
+    expect(readLang(fresh, ["fr-FR", "th"])).toBe("th");
     expect(readLang(fresh, ["fr-FR", "ko"])).toBe("ko");
     expect(readLang(fresh, undefined)).toBe("en");
     expect(detectLang(["en-GB", "zh-CN"])).toBe("en");
@@ -83,6 +85,8 @@ describe("i18n", () => {
     try {
       setLang("zh");
       expect(doc.documentElement.lang).toBe("zh-CN");
+      setLang("th");
+      expect(doc.documentElement.lang).toBe("th");
       setLang("ja");
       expect(doc.documentElement.lang).toBe("ja");
     } finally {

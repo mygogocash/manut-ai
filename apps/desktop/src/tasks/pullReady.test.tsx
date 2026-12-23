@@ -123,7 +123,7 @@ describe("keeping what the host said of one request", () => {
     expect(read?.said.review).toBeNull();
     expect(read?.headSince).toBeNull();
     // a key the host sent as undefined is as lacking as one it left out
-    await readReady(readyHost({ ...said(), draft: undefined } as never).host, "github", "o/r", 14, NOW);
+    await readReady(readyHost({ ...said(), draft: undefined }).host, "github", "o/r", 14, NOW);
     expect(readyFor("github", "o/r", 14)?.said.draft).toBeNull();
   });
 

@@ -1918,7 +1918,7 @@ mod tests {
         assert!(w.allows(SECONDARY, "core_lane_send") && w.allows(SECONDARY, "core_lane_stop"));
         assert!(w.allows(SECONDARY, "core_lane_held") && w.allows(SECONDARY, "core_lane_unsend"));
         // main's answer path, which names any chat, and every other of the core's commands stay main's
-        for other in ["core_answer", "core_ask_says", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune", "core_lane_take", "core_lane_settle", "chat_stop_turn"] {
+        for other in ["core_answer", "core_ask_says", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "core_session_command", "core_queue_hold", "core_queue_pick", "core_queue_list", "core_queue_clear", "journal_prune", "core_lane_take", "core_lane_settle", "chat_stop_turn"] {
             assert!(!w.allows(SECONDARY, other), "{other}");
         }
         w.0.lock().unwrap().revoke_secondary();

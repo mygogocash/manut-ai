@@ -45,7 +45,7 @@ let stack: ReturnContextSnapshot[] = [];
 let topSnapshot: ReturnContextSnapshot | null = null;
 
 function publish(): void {
-  topSnapshot = stack.length ? stack[stack.length - 1]! : null;
+  topSnapshot = stack.length ? stack[stack.length - 1] : null;
   listeners.emitSnapshot();
 }
 
@@ -73,7 +73,7 @@ export function peekReturnContext(scopeKey?: string): ReturnContextSnapshot | nu
   const want = currentScope(scopeKey);
   const gen = draftGen();
   for (let i = stack.length - 1; i >= 0; i -= 1) {
-    const entry = stack[i]!;
+    const entry = stack[i];
     if (entry.draftGen === gen && entry.scopeKey === want) return entry;
   }
   return null;
@@ -84,7 +84,7 @@ export function popReturnContext(scopeKey?: string): ReturnContextSnapshot | nul
   const want = currentScope(scopeKey);
   const gen = draftGen();
   for (let i = stack.length - 1; i >= 0; i -= 1) {
-    const entry = stack[i]!;
+    const entry = stack[i];
     if (entry.draftGen === gen && entry.scopeKey === want) {
       stack = [...stack.slice(0, i), ...stack.slice(i + 1)];
       publish();

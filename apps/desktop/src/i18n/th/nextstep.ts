@@ -1,0 +1,27 @@
+import type { nextstep as en } from "../en/nextstep";
+
+export const nextstep: Record<keyof typeof en, string> = {
+  "nextstep.title": "ให้ Kit สร้างอะไรดี",
+  "nextstep.text": "บอกได้เลยว่าจะให้สร้าง แก้ หรืออธิบายอะไร Kit จะเปิดเลนแยกใน branch และโฟลเดอร์ของตัวเอง และไม่มีอะไรขึ้นออนไลน์จนกว่าคุณจะอนุมัติ",
+  "nextstep.kit": "Kit",
+  "nextstep.suggest": "คำแนะนำ",
+  "nextstep.s.explain": "อธิบายว่าโปรเจกต์นี้ทำงานยังไง",
+  "nextstep.s.explainAsk": "อธิบายว่าโปรเจกต์นี้ทำงานยังไง: ส่วนประกอบหลัก จุดเริ่มต้น วิธีรันบนเครื่องนี้ และไฟล์ที่ควรอ่านก่อน โดยไม่ต้องแก้ไฟล์ใดๆ",
+  "nextstep.s.bug": "หาและแก้บั๊กเล็กๆ",
+  "nextstep.s.bugAsk": "หาบั๊กเล็กๆ ที่ความเสี่ยงต่ำในโปรเจกต์นี้แล้วแก้ให้ แก้ให้น้อยที่สุด อธิบายว่าบั๊กคืออะไร และแสดงวิธีตรวจสอบการแก้ไข",
+  "nextstep.s.tests": "เพิ่มเทสต์ในส่วนที่ยังขาด",
+  "nextstep.s.testsAsk": "หาโค้ดที่เสี่ยงที่สุดในโปรเจกต์นี้ที่ยังไม่มีเทสต์ เขียนเทสต์ให้ตรงจุดตามแนวทางที่โปรเจกต์ใช้อยู่แล้วรันดู อธิบายว่าครอบคลุมอะไรบ้างและเพราะอะไร",
+  "nextstep.agent": "เอเจนต์",
+  "nextstep.agentTip": "{agent} จะทำงานในเลนนี้ เปลี่ยนตัวอื่นได้ ยังไม่มีอะไรเริ่มจนกว่าคุณจะกดส่ง",
+  "nextstep.branch": "จาก {branch}",
+  "nextstep.branchTip": "เลนจะเริ่มจาก {branch} ใน branch และโฟลเดอร์แยกของตัวเอง โฟลเดอร์ของคุณจะยังอยู่ที่ {branch}",
+  "nextstep.branchRemote": "เมื่อเปิดเริ่มจาก remote จะเริ่มจาก {branch} บน remote เมื่อทำได้",
+  "nextstep.noBranch": "ไม่มี branch",
+  "nextstep.noBranchTip": "โฟลเดอร์นี้ไม่ใช่ git repository Kit จึงทำงานในโฟลเดอร์นี้โดยตรงโดยไม่สร้าง branch แยก",
+  "nextstep.modeFoot": "เลนใหม่จะเริ่มในโหมด Ask ของ {agent} เสมอ คุณเปลี่ยนได้ในแชตของเลน",
+  "nextstep.levelFoot": "{agent} จะถามก่อนลงมือทำเหมือนทุกเลน และระดับของ Kit จะตรวจคำขอแต่ละครั้งก่อน",
+  "nextstep.opens": "สิ่งที่เปิดในเลนนี้",
+  "nextstep.open.terminal": "เปิดเทอร์มินัล",
+  "nextstep.open.details": "เปิดรายละเอียด",
+  "nextstep.open.search": "เปิดชุดคำสั่ง",
+};

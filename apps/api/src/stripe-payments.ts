@@ -128,7 +128,7 @@ async function createSubscriptionCheckout(request: Request, env: StripeEnv, ctx:
     await kept?.body?.cancel();
     return json({ error: "checkout_unavailable" }, 503);
   }
-  const { checkout: stored } = (await kept.json()) as { checkout: SubscriptionCheckout };
+  const { checkout: stored } = await kept.json<{ checkout: SubscriptionCheckout }>();
   const link: CheckoutLink = {
     checkoutId: stored.id,
     tenant: stored.tenant,

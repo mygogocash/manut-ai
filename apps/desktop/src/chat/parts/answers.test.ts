@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
 import { answered, quoteFor } from "./answers";
 
-const u = (id: string, text: string, extra: object = {}): TimelineItem => ({ kind: "user", id, ts: 0, text, ...extra }) as TimelineItem;
+const u = (id: string, text: string, extra: object = {}): TimelineItem => ({ kind: "user", id, ts: 0, text, ...extra });
 const a = (id: string, text = "ok"): TimelineItem => ({ kind: "assistant", id, ts: 0, text });
 const act = (id: string): TimelineItem => ({ kind: "activity", id, ts: 0, turn: { id, startedAt: 0, status: "", steps: [], skills: [], streaming: "" } });
 

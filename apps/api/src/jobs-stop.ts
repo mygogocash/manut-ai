@@ -105,7 +105,7 @@ async function readCurrent(env: JobsStopEnv, tenant: string, taskId: string):
       await response.body?.cancel();
       return "unavailable";
     }
-    return (await response.json()) as Current;
+    return await response.json<Current>();
   } catch {
     return "unavailable";
   }

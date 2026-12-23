@@ -32,7 +32,7 @@ async function setup() {
     phones: { has: (id) => grants.has(id), passkey: () => key.passkey, grant: (id) => grants.get(id), seen },
     work, manage, devices, timers: time, pushSession, push: () => {} });
   let id = 0;
-  const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++id })), session))[0]!;
+  const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++id })), session))[0];
   const sign = async (c: Record<string, unknown>) => {
     const bytes = await decisionChallenge(fromBase64Url(String(c.nonce)), { deviceId: A, requestId: String(c.binding), revision: 1, optionId: String(c.option) });
     const proof = await auth.get(RP, bytes);

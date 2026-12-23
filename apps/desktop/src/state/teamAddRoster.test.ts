@@ -35,7 +35,7 @@ describe("adding a member to a shop that lists only Buddy", () => {
     const refused = createStore(failing, { firstRoster: "default", hiddenBots: () => [], resume: () => null });
     await refused.actions.init();
     const send = failing.request;
-    failing.request = ((op: string, params: never) => (op === "team.add" ? Promise.reject(new Error("refused")) : send(op as never, params))) as never;
+    failing.request = ((op: string, params: never) => (op === "team.add" ? Promise.reject(new Error("refused")) : send(op as never, params)));
     await expect(refused.actions.teamAdd("pim")).rejects.toThrow("refused");
     expect(selectSidebarBots(refused.getState()).map((b) => b.name)).toEqual(["buddy"]);
   });

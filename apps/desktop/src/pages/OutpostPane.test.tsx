@@ -143,7 +143,7 @@ describe("Customize's tabs", () => {
     expect(second).toContain('data-testid="outposts"');
     expect(second).not.toContain('data-testid="routines"');
     expect(words(second)).toContain("This Mac Running 2 steps Online Stop");
-    const tabs = drawn(CustomizeView({ memory, routines, tab: "connections", onTab, connections: pane({ kind: "practice" }) }) as ReactNode).filter((e) => e.props.role === "tab");
+    const tabs = drawn(CustomizeView({ memory, routines, tab: "connections", onTab, connections: pane({ kind: "practice" }) })).filter((e) => e.props.role === "tab");
     expect(tabs.map((tab) => [tab.props["data-testid"], tab.props["aria-selected"]])).toEqual([["customize-tab-memory", false], ["customize-tab-connections", true]]);
     (tabs[0].props.onClick as () => void)();
     expect(onTab).toHaveBeenCalledWith("memory");

@@ -5,7 +5,7 @@ const f = vi.hoisted(() => ({
   restore: vi.fn(), loadDrafts: vi.fn(), getState: vi.fn(),
   storeSubscribe: vi.fn(() => () => {}), sessionSubscribe: vi.fn(() => () => {}),
   /** The store's own start, which settles when its first reads end. */
-  resumed: Promise.resolve() as Promise<void>,
+  resumed: Promise.resolve(),
   /** The rows the sessions store lists, and which of them still wait for a place. */
   list: [] as { id: string; agent?: string; cwd?: string; startedAt?: number; view?: string; status?: string }[],
   waiting: new Set<string>(),
@@ -66,7 +66,7 @@ it("consumes a durable update marker by restoring every saved session in manual 
   // this boot's snapshot (the sessions the mocked store lists, none) replaced the old one, and only after that did the marker go
   expect(parseResume(values.get(RESUME_KEY) ?? null)?.sessions).toEqual([]);
   expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(false);
-  expect(storage.setItem.mock.invocationCallOrder.at(-1)!).toBeLessThan(storage.removeItem.mock.invocationCallOrder[0]!);
+  expect(storage.setItem.mock.invocationCallOrder.at(-1)!).toBeLessThan(storage.removeItem.mock.invocationCallOrder[0]);
 });
 
 it.each(["refuses", "discards"] as const)("keeps the update marker when the storage %s this boot's snapshot, so the next boot starts nothing either (item 259)", async (failure) => {
@@ -351,7 +351,7 @@ it("keeps no draft in the stored snapshot after a deliberate sign-out, before th
   values.set(RESUME_KEY, JSON.stringify({ ...snap, leftOut: ["kami"], unsent: { kami: "a file's words" }, shop: "shop-a", others: { "shop-b": { drafts: { kami: "b's words" } } } }));
   const boot = await import("./resumeBoot");
   boot.forgetResumeDrafts();
-  const kept = parseResume(values.get(RESUME_KEY)!)!;
+  const kept = parseResume(values.get(RESUME_KEY))!;
   expect(kept.drafts).toEqual({});
   expect(kept).not.toHaveProperty("leftOut");
   expect(kept).not.toHaveProperty("unsent");
@@ -370,14 +370,14 @@ it("writes no draft of the last snapshot again for the team a sign-out emptied, 
   const boot = await import("./resumeBoot");
   void boot.bootResume();
   await vi.waitFor(() => expect(f.storeSubscribe).toHaveBeenCalled());
-  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({ kami: "Unsent words" });
+  expect(parseResume(values.get(RESUME_KEY))!.drafts).toEqual({ kami: "Unsent words" });
   // the sign-out: the draft store is empty, and the team goes with the session
   f.mine = {};
   f.getState.mockReturnValue({ ...f.getState(), bots: [] });
   boot.forgetResumeDrafts();
-  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({});
+  expect(parseResume(values.get(RESUME_KEY))!.drafts).toEqual({});
   boot.saveResumeNow();
-  expect(parseResume(values.get(RESUME_KEY)!)!.drafts).toEqual({});
+  expect(parseResume(values.get(RESUME_KEY))!.drafts).toEqual({});
 });
 
 it("removes a stored snapshot it cannot write again without its drafts, rather than keep them for the next boot", async () => {

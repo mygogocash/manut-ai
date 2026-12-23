@@ -635,7 +635,7 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     const moreChats = await goToMore(false);
     const firstRow = within(moreChats).getAllByTestId("more-cloud-chat")[0]!;
     fireEvent.click(within(firstRow).getByRole("button", { name: "Actions for Restock jasmine rice" }));
-    const removeBtn = within(firstRow).getByTestId("more-chat-remove") as HTMLButtonElement;
+    const removeBtn = within(firstRow).getByTestId<HTMLButtonElement>("more-chat-remove");
     removeBtn.focus();
     expect(document.activeElement).toBe(removeBtn);
 

@@ -122,26 +122,26 @@ describe("Practice adding a sign-in and choosing who may use one", () => {
 
   it("changes who may use a sign-in, and nothing else about it, by the vault's rule for members", async () => {
     const { rt } = await open();
-    const before = (await rt.request("connections.list", {})).signIns[1]!;
+    const before = (await rt.request("connections.list", {})).signIns[1];
     const { signIn } = await rt.request("connections.members", { shop: OWN_SHOP, signIn: "practice-signin-carrier", members: ["nam", "kit"] });
     expect(signIn).toEqual({ ...before, members: ["nam", "kit"] });
     for (const members of [[], ["buddy"], ["nam", "nam"]]) {
       expect(await refusal(rt.request("connections.members", { shop: OWN_SHOP, signIn: "practice-signin-carrier", members })), JSON.stringify(members)).toBe("invalid_members");
     }
     expect(await refusal(rt.request("connections.members", { shop: OWN_SHOP, signIn: "nowhere", members: ["nam"] }))).toBe("sign_in_not_found");
-    expect((await rt.request("connections.list", {})).signIns[1]!.members).toEqual(["nam", "kit"]);
+    expect((await rt.request("connections.list", {})).signIns[1].members).toEqual(["nam", "kit"]);
   });
 
   it("renames a sign-in's site, and nothing else about it, by the vault's rule for a name", async () => {
     const { rt } = await open();
-    const before = (await rt.request("connections.list", {})).signIns[1]!;
+    const before = (await rt.request("connections.list", {})).signIns[1];
     const { signIn } = await rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier", site: "  Parcels  " });
     expect(signIn).toEqual({ ...before, site: "Parcels" });
     for (const site of ["", "   ", "x".repeat(81), "a\nb"]) {
       expect(await refusal(rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier", site })), JSON.stringify(site)).toBe("invalid_site");
     }
     expect(await refusal(rt.request("connections.renameSignIn", { shop: OWN_SHOP, signIn: "nowhere", site: "x" }))).toBe("sign_in_not_found");
-    expect((await rt.request("connections.list", {})).signIns[1]!.site).toBe("Parcels");
+    expect((await rt.request("connections.list", {})).signIns[1].site).toBe("Parcels");
   });
 
   it("refuses both at Noi Photography, where the person helps, as the API refuses a helper's session", async () => {
@@ -186,7 +186,7 @@ describe("Practice changing a sign-in's account or addresses, and removing one",
 
   it("takes a new account and addresses with the password typed again, mending a refused sign-in, and keeps the password nowhere", async () => {
     const { rt, host } = await open();
-    const before = (await rt.request("connections.list", {})).signIns[1]!;
+    const before = (await rt.request("connections.list", {})).signIns[1];
     const { signIn } = await rt.request("connections.change", { shop: OWN_SHOP, signIn: "practice-signin-carrier",
       origins: ["https://portal.carrier.example"], username: "northlight", password: PASSWORD });
     expect(signIn).toEqual({ ...before, origins: ["https://portal.carrier.example"], username: "northlight", state: "working", passwordSetAt: T0,
@@ -197,7 +197,7 @@ describe("Practice changing a sign-in's account or addresses, and removing one",
 
   it("takes addresses away without the password, keeping whether it works and when its password was set", async () => {
     const { rt } = await open();
-    const before = (await rt.request("connections.list", {})).signIns[0]!;
+    const before = (await rt.request("connections.list", {})).signIns[0];
     const { signIn } = await change(rt, { origins: [SHOPEE.origins[1]] });
     expect(signIn).toEqual({ ...before, origins: [SHOPEE.origins[1]] });
   });

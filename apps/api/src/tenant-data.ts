@@ -81,7 +81,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const failed: string[] = [];
   const indexResp = await tenantCall(env, tenant, `/index?${query}`);
   if (!indexResp.ok) failed.push("index");
-  const index = (indexResp.ok ? await indexResp.json() : {}) as { taskIds?: string[] };
+  const index: { taskIds?: string[] } = indexResp.ok ? await indexResp.json<{ taskIds?: string[] }>() : {};
   const tasks: unknown[] = [];
   for (const id of index.taskIds ?? []) {
     const stub = env.TASK.get(env.TASK.idFromName(id));
@@ -93,21 +93,21 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     new Request(`https://cred/connections?${query}`, { headers }),
   );
   if (!credResp.ok) failed.push("connections");
-  const connections = (credResp.ok ? await credResp.json() : {}) as { connections?: unknown[] };
+  const connections: { connections?: unknown[] } = credResp.ok ? await credResp.json<{ connections?: unknown[] }>() : {};
   // The vault's site sign-ins and the outposts that type them (sign-in-vault.ts), as the operator lists them: never a
   // password, a credential or its digest.
   const signInsResp = await credStub(env, tenant).fetch(new Request("https://cred/sign-ins", { headers }));
   if (!signInsResp.ok) failed.push("signIns");
-  const signIns = (signInsResp.ok ? await signInsResp.json() : {}) as { signIns?: unknown[] };
+  const signIns: { signIns?: unknown[] } = signInsResp.ok ? await signInsResp.json<{ signIns?: unknown[] }>() : {};
   const outpostsResp = await credStub(env, tenant).fetch(new Request("https://cred/outposts", { headers }));
   if (!outpostsResp.ok) failed.push("outposts");
-  const outposts = (outpostsResp.ok ? await outpostsResp.json() : {}) as { outposts?: unknown[] };
+  const outposts: { outposts?: unknown[] } = outpostsResp.ok ? await outpostsResp.json<{ outposts?: unknown[] }>() : {};
   const consentResp = await tenantCall(env, tenant, `/consent?${query}`);
   if (!consentResp.ok) failed.push("consent");
   const consent: unknown = consentResp.ok ? await consentResp.json() : null;
   const attentionResp = await tenantCall(env, tenant, `/attention?${query}`);
   if (!attentionResp.ok) failed.push("attention");
-  const attention = (attentionResp.ok ? await attentionResp.json() : {}) as { items?: unknown[] };
+  const attention: { items?: unknown[] } = attentionResp.ok ? await attentionResp.json<{ items?: unknown[] }>() : {};
   // Manut AI pilot records: the shop, its customers' messages, replies and
   // payments. Empty for every tenant that is not a pilot shop.
   const pilotResp = await tenantCall(env, tenant, `/pilot/export?${query}`);
@@ -142,23 +142,23 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   // (artifact-store.ts).
   const artifactsResp = await tenantCall(env, tenant, `/artifacts/export?${query}`, { headers: { "x-artifacts": "1" } });
   if (!artifactsResp.ok) failed.push("artifacts");
-  const artifacts = (artifactsResp.ok ? await artifactsResp.json() : {}) as { artifacts?: unknown[] };
+  const artifacts: { artifacts?: unknown[] } = artifactsResp.ok ? await artifactsResp.json<{ artifacts?: unknown[] }>() : {};
   // What the team made and the app keeps: every page and sheet with what it holds (made-store.ts, item 237q2).
   const madeResp = await tenantCall(env, tenant, `/made/export?${query}`, { headers: { "x-made": "1" } });
   if (!madeResp.ok) failed.push("made");
-  const made = (madeResp.ok ? await madeResp.json() : {}) as { made?: unknown[] };
+  const made: { made?: unknown[] } = madeResp.ok ? await madeResp.json<{ made?: unknown[] }>() : {};
   // Buddy's chat with the owner: every thread, newest first, with every message, oldest first (chat-store.ts).
   const chatResp = await tenantCall(env, tenant, `/chat/export?${query}`);
   if (!chatResp.ok) failed.push("chat");
-  const chat = (chatResp.ok ? await chatResp.json() : {}) as { threads?: unknown[]; model?: string | null };
+  const chat: { threads?: unknown[]; model?: string | null } = chatResp.ok ? await chatResp.json<{ threads?: unknown[]; model?: string | null }>() : {};
   // Its chat links: every copy still kept, open or ended, with its messages, and never the link itself (chat-link-store.ts).
   const chatLinksResp = await tenantCall(env, tenant, `/chat-links/export?${query}`, { headers: { "x-chat-links": "1" } });
   if (!chatLinksResp.ok) failed.push("chatLinks");
-  const chatLinks = (chatLinksResp.ok ? await chatLinksResp.json() : {}) as { links?: unknown[] };
+  const chatLinks: { links?: unknown[] } = chatLinksResp.ok ? await chatLinksResp.json<{ links?: unknown[] }>() : {};
   // Manut's update feed: every post kept, newest first, which holds only counts, ids and times (update-store.ts).
   const updatesResp = await tenantCall(env, tenant, `/updates/export?${query}`);
   if (!updatesResp.ok) failed.push("updates");
-  const updates = (updatesResp.ok ? await updatesResp.json() : {}) as { posts?: unknown[] };
+  const updates: { posts?: unknown[] } = updatesResp.ok ? await updatesResp.json<{ posts?: unknown[] }>() : {};
   // The owner's switch for Manut's daily summary: on or off, its hour, zone and language (summary-store.ts).
   const summaryResp = await tenantCall(env, tenant, `/summary?${query}`);
   if (!summaryResp.ok) failed.push("dailySummary");
@@ -172,12 +172,12 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const answerStyle: unknown = answerStyleResp.ok ? await answerStyleResp.json() : null;
   const schedResp = await scheduleStub(env, tenant).fetch(new Request("https://schedules/schedules", { headers }));
   if (!schedResp.ok) failed.push("schedules");
-  const schedules = (schedResp.ok ? await schedResp.json() : {}) as { schedules?: unknown[] };
+  const schedules: { schedules?: unknown[] } = schedResp.ok ? await schedResp.json<{ schedules?: unknown[] }>() : {};
   const tombResp = await tenantCall(env, tenant, `/tombstone?${query}`);
   if (!tombResp.ok) failed.push("tombstone");
-  const tomb = (tombResp.ok ? await tombResp.json() : {}) as {
-    tombstone?: { deletedAt: string } | null;
-  };
+  const tomb: { tombstone?: { deletedAt: string } | null } = tombResp.ok
+    ? await tombResp.json<{ tombstone?: { deletedAt: string } | null }>()
+    : {};
   if (failed.length > 0) {
     return json({ error: "export_incomplete", failed }, 500);
   }
@@ -227,7 +227,7 @@ export async function tenantPrune(env: TenantDataEnv, tenant: string, nowMs: num
   if (!indexResp.ok) {
     return json({ error: "prune_incomplete", tasksPruned: 0, failed: ["index-read"] }, 500);
   }
-  const index = (await indexResp.json()) as { taskIds?: string[] };
+  const index = await indexResp.json<{ taskIds?: string[] }>();
   let tasksPruned = 0;
   let attemptsPruned = 0;
   let actionsPruned = 0;
@@ -245,12 +245,12 @@ export async function tenantPrune(env: TenantDataEnv, tenant: string, nowMs: num
     if (response.ok) {
       // Same rule as the wipe above: a planted foreign task answers notOwned
       // and is left for its real owner, neither pruned nor a failure.
-      const counts = (await response.json()) as {
+      const counts = await response.json<{
         attemptsPruned?: number;
         actionsPruned?: number;
         lookupPending?: number;
         notOwned?: unknown;
-      };
+      }>();
       if (!counts.notOwned) {
         tasksPruned++;
         attemptsPruned += typeof counts.attemptsPruned === "number" ? counts.attemptsPruned : 0;
@@ -274,7 +274,7 @@ export async function tenantPrune(env: TenantDataEnv, tenant: string, nowMs: num
     body: JSON.stringify({ tenant, nowMs }),
   });
   if (pilotResp.ok) {
-    const counts = (await pilotResp.json()) as { messagesPruned?: unknown };
+    const counts = await pilotResp.json<{ messagesPruned?: unknown }>();
     messagesPruned = typeof counts.messagesPruned === "number" ? counts.messagesPruned : 0;
   } else {
     failed.push("pilot");
@@ -334,7 +334,7 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
   if (!indexResp.ok) {
     return json({ error: "wipe_incomplete", tasksWiped: 0, failed: ["index-read"] }, 500);
   }
-  const index = (await indexResp.json()) as { taskIds?: string[] };
+  const index = await indexResp.json<{ taskIds?: string[] }>();
   // The session wipe removes the membership index, so keep the companies before any data is deleted.
   // Pruning belongs here so every trusted deletion caller clears the surviving companies' task lists.
   const snapshotMembers = await authCall(env, `/memberships?tenant=${encodeURIComponent(tenant)}`);
@@ -397,8 +397,8 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
   if (failed.length > 0 || !credResp) {
     return json({ error: "wipe_incomplete", tasksWiped, failed, ...googleCounts }, 500);
   }
-  const connections = (await credResp.json()) as { connectionsWiped?: number };
-  const sched = (await schedResp.json()) as { schedulesWiped?: number; occurrencesWiped?: number };
+  const connections = await credResp.json<{ connectionsWiped?: number }>();
+  const sched = await schedResp.json<{ schedulesWiped?: number; occurrencesWiped?: number }>();
   // Sessions before the tombstone: a live session must never survive its
   // tenant's deletion. The tombstone goes last of the data (TenantObject
   // below); if it fails, the surviving index keeps every remaining task
@@ -411,7 +411,7 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
   if (!authResp.ok) {
     return json({ error: "wipe_incomplete", tasksWiped, failed: ["sessions"], ...googleCounts }, 500);
   }
-  const auth = (await authResp.json()) as { sessionsWiped?: number };
+  const auth = await authResp.json<{ sessionsWiped?: number }>();
   const tenantResp = await tenantCall(env, tenant, "/tenant-wipe", {
     method: "POST",
     headers: { "content-type": "application/json", "x-wipe": "1" },
@@ -420,7 +420,7 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
   if (!tenantResp.ok) {
     return json({ error: "wipe_incomplete", tasksWiped, failed: ["index"], ...googleCounts }, 500);
   }
-  const wiped = (await tenantResp.json()) as { deletedAt?: string };
+  const wiped = await tenantResp.json<{ deletedAt?: string }>();
   // Last of all, the shop leaves the operator's list (the order above says why). If this fails, the data is gone
   // but the shop stays listed as deleting, and the same request removes it.
   const registryResp = await authCall(env, `/pilot-shops?tenant=${encodeURIComponent(tenant)}`, {
@@ -481,7 +481,7 @@ async function revokeGoogle(env: TenantDataEnv & GoogleEnv, tenant: string, fetc
       await response.body?.cancel();
       return { listed: false, revoked: 0, notRevoked: 0 };
     }
-    const { connections } = (await response.json()) as { connections?: { id?: unknown; provider?: unknown }[] };
+    const { connections } = await response.json<{ connections?: { id?: unknown; provider?: unknown }[] }>();
     ids = (connections ?? []).filter((one) => one.provider === GOOGLE_PROVIDER && typeof one.id === "string")
       .map((one) => one.id as string);
   } catch {

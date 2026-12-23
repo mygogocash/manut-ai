@@ -121,7 +121,7 @@ export function useSplitKeys(wrap: RefObject<HTMLElement | null>, id: string, on
 export function useDimStyle(): CSSProperties {
   const get = () => readTermSettings().dimUnfocused;
   const dim = useSyncExternalStore(onTermSettings, get, get);
-  return { ["--pane-dim" as string]: String(dim) } as CSSProperties;
+  return { ["--pane-dim" as string]: String(dim) };
 }
 
 /** Keeps every split to sessions that are still listed (a closed session's pane goes; a split left alone ends). */

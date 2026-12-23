@@ -60,7 +60,7 @@ export function webRefusal(error: string): Refusal | null {
 /** The microphone's permission as the browser reports it, where it does; never a prompt. */
 async function micAccess(): Promise<Access> {
   try {
-    const p = await navigator.permissions.query({ name: "microphone" as PermissionName });
+    const p = await navigator.permissions.query({ name: "microphone" });
     return p.state === "granted" ? "allowed" : p.state === "denied" ? "denied" : "notAsked";
   } catch {
     return "notAsked";

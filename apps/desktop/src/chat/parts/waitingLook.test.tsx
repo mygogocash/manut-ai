@@ -5,7 +5,7 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Activity from "../activity/Activity.slot";
-import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
+import { initialState, reduce, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { LiveFace } from "./Typing";
 import { ANSWER_FACE } from "./faceSize";
@@ -67,7 +67,7 @@ describe("the activity line of a turn", () => {
       { event: "tool.start", bot: "agent:s1", tool_id: "t1", name: "terminal", detail: "ls" },
       ...(waits ? [{ event: "approval.request", bot: "agent:s1", request_id: "r1", title: "Run", command: "pnpm add qrcode", choices: ["once", "deny"] } as BridgeEvent] : []),
     ];
-    evs.forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 100 } as Action)));
+    evs.forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 100 })));
     expect(turnWaits(s.chats["agent:s1"])).toBe(waits);
     return s.chats["agent:s1"].items.find((i): i is ActivityItem => i.kind === "activity")!;
   };
@@ -87,7 +87,7 @@ describe("the activity line of a turn", () => {
     [
       { event: "turn.start", bot: "agent:s1" },
       { event: "tool.start", bot: "agent:s1", tool_id: "t1", name: "delegate_task", detail: "Count lines of b.txt" },
-    ].forEach((ev, i) => (s = reduce(s, { type: "event", ev: ev as BridgeEvent, now: T0 + i * 100 } as Action)));
+    ].forEach((ev, i) => (s = reduce(s, { type: "event", ev: ev as BridgeEvent, now: T0 + i * 100 })));
     const item = s.chats["agent:s1"].items.find((i): i is ActivityItem => i.kind === "activity")!;
     const html = renderToString(<Activity bot="agent:s1" item={item} live waiting={false} />);
     expect(html).toContain("ui-spin");
@@ -112,7 +112,7 @@ describe("the activity line of a turn", () => {
       { event: "turn.start", bot: "kami" },
       { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "ls" },
       { event: "approval.request", bot: "kami", request_id: "r1", title: "Run", command: "rm x", choices: ["once", "deny"] },
-    ].forEach((ev, i) => (s = reduce(s, { type: "event", ev: ev as BridgeEvent, now: T0 + i * 100 } as Action)));
+    ].forEach((ev, i) => (s = reduce(s, { type: "event", ev: ev as BridgeEvent, now: T0 + i * 100 })));
     const chat = s.chats.kami;
     expect(liveFaceRow(chat.items as never, chat.turn, false)).toBe("activity");
     expect(turnWaits(chat)).toBe(true);

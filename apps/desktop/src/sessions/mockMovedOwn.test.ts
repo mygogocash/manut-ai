@@ -15,7 +15,7 @@ afterEach(() => vi.useRealTimers());
 
 function setup(extra: Record<string, unknown> = {}) {
   const g = { __manutBranches: { [MOCK_MOVED_ROOT]: "main" }, __manutMockTaken: [] as string[], __manutSessionCalls: [] as MockCall[], ...extra } as Record<string, unknown>;
-  return { g, h: new MockHost(g as never) };
+  return { g, h: new MockHost(g) };
 }
 
 /** The lane's agent is started in its folder and asked `text`, and the clock runs on until it has answered. */
@@ -113,12 +113,12 @@ describe("what counts as a lane's own work, and what goes with it", () => {
     await asks(h, lane.dir, "/subedit");
     const sides = await readSides(h, lane.dir, ["README.md"], "main", lane.branch);
     expect(sides).toHaveLength(1);
-    expect(sides![0]!.path).toBe("README.md");
+    expect(sides![0].path).toBe("README.md");
     // each side is something to draw: one removed and one added line, not an empty area
-    for (const side of [sides![0]!.theirs, sides![0]!.ours]) expect([side.added, side.removed]).toEqual([1, 1]);
+    for (const side of [sides![0].theirs, sides![0].ours]) expect([side.added, side.removed]).toEqual([1, 1]);
     // the canvas's own file keeps the canvas's text, and calc.py (which main did not change) is not a file that needs both changes
     const checkout = await readSides(h, MOCK_MOVED_ROOT, ["src/checkout.tsx"], "main");
-    expect(checkout![0]!.ours.added).toBe(6);
+    expect(checkout![0].ours.added).toBe(6);
     expect(await readSides(h, lane.dir, ["calc.py"], "main", lane.branch)).toEqual([]);
   });
 

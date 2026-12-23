@@ -82,7 +82,7 @@ export function createWindowDraft(scope: number, session: string, storage: Draft
       if (!storage) return false;
       const kept = load(storage);
       kept[key] = { text: text.slice(0, WINDOW_DRAFT_CHARS), at: now() };
-      const keys = Object.keys(kept).sort((a, b) => kept[a]!.at - kept[b]!.at);
+      const keys = Object.keys(kept).sort((a, b) => kept[a].at - kept[b].at);
       for (const old of keys.slice(0, Math.max(0, keys.length - WINDOW_DRAFTS))) delete kept[old];
       return save(kept);
     },

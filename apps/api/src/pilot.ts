@@ -225,7 +225,7 @@ export async function readAction(env: PilotEnv, tenant: string, taskId: string, 
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`action_read_${response.status}`);
   }
-  return (await response.json()) as ActionProposalJSON;
+  return await response.json<ActionProposalJSON>();
 }
 
 type SettledBy = { decidedBy: string; role: string; decidedAt: number };
@@ -242,7 +242,7 @@ async function settledBy(env: PilotEnv, claim: ApprovalClaim): Promise<SettledBy
       await response.body?.cancel();
       return null;
     }
-    const record = ((await response.json()) as { record?: ApprovalRecord }).record;
+    const record = (await response.json<{ record?: ApprovalRecord }>()).record;
     if (record?.status !== "decided") return null;
     const { decidedBy, role, decidedAt } = record.decision;
     return typeof decidedBy === "string" && typeof role === "string" && typeof decidedAt === "number"
@@ -263,7 +263,7 @@ async function helperName(env: PilotEnv, tenant: string, helperId: string): Prom
       await response.body?.cancel();
       return undefined;
     }
-    const names = ((await response.json()) as { names?: Record<string, unknown> }).names;
+    const names = (await response.json<{ names?: Record<string, unknown> }>()).names;
     const name = names && Object.hasOwn(names, helperId) ? names[helperId] : undefined;
     return typeof name === "string" && name ? name : undefined;
   } catch {
@@ -284,7 +284,7 @@ async function shopConsent(env: PilotEnv, tenant: string): Promise<boolean> {
 export async function readShop(env: PilotEnv, tenant: string): Promise<PilotShopRecord | null> {
   const response = await tenantCall(env, tenant, `/pilot/shop?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return null;
-  return ((await response.json()) as { shop: PilotShopRecord }).shop;
+  return (await response.json<{ shop: PilotShopRecord }>()).shop;
 }
 
 /// A write to the shop's pilot records (pilot-store.ts), with the Worker's `x-pilot` header. Stripe's payments use it too
@@ -495,11 +495,11 @@ async function loadView(env: PilotEnv, claim: ApprovalClaim): Promise<{ view: Ap
     settledBy(env, claim),
   ]);
   if (!action || !contextResponse.ok) return null;
-  const context = (await contextResponse.json()) as {
+  const context = await contextResponse.json<{
     shop: PilotShopRecord | null;
     reply: PilotReplyRecord | null;
     message: InboundMessage | null;
-  };
+  }>();
   if (!context.shop || !context.reply || context.reply.taskId !== claim.taskId) return null;
   // A reply decided from a session has no time on the pilot's reply record, and a declined one none on its action, so
   // the settled request's time is the last word.
@@ -607,7 +607,7 @@ async function decideByLink(
     await decided.body?.cancel().catch(() => undefined);
     return json({ error: "decision_unavailable" }, 503);
   }
-  const settled = (await decided.json()) as { result: DecideResult; action: ActionProposalJSON };
+  const settled = await decided.json<{ result: DecideResult; action: ActionProposalJSON }>();
   if (!settled.result.ok) {
     // Lost a race with another decision on the same reply.
     if (settled.result.refused === "already_decided") return raced(env, claim);
@@ -715,7 +715,7 @@ async function loadDeletion(env: PilotEnv, claim: DeletionClaim): Promise<Loaded
   const response = await authCall(env, `/pilot-deletions/confirmation?tenant=${encodeURIComponent(claim.tenant)}` +
     `&id=${encodeURIComponent(claim.confirmationId)}`);
   if (!response.ok) throw new Error(`deletion_read_${response.status}`);
-  return asLoaded((await response.json()) as StoredDeletion, claim);
+  return asLoaded(await response.json<StoredDeletion>(), claim);
 }
 
 /// When the shop's data was deleted by the deletion this confirmation started:
@@ -728,7 +728,7 @@ async function deletionFinishedAt(env: PilotEnv, tenant: string, deletion: Pilot
   if (deletion?.deletedAt) return deletion.deletedAt;
   const response = await tenantCall(env, tenant, `/tombstone?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) throw new Error(`tombstone_read_${response.status}`);
-  const { tombstone } = (await response.json()) as { tombstone: { deletedAt?: unknown } | null };
+  const { tombstone } = await response.json<{ tombstone: { deletedAt?: unknown } | null }>();
   return typeof tombstone?.deletedAt === "string" ? tombstone.deletedAt : null;
 }
 
@@ -747,8 +747,8 @@ async function deletionLinkState(env: PilotEnv, loaded: LoadedDeletion, nowMs: n
 async function liveGoes(env: PilotEnv, tenant: string): Promise<DeletionGoes | null> {
   const response = await tenantCall(env, tenant, `/pilot/summary?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) throw new Error(`summary_read_${response.status}`);
-  const summary = (await response.json()) as { shop: PilotShopRecord | null; messages: number; replies: number;
-    payments: number };
+  const summary = await response.json<{ shop: PilotShopRecord | null; messages: number; replies: number;
+    payments: number }>();
   if (!summary.shop) return null;
   return {
     messages: summary.messages,
@@ -849,7 +849,7 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
       decidedBy: askedBy ?? "owner-link" }),
   });
   if (!response.ok) return json({ error: "decision_unavailable" }, 503);
-  const decided = (await response.json()) as DecidedConfirmation;
+  const decided = await response.json<DecidedConfirmation>();
   const loaded = asLoaded(decided, claim);
   if (!loaded) return json({ error: "link_invalid" }, 404);
   if (!decided.result.ok) {
@@ -945,7 +945,7 @@ async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: F
     const proposed = await proposeReply(env, shop, body, flags, actor);
     // Told only once the reply is proposed and its answer built, so a listener can never delay or fail it.
     if (proposed.ok && events.replyProposed) {
-      const { actionId } = (await proposed.clone().json()) as { actionId: string };
+      const { actionId } = await proposed.clone().json<{ actionId: string }>();
       events.replyProposed(shop.tenant, actionId);
     }
     return proposed;
@@ -975,7 +975,7 @@ export async function noShop(env: PilotEnv, tenant: string): Promise<Response> {
 async function readDeletionState(env: PilotEnv, tenant: string): Promise<StoredDeletion | null> {
   const response = await authCall(env, `/pilot-deletions?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return null;
-  return (await response.json()) as StoredDeletion;
+  return await response.json<StoredDeletion>();
 }
 
 /// The shop's deletion when one has started and not finished: a shop that never went live is wiped as its deletion is
@@ -992,7 +992,7 @@ function unfinishedDeletion({ deletion, confirmation }: StoredDeletion): PilotDe
 async function isRegistered(env: PilotEnv, tenant: string): Promise<boolean | null> {
   const response = await authCall(env, `/pilot-shops?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return null;
-  return ((await response.json()) as { registered?: unknown }).registered === true;
+  return (await response.json<{ registered?: unknown }>()).registered === true;
 }
 
 /// `POST /v1/admin/pilot/deletions` for a tenant with no shop record. A deletion can stop after it has removed the
@@ -1136,7 +1136,7 @@ async function askOwner(env: PilotEnv, shop: PilotShopRecord, ctx: ExecutionCont
     body: JSON.stringify({ tenant: shop.tenant, name: shop.name, deletedBy: await operatorIdentity(ctx), detail }),
   });
   if (!response.ok) return json({ error: "audit_unavailable" }, 503);
-  const opened = (await response.json()) as OpenedConfirmation;
+  const opened = await response.json<OpenedConfirmation>();
   if (opened.outcome === "approved") return (await wipeShop(env, opened.deletion)).response;
   // A new confirmation is a new request; asking again while one waits only answers its link again.
   if (opened.outcome === "opened") {
@@ -1163,7 +1163,7 @@ async function askOwner(env: PilotEnv, shop: PilotShopRecord, ctx: ExecutionCont
 async function wipeShop(env: PilotEnv, record: PilotDeletionRecord): Promise<{ response: Response; record: PilotDeletionRecord }> {
   const wiped = await tenantDelete(env, record.tenant);
   if (!wiped.ok) return { response: wiped, record };
-  const summary = (await wiped.json()) as Record<string, unknown>;
+  const summary = await wiped.json<Record<string, unknown>>();
   const counts = Object.fromEntries(Object.entries(summary).filter((entry): entry is [string, number] =>
     typeof entry[1] === "number"));
   const deletedAt = typeof summary.deletedAt === "string" ? summary.deletedAt : new Date().toISOString();
@@ -1236,7 +1236,7 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
     body: JSON.stringify({ tenant, name: shop.name, deletedBy: null, askedBy: accountId, detail }),
   });
   if (!opening.ok) return { ok: false, error: "audit_unavailable" };
-  const opened = (await opening.json()) as OpenedConfirmation;
+  const opened = await opening.json<OpenedConfirmation>();
   const confirmationId = opened.confirmation.request.id;
   if (opened.outcome === "approved") return claimedWipe(env, tenant, accountId, confirmationId, opened.deletion);
   // Claimed before anything goes to the shop's log or is decided, so a claim refused in this moment leaves only the
@@ -1253,7 +1253,7 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
     body: JSON.stringify({ tenant, id: confirmationId, approve: true, role: "owner", decidedBy: accountId }),
   });
   if (!deciding.ok) return { ok: false, error: "decision_unavailable" };
-  const decided = (await deciding.json()) as DecidedConfirmation;
+  const decided = await deciding.json<DecidedConfirmation>();
   // Another answer may have settled it a moment before: a yes is finished, anything else deletes nothing. An unlink that
   // withdrew it since the claim (item 169) is refused here as withdrawn.
   if (!decided.result.ok && !(decided.result.refused === "already_decided" && approvedDeletion(decided.confirmation))) {
@@ -1315,7 +1315,7 @@ export async function openOwnerDeletionLink(env: PilotEnv, tenant: string, accou
     await opening?.body?.cancel();
     return { ok: false, error: "audit_unavailable" };
   }
-  const opened = (await opening.json()) as OpenedConfirmation;
+  const opened = await opening.json<OpenedConfirmation>();
   if (opened.outcome === "approved") return { ok: false, error: "already_confirmed" };
   if (opened.outcome === "open" && opened.deletion.askedBy !== accountId) return { ok: false, error: "deletion_waiting" };
   const confirmationId = opened.confirmation.request.id;
@@ -1546,7 +1546,7 @@ export async function writeNewShop(env: PilotEnv, tenant: string,
 async function listShops(env: PilotEnv): Promise<Response> {
   const registry = await authCall(env, "/pilot-shops");
   if (!registry.ok) return json({ error: "shops_unavailable" }, 503);
-  const { tenants } = (await registry.json()) as { tenants: string[] };
+  const { tenants } = await registry.json<{ tenants: string[] }>();
   const shops = await Promise.all(
     tenants.map(async (tenant) => {
       const [shop, consent, stored] = await Promise.all([
@@ -1593,7 +1593,7 @@ async function shopRecord(env: PilotEnv, tenant: string): Promise<PilotShopRecor
     return null;
   }
   if (!response.ok) throw new Error(`shop_read_${response.status}`);
-  return ((await response.json()) as { shop: PilotShopRecord }).shop;
+  return (await response.json<{ shop: PilotShopRecord }>()).shop;
 }
 
 /// The shop's current owner confirmation as the console shows it, its link
@@ -1622,7 +1622,7 @@ async function shopDeletion(env: PilotEnv, tenant: string, stored: StoredDeletio
 async function listFrom(env: PilotEnv, tenant: string, path: string, field: string): Promise<Response> {
   const response = await tenantCall(env, tenant, `${path}?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return json({ error: `${field}_unavailable` }, 503);
-  const listed = (await response.json()) as Record<string, unknown>;
+  const listed = await response.json<Record<string, unknown>>();
   return json({ [field]: listed[field] ?? [] });
 }
 
@@ -1680,7 +1680,7 @@ async function connectLine(env: PilotEnv, shop: PilotShopRecord, body: Record<st
     }),
   );
   if (!stored.ok) return json({ error: "vault_unavailable" }, 503);
-  const { id: connectionId } = (await stored.json()) as { id: string };
+  const { id: connectionId } = await stored.json<{ id: string }>();
   const revoke = (id: string) =>
     vault
       .fetch(new Request(`https://cred/connections/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "x-tenant": tenant } }))
@@ -1705,7 +1705,7 @@ async function connectLine(env: PilotEnv, shop: PilotShopRecord, body: Record<st
     await revoke(connectionId);
     return json({ error: "shop_unavailable" }, 503);
   }
-  const { previous } = (await pointed.json()) as { previous: string | null };
+  const { previous } = await pointed.json<{ previous: string | null }>();
   if (previous && previous !== connectionId) await revoke(previous);
   return json({ connectionId, webhookUrl: `${publicOrigin}/v1/inbound/line/${connectionId}` });
 }
@@ -1788,7 +1788,7 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
     await messageResponse.body?.cancel().catch(() => undefined);
     return json({ error: "message_unavailable" }, 503);
   }
-  const { message } = (await messageResponse.json()) as { message: InboundMessage };
+  const { message } = await messageResponse.json<{ message: InboundMessage }>();
   if (!shop.lineConnectionId || message.connectionId !== shop.lineConnectionId) {
     return json({ error: "connection_changed" }, 409);
   }
@@ -1796,7 +1796,7 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
     new Request(`https://cred/connections/${encodeURIComponent(message.connectionId)}`, { headers: { "x-tenant": tenant } }),
   );
   if (!metaResponse.ok) return json({ error: "connection_unavailable" }, 409);
-  const meta = (await metaResponse.json()) as { provider?: unknown; accountId?: unknown; resourceIds?: unknown; grantRevision?: unknown };
+  const meta = await metaResponse.json<{ provider?: unknown; accountId?: unknown; resourceIds?: unknown; grantRevision?: unknown }>();
   const botUserId = Array.isArray(meta.resourceIds) ? meta.resourceIds[0] : undefined;
   if (meta.provider !== "line" || !bounded(meta.accountId) || typeof botUserId !== "string" ||
       !Number.isInteger(meta.grantRevision)) {
@@ -1830,7 +1830,7 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
     }),
   );
   if (!proposed.ok) return json(await proposed.json().catch(() => ({ error: "propose_failed" })), proposed.status);
-  const action = (await proposed.json()) as ActionProposalJSON;
+  const action = await proposed.json<ActionProposalJSON>();
   // Without this record the broker refuses to send the reply, so a failure
   // here leaves an inert proposal and no link.
   const bound = await pilotWrite(env, tenant, "/pilot/replies", {
@@ -1901,7 +1901,7 @@ async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
     shopRecord(env, tenant).catch(() => undefined),
   ]);
   if (!response.ok) return json({ error: "actions_unavailable" }, 503);
-  const { replies } = (await response.json()) as { replies: PilotReplyRecord[] };
+  const { replies } = await response.json<{ replies: PilotReplyRecord[] }>();
   // A card is shown only when it was for the owner linked now (owner-line-store.ts): one sent before an unlink or to the
   // owner before is no card for this one, so the console offers to send it instead. When the shop cannot be read, no card
   // is shown, and sending one answers it as it stands.
@@ -1966,7 +1966,7 @@ async function recordPayment(env: PilotEnv, shop: PilotShopRecord, body: Record<
     actor,
   });
   if (!recorded.ok) return json({ error: "payment_unavailable" }, 503);
-  return json(((await recorded.json()) as { payment: Payment }).payment);
+  return json((await recorded.json<{ payment: Payment }>()).payment);
 }
 
 // ---------------------------------------------------------------------------
@@ -1996,7 +1996,7 @@ async function recordSubscriptionPayment(env: PilotEnv, shop: PilotShopRecord, b
   });
   if (recorded.status === 409) return json({ error: "slip_already_recorded" }, 409);
   if (!recorded.ok) return json({ error: "payment_unavailable" }, 503);
-  return json(((await recorded.json()) as { payment: SubscriptionPayment }).payment);
+  return json((await recorded.json<{ payment: SubscriptionPayment }>()).payment);
 }
 
 /// `POST /v1/admin/pilot/gate/cohort` with exactly `{ tenant, counted }`: an operator adds a shop its owner made to the pilot
@@ -2014,7 +2014,7 @@ async function setCohort(env: PilotEnv, shop: PilotShopRecord, body: Record<stri
     await written?.body?.cancel();
     return written?.status === 409 ? json({ error: "not_self_serve" }, 409) : json({ error: "shop_unavailable" }, 503);
   }
-  const { shop: stored } = (await written.json()) as { shop: PilotShopRecord };
+  const { shop: stored } = await written.json<{ shop: PilotShopRecord }>();
   return json({ tenant: shop.tenant, counted: stored.addedToCohortAt !== undefined });
 }
 
@@ -2039,7 +2039,7 @@ async function readGate(env: PilotEnv): Promise<Response> {
     await registry.body?.cancel();
     return json({ error: "gate_unavailable" }, 503);
   }
-  const { tenants } = (await registry.json()) as { tenants: string[] };
+  const { tenants } = await registry.json<{ tenants: string[] }>();
   const reads = await Promise.all(tenants.map((tenant) =>
     gateInput(env, tenant).then((input) => ({ tenant, ok: true as const, input }), () => ({ tenant, ok: false as const }))));
   const confirmed = await readConfirmedDeletions(env);
@@ -2058,7 +2058,7 @@ async function readConfirmedDeletions(env: PilotEnv): Promise<ConfirmedDeletion[
     await response.body?.cancel();
     return null;
   }
-  return ((await response.json()) as { confirmed: ConfirmedDeletion[] }).confirmed;
+  return (await response.json<{ confirmed: ConfirmedDeletion[] }>()).confirmed;
 }
 
 /// One shop's records for the gate, or null for a registry row whose shop
@@ -2071,8 +2071,8 @@ async function gateInput(env: PilotEnv, tenant: string): Promise<GateShopInput |
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`gate_read_${response.status}`);
   }
-  const records = (await response.json()) as { shop: PilotShopRecord | null; decisions: string[];
-    subscriptionPayments: SubscriptionPayment[] };
+  const records = await response.json<{ shop: PilotShopRecord | null; decisions: string[];
+    subscriptionPayments: SubscriptionPayment[] }>();
   if (!records.shop) return null;
   const legacy = !records.shop.trialStartedAt && Boolean(records.shop.lineConnectionId);
   return {
@@ -2099,7 +2099,7 @@ async function firstLineConnection(env: PilotEnv, tenant: string): Promise<strin
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`first_connection_${response.status}`);
   }
-  const { createdAt } = (await response.json()) as { createdAt: unknown };
+  const { createdAt } = await response.json<{ createdAt: unknown }>();
   if (typeof createdAt !== "string") throw new Error("first_connection_missing");
   return createdAt;
 }

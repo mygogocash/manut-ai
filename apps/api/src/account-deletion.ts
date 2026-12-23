@@ -143,7 +143,7 @@ async function readRecord(env: AccountEnv, subject: string): Promise<AccountDele
   try {
     const response = await authCall(env, `/account-deletion?subject=${encodeURIComponent(subject)}`);
     if (!response.ok) return undefined;
-    return ((await response.json()) as { record: AccountDeletionRecord | null }).record;
+    return (await response.json<{ record: AccountDeletionRecord | null }>()).record;
   } catch {
     return undefined;
   }
@@ -185,7 +185,7 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
   if (!begun) return json({ error: "audit_unavailable" }, 503);
   if (begun.status === 409) return json({ error: "deletion_running" }, 409);
   if (!begun.ok) return json({ error: "audit_unavailable" }, 503);
-  const record = ((await begun.json()) as { record: AccountDeletionRecord }).record;
+  const record = (await begun.json<{ record: AccountDeletionRecord }>()).record;
 
   const stop = async (step: "shops" | "helping" | "account", failed: unknown): Promise<Response> => {
     await authWrite(env, "/account-deletion/release", { subject: person.tenant });
@@ -221,7 +221,7 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
   const notMade: string[] = [];
   for (const tenant of record.makes) {
     const done = await deleteUnfinishedMake(env, tenant, person.tenant).catch(() =>
-      ({ ok: false, error: "shop_unavailable" }) as OwnerShopDeletion);
+      ({ ok: false, error: "shop_unavailable" }));
     if (!done.ok && done.error === "not_owner_now") notMade.push(tenant);
     else if (!done.ok) return stop("shops", [tenant]);
   }
@@ -237,11 +237,11 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
   //    try at Apple. A failure at Apple is recorded and the alarm tries again: it never stops the deletion.
   const forgot = await authWrite(env, "/account-deletion/forget", { subject: person.tenant });
   if (!forgot?.ok) return stop("account", ["index"]);
-  const { pending } = (await forgot.json()) as { pending: boolean };
+  const { pending } = await forgot.json<{ pending: boolean }>();
   let apple: AppleRevokeState | undefined = person.tenant.startsWith("apple:") ? "no_token" : undefined;
   if (pending) {
     const tried = await authWrite(env, "/account-deletion/revoke", { subject: person.tenant });
-    const said = tried?.ok ? ((await tried.json()) as { apple: AppleRevokeState | "none" }).apple : "retrying";
+    const said = tried?.ok ? (await tried.json<{ apple: AppleRevokeState | "none" }>()).apple : "retrying";
     // `none`: the alarm got to it first, and the record says how it went (below).
     apple = said === "none" ? "retrying" : said;
   }
@@ -256,7 +256,7 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
   // without the makes that were not the person's to delete. Its own write failing leaves nothing of the person's: the
   // record only reads unfinished.
   const finished = await authWrite(env, "/account-deletion/finish", { subject: person.tenant, notMade });
-  if (finished?.ok) apple = ((await finished.json()) as { record: AccountDeletionRecord }).record.apple ?? apple;
+  if (finished?.ok) apple = (await finished.json<{ record: AccountDeletionRecord }>()).record.apple ?? apple;
   else await finished?.body?.cancel();
 
   const answer: AccountDeleted = {

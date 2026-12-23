@@ -114,10 +114,10 @@ export async function proposalFields(
   // one LINE user, so the owner approves nothing that LINE would refuse or
   // that reaches more than the one customer.
   if (operationType === LINE_PUSH_OPERATION &&
-      !isValidLinePushProposal({ payload, recipients: recipients as unknown[], targetResourceId })) {
+      !isValidLinePushProposal({ payload, recipients: recipients, targetResourceId })) {
     return { ok: false, error: "invalid_request" };
   }
-  const expiresAt = Date.parse(body.expiresAt as string);
+  const expiresAt = Date.parse(body.expiresAt);
   const now = Date.now();
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 30 * 24 * 3600 * 1000) {
     return { ok: false, error: "invalid_request" };
@@ -129,11 +129,11 @@ export async function proposalFields(
     targetResourceId,
     resourceScope,
     payload,
-    ...(recipients.length > 0 ? { recipients: recipients as string[] } : {}),
-    ...(attachmentHashes.length > 0 ? { attachmentHashes: attachmentHashes as string[] } : {}),
+    ...(recipients.length > 0 ? { recipients: recipients } : {}),
+    ...(attachmentHashes.length > 0 ? { attachmentHashes: attachmentHashes } : {}),
     ...(expectedTargetRevision ? { expectedTargetRevision } : {}),
     grantRevision: body.grantRevision as number,
-    expiresAt: body.expiresAt as string,
+    expiresAt: body.expiresAt,
   };
   return { ok: true, fields: { ...fields, payloadHash: await payloadHash(actionHashable(fields)) } };
 }

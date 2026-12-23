@@ -342,7 +342,7 @@ export function inNightWindow(window: AllowanceWindow, now: number): boolean {
 /// Reads the detail as an order-status claim, keeping each field only when it has the right type.
 function readDetail(detail: unknown): Partial<OrderStatusReplyDetail> | null {
   if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return null;
-  return detail as Partial<OrderStatusReplyDetail>;
+  return detail;
 }
 
 /// "21:00" to minutes after midnight, or null when it is not exactly HH:MM, as routine-rules reads it.

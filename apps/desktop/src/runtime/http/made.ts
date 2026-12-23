@@ -101,7 +101,7 @@ function bodyOf(value: unknown): MadeBody | null {
   if (!isObj(value)) return null;
   if ((value.format === "html" || value.format === "markdown") && typeof value.text === "string") return { format: value.format, text: value.text };
   if (value.format === "rows" && Array.isArray(value.rows) && value.rows.every((r) => Array.isArray(r) && r.every((c) => typeof c === "string"))) {
-    return { format: "rows", rows: value.rows as string[][] };
+    return { format: "rows", rows: value.rows };
   }
   return null;
 }

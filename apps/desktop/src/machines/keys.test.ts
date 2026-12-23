@@ -31,13 +31,13 @@ it("keeps K and the device private key only in the shell, never in page storage 
     expect(saved!.k.extractable).toBe(false);
     await expect(crypto.subtle.exportKey("raw", saved!.k)).rejects.toThrow();
     const raw = await ring.read();
-    expect(JSON.stringify(raw)).not.toContain(s.keyring.doc().machines[0]!.key);
+    expect(JSON.stringify(raw)).not.toContain(s.keyring.doc().machines[0].key);
     expect(raw!.machines[0]).not.toHaveProperty("key");
     const passkeys = shellPasskeys(ring, { origin: ORIGIN, available: true });
     await passkeys.get({ rpId: saved!.rpId, credentialId: saved!.credentialId, challenge: new Uint8Array(32), purpose: "answer" });
     expect(s.keyring.signed).toHaveLength(1);
     // A new read observes a keychain update rather than retaining K across vault calls.
-    const replacement = { ...raw!.machines[0]!, k: "08".repeat(32) };
+    const replacement = { ...raw!.machines[0], k: "08".repeat(32) };
     invoke.mockImplementationOnce(async () => JSON.stringify({ v: 1, machines: [replacement] }));
     const next = await vault.load(HOST);
     expect(next!.k).not.toBe(saved!.k);
@@ -60,7 +60,7 @@ it("saves K only through invoke, requires its bytes, and sends no private device
     const secret = new Uint8Array(32).fill(9);
     await vault.save(record!, secret);
     expect(invoke).toHaveBeenCalledWith("machine_keys_add", { machine: expect.objectContaining({ host: HOST, k: toHex(secret) }) });
-    expect(invoke.mock.calls[0]![1].machine).not.toHaveProperty("key");
+    expect(invoke.mock.calls[0][1].machine).not.toHaveProperty("key");
   } finally { s.machines.dispose(); }
 });
 

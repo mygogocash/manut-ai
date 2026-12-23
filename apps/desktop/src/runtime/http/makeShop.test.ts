@@ -60,8 +60,8 @@ describe("making a shop on the connected runtime", () => {
     expect(answer).toEqual({ shop: { id: MADE_ID, name: "Khao Hom", owner: "Dao", role: "owner" } });
     const sent = api.to("POST", "/v1/shops/new");
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.bearer).toBe("access-1");
-    expect(sent[0]!.body).toEqual({ name: "Khao Hom", ownerName: "Dao", template: "food" });
+    expect(sent[0].bearer).toBe("access-1");
+    expect(sent[0].body).toEqual({ name: "Khao Hom", ownerName: "Dao", template: "food" });
     // The owner session the API answered is kept with the sign-in, and nothing opened the shop again.
     const kept = JSON.parse(vault.value ?? "{}") as { shops?: Record<string, { role: string; accessToken: string }> };
     expect(kept.shops?.[MADE_ID]).toMatchObject({ role: "owner", accessToken: MADE_TOKEN });
@@ -88,7 +88,7 @@ describe("making a shop on the connected runtime", () => {
     const { api, rt } = setup();
     await rt.connect();
     await make(rt, { name: "Ran Pa Noi", ownerName: "Noi", template: null });
-    expect(api.to("POST", "/v1/shops/new")[0]!.body).toEqual({ name: "Ran Pa Noi", ownerName: "Noi", template: null });
+    expect(api.to("POST", "/v1/shops/new")[0].body).toEqual({ name: "Ran Pa Noi", ownerName: "Noi", template: null });
   });
 
   it("keeps each refusal's code, with plain words for it, and lists nothing", async () => {

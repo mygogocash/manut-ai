@@ -9,11 +9,13 @@
 // (`viewOnly`). A core that does not answer at boot, or refuses a save, leaves the list in the snapshot for the rest of the page's
 // life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
 import { getStore, heldDrafts, type AppState } from "../state/store";
-import { getSessions, type SessionsStore } from "../sessions/sessions";
+import { getSessions, type SessionMutation, type SessionsStore } from "../sessions/sessions";
+import type { SessionRec } from "../sessions/agents";
+import type { SessionCommand } from "../sessions/sessionTable.gen";
 import { ownOf } from "../lib/safeKey";
 import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts, type KeptBoxes } from "./drafts";
 import { draftShop, shopOf } from "./draftScope";
-import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
+import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedSession } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
 const DEBOUNCE_MS = 400;
@@ -26,8 +28,12 @@ export function holdResumeForMachineUpdate(): () => void {
   if (!live) throw new Error("resume_not_ready");
   localStorage.setItem(MACHINE_UPDATE_HOLD, "1");
   if (localStorage.getItem(MACHINE_UPDATE_HOLD) !== "1") throw new Error("resume_not_saved");
+  if (core?.mutate) void toCoreCommand(core, { kind: "set_hold", hold: true });
   saveResumeNow();
-  return () => { localStorage.removeItem(MACHINE_UPDATE_HOLD); };
+  return () => {
+    localStorage.removeItem(MACHINE_UPDATE_HOLD);
+    if (core?.mutate) void toCoreCommand(core, { kind: "set_hold", hold: false });
+  };
 }
 
 
@@ -118,6 +124,110 @@ function put(snap: ResumeSnap): { text: string; saved: Promise<boolean> | null }
   }
 }
 
+/** Send one targeted mutation to the core immediately (item 218b), serialized with snapshot saves so commands and snapshots
+ *  never land out of order and the 400 ms debounce loss window is closed. */
+function toCoreCommand(port: CoreSessionsPort, command: SessionCommand): Promise<boolean> {
+  if (!port.mutate) return Promise.resolve(false);
+  const mutate = port.mutate;
+  const at = (atFloor = Math.max(Date.now(), atFloor + 1));
+  saving = saving.then(async () => {
+    if (core !== port) return false;
+    try {
+      await mutate(at, command);
+      confirmed = null;
+      return true;
+    } catch {
+      if (core === port) fallBack();
+      return false;
+    }
+  });
+  return saving;
+}
+
+/** Serialize one `SessionRec` into the saved record shape kept by the core (`sessions.json`) and snapshots. */
+function savedSessionOf(r: SessionRec, ss: SnapshotSessions): SavedSession {
+  return {
+    id: r.id,
+    ...(r.linkId ? { linkId: r.linkId } : {}),
+    // the helper's name for the program it keeps for this row (a terminal that runs), so the next load takes it up again
+    ...(r.daemon && r.view === "terminal" && (r.status === "running" || r.status === "starting") ? { daemon: r.daemon } : {}),
+    agent: r.agent,
+    cwd: r.cwd,
+    startedAt: r.startedAt,
+    view: r.view,
+    ...(r.open ? { open: r.open } : {}),
+    // a paused one was running before the last restart and still waits for Resume
+    running: r.status === "running" || r.status === "starting" || !!r.paused,
+    ...(r.daemonKept ? { daemonKept: true } : {}),
+    ...(r.status === "draft" ? { draft: true } : {}),
+    // an issue lane still waiting for its place keeps its message, its name and its place, so the restart puts the queue back (item 259)
+    ...((q) => (q ? { queued: q } : {}))(ss.savedTaskLane(r.id)),
+    // one the terminal helper keeps in its first turn holds its place again if the restart takes it up (item 259)
+    ...(ss.savedPlaceHeld(r.id) ? { placeHeld: true as const } : {}),
+    ...(r.status === "failed" ? { failed: true } : {}),
+    ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),
+    ...(r.used ? { used: true } : {}),
+    ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
+    ...(r.error ? { error: r.error } : {}),
+    ...(r.agentSession ? { agentSession: r.agentSession } : {}),
+    ...(r.forkFrom ? { forkFrom: r.forkFrom } : {}),
+    ...(r.account ? { account: r.account } : {}),
+    ...(r.bot ? { bot: r.bot } : {}),
+    ...(r.model ? { model: r.model } : {}),
+    ...(r.title ? { title: r.title } : {}),
+    ...(r.agentTitle ? { agentTitle: r.agentTitle } : {}),
+    ...(r.modelTitle ? { modelTitle: r.modelTitle } : {}),
+    ...(r.promptTitle ? { promptTitle: r.promptTitle } : {}),
+    ...(r.mode ? { mode: r.mode } : {}),
+    ...(r.effort ? { effort: r.effort } : {}),
+    ...(r.shell ? { shell: r.shell } : {}),
+    // a lane comes back in its own folder
+    ...(r.lane ? { lane: r.lane } : {}),
+    // a workflow's lane stays careful after a restart (src/workflows/)
+    ...(r.workflow ? { workflow: r.workflow } : {}),
+    // and at its workflow's own level, under the project's dial (item 273)
+    ...(r.workflow && r.workflowLevel ? { workflowLevel: r.workflowLevel } : {}),
+    // the Helpers switch stays as the person left it (item 102e)
+    ...(r.helpers ? { helpers: true as const } : {}),
+    // the "Kit may reach" list stays as the person left it (item 102k)
+    ...(r.reach?.length ? { reach: r.reach } : {}),
+    // Continue with's links both ways, and a continued chat's model still to set (item 97)
+    ...(r.continuedFrom ? { continuedFrom: r.continuedFrom } : {}),
+    ...(r.continuedIn ? { continuedIn: r.continuedIn } : {}),
+    ...(r.modelWant ? { modelWant: r.modelWant } : {}),
+    // the lanes one Ask several message started stay one job after a restart (item 102a)
+    ...(r.job ? { job: r.job } : {}),
+    // a helper lane stays under its lead after a restart (item 102h)
+    ...(r.helperOf ? { helperOf: r.helperOf } : {}),
+    // and a lead's rounds open when the app closed come back held, for the person's press (item 102j-2)
+    ...((hr) => (hr ? { helperRounds: hr } : {}))(ss.savedHelperRounds(r.id)),
+  };
+}
+
+/** Handle one immediate session mutation emitted by `sessions.ts` (item 218b). */
+function onSessionMutation(m: SessionMutation): void {
+  const port = core;
+  if (!port?.mutate) return;
+  if (m.kind === "remove") {
+    void toCoreCommand(port, { kind: "remove", id: m.id });
+    return;
+  }
+  if (m.kind === "move") {
+    void toCoreCommand(port, { kind: "move", id: m.id, to: m.to, after: m.after });
+    return;
+  }
+  const ss = getSessions();
+  const r = ss.getState().list.find((x) => x.id === m.id);
+  if (!r) return;
+  const base = savedSessionOf(r, ss);
+  const key = ss.chatKey(r.id);
+  const msgs = key ? getStore().getState().chats[key]?.messages : undefined;
+  const record: SavedSession = msgs?.length
+    ? { ...base, messages: msgs.slice(-40).map((msg) => ({ id: msg.id, role: msg.role, text: msg.text.slice(0, 4_000), ts: msg.ts })) }
+    : base;
+  void toCoreCommand(port, { kind: "upsert", record: record as unknown as Record<string, unknown> });
+}
+
 /** What the snapshot reads of the sessions store. */
 type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelperRounds" | "savedTaskLane" | "savedPlaceHeld">;
 
@@ -141,66 +251,11 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       // the drafts above are the open workspace's, and the other workspaces keep theirs apart (item 361)
       shop: draftShop(),
       others: otherDrafts(),
-      sessions: list.map((r) => ({
-        id: r.id,
-        ...(r.linkId ? { linkId: r.linkId } : {}),
-        // the helper's name for the program it keeps for this row (a terminal that runs), so the next load takes it up again
-        ...(r.daemon && r.view === "terminal" && (r.status === "running" || r.status === "starting") ? { daemon: r.daemon } : {}),
-        agent: r.agent,
-        cwd: r.cwd,
-        startedAt: r.startedAt,
-        view: r.view,
-        ...(r.open ? { open: r.open } : {}),
-        // a paused one was running before the last restart and still waits for Resume
-        running: r.status === "running" || r.status === "starting" || !!r.paused,
-        ...(r.daemonKept ? { daemonKept: true } : {}),
-        ...(r.status === "draft" ? { draft: true } : {}),
-        // an issue lane still waiting for its place keeps its message, its name and its place, so the restart puts the queue back (item 259)
-        ...((q) => (q ? { queued: q } : {}))(ss.savedTaskLane(r.id)),
-        // one the terminal helper keeps in its first turn holds its place again if the restart takes it up (item 259)
-        ...(ss.savedPlaceHeld(r.id) ? { placeHeld: true as const } : {}),
-        ...(r.status === "failed" ? { failed: true } : {}),
-        ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),
-        ...(r.used ? { used: true } : {}),
-        ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
-        ...(r.error ? { error: r.error } : {}),
-        ...(r.agentSession ? { agentSession: r.agentSession } : {}),
-        ...(r.forkFrom ? { forkFrom: r.forkFrom } : {}),
-        ...(r.account ? { account: r.account } : {}),
-        ...(r.bot ? { bot: r.bot } : {}),
-        ...(r.model ? { model: r.model } : {}),
-        ...(r.title ? { title: r.title } : {}),
-        ...(r.agentTitle ? { agentTitle: r.agentTitle } : {}),
-        ...(r.modelTitle ? { modelTitle: r.modelTitle } : {}),
-        ...(r.promptTitle ? { promptTitle: r.promptTitle } : {}),
-        ...(r.mode ? { mode: r.mode } : {}),
-        ...(r.effort ? { effort: r.effort } : {}),
-        ...(r.shell ? { shell: r.shell } : {}),
-        // a lane comes back in its own folder
-        ...(r.lane ? { lane: r.lane } : {}),
-        // a workflow's lane stays careful after a restart (src/workflows/)
-        ...(r.workflow ? { workflow: r.workflow } : {}),
-        // and at its workflow's own level, under the project's dial (item 273)
-        ...(r.workflow && r.workflowLevel ? { workflowLevel: r.workflowLevel } : {}),
-        // the Helpers switch stays as the person left it (item 102e)
-        ...(r.helpers ? { helpers: true as const } : {}),
-        // the "Kit may reach" list stays as the person left it (item 102k)
-        ...(r.reach?.length ? { reach: r.reach } : {}),
-        // Continue with's links both ways, and a continued chat's model still to set (item 97)
-        ...(r.continuedFrom ? { continuedFrom: r.continuedFrom } : {}),
-        ...(r.continuedIn ? { continuedIn: r.continuedIn } : {}),
-        ...(r.modelWant ? { modelWant: r.modelWant } : {}),
-        // the lanes one Ask several message started stay one job after a restart (item 102a)
-        ...(r.job ? { job: r.job } : {}),
-        // a helper lane stays under its lead after a restart (item 102h)
-        ...(r.helperOf ? { helperOf: r.helperOf } : {}),
-        // and a lead's rounds open when the app closed come back held, for the person's press (item 102j-2)
-        ...((hr) => (hr ? { helperRounds: hr } : {}))(ss.savedHelperRounds(r.id)),
-      })),
+      sessions: list.map((r) => savedSessionOf(r, ss)),
       messages: (id) => {
         const key = ss.chatKey(id);
         const chat = key ? st.chats[key] : undefined;
-        return chat?.messages as SavedMsg[] | undefined;
+        return chat?.messages;
       },
     },
     (atFloor = Math.max(Date.now(), atFloor + 1)),
@@ -375,6 +430,8 @@ function restoreFrom(snap: ResumeSnap | null): void {
     if (listUnknown) getSessions().restore([], false, undefined, false);
     else getSessions().restore([]);
   }
+  // item 218b: persist targeted session mutations immediately via `core_session_command`, closing the 400 ms debounce loss window
+  getSessions().onMutation?.(onSessionMutation);
   // the lanes the restore put back may start from here on, and each asks for the snapshot when its wait ends
   onResumeFlush(flushNow);
   void getStore().resumed.then(() => {
@@ -393,7 +450,10 @@ function restoreFrom(snap: ResumeSnap | null): void {
     if (manual && written) {
       const drop = () => {
         try {
-          if (localStorage.getItem(RESUME_KEY) === written.text) localStorage.removeItem(MACHINE_UPDATE_HOLD);
+          if (localStorage.getItem(RESUME_KEY) === written.text) {
+            localStorage.removeItem(MACHINE_UPDATE_HOLD);
+            if (core?.mutate) void toCoreCommand(core, { kind: "set_hold", hold: false });
+          }
         } catch { /* A later boot stays conservative. */ }
       };
       if (written.saved) void written.saved.then((ok) => ok && drop());

@@ -33,8 +33,8 @@ describe("shrinkImage", () => {
     const out = await shrinkImage(big("a.png", size), encode, "failed");
     expect(out.size).toBe(1000);
     expect(encode).toHaveBeenCalledTimes(1);
-    expect(encode.mock.calls[0]![1]).toBeCloseTo(firstScale(size), 5);
-    expect(encode.mock.calls[0]![2]).toBe("image/png");
+    expect(encode.mock.calls[0][1]).toBeCloseTo(firstScale(size), 5);
+    expect(encode.mock.calls[0][2]).toBe("image/png");
   });
 
   it("tries again at a smaller scale while the result is still over, then gives up without sending the original", async () => {
@@ -42,7 +42,7 @@ describe("shrinkImage", () => {
     await expect(shrinkImage(big("a.png"), encode, "failed")).rejects.toThrow("failed");
     expect(encode).toHaveBeenCalledTimes(SHRINK_TRIES);
     const scales = encode.mock.calls.map((c) => c[1] as number);
-    expect(scales.every((s, i) => i === 0 || s < scales[i - 1]!)).toBe(true);
+    expect(scales.every((s, i) => i === 0 || s < scales[i - 1])).toBe(true);
   });
 
   it("succeeds on a later try", async () => {

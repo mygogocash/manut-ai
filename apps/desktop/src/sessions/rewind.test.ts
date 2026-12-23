@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { backWhyText, broughtBackNote, KEPT_TURNS, rewindable, RewindError, rewoundNote, TurnBook, turnTitle, wentLive, whyOf, whyText, type TurnMark } from "./rewind";
 import type { TurnFilesHost, TurnPreview } from "./turnFiles";
-import { initialState, reduce, type Action, type AppState, type TimelineItem } from "../state/store";
+import { initialState, reduce, type AppState, type TimelineItem } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import { setLang } from "../i18n";
 
@@ -422,7 +422,7 @@ describe("Bring it back, in the turn book", () => {
 describe("the chat after a rewind to a turn", () => {
   const key = "agent:s1";
   const run = (s: AppState, evs: Record<string, unknown>[]) =>
-    evs.reduce((acc, ev, i) => reduce(acc, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: 1_800_000_000_000 + i } as Action), s);
+    evs.reduce((acc, ev, i) => reduce(acc, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: 1_800_000_000_000 + i }), s);
 
   const ids = (st: AppState) => st.chats[key].items.filter((i) => i.kind === "user" || i.kind === "assistant").map((i) => i.id);
 

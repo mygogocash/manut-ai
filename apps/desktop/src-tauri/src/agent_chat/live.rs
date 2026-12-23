@@ -57,6 +57,14 @@ pub struct PhoneChat {
     pub open_asks: Vec<(String, u64)>,
 }
 
+/// Synchronization state for core-owned continuing-chat boot pre-start (item 218b): `list()` waits briefly while boot
+/// pre-start is spawning saved continuing chats, and `reset_keeping(&keep)` tells it which sessions the page still wants.
+#[derive(Default)]
+struct BootRestore {
+    active: bool,
+    keep: Option<std::collections::HashSet<String>>,
+}
+
 /// Every running chat session of this app. [`ChatSessions::close_all`] runs on exit.
 #[derive(Default)]
 pub struct ChatSessions {
@@ -68,9 +76,8 @@ pub struct ChatSessions {
     /// their record to end, and an adoption never picks one.
     #[cfg(target_os = "macos")]
     pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
-    /// This app's own handle on itself, weak, for the lanes' reconnect (item 267), which runs on a thread of its own after a
-    /// connection to the helper ended. Empty in a ChatSessions not made by [`ChatSessions::new`], which then never reconnects.
-    #[cfg(target_os = "macos")]
+    /// This app's own handle on itself, weak, for daemon reconnect (item 267) and core steer-queue draining (item 219b).
+    /// Empty in a ChatSessions not made by [`ChatSessions::new`].
     pub(super) me: std::sync::Weak<ChatSessions>,
     /// Held for the length of one reconnect, so two connections ending together are taken up one after the other.
     #[cfg(target_os = "macos")]
@@ -116,6 +123,10 @@ pub struct ChatSessions {
     /// What a lane's own window sent while main's page was not answering, held for main's page to send (item 221e,
     /// [`ChatSessions::lane_send`]): the core never sends a window's message itself.
     lane_held: Mutex<crate::session_core::lane_held::LaneHeld>,
+    /// Core-owned steer queue for recorded chats (item 219b): survives page reloads and drains one held message per turn end.
+    steer_queue: Arc<crate::session_core::steer_queue::SteerQueue>,
+    /// Coordination for core-owned continuing-chat boot restore (item 218b).
+    boot_restore: Arc<(Mutex<BootRestore>, std::sync::Condvar)>,
     /// Held by a window's Stop from its check of the turn it names until the interrupt is handed over, and by every message sent in
     /// that time (item 221e): no message can start the next turn between the check and the stop, so a Stop reaches only the turn it
     /// named. Since item 221f each chat's reader takes it too, around reading what the agent printed and telling the core and the
@@ -263,6 +274,18 @@ where
         }
         sink(out)
     }
+}
+
+/// The home folder a chat runs with: the home variable in `env` (last wins, as `Command::env` applies it) when
+/// non-empty, else this process's own `HOME` (`USERPROFILE` on Windows). Used so an account-scoped or test `HOME` is
+/// never mistaken for a project folder by [`crate::project_files::hold`] or [`crate::project_files::hold_custom`].
+fn chat_home(env: &[(String, String)]) -> Option<PathBuf> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    env.iter()
+        .rev()
+        .find(|(k, v)| (if cfg!(windows) { k.eq_ignore_ascii_case(key) } else { k == key }) && !v.is_empty())
+        .map(|(_, v)| PathBuf::from(v))
+        .or_else(|| std::env::var_os(key).filter(|h| !h.is_empty()).map(PathBuf::from))
 }
 
 /// The command a chat runs: `argv` in `cwd` on pipes, with the child `PATH` and the chosen account's home
@@ -505,10 +528,7 @@ pub fn suggest_args(agent_id: &str, suggest: bool) -> &'static [&'static str] {
 
 impl ChatSessions {
     pub fn new() -> Arc<ChatSessions> {
-        #[cfg(target_os = "macos")]
-        return Arc::new_cyclic(|me| ChatSessions { me: me.clone(), ..ChatSessions::default() });
-        #[cfg(not(target_os = "macos"))]
-        Arc::new(ChatSessions::default())
+        Arc::new_cyclic(|me| ChatSessions { me: me.clone(), ..ChatSessions::default() })
     }
 
     /// Only lane chats opt into the disabled daemon switch; Buddy and direct test starts stay local.
@@ -529,13 +549,29 @@ impl ChatSessions {
     /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
     pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
 
+    /// Attach core steer-queue hooks to `page` so a non-replayed `turn.end` drains the head held message and an exit clears
+    /// waiting messages for that session (item 219b).
+    fn wire_steer(&self, page: super::adopt::Page) -> super::adopt::Page {
+        let weak = self.me.clone();
+        let on_end = Arc::new(move |session: String, interrupted: bool| {
+            if let Some(chats) = weak.upgrade() {
+                chats.drain_steer_queue(session, interrupted);
+            }
+        });
+        let sq = self.steer_queue.clone();
+        let on_exit = Arc::new(move |session: String| {
+            sq.clear_session(&session);
+        });
+        page.with_steer_hooks(on_end, on_exit)
+    }
+
     /// The page's own start of a chat (`chat_start`): [`ChatSessions::start_lane_in`], with what the chat sends recorded for a page that
     /// loads later and takes it up again (item 213, [`ChatSessions::adopt`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let gen = self.page_gen.load(Ordering::SeqCst);
-        let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal()).with_turn_end(self.turn_end());
+        let page = self.wire_steer(super::adopt::Page::new(agent_id, session).with_journal(self.journal()).with_turn_end(self.turn_end()));
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
         self.keep_page(started, page, gen)
     }
@@ -545,9 +581,267 @@ impl ChatSessions {
     pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let gen = self.page_gen.load(Ordering::SeqCst);
-        let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal()).with_turn_end(self.turn_end());
+        let page = self.wire_steer(super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal()).with_turn_end(self.turn_end()));
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
         self.keep_page(started, page, gen)
+    }
+
+    /// Hold a message in the core steer queue behind `session`'s running turn (item 219b).
+    pub fn queue_hold(&self, session: &str, id: &str, text: String, images: Vec<String>) -> crate::session_core::steer_queue::QueueHoldResult {
+        self.steer_queue.hold(session, id, text, images)
+    }
+
+    /// List currently waiting steer-queue messages for `session`, oldest first (item 219b).
+    pub fn queue_list(&self, session: &str) -> Vec<crate::session_core::steer_queue::SteerItem> {
+        self.steer_queue.list(session)
+    }
+
+    /// Deliberate sign-out (#1180): bump generation, forget every waiting steer-queue message and notify any live chats.
+    pub fn queue_clear(&self) {
+        let dropped = self.steer_queue.clear_all();
+        for (session, ids) in dropped {
+            if let Some(page) = self.page_for_session(&session) {
+                for lid in ids {
+                    page.emit_event(json!({ "event": "message.dropped", "id": lid }));
+                }
+            }
+        }
+    }
+
+    /// Forget steer-queue entries for sessions no longer listed (called alongside `journal_prune`).
+    pub fn queue_prune(&self, keep: &[String]) {
+        self.steer_queue.prune(keep);
+    }
+
+    /// Execute a menu pick (`now`, `steer`, `edit`, `delete`) on held message `id` of `session` / `chat_id` (item 219b).
+    /// Enforces #1122 atomically under `chat_id`'s stop gate against [`Turns::is_busy`]: if the turn already ended mid-click,
+    /// returns `TurnEnded { text }` without sending or interrupting.
+    pub fn queue_pick(
+        &self,
+        chat_id: u32,
+        session: &str,
+        id: &str,
+        choice: crate::session_core::steer_queue::QueueChoice,
+        steers: bool,
+    ) -> Result<crate::session_core::steer_queue::QueuePickOutcome, String> {
+        use crate::session_core::steer_queue::{PickPlan, QueuePickOutcome};
+        let gate = self.gate(chat_id);
+        let guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+        let turn_running = self.turns.is_busy(chat_id);
+        match self.steer_queue.prepare_pick(session, id, choice, turn_running, steers) {
+            PickPlan::Outcome(outcome) => {
+                drop(guard);
+                Ok(outcome)
+            }
+            PickPlan::Interrupt { gen } => {
+                // Keep the chat's stop gate held across `Input::Interrupt` (which does not take `gate`), matching `stop_turn`.
+                let res = self.input(chat_id, Input::Interrupt);
+                drop(guard);
+                if let Err(e) = res {
+                    self.steer_queue.cancel_sending_now(session, gen);
+                    return Err(e);
+                }
+                Ok(QueuePickOutcome::Interrupt)
+            }
+            PickPlan::DeliverSteer { entry } => {
+                // Release `gate` before `Input::Steer`, because `input()` takes `gate` for sends and steers.
+                drop(guard);
+                match self.input(chat_id, Input::Steer { id: entry.id.clone(), text: entry.text.clone() }) {
+                    Ok(()) => Ok(QueuePickOutcome::Steered),
+                    Err(_) => {
+                        self.steer_queue.put_front(session, entry);
+                        Ok(QueuePickOutcome::Front)
+                    }
+                }
+            }
+        }
+    }
+
+    fn page_for_session(&self, session: &str) -> Option<super::adopt::Page> {
+        let id = self.lane_chat(session)?;
+        self.pages.lock().unwrap().get(&id).cloned()
+    }
+
+    /// Core turn-end steer-queue drain (item 219b): on a real Stop, drops every waiting item; otherwise pops the head and hands
+    /// it to the agent on a worker thread (so the chat's stdout reader thread never blocks).
+    fn drain_steer_queue(&self, session: String, interrupted: bool) {
+        use crate::session_core::steer_queue::TurnEndAction;
+        match self.steer_queue.on_turn_end(&session, interrupted) {
+            TurnEndAction::None => {}
+            TurnEndAction::Drop(ids) => {
+                if let Some(page) = self.page_for_session(&session) {
+                    for lid in ids {
+                        page.emit_event(json!({ "event": "message.dropped", "id": lid }));
+                    }
+                }
+            }
+            TurnEndAction::Send(first) => {
+                let Some(chats) = self.me.upgrade() else { return };
+                thread::spawn(move || {
+                    let mut next = Some(first);
+                    while let Some(entry) = next {
+                        let Some(chat_id) = chats.lane_chat(&session) else {
+                            chats.steer_queue.clear_session(&session);
+                            break;
+                        };
+                        let page = chats.pages.lock().unwrap().get(&chat_id).cloned();
+                        if !chats.steer_queue.is_gen_current(entry.gen) {
+                            if let Some(p) = &page {
+                                p.emit_event(json!({ "event": "message.dropped", "id": entry.id }));
+                            }
+                            break;
+                        }
+                        if let Some(p) = &page {
+                            p.emit_event(json!({ "event": "message.taken", "id": entry.id, "handover": true }));
+                        }
+                        // Take Rewind pre-turn snapshot before handing the message over (matching `sessions.ts::input`).
+                        if let Some(home) = chats.notes_home() {
+                            if let Some(cwd) = chats.live.lock().unwrap().get(&chat_id).map(|c| c.cwd.clone()) {
+                                let _ = crate::turn_files::Book::new(&home).take(&session, &cwd, &entry.id);
+                            }
+                        }
+                        let mut send_input = Input::Send { text: entry.text.clone(), images: entry.images.iter().cloned().map(Picture::from).collect(), id: entry.id.clone() };
+                        let resolved = if !entry.images.is_empty() {
+                            chats.notes_home().ok_or_else(|| "no home folder".to_string()).and_then(|h| send_input.resolve(&h))
+                        } else {
+                            Ok(())
+                        };
+                        let res = resolved.and_then(|()| chats.input(chat_id, send_input));
+                        match res {
+                            Ok(()) => {
+                                if let Some(p) = &page {
+                                    p.record_away_user_message(&entry.id, &entry.text);
+                                }
+                                break;
+                            }
+                            Err(err) => {
+                                if let Some(p) = &page {
+                                    p.emit_event(json!({ "event": "message.send_failed", "id": entry.id, "error": err }));
+                                }
+                                next = chats.steer_queue.pop_next_after_failure(&session);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /// Read continuing chats from `table` and mark boot restore active synchronously before spawning the background restore
+    /// thread (item 218b), so an early `chat_list` waits for any pre-started chats instead of racing past them.
+    pub fn begin_boot_restore(&self, table: &crate::session_core::table::Table) -> Vec<crate::session_core::table::SessionRecord> {
+        let list = table.continuing_chats();
+        if list.is_empty() {
+            return list;
+        }
+        let (lock, _) = &*self.boot_restore;
+        let mut b = lock.lock().unwrap_or_else(|e| e.into_inner());
+        b.active = true;
+        list
+    }
+
+    /// Start the saved continuing chats returned by [`ChatSessions::begin_boot_restore`] detached in the core before the page
+    /// draws (item 218b). Any chat that starts is listed by [`ChatSessions::list`] and adopted by the page on restore.
+    pub fn restore_continuing(&self, list: Vec<crate::session_core::table::SessionRecord>, home: Option<&Path>) {
+        self.restore_continuing_with(list, home, crate::providers::stored_here);
+    }
+
+    pub(crate) fn restore_continuing_with<F>(&self, list: Vec<crate::session_core::table::SessionRecord>, home: Option<&Path>, mine_of: F)
+    where
+        F: Fn(&str) -> crate::providers::Stored,
+    {
+        struct Finish<'a>(&'a Arc<(Mutex<BootRestore>, std::sync::Condvar)>);
+        impl Drop for Finish<'_> {
+            fn drop(&mut self) {
+                let (lock, cvar) = &**self.0;
+                lock.lock().unwrap_or_else(|e| e.into_inner()).active = false;
+                cvar.notify_all();
+            }
+        }
+        let _finish = Finish(&self.boot_restore);
+        for rec in list {
+            let wanted = {
+                let (lock, _) = &*self.boot_restore;
+                let b = lock.lock().unwrap_or_else(|e| e.into_inner());
+                b.keep.as_ref().is_none_or(|k| k.contains(&rec.id))
+            };
+            if !wanted || self.lane_chat(&rec.id).is_some() {
+                continue;
+            }
+            let mine = mine_of(&rec.agent);
+            if let Ok(chat_id) = self.start_detached_with(home, &rec, &mine) {
+                let still_wanted = {
+                    let (lock, _) = &*self.boot_restore;
+                    let b = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    b.keep.as_ref().is_none_or(|k| k.contains(&rec.id))
+                };
+                if !still_wanted {
+                    self.close(chat_id);
+                }
+            }
+        }
+    }
+
+    fn start_detached_with(&self, home: Option<&Path>, rec: &crate::session_core::table::SessionRecord, mine: &crate::providers::Stored) -> Result<u32, String> {
+        let dir = Path::new(rec.lane_dir.as_deref().unwrap_or(&rec.cwd));
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err(format!("not a folder: {}", dir.display()));
+        }
+        let account_env = home.map(|h| crate::accounts::session_env_for(h, &rec.agent, rec.account.as_deref())).unwrap_or_default();
+        if let Some(h) = home {
+            crate::accounts::prepare(h, &rec.agent, &account_env);
+        }
+        let files = match (rec.agent.as_str(), home) {
+            ("claude", Some(h)) => crate::session_files::session_dir(h, &rec.id).ok(),
+            _ => None,
+        };
+        // Double-enforce item 355 fail-closed: a continuing boot start never enters a skip-all-asks mode.
+        let mode = rec.mode.as_deref().filter(|m| !skips_every_ask(&rec.agent, m));
+        let page = self.wire_steer(super::adopt::Page::new(&rec.agent, Some(&rec.id)).with_journal(self.journal()).with_turn_end(self.turn_end()));
+        let started = self.start_agent_fork_for_lane(
+            &rec.agent,
+            dir,
+            rec.agent_session.as_deref(),
+            &account_env,
+            files.as_deref(),
+            false,
+            mode,
+            false,
+            mine,
+            None,
+            page.detached_recorder(),
+        );
+        let id = self.keep_page_detached(started, page)?;
+        if let Some(effort) = rec.effort.as_deref().filter(|e| !e.is_empty()) {
+            let _ = self.input(id, Input::Effort { effort: effort.to_string() });
+        }
+        Ok(id)
+    }
+
+    fn keep_page_detached(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+        let id = match started {
+            Ok(id) => id,
+            Err(e) => {
+                page.pass_through();
+                return Err(e);
+            }
+        };
+        if let (Some(_), Some(session)) = (self.journal(), page.session()) {
+            self.journaled.lock().unwrap().insert(id, (session, page.clone()));
+            if !self.is_open(id) {
+                self.forget_journal(id);
+            }
+        }
+        let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
+        match adapter {
+            Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
+                self.pages.lock().unwrap().insert(id, page);
+            }
+            _ => {
+                page.pass_through();
+            }
+        }
+        Ok(id)
     }
 
     /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
@@ -697,6 +991,19 @@ impl ChatSessions {
 
     /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
     pub fn list(&self) -> Vec<super::adopt::Listed> {
+        {
+            let (lock, cvar) = &*self.boot_restore;
+            let mut b = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while b.active {
+                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+                let (next, res) = cvar.wait_timeout(b, rem).unwrap_or_else(|e| e.into_inner());
+                b = next;
+                if res.timed_out() {
+                    break;
+                }
+            }
+        }
         let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
         v.sort_by_key(|l| l.id);
         v
@@ -944,6 +1251,11 @@ impl ChatSessions {
     /// What `chat_close_all` does when a page loads: every chat stops as before, except those the page will take up (`keep`, by
     /// SESSIONS id, and only chats that can be taken up). Kept lanes are let go of as [`ChatSessions::reset`] lets them go.
     pub fn reset_keeping(&self, keep: &[String]) {
+        {
+            let (lock, _) = &*self.boot_restore;
+            lock.lock().unwrap_or_else(|e| e.into_inner()).keep = Some(keep.iter().cloned().collect());
+        }
+        self.steer_queue.prune(keep);
         let kept: Vec<u32> = self.pages.lock().unwrap().iter().filter(|(_, p)| p.session().is_some_and(|s| keep.contains(&s))).map(|(id, _)| *id).collect();
         if kept.is_empty() {
             return self.reset();
@@ -1218,11 +1530,20 @@ impl ChatSessions {
             }
         }
         argv.extend(args.iter().map(OsString::from));
-        // Item 233: the project's own files of an agent held by crate::project_files are left out by a switch (Codex's
-        // folders marked untrusted for this session), or a folder that holds them refuses before anything runs (Qwen Code,
-        // Cursor), as Claude Code's are kept out above and below. A lane's chat starts here too, so a lane decides the same.
+        // an agent whose own settings can turn its asks off (Cursor's Run Everything, Grok's always-approve) starts only when
+        // they do not: checked before project_files::hold so an unsafe defaultMode still reports its specific settings
+        // refusal (`ss.noAsks` / `ss.noAsksGrok`), while project allow rules, hooks, plugins and MCP files fall through to
+        // `project_files::hold` (`ss.projectFiles`).
+        if let Some(checks) = acp.map(|a| a.settings).filter(|c| !c.is_empty()) {
+            let var = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
+            crate::acp_chat::settings_allow(checks, a.label, &var, cwd)?;
+        }
+        // Items 233 and 233b: the project's own files of an agent held by crate::project_files are left out by a switch
+        // (Codex's folders marked untrusted for this session), or a folder that holds them refuses before anything runs
+        // (Qwen Code, Cursor, Kimi Code, Copilot CLI, Cline, Antigravity, Grok, DSH), as Claude Code's are kept out above
+        // and below. A lane's chat starts here too, so a lane decides the same.
         {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from);
+            let home = chat_home(&env);
             argv.extend(crate::project_files::hold(agent_id, a.label, cwd, home.as_deref(), through_cmd)?);
         }
         // Claude Code starts in the chat's mode, named on its command line, so no `defaultMode` anywhere chooses it
@@ -1265,13 +1586,6 @@ impl ChatSessions {
         }
         if agent_id == "opencode" && notes.file().is_some_and(|f| crate::acp_chat::with_instructions("{}", f).is_none()) {
             notes.unsend();
-        }
-        // an agent whose own settings can turn its asks off (Cursor's Run Everything, Grok's always-approve) starts only when
-        // they do not: each settings file is read where it will read it, with the variables it will run with, then the
-        // app's own, and the chat's folder for a project's own
-        if let Some(checks) = acp.map(|a| a.settings).filter(|c| !c.is_empty()) {
-            let var = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
-            crate::acp_chat::settings_allow(checks, a.label, &var, cwd)?;
         }
         // oh-my-pi (item 139): its asking mode is on its command line already; its own two settings layers are listed by omp
         // itself in the chat's folder with the chat's variables, and an overlay of the app's own denies its `task` tool, whose
@@ -1494,6 +1808,9 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
+        // Item 233b: a person's own agent (added by hand or from the ACP registry) fails closed on cross-agent executable
+        // project files and its own project dot-folder before the program is launched or the keychain is opened.
+        crate::project_files::hold_custom(&c.id, &c.program, &c.label, cwd, chat_home(account_env).as_deref())?;
         let mcp = acp_servers(&c.id, cwd, &crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), account_env);
         let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
@@ -1984,7 +2301,11 @@ impl ChatSessions {
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
-        self.pages.lock().unwrap().remove(&id);
+        if let Some(page) = self.pages.lock().unwrap().remove(&id) {
+            if let Some(session) = page.session() {
+                self.steer_queue.clear_session(&session);
+            }
+        }
         let live = self.live.lock().unwrap().remove(&id);
         // again, now the chat is out of `live`: a route registered since the first call is seen by [`ChatSessions::keep_page`]'s
         // own check or by this one, never by neither
@@ -1999,6 +2320,7 @@ impl ChatSessions {
     pub fn close_all(&self) {
         #[cfg(target_os = "macos")]
         self.close_remotes(false);
+        self.steer_queue.prune(&[]);
         self.pages.lock().unwrap().clear();
         for (_, (_, page)) in self.journaled.lock().unwrap().drain() {
             page.stop_journal();
@@ -2900,6 +3222,9 @@ mod tests {
         assert_eq!(the_one(&argv, "-c"), crate::project_files::codex_untrusted(&project), "{argv:?}");
         assert!(argv[2].contains(&format!("'{}'={{trust_level='untrusted'}}", project.display())), "{argv:?}");
         c.close_all();
+        let cursor_cfg = dir.join("cursor-cfg");
+        std::fs::create_dir_all(&cursor_cfg).unwrap();
+        let env = vec![("CURSOR_CONFIG_DIR".to_string(), cursor_cfg.to_string_lossy().into_owned())];
         for (id, label, file) in [("qwen", "Qwen Code", ".qwen/settings.json"), ("cursor-agent", "Cursor", ".cursor/hooks.json")] {
             let (prog, seen) = recorder(&dir, &format!("fake-{id}"));
             let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
@@ -2907,14 +3232,101 @@ mod tests {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(&at, "{}").unwrap();
             let what = file.trim_end_matches("/settings.json");
-            assert_eq!(c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
+            assert_eq!(c.start_agent_mine(id, &project, None, &env, None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
             thread::sleep(Duration::from_millis(100));
             assert!(!seen.exists(), "{id} started in a folder with its own settings");
             std::fs::remove_dir_all(at.parent().unwrap()).unwrap();
-            let _ = c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {});
+            let _ = c.start_agent_mine(id, &project, None, &env, None, false, &mine, |_| {});
             assert!(!seen_lines(&seen).is_empty(), "{id} did not start in a folder without them");
             c.close_all();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 233b, through the real launcher with stand-ins (no agent is run): Kimi Code, Copilot CLI, Cline, Antigravity,
+    /// Grok (project allow rules in `.grok/config.toml` and `.claude/settings.json`), DeepSeek Harness (`dsh`) and a
+    /// custom agent refuse a project folder holding their executable/permission/MCP files before starting a process, and
+    /// start normally once those files are absent.
+    #[cfg(unix)]
+    #[test]
+    fn item_233b_remaining_agents_refuse_project_files_through_the_launcher() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-project-files-233b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("home/.grok")).unwrap();
+        std::fs::create_dir_all(base.join("home/project/.git")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let home = dir.join("home");
+        let project = home.join("project");
+        std::fs::write(home.join(".grok/config.toml"), "[ui]\npermission_mode = \"ask\"\n").unwrap();
+        let home_env = vec![
+            ("HOME".to_string(), home.to_string_lossy().into_owned()),
+            ("GROK_HOME".to_string(), home.join(".grok").to_string_lossy().into_owned()),
+        ];
+        let c = ChatSessions::default();
+
+        for (id, label, file, what) in [
+            ("kimi", "Kimi Code", ".kimi-code/local.toml", ".kimi-code/local.toml"),
+            ("copilot", "Copilot CLI", ".github/copilot/settings.json", ".github/copilot/settings.json"),
+            ("cline", "Cline", ".cline/plugins/ext.ts", ".cline/plugins"),
+            ("agy", "Antigravity", ".agents/hooks.json", ".agents/hooks.json"),
+            ("grok", "Grok", ".grok/config.toml", ".grok/config.toml"),
+            ("grok", "Grok", ".claude/settings.json", ".claude/settings.json"),
+            ("dsh", "DSH", "cordis.yml", "cordis.yml"),
+        ] {
+            let (prog, seen) = recorder(&dir, &format!("fake-{id}-{}", what.replace(['/', '.'], "_")));
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            assert_eq!(
+                c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {}).unwrap_err(),
+                crate::project_files::refusal(label, what),
+                "{id} on {file}"
+            );
+            thread::sleep(Duration::from_millis(80));
+            assert!(!seen.exists(), "{id} started despite {file}");
+            std::fs::remove_file(&at).unwrap();
+            if id != "dsh" {
+                let _ = c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {});
+                assert!(!seen_lines(&seen).is_empty(), "{id} did not start after removing {file}");
+                c.close_all();
+            } else {
+                // DshChat::start defers spawning until Input::Send, so Ok confirms the refusal cleared.
+                assert!(c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {}).is_ok());
+                c.close_all();
+            }
+        }
+
+        // Custom agent: refuses both cross-agent `.mcp.json` and its own `.stub/` dot-folder before spawning.
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let (stub, seen) = recorder(&dir.join("bin"), "stub-agent");
+        let _ = stub;
+        let custom = crate::custom_agents::CustomAgent {
+            id: "stub".into(),
+            label: "Stub".into(),
+            program: "stub-agent".into(),
+            args: vec!["acp".into()],
+            install: String::new(),
+            registry: String::new(),
+        };
+        let custom_dirs = [dir.join("bin"), PathBuf::from("/bin")];
+        for (file, what) in [(".mcp.json", ".mcp.json"), (".stub/config.toml", ".stub")] {
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            assert_eq!(
+                c.start_custom(&custom, &custom_dirs, &project, None, &home_env, |_| {}).unwrap_err(),
+                crate::project_files::refusal("Stub", what),
+                "custom on {file}"
+            );
+            thread::sleep(Duration::from_millis(80));
+            assert!(!seen.exists(), "custom agent started despite {file}");
+            std::fs::remove_file(&at).unwrap();
+        }
+        assert!(c.start_custom(&custom, &custom_dirs, &project, None, &home_env, |_| {}).is_ok());
+        assert!(!seen_lines(&seen).is_empty(), "custom agent did not start in a clean folder");
+        c.close_all();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4813,5 +5225,153 @@ mod tests {
         assert_eq!(c.lane_stop_target("s1", Some(1), Some(&valid), &|| true), LaneReceipt::refused("invalid"));
         assert_eq!(c.lane_stop_target("s1", None, Some("ct-0123456789abcdef-1"), &|| true), LaneReceipt::refused("invalid"));
         assert_eq!(c.lane_stop_target("s1", None, Some(&valid), &|| true), LaneReceipt::refused("gone"));
+    }
+
+    /// Item 219b: core-owned steer queue drains the head held message automatically when a turn ends while no page is attached,
+    /// journals `user.message`, records it for replay, enforces #1122 `TurnEnded` atomically when idle, and respects #1180 sign-out.
+    #[cfg(unix)]
+    #[test]
+    fn item_219b_core_steer_queue_drains_across_reload_and_enforces_1122_and_1180() {
+        use crate::providers::{Stored, Var};
+        use crate::session_core::journal::Journal;
+        use crate::session_core::steer_queue::{QueueChoice, QueueHoldResult, QueuePickOutcome};
+        let base = std::env::temp_dir().join(format!("manut-steer-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+
+        let c = ChatSessions::new();
+        let journal = Arc::new(Journal::with_bounds(
+            None,
+            crate::session_core::journal::SESSION_MEMORY,
+            crate::session_core::journal::TOTAL_MEMORY,
+            crate::session_core::journal::SESSION_FILE,
+        ));
+        c.set_journal(journal.clone());
+
+        type Seen = Arc<Mutex<Vec<Event>>>;
+        let seen: Seen = Arc::default();
+        let s2 = seen.clone();
+        let id = c.start_recorded_mine("claude", &project, "s51", &mine, super::adopt::CHAT_RECORD, move |o| {
+            if let ChatOut::Event(e) = o {
+                s2.lock().unwrap().push(e);
+            }
+        }).unwrap();
+
+        // Start a turn that pauses on an ask, hold two messages in the core steer queue, then detach the page (reload).
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| seen.lock().unwrap().iter().any(|e| s(e, "event") == "approval.request"), 10));
+        let rid = seen.lock().unwrap().iter().find(|e| s(e, "event") == "approval.request").map(|e| s(e, "request_id")).unwrap();
+        assert_eq!(c.queue_hold("s51", "local-2", "please fill 2 now".into(), vec![]), QueueHoldResult::Held { id: "local-2".into() });
+        assert_eq!(c.queue_hold("s51", "local-3", "please fill 1 next".into(), vec![]), QueueHoldResult::Held { id: "local-3".into() });
+
+        // Detach page (simulating reload) and approve the ask so turn 1 ends while no page listens.
+        c.detach_pages();
+        c.input(id, Input::Approve { request_id: rid, choice: "once".into() }).unwrap();
+
+        // Core auto-drains `local-2` ("please fill 2 now") on turn 1 end, runs turn 2, and drains `local-3` on turn 2 end.
+        assert!(wait_for(|| std::fs::read_to_string(&note).unwrap_or_default().contains("ended turn 3"), 15));
+        assert!(wait_for(|| !c.turns.is_busy(id) && c.queue_list("s51").is_empty(), 10));
+
+        // Adopting page sees the away-drained `user.message` bubbles in replay and the journal holds all three sends.
+        let adopted: Seen = Arc::default();
+        let a2 = adopted.clone();
+        c.adopt(id, "s51", move |o| {
+            if let ChatOut::Event(e) = o {
+                a2.lock().unwrap().push(e);
+            }
+        }).unwrap();
+        let replayed_users: Vec<String> = adopted.lock().unwrap().iter().filter(|e| s(e, "event") == "user.message").map(|e| s(e, "id")).collect();
+        assert_eq!(replayed_users, vec!["local-2", "local-3"]);
+        let journal_users: Vec<String> = journal.read("s51", None, 64 * 1024).unwrap().entries.into_iter().filter(|e| s(&e.event, "event") == "user.message").map(|e| s(&e.event, "id")).collect();
+        assert_eq!(journal_users, vec!["local-1", "local-2", "local-3"]);
+
+        // #1122 atomic check: holding a message when no turn is running and picking `now` or `steer` returns `TurnEnded` without sending.
+        assert_eq!(c.queue_hold("s51", "local-4", "late click".into(), vec![]), QueueHoldResult::Held { id: "local-4".into() });
+        assert_eq!(
+            c.queue_pick(id, "s51", "local-4", QueueChoice::Now, true).unwrap(),
+            QueuePickOutcome::TurnEnded { text: "late click".into() }
+        );
+        assert!(!std::fs::read_to_string(&note).unwrap().contains("late click"));
+
+        // #1180 deliberate sign-out clears waiting messages and emits `message.dropped`.
+        assert_eq!(c.queue_hold("s51", "local-5", "private words".into(), vec![]), QueueHoldResult::Held { id: "local-5".into() });
+        c.queue_clear();
+        assert!(c.queue_list("s51").is_empty());
+        assert!(adopted.lock().unwrap().iter().any(|e| s(e, "event") == "message.dropped" && s(e, "id") == "local-5"));
+
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Item 218b: continuing chats saved in `~/.manut/sessions.json` start detached before the page draws, appear in `list()`,
+    /// adopt cleanly on first load, and never start while `manual_hold` is set or when excluded by `reset_keeping`.
+    #[cfg(unix)]
+    #[test]
+    fn item_218b_core_starts_continuing_chats_detached_at_boot_and_respects_hold() {
+        use crate::providers::{Stored, Var};
+        use crate::session_core::table::{SessionCommand, Table};
+        let base = std::env::temp_dir().join(format!("manut-boot-continue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+
+        let table = Table::open(dir.join("sessions.json"));
+        table.apply(10, SessionCommand::Upsert {
+            record: json!({
+                "id": "s61",
+                "agent": "claude",
+                "cwd": project.to_string_lossy(),
+                "startedAt": 1,
+                "view": "chat",
+                "running": true,
+                "agentSession": "11111111-2222-4333-8444-555555555555",
+                "mode": "bypassPermissions"
+            }),
+        }).unwrap();
+        // Durable hold prevents any boot pre-start
+        table.apply(11, SessionCommand::SetHold { hold: true }).unwrap();
+        let c_held = ChatSessions::new();
+        assert!(c_held.begin_boot_restore(&table).is_empty());
+
+        // Clearing hold lets boot pre-start spawn s61 detached, wait cleanly in list(), and adopt once
+        table.apply(12, SessionCommand::SetHold { hold: false }).unwrap();
+        let c = ChatSessions::new();
+        let to_start = c.begin_boot_restore(&table);
+        assert_eq!(to_start.len(), 1);
+        assert_eq!(to_start[0].mode, None, "bypassPermissions stripped on boot continuation");
+        let c_bg = c.clone();
+        let mine_bg = mine.clone();
+        let handle = thread::spawn(move || c_bg.restore_continuing_with(to_start, None, |_| mine_bg.clone()));
+
+        // `list()` waits for the boot restore thread and returns s61 ready to adopt
+        let listed = c.list();
+        handle.join().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].session.as_str(), listed[0].agent.as_str()), ("s61", "claude"));
+
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let s2 = seen.clone();
+        c.adopt(listed[0].id, "s61", move |o| {
+            if let ChatOut::Event(e) = o {
+                s2.lock().unwrap().push(e);
+            }
+        }).unwrap();
+        assert!(seen.lock().unwrap().iter().any(|e| s(e, "event") == "session.kept" && e["local"] == true));
+        assert!(c.list().is_empty(), "adopted chat is no longer listed as unattached");
+        c.close(listed[0].id);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

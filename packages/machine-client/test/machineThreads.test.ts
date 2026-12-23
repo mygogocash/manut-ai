@@ -13,7 +13,8 @@ type Listed = { id: string; name: string; identity: { remote: string; first: str
 // `status` words it; left out, a machine from before roles). A machine answers a start with `refuse` when a test makes it refuse one.
 async function setup() {
   const vault = memoryVault(), clock = new ManualClock(), sent: { host: string; message: Message }[] = [];
-  const state = new Map(["one", "two"].map((id, i) => [id, { grant: WORK, working: i, waiting: 0, disk: "ok", ready: true, first: "same-root", role: undefined as unknown, more: [] as Listed[], refuse: null as string | null }]));
+  type MachineState = { grant: Grant; working: number; waiting: number; disk: string; ready: boolean; first: string; role: unknown; more: Listed[]; refuse: string | null };
+  const state = new Map<string, MachineState>(["one", "two"].map((id, i) => [id, { grant: WORK, working: i, waiting: 0, disk: "ok", ready: true, first: "same-root", role: undefined, more: [], refuse: null }]));
   for (const hostId of state.keys()) await vault.save({ hostId, deviceId: crypto.randomUUID().toUpperCase(), doorToken: new Uint8Array(32), credentialId: new Uint8Array(16), k: await importSharedSecret(new Uint8Array(32)), pairedAt: 0, rpId: "test" });
   const backend: MacBackend = { vault, timers: clock, now: () => clock.now, passkeys: new StandInPasskeys(), relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }), connect: async (m) => ({ ok: true, link: {
     onEnd: null, onEvent: null, close: () => {}, request: async (message) => {

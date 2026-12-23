@@ -18,14 +18,21 @@ const runtimeFixture = vi.hoisted(() => ({
   pending: [] as unknown[],
 }));
 
-const storeBox = vi.hoisted(() => {
+const storeBox = vi.hoisted((): {
+  listeners: Set<() => void>;
+  state: unknown;
+  snapshot: unknown;
+  actions: Record<string, unknown>;
+  resumed: Promise<void>;
+  subscribe: (l: () => void) => () => void;
+} => {
   const listeners = new Set<() => void>();
   return {
     listeners,
-    state: null as unknown,
-    snapshot: null as unknown,
-    actions: {} as Record<string, unknown>,
-    resumed: Promise.resolve() as Promise<void>,
+    state: null,
+    snapshot: null,
+    actions: {},
+    resumed: Promise.resolve(),
     subscribe: (l: () => void) => {
       listeners.add(l);
       return () => void listeners.delete(l);
@@ -76,7 +83,7 @@ const takeReq = (op: string): PendingReq => {
   const list = runtimeFixture.pending as PendingReq[];
   const idx = list.findIndex((p) => p.op === op);
   if (idx < 0) throw new Error(`No pending runtime request for ${op}`);
-  return list.splice(idx, 1)[0]!;
+  return list.splice(idx, 1)[0];
 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

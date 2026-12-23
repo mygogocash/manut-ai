@@ -200,6 +200,8 @@ describe("the iPhone app", () => {
       "src/main.tsx: ../../desktop/src/theme/fonts.css",
       "src/strings.ts: ../../desktop/src/i18n/en/mfeed",
       "src/strings.ts: ../../desktop/src/i18n/en/phone",
+      "src/strings.ts: ../../desktop/src/i18n/th/mfeed",
+      "src/strings.ts: ../../desktop/src/i18n/th/phone",
     ];
     const phone = join(ROOT, "apps/phone");
     const reach: string[] = [];

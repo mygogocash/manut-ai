@@ -21,7 +21,7 @@ function removing() {
     request: (async (op: string) => {
       if (op === "thread.remove") return new Promise((_, reject) => void (refuse = reject));
       return {};
-    }) as BridgeLike["request"],
+    }),
   };
   return { bridge, refuse: (e: unknown) => refuse(e) };
 }

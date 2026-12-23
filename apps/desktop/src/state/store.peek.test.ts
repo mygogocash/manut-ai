@@ -13,7 +13,7 @@ function fixture() {
   let pending = false;
   const calls: { op: string; params: any }[] = [];
   const ask = () =>
-    event({ event: "approval.request", bot: "friren", request_id: "ap1", title: "Delete files", command: "rm scratch-file", choices: ["once", "deny"] } as BridgeEvent);
+    event({ event: "approval.request", bot: "friren", request_id: "ap1", title: "Delete files", command: "rm scratch-file", choices: ["once", "deny"] });
   const bridge: BridgeLike = {
     connect: async () => {
       status("open");
@@ -97,7 +97,7 @@ it("bot.restarted: a bot outside the list is asked again (the restart dropped it
   const f = fixture();
   await f.store.actions.init();
   f.calls.length = 0;
-  f.event({ event: "bot.restarted", bot: "friren", ok: true } as BridgeEvent);
+  f.event({ event: "bot.restarted", bot: "friren", ok: true });
   await settle();
   expect(peeks(f.calls, "friren")).toBe(1);
 });
@@ -109,11 +109,11 @@ it("bots.update: a profile that appeared later is asked for its waiting asks; kn
   f.calls.length = 0;
   f.names(["default", "friren"]);
   f.pending(true);
-  f.event({ event: "bots.update", bot: "friren" } as BridgeEvent);
+  f.event({ event: "bots.update", bot: "friren" });
   await settle();
   expect(selectAsks(f.store.getState())).toHaveLength(1);
   f.calls.length = 0;
-  f.event({ event: "bots.update", bot: "friren" } as BridgeEvent);
+  f.event({ event: "bots.update", bot: "friren" });
   await settle();
   expect(peeks(f.calls, "friren")).toBe(0);
 });

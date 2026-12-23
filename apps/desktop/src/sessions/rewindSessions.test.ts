@@ -8,7 +8,7 @@ import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnF
 import { RewindError } from "./rewind";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 async function setup(agent = "claude", answer: "rewound" | "refused" | "noted" = "rewound") {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -57,11 +57,11 @@ async function setup(agent = "claude", answer: "rewound" | "refused" | "noted" =
   const store = createStore(bridge);
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
-  const id = ss.draft(agent as never);
+  const id = ss.draft(agent);
   ss.setDraft(id, { cwd: "/w/shop" });
   await ss.start(id, "Fix invoice sync with Xero");
   const key = ss.chatKey(id)!;
-  const chat = () => store.getState().chats[key]!;
+  const chat = () => store.getState().chats[key];
   const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string } | undefined;
   const tick = () => new Promise((r) => setTimeout(r, 5));
   const end = async () => {

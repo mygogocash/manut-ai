@@ -19,10 +19,10 @@ describe("the pill's reads", () => {
     const shown: (Budget | null)[] = [];
     const { asks, reads } = deferred();
     const a = reads.read("pilot:a", (b) => shown.push(b));
-    asks[0]!.resolve(month("pilot:a"));
+    asks[0].resolve(month("pilot:a"));
     await a;
     const b = reads.read("pilot:b", (b) => shown.push(b));
-    asks[1]!.resolve(month("pilot:a"));
+    asks[1].resolve(month("pilot:a"));
     await b;
     expect(shown).toEqual([{ spentSatang: 18_600, capSatang: 30_000 }, null]);
   });
@@ -32,9 +32,9 @@ describe("the pill's reads", () => {
     const { asks, reads } = deferred();
     const old = reads.read("pilot:a", (b) => shown.push(b));
     const now = reads.read("pilot:a", (b) => shown.push(b));
-    asks[1]!.resolve(month("pilot:a", 20_000));
+    asks[1].resolve(month("pilot:a", 20_000));
     await now;
-    asks[0]!.resolve(month("pilot:a", 1));
+    asks[0].resolve(month("pilot:a", 1));
     await old;
     expect(shown).toEqual([{ spentSatang: 20_000, capSatang: 30_000 }]);
   });
@@ -43,7 +43,7 @@ describe("the pill's reads", () => {
     const shown: (Budget | null)[] = [];
     const { asks, reads } = deferred();
     const r = reads.read("pilot:a", (b) => shown.push(b));
-    asks[0]!.reject({ code: "owner_only", message: "x" });
+    asks[0].reject({ code: "owner_only", message: "x" });
     await r;
     expect(shown).toEqual([null]);
   });

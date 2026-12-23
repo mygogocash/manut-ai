@@ -369,7 +369,7 @@ export class Projector {
     const asks = shownAsks(source)
       .map((item): AskView => {
         const shown = item.kind === "approval" ? approvalView(item) : questionView(item);
-        return { ...shown, revision: this.#revision(source.key, shown, item) } as AskView;
+        return { ...shown, revision: this.#revision(source.key, shown, item) };
       });
     return { chat: source.key, title: maskSecrets(source.title), state: chatState(source), step: mask(source.step ?? undefined) ?? null, messages, asks };
   }
@@ -379,7 +379,7 @@ export class Projector {
     const item = source.items.find((i): i is SourceApproval | SourceQuestion => i.kind !== "message" && i.id === ask);
     if (!item) return null;
     const shown = item.kind === "approval" ? approvalView(item) : questionView(item);
-    return { ...shown, revision: this.#revision(source.key, shown, item) } as AskView;
+    return { ...shown, revision: this.#revision(source.key, shown, item) };
   }
 
   /** Lets go of what the asks of `chat` that are no longer in the store showed, keeping their revisions, so a phone's old

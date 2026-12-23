@@ -159,9 +159,9 @@ describe("safe failure path/line extraction and bounded repair prompt (UX E03, #
       "/code/lane",
     );
     expect(malformed).toHaveLength(1);
-    expect(malformed[0]!.location).toEqual({ status: "none" });
-    expect(malformed[0]!.fallbackText).not.toContain(SECRET);
-    expect(malformed[0]!.fallbackText).toContain("••••");
+    expect(malformed[0].location).toEqual({ status: "none" });
+    expect(malformed[0].fallbackText).not.toContain(SECRET);
+    expect(malformed[0].fallbackText).toContain("••••");
   });
 
   it("builds a bounded, secret-masked repair prompt scoped to the failing test and lane", () => {

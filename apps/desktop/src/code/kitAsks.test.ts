@@ -14,7 +14,7 @@ import { settleApproval } from "../chat/cards/respond";
 import { KEEP, KEEP_PER_CHAT, askReachedWithoutDial, personAnswered, resetDial } from "../measures/dial";
 import { setMeasures, type DialVerdict } from "../measures/shell";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const ROOT = "/w/northlight-portal";
 const FAKE_KEY = "sk-FAKE0000000000000000TEST";
 
@@ -69,10 +69,10 @@ async function session(
   const emit = (e: ChatEvent) => sinks.get(1)!(e);
   const settle = () => new Promise((r) => setTimeout(r, 0));
   const ask = async (request_id: string, title: string, command: string, tool?: AskTool) => {
-    emit({ event: "approval.request", request_id, title, command, cwd: ROOT, choices: ["deny", "once", "session"], ...(tool ? { tool } : {}) } as unknown as ChatEvent);
+    emit({ event: "approval.request", request_id, title, command, cwd: ROOT, choices: ["deny", "once", "session"], ...(tool ? { tool } : {}) });
     await settle();
     await settle();
-    return store.getState().chats[key]!.items.find((i) => i.kind === "approval" && i.request_id === request_id) as ApprovalItem;
+    return store.getState().chats[key].items.find((i) => i.kind === "approval" && i.request_id === request_id) as ApprovalItem;
   };
   const answers = () => inputs.filter((i) => i.kind === "approve");
   return { store, key, emit, ask, answers, told };
@@ -103,7 +103,7 @@ describe("Kit's dial on a coding session's asks", () => {
   it("stamps its verdict with the generation of the ask it evaluated, so a replacement ask is never settled by it (CodeRabbit, PR 428)", async () => {
     const core: CoreAnswer[] = [];
     const s = await session(undefined, undefined, { core });
-    s.emit({ event: "approval.request", request_id: "g1", title: "Run this command?", command: "pnpm test", cwd: ROOT, choices: ["deny", "once", "session"], ask_gen: 7 } as unknown as ChatEvent);
+    s.emit({ event: "approval.request", request_id: "g1", title: "Run this command?", command: "pnpm test", cwd: ROOT, choices: ["deny", "once", "session"], ask_gen: 7 });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     expect(core.map((c) => [c.request_id, c.ask_gen])).toEqual([["g1", 7]]);
@@ -132,7 +132,7 @@ describe("Kit's dial on a coding session's asks", () => {
     const card = await s.ask("r9", "Run this command?", "pnpm test");
     expect(card.resolved).toBeFalsy();
     expect(s.answers()).toEqual([]);
-    expect(s.told.filter((e) => e.event === "approval.request").map((e) => (e as EventOf<"approval.request">).request_id)).toEqual(["r9"]);
+    expect(s.told.filter((e) => e.event === "approval.request").map((e) => (e).request_id)).toEqual(["r9"]);
   });
 
   it("asks the person before an install, with what it does and the rule it would keep", async () => {
@@ -180,7 +180,7 @@ describe("Kit's dial on a coding session's asks", () => {
     updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
     const s = await session();
     expect((await s.ask("r6", "Run this command?", "git commit -m 'Add the QR'")).resolved).toBe("once");
-    s.emit({ event: "tool.diff", tool_id: "t1", files: [{ path: "src/config.ts", kind: "update", lines: [`+export const KEY = "${FAKE_KEY}";`], added: 1, removed: 0 }] } as unknown as ChatEvent);
+    s.emit({ event: "tool.diff", tool_id: "t1", files: [{ path: "src/config.ts", kind: "update", lines: [`+export const KEY = "${FAKE_KEY}";`], added: 1, removed: 0 }] });
     expect(keysIn(s.key)).toEqual(["src/config.ts"]);
     const card = await s.ask("r7", "Run this command?", "git commit -m 'Add the QR'");
     expect(card.resolved).toBeUndefined();
@@ -200,7 +200,7 @@ describe("Kit's dial on a coding session's asks", () => {
     // the card names the file, and the person is told of the ask as of any other
     expect(keysIn(s.key)).toEqual(["notes.md"]);
     expect(kitCard(asked("k1", "Run this command?", "git commit -am notes"), { chat: s.key, root: ROOT, home: "/w" })?.keys).toEqual(["notes.md"]);
-    expect(s.told.filter((e) => e.event === "approval.request").map((e) => (e as EventOf<"approval.request">).request_id)).toEqual(["k1"]);
+    expect(s.told.filter((e) => e.event === "approval.request").map((e) => (e).request_id)).toEqual(["k1"]);
     const push = await s.ask("k2", "Run this command?", "git push origin kit/promptpay-qr");
     expect(push.resolved).toBeUndefined();
   });
@@ -213,7 +213,7 @@ describe("Kit's dial on a coding session's asks", () => {
       ["refused", () => Promise.reject(new Error("not a folder the app made"))],
     ] as const) {
       resetKitAsks();
-      const s = await session(saved as Saved);
+      const s = await session(saved);
       const card = await s.ask(`u-${name}`, "Run this command?", "git commit -m 'Add the QR'");
       expect(card.resolved, name).toBeUndefined();
       expect(s.answers(), name).toEqual([]);
@@ -345,7 +345,7 @@ describe("Kit's dial on a push of the branch checked out, across one turn (item 
   const PUSHES = ["git push", "git push -u origin", "git push origin HEAD", "git push origin @"];
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const endTurn = async (s: Awaited<ReturnType<typeof session>>) => {
-    s.emit({ event: "turn.end", outcome: "done" } as unknown as ChatEvent);
+    s.emit({ event: "turn.end", outcome: "done" });
     for (let i = 0; i < 4; i++) await tick();
   };
 
@@ -530,7 +530,7 @@ describe("Kit's dial on a commit or a push whose key the read of the folder does
       ["no history (an older shell)", async () => ({ files: [], unread: false })],
     ] as const) {
       resetKitAsks();
-      const s = await session(saved as Saved);
+      const s = await session(saved);
       expect([name, (await s.ask(`n-${name}`, RUN, "git push")).resolved]).toEqual([name, undefined]);
       expect([name, (await s.ask(`g-${name}`, RUN, "gh pr create -t x -b y")).resolved]).toEqual([name, undefined]);
       // a commit does not wait on the history
@@ -709,7 +709,7 @@ describe("Kit's dial read for item 212's count, never used to answer", () => {
     updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
     const s = await session();
     expect(dialVerdict(command("k1", "git commit -m x"), ctx(s.key))).toBe("allow");
-    s.emit({ event: "tool.diff", tool_id: "t1", files: [{ path: "src/config.ts", kind: "update", lines: [`+export const KEY = "${FAKE_KEY}";`], added: 1, removed: 0 }] } as unknown as ChatEvent);
+    s.emit({ event: "tool.diff", tool_id: "t1", files: [{ path: "src/config.ts", kind: "update", lines: [`+export const KEY = "${FAKE_KEY}";`], added: 1, removed: 0 }] });
     expect(dialVerdict(command("k2", "git commit -m x"), ctx(s.key))).toBe("ask");
   });
 
@@ -757,10 +757,10 @@ describe("asks a person answered that the dial was never given (item 212)", () =
   type S = Awaited<ReturnType<typeof session>>;
   /** An ask a kept lane replays: the dial is never given it. */
   const replayed = async (s: S, id: string, line: string) => {
-    s.emit({ event: "approval.request", request_id: id, title: RUN, command: line, cwd: ROOT, choices: ["deny", "once", "session"], tool: bash(line), replay: true } as unknown as ChatEvent);
+    s.emit({ event: "approval.request", request_id: id, title: RUN, command: line, cwd: ROOT, choices: ["deny", "once", "session"], tool: bash(line), replay: true });
     await tick();
     await tick();
-    return s.store.getState().chats[s.key]!.items.find((i) => i.kind === "approval" && i.request_id === id) as ApprovalItem;
+    return s.store.getState().chats[s.key].items.find((i) => i.kind === "approval" && i.request_id === id) as ApprovalItem;
   };
 
   it("counts a person's allow of a replayed ask once, with what the dial would have done", async () => {
@@ -831,14 +831,14 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     // an ask of the turn the start began, which the history then ends (the person answered it before this start, and the agent's
     // history keeps no word of that), and a later turn's ask that nobody has answered
     await replayed(s, "old", "pnpm test");
-    s.emit({ event: "turn.end", outcome: "done", replay: true } as unknown as ChatEvent);
+    s.emit({ event: "turn.end", outcome: "done", replay: true });
     await wait();
-    s.emit({ event: "turn.start", replay: true } as unknown as ChatEvent);
+    s.emit({ event: "turn.start", replay: true });
     await replayed(s, "new", "pnpm test");
-    s.emit({ event: "session.live" } as unknown as ChatEvent);
+    s.emit({ event: "session.live" });
     await tick();
     // the chat still has both asks, and only the later one is open: the earlier one's turn is over
-    const asks = s.store.getState().chats[s.key]!.items.filter((i): i is ApprovalItem => i.kind === "approval");
+    const asks = s.store.getState().chats[s.key].items.filter((i): i is ApprovalItem => i.kind === "approval");
     expect(asks.map((i) => i.request_id)).toEqual(["old", "new"]);
     // so an answer to the one whose turn ended counts for nothing, and the answer to the one that waits counts
     personAnswered(s.key, "old");
@@ -853,7 +853,7 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     await replayed(s, "waiting", "pnpm test");
     for (let i = 0; i <= KEEP_PER_CHAT; i++) {
       const id = `old-${i}`;
-      s.emit({ event: "approval.request", request_id: id, title: RUN, command: "pnpm test", cwd: ROOT, choices: ["once"], tool: bash("pnpm test"), replay: true } as unknown as ChatEvent);
+      s.emit({ event: "approval.request", request_id: id, title: RUN, command: "pnpm test", cwd: ROOT, choices: ["once"], tool: bash("pnpm test"), replay: true });
       s.store.dispatch({ type: "approval.resolved", bot: s.key, request_id: id, choice: "once" });
     }
     s.emit({ event: "session.live" });

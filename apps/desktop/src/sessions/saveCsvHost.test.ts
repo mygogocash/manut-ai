@@ -61,7 +61,7 @@ describe("saving what the team made in the app (item 237q2)", () => {
   });
 
   it("is a refusal of a kind the stand-in does not write, as the shell's is", async () => {
-    const m = new MockHost({} as MockGlobals);
+    const m = new MockHost({});
     await expect(m.saveText("x", "exe", "a")).rejects.toThrow("bad_kind");
     expect(await m.saveText("x", "tsv", "a\tb")).toBe("saved");
   });

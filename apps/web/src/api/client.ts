@@ -911,7 +911,7 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
   const code = typeof record.error === "string" && record.error ? record.error : `http_${response.status}`;
   const view = isApprovalView(record.view) ? record.view : undefined;
   const failed = Array.isArray(record.failed) && record.failed.every((part) => typeof part === "string")
-    ? (record.failed as string[])
+    ? (record.failed)
     : undefined;
   const deletionRequestedBy = deletionRequesterOf(record.requestedBy);
   const deletionLifetimeHours = deletionLifetimeOf(record.lifetimeHours);

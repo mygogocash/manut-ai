@@ -603,9 +603,9 @@ export function frontiers(nodes: RunNode[], cap = Infinity): Frontiers {
     ids.forEach((id, i) => idIndex.set(id, i));
     const maxLayer = Math.max(...layer.values(), 0);
     const byLayer: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
-    for (const id of ids) byLayer[layer.get(id)!]!.push(id);
+    for (const id of ids) byLayer[layer.get(id)!].push(id);
     for (let l = 0; l < byLayer.length; l++) {
-      const row = byLayer[l]!;
+      const row = byLayer[l];
       if (row.length <= cap) continue;
       const movable: { id: string; room: number; order: number }[] = [];
       for (const id of row) {
@@ -623,9 +623,9 @@ export function frontiers(nodes: RunNode[], cap = Infinity): Frontiers {
       const count = Math.min(row.length - cap, movable.length);
       if (count > 0 && !byLayer[l + 1]) byLayer[l + 1] = [];
       for (let i = 0; i < count; i++) {
-        const id = movable[i]!.id;
+        const id = movable[i].id;
         layer.set(id, l + 1);
-        byLayer[l + 1]!.push(id);
+        byLayer[l + 1].push(id);
       }
     }
   }

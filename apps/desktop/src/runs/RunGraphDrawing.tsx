@@ -1,6 +1,6 @@
 // A run's drawing: the lines with their arrowheads, the "Show all" buttons and one button for each box. Moved out of
 // RunGraph.tsx as it was; the state it reads (hover, the opened frontiers, the drag) stays in RunGraph.
-import { useMemo, type CSSProperties, type PointerEvent as RPE } from "react";
+import { useMemo, type PointerEvent as RPE } from "react";
 import type { RunNode, AgentRun } from "../lib/runs";
 import { t } from "../i18n";
 import { boxText, GEOMETRY, movedLines, type BoxLayout, type Rect, type RunStatusIndex } from "./boxView";
@@ -122,7 +122,7 @@ function GraphEdges({ lay, hover, animate, delayOf, edges }: Shared & { edges: E
         <path
           key={l.key}
           className={`bv-line${lit([l.from], l.to) ? " lit" : ""}${animate ? " enter" : ""}`}
-          style={animate ? ({ animationDelay: `${after([l.from, l.to])}ms` } as CSSProperties) : undefined}
+          style={animate ? ({ animationDelay: `${after([l.from, l.to])}ms` }) : undefined}
           d={l.d}
           data-testid="run-edge"
           data-net={l.net}
@@ -140,7 +140,7 @@ function GraphEdges({ lay, hover, animate, delayOf, edges }: Shared & { edges: E
         <path
           key={h.key}
           className={`bv-head${lit(h.from, h.to) ? " lit" : ""}${animate ? " enter" : ""}`}
-          style={animate ? ({ animationDelay: `${after([...h.from, h.to])}ms` } as CSSProperties) : undefined}
+          style={animate ? ({ animationDelay: `${after([...h.from, h.to])}ms` }) : undefined}
           d={`M${h.x},${h.y} l${-arrowW / 2},${-arrow} h${arrowW} Z`}
           data-testid="run-arrow"
           data-to={h.to}

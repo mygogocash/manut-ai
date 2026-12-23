@@ -45,7 +45,7 @@ describe("createRoutine", () => {
 
   const daily: Trigger = { kind: "daily", at: "08:00" };
   const bad = (input: Partial<RoutineInput> | Record<string, unknown>, reason: string) =>
-    expect(createRoutine({ id: "a", name: "x", action: "brief", trigger: daily, ...input } as RoutineInput)).toEqual({ ok: false, reason });
+    expect(createRoutine({ id: "a", name: "x", action: "brief", trigger: daily, ...input })).toEqual({ ok: false, reason });
 
   it("refuses each bad field", () => {
     bad({ id: "  " }, "invalid_id");

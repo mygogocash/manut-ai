@@ -103,7 +103,7 @@ describe("Remove on a conversation's row menu", () => {
   });
 
   it("is worded in every language", () => {
-    const words = { en: "Delete…", ko: "삭제…", ja: "削除…", zh: "删除…" } as const;
+    const words = { en: "Delete…", th: "ลบ…", ko: "삭제…", ja: "削除…", zh: "删除…" } as const;
     for (const lang of LANGS) {
       setLang(lang);
       expect(t("row.removeChat"), lang).toBe(words[lang]);

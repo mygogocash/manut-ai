@@ -63,7 +63,7 @@ export function isKept(f: FormState, row: SecretRow): boolean {
  *  a text of nothing but blanks is no lines. A blank line between two is one the shell refuses by its number, so the person sees which. */
 export function lines(text: string): string[] {
   const all = text.replace(/\r\n?/g, "\n").split("\n");
-  while (all.length > 0 && all[all.length - 1]!.trim() === "") all.pop();
+  while (all.length > 0 && all[all.length - 1].trim() === "") all.pop();
   return all;
 }
 

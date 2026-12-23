@@ -55,7 +55,7 @@ export function plainStepReason(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   const prefixed = PREFIXED_CODE.exec(trimmed);
-  if (prefixed) return reasonWords(prefixed[2]!);
+  if (prefixed) return reasonWords(prefixed[2]);
   if (Object.hasOwn(KNOWN_REASON_KEYS, trimmed)) return reasonWords(trimmed);
   if (SNAKE_CODE.test(trimmed)) return reasonWords(trimmed);
   return trimmed;

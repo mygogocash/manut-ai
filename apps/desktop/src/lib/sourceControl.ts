@@ -192,7 +192,7 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
     if (v === null || v === undefined) delete own[k];
     else own[k] = v;
   }
-  if (Object.keys(own).length) all[key] = own as ProjectSource;
+  if (Object.keys(own).length) all[key] = own;
   else delete all[key];
   write(PROJECTS_KEY, JSON.stringify(parseProjectSource(JSON.stringify(all))));
   listeners.emit();

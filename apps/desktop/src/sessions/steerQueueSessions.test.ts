@@ -25,7 +25,7 @@ test("Steer is offered only to the agents with their own mid-turn input; the oth
   expect(queueOff("claude", "Claude Code", false, false)).toBeNull();
 });
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 /** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). `more`: more of the
  *  shell, for a test that needs it; its `sending` holds a send the shell has taken until the promise it gives for the words settles. `first`:
@@ -69,11 +69,11 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
   const acted = (match: (a: Action) => boolean) => new Promise<void>((done) => waiting.push({ match, done }));
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
-  const id = ss.draft(agent as never);
+  const id = ss.draft(agent);
   ss.setDraft(id, { cwd: "/w/proj" });
   await ss.start(id, first ?? undefined);
   const key = ss.chatKey(id)!;
-  const chat = () => store.getState().chats[key]!;
+  const chat = () => store.getState().chats[key];
   const row = (text: string) =>
     chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string; posted?: boolean; error?: string; leaving?: boolean } | undefined;
   const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -325,7 +325,7 @@ test("a deliberate sign-out lets go of the signed-out person's Send now, so the 
   announceDraftGen();
   hold("l2", "the next words");
   // the turn Send now stopped ends now
-  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"], turn: null } } };
   queue.afterTurn("s1", true);
   expect(inputs).toEqual(["interrupt"]);
   expect(dropped).toEqual(["l2"]);
@@ -369,7 +369,7 @@ test("the signed-out person's Send now failing late leaves the next person's Sen
   expect(inputs).toEqual(["interrupt", "interrupt"]);
   refuse(new Error("no answer"));
   await first;
-  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"], turn: null } } };
   queue.afterTurn("s1", true);
   expect(inputs).toEqual(["interrupt", "interrupt", "send: the next words"]);
   expect(dropped).toEqual([]);
@@ -744,4 +744,114 @@ test("an agent with no steer of its own waits with Cmd+Enter too: nothing goes t
   t.end();
   await t.tick();
   expect(sends(t.inputs)).toEqual(["first", "B"]);
+});
+
+test("core-backed steer queue delegates hold/pick/clear to host, enforces #1122 turn_ended atomically, and restores waiting items across adoption (item 219b)", async () => {
+  const heldCalls: Array<{ session: string; id: string; text: string }> = [];
+  const pickCalls: Array<{ chatId: number; session: string; id: string; choice: string }> = [];
+  let clearCount = 0;
+  let nextPickOutcome: import("./host").QueuePickOutcome = { status: "interrupt" };
+  const t = await setup("claude", [], false, false, {
+    queueHold: async (session: string, id: string, text: string) => {
+      heldCalls.push({ session, id, text });
+      return { status: "held" as const, id };
+    },
+    queuePick: async (chatId: number, session: string, id: string, choice: string) => {
+      pickCalls.push({ chatId, session, id, choice });
+      return nextPickOutcome;
+    },
+    queueList: async () => [],
+    queueClear: async () => {
+      clearCount += 1;
+    },
+  });
+
+  // Hold while turn 1 runs -> delegates to host.queueHold, and turn.end does NOT invoke JS sendHead
+  await t.ss.send(t.id, "queued in core");
+  const lid = t.row("queued in core")!.id;
+  expect(heldCalls).toEqual([{ session: t.id, id: lid, text: "queued in core" }]);
+
+  // Core-backed #1122 atomic turn_ended returned from host.queuePick puts text back into composer draft without sending
+  nextPickOutcome = { status: "turn_ended", text: "queued in core" };
+  await t.ss.queuePick(t.id, lid, "now");
+  expect(pickCalls).toEqual([{ chatId: 1, session: t.id, id: lid, choice: "now" }]);
+  expect(t.row("queued in core")).toBeUndefined();
+  expect(t.store.getState().ui.draft).toMatchObject({ bot: t.key, text: "queued in core" });
+  expect(sends(t.inputs)).toEqual(["first"]);
+
+  // Hold another item, then simulate core emitting message.taken (handover) and message.send_failed
+  await t.ss.send(t.id, "core drained");
+  const lid2 = t.row("core drained")!.id;
+  t.end("done");
+  await t.tick();
+  // Local JS sendHead did NOT fire for core-backed session
+  expect(sends(t.inputs)).toEqual(["first"]);
+  // Core emits message.taken { handover: true } -> row leaves queue cleanly
+  t.emit({ event: "message.taken", id: lid2, handover: true });
+  expect(t.chat().queue ?? []).toEqual([]);
+  expect(t.row("core drained")?.held).toBeUndefined();
+
+  // Hold a third item and simulate core emitting message.send_failed -> row marked failed
+  t.emit({ event: "turn.start" });
+  await t.ss.send(t.id, "will fail");
+  const lid3 = t.row("will fail")!.id;
+  t.emit({ event: "message.send_failed", id: lid3, error: "agent exited" });
+  expect(t.row("will fail")).toMatchObject({ error: "agent exited" });
+  expect(t.chat().queue ?? []).toEqual([]);
+
+  // #1180 deliberate sign-out calls host.queueClear
+  raiseDraftGen();
+  t.store.dispatch({ type: "drafts.cleared" });
+  announceDraftGen();
+  expect(clearCount).toBe(1);
+});
+
+test("adopting a live local chat restores core-held waiting items and strips duplicated draft prefix without touching user typing (item 219b)", async () => {
+  const { getDraft, setDraft } = await import("../app/drafts");
+  let onEvent: (ev: ChatEvent) => void = () => {};
+  const host = {
+    kind: "mock",
+    reset: async () => {},
+    agents: async () => [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }],
+    home: async () => "/w",
+    pickFolder: async () => null,
+    chatStart: async () => 1,
+    chatInput: async () => {},
+    chatClose: async () => {},
+    pruneFiles: async () => {},
+    historyPrune: async () => {},
+    chatList: async () => [{ id: 7, session: "s1", agent: "claude", exited: false }],
+    chatAdopt: async (id: number, _session: string, sink: (ev: ChatEvent) => void) => {
+      onEvent = sink;
+      sink({ event: "session.kept", history_missing: false, idle: false, adopted: true, local: true });
+      sink({ event: "turn.start", replay: true, daemon_event: "chat-7:1" });
+      sink({ event: "user.message", id: "local-s2", text: "drained away", replay: true, daemon_event: "chat-7:2" });
+      sink({ event: "session.live" });
+      return id;
+    },
+    queueHold: async (_s: string, id: string) => ({ status: "held" as const, id }),
+    queuePick: async () => ({ status: "front" as const }),
+    queueList: async () => [{ id: "local-s3", text: "still waiting", images: [] }],
+    queueClear: async () => {},
+  } as unknown as SessionHost;
+  const store = createStore(bridge);
+  const ss = createSessions(host, () => store);
+  // Pre-seed composer draft as beforeunload's heldDrafts would have saved it before reload
+  setDraft("agent:s1", "drained away\nstill waiting\nuser still typing");
+  ss.restore([
+    { id: "s1", agent: "claude", cwd: "/w/proj", startedAt: 1, view: "chat", running: true, agentSession: "11111111-2222-4333-8444-555555555555", messages: [{ id: "local-s1", role: "user", text: "first", ts: 1 }] },
+  ]);
+  await new Promise((r) => setTimeout(r, 20));
+
+  const chat = store.getState().chats["agent:s1"];
+  // Away-drained user.message drawn once, still-waiting item restored as held bubble
+  expect(chat.items.filter((i) => i.kind === "user" && i.id === "local-s2")).toHaveLength(1);
+  expect(chat.queue).toEqual(["local-s3"]);
+  expect(chat.items.find((i) => i.kind === "user" && i.id === "local-s3")).toMatchObject({ text: "still waiting", held: true, wait: "queued" });
+  // Composer draft had restored/drained prefixes stripped cleanly, keeping user's own typing intact
+  expect(getDraft("agent:s1")).toBe("user still typing");
+  // Core-emitted message.dropped removes it cleanly
+  onEvent({ event: "message.dropped", id: "local-s3" });
+  expect(store.getState().chats["agent:s1"].queue ?? []).toEqual([]);
+  setDraft("agent:s1", "");
 });

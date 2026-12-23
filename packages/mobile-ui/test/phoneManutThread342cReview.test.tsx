@@ -531,7 +531,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
       />,
     );
     const form = await screen.findByTestId("companion-pass-on");
-    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    const box = within(form).getByLabelText<HTMLTextAreaElement>(appEn.companion.passOnNote("Lek"));
     // No `maxLength` attribute: a native one would count 501 UTF-16 units here and cut the last code point off typing or paste.
     expect(box.hasAttribute("maxlength")).toBe(false);
     const note = `${"a".repeat(499)}\u{1F600}`;
@@ -615,7 +615,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     hook.rerender({ workspaces: [WS_B] });
     hook.rerender({ workspaces: [WS_A, WS_B] });
     await act(async () => {
-      (finishReopen as (() => void) | null)?.();
+      (finishReopen)?.();
       await pending;
     });
     expect(decisions).toBe(1);
@@ -642,7 +642,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     // The phone switches to B while A's write waits on the store's status.
     hook.rerender({ workspaces: [WS_B] });
     await act(async () => {
-      (releaseStatus as (() => void) | null)?.();
+      (releaseStatus)?.();
     });
     expect(puts).toEqual([]);
   });
@@ -664,7 +664,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     await waitFor(() => expect(approvalsCalls).toBe(1));
     hook.rerender({ live: true });
     await act(async () => {
-      (release as (() => void) | null)?.();
+      (release)?.();
     });
     // The recovery read is one more listing call (an offline read stops at its first), and then it stops.
     await waitFor(() => expect(approvalsCalls).toBe(2));
@@ -701,7 +701,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     });
     sent.length = 0;
     await act(async () => {
-      (makeReady as ((ok: boolean) => void) | null)?.(true);
+      (makeReady)?.(true);
       await retrying;
     });
     expect(sent.some((r) => r.path === "/v1/web/approvals" && r.query?.shop === WS_B.id)).toBe(true);

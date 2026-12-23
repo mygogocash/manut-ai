@@ -142,11 +142,11 @@ describe("the workflow form", () => {
     expect(html).toMatch(/data-testid="wfform-step-3-has"/);
     expect(words(html)).toContain("Minutes to wait, 1 to 1440");
     // the jump offers the end and only steps after the if step: 5, not 1 to 4
-    const yes = html.split('data-testid="wfform-step-3-yes"')[1]!.split("</select>")[0]!;
+    const yes = html.split('data-testid="wfform-step-3-yes"')[1].split("</select>")[0];
     expect([...yes.matchAll(/<option[^>]*value="([^"]*)"/g)].map((m) => m[1])).toEqual(["end", "5"]);
     expect(yes).toMatch(/<option value="5" selected/);
     // a jump that is no longer to a later step stays visible for the reader's reason to point at
-    const back = draw({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "2" } : s)) }).split('data-testid="wfform-step-3-yes"')[1]!.split("</select>")[0]!;
+    const back = draw({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "2" } : s)) }).split('data-testid="wfform-step-3-yes"')[1].split("</select>")[0];
     expect([...back.matchAll(/<option[^>]*value="([^"]*)"/g)].map((m) => m[1])).toEqual(["end", "5", "2"]);
     expect(words(draw({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "2" } : s)) }))).toContain("Step 4 goes to a step that is not after it");
     for (const k of ["ask", "wait", "if"]) expect(draw(good)).toContain(`data-testid="wfform-step-add-${k}"`);

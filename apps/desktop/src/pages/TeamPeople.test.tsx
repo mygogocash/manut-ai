@@ -99,7 +99,7 @@ describe("People on My team", () => {
     const dispatch = vi.fn();
     const [open] = drawn(PeopleSection({ p: props({ dispatch }), online: true })).filter((e) => e.props.testId === "team-people-invite-open");
     expect(open).toBeDefined();
-    (open!.props.onClick as () => void)();
+    (open.props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "openInvite" });
     expect(tag(draw(props({ ui: ui({ ask: { kind: "remove", helper: "helper-mint" } }) })), "team-people-invite-open")).toMatch(/disabled/);
   });

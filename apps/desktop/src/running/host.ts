@@ -34,7 +34,7 @@ export function readRow(v: unknown): RunningRow[] {
   if (!(started === null || started === undefined || num(started))) return [];
   if (!Array.isArray(argv) || !argv.every((a) => typeof a === "string")) return [];
   if (!Array.isArray(ports) || !ports.every((p) => num(p) && p > 0 && p < 65_536)) return [];
-  return [{ kind, session, folder, pid, started: started ?? null, argv: argv as string[], ports: [...(ports as number[])] }];
+  return [{ kind, session, folder, pid, started: started ?? null, argv: argv, ports: [...(ports as number[])] }];
 }
 
 /** The shell refused because this computer cannot say (Windows), or it has no such command (an older shell). */

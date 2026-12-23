@@ -105,7 +105,7 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
     const fields = call.fields ?? {};
     const list = routines.get(shop.id) ?? [];
     const known = facts.get(shop.id) ?? [];
-    const named = (key: string) => (typeof fields[key] === "string" ? (fields[key] as string) : "");
+    const named = (key: string) => (typeof fields[key] === "string" ? (fields[key]) : "");
     switch (call.route) {
       case "GET /v1/web/routines":
         return { status: 200, body: { tenant: shop.id, team: { paused: false, since: null, members: ["nam", "ton", "pim"] }, routines: list.map(view), questions: [] } };

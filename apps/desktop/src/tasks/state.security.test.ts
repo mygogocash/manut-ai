@@ -30,7 +30,7 @@ describe("tasks/state.ts prototype-pollution guard", () => {
       clear: () => map.clear(),
       key: () => null,
       length: map.size,
-    } as Storage;
+    };
 
     vi.resetModules();
     const { getTasks } = await import("./state");

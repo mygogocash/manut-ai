@@ -68,7 +68,7 @@ it("opens with a passkey, carries typing and printing on its channel, lists the 
   m.print("private-output-marker\r\n");
   const [out] = await session.pushed(1);
   expect(out).toMatchObject({ t: "term_output", terminal });
-  expect(new TextDecoder().decode(fromBase64Url(String(out!.data)))).toBe("private-output-marker\r\n");
+  expect(new TextDecoder().decode(fromBase64Url(String(out.data)))).toBe("private-output-marker\r\n");
   expect(await session.request({ t: "term_input", terminal, data: "ls\r" })).toMatchObject({ t: "done" });
   expect(m.shell.write).toHaveBeenCalledWith(41, "ls\r");
   expect(await session.request({ t: "term_resize", terminal, cols: 100, rows: 30 })).toMatchObject({ t: "done" });

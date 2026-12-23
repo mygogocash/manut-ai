@@ -302,7 +302,7 @@ async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): 
   const response = await tenantCall(env, tenant, `/model/usage?tenant=${enc(tenant)}&month=${bangkokMonth(nowMs)}`)
     .catch(() => null);
   if (!response?.ok) return null;
-  const state = (await response.json()) as UsageState;
+  const state = await response.json<UsageState>();
   // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
   const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);
@@ -333,7 +333,7 @@ export async function startAttempt(
   const read = await taskCall(env, tenant, taskId, "/");
   if (read.status === 404) return { ok: false, status: 404, error: "not_found" };
   if (!read.ok) return { ok: false, status: 503, error: "task_unavailable" };
-  const doc = (await read.json()) as TaskDocJSON;
+  const doc = await read.json<TaskDocJSON>();
   const capSatang = await remainingSatang(env, tenant, Date.now());
   if (capSatang === null) return { ok: false, status: 503, error: "meter_unavailable" };
   const claimed = await taskCall(env, tenant, taskId, "/attempts", { method: "POST", body: {
@@ -343,7 +343,7 @@ export async function startAttempt(
     ...(input.after ? { after: input.after.attemptId, press: input.after.press } : {}),
   } });
   if (!claimed.ok) return { ok: false, status: claimed.status, error: await errorOf(claimed, "attempt_unavailable") };
-  const attempt = (await claimed.json()) as AttemptJSON;
+  const attempt = await claimed.json<AttemptJSON>();
   await appendAudit(env, tenant, { actor: input.startedBy ?? { kind: "system" }, action: "attempt.started",
     subject: { taskId, attemptId: attempt.id }, outcome: "ok" });
   return { ok: true, job: {
@@ -392,7 +392,7 @@ async function endAndRecord(
   const response = await taskCall(env, tenant, taskId, `/attempts/${enc(attemptId)}/end`, { method: "POST", body: end,
     control: true });
   if (!response.ok) return { ok: false, response };
-  const ended = (await response.json()) as { attempt: AttemptJSON; superseded: string[] };
+  const ended = await response.json<{ attempt: AttemptJSON; superseded: string[] }>();
   await recordEnded(env, tenant, taskId, ended, actor);
   return { ok: true, ...ended };
 }
@@ -402,7 +402,7 @@ async function readAction(env: JobFlowEnv, tenant: string, taskId: string, actio
   // The task object's read settles a send orphaned for more than five minutes as unknown, never by sending again.
   const response = await taskCall(env, tenant, taskId, `/actions/${enc(actionId)}`).catch(() => null);
   if (!response?.ok) return null;
-  return (await response.json()) as ActionProposalJSON;
+  return await response.json<ActionProposalJSON>();
 }
 
 type StoredRequest = { record: ApprovalRecord; standing: Standing; action: ActionProposalJSON };
@@ -415,7 +415,7 @@ async function liveGrant(env: JobFlowEnv, tenant: string, provider: string, targ
   const response = await credStub(env, tenant).fetch(new Request(`https://cred/connections?tenant=${enc(tenant)}`,
     { headers: { "x-tenant": tenant } })).catch(() => null);
   if (!response?.ok) return undefined;
-  const { connections } = (await response.json()) as { connections?: Record<string, unknown>[] };
+  const { connections } = await response.json<{ connections?: Record<string, unknown>[] }>();
   for (const connection of connections ?? []) {
     const { id, accountId, grantRevision, resourceIds } = connection;
     // A connection the provider refused (google-vault.ts, `brokenAt`) carries nothing until the owner connects again.
@@ -452,7 +452,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     const response = await taskCall(env, job.tenant, job.taskId, `${attemptPath}/heartbeat`, { method: "POST",
       body: { fence: job.fence } });
     if (!response.ok) return portRefusal(response);
-    return { ok: true, value: (await response.json()) as AttemptJSON };
+    return { ok: true, value: await response.json<AttemptJSON>() };
   };
   const heartbeat = async (): Promise<PortAnswer<{ leaseUntil: number }>> => {
     const live = await beat();
@@ -479,7 +479,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       const response = await taskCall(env, job.tenant, job.taskId, `${attemptPath}/events`, { method: "POST",
         body: { fence: job.fence, events } });
       if (!response.ok) return portRefusal(response);
-      return { ok: true, value: { stored: ((await response.json()) as { stored: number }).stored } };
+      return { ok: true, value: { stored: (await response.json<{ stored: number }>()).stored } };
     },
 
     async heartbeat() {
@@ -532,7 +532,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         },
       } });
       if (!response.ok) return portRefusal(response);
-      const { request } = (await response.json()) as { request: ApprovalRequest };
+      const { request } = await response.json<{ request: ApprovalRequest }>();
       await appendAudit(env, job.tenant, { actor: worker, action: "approval.requested",
         subject: { taskId: job.taskId, attemptId: job.attemptId, requestId: request.id, actionId: request.id },
         outcome: "ok" });
@@ -552,7 +552,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       if (!live.ok) return live;
       const read = await taskCall(env, job.tenant, job.taskId, `/requests/${enc(requestId)}`);
       if (!read.ok) return portRefusal(read);
-      const stored = (await read.json()) as StoredRequest;
+      const stored = await read.json<StoredRequest>();
       if (stored.action.state === "approved") await dispatchApproved(env, job.tenant, job.taskId, requestId, options);
       const action = (await readAction(env, job.tenant, job.taskId, requestId)) ?? stored.action;
       return { ok: true, value: outcomeOf(stored, action) };
@@ -566,7 +566,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       const response = await taskCall(env, job.tenant, job.taskId, `${attemptPath}/draft`, { method: "POST",
         body: { fence: job.fence, draft } });
       if (!response.ok) return portRefusal(response);
-      return { ok: true, value: (await response.json()) as DraftJSON };
+      return { ok: true, value: await response.json<DraftJSON>() };
     },
 
     /// The heartbeat is not what keeps an ended attempt from keeping: the owner's Stop can end it after the heartbeat and
@@ -680,7 +680,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         }
         await auditAsk(env, at.value, write, { skipped: "draft_only" });
         return { ok: true, value: { outcome: "draft_only", kind: prepared.kind,
-          draft: (await drafted.json()) as DraftJSON } };
+          draft: await drafted.json<DraftJSON>() } };
       }
       const response = await taskCall(env, job.tenant, job.taskId, `${attemptPath}/ask-submit`, { method: "POST", body: {
         fence: job.fence,
@@ -693,7 +693,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         await auditAsk(env, at.value, write, { refused: refusal.error });
         return refusal;
       }
-      const { request } = (await response.json()) as { request: ApprovalRequest };
+      const { request } = await response.json<{ request: ApprovalRequest }>();
       await auditAsk(env, at.value, write, { requestId: request.id });
       return { ok: true, value: { outcome: "asked", requestId: request.id, kind: request.kind,
         revision: request.revision, expiresAt: new Date(request.expiresAt ?? 0).toISOString() } };
@@ -736,7 +736,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         }
         await audit({ skipped: "draft_only" });
         return { ok: true, value: { outcome: "draft_only", kind: prepared.kind,
-          draft: (await drafted.json()) as DraftJSON } };
+          draft: await drafted.json<DraftJSON>() } };
       }
       const ready = await readyBooks(env, job.tenant, prepared, options.fetchImpl ?? fetch);
       if (!ready.ok) {
@@ -754,7 +754,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         await audit({ refused: refusal.error });
         return refusal;
       }
-      const { request } = (await response.json()) as { request: ApprovalRequest };
+      const { request } = await response.json<{ request: ApprovalRequest }>();
       await audit({ requestId: request.id });
       return { ok: true, value: { outcome: "asked", requestId: request.id, kind: request.kind,
         revision: request.revision, expiresAt: new Date(request.expiresAt ?? 0).toISOString() } };
@@ -823,7 +823,7 @@ export async function decideRequest(
   } });
   if (response.status === 404) return { ok: false, status: 404, error: "not_found" };
   if (!response.ok) return { ok: false, status: 503, error: await errorOf(response, "decision_unavailable") };
-  const decided = (await response.json()) as { result: DecideResult; record: ApprovalRecord; action: ActionProposalJSON };
+  const decided = await response.json<{ result: DecideResult; record: ApprovalRecord; action: ActionProposalJSON }>();
   const { result, record } = decided;
   const actor: AuditActor = input.role === "owner" ? { kind: "owner", id: input.decidedBy } :
     { kind: "helper", id: input.decidedBy };
@@ -876,7 +876,7 @@ export async function dispatchApproved(
 export async function endSilentAttempts(env: JobFlowEnv, tenant: string, taskId: string): Promise<{ ended: string[] }> {
   const response = await taskCall(env, tenant, taskId, "/attempts/sweep", { method: "POST", control: true });
   if (!response.ok) throw new Error(`sweep_unavailable_${response.status}`);
-  const { ended } = (await response.json()) as { ended: { attempt: AttemptJSON; superseded: string[] }[] };
+  const { ended } = await response.json<{ ended: { attempt: AttemptJSON; superseded: string[] }[] }>();
   for (const entry of ended) await recordEnded(env, tenant, taskId, entry, { kind: "system" });
   return { ended: ended.map((entry) => entry.attempt.id) };
 }

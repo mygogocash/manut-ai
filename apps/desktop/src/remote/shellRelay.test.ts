@@ -294,7 +294,7 @@ describe("a host whose relay socket is the shell's", () => {
     const h = await onWithPhone(stand.relay);
     expect(h.relay.macConnected).toBe(false);
     expect(stand.made).toHaveLength(1);
-    const shell = stand.made[0]!;
+    const shell = stand.made[0];
     expect(shell.mode).toBe("phones");
     expect(shell.started).toBe(1);
     shell.events.onSession(7, DEVICE, 41);
@@ -306,8 +306,8 @@ describe("a host whose relay socket is the shell's", () => {
     shell.events.onMessage(7, encoder.encode(JSON.stringify({ t: "nonsense", id: 1 })));
     await settle();
     expect(shell.sent.length).toBe(2);
-    expect(shell.sent[1]![0]).toBe(7);
-    expect(shell.sent[1]![1]).toBe(41);
+    expect(shell.sent[1][0]).toBe(7);
+    expect(shell.sent[1][1]).toBe(41);
     // The stream ends at the road: the session is gone.
     shell.events.onClose(7, "closed");
     await settle();
@@ -317,29 +317,29 @@ describe("a host whose relay socket is the shell's", () => {
   it("refuses a session for a phone its own record does not keep, and serves none in the webhook-only mode", async () => {
     const stand = standInShellRelay();
     const h = await onWithPhone(stand.relay);
-    stand.made[0]!.events.onSession(8, STRANGER, 5);
+    stand.made[0].events.onSession(8, STRANGER, 5);
     await settle();
-    expect(stand.made[0]!.sent).toEqual([]);
+    expect(stand.made[0].sent).toEqual([]);
     await h.remote.turnOn("hooks");
     await settle();
-    expect(stand.made[0]!.stopped).toBe(1);
-    expect(stand.made[1]!.mode).toBe("hooks");
-    stand.made[1]!.events.onSession(9, DEVICE, 6);
+    expect(stand.made[0].stopped).toBe(1);
+    expect(stand.made[1].mode).toBe("hooks");
+    stand.made[1].events.onSession(9, DEVICE, 6);
     await settle();
-    expect(stand.made[1]!.sent).toEqual([]);
+    expect(stand.made[1].sent).toEqual([]);
   });
 
   it("goes on across a reload: the next page's host is handed the session and answers it with no new handshake", async () => {
     const stand = standInShellRelay();
     await onWithPhone(stand.relay);
-    stand.made[0]!.events.onSession(7, DEVICE, 41);
+    stand.made[0].events.onSession(7, DEVICE, 41);
     await settle();
     // The page reloads: a new host is made, and the shell, whose socket and session went on, hands it the session.
     await onWithPhone(stand.relay);
-    expect(stand.made[0]!.stopped).toBe(0);
-    stand.made[1]!.events.onSession(7, DEVICE, 41);
-    stand.made[1]!.events.onMessage(7, encoder.encode(JSON.stringify({ t: "nonsense", id: 2 })));
+    expect(stand.made[0].stopped).toBe(0);
+    stand.made[1].events.onSession(7, DEVICE, 41);
+    stand.made[1].events.onMessage(7, encoder.encode(JSON.stringify({ t: "nonsense", id: 2 })));
     await settle();
-    expect(stand.made[1]!.sent.map(([stream, session]) => [stream, session])).toEqual([[7, 41], [7, 41]]);
+    expect(stand.made[1].sent.map(([stream, session]) => [stream, session])).toEqual([[7, 41], [7, 41]]);
   });
 });

@@ -3,7 +3,7 @@
 // the pane lists is what a session's events and a rewind leave in the chat.
 import { describe, expect, it } from "vitest";
 import type { BridgeEvent, DiffFile } from "../lib/protocol";
-import { initialState, reduce, type Action, type ActivityItem, type AppState, type ChatItem, type Step } from "../state/store";
+import { initialState, reduce, type ActivityItem, type AppState, type ChatItem, type Step } from "../state/store";
 import { changedFiles, diffsOf, newestFirst, sameDiffs, TOTAL_LINES } from "./changes";
 
 const file = (path: string, added: number, removed = 0, kind: DiffFile["kind"] = "update"): DiffFile => ({
@@ -130,8 +130,8 @@ describe("the files a session changed", () => {
 describe("the files a session's events and a rewind leave in its chat", () => {
   const bot = "agent:s1";
   const T0 = 1_800_000_000_000;
-  const run = (s: AppState, evs: BridgeEvent[], at = T0): AppState => evs.reduce((state, ev, i) => reduce(state, { type: "event", ev, now: at + i * 100 } as Action), s);
-  const send = (s: AppState, id: string) => reduce(s, { type: "local.user", bot, id, text: "Add a PromptPay QR.", now: T0 } as Action);
+  const run = (s: AppState, evs: BridgeEvent[], at = T0): AppState => evs.reduce((state, ev, i) => reduce(state, { type: "event", ev, now: at + i * 100 }), s);
+  const send = (s: AppState, id: string) => reduce(s, { type: "local.user", bot, id, text: "Add a PromptPay QR.", now: T0 });
   const edit = (id: string, f: DiffFile[]): BridgeEvent[] => [
     { event: "tool.start", bot, tool_id: id, name: "patch", detail: "src/a.ts" },
     { event: "tool.diff", bot, tool_id: id, files: f },
@@ -148,10 +148,10 @@ describe("the files a session's events and a rewind leave in its chat", () => {
     // a changed in both turns, so it is both its changes
     expect(changedFiles(s.chats[bot]).map((f) => `${f.path}:${f.added}:${f.removed}`)).toEqual(["src/a.ts:8:1", "src/b.ts:3:0"]);
     // Rewind to before the second message: its turn and its change leave the chat, and the first turn's stay
-    s = run(s, [{ event: "rewound", bot, id: "u2" } as BridgeEvent], T0 + 20_000);
+    s = run(s, [{ event: "rewound", bot, id: "u2" }], T0 + 20_000);
     expect(changedFiles(s.chats[bot])).toEqual([a1, b1]);
     // and to before the first: nothing is left
-    s = run(s, [{ event: "rewound", bot, id: "u1" } as BridgeEvent], T0 + 30_000);
+    s = run(s, [{ event: "rewound", bot, id: "u1" }], T0 + 30_000);
     expect(changedFiles(s.chats[bot])).toEqual([]);
   });
 

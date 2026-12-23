@@ -113,7 +113,7 @@ export function readMachine(message: Message): MachineInfo | null {
   if (s.update !== undefined) {
     const u = object(s.update);
     if (!u || u.newest !== null && typeof u.newest !== "string" || !["idle", "waiting", "installing", "failed"].includes(String(u.state)) || u.reason !== null && typeof u.reason !== "string") return null;
-    extra.update = { newest: u.newest as string | null, state: u.state as NonNullable<MachineStatus["update"]>["state"], reason: u.reason as string | null };
+    extra.update = { newest: u.newest, state: u.state as NonNullable<MachineStatus["update"]>["state"], reason: u.reason };
   }
   if (s.editors !== undefined) {
     // Ids of 107's list only: a status naming anything else is not read, as any other field out of shape is not.

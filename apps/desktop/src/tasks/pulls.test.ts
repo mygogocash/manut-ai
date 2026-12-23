@@ -92,7 +92,7 @@ describe("reading the repository", () => {
   it("reads the Pull requests list's own read where the host has one, and keeps each request's checks, review and conflict (item 167e)", async () => {
     const row = { ...pr(12, "kit/promptpay-qr"), checks: { passed: 1, failed: 0, pending: 2, total: 3 }, review: "required" as const, conflict: true, base: "main" };
     const board = vi.fn(async () => ({ items: [row], more: false, at: 0 }));
-    const host = fakeHost({ board } as never);
+    const host = fakeHost({ board });
     await readPulls(host, "github", "o/r", NOW);
     expect(board).toHaveBeenCalledTimes(1);
     expect(board).toHaveBeenCalledWith("github", "o/r");

@@ -54,8 +54,8 @@ describe("Welcome", () => {
     expect(text).toContain("Nothing is sent, posted or paid until you approve it.");
     // the canvas's other sign-in buttons would do nothing, so none is drawn
     for (const w of ["Continue with LINE", "Continue with Google", "Use email"]) expect(text, w).not.toContain(w);
-    // nothing else to press besides Continue, Try a sample reply, and the four languages
-    expect(count(html, "<button")).toBe(6);
+    // nothing else to press besides Continue, Try a sample reply, and the five languages
+    expect(count(html, "<button")).toBe(7);
     expect(html).not.toContain('class="stepper"');
     expect(text).not.toContain("Skip for now");
   });
@@ -97,11 +97,10 @@ describe("Welcome", () => {
     const html = draw("welcome", { lang: "ja" });
     expect(html).toMatch(/role="group" aria-label="言語"/);
     const langs = [...html.matchAll(/<button[^>]*class="fchip"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
-    expect(langs).toEqual(["English", "한국어", "日本語", "中文"]);
+    expect(langs).toEqual(["English", "ไทย", "한국어", "日本語", "中文"]);
     expect(html).toMatch(/aria-pressed="true" lang="ja"[^>]*data-testid="frun-lang-ja"/);
     expect(count(html, 'aria-pressed="true"')).toBe(1);
-    // Thai is not one of the app's languages yet
-    expect(html).not.toContain("ไทย");
+    expect(html).toContain("ไทย");
     expect(words(html)).toContain("このコンピューターで続ける");
   });
 });

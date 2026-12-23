@@ -10,7 +10,7 @@ import { createStore, type BridgeLike } from "../state/store";
 import { laneRowsFrom, type LaneStores } from "./Lanes";
 import { resetLanes } from "./laneStore";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 // Fake timers advance MockHost's scripted 900 ms reply timers and Date.now() together without wall-clock sleeps.
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 

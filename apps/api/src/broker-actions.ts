@@ -189,7 +189,7 @@ export async function beginDispatchAction(
   // provider again: retries and recovery attempts share one logical outcome.
   const current = await read();
   if (current.ok) {
-    const seen = (await current.json()) as ActionProposalJSON;
+    const seen = await current.json<ActionProposalJSON>();
     if (seen.state === "confirmed") {
       return {
         ok: false,
@@ -230,7 +230,7 @@ export async function beginDispatchAction(
     }
     return { ok: false, response: taskStubBegin };
   }
-  const proposal = (await taskStubBegin.json()) as ActionProposalJSON;
+  const proposal = await taskStubBegin.json<ActionProposalJSON>();
   await auditDispatch(env, proposal, taskId, actionId, "dispatch.started", "ok");
   return { ok: true, proposal };
 }
@@ -273,14 +273,14 @@ export async function finishDispatchAction(
   // plus no revocation. The secret itself travels only from the vault to
   // the provider call.
   const cred = env.CRED.get(env.CRED.idFromName(`t:${proposal.tenant || "operator"}`));
-  const listing = (await (
+  const listing = await (
     await cred.fetch(
       new Request(
         `https://cred/connections?tenant=${encodeURIComponent(proposal.tenant)}`,
         { headers: { "x-tenant": proposal.tenant } },
       ),
     )
-  ).json()) as {
+  ).json<{
     connections?: {
       id?: string;
       provider?: string;
@@ -290,7 +290,7 @@ export async function finishDispatchAction(
       grantRevision?: number;
       brokenAt?: string;
     }[];
-  };
+  }>();
   const connection = (listing.connections ?? []).find((entry) => entry.id === proposal.connectionId);
   if (!connection) {
     return settle("failed");

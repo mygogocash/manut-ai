@@ -14,7 +14,7 @@ describe("ErrorBoundary", () => {
     expect(shown.shown).toBe("failed: boom");
     // Try again clears the error, so React draws the part once more
     let next: unknown = null;
-    b.setState = ((s: unknown) => (next = s)) as never;
+    b.setState = ((s: unknown) => (next = s));
     shown.retry();
     expect(next).toEqual({ error: null });
     // something thrown that is not an Error still shows

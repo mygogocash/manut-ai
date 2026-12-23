@@ -19,7 +19,7 @@ type Call = { method: string; shop: string | null; path: string; body?: unknown;
 function fakeLink(answer: (c: Call) => ShopAnswer) {
   const calls: Call[] = [];
   const roles: Record<string, ShopRole> = { [SHOP]: "owner", [HELPED]: "helper" };
-  const record = (c: Call) => answer(calls[calls.push(c) - 1]!);
+  const record = (c: Call) => answer(calls[calls.push(c) - 1]);
   const link = {
     live: () => undefined,
     viewed: async () => ({ shop: SHOP, role: "owner" as ShopRole }),

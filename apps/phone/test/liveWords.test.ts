@@ -1,4 +1,4 @@
-// The Live Activity's words (item 242): the app's four dictionaries (apps/desktop/src/i18n/<lang>/island.ts) are the one
+// The Live Activity's words (item 242): the app's five dictionaries (apps/desktop/src/i18n/<lang>/island.ts) are the one
 // source, and this test writes them into the Localizable.strings the widget extension and the app both carry
 // (src-tauri/gen/apple/LiveWords), then holds every word the widget names, the relay's start alert and the activity's
 // type name to them. Run it with UPDATE_LIVE_WORDS=1 after changing a word; without it, it fails while a file differs.
@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { island as en } from "../../desktop/src/i18n/en/island";
 import { island as ja } from "../../desktop/src/i18n/ja/island";
 import { island as ko } from "../../desktop/src/i18n/ko/island";
+import { island as th } from "../../desktop/src/i18n/th/island";
 import { island as zh } from "../../desktop/src/i18n/zh/island";
 
 // From the module's own path as a string: jsdom puts its own `URL` in place of Node's, which `fileURLToPath` refuses.
@@ -21,6 +22,7 @@ type Words = Record<keyof typeof en, string>;
 /** Each dictionary with the folder iOS reads it from: Simplified Chinese is `zh-Hans`, as the dictionary is. */
 const LANGUAGES: readonly (readonly [string, Words])[] = [
   ["en", en],
+  ["th", th],
   ["ja", ja],
   ["ko", ko],
   ["zh-Hans", zh],

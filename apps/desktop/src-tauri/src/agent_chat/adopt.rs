@@ -294,8 +294,15 @@ struct Held {
     /// The commands of the turn running now that may have opened a pull request, for its end's link (item 218b,
     /// `session_core::turn_end::pull_candidate`), at most `PULL_COMMANDS`.
     pulls: Vec<Value>,
+    /// The test-run commands of the turn running now and any file-change markers after them (item 219a,
+    /// `session_core::turn_end::test_candidate`), kept for `Kind::TestLines` so test results survive past the replay bound.
+    tests: Vec<Value>,
     /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
     notices: VecDeque<(u64, Notice)>,
+    /// Hook run outside `Held`'s lock after a non-replayed `turn.end` is recorded (item 219b: core steer-queue drain).
+    on_turn_end: Option<Arc<dyn Fn(String, bool) + Send + Sync>>,
+    /// Hook run outside `Held`'s lock after the chat exits (item 219b: clear steer queue).
+    on_exit: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 /// What [`Page::list`] tells a page that loads about one chat it may adopt.
@@ -350,7 +357,10 @@ impl Page {
             gate: gate.clone(),
             said: String::new(),
             pulls: Vec::new(),
+            tests: Vec::new(),
             notices: VecDeque::new(),
+            on_turn_end: None,
+            on_exit: None,
         };
         Page { inner: Arc::new(Mutex::new(held)), gate }
     }
@@ -376,6 +386,21 @@ impl Page {
         self
     }
 
+    /// Run `on_turn_end(session, interrupted)` after each non-replayed `turn.end` and `on_exit(session)` on exit, outside
+    /// `Held`'s lock (item 219b: core-owned steer queue drain and cleanup).
+    pub(crate) fn with_steer_hooks(
+        self,
+        on_turn_end: Arc<dyn Fn(String, bool) + Send + Sync>,
+        on_exit: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Page {
+        {
+            let mut h = self.held();
+            h.on_turn_end = Some(on_turn_end);
+            h.on_exit = Some(on_exit);
+        }
+        self
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -387,6 +412,17 @@ impl Page {
         F: FnMut(ChatOut) + Send + 'static,
     {
         self.held().out = Some(Box::new(out));
+        self.recorder_loop()
+    }
+
+    /// Recorder for a chat started by the core before any page connects (item 218b): starts detached (`out = None`) so
+    /// [`Page::listed`] offers it to the loading page for adoption, while recording startup events for replay.
+    pub(crate) fn detached_recorder(&self) -> impl FnMut(ChatOut) + Send + 'static {
+        self.held().out = None;
+        self.recorder_loop()
+    }
+
+    fn recorder_loop(&self) -> impl FnMut(ChatOut) + Send + 'static {
         let inner = self.inner.clone();
         move |o| {
             // The Rewind scan reads the workspace, so it runs before the record's lock is taken: a page that reloads meanwhile
@@ -396,7 +432,60 @@ impl Page {
             if let Some((te, session, replayed)) = job {
                 te.rewind(&session, replayed);
             }
-            inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+            let after = {
+                let mut h = inner.lock().unwrap_or_else(|e| e.into_inner());
+                let post = match &o {
+                    ChatOut::Event(e)
+                        if h.recording
+                            && e.get("event").and_then(Value::as_str) == Some("turn.end")
+                            && e.get("replay").and_then(Value::as_bool) != Some(true) =>
+                    {
+                        let interrupted = e.get("outcome").and_then(Value::as_str) == Some("interrupted");
+                        h.session.clone().zip(h.on_turn_end.clone()).map(|(s, f)| (Some((f, s, interrupted)), None))
+                    }
+                    ChatOut::Exit(..) => h.session.clone().zip(h.on_exit.clone()).map(|(s, f)| (None, Some((f, s)))),
+                    _ => None,
+                };
+                h.take(o);
+                post
+            };
+            if let Some((turn_hook, exit_hook)) = after {
+                if let Some((f, session, interrupted)) = turn_hook {
+                    f(session, interrupted);
+                }
+                if let Some((f, session)) = exit_hook {
+                    f(session);
+                }
+            }
+        }
+    }
+
+    /// Emit a core-generated chat event (`message.taken`, `message.dropped`, `message.send_failed`) to any live listener and
+    /// into the replay/journal stream (item 219b).
+    pub(crate) fn emit_event(&self, ev: Value) {
+        self.held().take(ChatOut::Event(ev));
+    }
+
+    /// Record a core-drained `user.message` into the replay ring when no page is attached (`out.is_none()`), without writing
+    /// a second journal entry (since [`crate::agent_chat::ChatSessions::input`] already journals it once).
+    pub(crate) fn record_away_user_message(&self, id: &str, text: &str) {
+        let mut h = self.held();
+        if !h.recording || h.out.is_some() {
+            return;
+        }
+        h.seq += 1;
+        let n = h.seq;
+        let e = json!({ "event": "user.message", "id": id, "text": text });
+        let size = serde_json::to_vec(&e).map(|b| b.len()).unwrap_or(0);
+        h.bytes += size;
+        h.events.push_back((n, e, size));
+        while h.bytes > h.bound {
+            let Some((_, _, old_size)) = h.events.pop_front() else {
+                h.bytes = 0;
+                break;
+            };
+            h.bytes = h.bytes.saturating_sub(old_size);
+            h.dropped = true;
         }
     }
 
@@ -409,6 +498,7 @@ impl Page {
         h.ends.clear();
         h.notices.clear();
         h.pulls.clear();
+        h.tests.clear();
         h.bytes = 0;
         // its page works its turn ends as it hears them, as before item 219
         h.turn_end = None;
@@ -555,9 +645,25 @@ impl Held {
                         "turn.start" => {
                             self.said.clear();
                             self.pulls.clear();
+                            self.tests.clear();
                         }
-                        "tool.end" if self.turn_end.is_some() && self.pulls.len() < crate::session_core::turn_end::PULL_COMMANDS => {
-                            self.pulls.extend(crate::session_core::turn_end::pull_candidate(&e));
+                        "tool.end" if self.turn_end.is_some() => {
+                            if self.pulls.len() < crate::session_core::turn_end::PULL_COMMANDS {
+                                self.pulls.extend(crate::session_core::turn_end::pull_candidate(&e));
+                            }
+                            if let Some(tc) = crate::session_core::turn_end::test_candidate(&e) {
+                                while self.tests.iter().filter(|v| v.get("event").and_then(Value::as_str) == Some("tool.end")).count() >= crate::session_core::turn_end::TEST_COMMANDS {
+                                    if let Some(pos) = self.tests.iter().position(|v| v.get("event").and_then(Value::as_str) == Some("tool.end")) {
+                                        self.tests.remove(pos);
+                                        while self.tests.first().and_then(|v| v.get("event")).and_then(Value::as_str) == Some("tool.diff") {
+                                            self.tests.remove(0);
+                                        }
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                self.tests.push(tc);
+                            }
                         }
                         "message" => {
                             let text = s(&e, "text");
@@ -573,7 +679,7 @@ impl Held {
                             // takes its notice (item 216b)
                             e["chat_seq"] = json!(n);
                             if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
-                                let ids = te.ended(session, n, &s(&e, "outcome"), &std::mem::take(&mut self.pulls));
+                                let ids = te.ended(session, n, &s(&e, "outcome"), &std::mem::take(&mut self.pulls), &std::mem::take(&mut self.tests));
                                 e["outbox"] = json!(ids);
                             }
                             self.ends.push_back((n, e.clone()));
@@ -583,6 +689,11 @@ impl Held {
                                 self.notices.pop_front();
                             }
                             self.trim_ends();
+                        }
+                        "tool.diff" | "tool.start" | "subagent" if self.turn_end.is_some() && !self.tests.is_empty() && crate::session_core::turn_end::is_lane_change(&e) => {
+                            if self.tests.last().and_then(|v| v.get("event").and_then(Value::as_str)) != Some("tool.diff") {
+                                self.tests.push(json!({ "event": "tool.diff" }));
+                            }
                         }
                         _ => {}
                     }
@@ -978,6 +1089,29 @@ mod tests {
         sink(ChatOut::Event(ev("turn.start", json!({}))));
         sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
         assert!(outbox.take("main", "s7").iter().all(|e| !e.id.ends_with(":pull_link")));
+    }
+
+    /// Item 219a: test commands run while no page listened (or past the replay bound) are carried in `test_lines` with a
+    /// trailing `tool.diff` marker when files changed after the tests ran.
+    #[test]
+    fn a_turn_that_ran_tests_with_no_page_listening_raises_test_lines_and_trailing_change() {
+        let (p, _seen, mut sink, outbox, _kept) = worked(CHAT_RECORD);
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        p.detach();
+        sink(ChatOut::Event(ev("tool.end", json!({"command": "ls -la", "output": "a"}))));
+        sink(ChatOut::Event(ev("tool.end", json!({"command": "pnpm test", "output": "3 passed", "ok": true}))));
+        sink(ChatOut::Event(ev("tool.diff", json!({"files": [{"path": "src/a.ts"}]}))));
+        sink(ChatOut::Event(ev("tool.diff", json!({"files": [{"path": "src/b.ts"}]}))));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        let tl = outbox.take("main", "s7").into_iter().find(|e| e.id.ends_with(":test_lines")).expect("test_lines is raised");
+        let events = tl.payload.unwrap()["events"].as_array().unwrap().clone();
+        assert_eq!(events.len(), 2, "test command plus one deduplicated trailing tool.diff");
+        assert_eq!(s(&events[0], "command"), "pnpm test");
+        assert_eq!(s(&events[1], "event"), "tool.diff");
+        // the next turn starts clean: a turn without test commands raises no test_lines
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        assert!(outbox.take("main", "s7").iter().all(|e| !e.id.ends_with(":test_lines")));
     }
 
     #[test]

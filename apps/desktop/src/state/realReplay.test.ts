@@ -4,7 +4,7 @@
 // output, so an adapter change that moves it fails there until it is rewritten.
 import { describe, expect, it } from "vitest";
 import replays from "./__fixtures__/real-agent-replay.json";
-import { initialState, reduce, selectAsks, type Action, type AppState } from "./store";
+import { initialState, reduce, selectAsks, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 
 type Replay = { name: string; agent: string; events: Record<string, unknown>[] };
@@ -20,7 +20,7 @@ function replay(r: Replay): AppState {
     now: T0,
   });
   r.events.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 });
   });
   return s;
 }

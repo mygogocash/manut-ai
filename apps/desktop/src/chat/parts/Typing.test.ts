@@ -33,8 +33,8 @@ describe("a message on its way to a runtime that answers it before its request e
   it("ends when the message is refused: it is marked not sent, and nothing says a turn failed", () => {
     const s = reduce(sent(), { type: "send.failed", bot: BOT, id: "local-1", error: "Buddy takes at most 60 messages an hour." });
     expect(answeringOnSend(chat(s))).toBe(false);
-    expect(chat(s)!.items.filter((i) => i.kind === "activity")).toEqual([]);
-    expect(chat(s)!.items.at(-1)).toMatchObject({ kind: "user", error: "Buddy takes at most 60 messages an hour." });
+    expect(chat(s).items.filter((i) => i.kind === "activity")).toEqual([]);
+    expect(chat(s).items.at(-1)).toMatchObject({ kind: "user", error: "Buddy takes at most 60 messages an hour." });
   });
 
   it("is not said for a message the app holds back, which has not gone", () => {

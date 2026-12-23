@@ -213,8 +213,8 @@ describe("the counters in the report (item 212)", () => {
   it("holds nothing but the numbers it is given: a field a caller adds is never copied", () => {
     const dirty = reading() as unknown as Record<string, unknown>;
     dirty.secret = KEY;
-    (dirty.launches as Record<string, unknown>[])[1]!.title = CHAT;
-    (dirty.launches as { pages: Record<string, unknown>[] }[])[1]!.pages[0]!.url = `${HOME}/shop/orders.csv`;
+    (dirty.launches as Record<string, unknown>[])[1].title = CHAT;
+    (dirty.launches as { pages: Record<string, unknown>[] }[])[1].pages[0].url = `${HOME}/shop/orders.csv`;
     (dirty.asks as Record<string, unknown>).command = `cat .env ${KEY}`;
     const r = buildReport(base({ measures: dirty as unknown as MeasuresSnapshot }));
     for (const gone of [KEY, "Somchai", "refund", HOME, "orders.csv", "cat .env"]) expect(r, gone).not.toContain(gone);

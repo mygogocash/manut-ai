@@ -57,9 +57,9 @@ let watching = false;
 export function watchPageErrors(w: Pick<Window, "addEventListener"> | undefined = typeof window === "undefined" ? undefined : window): void {
   if (watching || !w) return;
   watching = true;
-  w.addEventListener("error", (e) => recordError("page", (e as ErrorEvent).message || ""));
+  w.addEventListener("error", (e) => recordError("page", (e).message || ""));
   w.addEventListener("unhandledrejection", (e) => {
-    const r = (e as PromiseRejectionEvent).reason as unknown;
+    const r = (e).reason as unknown;
     recordError("page", r instanceof Error ? r.message : typeof r === "string" ? r : "");
   });
 }

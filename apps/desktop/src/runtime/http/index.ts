@@ -96,12 +96,12 @@ export class HttpRuntime implements RuntimeAdapter {
   on<K extends EventName>(event: K, handler: (ev: EventOf<K>) => void): () => void {
     let set = this.handlers.get(event);
     if (!set) this.handlers.set(event, (set = new Set()));
-    set.add(handler as (ev: never) => void);
-    return () => set!.delete(handler as (ev: never) => void);
+    set.add(handler);
+    return () => set.delete(handler);
   }
 
   onAny(handler: (ev: BridgeEvent) => void): () => void {
-    return this.on("*" as EventName, handler as (ev: EventOf<EventName>) => void);
+    return this.on("*" as EventName, handler);
   }
 
   onStatus(handler: (s: RuntimeStatus) => void): () => void {

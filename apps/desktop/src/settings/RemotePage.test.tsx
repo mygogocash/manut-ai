@@ -21,7 +21,7 @@ const LINK = `https://dev.manut.xyz/app/#pair=${"A".repeat(151)}`;
 function fakeStorage(seed: Record<string, string> = {}): Storage {
   const m = new Map(Object.entries(seed));
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k),
-    clear: () => m.clear(), key: () => null, length: 0 } as Storage;
+    clear: () => m.clear(), key: () => null, length: 0 };
 }
 
 function view(snapshot: Partial<RemoteSnapshot>, more: Partial<RemoteViewProps> = {}): string {
@@ -144,8 +144,8 @@ describe("what each phone may do from afar (item 108b)", () => {
   /** Each phone's level choices as drawn: its label, and each offered level with whether it is the one chosen. */
   const choices = (html: string) =>
     [...html.matchAll(/<div class="ui-modes" role="radiogroup" aria-label="([^"]*)" data-testid="remote-level">(.*?)<\/div>/g)].map(([, label, radios]) => [
-      label!.replace(/&#x27;/g, "'"),
-      [...radios!.matchAll(/aria-checked="(true|false)"[^>]*>([^<]*)</g)].map(([, on, word]) => `${word}${on === "true" ? " (chosen)" : ""}`),
+      label.replace(/&#x27;/g, "'"),
+      [...radios.matchAll(/aria-checked="(true|false)"[^>]*>([^<]*)</g)].map(([, on, word]) => `${word}${on === "true" ? " (chosen)" : ""}`),
     ]);
 
   it("shows each phone's level, offers Watch, Answer and Work, and says what each lets a phone do", () => {
@@ -224,11 +224,11 @@ describe("what each phone may do from afar (item 108b)", () => {
       onTerminal: (id, on) => given.push([id, on]), onCloseTerminal: (id) => closed.push(id) });
     const toggles = find(tree, (e) => e.props.testId === "remote-terminal");
     expect(toggles.map((t) => t.props.label)).toEqual(["Let Mini open terminals", "Let Pixel open terminals"]);
-    toggles[1]!.props.onChange(true); toggles[0]!.props.onChange(false);
+    toggles[1].props.onChange(true); toggles[0].props.onChange(false);
     expect(given).toEqual([["D", true], ["C", false]]);
     const buttons = find(tree, (e) => e.props["data-testid"] === "remote-terminal-close");
     expect(buttons).toHaveLength(2);
-    buttons[1]!.props.onClick(); expect(closed).toEqual(["t-2"]);
+    buttons[1].props.onClick(); expect(closed).toEqual(["t-2"]);
     const html = view({ on: true, link: "ready", phones: [work, phone("D", "Pixel", "work")], terminals: snapshot.terminals });
     expect(words(html)).toContain("Terminals opened from afar"); expect(words(html)).toContain("Opened by Mini"); expect(words(html)).toContain("Opened by Pixel");
     // Nothing to list, nothing drawn.
@@ -381,7 +381,7 @@ describe("the webhook-only link on this page (item 274b)", () => {
       onSwitch: noop, onAccept: noop, onDecline: noop, onPair: noop, onCancel: noop, onCopy: noop, onCode: noop, onUnpair: noop, onHooksOnlyOff: () => off++ });
     const buttons = find(tree, (e) => e.props["data-testid"] === "remote-hooks-only-off");
     expect(buttons).toHaveLength(1);
-    buttons[0]!.props.onClick();
+    buttons[0].props.onClick();
     expect(off).toBe(1);
   });
 

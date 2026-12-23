@@ -33,7 +33,7 @@ export async function googleConnectionOf(env: Pick<TenantDataEnv, "CRED">, tenan
       await response.body?.cancel();
       return undefined;
     }
-    const { connections } = (await response.json()) as { connections?: Record<string, unknown>[] };
+    const { connections } = await response.json<{ connections?: Record<string, unknown>[] }>();
     const google = (connections ?? []).filter((connection) => connection.provider === GOOGLE_PROVIDER &&
       typeof connection.id === "string" && typeof connection.createdAt === "string")
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
@@ -60,7 +60,7 @@ export async function googleVaultCall(env: Pick<TenantDataEnv, "CRED">, tenant: 
     const response = await credStub(env, tenant).fetch(new Request(`https://cred${path}`, { method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-google": "1" },
       body: JSON.stringify(body) }));
-    const answer = (await response.json().catch(() => null)) as unknown;
+    const answer: unknown = await response.json().catch(() => null);
     return { status: response.status, body: isRecord(answer) ? answer : {} };
   } catch {
     return null;

@@ -153,11 +153,13 @@ describe("when a routine next runs, said quietly", () => {
   });
 
   it("says it in each language: its own label, the day in that language's words, and the same clock", () => {
-    const days: Record<string, string> = { en: "Monday", ko: "월요일", ja: "月曜日", zh: "星期一" };
+    const days: Record<string, string> = { en: "Monday", th: "วันจันทร์", ko: "월요일", ja: "月曜日", zh: "星期一" };
     for (const l of LANGS) {
       setLang(l);
+      const tag = l === "en" ? "en-GB" : l === "zh" ? "zh-CN" : l;
+      const clock = new Intl.DateTimeFormat(tag, { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(bkk(23, 8) * 1000));
       const said = next({ next: bkk(23, 8) });
-      expect(said, l).toBe(t("routines.next", { when: `${days[l]} 08:00` }));
+      expect(said, l).toBe(t("routines.next", { when: `${days[l]} ${clock}` }));
       expect(said, l).toContain("08:00");
     }
   });
@@ -802,7 +804,7 @@ describe("safe draft preview across timezones and honest states (#1126)", () => 
       expect(daily.state.kind).toBe("ready");
       expect(daily.nextRunMs).toHaveLength(3);
       // First run is 30 seconds away on Bangkok's date (2026-11-23 00:00 Bangkok == 2026-11-22T17:00:00Z).
-      expect(daily.nextRunMs[0]! - bkk235930).toBe(30_000);
+      expect(daily.nextRunMs[0] - bkk235930).toBe(30_000);
       expect(daily.nextRuns[0]).toContain("23 Nov");
       expect(daily.nextRuns[0]).toContain("00:00");
       expect(daily.nextRuns[0]).toContain("Bangkok time");

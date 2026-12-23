@@ -11,7 +11,7 @@ import { changes } from "../lib/changes";
 import type { Bot, MsgJob } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { jumpTo } from "../chat/parts/jump";
-import type { ApprovalItem, Ask } from "../state/store";
+import type { Ask } from "../state/store";
 import { canActOnApproval, denialMessage, type HelperAccessSnapshot } from "./helperAccess";
 import { lastJobs } from "./memberJobs";
 
@@ -273,7 +273,7 @@ export function resolveSignedSpecialist(input: {
     }
     const matchingNames = memberRows.filter((b) => normName(b.displayName) === normName(signedRaw));
     if (matchingNames.length === 1) {
-      const m = matchingNames[0]!;
+      const m = matchingNames[0];
       return {
         memberId: m.name,
         displayName: disambiguateMemberLabel(m, memberRows),
@@ -285,7 +285,7 @@ export function resolveSignedSpecialist(input: {
     if (matchingNames.length > 1) {
       // Disambiguate similar/identical display names via the linked job's bot id when available.
       const byJob = linkedJob ? matchingNames.find((m) => m.name === linkedJob.bot) : undefined;
-      const picked = byJob ?? matchingNames[0]!;
+      const picked = byJob ?? matchingNames[0];
       return {
         memberId: picked.name,
         displayName: disambiguateMemberLabel(picked, memberRows),
@@ -456,7 +456,7 @@ export function resolveUnansweredQuestions(input: {
         : ask.item.question || ask.item.questions?.[0]?.question || t("needs.waiting");
 
     if (ask.item.kind === "approval") {
-      const decision = canActOnApproval(access, ask.item as ApprovalItem);
+      const decision = canActOnApproval(access, ask.item);
       if (decision.allowed) {
         return {
           askId: ask.item.id,

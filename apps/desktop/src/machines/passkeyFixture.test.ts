@@ -20,9 +20,9 @@ it("the machine verifies the Rust shell's registration and signature with user v
   };
   const get = { challenge: fromBase64Url(fixture.assertion.challenge), rp: fixture.rp, passkey: made.passkey };
   expect(await verifyPasskeyAssertion(assertion, get)).toEqual({ ok: true, signCount: 0 });
-  registration.authenticatorData[32]! &= ~0x04;
+  registration.authenticatorData[32] &= ~0x04;
   expect(await verifyPasskeyRegistration(registration, expected)).toMatchObject({ ok: false, refused: "no_verification" });
-  assertion.authenticatorData[32]! &= ~0x04;
+  assertion.authenticatorData[32] &= ~0x04;
   expect(await verifyPasskeyAssertion(assertion, get)).toMatchObject({ ok: false, refused: "no_verification" });
   expect(await verifyPasskeyAssertion(assertion, { ...get, challenge: new Uint8Array(32) })).toMatchObject({ ok: false, refused: "wrong_challenge" });
 });

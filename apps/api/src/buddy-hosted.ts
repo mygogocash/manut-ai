@@ -152,7 +152,7 @@ async function readMonth(env: BuddyHostedEnv, shop: string, now: () => number): 
       await response.body?.cancel();
       return json({ error: "hosted_unavailable" }, 503);
     }
-    const state = (await response.json()) as UsageState;
+    const state = await response.json<UsageState>();
     return {
       // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
       capSatang: shownCap(env, settings.settings.defaultCapSatang, state).capSatang,
@@ -216,7 +216,7 @@ async function checked(request: Request, env: BuddyHostedEnv, shop: string, opti
       return json({ error: "invalid_request" }, 400);
     }
     const { requestId: id, ...rest } = body;
-    requestId = id as string;
+    requestId = id;
     body = rest;
   }
   const built = chatRequestOf(body);

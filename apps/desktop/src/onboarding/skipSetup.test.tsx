@@ -947,8 +947,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     const hydratedUsers = hydratedItems.filter((i) => i.kind === "user" && !i.id.startsWith("seed-"));
     expect(hydratedUsers).toHaveLength(2);
     const shopKey = reloadedStore.getState().shops.current;
-    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[1]!.id))).toBe(true);
-    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[0]!.id))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[1].id))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[0].id))).toBe(false);
 
     root = createRoot(host);
     act(() => {
@@ -2012,8 +2012,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     vi.spyOn(signOutRt, "request").mockImplementation((op, params) => {
       if (op === "chat.steer") {
         return new Promise((res) => {
-          resolveSteer = res as unknown as typeof resolveSteer;
-        }) as ReturnType<typeof origReq>;
+          resolveSteer = res;
+        });
       }
       return origReq(op, params);
     });
@@ -2465,8 +2465,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     vi.spyOn(rt, "request").mockImplementation((op, params) => {
       if (op === "chat.steer") {
         return new Promise((res) => {
-          resolveSteer = res as unknown as typeof resolveSteer;
-        }) as ReturnType<typeof origReq>;
+          resolveSteer = res;
+        });
       }
       return origReq(op, params);
     });
@@ -3357,14 +3357,14 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       if (op === "chat.open" && interceptChatOpen) {
         interceptChatOpen = false;
         return new Promise((res) => {
-          resolveLateChatOpen = res as unknown as typeof resolveLateChatOpen;
-        }) as ReturnType<typeof origReq>;
+          resolveLateChatOpen = res;
+        });
       }
       if ((op as string) === "thread.open" && interceptThreadOpen) {
         interceptThreadOpen = false;
         return new Promise((res) => {
-          resolveLateThreadOpen = res as unknown as typeof resolveLateThreadOpen;
-        }) as ReturnType<typeof origReq>;
+          resolveLateThreadOpen = res;
+        });
       }
       return origReq(op, params);
     });
@@ -3656,8 +3656,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         chatOpenCalls += 1;
         if (chatOpenCalls === 1) {
           return new Promise((res) => {
-            resolveFirstOpen = res as unknown as typeof resolveFirstOpen;
-          }) as ReturnType<typeof origReq>;
+            resolveFirstOpen = res;
+          });
         }
         return Promise.resolve({
           session_id: "s-reloaded-a",
@@ -3669,7 +3669,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         }) as ReturnType<typeof origReq>;
       }
       if (op === "shops.switch") {
-        return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+        return Promise.reject(new Error("switch refused"));
       }
       if (op === "shops.list") {
         return Promise.resolve({
@@ -3736,8 +3736,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         threadOpenCalls += 1;
         if (threadOpenCalls === 1) {
           return new Promise((res) => {
-            resolveFirstThread = res as unknown as typeof resolveFirstThread;
-          }) as ReturnType<typeof origReq>;
+            resolveFirstThread = res;
+          });
         }
         return Promise.resolve({
           thread: "t-refused",
@@ -3748,7 +3748,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
           messages: [{ id: "msg-thread-reloaded", role: "user", text: "Thread fresh", ts: 101 }],
         }) as ReturnType<typeof origReq>;
       }
-      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused"));
       if (op === "shops.list") {
         return Promise.resolve({
           shops: [
@@ -3799,19 +3799,19 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     vi.spyOn(rt, "request").mockImplementation((op, params) => {
       if (op === "chat.open" && (params as { bot?: string; existing_only?: boolean })?.bot === BUDDY && !(params as { existing_only?: boolean })?.existing_only) {
         chatOpenCalls += 1;
-        return new Promise(() => {}) as ReturnType<typeof origReq>;
+        return new Promise(() => {});
       }
       if (op === "shops.switch") {
         const target = (params as { shop?: string })?.shop;
-        if (target === "shop-b") return Promise.reject(new Error("refused b")) as ReturnType<typeof origReq>;
+        if (target === "shop-b") return Promise.reject(new Error("refused b"));
         return new Promise<unknown>((res) => {
           resolveSwitch2 = () => res({ ok: true });
         }) as ReturnType<typeof origReq>;
       }
       if (op === "shops.list") {
         return new Promise((res) => {
-          resolveList1 = res as unknown as typeof resolveList1;
-        }) as ReturnType<typeof origReq>;
+          resolveList1 = res;
+        });
       }
       return origReq(op, params);
     });
@@ -3927,7 +3927,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         if (listCalls === 1) {
           return new Promise((_, rej) => {
             rejectList1 = rej;
-          }) as ReturnType<typeof origReq>;
+          });
         }
         return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
       }
@@ -3969,7 +3969,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       if (op === "chat.open" && !(params as { existing_only?: boolean })?.existing_only) {
         const bot = (params as { bot: string }).bot;
         openCounts[bot] = (openCounts[bot] ?? 0) + 1;
-        if (bot === "pim") return Promise.reject(new Error("pim offline")) as ReturnType<typeof origReq>;
+        if (bot === "pim") return Promise.reject(new Error("pim offline"));
         return Promise.resolve({
           session_id: `s-${bot}-${openCounts[bot]}`,
           model: "",
@@ -3979,7 +3979,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
           messages: [{ id: `msg-${bot}-${openCounts[bot]}`, role: "user", text: "Hello", ts: 100 }],
         }) as ReturnType<typeof origReq>;
       }
-      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused"));
       if (op === "shops.list") return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
       return origReq(op, params);
     });
@@ -4081,10 +4081,10 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         listCalls += 1;
         if (listCalls === 1) {
           return new Promise((res) => {
-            resolveList1 = res as unknown as typeof resolveList1;
-          }) as ReturnType<typeof origReq>;
+            resolveList1 = res;
+          });
         }
-        return Promise.reject({ code: "signed_out", message: "signed out" }) as ReturnType<typeof origReq>;
+        return Promise.reject({ code: "signed_out", message: "signed out" });
       }
       if (op === "bots.list" && countBots) botsCallsAfterSignOut += 1;
       return origReq(op, params);
@@ -4147,13 +4147,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         peekCalls += 1;
         if (peekCalls === 1) {
           return new Promise((res) => {
-            resolvePeek1 = res as unknown as typeof resolvePeek1;
-          }) as ReturnType<typeof origReq>;
+            resolvePeek1 = res;
+          });
         }
         if (peekCalls === 2) {
           return new Promise((res) => {
-            resolvePeek2 = res as unknown as typeof resolvePeek2;
-          }) as ReturnType<typeof origReq>;
+            resolvePeek2 = res;
+          });
         }
         return Promise.resolve({
           session_id: `s-ghost-${peekCalls}`,
@@ -4172,7 +4172,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
           ],
         }) as unknown as ReturnType<typeof origReq>;
       }
-      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused"));
       if (op === "shops.list") return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
       return origReq(op, params);
     });

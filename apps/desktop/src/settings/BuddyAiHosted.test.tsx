@@ -140,8 +140,8 @@ describe("the free allowance in Settings", () => {
     await act(async () => shops("b"));
     expect(finish).toHaveLength(2);
     // the first workspace's answer comes last: nothing of it is shown in the second
-    await act(async () => finish[1]!({ on: true, allowanceSatang: 100, spentSatang: 10, byFeature: [{ feature: "buddy_chat", spentSatang: 10 }] }));
-    await act(async () => finish[0]!({ on: true, allowanceSatang: 9900, spentSatang: 9000, byFeature: [{ feature: "team_work", spentSatang: 9000 }] }));
+    await act(async () => finish[1]({ on: true, allowanceSatang: 100, spentSatang: 10, byFeature: [{ feature: "buddy_chat", spentSatang: 10 }] }));
+    await act(async () => finish[0]({ on: true, allowanceSatang: 9900, spentSatang: 9000, byFeature: [{ feature: "team_work", spentSatang: 9000 }] }));
     expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(10), allowance: satangText(100) }));
     expect(row()?.textContent).not.toContain(satangText(9000));
     // The spend by feature is the second workspace's too, never the first's.

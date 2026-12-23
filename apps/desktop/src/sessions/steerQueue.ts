@@ -12,10 +12,28 @@ import { draftGen, onDraftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { editBack } from "../state/queue";
 import type { Store } from "../state/store";
-import type { ChatEvent, ChatInput } from "./host";
+import type { ChatEvent, ChatInput, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
 import { errText } from "./sessionErrors";
 
 type SendInput = Extract<ChatInput, { kind: "send" }>;
+
+/** Bridge to the core-owned steer queue (`session_core/steer_queue.rs`, item 219b), supplied by `sessions.ts`. */
+export interface SteerQueueCore {
+  /** Whether session `id`'s chat is recorded and drained by the app core. */
+  isCoreBacked(id: string): boolean;
+  /** Hold waiting message `lid` in the core for session `id`. */
+  hold(id: string, lid: string, text: string, images: string[]): Promise<QueueHoldResult>;
+  /** Apply `choice` (`now` | `steer` | `edit` | `delete`) to waiting message `lid` in the core. */
+  pick(id: string, lid: string, choice: QueueChoice, steers: boolean): Promise<QueuePickOutcome>;
+  /** List waiting messages still held by the core for session `id` (called after local adoption). */
+  list(id: string): Promise<SteerItem[]>;
+  /** Clear all waiting messages in the core on deliberate sign-out (#1180). */
+  clear(): Promise<void>;
+  /** Advance local bubble ids past a restored core-held id so new sends never collide. */
+  noteId?(lid: string): void;
+  /** Strip restored waiting texts from the composer draft after local adoption so reload never duplicates them. */
+  onRestored?(id: string, texts: string[]): void;
+}
 
 export interface SteerQueueDeps {
   store(): Pick<Store, "getState" | "dispatch">;
@@ -40,6 +58,8 @@ export interface SteerQueueDeps {
   onCleared?(fn: () => void): () => void;
   /** Whether `e`, from `input`, refused the message before the hand-over (sessions.ts `RefusedSend`): it never reached the agent. */
   refused?(e: unknown): boolean;
+  /** Optional core-owned steer queue bridge (item 219b); absent in hosts without a core or tests without one. */
+  core?: SteerQueueCore;
 }
 
 /** What runs as a held message is handed over (a message with files keeps their record for a restart), and how to take that back. */
@@ -60,6 +80,8 @@ export function createSteerQueue(d: SteerQueueDeps) {
   /** Sessions whose Send now interrupt already ended the turn and scheduled `sendHead` on the next tick, so a duplicate
    *  concurrent Send now press on the same row is ignored instead of cancelling it. */
   const sendNowScheduled = new Set<string>();
+  /** In-flight `core.hold` calls keyed by bubble id so an immediate `pick` (such as Cmd+Enter steer) waits for the hold to land. */
+  const pendingHolds = new Map<string, Promise<void>>();
   const later = d.later ?? ((fn: () => void) => void setTimeout(fn, 0));
   const chatOf = (key: string) => d.store().getState().chats[key];
   // A deliberate sign-out (item 377): its cleanup drops every waiting row (`drafts.cleared`), and the words kept here for them, the
@@ -70,6 +92,7 @@ export function createSteerQueue(d: SteerQueueDeps) {
     for (const [lid, h] of heldInputs) if (h.gen !== genOf()) heldInputs.delete(lid);
     for (const [id, gen] of sendingNow) if (gen !== genOf()) sendingNow.delete(id);
     sendNowScheduled.clear();
+    void d.core?.clear().catch(() => undefined);
   });
 
   /** The head held message goes out now: the row leaves the queue (moved to the end) before the request, once. */
@@ -142,13 +165,38 @@ export function createSteerQueue(d: SteerQueueDeps) {
       show();
       // the row reads "Waiting", as a message the agent queued does
       d.dispatchChat(id, { event: "message.queued", id: lid });
+      if (d.core?.isCoreBacked(id)) {
+        const revert = (why: string) => {
+          const cur = heldInputs.get(lid);
+          if (!cur) return;
+          heldInputs.delete(lid);
+          const k = d.keyOf(id);
+          if (k) {
+            d.store().dispatch({ type: "queue.drop", bot: k, id: lid });
+            d.store().dispatch({ type: "ui.draft", bot: k, text: editBack(cur.input.text ?? "", d.draftOf(k)) });
+          }
+          d.note(id, why);
+        };
+        const p = d.core
+          .hold(id, lid, i.text, i.images ?? [])
+          .then((res) => {
+            if (res.status === "refused") revert(res.code);
+          })
+          .catch((e) => revert(errText(e)))
+          .finally(() => {
+            if (pendingHolds.get(lid) === p) pendingHolds.delete(lid);
+          });
+        pendingHolds.set(lid, p);
+      }
     },
 
     /** A turn ended. Stop (not Send now) throws away what waited, as the agents themselves do; otherwise the head goes. */
     afterTurn(id: string, stopped: boolean): void {
-      const key = d.keyOf(id);
       // a Send now mark is used by this turn's end, whatever waits: a later real Stop is never read as Send now
       const now = sendingNow.delete(id);
+      // Core-backed chats are drained or dropped by the core itself (`agent_chat/live.rs::drain_steer_queue`).
+      if (d.core?.isCoreBacked(id)) return;
+      const key = d.keyOf(id);
       if (!key || !chatOf(key)?.queue?.length) return;
       if (stopped && !now) {
         for (const lid of [...(chatOf(key)?.queue ?? [])]) {
@@ -162,6 +210,58 @@ export function createSteerQueue(d: SteerQueueDeps) {
       later(() => void sendHead(id));
     },
 
+    /** The core took waiting message `lid` to send after a turn ended (item 219b). */
+    onCoreTaken(id: string, lid: string): void {
+      const entry = heldInputs.get(lid);
+      heldInputs.delete(lid);
+      entry?.sent?.();
+      const key = d.keyOf(id);
+      if (key && chatOf(key)?.queue?.includes(lid)) {
+        d.store().dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
+      }
+    },
+
+    /** The core dropped waiting message `lid` (Stop or deliberate sign-out, item 219b). */
+    onCoreDropped(id: string, lid: string): void {
+      heldInputs.delete(lid);
+      const key = d.keyOf(id);
+      if (key && chatOf(key)?.queue?.includes(lid)) {
+        d.store().dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
+      }
+    },
+
+    /** The core failed to hand off waiting message `lid` after a turn ended (item 219b). */
+    onCoreFailed(id: string, lid: string, error: string): void {
+      heldInputs.delete(lid);
+      const key = d.keyOf(id);
+      if (!key) return;
+      if (chatOf(key)?.queue?.includes(lid)) {
+        d.store().dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
+      }
+      d.store().dispatch({ type: "send.failed", bot: key, id: lid, error });
+    },
+
+    /** Restore waiting messages still held in the core for session `id` after adopting a live chat across reload (item 219b). */
+    async restoreCore(id: string): Promise<void> {
+      if (!d.core?.isCoreBacked(id)) return;
+      const items = await d.core.list(id).catch(() => []);
+      const key = d.keyOf(id);
+      if (!key || !items.length) return;
+      if (chatOf(key)?.steering !== HOLD_MARK) d.store().dispatch({ type: "queue.steering", bot: key, id: HOLD_MARK });
+      const gen = genOf();
+      for (const item of items) {
+        d.core.noteId?.(item.id);
+        if (heldInputs.has(item.id) || chatOf(key)?.queue?.includes(item.id)) continue;
+        const input: SendInput = { kind: "send", id: item.id, text: item.text, ...(item.images.length ? { images: item.images } : {}) };
+        heldInputs.set(item.id, { id, input, gen });
+        if (!chatOf(key)?.items.some((i) => i.kind === "user" && i.id === item.id)) {
+          d.store().dispatch({ type: "local.user", bot: key, id: item.id, text: item.text, now: Date.now(), held: true });
+        }
+        d.dispatchChat(id, { event: "message.queued", id: item.id });
+      }
+      d.core.onRestored?.(id, items.map((x) => x.text));
+    },
+
     /** The ↵ ↓ × buttons of a waiting message in session `id`'s chat. */
     async pick(id: string, lid: string, c: "now" | "steer" | "edit" | "delete"): Promise<void> {
       const key = heldIn(id, lid);
@@ -169,11 +269,16 @@ export function createSteerQueue(d: SteerQueueDeps) {
       const st = d.store();
       const entry = heldInputs.get(lid);
       if (!entry) return;
+      const coreBacked = !!d.core?.isCoreBacked(id);
       if (c === "delete" || c === "edit") {
         const text = entry.input.text ?? "";
         heldInputs.delete(lid);
         st.dispatch({ type: "queue.drop", bot: key, id: lid });
         if (c === "edit") st.dispatch({ type: "ui.draft", bot: key, text: editBack(text, d.draftOf(key)) });
+        if (coreBacked) {
+          await pendingHolds.get(lid);
+          await d.core!.pick(id, lid, c, false).catch(() => undefined);
+        }
         return;
       }
       // Deliberate sign-out or account change mid-click: never send, steer, or interrupt on a stale generation.
@@ -187,7 +292,54 @@ export function createSteerQueue(d: SteerQueueDeps) {
         st.dispatch({ type: "queue.drop", bot: key, id: lid });
         st.dispatch({ type: "ui.draft", bot: key, text: editBack(text, d.draftOf(key)) });
         d.note(id, t("sq.turnEnded"));
+        if (coreBacked) {
+          await pendingHolds.get(lid);
+          await d.core!.pick(id, lid, "delete", false).catch(() => undefined);
+        }
         return;
+      }
+      if (coreBacked) {
+        if (c === "steer" && !d.steers(id)) return;
+        await pendingHolds.get(lid);
+        if (entry.gen !== genOf()) return;
+        let outcome: QueuePickOutcome;
+        try {
+          outcome = await d.core!.pick(id, lid, c, d.steers(id));
+        } catch (e) {
+          d.note(id, errText(e));
+          return;
+        }
+        switch (outcome.status) {
+          case "turn_ended": {
+            // Core confirmed turn ended atomically under its gate (#1122): return text to composer without sending or interrupting.
+            const text = outcome.text || entry.input.text || "";
+            heldInputs.delete(lid);
+            st.dispatch({ type: "queue.drop", bot: key, id: lid });
+            st.dispatch({ type: "ui.draft", bot: key, text: editBack(text, d.draftOf(key)) });
+            d.note(id, t("sq.turnEnded"));
+            return;
+          }
+          case "removed":
+            heldInputs.delete(lid);
+            st.dispatch({ type: "queue.drop", bot: key, id: lid });
+            return;
+          case "interrupt":
+            st.dispatch({ type: "queue.front", bot: key, id: lid });
+            sendingNow.set(id, genOf());
+            return;
+          case "front":
+            st.dispatch({ type: "queue.front", bot: key, id: lid });
+            return;
+          case "steered":
+            entry.sent?.();
+            heldInputs.delete(lid);
+            st.dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
+            return;
+          case "not_found":
+          case "stale_gen":
+          case "unsupported":
+            return;
+        }
       }
       if (c === "now") {
         st.dispatch({ type: "queue.front", bot: key, id: lid });

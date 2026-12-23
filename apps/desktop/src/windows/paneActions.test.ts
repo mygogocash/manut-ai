@@ -414,7 +414,7 @@ describe("an edit is main's buffer, copied to it while it is typed", () => {
     const side = () => t.shell.snapshot!.view.kind === "lane" ? t.shell.snapshot!.view.side : undefined;
     const file = side()!;
     if (file.kind !== "file") throw new Error("a file page was expected");
-    const edit = (over: object) => t.raw({ kind: "file-edit", bufferId: file.bufferId, bufferVersion: file.bufferVersion, offset: 0, totalBytes: 3, text: "abc", ...over } as Action);
+    const edit = (over: object) => t.raw({ kind: "file-edit", bufferId: file.bufferId, bufferVersion: file.bufferVersion, offset: 0, totalBytes: 3, text: "abc", ...over });
     expect((await edit({ bufferVersion: file.bufferVersion + 7 })).kind).toBe("refused");
     expect((await edit({ bufferId: "b:99" })).kind).toBe("refused");
     expect((await edit({ bufferId: "b:1\u0000" })).kind).toBe("refused");

@@ -359,6 +359,6 @@ export function LaneRowOne({ root, below, ...p }: Omit<LaneRowViewProps, "below"
   // the Code page fills in Bring it back and the branch's sync; the review, Remove and the main-moved note are the row's own
   const under = below?.(row, false);
   const own = !row.helper && row.branch?.kind === "own" && !!row.worktree && !!root;
-  if (own) return <LaneRowWithTools {...p} root={root!} moved={moved} below={under} unsaved={unsaved} savedAt={savedAt} evidence={evidence} />;
+  if (own) return <LaneRowWithTools {...p} root={root} moved={moved} below={under} unsaved={unsaved} savedAt={savedAt} evidence={evidence} />;
   return <LaneRowView {...p} movedBase={moved?.base} lead={mergeOnlyLead(row, root, moved)} below={under} unsaved={unsaved} savedAt={savedAt} evidence={evidence} />;
 }

@@ -22,7 +22,7 @@ const ECDH: EcKeyImportParams = { name: "ECDH", namedCurve: "P-256" };
 
 /// A throwaway key pair for one handshake. Its private half cannot be exported.
 export async function ephemeralKeyPair(): Promise<CryptoKeyPair> {
-  return guarded("invalid", async () => (await crypto.subtle.generateKey(ECDH, false, ["deriveBits"])) as CryptoKeyPair);
+  return guarded("invalid", async () => (await crypto.subtle.generateKey(ECDH, false, ["deriveBits"])));
 }
 
 export async function exportPublicKey(pair: CryptoKeyPair): Promise<Bytes> {

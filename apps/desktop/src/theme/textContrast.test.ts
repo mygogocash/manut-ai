@@ -25,14 +25,14 @@ function resolve(theme: Record<string, string>, name: string): string {
   let v: string | undefined = theme[name];
   for (let i = 0; i < 6 && v && !v.startsWith("#"); i++) {
     const m = /^var\((--[\w-]+)\)$/.exec(v);
-    v = m ? theme[m[1]!] : undefined;
+    v = m ? theme[m[1]] : undefined;
   }
   if (!v?.startsWith("#")) throw new Error(`${name} does not resolve to a colour`);
   return v;
 }
 
 /** The names under the "text" comment of layer 2, up to its blank line. */
-const textTokens = [...(/\/\* text \*\/\n([\s\S]*?)\n\n/.exec(TOKENS)?.[1] ?? "").matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]!);
+const textTokens = [...(/\/\* text \*\/\n([\s\S]*?)\n\n/.exec(TOKENS)?.[1] ?? "").matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]);
 
 describe("text tokens", () => {
   it("reads the text group", () => {

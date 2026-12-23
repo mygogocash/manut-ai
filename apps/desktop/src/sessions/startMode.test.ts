@@ -6,7 +6,7 @@ import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 function setup(agent: "claude" | "codex" | "omp") {
   const modes: (string | undefined)[] = [];

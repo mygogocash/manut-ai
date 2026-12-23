@@ -189,7 +189,7 @@ export function memoryKeyring(start: KeyDoc | null = null): Keyring & { doc(): {
     makeHost: async () => {
       if (!gate.on) throw new Error("off");
       if (base().host) throw new Error("exists");
-      const pair = (await crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"])) as CryptoKeyPair;
+      const pair = (await crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"]));
       const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
       if (typeof jwk.d !== "string" || typeof jwk.x !== "string" || typeof jwk.y !== "string") throw new Error("invalid");
       if (base().host) throw new Error("exists");

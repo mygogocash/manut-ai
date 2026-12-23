@@ -1,0 +1,27 @@
+import type { lk as en } from "../en/lk";
+
+export const lk: Record<keyof typeof en, string> = {
+  "lk.links": "ลิงก์",
+  "lk.showAll": "แสดงทั้งหมด {n}",
+  "lk.thread": "{name} · เธรด",
+  "lk.svcKind": "{svc} {kind}",
+  "lk.k.channel": "แชนแนล",
+  "lk.k.message": "ข้อความ",
+  "lk.k.server": "เซิร์ฟเวอร์",
+  "lk.k.invite": "คำเชิญ",
+  "lk.k.dms": "ข้อความส่วนตัว",
+  "lk.k.thread": "เธรด",
+  "lk.k.file": "ไฟล์",
+  "lk.k.folder": "โฟลเดอร์",
+  "lk.k.job": "งาน",
+  "lk.k.post": "โพสต์",
+  "lk.k.short": "ชอร์ต",
+  "lk.k.playlist": "เพลย์ลิสต์",
+  "lk.k.video": "วิดีโอ",
+  "lk.k.project": "โปรเจกต์",
+  "lk.k.discussion": "การสนทนา",
+  "lk.k.releases": "รีลีส",
+  "lk.ciRun": "รัน CI",
+  "lk.compare": "เทียบ {range}",
+  "lk.calEvent": "นัดหมายในปฏิทิน",
+};

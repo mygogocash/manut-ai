@@ -437,7 +437,7 @@ async function attemptRuns(env: RedeemEnv, tenant: string, taskId: string, attem
       await response.body?.cancel();
       return undefined;
     }
-    const { task, attempts } = (await response.json()) as { task: TaskDocJSON; attempts: AttemptJSON[] };
+    const { task, attempts } = await response.json<{ task: TaskDocJSON; attempts: AttemptJSON[] }>();
     const attempt = attempts.find((entry) => entry.id === attemptId);
     const nowS = Date.now() / 1000;
     return attempt !== undefined && attempt.status === "active" && attempt.leaseUntil > nowS &&

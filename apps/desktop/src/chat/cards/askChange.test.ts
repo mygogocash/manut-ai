@@ -24,14 +24,14 @@ async function waiting() {
     const out = await request(op as never, params as never);
     if (lose.delete(op)) throw { code: "disconnected", message: "the reply was lost" };
     return out;
-  }) as typeof runtime.request;
+  });
   const store = createStore(runtime, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
   await store.actions.init();
   await store.actions.selectBot("nam");
   const asked = store.actions.send("/approve");
   await vi.advanceTimersByTimeAsync(2_000);
   await asked;
-  const item = selectAsks(store.getState())[0]!.item as ApprovalItem;
+  const item = selectAsks(store.getState())[0].item as ApprovalItem;
   const card = () => store.getState().chats.nam.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id)!;
   const ops = (op: string) => sent.filter((s) => s.op === op);
   const said = () => store.getState().chats.nam.items.filter((i) => i.kind === "assistant").map((i) => (i as { text: string }).text);
@@ -95,7 +95,7 @@ describe("Change, then Save and send", () => {
         await request("approval.revise", { bot: "nam", request_id: item.request_id, revision: 1, words: "Other words." });
       }
       return request(op as never, params as never);
-    }) as typeof runtime.request;
+    });
     const out = await changeAndSettle(store, "nam", { ...item, revision: 1 }, NEW_WORDS, { from: "card" });
     expect(out).toMatchObject({ kind: "refused", why: "stale_view" });
     expect(ops("approval.respond")).toHaveLength(0);

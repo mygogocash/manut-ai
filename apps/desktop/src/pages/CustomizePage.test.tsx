@@ -997,13 +997,13 @@ describe("the page names the shop its lists were read for", () => {
     const { actions } = store;
     const listed = await actions.routineList();
     const calls = routineCallsFor(actions, listed.shop);
-    const first = listed.routines[0]!;
+    const first = listed.routines[0];
     const ask = await actions.routineRemoval(listed.shop, first.id, first.name);
     await actions.routineRemovalDecision(listed.shop, ask, true);
     const step = await routineDo(calls, listed.routines, { what: "remove", row: first, approval: ask.id });
     expect(step.rows.map((r) => r.id)).toEqual(listed.routines.slice(1).map((r) => r.id));
     // the same calls for a shop that is not the person's change nothing there, and the page says it in the runtime's words
-    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0]!, approval: ask.id });
+    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0], approval: ask.id });
     expect(elsewhere.action).toEqual({ type: "failed", message: t("rt.notFound") });
     // a shop the person only helps at is its owner's: the page shows the runtime's words in place of the list
     await actions.switchShop(HELPED_SHOP);
@@ -1291,7 +1291,7 @@ describe("a fact the team keeps but does not use for its words (item 378), as th
 
 describe("item 237t: the card, the last run and Run it again, as drawn", () => {
   const RUN = { running: [] as string[], onRun: noop, onSee: noop, note: null };
-  const row = async (over: Partial<RoutineRow>) => ({ ...(await routinesOf(await demo()))[0]!, ...over });
+  const row = async (over: Partial<RoutineRow>) => ({ ...(await routinesOf(await demo()))[0], ...over });
 
   it("draws the card Manut answered with, saying a routine that sends asks each time it runs, with Add and the safe Cancel", () => {
     const proposal = { name: "Every Friday post the stall", action: "send" as const, trigger: { kind: "weekly" as const, weekdays: [5], at: "16:00" }, when: "Every Friday at 16:00", timeZone: "Asia/Bangkok", asksFirst: true };

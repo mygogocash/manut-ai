@@ -21,7 +21,7 @@ function deferred() {
 async function boot(saved: string | null, loaders: Record<string, () => Promise<Words>>) {
   vi.resetModules();
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "manut.lang" ? saved : "1"), setItem: () => {} });
-  vi.doMock("./dictionaries", () => ({ startDictionaries: () => ({ en }), loaders: { en: async () => en, ja: async () => word("ja"), ko: async () => word("ko"), zh: async () => word("zh"), ...loaders } }));
+  vi.doMock("./dictionaries", () => ({ startDictionaries: () => ({ en }), loaders: { en: async () => en, th: async () => word("th"), ja: async () => word("ja"), ko: async () => word("ko"), zh: async () => word("zh"), ...loaders } }));
   return import("./index");
 }
 

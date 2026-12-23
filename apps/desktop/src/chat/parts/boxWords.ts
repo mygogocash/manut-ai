@@ -38,7 +38,7 @@ function channel<F extends (arg: never) => void>() {
       // a coding chat belongs to no workspace, so its box is the same one whichever is open (draftScope.ts `isCodingKey`); the boxes
       // are copied first, so one that is added while this goes on is not handed what is already being handed
       const taking = [...(boxes.get(key) ?? [])].filter((box) => isCodingKey(key) || shopOf(box.shop) === at);
-      taking.forEach((box) => box.fn(arg as never));
+      taking.forEach((box) => box.fn(arg));
       return taking.length > 0;
     },
   };

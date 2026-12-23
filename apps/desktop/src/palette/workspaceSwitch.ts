@@ -30,7 +30,7 @@ export function registerWorkspaceSwitch(place: WorkspaceSwitchPlace): () => void
 
 /** Read the newest registered workspace switch place, or null when none is mounted. */
 export function activeWorkspaceSwitch(): WorkspaceSwitchPlace | null {
-  return registered.length ? registered[registered.length - 1]!.place : null;
+  return registered.length ? registered[registered.length - 1].place : null;
 }
 
 /** Clear all registered places on deliberate sign-out so no prior account's workspace list lingers. */

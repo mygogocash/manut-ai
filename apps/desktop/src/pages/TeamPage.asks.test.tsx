@@ -143,7 +143,7 @@ describe("My team reading the asks other places make of it (item 359)", () => {
     fixture.st.conn = "open";
     fixture.st.shops.current = "pilot:a";
     fixture.st.shops.switching = null;
-    fixture.st.shops.list[0]!.role = "owner";
+    fixture.st.shops.list[0].role = "owner";
     fixture.st.ui.pauseAsk = null;
     fixture.st.ui.memberOpen = null;
     fixture.clearPauseAsk.mockClear();
@@ -299,7 +299,7 @@ describe("My team reading the asks other places make of it (item 359)", () => {
     });
 
     it("for a person who only helps at the workspace: no question", async () => {
-      fixture.st.shops.list[0]!.role = "helper";
+      fixture.st.shops.list[0].role = "helper";
       ask();
       await draw();
       await vi.waitFor(() => expect(fixture.clearPauseAsk).toHaveBeenCalledTimes(1));
@@ -383,7 +383,7 @@ describe("My team reading the asks other places make of it (item 359)", () => {
     });
 
     it("opens nothing for a person who only helps at the workspace, and takes the ask", async () => {
-      fixture.st.shops.list[0]!.role = "helper";
+      fixture.st.shops.list[0].role = "helper";
       askMember("nam");
       await draw();
       await vi.waitFor(() => expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1));

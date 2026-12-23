@@ -1,12 +1,12 @@
 # The dictionaries
 
-Every word a person reads goes through `t()` (`index.ts`) with a key that is in all four dictionaries: English (`en`,
-the source), Korean (`ko`), Japanese (`ja`) and Simplified Chinese (`zh`). No Thai yet.
+Every word a person reads goes through `t()` (`index.ts`) with a key that is in all five dictionaries: English (`en`,
+the source), Thai (`th`), Korean (`ko`), Japanese (`ja`) and Simplified Chinese (`zh`).
 
 ## Where a key lives
 
-Each language is a folder of area files, one per key prefix: `lane.title` is in `en/lane.ts`, `ja/lane.ts`, `ko/lane.ts`
-and `zh/lane.ts`. `en.ts`, `ja.ts`, `ko.ts` and `zh.ts` only put their folder's areas together, so `en` is still one
+Each language is a folder of area files, one per key prefix: `lane.title` is in `en/lane.ts`, `th/lane.ts`, `ja/lane.ts`, `ko/lane.ts`
+and `zh/lane.ts`. `en.ts`, `th.ts`, `ja.ts`, `ko.ts` and `zh.ts` only put their folder's areas together, so `en` is still one
 object, `Key` is still every key, and nothing that imports `t`, `Key` or `DICT` changed.
 
 At run time only English is in the bundle's start path. The chosen language is loaded before a window's first render
@@ -14,7 +14,7 @@ At run time only English is in the bundle's start path. The chosen language is l
 `dictionaries.ts`). A language picker calls `usePreloadLangs()` (or `preloadLangs()` as it opens), so the pick it offers
 is in place and switches at once; a pick that comes before its load still waits for it. The first run's Welcome does not
 preload when it shows: it calls `preloadLangs()` when its picker gets focus or a pointer (item rfc1), so a person who never
-reaches for the picker fetches nothing but the active language. A unit test sees all four at once, through `dictionaries.eager.ts`; `lazy.test.ts` tests the loading.
+reaches for the picker fetches nothing but the active language. A unit test sees all five at once, through `dictionaries.eager.ts`; `lazy.test.ts` tests the loading.
 A script outside the app that reads `DICT.ko` awaits `loadLang("ko")` first and reads `DICT.ko` only when it resolves true, since a failed read resolves false and leaves `DICT.ko` undefined (item rfb1).
 
 Until item 128 (26 Nov 2026) each language was one object, and every feature added its keys at its end, so two items
@@ -28,11 +28,11 @@ warning in the dev server's log, and `oneModule.test.ts` fails.
 
 ## Adding words
 
-1. A key's prefix is its area. Add the key to that area's file in all four languages, at the end of the object or under
+1. A key's prefix is its area. Add the key to that area's file in all five languages, at the end of the object or under
    the comment of the feature it belongs to.
 2. A new feature takes a prefix of its own, so a new area file in each language. Copy an existing one's shape:
    - `en/<prefix>.ts`: `export const <prefix> = { "<prefix>.title": "...", };`
-   - `ja/<prefix>.ts` (and `ko`, `zh`): `import type { <prefix> as en } from "../en/<prefix>";` and
+   - `th/<prefix>.ts` (and `ja`, `ko`, `zh`): `import type { <prefix> as en } from "../en/<prefix>";` and
      `export const <prefix>: Record<keyof typeof en, string> = { ... };`
 
    Then add `import { <prefix> } from "./<lang>/<prefix>";` and `...<prefix>,` to each `<lang>.ts`, both in name order.
@@ -49,8 +49,8 @@ file.
 - `i18n.test.ts`: every language carries every key with the same `{slots}`, and the words that stay in English do.
 - `literals.test.ts`: no English typed into a component.
 - `areas.test.ts`: each key is in the file named after its prefix, every area file is taken into its language, and the
-  four languages have the same areas.
-- `e2e/i18n-zh.spec.ts`: every Settings page reads fully in Chinese.
+  five languages have the same areas.
+- `e2e/i18n-zh.spec.ts` and `e2e/thai-locale.spec.ts`: every Settings page reads fully in Chinese and in Thai.
 
 ## Merging
 

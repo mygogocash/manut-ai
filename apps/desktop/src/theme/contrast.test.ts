@@ -10,11 +10,11 @@ const TOKENS = readFileSync(join(__dirname, "tokens.css"), "utf8");
 
 const lum = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 const ratio = (a: string, b: string) => {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
-  return (hi! + 0.05) / (lo! + 0.05);
+  return (hi + 0.05) / (lo + 0.05);
 };
 /** A token's value in the first block after `after` whose selector is `selector`. */
 function token(text: string, selector: string, name: string, after = 0): string {
@@ -22,7 +22,7 @@ function token(text: string, selector: string, name: string, after = 0): string 
   const body = text.slice(at, text.indexOf("}", at));
   const m = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i").exec(body);
   if (!m) throw new Error(`${selector} ${name}`);
-  return m[1]!;
+  return m[1];
 }
 
 const more = CSS.indexOf("@media (prefers-contrast: more)");

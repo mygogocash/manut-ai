@@ -3,7 +3,7 @@
 // folding them must give exactly the messages the live chat showed.
 import { describe, expect, it } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
-import { initialState, reduce, type Action, type AppState } from "../state/store";
+import { initialState, reduce, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import type { Entry } from "./journalProtocol.gen";
@@ -19,7 +19,7 @@ function live(events: Record<string, unknown>[]) {
   const key = "agent:s1";
   let s: AppState = reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: T0 });
   events.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 });
   });
   return s.chats[key].messages.filter((m) => m.text).map((m) => ({ id: m.id, role: m.role, text: m.text }));
 }
@@ -178,7 +178,7 @@ describe("compaction and the suffix of a renamed answer", () => {
 
   it("keeps the id of a middle run when compaction drops the run before it", () => {
     const ids = foldJournal(all).map((m) => m.id);
-    const middle = ids[1]!;
+    const middle = ids[1];
     expect(ids[2]).toBe("acp-m1");
     // the first run is compacted away; entries keep the sequence they were journalled with
     const after = foldJournal(all.slice(3)).map((m) => m.id);

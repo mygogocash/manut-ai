@@ -57,7 +57,7 @@ function registerPlace<K extends keyof Places>(key: K, value: NonNullable<Places
   ((held[key] ??= []) as Entry<K>[]).push({ token, value });
   rebuild();
   return () => {
-    const list = held[key] as Entry<K>[] | undefined;
+    const list = held[key];
     if (!list) return;
     const at = list.findIndex((e) => e.token === token);
     if (at >= 0) list.splice(at, 1);
@@ -82,5 +82,5 @@ export function usePlaces(): Places {
 /** Register `value` for as long as the calling component shows it (null: nothing to offer). Re-registers when `value`
  *  changes, so pass an object that is stable between renders (or that changes only when what it offers does). */
 export function usePlace<K extends keyof Places>(key: K, value: Places[K] | null): void {
-  useEffect(() => (value ? registerPlace(key, value as NonNullable<Places[K]>) : undefined), [key, value]);
+  useEffect(() => (value ? registerPlace(key, value) : undefined), [key, value]);
 }

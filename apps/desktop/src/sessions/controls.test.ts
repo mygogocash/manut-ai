@@ -5,7 +5,7 @@ import { ASK_MODE, modeHint, modeLabel, modesOf, skipsEveryAsk, startAgain, toke
 import { setLang, type Lang } from "../i18n";
 import { commandQuery, matchCommands, MENU_MAX, parseCommands, pickText, type AgentCommand } from "../chat/parts/commands";
 import { groupModels } from "./SessionView";
-import { initialState, reduce, type Action, type AppState } from "../state/store";
+import { initialState, reduce, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 
 describe("permission modes", () => {
@@ -30,9 +30,15 @@ describe("permission modes", () => {
     expect(startAgain("claude", undefined)).toBeUndefined();
   });
   it("item 355: Claude Code's Auto is named as its own, not as Codex's Auto in folder, in every language", () => {
-    const want: Record<Lang, [string, string]> = { en: ["Auto", "Runs what it thinks is safe; asks you about the rest"], ja: ["Auto", "安全だと思うことは実行し、残りは確認します"], ko: ["Auto", "안전하다고 생각하는 것은 실행하고, 나머지는 물어봐요"], zh: ["Auto", "直接运行它认为安全的操作，其余的先询问"] } as Record<Lang, [string, string]>;
+    const want: Record<Lang, [string, string]> = {
+      en: ["Auto", "Runs what it thinks is safe; asks you about the rest"],
+      th: ["Auto", "รันสิ่งที่เห็นว่าปลอดภัยเอง ส่วนที่เหลือจะถามคุณ"],
+      ja: ["Auto", "安全だと思うことは実行し、残りは確認します"],
+      ko: ["Auto", "안전하다고 생각하는 것은 실행하고, 나머지는 물어봐요"],
+      zh: ["Auto", "直接运行它认为安全的操作，其余的先询问"],
+    };
     try {
-      for (const lang of ["en", "ja", "ko", "zh"] as Lang[]) {
+      for (const lang of ["en", "th", "ja", "ko", "zh"] as Lang[]) {
         setLang(lang);
         expect([modeLabel("auto", "claude"), modeHint("auto", "claude")]).toEqual(want[lang]);
         expect(modeLabel("auto", "codex")).toBe("Auto in folder");
@@ -133,7 +139,7 @@ describe("the session model menu", () => {
 
 describe("a message sent while a turn runs", () => {
   const key = "agent:s1";
-  const ev = (s: AppState, e: Record<string, unknown>) => reduce(s, { type: "event", ev: { ...e, bot: key } as unknown as BridgeEvent, now: 2 } as Action);
+  const ev = (s: AppState, e: Record<string, unknown>) => reduce(s, { type: "event", ev: { ...e, bot: key } as unknown as BridgeEvent, now: 2 });
   const user = (s: AppState, id: string) => s.chats[key].items.find((i) => i.kind === "user" && i.id === id) as { wait?: string };
   it("waits until the agent takes it, or shows that Stop dropped it", () => {
     let s = reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
@@ -152,7 +158,7 @@ describe("a message sent while a turn runs", () => {
   });
 
   // Item 343b: the read acknowledgement a paired phone shows as Seen is the time the agent's session took the message.
-  const at = (s: AppState, now: number, e: Record<string, unknown>) => reduce(s, { type: "event", ev: { ...e, bot: key } as unknown as BridgeEvent, now } as Action);
+  const at = (s: AppState, now: number, e: Record<string, unknown>) => reduce(s, { type: "event", ev: { ...e, bot: key } as unknown as BridgeEvent, now });
   const readAt = (s: AppState, id: string) => (s.chats[key].items.find((i) => i.kind === "user" && i.id === id) as { readAt?: number }).readAt;
   const opened = () => reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
 

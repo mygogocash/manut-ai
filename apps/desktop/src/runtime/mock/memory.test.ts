@@ -382,7 +382,7 @@ describe("a fact kept before item 364 whose words look private, in Practice (ite
     const h = host as unknown as { memory: MemoryState };
     const ids = staged.map((_, i) => `f${h.memory.nextId + i}`);
     const at = (T0 - 86_400) * 1000;
-    const facts = staged.map((one, i): Fact => ({ id: ids[i]!, text: one.text, status: one.status, createdAt: at, updatedAt: at, source: { kind: "owner" } }));
+    const facts = staged.map((one, i): Fact => ({ id: ids[i], text: one.text, status: one.status, createdAt: at, updatedAt: at, source: { kind: "owner" } }));
     h.memory = { ...h.memory, facts: [...h.memory.facts, ...facts], nextId: h.memory.nextId + staged.length };
     return ids;
   }

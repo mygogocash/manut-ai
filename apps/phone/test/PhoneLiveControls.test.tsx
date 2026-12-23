@@ -583,7 +583,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.change(screen.getByTestId("add-site"), { target: { value: "Lazada" } });
     fireEvent.change(screen.getByTestId("add-origins"), { target: { value: "https://sellercenter.lazada.co.th" } });
     fireEvent.change(screen.getByTestId("add-username"), { target: { value: "northlight" } });
-    const pw = screen.getByTestId("password-field") as HTMLInputElement;
+    const pw = screen.getByTestId<HTMLInputElement>("password-field");
     fireEvent.change(pw, { target: { value: SECRET } });
     fireEvent.click(screen.getByTestId("member-nam"));
     fireEvent.click(screen.getByTestId("add-save"));
@@ -619,7 +619,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     await waitFor(() => expect(h.state.offlineCleared).toBe(1));
 
     // Typed account deletion: stays disabled until exact workspace name matches, then clears Keychain + offline cache + signs out with zero sign-out POST.
-    const deleteBtn = screen.getByTestId("account-delete") as HTMLButtonElement;
+    const deleteBtn = screen.getByTestId<HTMLButtonElement>("account-delete");
     expect(deleteBtn.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Northlight Studio" } });
     expect(deleteBtn.disabled).toBe(false);
@@ -761,7 +761,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
     fireEvent.click(await screen.findByTestId("export"));
-    expect((await screen.findByTestId("export-error")).textContent).toBe(s.data!.refusal.too_large);
+    expect((await screen.findByTestId("export-error")).textContent).toBe(s.data.refusal.too_large);
 
     // 3. Switching from workspace A to dotted workspace `legacy.one` while offline clear is pending skips A's stale thread retry,
     //    and persists `legacy.one` cleanly into manut-prefs.

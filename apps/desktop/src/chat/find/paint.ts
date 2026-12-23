@@ -39,22 +39,22 @@ export function rangeOf(b: Block, start: number, end: number): Range | null {
   let hi = segs.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (segs[mid]!.end <= start) lo = mid + 1;
+    if (segs[mid].end <= start) lo = mid + 1;
     else hi = mid;
   }
   if (lo >= segs.length) return null;
-  const first = segs[lo]!;
+  const first = segs[lo];
   // Find the last segment whose start lies strictly before `end`.
   let endLo = lo;
   let endHi = segs.length;
   while (endLo < endHi) {
     const mid = (endLo + endHi) >>> 1;
-    if (segs[mid]!.start < end) endLo = mid + 1;
+    if (segs[mid].start < end) endLo = mid + 1;
     else endHi = mid;
   }
   const lastIdx = endLo - 1;
   if (lastIdx < lo) return null;
-  const lastSeg = segs[lastIdx]!;
+  const lastSeg = segs[lastIdx];
   try {
     const a = first.node as unknown as Text;
     const z = lastSeg.node as unknown as Text;
@@ -90,7 +90,7 @@ export function makePainter(scroller: HTMLElement, layer: HTMLElement | null): P
         const rest: Range[] = [];
         let now: Range | null = null;
         matches.forEach((m, i) => {
-          const r = rangeOf(blocks[m.block]!, m.start, m.end);
+          const r = rangeOf(blocks[m.block], m.start, m.end);
           if (!r) return;
           if (i === current) now = r;
           else rest.push(r);
@@ -124,7 +124,7 @@ export function makePainter(scroller: HTMLElement, layer: HTMLElement | null): P
       layer.style.height = `${scroller.clientHeight}px`;
       const boxes: HTMLElement[] = [];
       matches.forEach((m, i) => {
-        const r = rangeOf(blocks[m.block]!, m.start, m.end);
+        const r = rangeOf(blocks[m.block], m.start, m.end);
         if (!r) return;
         // only what is near the view is drawn: a long chat with a common word has thousands of matches
         const whole = r.getBoundingClientRect();
@@ -149,7 +149,7 @@ export function makePainter(scroller: HTMLElement, layer: HTMLElement | null): P
 export function topBlock(scroller: HTMLElement, blocks: readonly Block[]): number {
   const edge = scroller.getBoundingClientRect().top + 8;
   for (let i = 0; i < blocks.length; i++) {
-    const el = (blocks[i]!.segs[0]?.node as unknown as Text | undefined)?.parentElement;
+    const el = (blocks[i].segs[0]?.node as unknown as Text | undefined)?.parentElement;
     if (!el) continue;
     const r = el.getBoundingClientRect();
     // a run with no box (a folded group, hidden) cannot be the one in view

@@ -56,9 +56,9 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     let to = -1;
     let ended = false;
     // every message of the same words before the answer: a double press of Regenerate sends two, and none may stay drawn
-    const repeats = [items[sent]!.id];
+    const repeats = [items[sent].id];
     for (let n = sent + 1; n < items.length; n++) {
-      const row = items[n]!;
+      const row = items[n];
       // A message of other words ends the turn. So does any message once an answer is found (it starts the next turn, which a later
       // mark owns); the same words again before any answer is a second press of Regenerate, which the answer still serves.
       if (row.kind === "user" && (to >= 0 || row.text.trim() !== mark.text.trim())) {
@@ -72,12 +72,12 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     if (to < 0 || (live && !ended)) continue;
     const chain = byAnswer.get(mark.from) ?? [mark.from];
     byAnswer.delete(mark.from);
-    byAnswer.set(items[to]!.id, [...chain, items[to]!.id]);
+    byAnswer.set(items[to].id, [...chain, items[to].id]);
     hidden.add(mark.from);
     for (const id of repeats) {
       hidden.add(id);
       // a repeated message is in no chain (a chain holds answers), so its focus goes to the answer that replaced it too
-      standsIn.set(id, items[to]!.id);
+      standsIn.set(id, items[to].id);
     }
   }
   return { hidden, byAnswer, standsIn };
@@ -110,7 +110,7 @@ export const flipTo = (count: number, at: number, dir: -1 | 1): number => Math.m
 /** The row before row `at` that the column draws: a divider (a new day, a quiet gap) is measured from it, so hiding a replaced
  *  message does not leave the answer that replaced it under the earlier day's label. */
 export function previousShown(items: readonly TimelineItem[], at: number, hidden: ReadonlySet<string>): TimelineItem | undefined {
-  for (let i = at - 1; i >= 0; i--) if (!hidden.has(items[i]!.id)) return items[i];
+  for (let i = at - 1; i >= 0; i--) if (!hidden.has(items[i].id)) return items[i];
   return undefined;
 }
 

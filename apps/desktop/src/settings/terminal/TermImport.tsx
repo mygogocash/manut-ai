@@ -76,7 +76,7 @@ export function TermImport({
     if (!theme) return;
     setPick(i);
     const font = profileFont(p, installed);
-    const s = { ...settings, ...importPatch(theme, font, slot) } as TermSettings;
+    const s = { ...settings, ...importPatch(theme, font, slot) };
     onCandidate({ theme: customTermTheme(theme), settings: s });
   };
 

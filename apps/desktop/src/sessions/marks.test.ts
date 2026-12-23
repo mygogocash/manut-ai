@@ -53,7 +53,7 @@ describe("the notification for a session's own state", () => {
 
 // ---- the sessions store: what it flags and tells while the person is elsewhere ----------------
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 // Fake timers drive MockHost's reply and exit timers and Date.now() together without wall-clock sleeps.
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 

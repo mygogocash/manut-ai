@@ -21,6 +21,6 @@ describe("the Code page's sample project", () => {
 
   it("keeps its two sides of src/checkout.tsx, so a file that both changed still needs both", () => {
     expect(MOCK_MOVED.both.map((file) => file.path)).toEqual(["src/checkout.tsx"]);
-    expect(MOCK_MOVED.both[0]!.theirs ?? "").toContain("vatIncluded");
+    expect(MOCK_MOVED.both[0].theirs ?? "").toContain("vatIncluded");
   });
 });

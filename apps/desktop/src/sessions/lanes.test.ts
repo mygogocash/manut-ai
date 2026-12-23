@@ -16,7 +16,7 @@ import { resetPulls } from "../tasks/pulls";
 import type { TaskHost } from "../tasks/host";
 import type { ChatEvent, ChatInput, OutboxEffect, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 const DEV = "/w/northlight-portal";
 
@@ -107,7 +107,7 @@ async function setup(over: { branch?: string; left?: number; laneWorktree?: Sess
   const ss = createSessions(host, () => store, undefined, over.pulls ? () => over.pulls! : undefined);
   await ss.loadAgents();
   const startIn = async (text: string, cwd = DEV) => {
-    const id = ss.draft("claude" as never);
+    const id = ss.draft("claude");
     ss.setDraft(id, { cwd });
     await ss.start(id, text);
     return id;
@@ -362,9 +362,9 @@ test("a lane that comes back after a restart works in its own folder again, neve
 test("the + menu's Chat with Kit opens a New session chat in the menu's folder, and its first message starts a lane", async () => {
   const t = await setup();
   // a draft that was left open with Terminal picked for the agent (its own Chat or Terminal choice)
-  const before = t.ss.draft("claude" as never);
+  const before = t.ss.draft("claude");
   t.ss.setOpen(before, "terminal");
-  const id = t.ss.draftChat("claude" as never, "/w/one");
+  const id = t.ss.draftChat("claude", "/w/one");
   // the open draft is reused, in the folder the menu's chip named, and it opens as the app's chat, which is kept for the agent
   expect(id).toBe(before);
   expect(t.row(id)).toMatchObject({ agent: "claude", cwd: "/w/one", status: "draft", view: "chat" });
@@ -384,7 +384,7 @@ test("the + menu's Chat with Kit opens a New session chat in the menu's folder, 
 
 test("Chat with Kit with no folder named starts where a New session chat does, the last folder used, else the scratch folder", async () => {
   const t = await setup();
-  const id = t.ss.draftChat("claude" as never);
+  const id = t.ss.draftChat("claude");
   expect(t.row(id)).toMatchObject({ cwd: "/w", status: "draft" });
 });
 
