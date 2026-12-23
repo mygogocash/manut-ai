@@ -4,6 +4,18 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (23 Dec 2026, late): `211b`, `233b`, Full Thai (`65`/`334` + `350` Thai/Morning Brief), and Rust Session Core (`218`/`219`) complete
+
+Newer than every section below; where they differ, this one holds.
+
+- **All 5 engineering completion PRs verified (`qa-ux` / `qa-safety`), CI-green, and merged into `alpha` (`0ec47c400`):**
+  - **#1287 (`211b`, `#1233`, merge `c8fd2bac8`, CI `51367718189`):** Enabled `typescript/no-unnecessary-type-assertion: error` in `.oxlintrc.json` and removed 2,288 redundant casts across 633 files with zero weakened types (`docs/decisions/211b-no-unnecessary-type-assertion.md`).
+  - **#1288 (`233b`, `#1234`, merge `2aaca5e59`, CI `51373038633`):** Added fail-closed `How::Refuse` rows and `hold_custom` project-file guards across all 7 remaining agents (Kimi Code, Copilot CLI, Cline, Antigravity, Grok allow rules, DeepSeek Harness, custom agents) plus Kit dial/error alignment (`docs/decisions/233b-agent-project-files-rest.md`; live-CLI checks remain under `184`).
+  - **#1290 (`219a`, part of `#205`, merge `15870c9df`, CI `51377585846`):** Moved remaining turn-end follow-up effects (Start helpers, Kit reach, workflow next step, lane test lines, PR link) onto `session_core/outbox.rs` via `core_outbox_post`/`core_outbox_settle` (`main_only`, settle-once receipts, `settleOnce.test.ts` locked), and removed the temporary reload caveat line (`docs/decisions/219b-core-outbox-effects.md`).
+  - **#1289 (`65`, `334`, `#1009`, `#1163`, plus `350` Thai + Morning Brief slices, merge `c3d9e4fad`, CI `51378642981`):** Full Thai dictionary across all 210 `apps/desktop/src/i18n/th/*.ts` modules (9,103 keys, zero polite particles, zero `Buddy`), `LiveWords/th.lproj`, Thai + Morning Brief across `apps/phone`, `packages/mobile-ui`, and `apps/web` `/app/`, `e2e/thai-locale.spec.ts`, and `J57` flipped to `pass` (**69/69 journeys `pass`** in `docs/ux/m5/1163/matrix-69.csv` and `README.md`; `docs/decisions/334-thai-dictionary.md`).
+  - **#1291 (`218b`/`219b`, `#204`, `#205`, merge `0ec47c400`, CI `51386373820`):** Moved session mutations (`core_session_command`, atomic 0600 masked `~/.manut/sessions.json`, `session.*` journalling), detached boot restore of continuing chats, and core-owned `SteerQueue` (`main_only` `core_queue_*`, `#1122` atomic `TurnEnded` edit-back safety, `#1180` sign-out clear) into Rust `session_core/` with current generated TS bindings (`sessionTable.gen.ts`, `steerQueue.gen.ts`) and `MockCore` parity (`docs/decisions/218d-core-commands-steer-queue.md`).
+- **Remaining Deferred / Owner-Gated items:** `350` owner-gated Apple `243` (Push/Associated Domains/passkeys/Universal Links) and Android `244`, `237y`/`237ya` (canvas-enabled session), `184` live-CLI checks, `#109` macOS notarization, `#187` physical iPhone checks, and production deploys.
+
 ## Now (23 Dec 2026)
 
 Newer than every section below; where they differ, this one holds.
