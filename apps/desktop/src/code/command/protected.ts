@@ -9,7 +9,8 @@ import { type Where } from "./types";
  *  `acp_agents.rs`, `lane_config.rs`); hooks a tool on the person's side runs (husky, a hooks folder, CI, an editor's
  *  tasks, a dev container); and the package managers' and cargo's own settings, which name what runs every script. */
 const GUARDED_DIRS = new Set([
-  ".git", ".claude", ".codex", ".agents", ".agent", ".cursor", ".gemini", ".qwen", ".kimi", ".opencode", ".pi", ".omp", ".clinerules",
+  ".git", ".claude", ".codex", ".agents", ".agent", "_agents", "_agent", ".antigravity-plugin", ".gemini-plugin", ".claude-plugin",
+  ".cursor", ".gemini", ".qwen", ".kimi", ".kimi-code", ".grok", ".dsh", ".opencode", ".pi", ".omp", ".clinerules",
   ".cline", ".copilot", ".github", ".husky", ".githooks", ".vscode", ".idea", ".devcontainer", ".zed", ".helix", ".fleet", ".yarn",
   ".circleci", ".buildkite", ".gitlab", ".mise", ".cargo",
 ]);
@@ -18,7 +19,7 @@ const GUARDED_DIRS = new Set([
  *  Start run by a name that says nothing of what they do. */
 const GUARDED_FILES = new Set([
   ".mcp.json", "claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md", "qwen.md", ".cursorrules", "opencode.json",
-  "opencode.jsonc", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "pnpm-workspace.yaml", "bunfig.toml", ".bunfig.toml",
+  "opencode.jsonc", "cordis.yml", "cordis.patch.yml", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "pnpm-workspace.yaml", "bunfig.toml", ".bunfig.toml",
   "package.json", ".gitmodules", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
   "lefthook-local.yml", "lefthook-local.yaml", ".simple-git-hooks.json", ".simple-git-hooks.js", ".simple-git-hooks.cjs",
   "simple-git-hooks.json", ".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "jenkinsfile", "makefile",

@@ -265,6 +265,18 @@ where
     }
 }
 
+/// The home folder a chat runs with: the home variable in `env` (last wins, as `Command::env` applies it) when
+/// non-empty, else this process's own `HOME` (`USERPROFILE` on Windows). Used so an account-scoped or test `HOME` is
+/// never mistaken for a project folder by [`crate::project_files::hold`] or [`crate::project_files::hold_custom`].
+fn chat_home(env: &[(String, String)]) -> Option<PathBuf> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    env.iter()
+        .rev()
+        .find(|(k, v)| (if cfg!(windows) { k.eq_ignore_ascii_case(key) } else { k == key }) && !v.is_empty())
+        .map(|(_, v)| PathBuf::from(v))
+        .or_else(|| std::env::var_os(key).filter(|h| !h.is_empty()).map(PathBuf::from))
+}
+
 /// The command a chat runs: `argv` in `cwd` on pipes, with the child `PATH` and the chosen account's home
 /// variable (`account_env`, empty for the CLI's own login), the same env a terminal session gets. Nothing
 /// else is added.
@@ -1218,11 +1230,20 @@ impl ChatSessions {
             }
         }
         argv.extend(args.iter().map(OsString::from));
-        // Item 233: the project's own files of an agent held by crate::project_files are left out by a switch (Codex's
-        // folders marked untrusted for this session), or a folder that holds them refuses before anything runs (Qwen Code,
-        // Cursor), as Claude Code's are kept out above and below. A lane's chat starts here too, so a lane decides the same.
+        // an agent whose own settings can turn its asks off (Cursor's Run Everything, Grok's always-approve) starts only when
+        // they do not: checked before project_files::hold so an unsafe defaultMode still reports its specific settings
+        // refusal (`ss.noAsks` / `ss.noAsksGrok`), while project allow rules, hooks, plugins and MCP files fall through to
+        // `project_files::hold` (`ss.projectFiles`).
+        if let Some(checks) = acp.map(|a| a.settings).filter(|c| !c.is_empty()) {
+            let var = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
+            crate::acp_chat::settings_allow(checks, a.label, &var, cwd)?;
+        }
+        // Items 233 and 233b: the project's own files of an agent held by crate::project_files are left out by a switch
+        // (Codex's folders marked untrusted for this session), or a folder that holds them refuses before anything runs
+        // (Qwen Code, Cursor, Kimi Code, Copilot CLI, Cline, Antigravity, Grok, DSH), as Claude Code's are kept out above
+        // and below. A lane's chat starts here too, so a lane decides the same.
         {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from);
+            let home = chat_home(&env);
             argv.extend(crate::project_files::hold(agent_id, a.label, cwd, home.as_deref(), through_cmd)?);
         }
         // Claude Code starts in the chat's mode, named on its command line, so no `defaultMode` anywhere chooses it
@@ -1265,13 +1286,6 @@ impl ChatSessions {
         }
         if agent_id == "opencode" && notes.file().is_some_and(|f| crate::acp_chat::with_instructions("{}", f).is_none()) {
             notes.unsend();
-        }
-        // an agent whose own settings can turn its asks off (Cursor's Run Everything, Grok's always-approve) starts only when
-        // they do not: each settings file is read where it will read it, with the variables it will run with, then the
-        // app's own, and the chat's folder for a project's own
-        if let Some(checks) = acp.map(|a| a.settings).filter(|c| !c.is_empty()) {
-            let var = |k: &str| env.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
-            crate::acp_chat::settings_allow(checks, a.label, &var, cwd)?;
         }
         // oh-my-pi (item 139): its asking mode is on its command line already; its own two settings layers are listed by omp
         // itself in the chat's folder with the chat's variables, and an overlay of the app's own denies its `task` tool, whose
@@ -1494,6 +1508,9 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
+        // Item 233b: a person's own agent (added by hand or from the ACP registry) fails closed on cross-agent executable
+        // project files and its own project dot-folder before the program is launched or the keychain is opened.
+        crate::project_files::hold_custom(&c.id, &c.program, &c.label, cwd, chat_home(account_env).as_deref())?;
         let mcp = acp_servers(&c.id, cwd, &crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), account_env);
         let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
@@ -2900,6 +2917,9 @@ mod tests {
         assert_eq!(the_one(&argv, "-c"), crate::project_files::codex_untrusted(&project), "{argv:?}");
         assert!(argv[2].contains(&format!("'{}'={{trust_level='untrusted'}}", project.display())), "{argv:?}");
         c.close_all();
+        let cursor_cfg = dir.join("cursor-cfg");
+        std::fs::create_dir_all(&cursor_cfg).unwrap();
+        let env = vec![("CURSOR_CONFIG_DIR".to_string(), cursor_cfg.to_string_lossy().into_owned())];
         for (id, label, file) in [("qwen", "Qwen Code", ".qwen/settings.json"), ("cursor-agent", "Cursor", ".cursor/hooks.json")] {
             let (prog, seen) = recorder(&dir, &format!("fake-{id}"));
             let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
@@ -2907,14 +2927,101 @@ mod tests {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(&at, "{}").unwrap();
             let what = file.trim_end_matches("/settings.json");
-            assert_eq!(c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
+            assert_eq!(c.start_agent_mine(id, &project, None, &env, None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
             thread::sleep(Duration::from_millis(100));
             assert!(!seen.exists(), "{id} started in a folder with its own settings");
             std::fs::remove_dir_all(at.parent().unwrap()).unwrap();
-            let _ = c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {});
+            let _ = c.start_agent_mine(id, &project, None, &env, None, false, &mine, |_| {});
             assert!(!seen_lines(&seen).is_empty(), "{id} did not start in a folder without them");
             c.close_all();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 233b, through the real launcher with stand-ins (no agent is run): Kimi Code, Copilot CLI, Cline, Antigravity,
+    /// Grok (project allow rules in `.grok/config.toml` and `.claude/settings.json`), DeepSeek Harness (`dsh`) and a
+    /// custom agent refuse a project folder holding their executable/permission/MCP files before starting a process, and
+    /// start normally once those files are absent.
+    #[cfg(unix)]
+    #[test]
+    fn item_233b_remaining_agents_refuse_project_files_through_the_launcher() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-project-files-233b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("home/.grok")).unwrap();
+        std::fs::create_dir_all(base.join("home/project/.git")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let home = dir.join("home");
+        let project = home.join("project");
+        std::fs::write(home.join(".grok/config.toml"), "[ui]\npermission_mode = \"ask\"\n").unwrap();
+        let home_env = vec![
+            ("HOME".to_string(), home.to_string_lossy().into_owned()),
+            ("GROK_HOME".to_string(), home.join(".grok").to_string_lossy().into_owned()),
+        ];
+        let c = ChatSessions::default();
+
+        for (id, label, file, what) in [
+            ("kimi", "Kimi Code", ".kimi-code/local.toml", ".kimi-code/local.toml"),
+            ("copilot", "Copilot CLI", ".github/copilot/settings.json", ".github/copilot/settings.json"),
+            ("cline", "Cline", ".cline/plugins/ext.ts", ".cline/plugins"),
+            ("agy", "Antigravity", ".agents/hooks.json", ".agents/hooks.json"),
+            ("grok", "Grok", ".grok/config.toml", ".grok/config.toml"),
+            ("grok", "Grok", ".claude/settings.json", ".claude/settings.json"),
+            ("dsh", "DSH", "cordis.yml", "cordis.yml"),
+        ] {
+            let (prog, seen) = recorder(&dir, &format!("fake-{id}-{}", what.replace(['/', '.'], "_")));
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            assert_eq!(
+                c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {}).unwrap_err(),
+                crate::project_files::refusal(label, what),
+                "{id} on {file}"
+            );
+            thread::sleep(Duration::from_millis(80));
+            assert!(!seen.exists(), "{id} started despite {file}");
+            std::fs::remove_file(&at).unwrap();
+            if id != "dsh" {
+                let _ = c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {});
+                assert!(!seen_lines(&seen).is_empty(), "{id} did not start after removing {file}");
+                c.close_all();
+            } else {
+                // DshChat::start defers spawning until Input::Send, so Ok confirms the refusal cleared.
+                assert!(c.start_agent_mine(id, &project, None, &home_env, None, false, &mine, |_| {}).is_ok());
+                c.close_all();
+            }
+        }
+
+        // Custom agent: refuses both cross-agent `.mcp.json` and its own `.stub/` dot-folder before spawning.
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let (stub, seen) = recorder(&dir.join("bin"), "stub-agent");
+        let _ = stub;
+        let custom = crate::custom_agents::CustomAgent {
+            id: "stub".into(),
+            label: "Stub".into(),
+            program: "stub-agent".into(),
+            args: vec!["acp".into()],
+            install: String::new(),
+            registry: String::new(),
+        };
+        let custom_dirs = [dir.join("bin"), PathBuf::from("/bin")];
+        for (file, what) in [(".mcp.json", ".mcp.json"), (".stub/config.toml", ".stub")] {
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            assert_eq!(
+                c.start_custom(&custom, &custom_dirs, &project, None, &home_env, |_| {}).unwrap_err(),
+                crate::project_files::refusal("Stub", what),
+                "custom on {file}"
+            );
+            thread::sleep(Duration::from_millis(80));
+            assert!(!seen.exists(), "custom agent started despite {file}");
+            std::fs::remove_file(&at).unwrap();
+        }
+        assert!(c.start_custom(&custom, &custom_dirs, &project, None, &home_env, |_| {}).is_ok());
+        assert!(!seen_lines(&seen).is_empty(), "custom agent did not start in a clean folder");
+        c.close_all();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

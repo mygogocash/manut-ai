@@ -273,9 +273,11 @@ impl DshChat {
             resume_args("dsh", r)?;
         }
         let (launch, path_env) = launch_with("dsh", mine)?;
+        let h = home()?;
+        crate::project_files::hold("dsh", "DSH", cwd, Some(&h), false)?;
         let chat = DshChat(Arc::new(Inner {
             cwd: cwd.to_path_buf(),
-            patch: dsh_patch_path(&home()?),
+            patch: dsh_patch_path(&h),
             launch,
             path_env,
             state: Mutex::new(Dsh::new(&cwd.to_string_lossy(), resume)),
