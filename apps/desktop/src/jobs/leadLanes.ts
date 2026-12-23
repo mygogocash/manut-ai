@@ -9,7 +9,7 @@
 // press is the only way there: `answer` is called from the card's buttons, and nothing an agent writes reaches it.
 import { t as tr, type Key } from "../i18n";
 import { agentDef, sessionMode, type AgentInfo, type SessionRec } from "../sessions/agents";
-import type { ChatEvent } from "../sessions/host";
+import type { ChatEvent, OutboxEffect, OutboxReceipt } from "../sessions/host";
 import type { ModelOption } from "../sessions/sessionTypes";
 import type { AppState, HelpersAskItem } from "../state/types";
 import type { Action } from "../state/reducer";
@@ -33,6 +33,13 @@ export interface HelperRoundApproved {
  *  `roundsSpent` when the message had its rounds, `not_found` for a card that is gone). */
 export type HelpersAnswer = { ok: true } | { ok: false; refused: string };
 
+/** Core outbox hooks provided by the sessions store so Start helpers cards survive reloads and settle once in Rust (item 219a). */
+export interface LeadOutbox {
+  post(session: string, turn: number, outcome: string, payload: unknown): Promise<string | null>;
+  settle(id: string, commandId: string, answer: string): Promise<OutboxReceipt | null>;
+  done(ids: string[]): Promise<void>;
+}
+
 /** What the lead lanes need from the sessions store. */
 export interface LeadDeps {
   rec(id: string): SessionRec | undefined;
@@ -42,6 +49,7 @@ export interface LeadDeps {
   /** the models and efforts session `id`'s agent listed */
   models(id: string): readonly ModelOption[];
   efforts(id: string): readonly string[];
+  outbox?: LeadOutbox;
   now?(): number;
 }
 
@@ -79,8 +87,13 @@ export function createLeadLanes(deps: LeadDeps) {
   const now = () => deps.now?.() ?? Date.now();
   const rounds = new Map<string, Rounds<HelperRow>>();
   const said = new Map<string, Said>();
+  const replayedSaid = new Map<string, Said>();
+  const replayedTurns = new Map<string, Map<number, Said>>();
+  const outboxIds = new Set<string>();
+  const evaluatedTurns = new Set<string>();
   const listeners = new Set<(r: HelperRoundApproved) => void>();
   let seq = 0;
+  let cmdSeq = 0;
 
   const offered = (id: string) => helpersOffered(deps.rec(id), deps.agents());
   const active = (id: string) => offered(id) && deps.rec(id)?.helpers === true;
@@ -94,6 +107,17 @@ export function createLeadLanes(deps: LeadDeps) {
     return [r.agent, ...others];
   };
 
+  /** Settles an outbox-backed card as gone and removes it from the outbox when accepted (a press that settled first still wins). */
+  const settleGone = (askId: string) => {
+    if (!outboxIds.has(askId) || !deps.outbox) return;
+    outboxIds.delete(askId);
+    const cmdId = `helpers:gone:${askId}:${++cmdSeq}`;
+    void deps.outbox
+      .settle(askId, cmdId, "gone")
+      .then((r) => (r?.status === "accepted" ? deps.outbox?.done([askId]) : undefined))
+      .catch(() => undefined);
+  };
+
   /** Every card of the lead still open is taken back: a later press settles nothing, and the card says why. */
   const withdrawOpen = (id: string) => {
     const key = deps.chatKey(id);
@@ -101,14 +125,28 @@ export function createLeadLanes(deps: LeadDeps) {
     for (const card of cardsOf(key)) {
       if (card.done) continue;
       void withdrawHelpersAsk(card.id);
+      settleGone(card.id);
       deps.store().dispatch({ type: "helpers.done", bot: key, id: card.id, done: "gone" });
     }
   };
 
-  /** The lead's turn ended: what its answer asked for becomes the card, or a line that says why there is none. */
-  const turnEnded = async (id: string, outcome: unknown) => {
-    const s = said.get(id);
-    said.delete(id);
+  /** Opens a card in approval-core, tolerating a card already open under the same canonical outbox id. */
+  const openAsk = async (ask: HelpersAsk) => {
+    try {
+      await openHelpersAsk(ask);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "duplicate_id")) throw e;
+    }
+  };
+
+  /** The lead's turn ended (live or recovered from the outbox after a reload): what its answer asked for becomes the card, or a
+   *  line that says why there is none. */
+  const evaluateTurn = async (id: string, s: Said | undefined, outcome: unknown, turnSeq?: number) => {
+    if (turnSeq !== undefined) {
+      const turnKey = `${id}:${turnSeq}`;
+      if (evaluatedTurns.has(turnKey)) return;
+      evaluatedTurns.add(turnKey);
+    }
     const r = deps.rec(id);
     const key = deps.chatKey(id);
     if (!s?.helpers || !r || !key) return;
@@ -126,9 +164,27 @@ export function createLeadLanes(deps: LeadDeps) {
     const turn = deps.store().getState().chats[key]?.lastTurn?.id;
     if (!turn) return;
     const { rows, heldBack } = helperRows(asked.helpers, { agent: r.agent, models: deps.models(id), efforts: deps.efforts(id) }, deps.agents());
-    const ask: HelpersAsk = { id: `helpers-${id}-${turn}-${++seq}`, lead: id, leadAgent: r.agent, turn, rows, heldBack };
-    await openHelpersAsk(ask);
+    const useOutbox = typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq > 0 && !!deps.outbox;
+    let ask: HelpersAsk = { id: `helpers-${id}-${turn}-${++seq}`, lead: id, leadAgent: r.agent, turn, rows, heldBack };
+    if (useOutbox && deps.outbox) {
+      const canonical: HelpersAsk = { ...ask, id: `${id}:${turnSeq}:start_helpers` };
+      const posted = await deps.outbox.post(id, turnSeq, String(outcome ?? "done"), { ask: canonical }).catch(() => null);
+      if (posted) {
+        ask = { ...canonical, id: posted };
+        outboxIds.add(posted);
+      }
+    }
+    await openAsk(ask);
     deps.store().dispatch({ type: "helpers.ask", bot: key, item: { kind: "helpersAsk", id: ask.id, ts: now() / 1000, ask } });
+  };
+
+  /** Validate an outbox payload carrying a Start helpers ask. */
+  const payloadAskOf = (e: OutboxEffect): HelpersAsk | null => {
+    const raw = e.payload && typeof e.payload === "object" ? (e.payload as { ask?: unknown }).ask : undefined;
+    if (!raw || typeof raw !== "object") return null;
+    const a = raw as Partial<HelpersAsk>;
+    if (typeof a.id !== "string" || a.lead !== e.session || typeof a.leadAgent !== "string" || typeof a.turn !== "string" || !Array.isArray(a.rows) || typeof a.heldBack !== "number") return null;
+    return a as HelpersAsk;
   };
 
   return {
@@ -177,14 +233,91 @@ export function createLeadLanes(deps: LeadDeps) {
       }
       return ev;
     },
+    /** Pure replay collector (item 219a): marks replayed turns with Helpers on so helper blocks stay hidden in the timeline, and
+     *  buffers each replayed turn's texts keyed by `chat_seq` with zero side effects until the outbox says a turn end is unworked. */
+    replay(id: string, ev: ChatEvent): ChatEvent {
+      if (ev.event === "turn.start") {
+        const helpers = active(id);
+        replayedSaid.set(id, { texts: [], streaming: "", helpers });
+        return helpers ? { ...ev, helpers: true } : ev;
+      }
+      const s = replayedSaid.get(id);
+      if (ev.event === "turn.end") {
+        replayedSaid.delete(id);
+        if (s?.helpers && typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0) {
+          let byTurn = replayedTurns.get(id);
+          if (!byTurn) {
+            byTurn = new Map();
+            replayedTurns.set(id, byTurn);
+          }
+          byTurn.set(ev.chat_seq, s);
+        }
+        return ev;
+      }
+      if (!s?.helpers) return ev;
+      if (ev.event === "delta" && typeof ev.text === "string") s.streaming += ev.text;
+      else if (ev.event === "message" && typeof ev.text === "string") {
+        s.texts.push(ev.text);
+        s.streaming = "";
+      } else if (ev.event === "tool.start" && s.streaming) {
+        s.texts.push(s.streaming);
+        s.streaming = "";
+      }
+      return ev;
+    },
+    /** Work a turn that ended while no page listened (called from `workOutbox` on `Finished`), using texts collected during replay. */
+    fromTurnEnd(id: string, turnSeq: number, outcome: string): Promise<void> {
+      const byTurn = replayedTurns.get(id);
+      const s = byTurn?.get(turnSeq);
+      byTurn?.delete(turnSeq);
+      return s ? evaluateTurn(id, s, outcome, turnSeq) : Promise.resolve();
+    },
+    /** Drop buffered replay texts for session `id` once adoption outbox work has drained. */
+    clearReplay(id: string): void {
+      replayedSaid.delete(id);
+      replayedTurns.delete(id);
+    },
+    /** Restore a `start_helpers` card from the core outbox (item 219a). Returns true when the caller may mark the effect done
+     *  (uncertain or already superseded), false while the card stays open waiting for the person to settle it. */
+    async fromOutbox(e: OutboxEffect): Promise<boolean> {
+      const payloadAsk = payloadAskOf(e);
+      if (!payloadAsk) return false;
+      evaluatedTurns.add(`${e.session}:${e.turn}`);
+      const key = deps.chatKey(e.session);
+      const chat = key ? deps.store().getState().chats[key] : undefined;
+      if (!key || !chat) return false;
+      if (e.state === "uncertain") {
+        // A press whose carrying-out was cut short by reload is never repeated by itself; show it settled and mark done.
+        const done: NonNullable<HelpersAskItem["done"]> = e.answer === "notNow" ? "notNow" : "gone";
+        const ask: HelpersAsk = { ...payloadAsk, id: e.id };
+        deps.store().dispatch({ type: "helpers.ask", bot: key, item: { kind: "helpersAsk", id: ask.id, ts: now() / 1000, ask } });
+        deps.store().dispatch({ type: "helpers.done", bot: key, id: ask.id, done });
+        return true;
+      }
+      if (cardsOf(key).some((c) => c.id === e.id)) return false;
+      if (chat.turn) {
+        // A newer turn is already running, so this card is superseded; settle it gone in the outbox.
+        const r = await deps.outbox?.settle(e.id, `helpers:superseded:${e.id}:${++cmdSeq}`, "gone").catch(() => null);
+        return r?.status === "accepted";
+      }
+      const ask: HelpersAsk = { ...payloadAsk, id: e.id, turn: chat.lastTurn?.id ?? payloadAsk.turn };
+      outboxIds.add(e.id);
+      await openAsk(ask);
+      deps.store().dispatch({ type: "helpers.ask", bot: key, item: { kind: "helpersAsk", id: ask.id, ts: now() / 1000, ask } });
+      return false;
+    },
     /** An event of session `id`'s agent, after the chat took it: a turn's end reads what it asked for. */
     after(id: string, ev: ChatEvent): Promise<void> {
-      return ev.event === "turn.end" ? turnEnded(id, ev.outcome) : Promise.resolve();
+      if (ev.event !== "turn.end") return Promise.resolve();
+      const s = said.get(id);
+      said.delete(id);
+      const turnSeq = typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0 ? ev.chat_seq : undefined;
+      return evaluateTurn(id, s, ev.outcome, turnSeq);
     },
     /** The person pressed Start helpers (`start`) or Not now on card `askId` of session `id`. The card's approval settles once in
-     *  approval-core, against the lead's turn now (read from its chat, never from the card); a press after another turn started, or
-     *  a second press, settles nothing. Start helpers then records the round (item 102d's `openRound`) and hands it to
-     *  `whenRoundApproved`'s listeners; no agent starts here. */
+     *  approval-core (and in the core outbox when backed by one), against the lead's turn now (read from its chat, never from the
+     *  card); a press after another turn started, or a second press, settles nothing. Start helpers then records the round (item
+     *  102d's `openRound`) and hands it to `whenRoundApproved`'s listeners; no agent starts here. */
     async answer(id: string, askId: string, start: boolean): Promise<HelpersAnswer> {
       const key = deps.chatKey(id);
       const chat = key ? deps.store().getState().chats[key] : undefined;
@@ -193,16 +326,44 @@ export function createLeadLanes(deps: LeadDeps) {
       // the rounds of this message are spent: refused before anything is settled, so the card cannot read as approved
       if (start && !card.done && !mayStartRound(rounds.get(id) ?? noRounds())) {
         void withdrawHelpersAsk(askId);
+        settleGone(askId);
         deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "gone" });
         return { ok: false, refused: "roundsSpent" };
       }
-      const decided = await answerHelpersAsk(askId, start, { turnId: chat.turn?.id ?? chat.lastTurn?.id ?? null });
+      const currentTurn = chat.turn?.id ?? chat.lastTurn?.id ?? null;
+      const inOutbox = outboxIds.has(askId) && !!deps.outbox;
+      if (inOutbox && !card.done && currentTurn !== null && currentTurn !== card.ask.turn) {
+        await answerHelpersAsk(askId, start, { turnId: currentTurn });
+        settleGone(askId);
+        deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "gone" });
+        return { ok: false, refused: "superseded" };
+      }
+      if (inOutbox && deps.outbox) {
+        const receipt = await deps.outbox.settle(askId, `helpers:${askId}:${++cmdSeq}`, start ? "start" : "notNow").catch(() => null);
+        if (!receipt) return { ok: false, refused: "not_settled" };
+        if (receipt.status === "refused") {
+          if (receipt.code === "already_decided") {
+            const done: NonNullable<HelpersAskItem["done"]> = receipt.answer === "notNow" ? "notNow" : receipt.answer === "start" ? "started" : "gone";
+            deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done });
+            outboxIds.delete(askId);
+          }
+          return { ok: false, refused: receipt.code };
+        }
+      }
+      const decided = await answerHelpersAsk(askId, start, { turnId: currentTurn });
       if (!decided.ok) {
-        if (decided.refused === "superseded") deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "gone" });
+        if (decided.refused === "superseded") {
+          settleGone(askId);
+          deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "gone" });
+        }
         return { ok: false, refused: decided.refused };
       }
       if (!start) {
         deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "notNow" });
+        if (inOutbox && deps.outbox) {
+          outboxIds.delete(askId);
+          await deps.outbox.done([askId]).catch(() => undefined);
+        }
         return { ok: true };
       }
       const opened = openRound(rounds.get(id) ?? noRounds<HelperRow>(), askId, card.ask.rows, now());
@@ -211,6 +372,10 @@ export function createLeadLanes(deps: LeadDeps) {
       deps.store().dispatch({ type: "helpers.done", bot: key, id: askId, done: "started" });
       const approved: HelperRoundApproved = { lead: id, round: askId, helpers: card.ask.rows, heldBack: card.ask.heldBack };
       for (const l of [...listeners]) l(approved);
+      if (inOutbox && deps.outbox) {
+        outboxIds.delete(askId);
+        await deps.outbox.done([askId]).catch(() => undefined);
+      }
       return { ok: true };
     },
     /** Item 102h's hand-off: hear each round the person approved, to start its helper lanes (the sessions store hands each to
@@ -232,6 +397,11 @@ export function createLeadLanes(deps: LeadDeps) {
     forget(id: string): void {
       rounds.delete(id);
       said.delete(id);
+      replayedSaid.delete(id);
+      replayedTurns.delete(id);
+      const prefix = `${id}:`;
+      for (const k of [...outboxIds]) if (k.startsWith(prefix)) outboxIds.delete(k);
+      for (const k of [...evaluatedTurns]) if (k.startsWith(prefix)) evaluatedTurns.delete(k);
     },
   };
 }

@@ -21,7 +21,7 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress } from "../co
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
@@ -74,6 +74,14 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async outboxDone(ids: string[]) {
     const { invoke } = await this.core();
     await invoke("core_outbox_done", { ids });
+  }
+  async outboxPost(session: string, turn: number, kind: OutboxKind, outcome: string, payload?: unknown) {
+    const { invoke } = await this.core();
+    return invoke<string>("core_outbox_post", { session, turn, kind, outcome, payload: payload ?? null });
+  }
+  async outboxSettle(id: string, commandId: string, answer: string) {
+    const { invoke } = await this.core();
+    return invoke<OutboxReceipt>("core_outbox_settle", { id, commandId, answer });
   }
   async journalRead(session: string, before?: number) {
     const { invoke } = await this.core();

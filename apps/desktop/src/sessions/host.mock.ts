@@ -111,6 +111,8 @@ export interface MockCall {
     | "daemon.quit"
     | "outbox.take"
     | "outbox.done"
+    | "outbox.post"
+    | "outbox.settle"
     | "notice.take";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
@@ -521,6 +523,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   chatAdopt?: SessionHost["chatAdopt"];
   outboxTake?: SessionHost["outboxTake"];
   outboxDone?: SessionHost["outboxDone"];
+  outboxPost?: SessionHost["outboxPost"];
+  outboxSettle?: SessionHost["outboxSettle"];
   journalRead?: SessionHost["journalRead"];
   journalPrune?: SessionHost["journalPrune"];
   chatNotice?: SessionHost["chatNotice"];
@@ -564,6 +568,16 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.outboxDone = async (ids) => {
       this.log({ op: "outbox.done", keep: [...ids] });
       core.doneWork(ids);
+    };
+    this.outboxPost = async (session, turn, kind, outcome, payload) => {
+      const id = core.postWork(session, turn, kind, outcome, payload);
+      this.log({ op: "outbox.post", session, keep: [id] });
+      return id;
+    };
+    this.outboxSettle = async (id, commandId, answer) => {
+      const receipt = core.settleWork(id, commandId, answer);
+      this.log({ op: "outbox.settle", keep: [id], answer });
+      return receipt;
     };
     // item 221e: what a lane's own window held for main, taken from the store the window's stood-in shell writes, and the shell's
     // `lane-held` heard as a change of that store from the other page

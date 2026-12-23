@@ -60,7 +60,7 @@ import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor, setFolderRows } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
-import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
+import { forgetLane, keptLanesChanged, laneOf, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { adoptPreviews as adoptRunningPreviews, forgetPreview, holdPreviewAdoption, previewKeyFor, releasePreviewAdoptionHold } from "../code/previewStore";
@@ -133,6 +133,21 @@ const realClock: SessionClock = {
   },
 };
 
+/** Payload carried in a `workflow_step` outbox effect (item 219a). */
+export interface WorkflowStepPayload {
+  run: string;
+  file: string;
+  step: number;
+  text: string;
+}
+
+/** Workflow runner hooks driven by `sessions.ts` from the core outbox (item 219a). */
+export interface WorkflowOutboxHandler {
+  runStep(effect: OutboxEffect): Promise<boolean>;
+  uncertainStep(effect: OutboxEffect): Promise<boolean>;
+  turnEnded(session: string, turn: number, outcome: string, answer: string): Promise<void>;
+}
+
 /** How many times a failed outbox take is tried again, and the first wait in ms (doubling each time). */
 const OUTBOX_RETRIES = 5;
 const OUTBOX_RETRY_MS = 500;
@@ -171,6 +186,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const turnStarts = new Map<string, number>();
   /** Sessions whose outbox take failed and is waiting to be tried again (one timer each). */
   const outboxRetry = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Sessions whose initial post-adoption outbox take is still in flight (item 219a): workflow resume waits for it so an
+   *  uncertain step or a turn end that completed during reload is applied before `resumePlan` decides. */
+  const outboxSettlingSet = new Set<string>();
+  /** Replayed turn answers keyed by session -> `chat_seq`, collected purely on replay so late workflow turns can branch `if` steps. */
+  const replayedLastMsg = new Map<string, string>();
+  const replayedAnswers = new Map<string, Map<number, string>>();
+  /** Workflow runner callbacks registered via `onOutboxWorkflow`, plus effects/ends buffered if adoption completes before `startWorkflows`. */
+  let workflowOutbox: WorkflowOutboxHandler | null = null;
+  const pendingWorkflowEffects: OutboxEffect[] = [];
+  const pendingWorkflowEnds: { session: string; turn: number; outcome: string; answer: string }[] = [];
   let seq = 0;
   let localSeq = 0;
   /** Counts the drains of events held through a reconnect, so a watcher can tell that two ends came out of one drain. */
@@ -203,6 +228,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     for (const l of [...listeners]) l();
   };
   const rec = (id: string) => state.list.find((s) => s.id === id);
+  /** Outbox bridge passed to `leadLanes` and `reachChats` so `sessions.ts` stays the sole caller of `host.outbox*` (settleOnce.test.ts). */
+  const cardOutbox = (kind: "start_helpers" | "reach") => ({
+    post: (session: string, turn: number, outcome: string, payload: unknown) =>
+      host.outboxPost ? host.outboxPost(session, turn, kind, outcome, payload) : Promise.resolve(null),
+    settle: (id: string, commandId: string, answer: string) =>
+      host.outboxSettle ? host.outboxSettle(id, commandId, answer) : Promise.resolve(null),
+    done: (ids: string[]) => (host.outboxDone ? host.outboxDone(ids) : Promise.resolve()),
+  });
+
   /** Helper requests of lead lanes (item 102e, src/jobs/leadLanes.ts): the Helpers switch, the lead's note in front of each message
    *  while it is on, and the Start helpers card a turn's answer can ask for. It starts no agent. */
   const leads = createLeadLanes({
@@ -212,6 +246,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     agents: () => state.agents,
     models: (id) => state.models[id] ?? [],
     efforts: (id) => state.live[id]?.efforts ?? [],
+    outbox: cardOutbox("start_helpers"),
   });
   /** Chats that reach other chats (item 102k, src/jobs/reachChats.ts): the "Kit may reach" list under a chat's box, the note naming it
    *  in front of each message, and the read, send and open cards a turn's answer can ask for. Nothing of another chat moves but from
@@ -239,6 +274,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     },
     openLane: (p) => startOpenedLane(p),
     laneScope: (agent) => chatScope("agent:", null, { agent: agent, status: "draft" }, accounts()),
+    outbox: cardOutbox("reach"),
   });
   /** An agent asking to share a file of its lane as a public link (item 246, src/jobs/shareChats.ts): offered only while Settings ›
    *  Artifacts › Allow publishing public artifact links is on, on the Connected runtime, in a chat the app runs as its own. Its card
@@ -956,6 +992,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.delete(got.ask.request_id);
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
+        ev = leads.replay(id, ev);
+        ev = reach.replay(id, ev);
+        if (ev.event === "turn.start") replayedLastMsg.delete(id);
+        else if (ev.event === "message" && typeof ev.text === "string" && ev.text.trim()) replayedLastMsg.set(id, ev.text);
+        else if (ev.event === "turn.end" && typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0) {
+          let byTurn = replayedAnswers.get(id);
+          if (!byTurn) {
+            byTurn = new Map();
+            replayedAnswers.set(id, byTurn);
+          }
+          byTurn.set(ev.chat_seq, replayedLastMsg.get(id) ?? "");
+          replayedLastMsg.delete(id);
+        }
         dispatchChat(id, ev, true);
         // What the lane's work showed comes back with it (item 267): its test runs and whether a file changed since, read from the replayed
         // events as from live ones, so after a restart or a reconnect its Tests view has the last run again. The lane store only
@@ -1241,60 +1290,116 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       : [];
   };
 
-  /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
-   *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
-   *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
-   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step)
-   *  may not have run. A pull request's link is in it since item 218b, and a lane's test lines come back with the replay (item 267). Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
-   *  once, so none is sent from here then. Every effect run here only reads or records what is already so, so one handed over again after
-   *  a reload changes nothing. */
+  /** The events a `test_lines` effect carries (item 219a, `session_core/turn_end.rs`): each a `tool.end` test command or a
+   *  trailing `tool.diff` marker so stale status stays accurate past the 16 MiB replay bound. */
+  const testEvents = (payload: unknown): ChatEvent[] => {
+    const events = payload && typeof payload === "object" ? (payload as { events?: unknown }).events : undefined;
+    return Array.isArray(events)
+      ? events.filter(
+          (c): c is ChatEvent =>
+            !!c &&
+            typeof c === "object" &&
+            (((c as ChatEvent).event === "tool.end" && typeof (c as ChatEvent).command === "string") || (c as ChatEvent).event === "tool.diff"),
+        )
+      : [];
+  };
+
+  /** Take session `id`'s turn-end work from the core's outbox and run it (items 219 and 219a, `session_core/outbox.rs`): each effect
+   *  is marked taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core
+   *  to say what happens to it. Reading effects (`finished`, `agent_title`, `branch`, `title_run`, `pull_link`, `test_lines`) run
+   *  again if interrupted; cards (`start_helpers`, `reach`) stay open until the person settles them once in the core (or show settled
+   *  without repeating if uncertain); acting effects (`workflow_step`) run once when `taken` and are offered via `resume_unsure`,
+   *  never re-sent by themselves, when `uncertain`. With every turn-end follow-up in the outbox, the temporary reload caveat line is
+   *  gone. */
   const workOutbox = async (id: string, late: boolean, attempt = 0, again = false): Promise<void> => {
     if (!host.outboxTake) return;
     const startedThen = turnStarts.get(id) ?? 0;
-    let effects: OutboxEffect[];
+    if (late) outboxSettlingSet.add(id);
     try {
-      effects = await host.outboxTake(id, again);
-    } catch {
-      // A failed take is not an empty one: the work stays in the core and is asked for again. The core may have marked effects taken
-      // before its reply was lost, so the retry says so (`again`) and is handed the reading work this page already holds. A newer
-      // turn end that takes meanwhile makes the retry unnecessary, and one timer per session keeps retries from piling up.
-      if (attempt < OUTBOX_RETRIES && !outboxRetry.has(id)) {
-        outboxRetry.set(id, setTimeout(() => {
-          outboxRetry.delete(id);
-          // The row decides, not the process: an agent that exited before the timer ran has no process, but its row and its outbox
-          // effects remain, and the final title and branch reads still wait on them. A closed chat has no row (CodeRabbit, PR 428).
-          if (rec(id)) void workOutbox(id, late, attempt + 1, true);
-        }, OUTBOX_RETRY_MS * 2 ** attempt));
+      let effects: OutboxEffect[];
+      try {
+        effects = await host.outboxTake(id, again);
+      } catch {
+        // A failed take is not an empty one: the work stays in the core and is asked for again. The core may have marked effects taken
+        // before its reply was lost, so the retry says so (`again`) and is handed the reading work this page already holds. A newer
+        // turn end that takes meanwhile makes the retry unnecessary, and one timer per session keeps retries from piling up.
+        if (attempt < OUTBOX_RETRIES && !outboxRetry.has(id)) {
+          outboxRetry.set(id, setTimeout(() => {
+            outboxRetry.delete(id);
+            // The row decides, not the process: an agent that exited before the timer ran has no process, but its row and its outbox
+            // effects remain, and the final title and branch reads still wait on them. A closed chat has no row (CodeRabbit, PR 428).
+            if (rec(id)) void workOutbox(id, late, attempt + 1, true);
+          }, OUTBOX_RETRY_MS * 2 ** attempt));
+        }
+        return;
       }
-      return;
-    }
-    const key = keys.get(id);
-    const done: string[] = [];
-    const runs: Promise<unknown>[] = [];
-    const ended = new Map<number, string>();
-    for (const e of effects) {
-      // what acts or asks the person is not raised by the core yet; the next slice offers it (`docs/decisions/219-core-turn-end.md`)
-      if (e.state !== "taken" || e.class !== "reads") continue;
-      ended.set(e.turn, e.outcome);
-      // a turn that started while the take was on its way has cleared the finished mark, and this end is behind it
-      if (e.kind === "finished" && e.outcome === "done") { if ((turnStarts.get(id) ?? 0) === startedThen) flag(id, "end"); }
-      else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
-      else if (e.kind === "branch") runs.push(readBranch(id));
-      else if (e.kind === "title_run") runs.push(writeTitle(id));
-      // a pull request the turn's commands opened (item 218b): linked from what the core kept of them, so a request opened while no
-      // page heard the command is linked too; one this page already linked live is linked again, which changes nothing
-      else if (e.kind === "pull_link") for (const c of pullCommands(e.payload)) runs.push(linkPull(id, c));
-      done.push(e.id);
-    }
-    if (late && key)
-      for (const outcome of ended.values()) {
-        store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
-        // a host that keeps no notices (item 216b) has none to give for it, so the end is told from here, as before
-        if (!host.chatNotice) notify?.({ event: "turn.end", outcome, bot: key } as unknown as BridgeEvent);
+      const key = keys.get(id);
+      const done: string[] = [];
+      const runs: Promise<unknown>[] = [];
+      const ended = new Map<number, string>();
+      // Restore outbox cards first so `evaluatedTurns` records turns that already posted a card before `finished` runs `fromTurnEnd`.
+      for (const e of effects) {
+        if (e.kind === "start_helpers") {
+          runs.push(leads.fromOutbox(e).then((shouldDone) => { if (shouldDone) done.push(e.id); }));
+        } else if (e.kind === "reach") {
+          runs.push(reach.fromOutbox(e).then((shouldDone) => { if (shouldDone) done.push(e.id); }));
+        }
       }
-    // done once each has run: a page that goes first leaves them to the next page, which reads the same things again
-    await Promise.allSettled(runs);
-    if (done.length) await host.outboxDone?.(done).catch(() => undefined);
+      for (const e of effects) {
+        if (e.kind === "start_helpers" || e.kind === "reach") continue;
+        if (e.kind === "workflow_step") {
+          const handler = workflowOutbox;
+          if (!handler) {
+            pendingWorkflowEffects.push(e);
+            continue;
+          }
+          const run = e.state === "uncertain" ? handler.uncertainStep(e) : handler.runStep(e);
+          runs.push(run.then((shouldDone) => { if (shouldDone) done.push(e.id); }));
+          continue;
+        }
+        if (e.state !== "taken" || e.class !== "reads") continue;
+        ended.set(e.turn, e.outcome);
+        // a turn that started while the take was on its way has cleared the finished mark, and this end is behind it
+        if (e.kind === "finished") {
+          if (e.outcome === "done" && (turnStarts.get(id) ?? 0) === startedThen) flag(id, "end");
+          if (late) {
+            runs.push(leads.fromTurnEnd(id, e.turn, e.outcome));
+            runs.push(reach.fromTurnEnd(id, e.turn, e.outcome));
+            const answer = replayedAnswers.get(id)?.get(e.turn) ?? "";
+            if (workflowOutbox) runs.push(workflowOutbox.turnEnded(id, e.turn, e.outcome, answer));
+            else pendingWorkflowEnds.push({ session: id, turn: e.turn, outcome: e.outcome, answer });
+          }
+        } else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
+        else if (e.kind === "branch") runs.push(readBranch(id));
+        else if (e.kind === "title_run") runs.push(writeTitle(id));
+        // a pull request the turn's commands opened (item 218b): linked from what the core kept of them, so a request opened while no
+        // page heard the command is linked too; one this page already linked live is linked again, which changes nothing
+        else if (e.kind === "pull_link") for (const c of pullCommands(e.payload)) runs.push(linkPull(id, c));
+        // lane test lines from the outbox (item 219a): replay already reads them within 16 MiB, so apply here when history is missing
+        // or the lane has no run yet so a trailing file edit from live/replay is never clobbered
+        else if (e.kind === "test_lines" && key && (rec(id)?.historyMissing === true || !laneOf(key).run)) {
+          for (const c of testEvents(e.payload)) noteLaneEvent(key, { ...c, replay: true }, Date.now(), laneWhere(id));
+        }
+        done.push(e.id);
+      }
+      if (late && key) {
+        for (const outcome of ended.values()) {
+          // a host that keeps no notices (item 216b) has none to give for it, so the end is told from here, as before
+          if (!host.chatNotice) notify?.({ event: "turn.end", outcome, bot: key } as unknown as BridgeEvent);
+        }
+      }
+      // done once each has run: a page that goes first leaves them to the next page, which reads the same things again
+      await Promise.allSettled(runs);
+      if (done.length) await host.outboxDone?.(done).catch(() => undefined);
+    } finally {
+      if (late) {
+        leads.clearReplay(id);
+        reach.clearReplay(id);
+        replayedLastMsg.delete(id);
+        replayedAnswers.delete(id);
+        if (outboxSettlingSet.delete(id)) set({});
+      }
+    }
   };
 
   /** Mark the session's chat loaded in the store (empty, or with the messages saved before a restart), so the
@@ -3710,6 +3815,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     skips.forget(id);
     // its share cards' asks are taken back with it, so nothing of them can be published (item 246)
     share.forget(id);
+    const retryTimer = outboxRetry.get(id);
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      outboxRetry.delete(id);
+    }
+    replayedLastMsg.delete(id);
+    replayedAnswers.delete(id);
+    outboxSettlingSet.delete(id);
+    for (let i = pendingWorkflowEffects.length - 1; i >= 0; i--) {
+      if (pendingWorkflowEffects[i].session === id) pendingWorkflowEffects.splice(i, 1);
+    }
+    for (let i = pendingWorkflowEnds.length - 1; i >= 0; i--) {
+      if (pendingWorkflowEnds[i].session === id) pendingWorkflowEnds.splice(i, 1);
+    }
     const key = keys.get(id);
     if (key) {
       // a title being written for it stops with it (item 96): nobody is left to read it, and it is the person's own use
@@ -3979,6 +4098,50 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         chatWatchers.delete(fn);
       };
     },
+    /** Register the workflow runner's outbox callbacks (item 219a) and drain any effects/turn-ends taken before workflows started. */
+    onOutboxWorkflow(h: WorkflowOutboxHandler) {
+      workflowOutbox = h;
+      const effects = pendingWorkflowEffects.splice(0);
+      const ends = pendingWorkflowEnds.splice(0);
+      if (effects.length || ends.length) {
+        const settling = new Set<string>([...effects.map((e) => e.session), ...ends.map((e) => e.session)]);
+        for (const s of settling) outboxSettlingSet.add(s);
+        void (async () => {
+          try {
+            const done: string[] = [];
+            for (const e of effects) {
+              const ok = await (e.state === "uncertain" ? h.uncertainStep(e) : h.runStep(e)).catch(() => false);
+              if (ok) done.push(e.id);
+            }
+            if (done.length) await host.outboxDone?.(done).catch(() => undefined);
+            for (const end of ends) {
+              await h.turnEnded(end.session, end.turn, end.outcome, end.answer).catch(() => undefined);
+            }
+          } finally {
+            let changed = false;
+            for (const s of settling) if (outboxSettlingSet.delete(s)) changed = true;
+            if (changed) set({});
+          }
+        })();
+      }
+      return () => {
+        if (workflowOutbox === h) workflowOutbox = null;
+      };
+    },
+    /** Post a workflow's next step to the core's outbox and run it through `workOutbox` (item 219a). Returns false when this host
+     *  has no outbox, so the workflow falls back to sending directly. */
+    async postWorkflowStep(session: string, turn: number, outcome: string, payload: WorkflowStepPayload): Promise<boolean> {
+      if (!host.outboxPost || !host.outboxTake) return false;
+      await host.outboxPost(session, turn, "workflow_step", outcome, payload);
+      await workOutbox(session, false);
+      return true;
+    },
+    /** Mark a deferred `workflow_step` outbox effect done after a resumed run settles or sends it (item 219a). */
+    doneWorkflowStep(id: string): Promise<void> {
+      return host.outboxDone ? host.outboxDone([id]).catch(() => undefined) : Promise.resolve();
+    },
+    /** True while session `id`'s initial post-adoption outbox take is still in flight (item 219a). */
+    outboxSettling: (id: string): boolean => outboxSettlingSet.has(id),
     draftHere,
     canForkLane,
     forkLane,
