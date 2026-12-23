@@ -1,0 +1,26 @@
+import type { rs as en } from "../en/rs";
+
+export const rs: Record<keyof typeof en, string> = {
+  "rs.restart": "รีสตาร์ต",
+  "rs.start": "เริ่ม",
+  "rs.restarting": "กำลังรีสตาร์ต",
+  "rs.starting": "กำลังเริ่ม",
+  "rs.cancel": "ยกเลิก",
+  "rs.anyway": "รีสตาร์ตเลย",
+  "rs.again": "ลองอีกครั้ง",
+  "rs.busyTitle": "{bot} กำลังทำงานอยู่",
+  "rs.busy1": "มีงานกำลังรันอยู่ ถ้ารีสตาร์ตตอนนี้จะหยุดงานนี้:",
+  "rs.busy": "มีงานกำลังรันอยู่ {n} รายการ ถ้ารีสตาร์ตตอนนี้จะหยุดทั้งหมด:",
+  "rs.failed": "{bot} รีสตาร์ตไม่สำเร็จ",
+  "rs.w.chat": "รอบแชต",
+  "rs.w.cron": "งานตามกำหนดเวลา",
+  "rs.w.cronNamed": "งานตามกำหนดเวลา {name}",
+  "rs.w.task": "งานเบื้องหลัง",
+  "rs.w.run": "รอบรัน {name}",
+  "rs.w.other": "อย่างอื่น",
+  "rs.w.otherOf": "{bot}: อย่างอื่น",
+  "rs.w.more1": "มีอีก 1 งานกำลังรันอยู่",
+  "rs.w.more": "มีอีก {n} งานกำลังรันอยู่",
+  "rs.w.unsaid": "Hermes ไม่ได้ระบุว่าเป็นงานอะไร",
+  "rs.w.of": "{bot}: {what}",
+};

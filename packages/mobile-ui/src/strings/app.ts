@@ -11,6 +11,22 @@ import type { ControlsWords } from "../controls/words";
 import type { DataWords, SitesWords } from "../controls/dataWords";
 import type { SettingsWords } from "../settings/words";
 import { attachEn, macEn, type MacStrings } from "./mac";
+import { th } from "./app.th";
+
+export type MobileLang = "en" | "th";
+export const MOBILE_LANGS: readonly MobileLang[] = ["en", "th"];
+export const MOBILE_LANG_NAMES: Record<MobileLang, string> = { en: "English", th: "ไทย" };
+
+/** First preferred language that mobile-ui speaks (`th` or `th-*` -> `th`), else English. */
+export function detectMobileLang(prefs?: readonly string[]): MobileLang {
+  const list = prefs ?? (typeof navigator === "undefined" ? undefined : navigator.languages?.length ? navigator.languages : [navigator.language]);
+  for (const raw of list ?? []) {
+    const base = raw.toLowerCase().split(/[-_]/)[0];
+    if (base === "th") return "th";
+    if (base === "en") return "en";
+  }
+  return "en";
+}
 
 export type AppStrings = {
   locale: string;
@@ -832,6 +848,8 @@ export const en: AppStrings = {
   },
 };
 
-export function appStrings(): AppStrings {
-  return en;
+export { th };
+
+export function appStrings(lang: MobileLang = "en"): AppStrings {
+  return lang === "th" ? th : en;
 }

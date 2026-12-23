@@ -1,5 +1,5 @@
-// UI strings by key, in English, Korean, Japanese and Chinese. English is the source: every key lives in `en`, and
-// the other three carry the same keys with the same `{slots}` (i18n.test.ts). On a first run (no `manut.lang` and
+// UI strings by key, in English, Thai, Korean, Japanese and Chinese. English is the source: every key lives in `en`, and
+// the other four carry the same keys with the same `{slots}` (i18n.test.ts). On a first run (no `manut.lang` and
 // not onboarded yet) the language comes from the system's preferred languages and is saved; after that it comes
 // from `manut.lang`, which Settings › General › Language (and the first-run setup's Welcome) writes through the store's
 // setLanguage, so the app re-renders without a restart. literals.test.ts fails on new hard-coded English.
@@ -7,17 +7,17 @@ import { Fragment, createElement, useEffect, type ReactNode } from "react";
 import { en } from "./en";
 import { loaders, startDictionaries } from "./dictionaries";
 
-export type Lang = "en" | "ko" | "ja" | "zh";
+export type Lang = "en" | "th" | "ko" | "ja" | "zh";
 export type Key = keyof typeof en;
-export const LANGS: readonly Lang[] = ["en", "ko", "ja", "zh"];
+export const LANGS: readonly Lang[] = ["en", "th", "ko", "ja", "zh"];
 /** The dictionaries in place. English always is; another language is added by `loadLang` and is absent until then (the
- *  unit tests alias `dictionaries.ts` to a build with all four in place, so they read any language at once). */
+ *  unit tests alias `dictionaries.ts` to a build with all five in place, so they read any language at once). */
 export const DICT = startDictionaries() as Record<Lang, Record<Key, string>>;
 export const LANG_KEY = "manut.lang";
 /** Each language in its own words, for the picker. */
-export const LANG_NAMES: Record<Lang, string> = { en: "English", ko: "한국어", ja: "日本語", zh: "中文" };
+export const LANG_NAMES: Record<Lang, string> = { en: "English", th: "ไทย", ko: "한국어", ja: "日本語", zh: "中文" };
 /** The BCP 47 tag for `<html lang>` and dates: zh is Simplified Chinese. */
-export const LANG_TAG: Record<Lang, string> = { en: "en", ko: "ko", ja: "ja", zh: "zh-CN" };
+export const LANG_TAG: Record<Lang, string> = { en: "en", th: "th", ko: "ko", ja: "ja", zh: "zh-CN" };
 
 /** The first of the system's languages manut speaks (any `zh-*` is zh), else English. */
 export function detectLang(prefs: readonly string[] | undefined): Lang {

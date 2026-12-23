@@ -346,11 +346,12 @@ describe("every refusal the shell can give has words", () => {
 });
 
 describe("the words of this feature", () => {
-  it("have no em-dash and no Thai in any language", () => {
+  it("have no em-dash in any language, and no Thai in non-Thai dictionaries", () => {
     for (const l of LANGS) {
       for (const [k, v] of Object.entries(DICT[l])) {
         if (!k.startsWith("mcp.app.")) continue;
-        expect(v, `${l} ${k}`).not.toMatch(/—|[฀-๿]/);
+        expect(v, `${l} ${k}`).not.toMatch(/—/);
+        if (l !== "th") expect(v, `${l} ${k}`).not.toMatch(/[฀-๿]/);
       }
     }
   });
