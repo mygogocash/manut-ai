@@ -1394,8 +1394,8 @@ describe("the Make a routine form in the console, over the practice world", () =
     expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("7 routines, 1 paused")).toBeTruthy();
     expect(text("Name").value).toBe("");
 
-    const entry = (await api.listAudit("shop_baanmali", { limit: 1 })).entries[0]!;
-    expect(entry).toMatchObject({ action: "routine.created", actor: { kind: "operator" }, subject: { routineId: (await api.getRoutines("shop_baanmali")).routines[6]!.id } });
+    const entry = (await api.listAudit("shop_northlight", { limit: 1 })).entries[0]!;
+    expect(entry).toMatchObject({ action: "routine.created", actor: { kind: "operator" }, subject: { routineId: (await api.getRoutines("shop_northlight")).routines[6]!.id } });
     expect(JSON.stringify(entry)).not.toContain("Friday restock check");
   });
 
@@ -1418,7 +1418,7 @@ describe("the Make a routine form in the console, over the practice world", () =
   it("refuses the 51st routine in practice as the API does, in plain words, and keeps what was typed", async () => {
     const api = practice();
     for (let n = 7; n <= MAX_ROUTINES; n++) {
-      await api.createRoutine({ tenant: "shop_baanmali", name: `Routine ${n}`, action: "brief", trigger: { kind: "daily", at: "08:00" } });
+      await api.createRoutine({ tenant: "shop_northlight", name: `Routine ${n}`, action: "brief", trigger: { kind: "daily", at: "08:00" } });
     }
     renderWithApi(<OpsConsole />, api);
     await openRoutines();

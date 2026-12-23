@@ -104,7 +104,7 @@ const T0 = Date.UTC(2026, 11, 1, 3, 0, 0);
 
 describe("what each role finds", () => {
   it("finds the owner's chat, titles, waiting approvals, routines and facts, approvals first and then newest first", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     const [older, newer] = await plantChat(shop.tenant, [
       { title: "Delivery plans", messages: [{ text: "พรุ่งนี้ส่งของให้ลูกค้าที่เชียงใหม่", at: T0 },
@@ -148,7 +148,7 @@ describe("what each role finds", () => {
   });
 
   it("gives a helper the waiting approvals alone, never an owner-only hit, and refuses the owner's scopes", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     const helper = await joinHelper(shop);
     await plantChat(shop.tenant, [{ title: "Parcel talk", messages: [{ text: "the parcel goes out Monday", at: T0 }] }]);
@@ -172,7 +172,7 @@ describe("what each role finds", () => {
 
 describe("masking", () => {
   it("cuts every snippet from masked text, and never finds a key by its own characters", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     // A record kept before masking (the chat masks on the way in today): the search masks again.
     await plantChat(shop.tenant, [{ title: "Keys", messages: [{ text: `the sales login is ${KEY} for now`, at: T0 }] }]);
@@ -197,7 +197,7 @@ describe("masking", () => {
   });
 
   it("keeps a long snippet short around the match", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     await plantChat(shop.tenant, [{ title: "Long", messages: [{ text: `${"a".repeat(300)} marigold ${"b".repeat(300)}`, at: T0 }] }]);
     const [hit] = (await search(owner.headers, "q=MARIGOLD")).body.hits;
@@ -208,7 +208,7 @@ describe("masking", () => {
 
 describe("the chat scan's bounds", () => {
   it("stops after SEARCH_MAX_KEYS message keys, newest first, and says partial", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     // Two threads of 600 messages, interleaved in time. Only the newest message and the very oldest say "lotus".
     const make = (offset: number) => Array.from({ length: 600 }, (_, n) =>
@@ -227,7 +227,7 @@ describe("the chat scan's bounds", () => {
   });
 
   it("is complete when the last page fills the key budget exactly, and partial while another thread has records left", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     // One thread of exactly SEARCH_MAX_KEYS short messages: the final page is as long as it was asked to be, so only the
     // thread's count tells that nothing is left. Before the fix this answered partial with no history unread.
@@ -245,7 +245,7 @@ describe("the chat scan's bounds", () => {
   });
 
   it("never loads more than one record past SEARCH_MAX_CHARS, whatever the pages hold", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     // Two threads of alternating long messages: before the fix each page of 25 could hold about 512,000 characters.
     const long = (n: number) => ({ text: "q".repeat(40_000), at: T0 + n });
     await plantChat(shop.tenant, [
@@ -269,7 +269,7 @@ describe("the chat scan's bounds", () => {
   });
 
   it("stops after SEARCH_MAX_CHARS characters of text, and is complete when the history fits", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     const big = Math.ceil(SEARCH_MAX_CHARS / 25) + 1;
     await plantChat(shop.tenant, [{ title: "Big", messages: Array.from({ length: 30 }, (_, n) =>
@@ -295,7 +295,7 @@ describe("the chat scan's bounds", () => {
 
 describe("the query and the order of refusals", () => {
   it("refuses a bad body, a long query, another key, a session's key, a GET and no session", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     const cases: [unknown, number, Record<string, unknown>][] = [
       [{ q: "" }, 400, { error: "invalid_query" }],
@@ -409,7 +409,7 @@ async function urlsBuilt(run: () => Promise<void>): Promise<string> {
 
 describe("nothing of the words is kept", () => {
   it("writes the words to no log line, audit entry or record", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     await plantChat(shop.tenant, [{ title: "Hello", messages: [{ text: "the jasmine tea", at: T0 }] }]);
     const auditBefore = (await auditEntries(shop.tenant)).length;
@@ -429,7 +429,7 @@ describe("nothing of the words is kept", () => {
   });
 
   it("puts the words in no URL the Worker builds, requests or logs, and refuses a GET that does", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     await plantChat(shop.tenant, [{ title: "Hello", messages: [{ text: "the quincefruit tea", at: T0 }] }]);
     const words = ["quincefruit", "zanzibarquery", enc("ทุเรียน"), "ทุเรียน"];
@@ -545,9 +545,9 @@ describe("POST /v1/web/search", () => {
   });
 
   it("searches the owner's shop and the helped shop with each one's own role, and takes only its own keys", async () => {
-    const email = `fon-${crypto.randomUUID()}@baanmali.example`;
+    const email = `fon-${crypto.randomUUID()}@northlight.example`;
     const person = await lifted(email);
-    const owned: Shop = await setupShop("Baan Mali");
+    const owned: Shop = await setupShop("Northlight Studio");
     await linkAccount(owned, person);
     const helped = await setupShop("Khao Soi Nimman");
     const made = await invite(helped, "Fon", { kind: "email", address: email });
@@ -587,7 +587,7 @@ describe("POST /v1/web/search", () => {
 });
 
 it("answers 404 for a person's own sign-in, which is no shop", async () => {
-  const person = await lifted(`solo-${crypto.randomUUID()}@baanmali.example`);
+  const person = await lifted(`solo-${crypto.randomUUID()}@northlight.example`);
   const answered = await call("/v1/search", { method: "POST", headers: { ...person.headers, "content-type": "application/json" },
     body: JSON.stringify({ q: "a" }) });
   expect(answered.status).toBe(404);

@@ -408,7 +408,7 @@ describe("the job canvas, mounted", () => {
         getStore().dispatch({
           type: "shops",
           current: "shop-owner",
-          list: [{ id: "shop-owner", name: "Baan Mali", role: "owner", owner: "Fon" }],
+          list: [{ id: "shop-owner", name: "Northlight Studio", role: "owner", owner: "Fon" }],
           left: [],
         });
       });
@@ -423,7 +423,7 @@ describe("the job canvas, mounted", () => {
         getStore().dispatch({
           type: "shops",
           current: "shop-owner",
-          list: [{ id: "shop-owner", name: "Baan Mali", role: "helper", owner: "Fon" }],
+          list: [{ id: "shop-owner", name: "Northlight Studio", role: "helper", owner: "Fon" }],
           left: [],
         });
       });

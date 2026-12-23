@@ -1,0 +1,2726 @@
+{
+  "meta": {
+    "base": "7b3b0ee71f3c14c26f3da0b813add099923a7df3",
+    "head": "7ee9e8470bce4a9dff8aa76347783895cf22db6d",
+    "revision": "7ee9e8470",
+    "revisionShort": "7ee9e8470",
+    "sameAsBase": false,
+    "dirty": false,
+    "runnerDirty": false,
+    "startedAt": "2026-12-22T22:26:33.273Z",
+    "endedAt": "2026-12-22T22:28:40.671Z",
+    "client": "Chromium 159.0.8154.6 (Playwright 1.65.2), the desktop app's browser build (Vite 8.4.1), Practice mode",
+    "node": "v26.14.0",
+    "playwright": "1.65.2",
+    "vite": "8.4.1",
+    "machine": "darwin 27.3.0 arm64, 18 logical cores, 64 GiB memory",
+    "loadStart": "2.43 2.71 3.76",
+    "loadEnd": "4.81 3.39 3.88",
+    "viewport": {
+      "width": 1280,
+      "height": 820
+    },
+    "locale": "th-TH",
+    "timezone": "Asia/Bangkok",
+    "runsPerPath": 3,
+    "paths": [
+      "first-reply",
+      "owner-engineer",
+      "parallel"
+    ],
+    "serverStartMs": 858,
+    "warmUpMs": 1090,
+    "limits": {
+      "STEP_TIMEOUT_MS": 15000,
+      "SETUP_TIMEOUT_MS": 60000,
+      "SERVER_START_MS": 120000
+    }
+  },
+  "runs": [
+    {
+      "runId": "first-reply-auto-1",
+      "path": "first-reply",
+      "startedAt": "2026-12-22T22:26:35.624Z",
+      "setupMs": 376.6134579999998,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 2538.458830999998,
+      "wallMs": 4592.447292,
+      "switches": 4,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "13 actions, 11 checks",
+      "startSignature": {
+        "page": "first-run:welcome",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Recipient shown: Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\" Result shown: Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "A1",
+        "A11",
+        "A15",
+        "A16",
+        "A19"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "A1",
+          "kind": "check",
+          "label": "Thai is offered at the start",
+          "result": "UNSUPPORTED",
+          "ms": 23.359084000000166,
+          "observed": "Languages offered: en (English), ko (한국어), ja (日本語), zh (中文). Page language: en.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "ภาษาไทย among the languages, for the first-time Thai participants the PRD measures (PRD #1165, section 6; the Thai dictionary is #1009)",
+          "evidence": "apps/desktop/src/i18n/index.ts:12",
+          "owner": "#1009, plan row 334",
+          "method": "automated"
+        },
+        {
+          "id": "A2",
+          "kind": "action",
+          "label": "Choose Practice: press Continue on this computer",
+          "result": "PASS",
+          "ms": 91.4072500000002,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A3",
+          "kind": "action",
+          "label": "Type the shop's name",
+          "result": "PASS",
+          "ms": 18.016291000000365,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A4",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 32.74137500000006,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A5",
+          "kind": "action",
+          "label": "Pick LINE as where customers write",
+          "result": "PASS",
+          "ms": 29.929791000000023,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A6",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 123.57437499999969,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A7",
+          "kind": "check",
+          "label": "The first chat opens with nothing over it",
+          "result": "PASS",
+          "ms": 2002.6172080000001,
+          "observed": "No offer opened over Home within 2000 ms.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No import offer over Home right after the optional setup (#1110)",
+          "evidence": "apps/desktop/src/chatgpt/offer.ts:59",
+          "owner": "#1110",
+          "method": "automated"
+        },
+        {
+          "id": "A8",
+          "kind": "action",
+          "label": "Close the offer: press Not now",
+          "result": "PASS",
+          "ms": 0,
+          "observed": "No offer opened, so there was nothing to close.",
+          "switches": 0,
+          "switchKinds": [],
+          "notNeeded": true
+        },
+        {
+          "id": "A9",
+          "kind": "action",
+          "label": "Press the starter about customers on LINE",
+          "result": "PASS",
+          "ms": 46.982207999999446,
+          "observed": "Starter: \"Help me answer customers who write to me on LINE\". Box: \"Help me answer customers who write to me on LINE\".",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A10",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 688.1662500000002,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A11",
+          "kind": "check",
+          "label": "The starter leads to a customer's message and a reply to edit",
+          "result": "UNSUPPORTED",
+          "ms": 1.826625000000604,
+          "observed": "Manut answered: \"(Claude Code, Practice) You said: Help me answer customers who write to me on LINE\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A sample customer message with a reply draft, in Practice (#1111)",
+          "evidence": "apps/desktop/src/sessions/host.mock.ts:2935",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A12",
+          "kind": "action",
+          "label": "Type /approve in the box (Manut's first message names it)",
+          "result": "PASS",
+          "ms": 6.898666999999477,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A13",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 806.3968329999998,
+          "observed": "One Enter sent it.",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A14",
+          "kind": "check",
+          "label": "The reply's card names who it goes to",
+          "result": "PASS",
+          "ms": 2.3930419999996957,
+          "observed": "Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A recipient and a channel can be read on the card",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1080, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A15",
+          "kind": "check",
+          "label": "The card names the fixture's customer, คุณเมย์ on LINE",
+          "result": "UNSUPPORTED",
+          "ms": 0.8953750000000582,
+          "observed": "The scripted Practice reply names: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\". Its recipient cannot be changed.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "คุณเมย์, on LINE",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:83",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A16",
+          "kind": "check",
+          "label": "Who and how are shown apart from the message",
+          "result": "UNSUPPORTED",
+          "ms": 0.754917000000205,
+          "observed": "The recipient is part of the command sentence only; the card has no field of its own for it.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The destination and the affected person as their own fields (PRD #1165, section 3, B · Review; proposed Thai label ตรวจผู้รับก่อนส่ง)",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1152",
+          "method": "automated"
+        },
+        {
+          "id": "A17",
+          "kind": "action",
+          "label": "Press Change",
+          "result": "PASS",
+          "ms": 33.096582999999555,
+          "observed": "Words before: \"Your logo files will arrive tomorrow morning.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A18",
+          "kind": "action",
+          "label": "Replace the words with the pickup reply",
+          "result": "PASS",
+          "ms": 4.930499999999483,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A19",
+          "kind": "check",
+          "label": "The changed reply can be read again before anything is approved",
+          "result": "UNSUPPORTED",
+          "ms": 1.2292500000003201,
+          "observed": "The form's buttons: \"Save and send\", \"Cancel\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A way to keep the change and review it, apart from approving (#1111: revise, cancel, reset; #1152)",
+          "evidence": "apps/desktop/src/i18n/en/card.ts:88",
+          "owner": "#1111, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A20",
+          "kind": "action",
+          "label": "Press Save and send (Practice; the rehearsal ends here)",
+          "result": "PASS",
+          "ms": 656.3187079999998,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A21",
+          "kind": "check",
+          "label": "The result says plainly whether anything was sent",
+          "result": "PASS",
+          "ms": 1.9367920000004233,
+          "observed": "Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "In Practice the result says nothing was sent, and no sample is marked sent (#1111; words.html: Not sent)",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:93",
+          "owner": "#1111, #1080",
+          "method": "automated"
+        },
+        {
+          "id": "A22",
+          "kind": "check",
+          "label": "Practice is named on screen",
+          "result": "PASS",
+          "ms": 1.0295829999995476,
+          "observed": "The line above the account row: \"Practice mode\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The screen says this is Practice",
+          "evidence": "apps/desktop/src/i18n/en/mode.ts:3",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A23",
+          "kind": "check",
+          "label": "Nothing left this computer during the run",
+          "result": "PASS",
+          "ms": 0.0406249999996362,
+          "observed": "Requests and sockets to other addresses, stopped: 0. Sockets to other addresses seen in the page: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No request or socket to an address other than this computer",
+          "evidence": "run.mjs stops and counts every such request and socket",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "A24",
+          "kind": "check",
+          "label": "No count beside Needs you",
+          "result": "PASS",
+          "ms": 0.5124589999995806,
+          "observed": "No count beside Needs you.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No count beside Needs you after the answer; it does not show that nothing waits",
+          "evidence": "apps/desktop/src/sidebar/Sidebar.tsx:201-205",
+          "owner": "#1079",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "first-reply-auto-2",
+      "path": "first-reply",
+      "startedAt": "2026-12-22T22:26:40.632Z",
+      "setupMs": 385.9322080000002,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 2505.5850820000032,
+      "wallMs": 4585.718667,
+      "switches": 4,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "13 actions, 11 checks",
+      "startSignature": {
+        "page": "first-run:welcome",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Recipient shown: Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\" Result shown: Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "A1",
+        "A11",
+        "A15",
+        "A16",
+        "A19"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "A1",
+          "kind": "check",
+          "label": "Thai is offered at the start",
+          "result": "UNSUPPORTED",
+          "ms": 13.53033300000061,
+          "observed": "Languages offered: en (English), ko (한국어), ja (日本語), zh (中文). Page language: en.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "ภาษาไทย among the languages, for the first-time Thai participants the PRD measures (PRD #1165, section 6; the Thai dictionary is #1009)",
+          "evidence": "apps/desktop/src/i18n/index.ts:12",
+          "owner": "#1009, plan row 334",
+          "method": "automated"
+        },
+        {
+          "id": "A2",
+          "kind": "action",
+          "label": "Choose Practice: press Continue on this computer",
+          "result": "PASS",
+          "ms": 45.26733299999978,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A3",
+          "kind": "action",
+          "label": "Type the shop's name",
+          "result": "PASS",
+          "ms": 12.599041000000398,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A4",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 26.484542000000147,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A5",
+          "kind": "action",
+          "label": "Pick LINE as where customers write",
+          "result": "PASS",
+          "ms": 30.45295900000019,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A6",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 116.67674999999963,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A7",
+          "kind": "check",
+          "label": "The first chat opens with nothing over it",
+          "result": "PASS",
+          "ms": 2001.4473749999997,
+          "observed": "No offer opened over Home within 2000 ms.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No import offer over Home right after the optional setup (#1110)",
+          "evidence": "apps/desktop/src/chatgpt/offer.ts:59",
+          "owner": "#1110",
+          "method": "automated"
+        },
+        {
+          "id": "A8",
+          "kind": "action",
+          "label": "Close the offer: press Not now",
+          "result": "PASS",
+          "ms": 0,
+          "observed": "No offer opened, so there was nothing to close.",
+          "switches": 0,
+          "switchKinds": [],
+          "notNeeded": true
+        },
+        {
+          "id": "A9",
+          "kind": "action",
+          "label": "Press the starter about customers on LINE",
+          "result": "PASS",
+          "ms": 40.20237500000076,
+          "observed": "Starter: \"Help me answer customers who write to me on LINE\". Box: \"Help me answer customers who write to me on LINE\".",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A10",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 689.346375000001,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A11",
+          "kind": "check",
+          "label": "The starter leads to a customer's message and a reply to edit",
+          "result": "UNSUPPORTED",
+          "ms": 3.3094590000000608,
+          "observed": "Manut answered: \"(Claude Code, Practice) You said: Help me answer customers who write to me on LINE\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A sample customer message with a reply draft, in Practice (#1111)",
+          "evidence": "apps/desktop/src/sessions/host.mock.ts:2935",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A12",
+          "kind": "action",
+          "label": "Type /approve in the box (Manut's first message names it)",
+          "result": "PASS",
+          "ms": 7.043625000000247,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A13",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 804.067583,
+          "observed": "One Enter sent it.",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A14",
+          "kind": "check",
+          "label": "The reply's card names who it goes to",
+          "result": "PASS",
+          "ms": 1.602166999999099,
+          "observed": "Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A recipient and a channel can be read on the card",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1080, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A15",
+          "kind": "check",
+          "label": "The card names the fixture's customer, คุณเมย์ on LINE",
+          "result": "UNSUPPORTED",
+          "ms": 1.355374999999185,
+          "observed": "The scripted Practice reply names: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\". Its recipient cannot be changed.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "คุณเมย์, on LINE",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:83",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A16",
+          "kind": "check",
+          "label": "Who and how are shown apart from the message",
+          "result": "UNSUPPORTED",
+          "ms": 0.501749999999447,
+          "observed": "The recipient is part of the command sentence only; the card has no field of its own for it.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The destination and the affected person as their own fields (PRD #1165, section 3, B · Review; proposed Thai label ตรวจผู้รับก่อนส่ง)",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1152",
+          "method": "automated"
+        },
+        {
+          "id": "A17",
+          "kind": "action",
+          "label": "Press Change",
+          "result": "PASS",
+          "ms": 45.072291000000405,
+          "observed": "Words before: \"Your logo files will arrive tomorrow morning.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A18",
+          "kind": "action",
+          "label": "Replace the words with the pickup reply",
+          "result": "PASS",
+          "ms": 11.239332999999533,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A19",
+          "kind": "check",
+          "label": "The changed reply can be read again before anything is approved",
+          "result": "UNSUPPORTED",
+          "ms": 7.562834000000294,
+          "observed": "The form's buttons: \"Save and send\", \"Cancel\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A way to keep the change and review it, apart from approving (#1111: revise, cancel, reset; #1152)",
+          "evidence": "apps/desktop/src/i18n/en/card.ts:88",
+          "owner": "#1111, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A20",
+          "kind": "action",
+          "label": "Press Save and send (Practice; the rehearsal ends here)",
+          "result": "PASS",
+          "ms": 677.1328750000011,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A21",
+          "kind": "check",
+          "label": "The result says plainly whether anything was sent",
+          "result": "PASS",
+          "ms": 2.219082999999955,
+          "observed": "Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "In Practice the result says nothing was sent, and no sample is marked sent (#1111; words.html: Not sent)",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:93",
+          "owner": "#1111, #1080",
+          "method": "automated"
+        },
+        {
+          "id": "A22",
+          "kind": "check",
+          "label": "Practice is named on screen",
+          "result": "PASS",
+          "ms": 1.0221669999991718,
+          "observed": "The line above the account row: \"Practice mode\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The screen says this is Practice",
+          "evidence": "apps/desktop/src/i18n/en/mode.ts:3",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A23",
+          "kind": "check",
+          "label": "Nothing left this computer during the run",
+          "result": "PASS",
+          "ms": 0.003416999999899417,
+          "observed": "Requests and sockets to other addresses, stopped: 0. Sockets to other addresses seen in the page: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No request or socket to an address other than this computer",
+          "evidence": "run.mjs stops and counts every such request and socket",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "A24",
+          "kind": "check",
+          "label": "No count beside Needs you",
+          "result": "PASS",
+          "ms": 0.4380410000012489,
+          "observed": "No count beside Needs you.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No count beside Needs you after the answer; it does not show that nothing waits",
+          "evidence": "apps/desktop/src/sidebar/Sidebar.tsx:201-205",
+          "owner": "#1079",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "first-reply-auto-3",
+      "path": "first-reply",
+      "startedAt": "2026-12-22T22:26:45.644Z",
+      "setupMs": 377.8279590000002,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 2490.2921650000008,
+      "wallMs": 4549.3315,
+      "switches": 4,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "13 actions, 11 checks",
+      "startSignature": {
+        "page": "first-run:welcome",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Recipient shown: Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\" Result shown: Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "A1",
+        "A11",
+        "A15",
+        "A16",
+        "A19"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "A1",
+          "kind": "check",
+          "label": "Thai is offered at the start",
+          "result": "UNSUPPORTED",
+          "ms": 8.353750000000218,
+          "observed": "Languages offered: en (English), ko (한국어), ja (日本語), zh (中文). Page language: en.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "ภาษาไทย among the languages, for the first-time Thai participants the PRD measures (PRD #1165, section 6; the Thai dictionary is #1009)",
+          "evidence": "apps/desktop/src/i18n/index.ts:12",
+          "owner": "#1009, plan row 334",
+          "method": "automated"
+        },
+        {
+          "id": "A2",
+          "kind": "action",
+          "label": "Choose Practice: press Continue on this computer",
+          "result": "PASS",
+          "ms": 25.075832999998966,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A3",
+          "kind": "action",
+          "label": "Type the shop's name",
+          "result": "PASS",
+          "ms": 11.857833000000028,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:name",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A4",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 34.6265829999993,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A5",
+          "kind": "action",
+          "label": "Pick LINE as where customers write",
+          "result": "PASS",
+          "ms": 30.15350000000035,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "first-run:about",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A6",
+          "kind": "action",
+          "label": "Press Continue",
+          "result": "PASS",
+          "ms": 120.03933300000062,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A7",
+          "kind": "check",
+          "label": "The first chat opens with nothing over it",
+          "result": "PASS",
+          "ms": 2002.5156669999997,
+          "observed": "No offer opened over Home within 2000 ms.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No import offer over Home right after the optional setup (#1110)",
+          "evidence": "apps/desktop/src/chatgpt/offer.ts:59",
+          "owner": "#1110",
+          "method": "automated"
+        },
+        {
+          "id": "A8",
+          "kind": "action",
+          "label": "Close the offer: press Not now",
+          "result": "PASS",
+          "ms": 0,
+          "observed": "No offer opened, so there was nothing to close.",
+          "switches": 0,
+          "switchKinds": [],
+          "notNeeded": true
+        },
+        {
+          "id": "A9",
+          "kind": "action",
+          "label": "Press the starter about customers on LINE",
+          "result": "PASS",
+          "ms": 46.388333000000785,
+          "observed": "Starter: \"Help me answer customers who write to me on LINE\". Box: \"Help me answer customers who write to me on LINE\".",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "new",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A10",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 690.7642500000002,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A11",
+          "kind": "check",
+          "label": "The starter leads to a customer's message and a reply to edit",
+          "result": "UNSUPPORTED",
+          "ms": 1.6991670000006707,
+          "observed": "Manut answered: \"(Claude Code, Practice) You said: Help me answer customers who write to me on LINE\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A sample customer message with a reply draft, in Practice (#1111)",
+          "evidence": "apps/desktop/src/sessions/host.mock.ts:2935",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A12",
+          "kind": "action",
+          "label": "Type /approve in the box (Manut's first message names it)",
+          "result": "PASS",
+          "ms": 7.1475420000006125,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A13",
+          "kind": "action",
+          "label": "Send it",
+          "result": "PASS",
+          "ms": 815.3378749999993,
+          "observed": "One Enter sent it.",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A14",
+          "kind": "check",
+          "label": "The reply's card names who it goes to",
+          "result": "PASS",
+          "ms": 2.706332999998267,
+          "observed": "Title: \"Send a reply to a client\". Command: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A recipient and a channel can be read on the card",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1080, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A15",
+          "kind": "check",
+          "label": "The card names the fixture's customer, คุณเมย์ on LINE",
+          "result": "UNSUPPORTED",
+          "ms": 1.3053749999999127,
+          "observed": "The scripted Practice reply names: \"Reply to Mali by email: \"Your logo files will arrive tomorrow morning.\"\". Its recipient cannot be changed.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "คุณเมย์, on LINE",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:83",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A16",
+          "kind": "check",
+          "label": "Who and how are shown apart from the message",
+          "result": "UNSUPPORTED",
+          "ms": 0.9547089999978198,
+          "observed": "The recipient is part of the command sentence only; the card has no field of its own for it.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The destination and the affected person as their own fields (PRD #1165, section 3, B · Review; proposed Thai label ตรวจผู้รับก่อนส่ง)",
+          "evidence": "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
+          "owner": "#1152",
+          "method": "automated"
+        },
+        {
+          "id": "A17",
+          "kind": "action",
+          "label": "Press Change",
+          "result": "PASS",
+          "ms": 38.98099999999977,
+          "observed": "Words before: \"Your logo files will arrive tomorrow morning.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A18",
+          "kind": "action",
+          "label": "Replace the words with the pickup reply",
+          "result": "PASS",
+          "ms": 2.450582999998005,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A19",
+          "kind": "check",
+          "label": "The changed reply can be read again before anything is approved",
+          "result": "UNSUPPORTED",
+          "ms": 1.196791000002122,
+          "observed": "The form's buttons: \"Save and send\", \"Cancel\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "A way to keep the change and review it, apart from approving (#1111: revise, cancel, reset; #1152)",
+          "evidence": "apps/desktop/src/i18n/en/card.ts:88",
+          "owner": "#1111, #1152",
+          "method": "automated"
+        },
+        {
+          "id": "A20",
+          "kind": "action",
+          "label": "Press Save and send (Practice; the rehearsal ends here)",
+          "result": "PASS",
+          "ms": 667.4695000000029,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "manut",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "A21",
+          "kind": "check",
+          "label": "The result says plainly whether anything was sent",
+          "result": "PASS",
+          "ms": 3.0980410000011034,
+          "observed": "Says nothing was sent: true. Says sent: false. Card: \"✓ Approved · 05:26 · Reply to Mali by email: \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\"\". Manut: \"Practice: simulated approval (once) for \"คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ\". Nothing was sent.\".",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "In Practice the result says nothing was sent, and no sample is marked sent (#1111; words.html: Not sent)",
+          "evidence": "apps/desktop/src/runtime/mock/seed.ts:93",
+          "owner": "#1111, #1080",
+          "method": "automated"
+        },
+        {
+          "id": "A22",
+          "kind": "check",
+          "label": "Practice is named on screen",
+          "result": "PASS",
+          "ms": 1.4040419999982987,
+          "observed": "The line above the account row: \"Practice mode\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The screen says this is Practice",
+          "evidence": "apps/desktop/src/i18n/en/mode.ts:3",
+          "owner": "#1111",
+          "method": "automated"
+        },
+        {
+          "id": "A23",
+          "kind": "check",
+          "label": "Nothing left this computer during the run",
+          "result": "PASS",
+          "ms": 0.004584000002068933,
+          "observed": "Requests and sockets to other addresses, stopped: 0. Sockets to other addresses seen in the page: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No request or socket to an address other than this computer",
+          "evidence": "run.mjs stops and counts every such request and socket",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "A24",
+          "kind": "check",
+          "label": "No count beside Needs you",
+          "result": "PASS",
+          "ms": 0.4811249999984284,
+          "observed": "No count beside Needs you.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "No count beside Needs you after the answer; it does not show that nothing waits",
+          "evidence": "apps/desktop/src/sidebar/Sidebar.tsx:201-205",
+          "owner": "#1079",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "owner-engineer-auto-1",
+      "path": "owner-engineer",
+      "startedAt": "2026-12-22T22:26:50.656Z",
+      "setupMs": 1790.4167500000003,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 1411.860501999996,
+      "wallMs": 1442.1242500000008,
+      "switches": 10,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "16 actions, 9 checks",
+      "startSignature": {
+        "page": "lane:s1",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Marking in Simple: UNSUPPORTED. After the switch: Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\" In Simple: View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none. After the round trip: Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "B3",
+        "B17"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "B1",
+          "kind": "check",
+          "label": "The lane is open in the Simple view",
+          "result": "PASS",
+          "ms": 1.8828750000029686,
+          "observed": "Lane open in the Simple view. Header: \"Show the cake prices in baht on the… Ready Not run yet Send for review Simple Developer Applies to this Mac user account only. Detached windows follow this view. Preview\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane's chat in Simple",
+          "evidence": "apps/desktop/src/code/viewChoice.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B2",
+          "kind": "action",
+          "label": "Type the owner's note in the lane's box, unsent",
+          "result": "PASS",
+          "ms": 6.102666999999201,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B3",
+          "kind": "check",
+          "label": "A preview can be opened in Simple to mark the price",
+          "result": "UNSUPPORTED",
+          "ms": 0.9029169999994338,
+          "observed": "Pane tabs in the open lane: 0. Preview frames: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The page Kit made, previewed in the Simple view, with a way to mark a part of it (#1089)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:40",
+          "owner": "#1089, plan row 372",
+          "method": "automated"
+        },
+        {
+          "id": "B4",
+          "kind": "check",
+          "label": "The Simple and Developer switch is in the open lane",
+          "result": "PASS",
+          "ms": 0.35929200000100536,
+          "observed": "A switch is in the lane.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The view switch offered in the main window's open lane (#1113)",
+          "evidence": "apps/desktop/src/pages/CodePage.tsx:125",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B5",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 47.41849999999977,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B6",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 42.80262500000026,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B7",
+          "kind": "action",
+          "label": "Open the same lane from the sidebar",
+          "result": "PASS",
+          "ms": 43.356040999999095,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-diff",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B8",
+          "kind": "check",
+          "label": "Same lane, and the owner's note is still in its box",
+          "result": "PASS",
+          "ms": 1.0381669999987935,
+          "observed": "Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane and the unsent note survive the switch (#1113)",
+          "evidence": "apps/desktop/src/app/drafts.ts:3",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B9",
+          "kind": "action",
+          "label": "Open Preview",
+          "result": "PASS",
+          "ms": 43.646749999999884,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "panel"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B10",
+          "kind": "action",
+          "label": "Start the preview",
+          "result": "PASS",
+          "ms": 858.268,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B11",
+          "kind": "action",
+          "label": "Turn on Design",
+          "result": "PASS",
+          "ms": 50.36883399999715,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B12",
+          "kind": "action",
+          "label": "Pick the wrong price on the page",
+          "result": "PASS",
+          "ms": 49.995875000000524,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B13",
+          "kind": "check",
+          "label": "The pick names the price",
+          "result": "PASS",
+          "ms": 1.3329169999997248,
+          "observed": "The pick: \"span: ฿59\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The picked part shows ฿59",
+          "evidence": "apps/desktop/e2e/design-mode.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B14",
+          "kind": "action",
+          "label": "Write what should change",
+          "result": "PASS",
+          "ms": 5.142916000000696,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B15",
+          "kind": "action",
+          "label": "Press Add to chat",
+          "result": "PASS",
+          "ms": 40.29383400000006,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B16",
+          "kind": "check",
+          "label": "The mark sits beside the owner's note in the same lane's box",
+          "result": "PASS",
+          "ms": 2.0531670000018494,
+          "observed": "Chips: 1 (\"“Preview element captured as…” · ราคานี้ควรเป็น ฿590 ไม่ใช่ ฿59\"). Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "One note chip and the unsent note, nothing sent",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B17",
+          "kind": "check",
+          "label": "The mark is tied to a file and a revision",
+          "result": "UNSUPPORTED",
+          "ms": 0.024459000000206288,
+          "observed": "Read from source: a pick's message carries exactly type, tag, text, attributes, styles and component (the repository's spec asserts these keys, apps/desktop/e2e/design-mode.ts:137); no file, line or revision.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The mark names the source file or the revision it was made on (#1118)",
+          "evidence": "apps/desktop/e2e/design-mode.ts:137",
+          "owner": "#1118",
+          "method": "source"
+        },
+        {
+          "id": "B18",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 30.22004200000083,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B19",
+          "kind": "action",
+          "label": "Choose Simple",
+          "result": "PASS",
+          "ms": 30.223041999997804,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B20",
+          "kind": "action",
+          "label": "Open the lane from the sidebar in Simple",
+          "result": "PASS",
+          "ms": 44.67091699999946,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B21",
+          "kind": "check",
+          "label": "In Simple: same lane, the owner's note and the mark",
+          "result": "PASS",
+          "ms": 2.094375000000582,
+          "observed": "View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The same lane drawn in the Simple view, with the unsent note and one note chip in its box (#1113)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:36",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B22",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 40.07099999999991,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B23",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 27.44841699999961,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B24",
+          "kind": "action",
+          "label": "Open the lane from the sidebar",
+          "result": "PASS",
+          "ms": 51.83104200000162,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B25",
+          "kind": "check",
+          "label": "After the round trip: same lane, note, mark and preview",
+          "result": "PASS",
+          "ms": 9.691542000000481,
+          "observed": "Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane, the unsent note, the mark and the running preview are all still there (#1113)",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "#1113",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "owner-engineer-auto-2",
+      "path": "owner-engineer",
+      "startedAt": "2026-12-22T22:26:53.961Z",
+      "setupMs": 1653.3754169999993,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 1447.0619179999921,
+      "wallMs": 1523.4262499999968,
+      "switches": 10,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "16 actions, 9 checks",
+      "startSignature": {
+        "page": "lane:s1",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Marking in Simple: UNSUPPORTED. After the switch: Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\" In Simple: View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none. After the round trip: Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "B3",
+        "B17"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "B1",
+          "kind": "check",
+          "label": "The lane is open in the Simple view",
+          "result": "PASS",
+          "ms": 1.8176669999993464,
+          "observed": "Lane open in the Simple view. Header: \"Show the cake prices in baht on the… Ready Not run yet Send for review Simple Developer Applies to this Mac user account only. Detached windows follow this view. Preview\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane's chat in Simple",
+          "evidence": "apps/desktop/src/code/viewChoice.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B2",
+          "kind": "action",
+          "label": "Type the owner's note in the lane's box, unsent",
+          "result": "PASS",
+          "ms": 5.520042000000103,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B3",
+          "kind": "check",
+          "label": "A preview can be opened in Simple to mark the price",
+          "result": "UNSUPPORTED",
+          "ms": 0.8142919999991136,
+          "observed": "Pane tabs in the open lane: 0. Preview frames: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The page Kit made, previewed in the Simple view, with a way to mark a part of it (#1089)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:40",
+          "owner": "#1089, plan row 372",
+          "method": "automated"
+        },
+        {
+          "id": "B4",
+          "kind": "check",
+          "label": "The Simple and Developer switch is in the open lane",
+          "result": "PASS",
+          "ms": 0.37608299999919836,
+          "observed": "A switch is in the lane.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The view switch offered in the main window's open lane (#1113)",
+          "evidence": "apps/desktop/src/pages/CodePage.tsx:125",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B5",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 45.14416699999856,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B6",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 45.15808400000242,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B7",
+          "kind": "action",
+          "label": "Open the same lane from the sidebar",
+          "result": "PASS",
+          "ms": 60.872708999999304,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-diff",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B8",
+          "kind": "check",
+          "label": "Same lane, and the owner's note is still in its box",
+          "result": "PASS",
+          "ms": 1.0412499999983993,
+          "observed": "Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane and the unsent note survive the switch (#1113)",
+          "evidence": "apps/desktop/src/app/drafts.ts:3",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B9",
+          "kind": "action",
+          "label": "Open Preview",
+          "result": "PASS",
+          "ms": 41.370708000002196,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "panel"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B10",
+          "kind": "action",
+          "label": "Start the preview",
+          "result": "PASS",
+          "ms": 852.1102079999982,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B11",
+          "kind": "action",
+          "label": "Turn on Design",
+          "result": "PASS",
+          "ms": 61.70795800000269,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B12",
+          "kind": "action",
+          "label": "Pick the wrong price on the page",
+          "result": "PASS",
+          "ms": 45.30658299999777,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B13",
+          "kind": "check",
+          "label": "The pick names the price",
+          "result": "PASS",
+          "ms": 3.7702080000017304,
+          "observed": "The pick: \"span: ฿59\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The picked part shows ฿59",
+          "evidence": "apps/desktop/e2e/design-mode.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B14",
+          "kind": "action",
+          "label": "Write what should change",
+          "result": "PASS",
+          "ms": 5.953582999998616,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B15",
+          "kind": "action",
+          "label": "Press Add to chat",
+          "result": "PASS",
+          "ms": 36.54316699999981,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B16",
+          "kind": "check",
+          "label": "The mark sits beside the owner's note in the same lane's box",
+          "result": "PASS",
+          "ms": 6.521749999999884,
+          "observed": "Chips: 1 (\"“Preview element captured as…” · ราคานี้ควรเป็น ฿590 ไม่ใช่ ฿59\"). Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "One note chip and the unsent note, nothing sent",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B17",
+          "kind": "check",
+          "label": "The mark is tied to a file and a revision",
+          "result": "UNSUPPORTED",
+          "ms": 0.0022079999980633147,
+          "observed": "Read from source: a pick's message carries exactly type, tag, text, attributes, styles and component (the repository's spec asserts these keys, apps/desktop/e2e/design-mode.ts:137); no file, line or revision.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The mark names the source file or the revision it was made on (#1118)",
+          "evidence": "apps/desktop/e2e/design-mode.ts:137",
+          "owner": "#1118",
+          "method": "source"
+        },
+        {
+          "id": "B18",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 41.57270799999969,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B19",
+          "kind": "action",
+          "label": "Choose Simple",
+          "result": "PASS",
+          "ms": 30.831500000000233,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B20",
+          "kind": "action",
+          "label": "Open the lane from the sidebar in Simple",
+          "result": "PASS",
+          "ms": 45.7342499999977,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B21",
+          "kind": "check",
+          "label": "In Simple: same lane, the owner's note and the mark",
+          "result": "PASS",
+          "ms": 24.517250000000786,
+          "observed": "View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The same lane drawn in the Simple view, with the unsent note and one note chip in its box (#1113)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:36",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B22",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 46.60433399999965,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B23",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 27.1528339999968,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B24",
+          "kind": "action",
+          "label": "Open the lane from the sidebar",
+          "result": "PASS",
+          "ms": 55.479082999998354,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B25",
+          "kind": "check",
+          "label": "After the round trip: same lane, note, mark and preview",
+          "result": "PASS",
+          "ms": 20.401083000000654,
+          "observed": "Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane, the unsent note, the mark and the running preview are all still there (#1113)",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "#1113",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "owner-engineer-auto-3",
+      "path": "owner-engineer",
+      "startedAt": "2026-12-22T22:26:57.225Z",
+      "setupMs": 2188.1672089999993,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 1412.6932480000069,
+      "wallMs": 1442.2647079999988,
+      "switches": 10,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "16 actions, 9 checks",
+      "startSignature": {
+        "page": "lane:s1",
+        "panel": "none",
+        "mode": "owner",
+        "window": 1
+      },
+      "outcomeText": "Marking in Simple: UNSUPPORTED. After the switch: Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\" In Simple: View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none. After the round trip: Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+      "completed": true,
+      "result": "PARTIAL",
+      "unsupported": [
+        "B3",
+        "B17"
+      ],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "B1",
+          "kind": "check",
+          "label": "The lane is open in the Simple view",
+          "result": "PASS",
+          "ms": 1.6005409999997937,
+          "observed": "Lane open in the Simple view. Header: \"Show the cake prices in baht on the… Ready Not run yet Send for review Simple Developer Applies to this Mac user account only. Detached windows follow this view. Preview\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane's chat in Simple",
+          "evidence": "apps/desktop/src/code/viewChoice.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B2",
+          "kind": "action",
+          "label": "Type the owner's note in the lane's box, unsent",
+          "result": "PASS",
+          "ms": 5.771875000002183,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B3",
+          "kind": "check",
+          "label": "A preview can be opened in Simple to mark the price",
+          "result": "UNSUPPORTED",
+          "ms": 0.8849580000023707,
+          "observed": "Pane tabs in the open lane: 0. Preview frames: 0.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The page Kit made, previewed in the Simple view, with a way to mark a part of it (#1089)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:40",
+          "owner": "#1089, plan row 372",
+          "method": "automated"
+        },
+        {
+          "id": "B4",
+          "kind": "check",
+          "label": "The Simple and Developer switch is in the open lane",
+          "result": "PASS",
+          "ms": 0.36629099999845494,
+          "observed": "A switch is in the lane.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The view switch offered in the main window's open lane (#1113)",
+          "evidence": "apps/desktop/src/pages/CodePage.tsx:125",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B5",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 47.68350000000282,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B6",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 41.22549999999683,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B7",
+          "kind": "action",
+          "label": "Open the same lane from the sidebar",
+          "result": "PASS",
+          "ms": 46.530541000000085,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-diff",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B8",
+          "kind": "check",
+          "label": "Same lane, and the owner's note is still in its box",
+          "result": "PASS",
+          "ms": 0.9442090000011376,
+          "observed": "Open lane is the same: true. Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane and the unsent note survive the switch (#1113)",
+          "evidence": "apps/desktop/src/app/drafts.ts:3",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B9",
+          "kind": "action",
+          "label": "Open Preview",
+          "result": "PASS",
+          "ms": 41.66045799999847,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "panel"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B10",
+          "kind": "action",
+          "label": "Start the preview",
+          "result": "PASS",
+          "ms": 854.997707999999,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B11",
+          "kind": "action",
+          "label": "Turn on Design",
+          "result": "PASS",
+          "ms": 54.77504200000112,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B12",
+          "kind": "action",
+          "label": "Pick the wrong price on the page",
+          "result": "PASS",
+          "ms": 49.257165999999415,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B13",
+          "kind": "check",
+          "label": "The pick names the price",
+          "result": "PASS",
+          "ms": 1.2902910000011616,
+          "observed": "The pick: \"span: ฿59\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The picked part shows ฿59",
+          "evidence": "apps/desktop/e2e/design-mode.ts",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B14",
+          "kind": "action",
+          "label": "Write what should change",
+          "result": "PASS",
+          "ms": 9.248625000000175,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B15",
+          "kind": "action",
+          "label": "Press Add to chat",
+          "result": "PASS",
+          "ms": 36.5200420000001,
+          "observed": "",
+          "switches": 0,
+          "switchKinds": [],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B16",
+          "kind": "check",
+          "label": "The mark sits beside the owner's note in the same lane's box",
+          "result": "PASS",
+          "ms": 1.6863330000014685,
+          "observed": "Chips: 1 (\"“Preview element captured as…” · ราคานี้ควรเป็น ฿590 ไม่ใช่ ฿59\"). Box: \"The pandan chiffon price on the menu looks wrong.\"",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "One note chip and the unsent note, nothing sent",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "none",
+          "method": "automated"
+        },
+        {
+          "id": "B17",
+          "kind": "check",
+          "label": "The mark is tied to a file and a revision",
+          "result": "UNSUPPORTED",
+          "ms": 0.001583000001119217,
+          "observed": "Read from source: a pick's message carries exactly type, tag, text, attributes, styles and component (the repository's spec asserts these keys, apps/desktop/e2e/design-mode.ts:137); no file, line or revision.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The mark names the source file or the revision it was made on (#1118)",
+          "evidence": "apps/desktop/e2e/design-mode.ts:137",
+          "owner": "#1118",
+          "method": "source"
+        },
+        {
+          "id": "B18",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 30.356291000000056,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B19",
+          "kind": "action",
+          "label": "Choose Simple",
+          "result": "PASS",
+          "ms": 30.41175000000294,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B20",
+          "kind": "action",
+          "label": "Open the lane from the sidebar in Simple",
+          "result": "PASS",
+          "ms": 44.2365830000017,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B21",
+          "kind": "check",
+          "label": "In Simple: same lane, the owner's note and the mark",
+          "result": "PASS",
+          "ms": 1.9223750000019209,
+          "observed": "View: owner. Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. The header's preview line: none.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The same lane drawn in the Simple view, with the unsent note and one note chip in its box (#1113)",
+          "evidence": "apps/desktop/src/code/ownerLane.tsx:36",
+          "owner": "#1113",
+          "method": "automated"
+        },
+        {
+          "id": "B22",
+          "kind": "action",
+          "label": "Go to Code in the sidebar",
+          "result": "PASS",
+          "ms": 40.02166700000089,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "owner",
+            "window": 1
+          }
+        },
+        {
+          "id": "B23",
+          "kind": "action",
+          "label": "Choose Developer",
+          "result": "PASS",
+          "ms": 27.251208000001498,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "mode"
+          ],
+          "signature": {
+            "page": "code",
+            "panel": "none",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B24",
+          "kind": "action",
+          "label": "Open the lane from the sidebar",
+          "result": "PASS",
+          "ms": 52.74529199999961,
+          "observed": "",
+          "switches": 1,
+          "switchKinds": [
+            "page"
+          ],
+          "signature": {
+            "page": "lane:s1",
+            "panel": "lane-chip-preview",
+            "mode": "developer",
+            "window": 1
+          }
+        },
+        {
+          "id": "B25",
+          "kind": "check",
+          "label": "After the round trip: same lane, note, mark and preview",
+          "result": "PASS",
+          "ms": 9.744833000000654,
+          "observed": "Same lane: true. Box: \"The pandan chiffon price on the menu looks wrong.\". Chips: 1. Preview with the price shown: true.",
+          "switches": 0,
+          "switchKinds": [],
+          "expected": "The lane, the unsent note, the mark and the running preview are all still there (#1113)",
+          "evidence": "apps/desktop/src/chat/box/carry.ts:18",
+          "owner": "#1113",
+          "method": "automated"
+        }
+      ]
+    },
+    {
+      "runId": "parallel-auto-1",
+      "path": "parallel",
+      "startedAt": "2026-12-22T22:27:00.927Z",
+      "setupMs": 32990.103041999995,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 0,
+      "wallMs": 0.0058749999952851795,
+      "switches": 0,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "0 actions, 1 checks",
+      "startSignature": null,
+      "outcomeText": "Setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+      "completed": false,
+      "result": "FAIL",
+      "unsupported": [],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "setup",
+          "kind": "action",
+          "label": "Make the starting state",
+          "result": "FAIL",
+          "ms": null,
+          "observed": "The setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+          "switches": 0,
+          "switchKinds": []
+        }
+      ]
+    },
+    {
+      "runId": "parallel-auto-2",
+      "path": "parallel",
+      "startedAt": "2026-12-22T22:27:33.995Z",
+      "setupMs": 32983.35275,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 0,
+      "wallMs": 0.014417000013054349,
+      "switches": 0,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "0 actions, 1 checks",
+      "startSignature": null,
+      "outcomeText": "Setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+      "completed": false,
+      "result": "FAIL",
+      "unsupported": [],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "setup",
+          "kind": "action",
+          "label": "Make the starting state",
+          "result": "FAIL",
+          "ms": null,
+          "observed": "The setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+          "switches": 0,
+          "switchKinds": []
+        }
+      ]
+    },
+    {
+      "runId": "parallel-auto-3",
+      "path": "parallel",
+      "startedAt": "2026-12-22T22:28:07.064Z",
+      "setupMs": 33538.03649999999,
+      "setupErrors": [],
+      "setupErrorCount": 0,
+      "elapsedMs": 0,
+      "wallMs": 0.0056250000052386895,
+      "switches": 0,
+      "errors": [],
+      "errorCount": 0,
+      "network": {
+        "blocked": 0,
+        "blockedTo": [],
+        "sockets": 1,
+        "awaySockets": 0,
+        "socketsTo": [
+          "ws://127.0.0.1:5393/"
+        ],
+        "socketsNotKept": 0,
+        "kept": 50
+      },
+      "stepCount": "0 actions, 1 checks",
+      "startSignature": null,
+      "outcomeText": "Setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+      "completed": false,
+      "result": "FAIL",
+      "unsupported": [],
+      "failedChecks": [],
+      "steps": [
+        {
+          "id": "setup",
+          "kind": "action",
+          "label": "Make the starting state",
+          "result": "FAIL",
+          "ms": null,
+          "observed": "The setup did not finish: page.waitForFunction: Timeout 30000ms exceeded.",
+          "switches": 0,
+          "switchKinds": []
+        }
+      ]
+    }
+  ]
+}

@@ -49,6 +49,61 @@ export const MADE_PAGE = 50;
 /** The most items the page holds at once. Past it the page stops asking for more and says the list shows the newest only. */
 export const MADE_HELD_MAX = 1000;
 
+/** Existing public channels supported for promotional copy publication (UX B03, #1154). No new channels are created. */
+export const PROMO_CHANNELS = ["facebook_page", "instagram_feed", "line_oa_broadcast"] as const;
+export type PromoChannel = (typeof PROMO_CHANNELS)[number];
+
+/** Explicit public audience labels shown in the separate `public_post` publish review. */
+export const PROMO_AUDIENCES = ["public_followers", "line_friends", "public_shop_visitors"] as const;
+export type PromoAudience = (typeof PROMO_AUDIENCES)[number];
+
+export interface PromoPublishApproval {
+  id: string;
+  kind: "public_post";
+  revision: number;
+  expiresAt?: number;
+  detail: {
+    action: "made.publish";
+    madeId: string;
+    text: string;
+    channel: PromoChannel;
+    audience: PromoAudience;
+    imageVersion: string;
+    draftRevision: number;
+  };
+}
+
+export interface PromoPublishExecution {
+  opId: string;
+  approval: string;
+  madeId: string;
+  revision: number;
+  draftRevision: number;
+  channel: PromoChannel;
+  audience: PromoAudience;
+  imageVersion: string;
+  status: "published_simulated";
+  publishedAt: number;
+  dispatchCount: 1;
+  standingGrant: false;
+  again?: boolean;
+}
+
+export interface PromoPublishStatus {
+  opId: string;
+  approval?: string;
+  madeId?: string;
+  revision?: number;
+  draftRevision?: number;
+  channel?: PromoChannel;
+  audience?: PromoAudience;
+  imageVersion?: string;
+  status: "pending" | "published_simulated" | "declined" | "expired" | "not_found";
+  publishedAt: number | null;
+  dispatchCount: number;
+  standingGrant?: false;
+}
+
 export interface MadeOps {
   /** The viewed workspace's items, newest first, `MADE_PAGE` at a time: those after the item `after` names (null or absent for
    *  the newest), and what to ask after for the next page (an item's id in Practice, a cursor of time and id on Connected; the
@@ -69,6 +124,44 @@ export interface MadeOps {
   "made.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
   /** Deletes the item ask `ask` named, once that ask was settled with a yes, and only once. */
   "made.remove": { params: { ask: string }; result: { id: string } };
+  /** Accepts or saves a private promotional draft locally (UX B03, #1154). Zero public dispatch and zero publish approval. */
+  "made.draftAccept": {
+    params: { shop: string; id: string; text: string; imageVersion: string; draftRevision: number };
+    result: { id: string; draftRevision: number; acceptedAt: number; dispatchCount: 0; revisedApproval?: { id: string; revision: number } };
+  };
+  /** Opens a separate owner-only `public_post` publish review naming exact channel, audience, text and image version. */
+  "made.publishOpen": {
+    params: {
+      shop: string;
+      id: string;
+      text: string;
+      channel: PromoChannel;
+      audience: PromoAudience;
+      imageVersion: string;
+      draftRevision: number;
+    };
+    result: PromoPublishApproval;
+  };
+  /** Revises an open `public_post` approval after the private draft changes, invalidating older revisions. */
+  "made.publishRevise": {
+    params: { shop: string; approval: string; text: string; imageVersion: string; draftRevision: number };
+    result: PromoPublishApproval;
+  };
+  /** Settles an open `public_post` approval once with exact `seenRevision` (`mayDecide("owner", "public_post")`). */
+  "made.publishDecision": {
+    params: { shop: string; approval: string; seenRevision: number; approve: boolean };
+    result: { decision: { requestId: string; optionId: string; seenRevision: number; decidedBy: string; role: string; decidedAt: number }; opId?: string };
+  };
+  /** Executes a settled, owner-approved `public_post` once (simulated dispatch; idempotent reconciliation by `opId`). */
+  "made.publishExecute": {
+    params: { shop: string; id: string; approval: string; seenRevision: number; opId: string };
+    result: PromoPublishExecution;
+  };
+  /** Read-only status lookup by `opId` to reconcile an uncertain publish outcome without re-dispatching. */
+  "made.publishStatus": {
+    params: { shop: string; opId: string };
+    result: PromoPublishStatus;
+  };
 }
 
 /** Why `name` cannot be an item's name, or null when it can: the one rule the API keeps for an item's name (`isMadeName`,

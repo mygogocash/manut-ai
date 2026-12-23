@@ -437,21 +437,21 @@ mod tests {
     const GT_OUT: &str = include_str!("tasks_fixtures/gt-pr-list.json");
 
     fn azure() -> Azure {
-        Azure { org: "https://dev.azure.com/baanmali/".into(), project: "Shop Site".into(), repo: "site".into() }
+        Azure { org: "https://dev.azure.com/northlight/".into(), project: "Shop Site".into(), repo: "site".into() }
     }
 
     #[test]
     fn reads_each_form_of_an_azure_devops_remote() {
         let want = azure();
         for url in [
-            "https://dev.azure.com/baanmali/Shop%20Site/_git/site",
-            "https://baanmali@dev.azure.com/baanmali/Shop%20Site/_git/site",
-            "git@ssh.dev.azure.com:v3/baanmali/Shop%20Site/site",
-            "ssh://git@ssh.dev.azure.com/v3/baanmali/Shop%20Site/site",
+            "https://dev.azure.com/northlight/Shop%20Site/_git/site",
+            "https://northlight@dev.azure.com/northlight/Shop%20Site/_git/site",
+            "git@ssh.dev.azure.com:v3/northlight/Shop%20Site/site",
+            "ssh://git@ssh.dev.azure.com/v3/northlight/Shop%20Site/site",
         ] {
             assert_eq!(parse_azure(url).as_ref(), Some(&want), "{url}");
         }
-        assert_eq!(parse_azure("https://baanmali.visualstudio.com/DefaultCollection/Shop%20Site/_git/site").map(|a| a.org), Some("https://baanmali.visualstudio.com/".into()));
+        assert_eq!(parse_azure("https://northlight.visualstudio.com/DefaultCollection/Shop%20Site/_git/site").map(|a| a.org), Some("https://northlight.visualstudio.com/".into()));
         for no in ["https://github.com/o/r.git", "https://dev.azure.com/o/p/r", "https://dev.azure.com/o/-p/_git/r", "https://dev.azure.com/o/p/_git/r%2Fx", "git@ssh.dev.azure.com:v2/o/p/r", "https://evil.com/dev.azure.com/o/p/_git/r"] {
             assert_eq!(parse_azure(no), None, "{no}");
         }
@@ -464,17 +464,17 @@ mod tests {
         // the same hosts nested under an accounts list
         assert_eq!(parse_gt_hosts(r#"{"accounts": [{"host": "https://gitea.example.com"}]}"#), ["https://gitea.example.com"]);
         let g = |url: &str| parse_gitea(url, &servers);
-        assert_eq!(g("https://gitea.example.com/baanmali/site.git"), Some(Gitea { server: "https://gitea.example.com".into(), repo: "baanmali/site".into() }));
-        assert_eq!(g("https://code.example.org/git/Baanmali/Site").map(|x| x.repo), Some("Baanmali/Site".into()));
-        assert_eq!(g("git@codeberg.org:baanmali/site.git").map(|x| x.server), Some("https://codeberg.org".into()));
-        assert_eq!(g("ssh://git@gitea.example.com:2222/baanmali/site.git").map(|x| x.repo), Some("baanmali/site".into()));
+        assert_eq!(g("https://gitea.example.com/northlight/site.git"), Some(Gitea { server: "https://gitea.example.com".into(), repo: "northlight/site".into() }));
+        assert_eq!(g("https://code.example.org/git/Northlight/Site").map(|x| x.repo), Some("Northlight/Site".into()));
+        assert_eq!(g("git@codeberg.org:northlight/site.git").map(|x| x.server), Some("https://codeberg.org".into()));
+        assert_eq!(g("ssh://git@gitea.example.com:2222/northlight/site.git").map(|x| x.repo), Some("northlight/site".into()));
         for no in [
-            "https://other.example.com/baanmali/site.git",
-            "https://gitea.example.com/baanmali/site/extra",
+            "https://other.example.com/northlight/site.git",
+            "https://gitea.example.com/northlight/site/extra",
             "https://gitea.example.com/-x/site",
-            "https://github.com/baanmali/site.git",
-            "https://gitlab.com/baanmali/site.git",
-            "https://code.example.org/baanmali/site",
+            "https://github.com/northlight/site.git",
+            "https://gitlab.com/northlight/site.git",
+            "https://code.example.org/northlight/site",
         ] {
             assert_eq!(g(no), None, "{no}");
         }
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(a[..3], ["repos", "pr", "list"]);
         assert_eq!(a[a.iter().position(|w| w == "--project").unwrap() + 1], "Shop Site");
         assert_eq!(a[a.iter().position(|w| w == "--status").unwrap() + 1], "active");
-        let g = gitea_argv(&Gitea { server: "https://gitea.example.com".into(), repo: "baanmali/site".into() });
+        let g = gitea_argv(&Gitea { server: "https://gitea.example.com".into(), repo: "northlight/site".into() });
         assert_eq!(g[..2], ["pr", "list"]);
         assert!(g.contains(&"--no-input".to_string()) && g.contains(&"open".to_string()));
         assert_eq!(gt_hosts_argv(), ["auth", "status", "--json=host", "--no-input"]);
@@ -505,7 +505,7 @@ mod tests {
         let by = |n: u64| b.items.iter().find(|p| p.item.number == n).unwrap();
         let first = by(31);
         assert_eq!((first.item.title.as_str(), first.item.author.as_str(), first.item.head.as_str(), first.base.as_str(), first.review.as_str()), ("PromptPay QR at checkout", "Noi Saetang", "kit/promptpay-qr", "main", "approved"));
-        assert_eq!(first.item.url, "https://dev.azure.com/baanmali/Shop%20Site/_git/site/pullrequest/31");
+        assert_eq!(first.item.url, "https://dev.azure.com/northlight/Shop%20Site/_git/site/pullrequest/31");
         assert!(first.item.created > 0 && first.item.same);
         assert_eq!(by(32).review, "changes");
         assert!(by(33).conflict && by(33).review == "required");
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(b.items.len(), 3);
         let by = |n: u64| b.items.iter().find(|p| p.item.number == n).unwrap();
         assert_eq!((by(7).item.author.as_str(), by(7).item.head.as_str(), by(7).base.as_str(), by(7).review.as_str()), ("noi", "fix/qr", "main", "approved"));
-        assert_eq!(by(7).item.url, "https://gitea.example.com/baanmali/site/pulls/7");
+        assert_eq!(by(7).item.url, "https://gitea.example.com/northlight/site/pulls/7");
         assert!(by(8).conflict && by(8).review == "changes");
         assert_eq!((by(9).item.state.as_str(), by(9).item.author.as_str(), by(9).item.head.as_str()), ("draft", "fon", "try/header"));
     }
@@ -535,8 +535,8 @@ mod tests {
 
     #[test]
     fn a_host_whose_cli_is_not_here_shows_nothing_and_runs_nothing() {
-        let az_dir = project("other-none-az", "https://dev.azure.com/baanmali/Shop%20Site/_git/site");
-        let gt_dir = project("other-none-gt", "https://gitea.example.com/baanmali/site.git");
+        let az_dir = project("other-none-az", "https://dev.azure.com/northlight/Shop%20Site/_git/site");
+        let gt_dir = project("other-none-gt", "https://gitea.example.com/northlight/site.git");
         let others = Others::with(az_dir.join("no-az"), gt_dir.join("no-gt"));
         assert_eq!(others.board(az_dir.to_str().unwrap()), Ok(None));
         assert_eq!(others.board(gt_dir.to_str().unwrap()), Ok(None));
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn an_azure_project_is_listed_through_az_once_a_minute() {
-        let dir = project("other-az", "https://dev.azure.com/baanmali/Shop%20Site/_git/site");
+        let dir = project("other-az", "https://dev.azure.com/northlight/Shop%20Site/_git/site");
         let bin = temp("other-az-bin");
         fs::write(bin.join("list.json"), AZ_OUT).unwrap();
         let az = stand_in(&bin, &format!("case \"$1 $2 $3\" in \"repos pr list\") [ \"$AZURE_EXTENSION_USE_DYNAMIC_INSTALL\" = no ] || exit 3; cat '{}'; exit 0;; esac; exit 2", bin.join("list.json").display()));
@@ -565,25 +565,25 @@ mod tests {
         others.board(dir.to_str().unwrap()).unwrap();
         let log = log_lines(&bin);
         assert_eq!(log.len(), 1, "{log:?}");
-        assert!(log[0].starts_with("repos pr list --organization https://dev.azure.com/baanmali/ --project Shop Site --repository site --status active"), "{log:?}");
+        assert!(log[0].starts_with("repos pr list --organization https://dev.azure.com/northlight/ --project Shop Site --repository site --status active"), "{log:?}");
         let _ = fs::remove_dir_all(dir);
         let _ = fs::remove_dir_all(bin);
     }
 
     #[test]
     fn a_gitea_project_is_listed_through_gt_only_when_gt_is_signed_in_to_its_server() {
-        let dir = project("other-gt", "git@gitea.example.com:baanmali/site.git");
+        let dir = project("other-gt", "git@gitea.example.com:northlight/site.git");
         let bin = temp("other-gt-bin");
         fs::write(bin.join("list.json"), GT_OUT).unwrap();
         fs::write(bin.join("hosts.json"), r#"[{"host": "https://gitea.example.com"}]"#).unwrap();
         let gt = stand_in(&bin, &format!("case \"$1 $2\" in \"auth status\") cat '{}'; exit 0;; \"pr list\") cat '{}'; exit 0;; esac; exit 2", bin.join("hosts.json").display(), bin.join("list.json").display()));
         let others = Others::with(bin.join("no-az"), gt);
         let got = others.board(dir.to_str().unwrap()).unwrap().unwrap();
-        assert_eq!(got.remote, OtherRemote { host: "gitea".into(), name: "gitea.example.com".into(), repo: "baanmali/site".into() });
+        assert_eq!(got.remote, OtherRemote { host: "gitea".into(), name: "gitea.example.com".into(), repo: "northlight/site".into() });
         assert_eq!(got.board.items.len(), 3);
         let log = log_lines(&bin);
         assert_eq!(log[0], "auth status --json=host --no-input ");
-        assert!(log[1].starts_with("pr list --host https://gitea.example.com --repo baanmali/site --state open"), "{log:?}");
+        assert!(log[1].starts_with("pr list --host https://gitea.example.com --repo northlight/site --state open"), "{log:?}");
         // a server gt is not signed in to: nothing, and no list asked for
         fs::write(bin.join("hosts.json"), r#"[{"host": "https://other.example.com"}]"#).unwrap();
         let others = Others::with(bin.join("no-az"), bin.join("gh"));

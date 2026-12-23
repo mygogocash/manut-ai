@@ -807,8 +807,8 @@ export function confirmLocalSendDelivered(
 /** Reconciles an in-memory dismissal of an unhydrated `local-N` message onto its durable runtime id when history hydration
  *  replaces the local row (`applyOpened`), persisting the durable scope so dismissal survives reloads and workspace switches.
  *  Immediately retires older unbound (or same-scope) `pendingExplicit` entries for `localId` on success while keeping entries
- *  bound to a different durable scope — and, when `opts.preserveNewerAttempts` is set, newer unbound resend attempts with
- *  `at * 1000 >= opts.snapshotSinceMs` — intact for `reconcilePendingExplicitChatgptOffers`. When durable storage fails,
+ *  bound to a different durable scope (and, when `opts.preserveNewerAttempts` is set, newer unbound resend attempts with
+ *  `at * 1000 >= opts.snapshotSinceMs`) intact for `reconcilePendingExplicitChatgptOffers`. When durable storage fails,
  *  binds the newest older entry (or writes a single bound retry record when none exists) to `durableScope` without touching
  *  other-bound or newer-attempt entries. Returns `true` iff no newer unbound resend attempt remains pending. */
 export function reconcileExplicitChatgptOfferId(

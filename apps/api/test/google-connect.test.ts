@@ -345,7 +345,7 @@ describe("the vault's Google operations", () => {
     expect(claimed.status).toBe(200);
     expect(await google("/google/sheet-claim", { id, replacing: null }))
       .toEqual({ status: 409, body: { error: "sheet_in_progress" } });
-    const sheet = { id: "sheet_1", title: "Manut AI books: Baan Mali", tab: "Books",
+    const sheet = { id: "sheet_1", title: "Manut AI books: Northlight Studio", tab: "Books",
       url: "https://docs.google.com/spreadsheets/d/sheet_1/edit" };
     expect(await google("/google/sheet", { id, claim: "not-the-claim", sheet }))
       .toEqual({ status: 409, body: { error: "claim_lost" } });
@@ -370,7 +370,7 @@ describe("the vault's Google operations", () => {
     expect((await status(owner)).connection).toEqual({ id, connectedAt: expect.any(String), state: "broken",
       broken: { at: expect.any(String), reason: "invalid_grant",
         words: "Google no longer lets Manut AI into your sheet: the access was removed or ran out. Connect Google again." },
-      sheet: { id: "sheet_1", title: "Manut AI books: Baan Mali", tab: "Books",
+      sheet: { id: "sheet_1", title: "Manut AI books: Northlight Studio", tab: "Books",
         url: "https://docs.google.com/spreadsheets/d/sheet_1/edit", appended: [] } });
     // Connecting again mends it, keeps the sheet, and makes the sheet the new connection's one resource.
     const mended = await connect(owner);

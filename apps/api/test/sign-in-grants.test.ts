@@ -22,7 +22,7 @@ const OPERATOR = { authorization: "Bearer test-key", "content-type": "applicatio
 const API = "https://api.manut.test";
 const SITE = "Shopee Seller Centre";
 const ORIGINS = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
-const USERNAME = "baan.mali@example.com";
+const USERNAME = "northlight@example.com";
 // Made up for each run and never a real password, so a search for it finds only what this file stored.
 const PASSWORD = `pw-${crypto.randomUUID()}`;
 const NEW_PASSWORD = `pw-new-${crypto.randomUUID()}`;

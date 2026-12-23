@@ -62,7 +62,7 @@ function recording(): { requests: ChatRequest[]; provider: ModelProvider } {
   } } };
 }
 
-async function chattingShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
+async function chattingShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);

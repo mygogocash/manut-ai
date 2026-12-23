@@ -68,7 +68,7 @@ test("owner changes tone, length and instructions with live samples, persists th
 test("helpers view the workspace's How Manut answers choices read-only with no editable controls", async ({ page }) => {
   await mock("mock.shops", {
     shops: [
-      { id: "pilot:own", name: "Baan Mali", owner: "Fon", role: "owner" },
+      { id: "pilot:own", name: "Northlight Studio", owner: "Fon", role: "owner" },
       { id: "pilot:helped", name: "Noi Photography", owner: "Noi", role: "helper" },
     ],
     current: "pilot:helped",

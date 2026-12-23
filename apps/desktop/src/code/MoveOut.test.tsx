@@ -34,12 +34,12 @@ const moveId = (p: MoveOutProps, id: string) => drawn(MoveOutView(p)).filter((e)
 
 afterEach(() => setLang("en"));
 
-/** Runs `fn` with a form whose one field reads `value`, as the browser's FormData would. */
-function withForm(value: string, fn: () => void) {
+/** Runs `fn` with a form whose fields read `values`, as the browser's FormData would. */
+function withForm(value: string | Record<string, string>, fn: () => void) {
   const real = globalThis.FormData;
   (globalThis as { FormData: unknown }).FormData = class {
-    get() {
-      return value;
+    get(key: string) {
+      return typeof value === "string" ? value : (value[key] ?? null);
     }
   };
   try {
@@ -78,12 +78,41 @@ describe("Move it out", () => {
   });
 
   it("says why it could not move, by the shell's word, and that a commit still asks once moved", () => {
-    expect(moveHtml(move({ why: "unsupported" }))).toContain("JavaScript, TypeScript, Ruby, or Python with import os");
+    expect(moveHtml(move({ why: "unsupported" }))).toContain('JavaScript, TypeScript, Ruby, Python with import os, Go with import &quot;os&quot;, .env, or JSON');
     expect(moveHtml(move({ why: "changed" }))).toContain("src/pay.ts changed after you were asked. Nothing was moved.");
     expect(moveHtml(move({ why: "keychain" }))).toContain("The key couldn&#x27;t be moved. src/pay.ts is as it was.");
     const done = moveHtml(move({ moved: "STRIPE_KEY" }));
     expect(done).toContain("Moved to this Mac&#x27;s keychain as STRIPE_KEY.");
     expect(done).toContain("a commit or push still asks");
+  });
+
+  it("shows multiple keys in one ask, submits all renamed variables together, and summarizes all moved names", () => {
+    const multiAsk = {
+      id: "m2",
+      file: ".env",
+      line: 1,
+      name: "STRIPE_KEY",
+      before: "STRIPE_KEY=••••",
+      after: "# STRIPE_KEY moved to keychain",
+      items: [
+        { line: 1, name: "STRIPE_KEY", before: "STRIPE_KEY=••••", after: "# STRIPE_KEY moved to keychain" },
+        { line: 2, name: "WEBHOOK_SECRET", before: "WEBHOOK_SECRET=••••", after: "# WEBHOOK_SECRET moved to keychain" },
+      ],
+    };
+    const p = move({ file: ".env", ask: multiAsk });
+    const html = moveHtml(p);
+    expect(html).toContain("Move 2 keys in .env into this Mac&#x27;s keychain?");
+    expect(html).toContain("Line 1 as STRIPE_KEY");
+    expect(html).toContain("Line 2 as WEBHOOK_SECRET");
+    expect(html).toContain("Move 2 out");
+    expect(moveId(p, "kit-move-item")).toHaveLength(2);
+    const form = moveId(p, "kit-move-name-form")[0];
+    withForm({ "name-0": "PAY_KEY", "name-1": "HOOK_KEY" }, () =>
+      (form.props.onSubmit as (e: unknown) => void)({ preventDefault() {}, currentTarget: {} }),
+    );
+    expect(p.onRename).toHaveBeenCalledWith(["PAY_KEY", "HOOK_KEY"]);
+    const done = moveHtml(move({ file: ".env", moved: ["PAY_KEY", "HOOK_KEY"] }));
+    expect(done).toContain("Moved 2 keys to this Mac&#x27;s keychain as PAY_KEY, HOOK_KEY.");
   });
 
   it("says it in Japanese too", () => {

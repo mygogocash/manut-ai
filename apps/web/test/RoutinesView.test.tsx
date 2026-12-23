@@ -947,7 +947,7 @@ describe("the Routines page in the console, over the practice world", () => {
       .toBe("Paused Morning brief. It will not run until it is resumed.");
     await waitFor(() => expect(within(rowWith("Morning brief")).getByText("Paused")).toBeTruthy());
     expect(within(section("Routines for Northlight Studio")).getByText("6 routines, 2 paused")).toBeTruthy();
-    expect((await api.listAudit("shop_baanmali", { limit: 1 })).entries[0]).toMatchObject({ action: "routine.paused", actor: { kind: "operator" },
+    expect((await api.listAudit("shop_northlight", { limit: 1 })).entries[0]).toMatchObject({ action: "routine.paused", actor: { kind: "operator" },
       subject: { routineId: "rt-sample-morning-brief" } });
   });
 
@@ -970,7 +970,7 @@ describe("the Routines page in the console, over the practice world", () => {
     await screen.findByRole("list", { name: LIST });
     // Another operator removes it after this page has read the list: the page's own removal is refused as not found, then the list is read again.
     const dialog = ask(REMOVE_MORNING, "Remove Morning brief?");
-    await api.removeRoutine({ tenant: "shop_baanmali", routineId: "rt-sample-morning-brief" });
+    await api.removeRoutine({ tenant: "shop_northlight", routineId: "rt-sample-morning-brief" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove Morning brief" }));
     expect((await screen.findByRole("alert")).textContent).toBe("That routine is already gone. The list was refreshed.");
     await waitFor(() => expect(rowsOf(LIST)).toHaveLength(5));

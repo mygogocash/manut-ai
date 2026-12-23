@@ -562,3 +562,184 @@ fn an_escape_pair_arriving_whole_after_a_handover_does_not_end_the_value() {
     assert!(!shown.contains("rest"), "{shown}");
     assert!(shown.ends_with("\" after\r\n"), "{shown}");
 }
+
+/// What `old` hands over: its flush (the last bytes the ring gets) and a successor resumed from the ring, with the
+/// scanner's place carried as the manifest carries it (item 205g).
+fn hand_over(old: &mut StreamMasker, ring: &mut Vec<u8>) -> StreamMasker {
+    ring.extend(old.flush());
+    let mut next = StreamMasker::resumed(ring);
+    if let Some(s) = old.scanning() {
+        next.resume_scanning(s);
+    }
+    next
+}
+
+/// Item 205g: a control sequence cut at a handover on a stream masker (used by a lane's stderr and a terminal's normal
+/// screen) is resumed in the successor so the sequence passes through intact without eating its terminator, transparent
+/// controls (SGR, UTF-8 C1 CSI, OSC 8) keep an open masked value masked, breaking controls end continuation, and an
+/// OSC's rest is never read or mangled as text.
+#[test]
+fn a_control_sequence_cut_at_a_handover_keeps_masking_and_sequence_bytes_intact() {
+    let t0 = Instant::now();
+    let body = Gen(0x205_900d_u64).body();
+    let key = format!("ghp_{}", &body[..36]);
+    let (head, tail) = key.split_at(16);
+
+    // 1. SGR colour sequence cut mid-secret (7-bit CSI, lone ESC before CSI, and UTF-8 C1 CSI), plus after a pending assignment.
+    let head_mask = "•".repeat(head.len());
+    let tail_mask = "•".repeat(tail.len());
+    for (before_seq, after_seq, want_all) in [
+        (
+            format!("err: {head}\x1b[3"),
+            format!("1m{tail} done\n"),
+            format!("err: {head_mask}\x1b[31m{tail_mask} done\n"),
+        ),
+        (
+            format!("err: {head}\x1b"),
+            format!("[31m{tail} done\n"),
+            format!("err: {head_mask}\x1b[31m{tail_mask} done\n"),
+        ),
+        (
+            format!("err: {head}\u{9b}3"),
+            format!("1m{tail} done\n"),
+            format!("err: {head_mask}\u{9b}31m{tail_mask} done\n"),
+        ),
+        (
+            format!("err: password=\x1b[3"),
+            format!("1m{tail} done\n"),
+            format!("err: password=\x1b[31m{tail_mask} done\n"),
+        ),
+    ] {
+        let mut old = StreamMasker::new();
+        let mut ring = old.feed(before_seq.as_bytes(), t0);
+        let carried = old.scanning().expect("inside a control sequence");
+        assert!(records::valid_scanning(&carried));
+        let mut next = hand_over(&mut old, &mut ring);
+        let mut more = next.feed(after_seq.as_bytes(), t0);
+        more.extend(next.flush());
+        let all = [ring.as_slice(), &more].concat();
+        let shown = String::from_utf8(all).expect("masked output is UTF-8");
+        assert!(
+            !shown.contains(&tail[..8]) && !shown.contains(&tail[8..16]),
+            "the secret tail leaked after cut sequence: {shown:?}"
+        );
+        assert_eq!(shown, want_all, "masked output or control sequence bytes changed across handover");
+    }
+
+    // 2. A breaking CSI cut right after a masked head completes intact and ends the open value continuation.
+    let mut old = StreamMasker::new();
+    let mut ring = old.feed(format!("err: password={head}\x1b[2").as_bytes(), t0);
+    assert_eq!(
+        old.scanning().map(|s| (s.state, s.sequence)),
+        Some((State::Csi, Some("2".into())))
+    );
+    let mut next = hand_over(&mut old, &mut ring);
+    let mut more = next.feed(b"Kvisible_after\n", t0);
+    more.extend(next.flush());
+    let all = [ring.as_slice(), &more].concat();
+    let shown = String::from_utf8_lossy(&all);
+    assert!(all.windows(4).any(|w| w == b"\x1b[2K"), "breaking CSI was broken: {shown:?}");
+    assert!(shown.ends_with("\x1b[2Kvisible_after\n"), "text after breaking CSI was over-masked: {shown:?}");
+
+    // 3. An OSC 8 hyperlink cut mid-secret (or cut between ESC and `\` of its 7-bit ST) carries no payload, passes its
+    //    rest unchanged, and keeps the secret's tail masked.
+    for (before_end, after_start, want_state, want_seq) in [
+        (b"".as_slice(), b"/rest\x07".as_slice(), State::Osc, None),
+        (b"".as_slice(), b"/rest\x1b\\".as_slice(), State::Osc, None),
+        (b"/rest\x1b".as_slice(), b"\\".as_slice(), State::Escape, Some("")),
+    ] {
+        let mut old = StreamMasker::new();
+        let before = [format!("err: {head}\x1b]8;;https://example.invalid/part").as_bytes(), before_end].concat();
+        let mut ring = old.feed(&before, t0);
+        let carried = old.scanning().expect("inside an OSC or its ST");
+        assert_eq!((carried.state, carried.sequence.as_deref()), (want_state, want_seq), "OSC payload must not cross");
+        let mut next = hand_over(&mut old, &mut ring);
+        let rest = [after_start, tail.as_bytes(), b" done\n"].concat();
+        let mut more = next.feed(&rest, t0);
+        more.extend(next.flush());
+        let all = [ring.as_slice(), &more].concat();
+        let shown = String::from_utf8_lossy(&all);
+        assert!(!shown.contains(&tail[..8]) && !shown.contains(&tail[8..16]), "tail leaked after OSC 8: {shown:?}");
+        let end_seq = [before_end, after_start].concat();
+        assert!(all.windows(end_seq.len()).any(|w| w == end_seq), "OSC end mangled: {shown:?}");
+        assert!(shown.ends_with(" done\n"), "plain text after OSC 8 lost: {shown:?}");
+    }
+
+    // 4. An OSC cut before its terminator never lets the successor read or mask the OSC's remaining bytes as text,
+    //    and once the OSC ends the next secret in text is still masked.
+    let mut old = StreamMasker::new();
+    let mut ring = old.feed(b"info\n\x1b]0;my-title-", t0);
+    assert_eq!(old.scanning().map(|s| (s.state, s.sequence)), Some((State::Osc, None)));
+    let mut next = hand_over(&mut old, &mut ring);
+    let mut more = next.feed(format!("password=inside_osc\x07failed with {key}\n").as_bytes(), t0);
+    more.extend(next.flush());
+    let all = [ring.as_slice(), &more].concat();
+    let shown = String::from_utf8_lossy(&all);
+    assert!(
+        shown.contains("\x1b]0;my-title-password=inside_osc\x07"),
+        "the rest of the OSC was read as text or mangled: {shown:?}"
+    );
+    assert!(!shown.contains(&body[..12]), "the key after the OSC was not masked: {shown:?}");
+
+    // 5. A private key block line followed by an unfinished CSI stays in the block across a handover.
+    let mut old = StreamMasker::new();
+    let mut ring = old.feed(b"-----BEGIN PRIVATE KEY-----\nYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=\n\x1b[3", t0);
+    let mut next = hand_over(&mut old, &mut ring);
+    let mut more = next.feed(b"1mbW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt\nplain text\n", t0);
+    more.extend(next.flush());
+    let all = [ring.as_slice(), &more].concat();
+    let shown = String::from_utf8_lossy(&all);
+    assert!(!shown.contains("bW5vcHFy"), "key block body leaked after cut CSI: {shown:?}");
+    assert!(all.windows(5).any(|w| w == b"\x1b[31m"), "CSI corrupted in key block: {shown:?}");
+    assert!(shown.ends_with("plain text\n"), "{shown:?}");
+}
+
+/// Item 205g: `StreamMasker::scanning` emits no text or payload, sanitizes non-ASCII CSI bytes so a manifest is never
+/// poisoned, and `StreamMasker::resume_scanning` ignores invalid snapshots fail-closed.
+#[test]
+fn stream_scanning_carries_no_text_sanitizes_bad_csi_bytes_and_ignores_invalid_snapshots() {
+    let t0 = Instant::now();
+    // In Ground state (including a half-read UTF-8 character), nothing is carried.
+    let mut m = StreamMasker::new();
+    m.feed(b"hello world\xc3", t0);
+    assert!(m.scanning().is_none());
+
+    // A malformed CSI containing a non-ASCII byte drops its buffer to `None` so `valid_scanning` always holds.
+    let mut m = StreamMasker::new();
+    let mut ring = m.feed("\x1b[?200é".as_bytes(), t0);
+    let carried = m.scanning().expect("still inside CSI");
+    assert_eq!((carried.state, carried.sequence.as_deref()), (State::Csi, None));
+    assert!(records::valid_scanning(&carried));
+    let mut next = hand_over(&mut m, &mut ring);
+    let mut more = next.feed(b"hplain\n", t0);
+    more.extend(next.flush());
+    assert_eq!(more, b"hplain\n");
+
+    // Device strings drop their payload just as OSC sequences do.
+    let mut m = StreamMasker::new();
+    m.feed(b"\x1bPsecret-dcs-payload", t0);
+    assert_eq!(m.scanning().map(|s| (s.state, s.sequence)), Some((State::String, None)));
+
+    // Invalid snapshots are ignored fail-closed, leaving the masker in Ground text mode.
+    let snap = |state, sequence: Option<&str>| ScannerSnapshot {
+        state,
+        sequence: sequence.map(str::to_owned),
+        utf8_remaining: 0,
+        utf8_lead: 0,
+    };
+    for bad in [
+        snap(State::Ground, None),
+        snap(State::Osc, Some("0;title")),
+        snap(State::String, Some("q")),
+        snap(State::Csi, Some("hunter2")),
+        snap(State::Csi, Some(&"1".repeat(257))),
+        ScannerSnapshot { utf8_remaining: 1, utf8_lead: 0xe2, ..snap(State::Csi, Some("")) },
+        ScannerSnapshot { utf8_remaining: 0, utf8_lead: 0xe2, ..snap(State::Csi, Some("")) },
+    ] {
+        assert!(!records::valid_scanning(&bad), "{bad:?}");
+        let mut m = StreamMasker::new();
+        m.resume_scanning(bad);
+        assert_eq!(m.feed(b"plain", t0), b"", "held as text, not passed through as a sequence");
+        assert_eq!(m.flush(), b"plain");
+    }
+}

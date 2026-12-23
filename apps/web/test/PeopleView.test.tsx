@@ -18,11 +18,11 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
+  { tenant: "shop_northlight", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_northlight", consent: false },
   { tenant: "shop_sabaitea", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
-const BAAN_MALI = "shop_baanmali";
+const NORTHLIGHT = "shop_northlight";
 const PEOPLE = "Northlight Studio's people";
 const NOTES = "Notes passed on to Northlight Studio's owner";
 
@@ -31,7 +31,7 @@ function fakeApi(operatorKey?: () => string | null) {
   return createFakeApi({ ...(operatorKey ? { operatorKey } : {}), now: () => NOW, webOrigin: "https://web.test" });
 }
 
-function peopleView(api: PilotApi = fakeApi(), shops: Shop[] = SHOPS, tenant: string | null = BAAN_MALI, onForget = () => {}) {
+function peopleView(api: PilotApi = fakeApi(), shops: Shop[] = SHOPS, tenant: string | null = NORTHLIGHT, onForget = () => {}) {
   renderWithApi(<PeopleView shops={shops} tenant={tenant} onForget={onForget} />, api);
   return api;
 }
@@ -335,7 +335,7 @@ describe("inviting a helper", () => {
     fireEvent.click(submit);
 
     const ready = await screen.findByRole("region", { name: "The invite for Kai is ready." });
-    expect(create).toHaveBeenCalledWith({ tenant: BAAN_MALI, name: "Kai", identity: { kind: "email", address: "Kai@Sabai.example" } });
+    expect(create).toHaveBeenCalledWith({ tenant: NORTHLIGHT, name: "Kai", identity: { kind: "email", address: "Kai@Sabai.example" } });
     const link = within(ready).getByLabelText("Invite link") as HTMLInputElement;
     expect(link.readOnly).toBe(true);
     expect(link.value).toMatch(/^https:\/\/web\.test\/join\/practice-inv-\d+$/);
@@ -362,7 +362,7 @@ describe("inviting a helper", () => {
     fill(name, contact, "Nok", "  Nok.Line  ");
     fireEvent.click(submit);
     await screen.findByRole("region", { name: "The invite for Nok is ready." });
-    expect(create).toHaveBeenCalledWith({ tenant: BAAN_MALI, name: "Nok", identity: { kind: "line", id: "Nok.Line" } });
+    expect(create).toHaveBeenCalledWith({ tenant: NORTHLIGHT, name: "Nok", identity: { kind: "line", id: "Nok.Line" } });
   });
 
   it("copies the link, says so, and says when the browser would not copy it", async () => {
@@ -401,7 +401,7 @@ describe("inviting a helper", () => {
     await refusal("Kai", "kai@", "Write a LINE ID, or an email address like name@example.com.");
     expect(rowsOf(PEOPLE)).toHaveLength(3);
     // No invite was made: the sample's four are Tum's (cancelled), Ice's and Mint's (used) and Beam's (waiting).
-    expect((await api.getPeople(BAAN_MALI)).invites.map((invite) => invite.id)).toEqual(["inv-tum", "inv-ice", "inv-mint", "inv-beam"]);
+    expect((await api.getPeople(NORTHLIGHT)).invites.map((invite) => invite.id)).toEqual(["inv-tum", "inv-ice", "inv-mint", "inv-beam"]);
     // A right answer then goes through, and the old refusal is gone.
     fill(name, contact, "Kai", "kai@sabai.example");
     fireEvent.click(submit);
@@ -448,11 +448,11 @@ describe("cancelling an invite", () => {
     await screen.findByRole("list", { name: PEOPLE });
     fireEvent.click(within(rowWith("Beam")).getByRole("button", { name: "Cancel invite" }));
     expect((await within(who()).findByRole("status")).textContent).toBe("The invite for Beam was cancelled.");
-    expect(revoke).toHaveBeenCalledWith({ tenant: BAAN_MALI, inviteId: "inv-beam" });
+    expect(revoke).toHaveBeenCalledWith({ tenant: NORTHLIGHT, inviteId: "inv-beam" });
     await waitFor(() => expect(rowsOf(PEOPLE)).toHaveLength(2));
     expect(within(who()).getByText("2 people")).toBeTruthy();
     expect(screen.queryByText(/Send this link yourself/)).toBeNull();
-    expect((await api.getPeople(BAAN_MALI)).invites.find((invite) => invite.id === "inv-beam")?.status).toBe("revoked");
+    expect((await api.getPeople(NORTHLIGHT)).invites.find((invite) => invite.id === "inv-beam")?.status).toBe("revoked");
   });
 
   it("says the list moved on when the invite is already gone or already used, and reads the list again", async () => {
@@ -518,7 +518,7 @@ describe("removing a helper", () => {
 
     expect((await within(who()).findByRole("status")).textContent)
       .toBe("Mint was removed and signed out on every device. Their cover has ended.");
-    expect(remove).toHaveBeenCalledWith({ tenant: BAAN_MALI, helperId: "helper-mint" });
+    expect(remove).toHaveBeenCalledWith({ tenant: NORTHLIGHT, helperId: "helper-mint" });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(rowsOf(PEOPLE)).toHaveLength(2));
     expect(within(who()).getByText("1 person, 1 invited")).toBeTruthy();
@@ -594,7 +594,7 @@ describe("cover while the owner is away", () => {
 
     const said = () => within(cover()).getAllByRole("status").map((box) => box.textContent);
     await waitFor(() => expect(said()).toContain("Mint covers messages until Friday 4 December."));
-    expect(set).toHaveBeenCalledWith({ tenant: BAAN_MALI, helperId: "helper-mint", until: "2026-12-04T16:59:59.000Z" });
+    expect(set).toHaveBeenCalledWith({ tenant: NORTHLIGHT, helperId: "helper-mint", until: "2026-12-04T16:59:59.000Z" });
     await waitFor(() => expect(said()).toContain("You are away until Friday 4 December. Mint is covering messages."));
     expect(said()).not.toContain("You are away until Friday 27 November. Mint is covering messages.");
   });
@@ -605,7 +605,7 @@ describe("cover while the owner is away", () => {
     await screen.findByRole("list", { name: PEOPLE });
     fireEvent.click(within(cover()).getByRole("button", { name: "End cover" }));
     await waitFor(() => expect(within(cover()).getByRole("status").textContent).toBe("The cover has ended."));
-    expect(clear).toHaveBeenCalledWith({ tenant: BAAN_MALI });
+    expect(clear).toHaveBeenCalledWith({ tenant: NORTHLIGHT });
     await waitFor(() => expect(within(cover()).getByText("Nobody is covering. Choose a helper and a day to let them approve messages while Fon is away."))
       .toBeTruthy());
     expect(within(cover()).queryByRole("button", { name: "End cover" })).toBeNull();
@@ -712,7 +712,7 @@ describe("the owner's account on the owner's row", () => {
     peopleView(fakeApi(), SHOPS, SABAI_TEA);
     await screen.findByRole("list", { name: SABAI_PEOPLE });
     fireEvent.change(screen.getByLabelText("Link code"), { target: { value: "7K0M" } });
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: BAAN_MALI } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: NORTHLIGHT } });
     await screen.findByRole("list", { name: PEOPLE });
     expect(within(rowWith("Fon")).getByText("Linked to the owner's account on 12 November")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: SABAI_TEA } });
@@ -778,7 +778,7 @@ describe("linking the owner's account", () => {
     await within(who("Willow Tutoring")).findByRole("status");
     expect(send).toHaveBeenCalledTimes(1);
     // Fon's code, tried on Northlight Studio through the API, links nothing new: it answers the link it has.
-    expect(await api.linkOwner({ tenant: BAAN_MALI, code: fon })).toMatchObject({ ownerAccount: { id: "owner-fon" } });
+    expect(await api.linkOwner({ tenant: NORTHLIGHT, code: fon })).toMatchObject({ ownerAccount: { id: "owner-fon" } });
   });
 
   it("explains a code nobody made or that was used, and keeps what was typed to fix", async () => {
@@ -920,7 +920,7 @@ describe("unlinking the owner's account", () => {
       .getByRole("button", { name: "Unlink Fon's account" }));
 
     expect((await within(who()).findByRole("status")).textContent).toBe("Unlinked. 2 sessions ended.");
-    expect(unlink).toHaveBeenCalledWith({ tenant: BAAN_MALI });
+    expect(unlink).toHaveBeenCalledWith({ tenant: NORTHLIGHT });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(within(rowWith("Fon")).getByText("Not linked to an account yet")).toBeTruthy());
     expect(within(rowWith("Fon")).queryByRole("button", { name: "Unlink" })).toBeNull();

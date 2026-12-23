@@ -32,8 +32,8 @@ const PASSWORD = `pw-given-${crypto.randomUUID()}`;
 const NEW_PASSWORD = `pw-typed-again-${crypto.randomUUID()}`;
 const SITE = "Shopee Seller Centre";
 const ORIGINS = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
-const USERNAME = "baan.mali@example.com";
-const OTHER_USERNAME = "orders@baanmali.example";
+const USERNAME = "northlight@example.com";
+const OTHER_USERNAME = "orders@northlight.example";
 /// An address the password was never given for: where someone holding a stolen session would want it typed.
 const ELSEWHERE = "https://seller-centre.attacker.example";
 

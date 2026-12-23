@@ -1,21 +1,23 @@
-// Switching a running chat to its terminal and back keeps its conversation for Claude Code and Codex (item 258): the chat's process
-// stops, the terminal view continues the same conversation id, and coming back restarts the chat on it. Every other agent's terminal
-// starts fresh and its chat is left running as it was, which the toggle's tooltip says (`terminalNote`).
+// Switching a running chat to its terminal and back keeps its conversation for Claude Code, Codex, OpenCode, Grok and
+// Gemini CLI (items 258, 258d): the chat's process stops, the terminal view continues the same conversation id, and coming
+// back restarts the chat on it. Every other agent's terminal starts fresh and its chat is left running as it was, which
+// the toggle's tooltip says (`terminalNote`).
 import { beforeEach, expect, test, vi } from "vitest";
 import { createStore, type BridgeLike } from "../state/store";
 import { createSessions } from "./sessions";
 import { terminalNote, type AgentId } from "./agents";
-import { SWITCH_KEEPS } from "./sessionPure";
+import { SWITCH_KEEPS, terminalResumeId } from "./sessionPure";
 import type { ChatEvent, SessionHost } from "./host";
 import { t } from "../i18n";
 
 const UUID = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
+const OPENCODE_ID = "ses_e34e28c01ffeKlpLA61p3XV1cy";
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 beforeEach(() => {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 });
 
-async function setup(agent: AgentId) {
+async function setup(agent: AgentId, sessionId: string | null = UUID) {
   const sinks: ((e: ChatEvent) => void)[] = [];
   const chatStart = vi.fn(async (...[_a, _cwd, on]: Parameters<SessionHost["chatStart"]>) => { sinks.push(on); return sinks.length; });
   const chatClose = vi.fn(async () => {});
@@ -27,7 +29,7 @@ async function setup(agent: AgentId) {
   await ss.loadAgents();
   const id = ss.draftChat(agent, "/w/project");
   await ss.start(id, "hello");
-  sinks[0]({ event: "session.info", agent_session: UUID });
+  if (sessionId !== null) sinks[0]({ event: "session.info", agent_session: sessionId });
   const row = () => ss.getState().list.find((r) => r.id === id)!;
   return { ss, id, row, chatStart, chatClose, chatInput, sinks, store };
 }
@@ -86,8 +88,48 @@ test("a second Terminal click while the first close is pending does nothing, so 
   expect(s.chatClose).toHaveBeenCalledTimes(1);
 });
 
+test.each<[AgentId, string]>([
+  ["opencode", OPENCODE_ID],
+  ["grok", UUID],
+  ["gemini", UUID],
+])("%s stops its chat for its terminal, keeps its conversation id for the terminal, and restarts the chat on it when coming back (item 258d)", async (agent, sid) => {
+  const s = await setup(agent, sid);
+  expect(s.row().agentSession).toBe(sid);
+  expect(terminalResumeId(agent, s.row().agentSession, true)).toBe(sid);
+  expect(terminalResumeId(agent, s.row().agentSession, false)).toBeUndefined();
+  s.chatStart.mockClear();
+  await s.ss.setView(s.id, "terminal");
+  expect(s.row().view).toBe("terminal");
+  expect(s.chatClose).toHaveBeenCalledTimes(1);
+  await s.ss.setView(s.id, "chat");
+  expect(s.row().view).toBe("chat");
+  expect(s.chatStart).toHaveBeenCalledTimes(1);
+  expect(s.chatStart.mock.calls[0][3]).toBe(sid);
+});
+
+test.each<[AgentId, string]>([
+  ["opencode", OPENCODE_ID],
+  ["grok", UUID],
+  ["gemini", UUID],
+])("%s without a conversation id yet leaves its chat running and returns to it without starting a second chat if the id arrives meanwhile", async (agent, sid) => {
+  const s = await setup(agent, null);
+  expect(s.row().agentSession).toBeUndefined();
+  expect(terminalResumeId(agent, s.row().agentSession, true)).toBeUndefined();
+  s.chatStart.mockClear();
+  await s.ss.setView(s.id, "terminal");
+  expect(s.row().view).toBe("terminal");
+  expect(s.chatClose).not.toHaveBeenCalled();
+  // The chat stayed running and reports its conversation id while the fresh terminal is open.
+  s.sinks[0]({ event: "session.info", agent_session: sid });
+  expect(s.row().agentSession).toBe(sid);
+  await s.ss.setView(s.id, "chat");
+  expect(s.row().view).toBe("chat");
+  expect(s.chatStart).not.toHaveBeenCalled();
+});
+
 test("an agent whose CLI was not confirmed to resume keeps its chat running and starts its terminal fresh", async () => {
-  const s = await setup("grok");
+  const s = await setup("omp");
+  expect(terminalResumeId("omp", s.row().agentSession, true)).toBeUndefined();
   s.chatStart.mockClear();
   await s.ss.setView(s.id, "terminal");
   expect(s.row().view).toBe("terminal");
@@ -97,12 +139,18 @@ test("an agent whose CLI was not confirmed to resume keeps its chat running and 
 });
 
 test("the toggle's words say which agents keep the conversation and which cannot", () => {
-  expect([...SWITCH_KEEPS]).toEqual(["claude", "codex"]);
+  expect([...SWITCH_KEEPS]).toEqual(["claude", "codex", "opencode", "grok", "gemini"]);
   expect(terminalNote("codex", true)).toBe(t("ss.termCodex"));
   expect(terminalNote("codex", true)).toMatch(/continuing this conversation/);
   // a Codex chat with no thread yet has nothing to continue
   expect(terminalNote("codex", false)).toMatch(/starts codex fresh|starts Codex fresh/i);
-  expect(terminalNote("grok")).toMatch(/fresh/);
+  expect(terminalNote("opencode", true)).toMatch(/continuing this conversation \(--session\)/);
+  expect(terminalNote("opencode", false)).toMatch(/starts OpenCode fresh/i);
+  expect(terminalNote("grok", true)).toMatch(/continuing this conversation \(--resume\)/);
+  expect(terminalNote("grok", false)).toMatch(/starts Grok fresh/i);
+  expect(terminalNote("gemini", true)).toMatch(/continuing this conversation \(--resume\)/);
+  expect(terminalNote("gemini", false)).toMatch(/starts gemini fresh/i);
+  expect(terminalNote("omp")).toMatch(/fresh/);
 });
 
 // CodeRabbit on #526: while a close waits the process is out of `procs`, and its events were dropped.

@@ -150,7 +150,7 @@ describe("the Audit page's names for the owner's people", () => {
   const read = () => rows("Northlight Studio's audit log");
 
   it("names Mint and Beam as the owner named them, in the sample workspace's log, while the ids stay under each entry", async () => {
-    renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_baanmali" }, SHOPS[1]!]} tenant="shop_baanmali" onForget={() => {}} />,
+    renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_northlight" }, SHOPS[1]!]} tenant="shop_northlight" onForget={() => {}} />,
       fakeApi());
     await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     await showEveryEntry();
@@ -170,8 +170,8 @@ describe("the Audit page's names for the owner's people", () => {
 
   it("keeps a removed helper's name on what they did, and names the one who was removed", async () => {
     const api = fakeApi();
-    await api.removeHelper({ tenant: "shop_baanmali", helperId: "helper-mint" });
-    renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_baanmali" }]} tenant="shop_baanmali" onForget={() => {}} />, api);
+    await api.removeHelper({ tenant: "shop_northlight", helperId: "helper-mint" });
+    renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_northlight" }]} tenant="shop_northlight" onForget={() => {}} />, api);
     await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     await waitFor(() => expect(read().some((row) => row.includes("An operator (no Access identity) removed Mint."))).toBe(true));
     expect(read().some((row) => row.includes("Mint passed a request on to Fon."))).toBe(true);

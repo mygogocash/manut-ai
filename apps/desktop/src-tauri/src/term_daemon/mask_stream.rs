@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use unicode_width::UnicodeWidthChar;
 
+use super::records;
 use super::scanner::{ControlSequence, ControlSequenceScanner, ScannerSnapshot, State};
 use crate::mask;
 
@@ -59,6 +60,10 @@ pub struct StreamMasker {
     events: Vec<ControlSequence>,
     /// Whether a flush already handed on the start of the sequence being read, so its other bytes follow at once.
     run_sent: bool,
+    /// Whether a handover resumed inside an OSC or bare ESC whose payload did not cross (item 205g): an OSC's normal
+    /// terminator (BEL, C1 ST, or 7-bit ST even when cut between ESC and `\`) cannot tell an OSC 8 hyperlink from
+    /// another OSC, so an open masked value stays masked across that terminator rather than leaking.
+    resumed_st: Option<State>,
     /// A UTF-8 character being read in text, and whether a flush already handed on its start.
     ch: Vec<u8>,
     ch_sent: bool,
@@ -99,6 +104,7 @@ impl StreamMasker {
             run: Vec::new(),
             events: Vec::new(),
             run_sent: false,
+            resumed_st: None,
             ch: Vec::new(),
             ch_sent: false,
             block: false,
@@ -110,11 +116,11 @@ impl StreamMasker {
         }
     }
 
-    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's line state does
-    /// not travel (only its scanner's place inside a control sequence does, item 205f), so what the ring's last line shows is
-    /// read for it: a line of only `•` is taken for a key block's row, so
-    /// the body rows after it are masked as one, and an unended line that ends in `•` is taken for a value still arriving,
-    /// so what follows it up to a space or a quote stays masked. This hides more than it must, never less.
+    /// A masker for a terminal or a lane's stderr adopted in a handover, from the masked bytes its ring holds. The
+    /// predecessor's line state does not travel (only its scanner's place inside a control sequence does, items 205f
+    /// and 205g), so what the ring's last line shows is read for it: a line of only `•` is taken for a key block's row,
+    /// so the body rows after it are masked as one, and an unended line that ends in `•` is taken for a value still
+    /// arriving, so what follows it up to a space or a quote stays masked. This hides more than it must, never less.
     pub fn resumed(replay: &[u8]) -> Self {
         let mut m = Self::new();
         let tail = &replay[replay.len().saturating_sub(CONTEXT_MAX)..];
@@ -142,9 +148,31 @@ impl StreamMasker {
         m
     }
 
-    /// The predecessor stopped inside a control sequence whose start its flush handed to the page (item 205f): the scanner
-    /// is put where it stood, so the sequence's rest is passed on as it comes and is never read as text.
-    pub(super) fn resume_scanning(&mut self, s: ScannerSnapshot) {
+    /// Where the stream's bytes stand inside a control sequence, for a handover (item 205g); none in text. Only a CSI's
+    /// or an escape's parameter and intermediate bytes (0x20 to 0x3f, at most 256) go with it, which hold no text; an
+    /// OSC's or a device string's payload stays here, and any sequence carrying other bytes drops its buffer so the
+    /// carried snapshot always satisfies [`records::valid_scanning`]. A character half read is not carried: the masker
+    /// never hands its start on, so the reader never had it.
+    pub fn scanning(&self) -> Option<ScannerSnapshot> {
+        let s = self.scanner.snapshot();
+        let sequence = match s.state {
+            State::Ground => return None,
+            State::Csi | State::Escape => s
+                .sequence
+                .filter(|seq| seq.len() <= 256 && seq.bytes().all(|b| (0x20..=0x3f).contains(&b))),
+            State::Osc | State::String => None,
+        };
+        Some(ScannerSnapshot { state: s.state, sequence, utf8_remaining: 0, utf8_lead: 0 })
+    }
+
+    /// The predecessor stopped inside a control sequence whose start its flush handed on (items 205f and 205g): the
+    /// scanner is put where it stood, so the sequence's rest is passed on as it comes and is never read as text. A state
+    /// that is not [`records::valid_scanning`] is ignored, and the masker reads on from text.
+    pub fn resume_scanning(&mut self, s: ScannerSnapshot) {
+        if !records::valid_scanning(&s) {
+            return;
+        }
+        self.resumed_st = matches!(s.state, State::Osc | State::Escape).then_some(s.state);
         self.scanner.restore(s);
         self.run_sent = true;
     }
@@ -280,7 +308,16 @@ impl StreamMasker {
 
     /// A control sequence has ended.
     fn run_end(&mut self, out: &mut Vec<u8>) {
-        let transparent = transparent(&self.events);
+        let is_st = matches!(self.events.as_slice(), [ControlSequence::Escape(e, b'\\')] if e.is_empty());
+        // A resumed OSC carries no payload across handover, so its end (BEL, C1 ST, or 7-bit ST even if the handover
+        // cut between ESC and `\`) cannot prove it was not an OSC 8 hyperlink; keeping an already-open continuation
+        // hides more, never less.
+        let osc_end = match self.resumed_st.take() {
+            Some(State::Osc) => self.events.is_empty() || is_st,
+            Some(State::Escape) => is_st,
+            _ => false,
+        };
+        let transparent = transparent(&self.events) || osc_end;
         self.events.clear();
         let bytes = std::mem::take(&mut self.run);
         if std::mem::replace(&mut self.run_sent, false) {
@@ -568,10 +605,23 @@ fn quote_end_one(text: &str, quote: Option<char>, esc: bool) -> (Option<usize>, 
     (None, escaped)
 }
 
-/// A CSI or OSC sequence, to leave out of a ring's text when its last line is read.
+/// Complete control sequences and any unfinished control sequence at the end of a ring's text (items 205f and 205g),
+/// so a sequence cut at a handover does not hide a trailing mask cell or pending assignment on the ring's last line.
 fn ansi_controls() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?").expect("controls"))
+    RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"\x1b\[[\x20-\x3f]*[@-~]",
+            r"|\x1b\][^\x07\x1b\u{9c}]*(?:\x07|\x1b\\|\u{9c})?",
+            r"|\x1b[PX^_][^\x1b\u{9c}]*(?:\x1b\\|\u{9c})?",
+            r"|\x1b(?:\[[^\x40-\x7e\x18\x1a\x1b]*|[\x20-\x2f]*)$",
+            r"|\u{9b}[\x20-\x3f]*[@-~]",
+            r"|\u{9b}[^\x40-\x7e\x18\x1a\x1b\u{9c}]*$",
+            r"|\u{9d}[^\x07\x1b\u{9c}]*(?:\x07|\x1b\\|\u{9c})?",
+            r"|[\u{90}\u{98}\u{9e}\u{9f}][^\x1b\u{9c}]*(?:\x1b\\|\u{9c})?",
+        ))
+        .expect("controls")
+    })
 }
 
 /// Whether a control sequence's events are a transparent control: SGR (`CSI ... m`) or an OSC 8 hyperlink, ended by BEL

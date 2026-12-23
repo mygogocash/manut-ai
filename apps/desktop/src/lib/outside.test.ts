@@ -141,11 +141,11 @@ describe("a plain notice", () => {
 describe("the two alerts quiet hours never silence", () => {
   // A live page that stopped working has no source in the app yet: only its mapping is here. A sign-in to the person's own
   // account has none either; a helper's new device has one, below.
-  const down: Outside = { kind: "page_down", page: "baanmali.shop" };
+  const down: Outside = { kind: "page_down", page: "northlight.example" };
   const device: Outside = { kind: "new_device", device: "Chrome on Windows" };
 
   it("a stopped page names the page and rings", () => {
-    expect(presentOutside(down, ctx())).toMatchObject({ title: "A live page stopped working", body: "baanmali.shop is not working.", sound: true });
+    expect(presentOutside(down, ctx())).toMatchObject({ title: "A live page stopped working", body: "northlight.example is not working.", sound: true });
     expect(presentOutside({ kind: "page_down" }, ctx())!.body).toBe("One of your live pages is not working.");
   });
   it("a new sign-in names the device and rings", () => {
@@ -163,7 +163,7 @@ describe("the two alerts quiet hours never silence", () => {
     for (const src of [down, device]) {
       const s = presentOutside(src, ctx({ hideDetails: true }))!;
       expect(s).toMatchObject({ title: "Manut AI", body: "Something needs you." });
-      expect(JSON.stringify(s)).not.toMatch(/baanmali|Chrome/);
+      expect(JSON.stringify(s)).not.toMatch(/northlight|Chrome/);
     }
   });
   it("say what notify-rules says, in English", () => {

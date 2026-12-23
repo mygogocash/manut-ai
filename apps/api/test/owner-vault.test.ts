@@ -34,7 +34,7 @@ const PASSWORD = `pw-old-${crypto.randomUUID()}`;
 const NEW_PASSWORD = `pw-new-${crypto.randomUUID()}`;
 const SITE = "Shopee Seller Centre";
 const ORIGINS = ["https://seller.shopee.co.th"];
-const USERNAME = "baan.mali@example.com";
+const USERNAME = "northlight@example.com";
 
 type SignIn = { id: string; site: string; origins: string[]; username: string; members: string[];
   state: "working" | "broken"; passwordSet: boolean; passwordSetAt: string; brokenAt: string | null;
@@ -120,11 +120,11 @@ function everyRoute(signInId: string, outpostId: string): [string, string, unkno
   return [
     ["GET", "/v1/vault/sign-ins", undefined],
     ["POST", "/v1/vault/sign-ins", { site: "Carrier portal", origins: ["https://track.carrier.example"],
-      username: "baan.mali", password: NEW_PASSWORD, members: ["nam"] }],
+      username: "northlight", password: NEW_PASSWORD, members: ["nam"] }],
     ["POST", "/v1/vault/sign-ins/password", { signInId, password: NEW_PASSWORD }],
     ["POST", "/v1/vault/sign-ins/members", { signInId, members: ["kit"] }],
     ["POST", "/v1/vault/sign-ins/rename", { signInId, site: "Carrier portal" }],
-    ["POST", "/v1/vault/sign-ins/change", { signInId, origins: ["https://track.carrier.example"], username: "baan.mali",
+    ["POST", "/v1/vault/sign-ins/change", { signInId, origins: ["https://track.carrier.example"], username: "northlight",
       password: NEW_PASSWORD }],
     ["POST", "/v1/vault/sign-ins/change", { signInId, origins: [ORIGINS[0]], username: USERNAME, password: null }],
     ["POST", "/v1/vault/sign-ins/remove", { signInId }],
@@ -501,7 +501,7 @@ describe("the owner renaming and removing an outpost", () => {
     const signInB = await addSignIn(b.tenant);
     const { outpost: outpostB, credential: credentialB } = await addOutpost(b.tenant);
 
-    // Baan Mali's session names Baan Mali, so Ran Pa Noi's records are not there for it.
+    // Northlight Studio's session names Northlight Studio, so Ran Pa Noi's records are not there for it.
     expect(await changePassword(atA.headers, { signInId: signInB.id, password: NEW_PASSWORD }))
       .toEqual({ status: 404, body: { error: "sign_in_not_found" } });
     expect(await rename(atA.headers, { outpostId: outpostB.id, name: "Mine now" }))

@@ -366,17 +366,17 @@ describe("the rules that do not bend", () => {
 
 describe("the workspace switcher and the budget (item 344a)", () => {
   const options = [
-    { id: "shop_a", name: "Baan Mali" },
+    { id: "shop_a", name: "Northlight Studio" },
     { id: "shop_b", name: "Khao Soi Nimman" },
   ];
 
   it("lists the person's workspaces with the current one checked, and choosing another changes only that", () => {
     const choose = vi.fn();
-    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    draw({ person: { name: "Fon", workspace: "Northlight Studio" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
     const group = screen.getByTestId("settings-workspaces");
     expect(group.getAttribute("role")).toBe("radiogroup");
     const radios = within(group).getAllByRole("radio");
-    expect(radios.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["Baan Mali", "true"], ["Khao Soi Nimman", "false"]]);
+    expect(radios.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["Northlight Studio", "true"], ["Khao Soi Nimman", "false"]]);
     fireEvent.click(radios[0]!);
     expect(choose).not.toHaveBeenCalled();
     fireEvent.click(radios[1]!);
@@ -388,7 +388,7 @@ describe("the workspace switcher and the budget (item 344a)", () => {
 
   it("answers the arrow keys like a radio group: the next workspace is chosen and focused, the checked one alone takes Tab", () => {
     const choose = vi.fn();
-    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    draw({ person: { name: "Fon", workspace: "Northlight Studio" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
     const radios = within(screen.getByTestId("settings-workspaces")).getAllByRole("radio");
     expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
     radios[0]!.focus();

@@ -10,7 +10,7 @@ import { admin, asSession, auditEntries, bindings, joinHelper, linkedOwner, setu
 
 const VAULT_KEY = "48b0c940489d799edf8202d721c46affd57351019df8ccc01579fbb82d2b2569";
 const PASSWORD = `pw-rename-${crypto.randomUUID()}`;
-const NEW_SIGN_IN = { site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baan.mali@example.com",
+const NEW_SIGN_IN = { site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "northlight@example.com",
   password: PASSWORD, members: ["nam", "ton"] };
 
 type SignIn = { id: string; site: string; origins: string[]; username: string; members: string[]; state: string };

@@ -1329,7 +1329,7 @@ mod tests {
     fn vault(origins: &'static [&'static str]) -> Vault {
         Vault {
             redeem: Box::new(move || Ok(Redeemed { origins: origins.iter().map(|o| o.to_string()).collect(),
-                username: Zeroizing::new("fon@baanmali".into()), password: Zeroizing::new("Pa55-known".into()) })),
+                username: Zeroizing::new("fon@northlight".into()), password: Zeroizing::new("Pa55-known".into()) })),
             redeemed: Mutex::new(Vec::new()),
         }
     }
@@ -1486,10 +1486,10 @@ mod tests {
         let typed = &calls[1].1;
         // The script is told the sign-in's origins that are also the step's, and checks them itself before typing.
         assert_eq!(typed["o"], format!(r#"["{ACCOUNTS}","{SHOP}"]"#));
-        assert_eq!((typed["u"].as_str(), typed["p"].as_str()), ("fon@baanmali", "Pa55-known"));
+        assert_eq!((typed["u"].as_str(), typed["p"].as_str()), ("fon@northlight", "Pa55-known"));
         // Nothing but the typing script ever had them.
         for (name, args) in calls.iter().filter(|(name, _)| *name != "type") {
-            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@baanmali")), "{name}");
+            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@northlight")), "{name}");
         }
     }
 
@@ -1594,14 +1594,14 @@ mod tests {
         // The first page is handed the account's name and never the password; the second the password alone; each told
         // the sign-in's own origins, which it checks again itself before typing.
         let user = &calls[1].1;
-        assert_eq!((user["u"].as_str(), user.contains_key("p")), ("fon@baanmali", false));
+        assert_eq!((user["u"].as_str(), user.contains_key("p")), ("fon@northlight", false));
         assert_eq!(user["o"], format!(r#"["{ACCOUNTS}","{SHOP}"]"#));
         let typed = &calls[pass].1;
         assert_eq!((typed["p"].as_str(), typed.contains_key("u")), ("Pa55-known", false));
         // The site's answer is read against where the password was typed.
         assert_eq!(calls[pass + 1].1["a"], format!("{ACCOUNTS}/signin/password"));
         for (name, args) in calls.iter().filter(|(name, _)| !["type_user", "type_pass"].contains(name)) {
-            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@baanmali")), "{name}");
+            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@northlight")), "{name}");
         }
     }
 
@@ -1840,14 +1840,14 @@ mod tests {
         assert_eq!(framed[2].2["o"], format!(r#"["{ACCOUNTS}"]"#));
         let typed = &framed[3].2;
         assert_eq!((typed["o"].as_str(), typed["u"].as_str(), typed["p"].as_str()),
-            (format!(r#"["{ACCOUNTS}"]"#).as_str(), "fon@baanmali", "Pa55-known"));
+            (format!(r#"["{ACCOUNTS}"]"#).as_str(), "fon@northlight", "Pa55-known"));
         // The site's answer is read where the password was typed.
         assert_eq!(framed[4].2["a"], "https://accounts.shopee.co.th/embed/login");
         for (frame, name, args) in framed.iter().filter(|(_, name, _)| *name != "type") {
-            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@baanmali")), "{frame} {name}");
+            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@northlight")), "{frame} {name}");
         }
         for (name, args) in browser.calls.lock().unwrap().iter() {
-            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@baanmali")), "{name}");
+            assert!(args.values().all(|v| !v.contains("Pa55-known") && !v.contains("fon@northlight")), "{name}");
         }
     }
 

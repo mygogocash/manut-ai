@@ -58,7 +58,7 @@ describe("a body shown whole", () => {
     expect(ids(notificationFor(reply(words, undefined), {}, at("12:00")))).toEqual(["look_first"]);
     // cut to fit, or changed on the way
     expect(ids(notificationFor(reply("Send on LINE: “Your order ships…", words), {}, at("12:00")))).toEqual(["look_first"]);
-    expect(ids(notificationFor(reply("Send on LINE: “See baanmali.shop”", "Send on LINE: “See https://baanmali.shop/track?o=7”"), {}, at("12:00")))).toEqual(["look_first"]);
+    expect(ids(notificationFor(reply("Send on LINE: “See northlight.example”", "Send on LINE: “See https://northlight.example/track?o=7”"), {}, at("12:00")))).toEqual(["look_first"]);
     // the body still says what it says; only the button goes
     expect(notificationFor(reply("Send on LINE: “Your order ships…", words), {}, at("12:00")).body).toBe("Send on LINE: “Your order ships…");
   });
@@ -117,8 +117,8 @@ describe("hidden details", () => {
     expect(ids(notificationFor(req("reply"), { hideDetails: true }, at("12:00")))).toEqual(["look_first"]);
   });
   it("hides the page and device on alerts too", () => {
-    const page = notificationFor({ type: "page_down", page: "baanmali.shop" }, { hideDetails: true }, at("12:00"));
-    expect(JSON.stringify(page)).not.toContain("baanmali");
+    const page = notificationFor({ type: "page_down", page: "northlight.example" }, { hideDetails: true }, at("12:00"));
+    expect(JSON.stringify(page)).not.toContain("northlight");
     const dev = notificationFor({ type: "new_device", device: "Chrome on Windows" }, { screenLocked: true }, at("12:00"));
     expect(JSON.stringify(dev)).not.toContain("Chrome");
   });

@@ -209,7 +209,7 @@ describe("resume snapshot", () => {
   it("keeps a chat's \"Kit may reach\" list, each chat checked as it is read back (item 102k)", () => {
     const reach = [
       { n: 1, ref: { kind: "session", id: "s4" }, link: "abc123", title: "Receipt layout", scope: { account: "claude:work" } },
-      { n: 3, ref: { kind: "thread", bot: "buddy", thread: "t1" }, title: "Orders", scope: { shop: "baanmali" } },
+      { n: 3, ref: { kind: "thread", bot: "buddy", thread: "t1" }, title: "Orders", scope: { shop: "northlight" } },
     ];
     const good = buildResume(input({ sessions: [{ ...input().sessions[0], reach } as never] }), T);
     expect(parseResume(JSON.stringify(good))!.sessions[0].reach).toEqual(reach);

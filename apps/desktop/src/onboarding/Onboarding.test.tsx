@@ -21,12 +21,12 @@ const words = (html: string) =>
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
-const BAAN_MALI: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] };
+const NORTHLIGHT: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] };
 
 function draw(screen: Screen, over: { draft?: ShopProfile; problems?: "name"[]; making?: Making; lang?: Lang; connected?: boolean; offline?: boolean } = {}) {
   const lang = over.lang ?? "en";
   setLang(lang);
-  const flow: FlowState = { screen, draft: over.draft ?? BAAN_MALI, problems: over.problems ?? [], making: over.making ?? null };
+  const flow: FlowState = { screen, draft: over.draft ?? NORTHLIGHT, problems: over.problems ?? [], making: over.making ?? null };
   return renderToString(<OnboardingView flow={flow} lang={lang} connected={over.connected} offline={over.offline} onEvent={noop} onLang={noop} onMake={noop} />);
 }
 
@@ -138,22 +138,22 @@ describe("the name page", () => {
   });
 
   it("holds Continue off until there is a character, and draws no preview of nothing", () => {
-    const empty = draw("name", { draft: { ...BAAN_MALI, shop: "" } });
+    const empty = draw("name", { draft: { ...NORTHLIGHT, shop: "" } });
     expect(empty).toMatch(/<button type="submit" class="btn dark" disabled=""[^>]*data-testid="frun-next"/);
     expect(empty).not.toContain("frun-preview");
     expect(draw("name")).not.toMatch(/disabled=""[^>]*data-testid="frun-next"/);
   });
 
   it("says what is missing under the field when Continue was refused, and the field is described by it", () => {
-    const html = draw("name", { draft: { ...BAAN_MALI, shop: "" }, problems: ["name"] });
+    const html = draw("name", { draft: { ...NORTHLIGHT, shop: "" }, problems: ["name"] });
     expect(html).toMatch(/aria-invalid="true"/);
     expect(html).toMatch(/class="help err" id="frun-name-help"[^>]*>Type a name for your workspace\./);
   });
 
   it("counts down the last ten characters, and says the limit when it is reached", () => {
-    expect(words(draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(29) } }))).toContain("You can change this later.");
-    expect(words(draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(35) } }))).toContain("5 characters left");
-    const full = draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(40) } });
+    expect(words(draw("name", { draft: { ...NORTHLIGHT, shop: "a".repeat(29) } }))).toContain("You can change this later.");
+    expect(words(draw("name", { draft: { ...NORTHLIGHT, shop: "a".repeat(35) } }))).toContain("5 characters left");
+    const full = draw("name", { draft: { ...NORTHLIGHT, shop: "a".repeat(40) } });
     expect(full).toMatch(/class="help err" id="frun-name-help"[^>]*>40 characters at most\./);
   });
 

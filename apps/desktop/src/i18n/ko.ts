@@ -17,6 +17,7 @@ import { aw } from "./ko/aw";
 import { awake } from "./ko/awake";
 import { bai } from "./ko/bai";
 import { bb } from "./ko/bb";
+import { books } from "./ko/books";
 import { bot } from "./ko/bot";
 import { box } from "./ko/box";
 import { brief } from "./ko/brief";
@@ -228,6 +229,7 @@ export const ko: Record<Key, string> = {
   ...awake,
   ...bai,
   ...bb,
+  ...books,
   ...bot,
   ...box,
   ...brief,

@@ -45,7 +45,7 @@ function storedKeys(shop: Shop): Promise<string[]> {
 }
 
 async function ownedShop(): Promise<{ shop: Shop; owner: { authorization: string } }> {
-  const shop = await setupShop("Baan Mali");
+  const shop = await setupShop("Northlight Studio");
   return { shop, owner: (await linkedOwner(shop)).headers };
 }
 

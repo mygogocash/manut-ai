@@ -183,7 +183,7 @@ export async function pastPractice(shop: Shop): Promise<void> {
 
 /// A pilot shop with consent to cloud work, its owner signed in with an owner session, and Google connected and past
 /// practice.
-export async function readyShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: Owner; connectionId: string }> {
+export async function readyShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Owner; connectionId: string }> {
   const shop = await setupShop(name);
   await shopConsents(shop.tenant);
   const owner = await linkedOwner(shop);

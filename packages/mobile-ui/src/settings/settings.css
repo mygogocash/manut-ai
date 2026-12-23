@@ -417,21 +417,26 @@
   outline-offset: 1px;
 }
 
-/* The kit's segmented switch is 28 points tall; in Settings it spans the row evenly and each choice is at least 44 tall
-   (wrapping at a large text size rather than being cut). */
+/* The kit's segmented switch is 28 points tall; in Settings it spans the row evenly and each choice is at least 44 tall.
+   Using flex-basis: auto with wrapping lets the 4-option Text size control wrap onto balanced rows at 150% text scale
+   on 360px/375px phones rather than splitting short words mid-word ("Smal/l", "Larg/est"). */
 .pm-stack .ui-modes {
+  flex-wrap: wrap;
   height: auto;
   min-height: 44px;
+  border-radius: var(--rad-lg);
 }
 .pm-stack .ui-mode {
-  flex: 1 1 0;
+  flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-align: center;
+  max-width: 100%;
   min-height: 44px;
   height: auto;
+  padding: 4px 10px;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* Do not override .k-switch::before here: ui-kit draws the circular thumb on ::before and already extends the 44px press area on ::after. */

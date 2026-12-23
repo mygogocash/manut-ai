@@ -17,6 +17,7 @@ import { aw } from "./zh/aw";
 import { awake } from "./zh/awake";
 import { bai } from "./zh/bai";
 import { bb } from "./zh/bb";
+import { books } from "./zh/books";
 import { bot } from "./zh/bot";
 import { box } from "./zh/box";
 import { brief } from "./zh/brief";
@@ -228,6 +229,7 @@ export const zh: Record<Key, string> = {
   ...awake,
   ...bai,
   ...bb,
+  ...books,
   ...bot,
   ...box,
   ...brief,

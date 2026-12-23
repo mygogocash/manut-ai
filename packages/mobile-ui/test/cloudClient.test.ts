@@ -103,7 +103,7 @@ describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => 
 
   it("reads the workspaces field by field, and signed out as a state", async () => {
     const shops = [
-      { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.secret" },
+      { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.secret" },
       { id: "t_2", name: "Khao Soi", ownerName: "Lek", role: "helper", you: "", ready: false },
       { id: "t_3", name: "Odd", ownerName: "Dao", role: "manager", you: "x", ready: true },
       { id: "t_1", name: "Twice", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
@@ -115,7 +115,7 @@ describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => 
       value: {
         signedIn: true,
         workspaces: [
-          { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
+          { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
           { id: "t_2", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
         ],
       },

@@ -13,7 +13,7 @@ import { chatLinkHandlers, decodeChatLink, decodeChatLinks } from "./chatLinks";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 const API_ID = "cht-000000001-000-0000abcd";
 const LINK = { id: "chl-000000001-000-0000abcd", thread: API_ID, title: "Our prices", includeDetails: false, by: "acct", createdAt: 1_000_000,
   expiresAt: 1_000_000 + 7 * 86_400_000, opens: 2, messages: 4 };

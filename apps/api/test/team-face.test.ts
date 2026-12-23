@@ -42,9 +42,9 @@ afterEach(() => {
 
 async function shopFrom(template?: string): Promise<Shop> {
   const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops",
-    { name: "Baan Mali", ownerName: "Fon", ...(template === undefined ? {} : { template }) });
+    { name: "Northlight Studio", ownerName: "Fon", ...(template === undefined ? {} : { template }) });
   expect(created.status).toBe(200);
-  return { tenant: created.body.tenant, connectionId: "", name: "Baan Mali" };
+  return { tenant: created.body.tenant, connectionId: "", name: "Northlight Studio" };
 }
 
 /// A picture's bytes, base64, after the signature of its kind and then filler.

@@ -1127,7 +1127,7 @@ mod tests {
                         steps.clear();
                     }
                     "tool.end" if !open => assert!(stopped.remove(&s(e, "tool_id")), "{name}: {e} outside a turn"),
-                    "status" | "thinking" | "tool.start" | "tool.end" | "delta" | "skill" => {
+                    "status" | "thinking" | "tool.start" | "tool.end" | "delta" | "skill" | "model.call" => {
                         assert!(open, "{name}: {e} outside a turn");
                         match s(e, "event").as_str() {
                             "tool.start" => {

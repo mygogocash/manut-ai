@@ -45,4 +45,5 @@ export const pal = {
   // the bottom terminal panel's row, worded by its state (item 354)
   "pal.terminalsShow": "Show terminals",
   "pal.terminalsHide": "Hide terminals",
+  "pal.switchWorkspace": "Switch workspace: {name}",
 };

@@ -212,8 +212,15 @@ impl Terminals {
                 masked: t.record.kind == SessionKind::Terminal,
                 // Every session's stderr ring here holds only bytes its stream masker handed on.
                 stderr_masked: true,
-                // Where the program's bytes stood inside a control sequence, with no text (item 205f).
-                scanning: t.masker.as_ref().and_then(|m| m.scanning()),
+                // Where a terminal's output or a lane's stderr stood inside a control sequence, with no text (items 205f
+                // and 205g). An exited session reads nothing more, so its scanner place is not carried.
+                scanning: match t.record.kind {
+                    SessionKind::Terminal => t.masker.as_ref().and_then(|m| m.scanning()),
+                    SessionKind::Lane if matches!(t.record.status, SessionState::Running {}) => {
+                        t.stderr_masker.scanning()
+                    }
+                    SessionKind::Lane => None,
+                },
             });
             output.push(bytes);
             stderr.push(t.ring.error_bytes());
@@ -299,18 +306,25 @@ impl Terminals {
             record.attached = false;
             // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
             // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
-            // The scanners start where the predecessor's stood inside a control sequence, so the rest of one cut at the
-            // handover is read as the page reads it (item 205f answers 205c's question; a predecessor from before it
-            // carried none, and the masker then starts in text as 205c had it).
+            // The scanners start where the predecessor's stood inside a control sequence, for both a terminal's output
+            // (item 205f) and a lane's stderr (item 205g), so the rest of one cut at the handover is read as the reader
+            // reads it (a predecessor from before these items carried none, and the masker then starts in text).
             // An exited terminal keeps no masker, as on the live path: it has nothing more to mask and holds no shadow.
             let running = matches!(record.status, SessionState::Running {});
+            let mut scanning = entry.scanning;
             let masker = (record.kind == SessionKind::Terminal && running).then(|| {
                 let mut m = ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing);
-                if let Some(s) = entry.scanning {
+                if let Some(s) = scanning.take() {
                     m.resume_scanning(s);
                 }
                 m
             });
+            let mut stderr_masker = StreamMasker::resumed(&stderr_tail);
+            if record.kind == SessionKind::Lane && running {
+                if let Some(s) = scanning.take() {
+                    stderr_masker.resume_scanning(s);
+                }
+            }
             let pty = if running {
                 Some(match record.kind {
                     SessionKind::Terminal => os::Program::Terminal(os::Terminal::adopt(
@@ -347,7 +361,7 @@ impl Terminals {
                     progress: Instant::now(),
                     closing: None,
                     masker,
-                    stderr_masker: StreamMasker::resumed(&stderr_tail),
+                    stderr_masker,
                 },
             );
         }

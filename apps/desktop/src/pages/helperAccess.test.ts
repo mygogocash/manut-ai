@@ -26,8 +26,8 @@ import {
   type HelperAccessSnapshot,
 } from "./helperAccess";
 
-const SHOP_A: ShopRow = { id: "pilot:shop-a", name: "Baan Mali", owner: "Fon", role: "helper" };
-const OWNER_A: ShopRow = { id: "pilot:shop-a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const SHOP_A: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" };
+const OWNER_A: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const SHOP_B: ShopRow = { id: "pilot:shop-b", name: "Suan Dok", owner: "Ploy", role: "helper" };
 
 // Bangkok is UTC+7: 10:00 Bangkok = 03:00 UTC, 17:00 Bangkok = 10:00 UTC, 22:30 Bangkok = 15:30 UTC.

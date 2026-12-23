@@ -474,10 +474,10 @@ mod tests {
 
     #[test]
     fn never_prints_a_redeemed_username_or_password() {
-        let redeemed = Redeemed { origins: vec!["https://a.example".into()], username: Zeroizing::new("fon@baanmali".into()),
+        let redeemed = Redeemed { origins: vec!["https://a.example".into()], username: Zeroizing::new("fon@northlight".into()),
             password: Zeroizing::new("hunter2-secret".into()) };
         let printed = format!("{redeemed:?} {redeemed:#?}");
         assert!(printed.contains("https://a.example"));
-        assert!(!printed.contains("fon@baanmali") && !printed.contains("hunter2-secret"), "{printed}");
+        assert!(!printed.contains("fon@northlight") && !printed.contains("hunter2-secret"), "{printed}");
     }
 }

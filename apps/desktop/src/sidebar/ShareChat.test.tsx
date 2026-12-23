@@ -40,7 +40,7 @@ vi.mock("../runtime/artifactAsks", async (importOriginal) => {
 });
 
 const REF: ConversationRef ={ bot: "buddy", thread: "conv-1", title: "Christmas post" };
-const TARGET: ChatShareTarget = { shop: "pilot:baan-mali", title: "Christmas post", messages: 6 };
+const TARGET: ChatShareTarget = { shop: "pilot:northlight", title: "Christmas post", messages: 6 };
 const URL_MADE = `https://web.manut.test/shared/${"S".repeat(43)}.${"k".repeat(32)}`;
 
 function fakeStorage(): Storage {

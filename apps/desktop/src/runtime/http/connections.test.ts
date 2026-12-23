@@ -53,7 +53,7 @@ const signInJson = (over: Record<string, unknown> = {}) => ({
   id: "signin-1",
   site: "Shopee Seller Centre",
   origins: ["https://seller.shopee.co.th"],
-  username: "baan.mali@example.com",
+  username: "northlight@example.com",
   members: ["nam", "ton"],
   state: "broken",
   passwordSet: true,
@@ -194,10 +194,10 @@ async function setup(opts: { shops: boolean }) {
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 /** A new sign-in as Add a sign-in sends it. */
-const NEW_SIGN_IN = { site: "Carrier portal", origins: ["https://track.carrier.example"], username: "baan.mali", password: PASSWORD, members: ["nam", "ton"] };
-/** A change Change sends for a listed sign-in (each lists `https://seller.shopee.co.th` for `baan.mali@example.com`): a new
+const NEW_SIGN_IN = { site: "Carrier portal", origins: ["https://track.carrier.example"], username: "northlight", password: PASSWORD, members: ["nam", "ton"] };
+/** A change Change sends for a listed sign-in (each lists `https://seller.shopee.co.th` for `northlight@example.com`): a new
  *  address and the password typed again. */
-const MOVED = { origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"], username: "baan.mali@example.com", password: PASSWORD };
+const MOVED = { origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"], username: "northlight@example.com", password: PASSWORD };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -218,7 +218,7 @@ describe("reading the shop's vault and outposts", () => {
     expect(await ask("connections.list", {})).toEqual({
       shop: null,
       signIns: [
-        { id: "signin-1", site: "Shopee Seller Centre", username: "baan.mali@example.com", origins: ["https://seller.shopee.co.th"],
+        { id: "signin-1", site: "Shopee Seller Centre", username: "northlight@example.com", origins: ["https://seller.shopee.co.th"],
           members: ["nam", "ton"], state: "broken", passwordSetAt: (T0 - 86_400_000) / 1000, brokenAt: (T0 + 60_000) / 1000, brokenBy: "nam",
           lastUsedAt: T0 / 1000, lastUsedBy: "ton", createdAt: (T0 - 86_400_000) / 1000 },
       ],
@@ -542,10 +542,10 @@ describe("changing a sign-in's account or addresses", () => {
     const { api, ask, vaults } = await setup({ shops: false });
     vaults[SIGNED_IN].signIns[0]!.origins = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
     const { signIn } = await ask("connections.change", { shop: null, signIn: "signin-1", origins: ["https://accounts.shopee.co.th"],
-      username: "baan.mali@example.com", password: null });
+      username: "northlight@example.com", password: null });
     expect(signIn).toMatchObject({ origins: ["https://accounts.shopee.co.th"], state: "broken" });
     expect(api.to("POST", CHANGE_PATH).map((c) => [c.bearer, c.body])).toEqual([["access-1", { signInId: "signin-1",
-      origins: ["https://accounts.shopee.co.th"], username: "baan.mali@example.com", password: null }]]);
+      origins: ["https://accounts.shopee.co.th"], username: "northlight@example.com", password: null }]]);
   });
 
   it("is never sent twice when it carries a password: a 401 asks the owner to type it again, with no second try", async () => {
@@ -564,7 +564,7 @@ describe("changing a sign-in's account or addresses", () => {
     const change = (over: Record<string, unknown>, shop: string | null = SHOP_A.id) =>
       refusal((ask as (op: string, p: unknown) => Promise<unknown>)("connections.change", { shop, signIn: "signin-a", ...MOVED, ...over }));
     for (const [over, code, words] of [
-      // Checked against what the read lists for it: https://seller.shopee.co.th, for baan.mali@example.com.
+      // Checked against what the read lists for it: https://seller.shopee.co.th, for northlight@example.com.
       [{ password: null }, "password_required", t("conn.err.passwordAgain")],
       [{ password: null, origins: ["https://seller-centre.attacker.example"] }, "password_required", t("conn.err.passwordAgain")],
       [{ password: null, origins: ["https://seller.shopee.co.th"], username: "orders@northlight.example" }, "password_required", t("conn.err.passwordAgain")],

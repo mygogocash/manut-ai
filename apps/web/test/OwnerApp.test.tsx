@@ -308,7 +308,7 @@ describe("what waits across the workspaces", () => {
     fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "next@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "next@northlight.example" } });
     await act(async () => release({ status: 200, body: { result: { ok: true }, action: "unknown" } }));
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });

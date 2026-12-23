@@ -326,7 +326,7 @@ describe("the two alerts quiet hours never silence", () => {
   it("ring through quiet hours, with Look first and Later", async () => {
     vi.setSystemTime(at("03:00"));
     const { showOutside } = await load();
-    await showOutside({ kind: "page_down", page: "baanmali.shop" });
+    await showOutside({ kind: "page_down", page: "northlight.example" });
     await showOutside({ kind: "new_device", device: "Chrome on Windows" });
     expect(h.sent.map((s) => [s.title, s.sound, s.actionTypeId])).toEqual([
       ["A live page stopped working", "Ping", "manut:look_first+later"],

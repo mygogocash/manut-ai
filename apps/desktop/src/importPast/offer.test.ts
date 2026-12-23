@@ -209,7 +209,7 @@ describe("whether the person said they write code (item 310)", () => {
       { does: ["products", "coding", "not-a-chip"] },
       { does: [{ coding: true }] },
       { does: null },
-      { shop: "Baan Mali", does: "coding" },
+      { shop: "Northlight Studio", does: "coding" },
     ];
     for (const shape of shapes) {
       const raw = JSON.stringify(shape);
@@ -222,13 +222,13 @@ describe("whether the person said they write code (item 310)", () => {
 
 describe("whether the stored profile is an old one (item 310b)", () => {
   it("is yes for a profile the setup before 329 saved: an object with no 'what you do' list", () => {
-    expect(isOldProfile(JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "Candles", places: ["line"], main: "line" }))).toBe(true);
-    expect(isOldProfile(JSON.stringify({ shop: "Baan Mali", kinds: ["messages"] }))).toBe(true);
+    expect(isOldProfile(JSON.stringify({ person: "Fon", shop: "Northlight Studio", sells: "Candles", places: ["line"], main: "line" }))).toBe(true);
+    expect(isOldProfile(JSON.stringify({ shop: "Northlight Studio", kinds: ["messages"] }))).toBe(true);
   });
 
   it("is no for any profile the new setup writes, even one that picked nothing, so a new person is never an old profile", () => {
     expect(isOldProfile(JSON.stringify(cleanShop({})))).toBe(false);
-    expect(isOldProfile(JSON.stringify(cleanShop({ shop: "Baan Mali", does: ["products"] })))).toBe(false);
+    expect(isOldProfile(JSON.stringify(cleanShop({ shop: "Northlight Studio", does: ["products"] })))).toBe(false);
   });
 
   it("is no for no copy, one that is not JSON and one that is not an object", () => {

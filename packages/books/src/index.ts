@@ -136,7 +136,9 @@ interface Accepted {
   vat: number | null;
 }
 
+const MAX_ZONE_FORMATTERS = 32;
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function dayFormatter(timeZone: string): Intl.DateTimeFormat {
   let formatter = formatters.get(timeZone);
@@ -148,7 +150,29 @@ function dayFormatter(timeZone: string): Intl.DateTimeFormat {
       month: "2-digit",
       day: "2-digit",
     });
+    if (formatters.size >= MAX_ZONE_FORMATTERS) {
+      const oldest = formatters.keys().next().value;
+      if (oldest !== undefined) formatters.delete(oldest);
+    }
     formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+function clockFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = clockFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    if (clockFormatters.size >= MAX_ZONE_FORMATTERS) {
+      const oldest = clockFormatters.keys().next().value;
+      if (oldest !== undefined) clockFormatters.delete(oldest);
+    }
+    clockFormatters.set(timeZone, formatter);
   }
   return formatter;
 }
@@ -159,6 +183,13 @@ function dayOf(at: number, timeZone: string): string | null {
   const parts = dayFormatter(timeZone).formatToParts(new Date(at));
   const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
   return `${pick("year").padStart(4, "0")}-${pick("month")}-${pick("day")}`;
+}
+
+/// `HH:MM` (24-hour) for a moment, as the clock reads in the zone.
+function clockOf(at: number, timeZone: string): string {
+  const parts = clockFormatter(timeZone).formatToParts(new Date(at));
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${pick("hour").padStart(2, "0")}:${pick("minute").padStart(2, "0")}`;
 }
 
 function isAmount(value: unknown): value is number {
@@ -444,4 +475,358 @@ export function booksCsv(month: MonthBooks): string {
       .join(","),
   );
   return [CSV_HEADER.join(","), ...rows].join("\r\n");
+}
+
+// ---- Sales total explanation from underlying receipts (UX D03, #1160) ------------------------------------------
+//
+// Explaining a sales total is strictly read-only: it never modifies accounting books, writes to an external ledger,
+// or initiates a payment. Every receipt amount and total stays an integer satang throughout, repeated receipt IDs
+// are counted strictly once, missing or restricted sources qualify the total without leaking restricted rows, and a
+// retrieval failure leaves `totalSatang` as `null` so the UI never presents a failed fetch as ฿0.00.
+
+export interface SalesExplainBoundary {
+  readonly mutatesBooks: false;
+  readonly writesAccounting: false;
+  readonly chargesPayment: false;
+}
+
+export const SALES_EXPLAIN_BOUNDARY: SalesExplainBoundary = Object.freeze({
+  mutatesBooks: false,
+  writesAccounting: false,
+  chargesPayment: false,
+});
+
+export type SalesSourceStatus = "included" | "missing" | "restricted" | "failed";
+
+export interface SalesReportingSource {
+  readonly id: string;
+  readonly name: string;
+  readonly channel: Channel;
+  readonly status: SalesSourceStatus;
+  readonly note?: string;
+}
+
+export interface SalesReceiptInput {
+  /** Stable receipt identifier; duplicates with the same normalized ID are counted strictly once. */
+  readonly id: string;
+  readonly channel: Channel;
+  /** Whole integer satang (`> 0` and `<= MAX_SATANG`); floats and non-integers are rejected. */
+  readonly amountSatang: number;
+  /** Milliseconds since the Unix epoch. */
+  readonly at: number;
+  readonly sourceId: string;
+  readonly sourceName?: string;
+  readonly summary?: string;
+  readonly sourceExcerpt?: string;
+}
+
+export interface ExplainedReceipt {
+  readonly id: string;
+  readonly channel: Channel;
+  readonly amountSatang: number;
+  readonly at: number;
+  readonly day: string;
+  readonly clock: string;
+  readonly sourceId: string;
+  readonly sourceName: string;
+  readonly summary: string;
+  readonly sourceExcerpt: string;
+  /** How many times this receipt ID appeared in the raw window (1 when unique; >1 when deduplicated). */
+  readonly occurrences: number;
+}
+
+export interface DuplicateReceiptNote {
+  readonly id: string;
+  readonly firstAt: number;
+  readonly duplicateAt: number;
+  readonly ignoredCount: number;
+}
+
+export interface ChannelSalesBreakdown {
+  readonly channel: Channel;
+  readonly count: number;
+  readonly totalSatang: number;
+  /** Basis points (0..10000) computed with integer arithmetic so chart widths never use floats for money. */
+  readonly shareBps: number;
+}
+
+export type SalesReportStatus = "complete" | "zero_sales" | "incomplete" | "failed";
+
+export interface SalesExplainOptions {
+  readonly shopId: string;
+  readonly shopName: string;
+  /** Inclusive window start day (`YYYY-MM-DD`) in `timeZone`. */
+  readonly fromDate: string;
+  /** Inclusive window end day (`YYYY-MM-DD`) in `timeZone`; defaults to `fromDate`. */
+  readonly toDate?: string;
+  /** IANA time zone; defaults to `Asia/Bangkok`. */
+  readonly timeZone?: string;
+  /** Reporting sources checked for this window. */
+  readonly sources: readonly SalesReportingSource[];
+  /** True when the reporting fetch failed before receipts could be read; guarantees `totalSatang: null`. */
+  readonly retrievalFailed?: boolean;
+  readonly retrievalError?: string;
+}
+
+export interface SalesTotalExplanation {
+  readonly shopId: string;
+  readonly shopName: string;
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly timeZone: string;
+  readonly status: SalesReportStatus;
+  /** Null strictly when `status === "failed"` so retrieval failure never renders as ฿0.00. */
+  readonly totalSatang: number | null;
+  readonly receipts: readonly ExplainedReceipt[];
+  readonly receiptCount: number;
+  readonly byChannel: readonly ChannelSalesBreakdown[];
+  readonly sources: readonly SalesReportingSource[];
+  readonly includedSourceCount: number;
+  readonly totalSourceCount: number;
+  readonly missingSources: readonly SalesReportingSource[];
+  readonly restrictedSources: readonly SalesReportingSource[];
+  readonly failedSources: readonly SalesReportingSource[];
+  readonly duplicates: readonly DuplicateReceiptNote[];
+  readonly duplicateOccurrencesIgnored: number;
+  readonly invalidRowsExcluded: number;
+  readonly outsideWindowCount: number;
+  readonly qualified: boolean;
+  readonly retrievalError: string | null;
+  readonly boundary: SalesExplainBoundary;
+}
+
+/** Exact integer half-up share in basis points (0..10000) using BigInt so large satang sums never overflow or use floats. */
+function shareBasisPoints(partSatang: number, totalSatang: number): number {
+  if (totalSatang <= 0 || partSatang <= 0) return 0;
+  const part = BigInt(partSatang);
+  const total = BigInt(totalSatang);
+  return Number((part * 20_000n + total) / (2n * total));
+}
+
+function emptyChannelBreakdown(): ChannelSalesBreakdown[] {
+  return CHANNELS.map((channel) => ({ channel, count: 0, totalSatang: 0, shareBps: 0 }));
+}
+
+/** Explain a shop's sales total from underlying receipts using integer satang, single-count deduplication by receipt ID,
+ *  explicit source coverage qualification, and strict separation of zero sales, incomplete data, and retrieval failure. */
+export function explainSalesTotal(
+  receipts: readonly SalesReceiptInput[],
+  options: SalesExplainOptions,
+): SalesTotalExplanation {
+  parseDate(options.fromDate);
+  const toDate = options.toDate ?? options.fromDate;
+  parseDate(toDate);
+  if (toDate < options.fromDate) {
+    throw new RangeError(`toDate "${toDate}" must not be earlier than fromDate "${options.fromDate}"`);
+  }
+  const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
+  // Validate the requested time zone upfront so an invalid zone throws RangeError even on empty or failed inputs.
+  dayFormatter(timeZone);
+  clockFormatter(timeZone);
+
+  const sources = [...options.sources];
+  const sourceById = new Map<string, SalesReportingSource>();
+  const includedSources: SalesReportingSource[] = [];
+  const missingSources: SalesReportingSource[] = [];
+  const restrictedSources: SalesReportingSource[] = [];
+  const failedSources: SalesReportingSource[] = [];
+
+  for (const src of sources) {
+    if (!sourceById.has(src.id)) sourceById.set(src.id, src);
+    if (src.status === "included") includedSources.push(src);
+    else if (src.status === "missing") missingSources.push(src);
+    else if (src.status === "restricted") restrictedSources.push(src);
+    else failedSources.push(src);
+  }
+
+  const allSourcesFailed =
+    sources.length > 0 &&
+    includedSources.length === 0 &&
+    failedSources.length === sources.length;
+
+  if (options.retrievalFailed === true || allSourcesFailed) {
+    return {
+      shopId: options.shopId,
+      shopName: options.shopName,
+      fromDate: options.fromDate,
+      toDate,
+      timeZone,
+      status: "failed",
+      totalSatang: null,
+      receipts: [],
+      receiptCount: 0,
+      byChannel: emptyChannelBreakdown(),
+      sources,
+      includedSourceCount: includedSources.length,
+      totalSourceCount: sources.length,
+      missingSources,
+      restrictedSources,
+      failedSources,
+      duplicates: [],
+      duplicateOccurrencesIgnored: 0,
+      invalidRowsExcluded: 0,
+      outsideWindowCount: 0,
+      qualified: true,
+      retrievalError: options.retrievalError ?? "retrieval_failed",
+      boundary: SALES_EXPLAIN_BOUNDARY,
+    };
+  }
+
+  interface CandidateReceipt {
+    readonly index: number;
+    readonly id: string;
+    readonly channel: Channel;
+    readonly amountSatang: number;
+    readonly at: number;
+    readonly day: string;
+    readonly clock: string;
+    readonly sourceId: string;
+    readonly sourceName: string;
+    readonly summary: string;
+    readonly sourceExcerpt: string;
+  }
+
+  const inWindow: CandidateReceipt[] = [];
+  let invalidRowsExcluded = 0;
+  let outsideWindowCount = 0;
+
+  receipts.forEach((raw, index) => {
+    if (!isRecord(raw)) {
+      invalidRowsExcluded += 1;
+      return;
+    }
+    const sourceId = typeof raw.sourceId === "string" ? raw.sourceId.trim() : "";
+    const declaredSource = sourceById.get(sourceId);
+    // Receipts from restricted, missing, or failed sources are withheld fail-closed without marking them malformed.
+    if (declaredSource && declaredSource.status !== "included") {
+      return;
+    }
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    const day = dayOf(raw.at, timeZone);
+    const channelOk = (CHANNELS as readonly unknown[]).includes(raw.channel);
+    if (!declaredSource || id === "" || day === null || !channelOk || !isAmount(raw.amountSatang)) {
+      invalidRowsExcluded += 1;
+      return;
+    }
+    if (day < options.fromDate || day > toDate) {
+      outsideWindowCount += 1;
+      return;
+    }
+    const sourceName =
+      typeof raw.sourceName === "string" && raw.sourceName.trim() !== ""
+        ? raw.sourceName.trim()
+        : declaredSource.name;
+    inWindow.push({
+      index,
+      id,
+      channel: raw.channel,
+      amountSatang: raw.amountSatang,
+      at: raw.at,
+      day,
+      clock: clockOf(raw.at, timeZone),
+      sourceId: declaredSource.id,
+      sourceName,
+      summary: typeof raw.summary === "string" ? raw.summary.trim() : "",
+      sourceExcerpt: typeof raw.sourceExcerpt === "string" ? raw.sourceExcerpt.trim() : "",
+    });
+  });
+
+  // Sort deterministically by timestamp ascending, then input order, so the earliest occurrence of a receipt ID wins.
+  inWindow.sort((a, b) => a.at - b.at || a.index - b.index);
+
+  const uniqueById = new Map<string, ExplainedReceipt>();
+  const duplicateById = new Map<string, DuplicateReceiptNote>();
+  let duplicateOccurrencesIgnored = 0;
+
+  for (const row of inWindow) {
+    const existing = uniqueById.get(row.id);
+    if (!existing) {
+      uniqueById.set(row.id, {
+        id: row.id,
+        channel: row.channel,
+        amountSatang: row.amountSatang,
+        at: row.at,
+        day: row.day,
+        clock: row.clock,
+        sourceId: row.sourceId,
+        sourceName: row.sourceName,
+        summary: row.summary,
+        sourceExcerpt: row.sourceExcerpt,
+        occurrences: 1,
+      });
+      continue;
+    }
+    duplicateOccurrencesIgnored += 1;
+    uniqueById.set(row.id, { ...existing, occurrences: existing.occurrences + 1 });
+    const prevDup = duplicateById.get(row.id);
+    duplicateById.set(row.id, {
+      id: row.id,
+      firstAt: existing.at,
+      duplicateAt: row.at,
+      ignoredCount: (prevDup?.ignoredCount ?? 0) + 1,
+    });
+  }
+
+  const countedReceipts = [...uniqueById.values()];
+  const channelAcc: Record<Channel, { count: number; totalSatang: number }> = {
+    line: { count: 0, totalSatang: 0 },
+    shopee: { count: 0, totalSatang: 0 },
+    lazada: { count: 0, totalSatang: 0 },
+    shop: { count: 0, totalSatang: 0 },
+  };
+
+  let totalSatang = 0;
+  for (const r of countedReceipts) {
+    if (totalSatang > Number.MAX_SAFE_INTEGER - r.amountSatang) {
+      throw new RangeError("sales total exceeds safe integer satang range");
+    }
+    totalSatang += r.amountSatang;
+    channelAcc[r.channel].count += 1;
+    channelAcc[r.channel].totalSatang += r.amountSatang;
+  }
+
+  const byChannel: ChannelSalesBreakdown[] = CHANNELS.map((channel) => ({
+    channel,
+    count: channelAcc[channel].count,
+    totalSatang: channelAcc[channel].totalSatang,
+    shareBps: shareBasisPoints(channelAcc[channel].totalSatang, totalSatang),
+  }));
+
+  const hasSourceGap =
+    sources.length === 0 ||
+    missingSources.length > 0 ||
+    restrictedSources.length > 0 ||
+    failedSources.length > 0;
+  const qualified = hasSourceGap || invalidRowsExcluded > 0;
+  const status: SalesReportStatus = qualified
+    ? "incomplete"
+    : countedReceipts.length === 0
+      ? "zero_sales"
+      : "complete";
+
+  return {
+    shopId: options.shopId,
+    shopName: options.shopName,
+    fromDate: options.fromDate,
+    toDate,
+    timeZone,
+    status,
+    totalSatang,
+    receipts: countedReceipts,
+    receiptCount: countedReceipts.length,
+    byChannel,
+    sources,
+    includedSourceCount: includedSources.length,
+    totalSourceCount: sources.length,
+    missingSources,
+    restrictedSources,
+    failedSources,
+    duplicates: [...duplicateById.values()],
+    duplicateOccurrencesIgnored,
+    invalidRowsExcluded,
+    outsideWindowCount,
+    qualified,
+    retrievalError: null,
+    boundary: SALES_EXPLAIN_BOUNDARY,
+  };
 }

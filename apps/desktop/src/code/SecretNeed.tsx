@@ -1,9 +1,10 @@
-// Kit needing a secret mid-turn (item 293b; `docs/code-editor.md`, "Kit needing a secret, and a key moved out of the code"). No
-// agent we run has a message for "this step needs a secret", but the app knows the moment one does: a change of Kit's reads a
-// secret by name (`preview.ts`, the reads the Sample row counts). So the chat asks then, itself, above the chat box: the names
-// this chat's changes read that the project does not keep yet, each with a password field whose value goes once into this Mac's
-// keychain through `usePreviewVault`, the one the Sample row uses. Kit is sent nothing and never sees the value: only the processes
-// the shell starts (a preview) get it.
+// Kit needing a secret mid-turn (items 293b and 293c; `docs/code-editor.md`, "Kit needing a secret, and a key moved out
+// of the code"). No agent we run has a message for "this step needs a secret", but the app knows the moment one does: a
+// change of Kit's reads a secret by name (`preview.ts`, the reads the Sample row counts). So the chat asks then, itself,
+// above the chat box: the names this chat's changes read (or moved out and later removed) that the project does not keep
+// yet, each with a password field whose value goes once into this Mac's keychain through `usePreviewVault`, the one the
+// Sample row uses. Kit is sent nothing and never sees the value: only the processes the shell starts (a preview and
+// allowed lane commands) get it.
 //
 // Not now hides a name in that chat until the app starts again; the Code page's Sample row still offers it. `SecretNeedView`
 // uses no hooks and takes all it shows as props, so a test can draw it; `SecretNeed` reads the chat's reads and the keychain.
@@ -12,6 +13,7 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 import { t } from "../i18n";
 import { needsOfChat, usePreviewVersion, type Need } from "./preview";
 import { usePreviewVault } from "./previewVault";
+import { useMovedVersion, withMoved } from "./secretMove";
 
 export interface SecretNeedProps {
   /** The secrets this chat's changes read that the project keeps no value for, and that were not put off. */
@@ -94,12 +96,13 @@ export function resetSecretNeeds(): void {
 /** The ask in the coding chat whose chat key is `chat`, working in `folder` (a lane's, or the project's). */
 export function SecretNeed({ chat, folder }: { chat: string; folder: string | null }) {
   usePreviewVersion();
+  useMovedVersion();
   useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),
     () => version,
     () => version,
   );
-  const all = needsOfChat(chat);
+  const all = folder ? withMoved(folder, needsOfChat(chat)) : needsOfChat(chat);
   const vault = usePreviewVault(folder, all.map((n) => n.name));
   // a value handed to the keychain whose kept list has not been read again yet is not asked for twice
   const [sent, setSent] = useState<string[]>([]);

@@ -9,7 +9,7 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../../i18n";
 import { decodeApprovals, detailOf, shownRecord } from "./approvals";
 import { monthLabel } from "../google";
-import { booksText, booksTitle, decodeBooksDetail, earlierWords, SHEETS_APPEND, type OwnerBooks } from "./books";
+import { booksText, booksTitle, decodeBooksDetail, decodeSalesReceiptLines, earlierWords, SHEETS_APPEND, type OwnerBooks } from "./books";
 import type { ShopSnapshot } from "./shop";
 import { approvalJson, iso } from "./testkit";
 import { pendingAsks } from "./view";
@@ -353,5 +353,37 @@ describe("the words", () => {
     setLang("zh");
     expect(booksTitle(books)).toBe("Ton 想把 2026年10月 的账目添加到 Google 表格");
     expect(t("rt.books.title", { month: "x" }, "en")).toContain("x");
+  });
+});
+
+describe("decodeSalesReceiptLines (UX D03, #1160)", () => {
+  const sources = {
+    line: { id: "src-line", name: "LINE OA" },
+    shopee: { id: "src-shopee", name: "Shopee" },
+    lazada: { id: "src-lazada", name: "Lazada" },
+    shop: { id: "src-pos", name: "Counter POS" },
+  } as const;
+
+  it("decodes integer-satang sale rows, ignores refunds/expenses, and rejects floats or malformed rows", () => {
+    const out = decodeSalesReceiptLines(
+      [
+        { date: "2026-12-21", ref: "SP-1001", kind: "sale", channelOrCategory: "line", amountSatang: 129_050 },
+        { date: "2026-12-21", ref: "SP-1001", kind: "refund", channelOrCategory: "", amountSatang: 5_000 },
+        { date: "2026-12-21", ref: "EX-1", kind: "expense", channelOrCategory: "packaging", amountSatang: 2_000 },
+        { date: "2026-12-21", ref: "BAD-FLOAT", kind: "sale", channelOrCategory: "shopee", amountSatang: 12.5 },
+        { date: "2026-12-21", ref: "BAD-ZERO", kind: "sale", channelOrCategory: "shopee", amountSatang: 0 },
+        { date: "2026-02-29", ref: "BAD-DATE", kind: "sale", channelOrCategory: "lazada", amountSatang: 1_000 },
+      ],
+      sources,
+    );
+    expect(out.receipts).toHaveLength(1);
+    expect(out.receipts[0]).toMatchObject({
+      id: "SP-1001",
+      channel: "line",
+      amountSatang: 129_050,
+      sourceId: "src-line",
+      sourceName: "LINE OA",
+    });
+    expect(out.invalidCount).toBe(3);
   });
 });

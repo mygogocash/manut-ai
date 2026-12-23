@@ -139,7 +139,7 @@ describe("the pages Worker", () => {
     // A payment's receipt and the hand-off to the app (item 331c), a chat link's included.
     expect((await page("/receipt/tok_123")).response.headers.get("cache-control")).toBe("no-store");
     expect((await page("/open/tok_123")).response.headers.get("cache-control")).toBe("no-store");
-    expect((await page("/open/chat/pilot:baan-mali/cht-0a1b2c3d4-xyz-0a1b2c3d")).response.headers.get("cache-control")).toBe("no-store");
+    expect((await page("/open/chat/pilot:northlight/cht-0a1b2c3d4-xyz-0a1b2c3d")).response.headers.get("cache-control")).toBe("no-store");
     expect((await page("/opened")).response.headers.get("cache-control")).toBeNull();
     expect((await page("/receipts")).response.headers.get("cache-control")).toBeNull();
     expect((await page("/ops")).response.headers.get("cache-control")).toBeNull();

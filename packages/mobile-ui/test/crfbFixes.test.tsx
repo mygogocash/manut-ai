@@ -17,7 +17,7 @@ import type { PhoneChat } from "../src/frame/model";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings, phoneWords } from "./words";
 
-const OWNER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER: CloudWorkspace = { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 
 describe("a 403 on a companion read (#571)", () => {
   it("ends the session unless the server named another reason, and a 503 stays unavailable", () => {
@@ -231,7 +231,7 @@ function framed(handler: (r: CloudRequest) => CloudReply | undefined) {
       send: async (r) =>
         handler(r) ??
         (r.path === "/v1/web/shops"
-          ? { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }] } }
+          ? { status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true }] } }
           : defaults(r)),
       forget: async () => {
         jar.signedIn = false;

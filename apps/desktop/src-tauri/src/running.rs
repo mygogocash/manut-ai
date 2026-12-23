@@ -1899,7 +1899,7 @@ mod tests {
     fn a_row_is_the_json_the_page_reads() {
         // The file the page's own test reads too (src/running/host.test.ts), so neither side can change the shape alone.
         let want: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/running-rows.json")).unwrap();
-        let folder = || "/home/you/code/baanmali-preorder".to_string();
+        let folder = || "/home/you/code/northlight-portal".to_string();
         let rows = vec![
             Row {
                 kind: Kind::Pty,
@@ -1914,7 +1914,7 @@ mod tests {
             Row {
                 kind: Kind::Preview,
                 session: 1,
-                folder: "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr".to_string(),
+                folder: "/home/you/.manut/lanes/northlight-portal/promptpay-qr".to_string(),
                 pid: 4500,
                 started: Some(1_795_491_090_000),
                 argv: ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "run", "dev"].map(String::from).to_vec(),

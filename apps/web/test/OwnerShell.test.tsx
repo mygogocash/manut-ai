@@ -781,7 +781,14 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     expect(screen.getByTestId("mobile-dest-jobs-count").textContent).toBe("2");
     expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
     expect(screen.getByTestId("mobile-dest-code").textContent).toBe("Code");
-    expect(screen.getByTestId("mobile-current-thread").textContent).toContain("ตอบลูกค้า LINE");
+    // The oldest approval consequence appears once in phone-home-needs without duplicating inside mobile-current-thread,
+    // and the returning action row pairs distinct Manut + Needs you actions rather than two identical Needs you buttons.
+    expect(screen.getAllByText("ตอบลูกค้า LINE")).toHaveLength(1);
+    expect(screen.getByTestId("phone-home-needs").textContent).toContain("ตอบลูกค้า LINE");
+    expect(screen.queryByTestId("mobile-current-thread")).toBeNull();
+    expect(screen.getByTestId("mobile-next-action").textContent).toBe(s.shell.manut);
+    expect(screen.getByTestId("mobile-review-route").textContent).toContain(s.tabs.needs);
+    expect(screen.getByTestId("mobile-review-count").textContent).toBe("2");
 
     fireEvent.click(screen.getByTestId("mobile-dest-code"));
     expect(window.location.hash).toBe("#mac");
@@ -803,5 +810,125 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     );
     expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
     expect(screen.getByTestId("mobile-retained-age")).toBeTruthy();
+  });
+
+  it("isolates helper workspace Home from another workspace's waiting count, LINE ask, and owner-only Morning Brief, and deduplicates owner Home cards", async () => {
+    const pretend = practiceBackend();
+    const fake = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await fake.requestEmailCode("fon@northlight.example");
+    await fake.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
+    const needs = await readNeeds(fake, PRACTICE_SHOPS);
+    expect(needs.ok).toBe(true);
+    if (!needs.ok) return;
+
+    const ownerShop = PRACTICE_SHOPS[0]!;
+    const helperShop = PRACTICE_SHOPS[1]!;
+    const ownerOnlyAsks = needs.asks.filter((a) => a.shop.id === ownerShop.id);
+    expect(ownerOnlyAsks.length).toBe(3);
+
+    const OWNER_BRIEF = "Practice summary: yesterday Nam answered 6 customer questions and Pim drafted one post.";
+    const feed = [{ id: "brief-owner", kind: "summary", at: Date.now() - 3600_000, text: OWNER_BRIEF }];
+    const briefStorage = {
+      getItem: () => null,
+      setItem: () => undefined,
+    };
+    let chosen: string | null = null;
+    const workspaceStore = {
+      get: () => chosen,
+      set: (id: string | null) => {
+        chosen = id;
+      },
+    };
+
+    render(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={ownerOnlyAsks.length}
+        practice={null}
+        body={null}
+        home={{ name: "Fon", waiting: ownerOnlyAsks.length, oldest: "Sends a reply to a customer on LINE. It can't be unsent.", read: true }}
+        asks={ownerOnlyAsks}
+        feed={feed}
+        briefStorage={briefStorage}
+        workspaceStore={workspaceStore}
+        workspaces={{ shops: PRACTICE_SHOPS, api: fake }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+
+    // Owner workspace sees its scoped waiting count (3) and renders the LINE ask and Morning Brief once each, with distinct CTAs.
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-shop-id")).toBe(ownerShop.id);
+    expect(screen.getByTestId("mobile-dest-jobs-count").textContent).toBe("3");
+    expect(screen.getByTestId("mobile-dest-results-count").textContent).toBe("1");
+    expect(screen.getAllByText("Sends a reply to a customer on LINE. It can't be unsent.")).toHaveLength(1);
+    expect(screen.getAllByText(OWNER_BRIEF)).toHaveLength(1);
+    expect(screen.queryByTestId("mobile-signed-reply")).toBeNull();
+    expect(screen.getByTestId("mobile-next-action").textContent).toBe(s.shell.manut);
+    expect(screen.getByTestId("mobile-review-route").textContent).toContain(s.tabs.needs);
+    expect(screen.getByTestId("mobile-review-count").textContent).toBe("3");
+
+    // Switching workspace to helper Noi Photography (0 asks of its own here) must not bleed Northlight Studio's count,
+    // LINE ask, or owner-only Morning Brief anywhere on Home.
+    cleanup();
+    chosen = helperShop.id;
+    render(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={ownerOnlyAsks.length}
+        practice={null}
+        body={null}
+        home={{ name: "Fon", waiting: ownerOnlyAsks.length, oldest: "Sends a reply to a customer on LINE. It can't be unsent.", read: true }}
+        asks={ownerOnlyAsks}
+        feed={feed}
+        briefStorage={briefStorage}
+        workspaceStore={workspaceStore}
+        workspaces={{ shops: PRACTICE_SHOPS, api: fake }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+
+    const helperSurface = screen.getByTestId("mobile-home-surface");
+    expect(helperSurface.getAttribute("data-shop-id")).toBe(helperShop.id);
+    expect(helperSurface.getAttribute("data-surface-kind")).toBe("empty");
+    expect(screen.getByTestId("mobile-current-shop").textContent).toContain(helperShop.name);
+    expect(screen.queryByTestId("phone-home-needs")).toBeNull();
+    expect(screen.queryByTestId("mobile-dest-jobs-count")).toBeNull();
+    expect(screen.queryByTestId("mobile-dest-results-count")).toBeNull();
+    expect(screen.queryByTestId("mobile-returning")).toBeNull();
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(document.body.textContent).not.toContain(OWNER_BRIEF);
+    expect(document.body.textContent).not.toContain("Sends a reply to a customer on LINE. It can't be unsent.");
+
+    // When the helper workspace does have its own asks (all 6 Practice asks loaded), Home shows only Noi Photography's
+    // 3 asks and still hides Northlight Studio's owner-only Morning Brief.
+    cleanup();
+    render(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={needs.asks.length}
+        practice={null}
+        body={null}
+        home={{ name: "Fon", waiting: needs.asks.length, oldest: "Sends a reply to a customer on LINE. It can't be unsent.", read: true }}
+        asks={needs.asks}
+        feed={feed}
+        briefStorage={briefStorage}
+        workspaceStore={workspaceStore}
+        workspaces={{ shops: PRACTICE_SHOPS, api: fake }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-shop-id")).toBe(helperShop.id);
+    expect(screen.getByTestId("mobile-dest-jobs-count").textContent).toBe("3");
+    expect(screen.getByTestId("phone-home-needs").getAttribute("data-count")).toBe("3");
+    expect(screen.queryByTestId("mobile-dest-results-count")).toBeNull();
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(document.body.textContent).not.toContain(OWNER_BRIEF);
   });
 });

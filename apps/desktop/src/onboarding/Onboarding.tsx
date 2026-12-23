@@ -9,8 +9,8 @@
 //   Connected is the one sign-in component (settings/SignInPanel.tsx); it is real only while the app runs a Connected API, and
 //   no API origin is built in, so on a fresh install it says signing in is not set up yet and Practice, on this computer, is
 //   the way in (item 231). Where the app does run a Connected API, Practice is not offered.
-// - The workspace is the profile this computer keeps (`manut.shop`). The runtime has nowhere to create one yet, so "Creating…"
-//   is the write to this computer and the error is a computer that cannot keep it. Offline matters only to a Connected app.
+// - The workspace profile is saved on this computer (`manut.shop`), and when an owned workspace is connected the typed name
+//   is also sent through `workspace.rename` so the switcher shows the chosen name instead of a default placeholder (item 371).
 // - The person's own name is not asked: the flow takes it from sign-in, which gives none here, so Manut greets the workspace.
 // The language choice offers the app's own languages; Thai, which the canvas offers beside English, is not one yet.
 import { useEffect, useRef, useState, type FormEvent } from "react";

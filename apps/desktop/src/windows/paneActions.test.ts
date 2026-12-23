@@ -125,7 +125,7 @@ async function rig(o: Options = {}): Promise<Rig> {
   let mark = "idle";
   let tests = o.tests ?? NO_TESTS;
   let preview = o.preview ?? record({});
-  const fake = fakeHost(o.files ?? { "README.md": "# Baanmali\n", "src/a.ts": "export const a = 1;\n" }, () => diff);
+  const fake = fakeHost(o.files ?? { "README.md": "# Northlight\n", "src/a.ts": "export const a = 1;\n" }, () => diff);
   const wakers = new Set<() => void>();
   const wake = () => wakers.forEach((w) => w());
   const port: PanePort & { wake(): void } = {

@@ -508,7 +508,7 @@ describe("Share in the drawer's row menu and an open chat (item 331k)", () => {
         const shop = String((r.query?.shop ?? (r.body as { shop?: string } | undefined)?.shop) ?? "t_1");
         switch (`${r.method} ${r.path}`) {
           case "POST /v1/web/shops":
-            return { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role, you: "o-1", ready: true }] } };
+            return { status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role, you: "o-1", ready: true }] } };
           case "GET /v1/web/chat/threads":
             return role === "helper"
               ? { status: 403, body: { error: "owner_only" } }

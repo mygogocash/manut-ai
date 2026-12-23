@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn a_known_password_reaches_the_page_and_nothing_the_outpost_reports_shows_or_logs() {
         let password = "Kn0wn \"pass\\word\" é🔑";
-        let username = "fon@baanmali.example";
+        let username = "fon@northlight.example";
         let credential = format!("mo1_{}", "Q".repeat(43));
         let asks = Arc::new(Mutex::new(0));
         let counted = asks.clone();

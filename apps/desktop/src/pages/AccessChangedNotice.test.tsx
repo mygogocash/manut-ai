@@ -81,8 +81,8 @@ const takeReq = (op: string): PendingReq => {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const SHOP_A: ShopRow = { id: "pilot:shop-a", name: "Baan Mali", owner: "Fon", role: "helper" };
-const OWNER_A: ShopRow = { id: "pilot:shop-a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const SHOP_A: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" };
+const OWNER_A: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const bkk = (hour: number, minute = 0) => Date.UTC(2026, 11, 10, hour - 7, minute, 0);
 
 function ask(over: Partial<ApprovalItem> = {}): ApprovalItem {
@@ -267,7 +267,7 @@ describe("ChangeEditor access-change cancellation and fail-closed submit guard",
     expect(setDraft).toHaveBeenCalledWith("");
     expect(q("card-change-save")).toBeNull();
     expect(q("card-change-revoked")).not.toBeNull();
-    expect(text(q("card-change-revoked"))).toContain("Baan Mali");
+    expect(text(q("card-change-revoked"))).toContain("Northlight Studio");
     expect(settleSpy).not.toHaveBeenCalled();
   });
 });
@@ -419,7 +419,7 @@ describe("live store and runtime integration (#1134)", () => {
     await act(async () => takeReq("people.mine").reject({ code: "removed", message: "Removed" }));
     expect(q("access-refresh-failed")).toBeNull();
     expect(q("access-changed-notice")).not.toBeNull();
-    expect(text(q("access-changed-notice"))).toContain("Baan Mali");
+    expect(text(q("access-changed-notice"))).toContain("Northlight Studio");
     expect(host.querySelectorAll('[data-testid="needs-restricted"]')).toHaveLength(2);
   });
 

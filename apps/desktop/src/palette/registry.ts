@@ -21,6 +21,7 @@ import type { KeyAction } from "../app/keys";
 import { LOOK_ICON, LOOK_VIEWS, type LookView } from "../code/paneState";
 import type { LaneRow } from "../code/Lanes";
 import { attentionLaneRows, LANE_ATTENTION_ACTIONS } from "../code/laneAttentionCommands";
+import { WORKSPACE_SWITCH_ACTION, type WorkspaceSwitchPlace } from "./workspaceSwitch";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
@@ -85,6 +86,8 @@ export interface PaletteCtx {
    *  instead"); none while no member can take a new chat. The palette still sends nothing: the person sends from the box, and Home's
    *  mode says where the words go (it opens on Chat, which asks the lead in its main chat). */
   askManut?(words: string): void;
+  /** The person's workspaces and switch handler for ⌘K "switch" (item 371, #1088). */
+  workspaces?: WorkspaceSwitchPlace | null;
 }
 
 export interface Row {
@@ -270,6 +273,7 @@ export const ACTIONS: ActionDef[] = [
     elsewhere: "openLaneSwitcher(c,",
     offer: (c) => (c.lanes?.rows.length ? [{ id: "do:lane-switcher", label: t("pal.switcher"), icon: "code", keyAction: "lane-switcher", run: () => c.openLaneSwitcher() }] : []),
   },
+  WORKSPACE_SWITCH_ACTION,
   ...LANE_ATTENTION_ACTIONS,
   {
     id: "microphone",

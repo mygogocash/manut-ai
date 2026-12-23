@@ -23,7 +23,7 @@ describe("a chat link", () => {
 
   it("is read back from manut://chat/<workspace>/<chat> only, one trailing slash allowed", () => {
     expect(parseChatLink(`manut://chat/${REF.workspace}/${CHAT}`)).toEqual(REF);
-    expect(parseChatLink(` manut://chat/shop_baanmali/${CHAT}/ `)).toEqual({ workspace: "shop_baanmali", chat: CHAT });
+    expect(parseChatLink(` manut://chat/shop_northlight/${CHAT}/ `)).toEqual({ workspace: "shop_northlight", chat: CHAT });
     for (const bad of [
       `manut://chat/shop/${CHAT}?x=1`,
       `manut://chat/shop/${CHAT}#x`,

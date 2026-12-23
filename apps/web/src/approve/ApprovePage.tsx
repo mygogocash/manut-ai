@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import "@manut/ui-kit/controls.css";
+import { TwoStepConfirm } from "@manut/ui-kit";
 import { ApiError, isSending, useApiSetup, type ApprovalState, type ApprovalView } from "../api";
 import { formatClock, langOf } from "../format";
 import { Face, type FaceState } from "../ui/Face";
@@ -37,6 +39,7 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
   const [view, setView] = useState<ApprovalView | null>(null);
   const [step, setStep] = useState<"card" | "consent">("card");
   const [busy, setBusy] = useState<Busy>(null);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alreadyAnswered, setAlreadyAnswered] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -140,6 +143,22 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
     }
   }
 
+  async function checkStatus(): Promise<void> {
+    if (checkingStatus || !online) return;
+    setCheckingStatus(true);
+    try {
+      const next = await api.getApproval(token);
+      setView(next);
+      if (next.state !== "proposed") setError(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 410) setPhase("linkExpired");
+      else if (err instanceof ApiError && err.status === 404) setPhase("invalid");
+      else setError(s.decisionUnclear);
+    } finally {
+      setCheckingStatus(false);
+    }
+  }
+
   async function answer(approve: boolean): Promise<void> {
     if (inFlight.current || !view) return;
     if (approve && view.needsConsent) {
@@ -233,7 +252,7 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
               />
             ),
           }
-        : viewCard(s, view, ask, (approve) => void answer(approve), alreadyAnswered);
+        : viewCard(s, view, ask, (approve) => void answer(approve), alreadyAnswered, () => void checkStatus(), checkingStatus);
     title = shown.title;
     card = (
       <>
@@ -351,6 +370,8 @@ function viewCard(
   ask: Ask,
   onAnswer: (approve: boolean) => void,
   pressed = false,
+  onCheckStatus?: () => void,
+  checkingStatus = false,
 ): { title: string; card: ReactNode } {
   const customer = view.customerName;
   const reply = <ReplyQuote label={s.replyLabel(view.memberName)} text={view.replyText} />;
@@ -367,7 +388,17 @@ function viewCard(
     case "proposed":
       return {
         title: s.documentTitle,
-        card: <AskCard key="ask" s={s} view={view} ask={ask} onAnswer={onAnswer} />,
+        card: (
+          <AskCard
+            key="ask"
+            s={s}
+            view={view}
+            ask={ask}
+            onAnswer={onAnswer}
+            {...(onCheckStatus ? { onCheckStatus } : {})}
+            checkingStatus={checkingStatus}
+          />
+        ),
       };
     case "approved":
     case "dispatching":
@@ -378,6 +409,9 @@ function viewCard(
             <Asker s={s} view={view} face="do" />
             {reply}
             {byHelper}
+            <p className="hint" data-testid="approve-delivery-stages">
+              {s.stageAccepted}
+            </p>
             <p className="hint">{s.sendingHint}</p>
           </LinkCard>
         ),
@@ -399,6 +433,9 @@ function viewCard(
           >
             <Asker s={s} view={view} face="done" />
             <ReplyQuote label={s.sentLabel} text={view.replyText} />
+            <p className="hint" data-testid="approve-delivery-stages">
+              {s.stageDelivered}
+            </p>
             {answeredAt}
             <OpenApp s={s} />
           </LinkCard>
@@ -477,6 +514,24 @@ function viewCard(
             <Asker s={s} view={view} face="stuck" />
             {reply}
             {byHelper}
+            {onCheckStatus && (
+              <LinkActions>
+                <a
+                  href="#check-status"
+                  className="btn dark"
+                  style={{ minHeight: 44 }}
+                  aria-disabled={ask.offline || checkingStatus || undefined}
+                  aria-busy={checkingStatus || undefined}
+                  data-testid="approve-check-status"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (!ask.offline && !checkingStatus) onCheckStatus();
+                  }}
+                >
+                  {checkingStatus ? s.checkingStatus : s.checkStatus}
+                </a>
+              </LinkActions>
+            )}
             <OpenApp s={s} />
           </LinkCard>
         ),
@@ -492,24 +547,47 @@ function AskCard({
   view,
   ask,
   onAnswer,
+  onCheckStatus,
+  checkingStatus = false,
 }: {
   s: OwnerStrings;
   view: ApprovalView;
   ask: Ask;
   onAnswer: (approve: boolean) => void;
+  onCheckStatus?: () => void;
+  checkingStatus?: boolean;
 }) {
   const id = useId();
   const offlineId = `${id}-offline`;
+  const checkId = `${id}-check`;
   const working = ask.busy !== null;
+  const [twoStepOpen, setTwoStepOpen] = useState(false);
+  const confirmKey = `${view.shopName}:${view.customerName}:${view.replyText}:${view.state}`;
   return (
     <LinkCard title={s.consequence(view.customerName)} shop={view.shopName} tag={<span className="tag">{s.kindLineReply}</span>}>
       <Asker s={s} view={view} face="ask" />
+      <p id={checkId} className="hint" style={{ margin: 0 }} data-testid="approve-check-recipient">
+        {`${s.checkRecipient}: ${view.customerName} (${s.kindLineReply})`}
+      </p>
       <CustomerQuote s={s} view={view} />
       <ReplyQuote label={s.replyLabel(view.memberName)} text={view.replyText} />
       {ask.error && (
         <div className="banner err" role="alert">
           <span className="grow">{ask.error}</span>
         </div>
+      )}
+      {ask.error === s.decisionUnclear && onCheckStatus && (
+        <LinkActions>
+          <ActionButton
+            busy={checkingStatus}
+            busyLabel={s.checkingStatus}
+            disabled={working || ask.offline || checkingStatus}
+            onClick={onCheckStatus}
+            data-testid="approve-check-status"
+          >
+            {s.checkStatus}
+          </ActionButton>
+        </LinkActions>
       )}
       {ask.offline && (
         <div className="banner warn" role="status" id={offlineId}>
@@ -537,6 +615,42 @@ function AskCard({
           {s.no}
         </ActionButton>
       </LinkActions>
+      <details open={twoStepOpen} style={{ marginTop: 4 }} data-testid="approve-two-step-disclosure">
+        <summary
+          className="mut"
+          style={{ minHeight: 44, display: "flex", alignItems: "center", cursor: "pointer", fontSize: 13 }}
+          data-testid="approve-two-step-summary"
+          onClick={(e) => {
+            e.preventDefault();
+            setTwoStepOpen((open) => !open);
+          }}
+        >
+          {s.twoStepConfirm}
+        </summary>
+        {twoStepOpen && (
+          <div style={{ paddingTop: 8 }}>
+            <TwoStepConfirm
+              confirmKey={confirmKey}
+              onConfirm={() => onAnswer(true)}
+              disabled={working || ask.offline}
+              busy={ask.busy === "approve"}
+              busyLabel={s.approving}
+              holdLabel={s.holdToConfirm}
+              holdingLabel={s.holdingLabel}
+              releaseLabel={s.releaseLabel}
+              stepOneLabel={s.twoStepConfirm}
+              stepTwoLabel={s.confirmSend}
+              cancelLabel={s.cancelConfirm}
+              cancelledLabel={s.confirmCancelled}
+              disarmedLabel={s.confirmDisarmed}
+              armedAnnouncement={s.armedAnnouncement}
+              describedBy={ask.offline ? offlineId : checkId}
+              testId="approve-confirm"
+              minTouch
+            />
+          </div>
+        )}
+      </details>
       <p className="hint">{s.expiresHint(whenText(s, view.expiresAt))}</p>
     </LinkCard>
   );

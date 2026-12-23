@@ -383,7 +383,7 @@ async function expectEmpty(response: Response, status: number) {
 
 describe("an operator's payment link", () => {
   it("is refused while the switch is off, and asks Stripe nothing", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     expect(await makeLink(tenant, OFF)).toEqual({ status: 403,
       body: { error: "feature_disabled", feature: "stripePayments" } });
     // The test Worker's own environment sets no STRIPE_PAYMENTS either.
@@ -393,7 +393,7 @@ describe("an operator's payment link", () => {
   });
 
   it("follows the operator's switch, which wins over the environment's default", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const flags = (body: Record<string, boolean>) => admin("PUT", "/v1/admin/flags", body);
     try {
       expect((await flags({ stripePayments: true })).status).toBe(200);
@@ -420,7 +420,7 @@ describe("an operator's payment link", () => {
 
   it("makes one ฿499 Checkout Session for the shop, keeps it, and answers Stripe's page without sending it anywhere",
     async () => {
-      const tenant = await newShop("Baan Mali");
+      const tenant = await newShop("Northlight Studio");
       const made = await makeLink(tenant);
       expect(made.status).toBe(200);
       const link = made.body;
@@ -466,7 +466,7 @@ describe("an operator's payment link", () => {
     });
 
   it("takes exactly a shop's tenant, never a price, and asks Stripe nothing for a shop that does not exist", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     expect(await makeLink(undefined as unknown as string)).toEqual({ status: 400, body: { error: "tenant_required" } });
     for (const extra of [{ amountSatang: 100 }, { currency: "usd" }, { url: "https://evil.test" }]) {
       expect(await admin("POST", "/v1/admin/pilot/subscription-checkouts", { tenant, ...extra }, ON))
@@ -480,7 +480,7 @@ describe("an operator's payment link", () => {
   });
 
   it("answers not_configured, and asks Stripe nothing, until the key and the web origin are set", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     expect(await makeLink(tenant, onWithout("STRIPE_SECRET_KEY"))).toEqual({ status: 503,
       body: { error: "not_configured", setting: "STRIPE_SECRET_KEY" } });
     expect(await makeLink(tenant, onWithout("WEB_ORIGIN"))).toEqual({ status: 503,
@@ -489,7 +489,7 @@ describe("an operator's payment link", () => {
   });
 
   it("keeps nothing and answers no link when Stripe refuses, fails or answers another session", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const cases: [(form: URLSearchParams) => Response, number, Record<string, unknown>][] = [
       [() => Response.json({ error: { type: "invalid_request_error" } }, { status: 401 }), 502,
         { error: "stripe_key_rejected" }],
@@ -510,7 +510,7 @@ describe("an operator's payment link", () => {
   });
 
   it("answers no link when the shop cannot keep the checkout", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const made = await makeLink(tenant, failingTenant("/pilot/subscription-checkouts"));
     expect(made).toEqual({ status: 503, body: { error: "checkout_unavailable" } });
     expect((await records(tenant)).subscriptionCheckouts).toEqual([]);
@@ -543,7 +543,7 @@ function failingTenant(path: string, times = Number.POSITIVE_INFINITY): Env {
 
 describe("Stripe's webhook", () => {
   it("records a paid checkout once as the shop's subscription payment, its slip the PaymentIntent", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const session = paidSession(link);
     await expectEmpty(await deliverSigned(checkoutEvent("checkout.session.completed", session)), 200);
@@ -563,7 +563,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("records nothing more for Stripe's retries, a replayed copy, or a second event about the same payment", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const session = paidSession(link);
     const eventId = `evt_${uid()}`;
@@ -591,7 +591,7 @@ describe("Stripe's webhook", () => {
 
   it("waits for a delayed payment: completed and unpaid records nothing, async_payment_succeeded records it once",
     async () => {
-      const tenant = await newShop("Baan Mali");
+      const tenant = await newShop("Northlight Studio");
       const link = await linkFor(tenant);
       const session = paidSession(link);
       await expectEmpty(await deliverSigned(checkoutEvent("checkout.session.completed",
@@ -610,7 +610,7 @@ describe("Stripe's webhook", () => {
     });
 
   it("refuses another currency or amount, and a checkout the shop never made, into the shop's log", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const unknown = `cs_test_${uid()}`;
     for (const session of [
@@ -644,7 +644,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("answers 401 to a bad, missing or stale signature, and records nothing", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const payload = checkoutEvent("checkout.session.completed", paidSession(link));
     const now = Math.floor(Date.now() / 1000);
@@ -665,7 +665,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("answers an empty 404 while the switch is off, and the same payment counts once it is on", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const payload = checkoutEvent("checkout.session.completed", paidSession(link));
     await expectEmpty(await deliverSigned(payload, OFF), 404);
@@ -679,7 +679,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("answers 503 until its signing secret is set, so Stripe tries again", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const payload = checkoutEvent("checkout.session.completed", paidSession(link));
     await expectEmpty(await deliverSigned(payload, onWithout("STRIPE_WEBHOOK_SECRET")), 503);
@@ -688,7 +688,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("answers 200 and records nothing for what is not a paid checkout of one of these shops", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const session = paidSession(link);
     for (const payload of [
@@ -715,7 +715,7 @@ describe("Stripe's webhook", () => {
   });
 
   it("answers 503 when the shop cannot record it, so Stripe's retry records it once", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const link = await linkFor(tenant);
     const payload = checkoutEvent("checkout.session.completed", paidSession(link));
     await expectEmpty(await deliverSigned(payload, failingTenant("/pilot/stripe-payments")), 503);
@@ -779,7 +779,7 @@ describe("a Stripe payment, the slip path and the gate", () => {
   });
 
   it("keeps the operator's slip form working beside it, with one slip counted once across both", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const slip = await admin<SubscriptionPayment>("POST", "/v1/admin/pilot/subscription-payments",
       { tenant, amountSatang: 24900, slipRef: "KB-20261221-0001" }, ON);
     expect(slip.status).toBe(200);

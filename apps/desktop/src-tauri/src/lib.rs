@@ -27,6 +27,7 @@ mod fg;
 mod frame_hook;
 mod folder_open;
 mod folder_read;
+mod photo_read_grant;
 mod gh_me;
 mod git_branch;
 mod git_moved;
@@ -494,8 +495,9 @@ async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPrevie
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
 }
 
-/// Only the main window hosts Settings. Guard ACP registry keys and MCP draft Save and Check in their handlers.
-fn main_window_only(label: &str) -> Result<(), String> {
+/// Only the main window hosts Settings and owner photo-read approvals. Guard ACP registry keys, MCP draft Save and Check,
+/// and photo-read grant commands in their handlers.
+pub(crate) fn main_window_only(label: &str) -> Result<(), String> {
     if label == MAIN { Ok(()) } else { Err("main_only".into()) }
 }
 
@@ -2029,10 +2031,20 @@ async fn lane_scripts_skip(worktree: String, hash: String) -> Result<(), String>
 }
 
 #[tauri::command]
-async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
+async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, env: Option<Vec<String>>, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
     let home = user_home()?;
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || lane_scripts::execute(&home, &worktree, &kind, &hash, sessions, move |text| { let _ = on_event.send(text); })).await.map_err(|e| e.to_string())?
+    let names = env.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Pass the project's kept secrets from the keychain to allowed non-preview lane scripts via `preview_secrets`
+        // (item 293c). `lane_scripts` refuses AI agents and masks script output before returning to the page.
+        let secrets = preview_secrets::for_command(&home, std::path::Path::new(&worktree), &names);
+        lane_scripts::execute_with_secrets(&home, &worktree, &kind, &hash, &secrets, sessions, move |text| {
+            let _ = on_event.send(text);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2365,11 +2377,12 @@ async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<St
     tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
 }
 
-/// Move it out (item 293b, secret_move.rs): the ask to move the first key in `file` of the lane's folder `root` into this Mac's
-/// keychain as `name` (or the name the code suggests). Writes nothing and hands back no key, only its mask. Refusals:
-/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`, `already_kept`.
+/// Move it out (items 293b and 293c, secret_move.rs): the ask to move all movable keys in `file` of the lane's folder
+/// `root` into this Mac's keychain as `name` / `names` (or the names the code suggests). Writes nothing and hands back
+/// no key, only masks. Refusals: `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`,
+/// `already_kept`.
 #[tauri::command]
-async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
+async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>, names: Option<Vec<String>>) -> Result<secret_move::MoveAsk, String> {
     let home = user_home()?;
     let m = Arc::clone(&moves);
     // The folder is held from the lane's own record when one names it, not from the page's string.
@@ -2377,9 +2390,11 @@ async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String
         // The file is read from the folder the page named (a lane in `apps/web` stays there); only the keychain's entry is kept
         // under the project the lane was made from.
         let project = secret_move::folder_of(&home, &root);
-        let ask = m.ask_in(&root, &project, &file, name.as_deref())?;
-        // A name the project already keeps is refused before the person is asked: a Yes would replace that value unseen.
-        match preview_secrets::kept(&home, &project, std::slice::from_ref(&ask.name)) {
+        let requested = names.or_else(|| name.map(|n| vec![n]));
+        let ask = m.ask_in_many(&root, &project, &file, requested.as_deref())?;
+        let ask_names: Vec<String> = ask.items.iter().map(|i| i.name.clone()).collect();
+        // Any name the project already keeps is refused before the person is asked: a Yes would replace that value unseen.
+        match preview_secrets::kept(&home, &project, &ask_names) {
             Ok(k) if k.is_empty() => Ok(ask),
             Ok(_) => {
                 m.withdraw(&ask.id);
@@ -4036,6 +4051,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::computer_status,
         computer::computer_open,
         folder_read::folder_probe,
+        photo_read_grant::photo_read_capability,
+        photo_read_grant::photo_read_grant_issue,
+        photo_read_grant::photo_read_grant_consume,
+        photo_read_grant::photo_read_grant_revoke,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,

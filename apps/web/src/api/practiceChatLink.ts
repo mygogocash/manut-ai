@@ -6,7 +6,7 @@ import type { WebAnswer, WebShop } from "./types";
 /// exactly as a chat that is not there does: 404 `chat_not_found`.
 
 /// The practice chat the person can read, in the workspace they own.
-export const PRACTICE_CHAT = { workspace: "shop_baanmali", chat: "cht-mq3k9x2ab-7fd-1a2b3c4d" } as const;
+export const PRACTICE_CHAT = { workspace: "shop_northlight", chat: "cht-mq3k9x2ab-7fd-1a2b3c4d" } as const;
 /// A chat in the workspace where the person only helps: there, but not theirs to see.
 export const PRACTICE_HELPED_CHAT = { workspace: "pilot:practice-khao-soi-nimman", chat: "cht-mq3k9x2ab-8ce-5e6f7a8b" } as const;
 

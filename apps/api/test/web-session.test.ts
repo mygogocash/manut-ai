@@ -49,7 +49,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const address = (name = "fon") => `${name}-${crypto.randomUUID()}@baanmali.example`;
+const address = (name = "fon") => `${name}-${crypto.randomUUID()}@northlight.example`;
 
 /// The code in the newest email the outbox holds for `email`.
 function codeFor(email: string): string {
@@ -158,7 +158,7 @@ async function ownerAndHelper(): Promise<{ email: string; owned: Shop; helped: S
   accountId: string }> {
   const email = address();
   const person = await lifted(email);
-  const owned = await setupShop("Baan Mali");
+  const owned = await setupShop("Northlight Studio");
   const accountId = await linkAccount(owned, person);
   const helped = await setupShop("Khao Soi Nimman");
   const made = await invite(helped, "Fon", { kind: "email", address: email });
@@ -179,7 +179,7 @@ async function devicesOf(shop: Shop): Promise<{ owner: number | null; helpers: n
 
 describe("only the app's page reaches these routes", () => {
   const routes: [string, string, unknown?][] = [
-    ["POST", "/v1/web/sign-in", { email: "fon@baanmali.example", code: "123456" }],
+    ["POST", "/v1/web/sign-in", { email: "fon@northlight.example", code: "123456" }],
     ["POST", "/v1/web/shops", {}],
     ["POST", "/v1/web/sign-out", {}],
     ["GET", "/v1/web/approvals?shop=pilot%3Ax&state=open"],
@@ -288,7 +288,7 @@ describe("the person's shops", () => {
     const first = await browser.shops();
     expect(first.status).toBe(200);
     expect(first.body.shops).toEqual([
-      { id: owned.tenant, name: "Baan Mali", ownerName: "Fon", role: "owner", you: accountId, ready: true },
+      { id: owned.tenant, name: "Northlight Studio", ownerName: "Fon", role: "owner", you: accountId, ready: true },
       { id: helped.tenant, name: "Khao Soi Nimman", ownerName: "Fon", role: "helper", you: helperId, ready: true },
     ]);
     expect(first.text).not.toMatch(/m[oh]s1\./);

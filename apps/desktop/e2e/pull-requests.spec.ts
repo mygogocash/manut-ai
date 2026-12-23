@@ -14,8 +14,8 @@ import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
-const SITE = "/home/you/code/baanmali-site";
-const APP = "/home/you/code/baanmali-app";
+const SITE = "/home/you/code/northlight-site";
+const APP = "/home/you/code/northlight-app";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -214,7 +214,7 @@ test("a request that cannot merge says why and asks nothing; a fork's request of
 });
 
 test("another host's requests are listed read only, with Open on the host and nothing to merge (item 100b)", async ({ page }) => {
-  const AZ = "/home/you/code/baanmali-az";
+  const AZ = "/home/you/code/northlight-az";
   // after setup's own script (init scripts run in the order they were added, again on the reload): a third project, on Azure DevOps
   await setup(page);
   await page.addInitScript((az) => {

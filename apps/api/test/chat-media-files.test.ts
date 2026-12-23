@@ -75,7 +75,7 @@ async function direct(headers: Record<string, string>, body: unknown, provider: 
   return { status: response!.status, body: JSON.parse(raw) as Sent, raw };
 }
 
-async function chattingShop(name = "Baan Mali"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
+async function chattingShop(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);

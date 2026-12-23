@@ -28,7 +28,7 @@ const s = phoneStrings();
 const T0 = Date.parse("2026-12-07T03:00:00Z");
 const SECRET = "PhoneVaultPass-344d";
 
-const OWNER_WS: CloudWorkspace = { id: "t_owner", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER_WS: CloudWorkspace = { id: "t_owner", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 const HELPER_WS: CloudWorkspace = { id: "t_helper", name: "Noi Studio", ownerName: "Noi", role: "helper", you: "h-1", ready: true };
 
 function deferred<T>() {
@@ -121,7 +121,7 @@ function makePhoneHarness(options: {
         id: "si-1",
         site: "Seller Centre",
         origins: ["https://seller.example.co.th"],
-        username: "baanmali.official",
+        username: "northlight.official",
         members: ["nam"],
         state: "working",
         passwordSetAt: "2026-12-01T00:00:00Z",
@@ -441,7 +441,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
     expect(screen.getByTestId("settings-person").textContent).toContain("Fon");
-    expect(screen.getByTestId("settings-workspace").textContent).toContain("Baan Mali");
+    expect(screen.getByTestId("settings-workspace").textContent).toContain("Northlight Studio");
     expect(screen.getByTestId("settings-data")).toBeTruthy();
 
     // While Workspace A's budget read is still in flight, switch to Helper Workspace B via ArrowDown keyboard navigation.
@@ -467,7 +467,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
 
     // Switch back to Owner workspace and confirm budget renders via @manut/format integer satang.
     h.state.budgetGate = null;
-    fireEvent.click(within(group).getByText("Baan Mali"));
+    fireEvent.click(within(group).getByText("Northlight Studio"));
     expect(await screen.findByTestId("settings-budget-used")).toBeTruthy();
     expect(screen.getByTestId("settings-budget-used").textContent).toContain(formatMoney(18_725));
     expect(screen.getByTestId("settings-budget-limit").textContent).toContain(formatMoney(50_000));
@@ -582,7 +582,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(await screen.findByTestId("sign-in-add"));
     fireEvent.change(screen.getByTestId("add-site"), { target: { value: "Lazada" } });
     fireEvent.change(screen.getByTestId("add-origins"), { target: { value: "https://sellercenter.lazada.co.th" } });
-    fireEvent.change(screen.getByTestId("add-username"), { target: { value: "baanmali" } });
+    fireEvent.change(screen.getByTestId("add-username"), { target: { value: "northlight" } });
     const pw = screen.getByTestId("password-field") as HTMLInputElement;
     fireEvent.change(pw, { target: { value: SECRET } });
     fireEvent.click(screen.getByTestId("member-nam"));
@@ -621,7 +621,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     // Typed account deletion: stays disabled until exact workspace name matches, then clears Keychain + offline cache + signs out with zero sign-out POST.
     const deleteBtn = screen.getByTestId("account-delete") as HTMLButtonElement;
     expect(deleteBtn.disabled).toBe(true);
-    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Northlight Studio" } });
     expect(deleteBtn.disabled).toBe(false);
     fireEvent.click(deleteBtn);
 
@@ -641,14 +641,14 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(await screen.findByTestId("settings-data"));
     await screen.findByTestId("data-controls");
 
-    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Northlight Studio" } });
     fireEvent.click(screen.getByTestId("account-delete"));
     expect(await screen.findByTestId("account-finish")).toBeTruthy();
     // The first, interrupted attempt's confirmation: Finish deleting must send exactly this, not one rebuilt from the
     // (now empty) workspace list, which the production endpoint refuses with 409 owned_changed.
     const firstDeletion = h.requests.filter((r) => r.path === "/v1/web/account/deletion");
     expect(firstDeletion).toHaveLength(1);
-    expect(firstDeletion[0]!.body).toEqual({ owned: [{ shop: OWNER_WS.id, name: "Baan Mali" }] });
+    expect(firstDeletion[0]!.body).toEqual({ owned: [{ shop: OWNER_WS.id, name: "Northlight Studio" }] });
     h.view.unmount();
 
     // After re-sign-in with zero workspaces left, Data controls stays reachable in account-only mode to finish deleting.
@@ -672,7 +672,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
     await screen.findByTestId("data-controls");
-    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Northlight Studio" } });
     fireEvent.click(screen.getByTestId("account-delete"));
     expect(await screen.findByTestId("account-finish")).toBeTruthy();
     fireEvent.click(screen.getByTestId("shell-back"));
@@ -835,7 +835,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
     await screen.findByTestId("data-controls");
-    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Northlight Studio" } });
     // The delete button holds the focus when it is pressed, so the heading below can only have it by deletion's own move.
     const deleteButton = screen.getByTestId("account-delete");
     deleteButton.focus();

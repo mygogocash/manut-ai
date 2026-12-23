@@ -506,7 +506,8 @@ fn a_handover_carries_the_scanner_s_place_and_no_text() {
     }
 }
 
-/// A manifest whose carried scanner state holds text, or that carries one for a lane, is refused before anything is adopted.
+/// A manifest whose carried scanner state holds text or invalid metadata is refused before anything is adopted, while a
+/// valid scanner place is accepted for both a terminal and a lane's stderr (items 205f and 205g).
 #[test]
 fn a_manifest_carrying_text_in_the_scanner_s_place_is_refused() {
     let mut old = Terminals::default();
@@ -514,21 +515,177 @@ fn a_manifest_carrying_text_in_the_scanner_s_place_is_refused() {
     t.record.status = SessionState::Exited { code: Some(0) };
     old.live.insert(t.record.id.clone(), t);
     let base = old.snapshot().unwrap().manifest;
-    let place = |state, sequence: &str| ScannerSnapshot {
+    let place = |state, sequence: Option<&str>| ScannerSnapshot {
         state,
-        sequence: Some(sequence.to_owned()),
+        sequence: sequence.map(str::to_owned),
         utf8_remaining: 0,
         utf8_lead: 0,
     };
-    let mut ok = base.clone();
-    ok.sessions[0].scanning = Some(place(State::Csi, "1;2"));
-    assert!(ok.validate().is_ok());
-    for bad in [place(State::Osc, "0;title"), place(State::Csi, "password")] {
-        let mut m = base.clone();
-        m.sessions[0].scanning = Some(bad);
-        assert!(m.validate().is_err());
+    for kind in [SessionKind::Terminal, SessionKind::Lane] {
+        for good in [
+            place(State::Csi, Some("1;2")),
+            place(State::Escape, Some("(")),
+            place(State::Osc, None),
+            place(State::String, None),
+        ] {
+            let mut m = base.clone();
+            m.sessions[0].session.kind = kind;
+            m.sessions[0].scanning = Some(good);
+            assert!(m.validate().is_ok(), "{kind:?} rejected valid scanning");
+        }
+        for bad in [
+            place(State::Ground, None),
+            place(State::Osc, Some("0;title")),
+            place(State::String, Some("payload")),
+            place(State::Csi, Some("password")),
+            place(State::Csi, Some(&"1".repeat(257))),
+            ScannerSnapshot { utf8_remaining: 1, utf8_lead: 0xe2, ..place(State::Csi, Some("")) },
+        ] {
+            let mut m = base.clone();
+            m.sessions[0].session.kind = kind;
+            m.sessions[0].scanning = Some(bad);
+            assert!(m.validate().is_err(), "{kind:?} accepted invalid scanning");
+        }
     }
-    let mut lane = ok.clone();
-    lane.sessions[0].session.kind = SessionKind::Lane;
-    assert!(lane.validate().is_err());
+}
+
+/// Opens a running pipe lane whose child waits quietly on stdin, so tests can drive stderr deterministically across a
+/// handover and then stop and reap the child cleanly.
+fn open_lane(terminals: &mut Terminals, n: usize) -> (String, ProcessIdentity) {
+    let mut req = super::tests::request(n, "read end", true);
+    req.kind = SessionKind::Lane;
+    let id = req.id.clone();
+    let out = terminals.command(1, Message::Open { request: req }, &[], Instant::now());
+    let Message::OpenOk { session } = &out[0].message else {
+        panic!("lane open {n} failed: {:?}", out.iter().map(|d| d.message.name()).collect::<Vec<_>>());
+    };
+    (id, session.process)
+}
+
+fn stop_and_reap(terminals: &mut Terminals, pid: u32) {
+    terminals.stop(Instant::now());
+    let until = Instant::now() + Duration::from_secs(4);
+    while !terminals.is_empty() {
+        assert!(Instant::now() < until, "lane did not stop");
+        terminals.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    os::reap(pid);
+}
+
+/// Transfers `old` over a real Unix socket pair (`handover::transfer` and `handover::collect`), returning the adopted
+/// successor `Terminals` with live pipe descriptors transferred through kernel rights.
+fn wire_handover(old: &mut Terminals) -> Terminals {
+    use std::os::unix::net::UnixStream;
+    let (mut sender, mut successor) = UnixStream::pair().unwrap();
+    sender.set_nonblocking(true).unwrap();
+    successor.set_nonblocking(true).unwrap();
+    let receiver = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(3);
+        let adopted = super::super::handover::collect(&successor, until).unwrap();
+        super::super::handover::send(&mut successor, Message::Adopted {}, &[], &[], until).unwrap();
+        adopted
+    });
+    super::super::handover::transfer(&mut sender, old, Instant::now() + Duration::from_secs(3)).unwrap();
+    assert!(old.list().is_empty());
+    receiver.join().unwrap()
+}
+
+/// Item 205g: a lane's stderr scanner place crosses a real wire handover with no text or payload, restores in the
+/// successor's `stderr_masker`, keeps a key split across a cut SGR sequence masked without breaking the CSI terminator,
+/// and leaves OSC payload out of the manifest while passing the OSC's rest through unchanged. In text or on an exited
+/// lane, no `scanning` field is written.
+#[test]
+fn a_lanes_stderr_handover_carries_the_scanner_across_a_cut_sequence() {
+    if super::super::handover::isolate(
+        module_path!(),
+        "a_lanes_stderr_handover_carries_the_scanner_across_a_cut_sequence",
+    ) {
+        return;
+    }
+    let key = &keys()[0];
+    let (head, tail) = key.split_at(16);
+    let now = Instant::now();
+
+    // 1. Running lane cut mid-SGR inside a secret on stderr: manifest carries CSI params, wire handover transfers pipes
+    //    and manifest, and the successor keeps both the mask and the `\x1b[31m` terminator intact.
+    let mut old = Terminals::default();
+    let (id, process) = open_lane(&mut old, 71);
+    let mut out = vec![];
+    old.live
+        .get_mut(&id)
+        .unwrap()
+        .error_output(format!("failed with {head}\x1b[3").into_bytes(), now, &mut out);
+    old.flush_held(now);
+    let snap = old.snapshot().unwrap();
+    assert_eq!(
+        snap.manifest.sessions[0].scanning.as_ref().map(|s| (s.state, s.sequence.as_deref())),
+        Some((State::Csi, Some("3")))
+    );
+    let json = serde_json::to_vec(&snap.manifest).unwrap();
+    assert_eq!(Manifest::decode(&json).unwrap(), snap.manifest);
+    let mut adopted = wire_handover(&mut old);
+    let mut more = vec![];
+    let lane = adopted.live.get_mut(&id).unwrap();
+    lane.attached = Some(1);
+    lane.error_output(format!("1m{tail} done\n").into_bytes(), now, &mut more);
+    lane.release_held(now, true, &mut more);
+    let ring = adopted.live[&id].ring.error_bytes();
+    let shown = String::from_utf8_lossy(&ring);
+    assert!(shows_no_part_of(&ring, key), "lane stderr secret leaked across handover: {shown:?}");
+    assert!(shows_no_part_of(&sent(&more), key), "successor delivery leaked secret: {shown:?}");
+    assert!(
+        ring.windows(5).any(|w| w == b"\x1b[31m"),
+        "cut SGR sequence was corrupted across lane handover: {shown:?}"
+    );
+    assert!(shown.ends_with(" done\n"), "plain text after masked key was lost: {shown:?}");
+    stop_and_reap(&mut adopted, process.pid);
+
+    // 2. Running lane cut mid-OSC on stderr: no OSC payload crosses in the manifest, the OSC's rest passes through
+    //    unchanged without being masked as text, and a key after the OSC terminator is still masked.
+    let mut old = Terminals::default();
+    let (id, process) = open_lane(&mut old, 72);
+    old.live
+        .get_mut(&id)
+        .unwrap()
+        .error_output(b"warn\n\x1b]0;secret-ish-title-".to_vec(), now, &mut vec![]);
+    old.flush_held(now);
+    let snap = old.snapshot().unwrap();
+    assert_eq!(
+        snap.manifest.sessions[0].scanning.as_ref().map(|s| (s.state, s.sequence.as_deref())),
+        Some((State::Osc, None))
+    );
+    let json = serde_json::to_vec(&snap.manifest).unwrap();
+    assert!(!String::from_utf8_lossy(&json).contains("secret-ish"), "an OSC payload crossed in a lane manifest");
+    assert_eq!(Manifest::decode(&json).unwrap(), snap.manifest);
+    let mut adopted = wire_handover(&mut old);
+    let lane = adopted.live.get_mut(&id).unwrap();
+    lane.error_output(format!("password=in_title\x07failed with {key}\n").into_bytes(), now, &mut vec![]);
+    lane.release_held(now, true, &mut vec![]);
+    let ring = adopted.live[&id].ring.error_bytes();
+    let shown = String::from_utf8_lossy(&ring);
+    assert!(
+        shown.contains("\x1b]0;secret-ish-title-password=in_title\x07"),
+        "the rest of the cut OSC was read as text or mangled: {shown:?}"
+    );
+    assert!(shows_no_part_of(&ring, key), "key after OSC end leaked: {shown:?}");
+    stop_and_reap(&mut adopted, process.pid);
+
+    // 3. In Ground text or on an exited lane, `scanning` is omitted from the manifest JSON.
+    for exited in [false, true] {
+        let mut terminals = Terminals::default();
+        let mut t = bare(SessionKind::Lane);
+        if exited {
+            t.error_output(b"warn \x1b[3".to_vec(), now, &mut vec![]);
+            t.record.status = SessionState::Exited { code: Some(0) };
+        } else {
+            t.error_output(b"plain stderr\n".to_vec(), now, &mut vec![]);
+        }
+        terminals.live.insert(t.record.id.clone(), t);
+        terminals.flush_held(now);
+        let manifest = terminals.snapshot().unwrap().manifest;
+        assert!(manifest.sessions[0].scanning.is_none());
+        let json = serde_json::to_vec(&manifest).unwrap();
+        assert!(!String::from_utf8_lossy(&json).contains("scanning"));
+    }
 }

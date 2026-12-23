@@ -12,7 +12,7 @@ import { keyFile, namesKeyFile, type Where } from "./command";
 import { dialVerdict, kitAnswer, kitAnswered, resetKitAsks } from "./kitAsks";
 import type { AskTool, EventOf } from "../lib/protocol";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const where: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const at = (level: KitLevel): KitProject => ({ ...emptyProject(), level });
 
@@ -124,7 +124,7 @@ describe("which names look like they hold keys", () => {
 });
 
 describe("the dial's answer for a key file (item 309b)", () => {
-  const ROOT = "/w/baanmali-preorder";
+  const ROOT = "/w/northlight-portal";
   const ctx = { chat: "agent:k1", root: ROOT, home: "/w" };
   const ask = (request_id: string, tool: AskTool, choices = ["deny", "once", "session"]) =>
     ({ event: "approval.request", bot: "", request_id, title: "Allow Read?", command: "", cwd: ROOT, choices, tool }) as EventOf<"approval.request">;

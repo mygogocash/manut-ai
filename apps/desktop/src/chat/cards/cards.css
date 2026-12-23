@@ -597,3 +597,128 @@
   font-family: inherit;
   line-height: 1.5;
 }
+
+/* Focused approval review dialog (item #1152, UX B01) */
+.rv-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, #000 44%, transparent);
+}
+.rv-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: var(--rad-lg);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  box-shadow: var(--aui-shadow-card);
+}
+.rv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rv-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rv-title {
+  margin: 0;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--aui-ink);
+}
+.rv-title:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+  border-radius: var(--rad-sm);
+}
+.rv-cue {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}
+.rv-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+.rv-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr);
+  gap: 8px;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.rv-row dt {
+  color: var(--aui-muted);
+  font-weight: 500;
+}
+.rv-row dd {
+  margin: 0;
+  color: var(--aui-ink);
+  overflow-wrap: anywhere;
+}
+.rv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+}
+.rv-label {
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+  color: var(--aui-muted);
+}
+.rv-words {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  color: var(--aui-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rv-edit-acts,
+.rv-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rv-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--aui-border);
+}
+.rv-confirm {
+  padding-top: 4px;
+}
+.rv-note {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}

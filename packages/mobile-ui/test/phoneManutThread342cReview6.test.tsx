@@ -8,7 +8,7 @@ import { AttachedChip, useAttach, type AttachWords } from "../src/chat/Attach";
 import type { Attachment } from "../src/chat/attachRules";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
-const WS_A: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
+const WS_A: CloudWorkspace = { id: "t_a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
 const WS_B: CloudWorkspace = { id: "t_b", name: "Khao Soi", ownerName: "Lek", role: "owner", you: "o-b", ready: true };
 const WORDS = { you: "You", manut: "Manut" };
 

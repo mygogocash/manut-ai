@@ -77,7 +77,7 @@ describe("a month already sent", () => {
     // A helper is told what it always was: that the owner decides, for which month and sheet, and nothing of the books.
     const seen = (await openApprovals(helper.headers)).find((entry) => entry.record.request.id === second.body.requestId);
     expect(seen?.record.request.detail).toEqual({ actionId: second.body.requestId, operationType: "google.sheets.append",
-      month, sheet: { title: "Manut AI books: Baan Mali" }, ownerOnly: true,
+      month, sheet: { title: "Manut AI books: Northlight Studio" }, ownerOnly: true,
       text: `Ton asks to append the books for ${month} to the owner's Google Sheet. Only the owner sees the books and can ` +
         "approve it." });
 
@@ -228,7 +228,7 @@ describe("the vault's record of what was appended", () => {
     const owner = await linkedOwner(shop);
     const id = await connect(owner);
     const claimed = await vaultPost(shop, "/google/sheet-claim", { id, replacing: null });
-    const sheet = { id: "sheet_1", title: "Manut AI books: Baan Mali", tab: "Books", url: null };
+    const sheet = { id: "sheet_1", title: "Manut AI books: Northlight Studio", tab: "Books", url: null };
     expect((await vaultPost(shop, "/google/sheet", { id, claim: claimed.body.claim, sheet })).status).toBe(200);
     return { shop, owner, id };
   }

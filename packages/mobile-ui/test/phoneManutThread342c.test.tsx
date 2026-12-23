@@ -49,7 +49,7 @@ import { standIn } from "./voiceStandIn";
 const T0 = Date.parse("2026-12-05T03:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 
-const WS_A: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
+const WS_A: CloudWorkspace = { id: "t_a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
 const WS_B: CloudWorkspace = { id: "t_b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: "h-b", ready: true };
 
 function approval(
@@ -125,7 +125,7 @@ describe("useCloudNeeds safety and race invariants", () => {
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/approvals") {
         if (r.query?.state === "recent") return { status: 200, body: { state: "recent", approvals: [] } };
-        const text = r.query?.shop === "t_a" ? "Reply for Baan Mali" : "Reply for Khao Soi";
+        const text = r.query?.shop === "t_a" ? "Reply for Northlight Studio" : "Reply for Khao Soi";
         return { status: 200, body: { state: "open", approvals: [approval("shared-id", { text })] } };
       }
       if (r.path.endsWith("/decision")) {

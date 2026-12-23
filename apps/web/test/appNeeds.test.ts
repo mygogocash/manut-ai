@@ -28,7 +28,7 @@ describe("reading what waits", () => {
     if (!read.ok) return;
     expect(read.asks.map((one) => [one.shop.id, one.approval.record.request.id])).toEqual([
       [OWNED.id, "owned-old"], [HELPED.id, "helped"], [OWNED.id, "owned-new"]]);
-    expect(read.recent.map((one) => one.approval.record.request.id).sort()).toEqual([`${OWNED.id}-old`, `${HELPED.id}-old`]);
+    expect(read.recent.map((one) => one.approval.record.request.id).sort()).toEqual([`${OWNED.id}-old`, `${HELPED.id}-old`].sort());
     // A shop with no session ready is never read, so it is unread and not an empty listing (CodeRabbit on #509).
     expect(read.problems).toEqual([{ shop: notReady, why: "unavailable" }]);
     expect(read.shops).toBeNull();
@@ -47,7 +47,7 @@ describe("reading what waits", () => {
         : { status: 401, body: { error: "session_ended", shop } });
     const read = await readNeeds(stubApi({ webApprovals, webShops }), [OWNED, HELPED]);
     expect(webShops).toHaveBeenCalledTimes(1);
-    expect(read.ok && read.asks.map((one) => one.approval.record.request.id).sort()).toEqual([`${OWNED.id}-1`, `${HELPED.id}-1`]);
+    expect(read.ok && read.asks.map((one) => one.approval.record.request.id).sort()).toEqual([`${OWNED.id}-1`, `${HELPED.id}-1`].sort());
     expect(read.ok && read.shops).toEqual([OWNED, HELPED]);
   });
 

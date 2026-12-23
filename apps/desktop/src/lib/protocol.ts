@@ -769,6 +769,15 @@ export interface TurnUsage {
   cost_satang?: number;
 }
 
+/** One model call inside a turn, reported by a coding agent (item 247c). Counts are whole, non-negative integers; coding
+ *  agents run on the person's own plan or key, so no baht or satang estimate is carried. */
+export interface ModelCall {
+  id: string;
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+}
+
 interface EventBase {
   bot: string;
   /** Set on events of a folder chat (`folder.open`); absent for the bot's main chat. */
@@ -966,6 +975,9 @@ export type BridgeEvent =
   /** What a turn the person stopped used, reported after its `turn.end` (item 247): the runtime learns the figures only once the
    *  agent's own last message arrives. It is read only for the newest turn when that turn was stopped and no turn is running. */
   | (EventBase & { event: "turn.usage"; usage: TurnUsage })
+  /** One model call inside the running turn, reported as each coding-agent request finishes (item 247c). Repeated events
+   *  sharing `call_id` update that trace row in place so one model call is never drawn twice. */
+  | (EventBase & { event: "model.call"; call_id: string; model?: string; input_tokens?: number; output_tokens?: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })

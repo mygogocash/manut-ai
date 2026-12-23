@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Action, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import { addUsage, readUsage, usageTokens } from "./usage";
+import { addUsage, MAX_TURN_CALLS, readModelCall, readUsage, upsertModelCall, usageTokens } from "./usage";
 
 const T0 = 1_800_000_000_000;
 
@@ -114,5 +114,58 @@ describe("a chat's turns and what they used", () => {
     const lane = Object.entries(s.chats).find(([k]) => k !== "kit" && k.includes("lane-1"));
     expect(lane?.[1].spent).toEqual({ turns: 1, tokens: 42 });
     expect(s.chats.kit?.spent).toBeUndefined();
+  });
+});
+
+describe("per-call model trace rows (item 247c)", () => {
+  it("reads model.call strictly with whole non-negative token counts and never reads currency fields", () => {
+    expect(readModelCall({ call_id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1200, output_tokens: 80, cost_satang: 5 })).toEqual({
+      id: "msg_1",
+      model: "claude-sonnet-5-5",
+      input_tokens: 1200,
+      output_tokens: 80,
+    });
+    expect(readModelCall({ call_id: "c1", input_tokens: 400 })).toEqual({ id: "c1", input_tokens: 400 });
+    expect(readModelCall({ call_id: "c2", output_tokens: 25 })).toEqual({ id: "c2", output_tokens: 25 });
+    // invalid id or invalid counts are dropped cleanly
+    expect(readModelCall({ call_id: "", input_tokens: 10 })).toBeNull();
+    expect(readModelCall({ call_id: "c3", input_tokens: -1, output_tokens: 1.5 })).toBeNull();
+    expect(readModelCall({ call_id: "c4", cost_satang: 10 })).toBeNull();
+    for (const raw of [null, undefined, "x", 5, []]) expect(readModelCall(raw)).toBeNull();
+  });
+
+  it("upserts repeated call_ids in place, preserves model, and caps at MAX_TURN_CALLS", () => {
+    let calls = upsertModelCall(undefined, { id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 20 });
+    calls = upsertModelCall(calls, { id: "msg_1", input_tokens: 1000, output_tokens: 45 });
+    calls = upsertModelCall(calls, { id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 });
+    expect(calls).toEqual([
+      { id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 45 },
+      { id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 },
+    ]);
+    let capped = calls;
+    for (let i = 0; i < MAX_TURN_CALLS + 10; i++) {
+      capped = upsertModelCall(capped, { id: `extra-${i}`, input_tokens: i, output_tokens: 1 });
+    }
+    expect(capped).toHaveLength(MAX_TURN_CALLS);
+  });
+
+  it("attaches model.call events to the running turn, dedupes by call_id, and ignores events with no running turn", () => {
+    const lane = "agent:s1";
+    const s = run(initialState(), [
+      // dropped when no turn is running
+      { event: "model.call", bot: lane, call_id: "orphan", input_tokens: 5, output_tokens: 1 },
+      { event: "turn.start", bot: lane },
+      { event: "model.call", bot: lane, call_id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 20 },
+      // repeated Claude part updates the same row in place
+      { event: "model.call", bot: lane, call_id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 45 },
+      { event: "model.call", bot: lane, call_id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 },
+      { event: "turn.end", bot: lane, outcome: "done", usage: { input_tokens: 2120, output_tokens: 75 } },
+    ]);
+    const act = s.chats[lane]!.items.find((i) => i.kind === "activity");
+    expect(act?.kind === "activity" ? act.turn.calls : null).toEqual([
+      { id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 45 },
+      { id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 },
+    ]);
+    expect(s.chats[lane]!.spent).toEqual({ turns: 1, tokens: 2195 });
   });
 });

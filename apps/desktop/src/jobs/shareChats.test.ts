@@ -87,7 +87,7 @@ async function rig(over: { rec?: Partial<SessionRec>; files?: Record<string, Fil
   const { api, req } = await connected();
   const store = createStore(bridge);
   const recs = new Map<string, SessionRec>([
-    ["s1", { id: "s1", agent: "claude", cwd: "/w/baanmali", startedAt: 0, status: "running", view: "chat", linkId: "l1", lane: { name: "kit/menu", base: "main", dir: LANE, worktree: LANE }, ...over.rec }],
+    ["s1", { id: "s1", agent: "claude", cwd: "/w/northlight", startedAt: 0, status: "running", view: "chat", linkId: "l1", lane: { name: "kit/menu", base: "main", dir: LANE, worktree: LANE }, ...over.rec }],
   ]);
   const files: Record<string, FileView | string> = { "pages/menu.html": file("pages/menu.html", PAGE), ...over.files };
   const reads: string[] = [];
@@ -578,7 +578,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
 // ---- the sessions store, over a fake shell, with the Connected runtime behind its store ------------------------------------
 
 describe("in the sessions store", () => {
-  const DEV = "/w/baanmali";
+  const DEV = "/w/northlight";
   const laneDir = (branch: string) => `/w/.manut/lanes/northlight/${branch.replace(/\//g, "-")}`;
 
   async function setup() {

@@ -4688,8 +4688,32 @@ method (405), the query and the body (400), and only then the workspace's record
   marker keeps no name, and neither does any other ask opened for the item, abandoned ones included (their decisions stay). All three are
   the owner's alone.
 
+- `POST /v1/made/draft/accept` with exactly `{ id, text, imageVersion, draftRevision }` (UX B03, `#1154`): owner-only. Keeps or
+  accepts the private promotional draft locally, writes `made.kept`, triggers zero public dispatch and creates zero
+  publish approval. If an open `public_post` approval already exists for `id` and the text, image version or revision changed,
+  that open approval is revised via `reviseTransition` so stale tabs holding the older `seenRevision` fail closed with 409
+  `changed`.
+- `POST /v1/made/publish/open` with exactly `{ id, text, channel, audience, imageVersion, draftRevision }`: owner-only
+  (`mayDecide(role, "public_post")`, helpers refused 403 `not_permitted`). Opens a separate ten-minute approval-core
+  `public_post` request bound to an existing allow-listed channel (`facebook_page`, `instagram_feed`, `line_oa_broadcast`),
+  explicit audience, exact text, image version and draft revision. Zero public dispatch.
+- `POST /v1/made/publish/revise` with exactly `{ approval, text, imageVersion, draftRevision }`: owner-only. Runs
+  `reviseTransition` on an open `public_post` request after the draft changes, bumping its revision and invalidating older
+  confirmations.
+- `POST /v1/made/publish/decision` with exactly `{ approval, seenRevision, approve }`: owner-only
+  (`mayDecide(role, "public_post")`). Settles the `public_post` request once via `decideTransition`: a stale `seenRevision`
+  answers 409 `changed` with `currentRevision`, a repeat answers 409 `already_decided` with `decision` (and `opId` when approved),
+  decline keeps the private draft intact with zero dispatch, and approve binds a single-use `opId` (`pubop-...`) with no standing
+  publish grant.
+- `POST /v1/made/publish/execute` with exactly `{ id, approval, seenRevision, opId }`: owner-only. Atomically verifies live
+  session, settled `public_post` approval, matching `seenRevision`, matching `opId`, and unchanged private draft, then records
+  one simulated publish (`dispatchCount: 1`, `standingGrant: false`) and writes metadata-only `dispatch.settled`. Retrying with
+  the same `opId` reconciles idempotently (`again: true`) with zero duplicate dispatch.
+- `GET /v1/made/publish/status?opId=<opId>`: owner-only, read-only reconciliation for uncertain publish outcomes without
+  re-dispatching.
+
 **Export and deletion.** The tenant export carries `made`, each item with its body and the attempt that made it. The tenant wipe
-removes every record, body, the attempts' keys and the removal asks.
+removes every record, body, the attempts' keys, private drafts, removal asks and publish asks.
 
 ## Skill links
 

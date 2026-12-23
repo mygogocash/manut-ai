@@ -123,6 +123,8 @@ export const GONE: Readonly<Record<string, string>> = { kilo: "Kilo Code" };
 export function terminalNote(agent: AgentId, hasConversation = true): string {
   if (agent === "claude") return t("ss.termClaude");
   if (agent === "codex" && hasConversation) return t("ss.termCodex");
+  if (hasConversation && agent === "opencode") return t("ss.termContinue", { agent: agentDef(agent).label, flag: "--session" });
+  if (hasConversation && (agent === "grok" || agent === "gemini")) return t("ss.termContinue", { agent: agentDef(agent).label, flag: "--resume" });
   if (agent === "omh") return t("ss.termOmh");
   return t("ss.termFresh", { agent: agentDef(agent).label });
 }
