@@ -299,6 +299,10 @@ struct Held {
     tests: Vec<Value>,
     /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
     notices: VecDeque<(u64, Notice)>,
+    /// Hook run outside `Held`'s lock after a non-replayed `turn.end` is recorded (item 219b: core steer-queue drain).
+    on_turn_end: Option<Arc<dyn Fn(String, bool) + Send + Sync>>,
+    /// Hook run outside `Held`'s lock after the chat exits (item 219b: clear steer queue).
+    on_exit: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 /// What [`Page::list`] tells a page that loads about one chat it may adopt.
@@ -355,6 +359,8 @@ impl Page {
             pulls: Vec::new(),
             tests: Vec::new(),
             notices: VecDeque::new(),
+            on_turn_end: None,
+            on_exit: None,
         };
         Page { inner: Arc::new(Mutex::new(held)), gate }
     }
@@ -380,6 +386,21 @@ impl Page {
         self
     }
 
+    /// Run `on_turn_end(session, interrupted)` after each non-replayed `turn.end` and `on_exit(session)` on exit, outside
+    /// `Held`'s lock (item 219b: core-owned steer queue drain and cleanup).
+    pub(crate) fn with_steer_hooks(
+        self,
+        on_turn_end: Arc<dyn Fn(String, bool) + Send + Sync>,
+        on_exit: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Page {
+        {
+            let mut h = self.held();
+            h.on_turn_end = Some(on_turn_end);
+            h.on_exit = Some(on_exit);
+        }
+        self
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -391,6 +412,17 @@ impl Page {
         F: FnMut(ChatOut) + Send + 'static,
     {
         self.held().out = Some(Box::new(out));
+        self.recorder_loop()
+    }
+
+    /// Recorder for a chat started by the core before any page connects (item 218b): starts detached (`out = None`) so
+    /// [`Page::listed`] offers it to the loading page for adoption, while recording startup events for replay.
+    pub(crate) fn detached_recorder(&self) -> impl FnMut(ChatOut) + Send + 'static {
+        self.held().out = None;
+        self.recorder_loop()
+    }
+
+    fn recorder_loop(&self) -> impl FnMut(ChatOut) + Send + 'static {
         let inner = self.inner.clone();
         move |o| {
             // The Rewind scan reads the workspace, so it runs before the record's lock is taken: a page that reloads meanwhile
@@ -400,7 +432,60 @@ impl Page {
             if let Some((te, session, replayed)) = job {
                 te.rewind(&session, replayed);
             }
-            inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+            let after = {
+                let mut h = inner.lock().unwrap_or_else(|e| e.into_inner());
+                let post = match &o {
+                    ChatOut::Event(e)
+                        if h.recording
+                            && e.get("event").and_then(Value::as_str) == Some("turn.end")
+                            && e.get("replay").and_then(Value::as_bool) != Some(true) =>
+                    {
+                        let interrupted = e.get("outcome").and_then(Value::as_str) == Some("interrupted");
+                        h.session.clone().zip(h.on_turn_end.clone()).map(|(s, f)| (Some((f, s, interrupted)), None))
+                    }
+                    ChatOut::Exit(..) => h.session.clone().zip(h.on_exit.clone()).map(|(s, f)| (None, Some((f, s)))),
+                    _ => None,
+                };
+                h.take(o);
+                post
+            };
+            if let Some((turn_hook, exit_hook)) = after {
+                if let Some((f, session, interrupted)) = turn_hook {
+                    f(session, interrupted);
+                }
+                if let Some((f, session)) = exit_hook {
+                    f(session);
+                }
+            }
+        }
+    }
+
+    /// Emit a core-generated chat event (`message.taken`, `message.dropped`, `message.send_failed`) to any live listener and
+    /// into the replay/journal stream (item 219b).
+    pub(crate) fn emit_event(&self, ev: Value) {
+        self.held().take(ChatOut::Event(ev));
+    }
+
+    /// Record a core-drained `user.message` into the replay ring when no page is attached (`out.is_none()`), without writing
+    /// a second journal entry (since [`crate::agent_chat::ChatSessions::input`] already journals it once).
+    pub(crate) fn record_away_user_message(&self, id: &str, text: &str) {
+        let mut h = self.held();
+        if !h.recording || h.out.is_some() {
+            return;
+        }
+        h.seq += 1;
+        let n = h.seq;
+        let e = json!({ "event": "user.message", "id": id, "text": text });
+        let size = serde_json::to_vec(&e).map(|b| b.len()).unwrap_or(0);
+        h.bytes += size;
+        h.events.push_back((n, e, size));
+        while h.bytes > h.bound {
+            let Some((_, _, old_size)) = h.events.pop_front() else {
+                h.bytes = 0;
+                break;
+            };
+            h.bytes = h.bytes.saturating_sub(old_size);
+            h.dropped = true;
         }
     }
 

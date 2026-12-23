@@ -15,6 +15,7 @@ pub mod journal;
 pub mod lane_commands;
 pub mod lane_held;
 pub mod outbox;
+pub mod steer_queue;
 pub mod table;
 pub mod turns;
 pub mod turn_end;

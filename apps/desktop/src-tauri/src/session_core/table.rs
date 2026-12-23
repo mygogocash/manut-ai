@@ -20,10 +20,8 @@
 //! page draws, and the outbox).
 
 use crate::mask::mask_secrets;
-use serde::Serialize;
-#[cfg(test)]
-use serde_json::Map;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -36,6 +34,8 @@ pub const VERSION: u32 = 1;
 pub const TABLE_MAX: usize = 8 * 1024 * 1024;
 /// The most rows the list may hold. The page numbers its rows `s1`, `s2`, ... and keeps every one; a list past this is a bug.
 pub const ROWS_MAX: usize = 10_000;
+/// Maximum continuing chats the core pre-starts automatically at boot (item 218b).
+pub const MAX_BOOT_CONTINUING: usize = 16;
 
 /// `core_sessions`'s answer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -54,16 +54,47 @@ pub struct CoreSessions {
     pub list: Vec<Value>,
 }
 
-/// The fields of a record the core reads itself (row 218's second slice starts the chats that continue from them; row 219's
+/// One targeted session mutation sent immediately to the core (`core_session_command`, item 218b), persisted atomically to
+/// `~/.manut/sessions.json` (0600, masked) without waiting for the 400 ms snapshot debounce.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionCommand {
+    /// Insert a new session record (at the front of the list) or replace the existing record with the same `id` in place.
+    Upsert {
+        #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
+        record: Value,
+    },
+    /// Merge `patch` keys into existing session `id` (a `null` value removes that optional key).
+    Patch {
+        id: String,
+        #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
+        patch: Value,
+    },
+    /// Remove session `id` from the list (idempotent when already absent).
+    Remove { id: String },
+    /// Reorder session `id` immediately before (`after: false`) or after (`after: true`) session `to`.
+    Move { id: String, to: String, after: bool },
+    /// Replace the entire list (initial migration or bulk reconciliation).
+    Replace {
+        #[cfg_attr(test, ts(type = "unknown[]"))]
+        list: Vec<Value>,
+    },
+    /// Set or clear the durable remote-update hold flag so the next boot starts no continuing chats automatically.
+    SetHold { hold: bool },
+}
+
+/// The fields of a record the core reads itself (item 218b starts the chats that continue from them; item 219's
 /// outbox names a row by `id`). Everything else stays the page's.
 #[derive(Debug, Clone, PartialEq, Default)]
-#[cfg(test)]
 pub struct SessionRecord {
     pub id: String,
     pub agent: String,
     pub cwd: String,
     /// "chat" or "terminal".
     pub view: String,
+    /// Explicit open mode ("chat" or "terminal"), when set.
+    pub open: Option<String>,
     /// Its program ran, or was starting, or was paused waiting for Resume, when the list was saved.
     pub running: bool,
     /// The terminal helper kept it (item 153).
@@ -75,6 +106,8 @@ pub struct SessionRecord {
     pub effort: Option<String>,
     /// The agent's own conversation id (a Claude Code session, a Codex thread).
     pub agent_session: Option<String>,
+    /// Pending conversation copy (never auto-resumed without fork).
+    pub fork_from: Option<String>,
     /// A lane's own working folder, when it has one.
     pub lane_dir: Option<String>,
     /// A helper lane (item 102h), which never starts again by itself.
@@ -85,6 +118,8 @@ struct State {
     saved: bool,
     at: u64,
     list: Vec<Value>,
+    /// Durable remote-update no-continuation hold: while true, the core pre-starts zero chats at boot.
+    manual_hold: bool,
     /// The JSON last written, so a save that changes nothing writes nothing (the page saves on every change of the store).
     last: Option<String>,
     /// The kept list is the one in the file. A failed write leaves the list kept in memory and this false, so a later save that
@@ -132,14 +167,32 @@ fn mask_record(mut v: Value) -> Value {
 }
 
 /// The list in a file's text, or None when it is not this version's list.
-fn parse_file(text: &str) -> Option<(u64, Vec<Value>)> {
+fn parse_file(text: &str) -> Option<(u64, Vec<Value>, bool)> {
     let v: Value = serde_json::from_str(text).ok()?;
     if v.get("sessions").and_then(Value::as_u64) != Some(u64::from(VERSION)) {
         return None;
     }
     let at = v.get("at").and_then(Value::as_u64)?;
     let list = v.get("list")?.as_array()?.clone();
-    Some((at, list))
+    let hold = v.get("manualHold").and_then(Value::as_bool).unwrap_or(false);
+    Some((at, list, hold))
+}
+
+fn serialize_table(at: u64, list: &[Value], manual_hold: bool) -> Result<String, String> {
+    let body = if manual_hold {
+        json!({ "sessions": VERSION, "at": at, "manualHold": true, "list": list })
+    } else {
+        json!({ "sessions": VERSION, "at": at, "list": list })
+    };
+    let text = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+    if text.len() > TABLE_MAX {
+        return Err("too_large".into());
+    }
+    Ok(text)
+}
+
+fn valid_record(r: &Value) -> bool {
+    r.is_object() && valid_id(r.get("id")) && short_text(r.get("agent"), 64) && short_text(r.get("cwd"), 4096)
 }
 
 /// Write `bytes` to `dest` through `tmp`, readable by this account only from the moment it exists. A `tmp` a crash left is
@@ -160,16 +213,16 @@ impl Table {
     /// The app's list, read from `path` now, at start.
     pub fn open(path: PathBuf) -> Table {
         let read = fs::read_to_string(&path).ok().and_then(|t| parse_file(&t));
-        let (saved, at, list) = match read {
-            Some((at, list)) => (true, at, list),
-            None => (false, 0, Vec::new()),
+        let (saved, at, list, manual_hold) = match read {
+            Some((at, list, hold)) => (true, at, list, hold),
+            None => (false, 0, Vec::new(), false),
         };
-        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, last: None, durable: saved }) }
+        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, manual_hold, last: None, durable: saved }) }
     }
 
     /// A list kept in memory only.
     pub fn memory() -> Table {
-        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None, durable: false }) }
+        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), manual_hold: false, last: None, durable: false }) }
     }
 
     /// The list of a computer with no home folder: in memory, and every save says it was not written.
@@ -197,8 +250,7 @@ impl Table {
         }
         let mut ids = std::collections::HashSet::new();
         for r in &list {
-            let ok = r.is_object() && valid_id(r.get("id")) && short_text(r.get("agent"), 64) && short_text(r.get("cwd"), 4096);
-            if !ok {
+            if !valid_record(r) {
                 return Err("bad_record".into());
             }
             if !ids.insert(r["id"].as_str().unwrap_or_default().to_string()) {
@@ -206,11 +258,8 @@ impl Table {
             }
         }
         let list: Vec<Value> = list.into_iter().map(mask_record).collect();
-        let text = serde_json::to_string(&json!({ "sessions": VERSION, "at": at, "list": list })).map_err(|e| e.to_string())?;
-        if text.len() > TABLE_MAX {
-            return Err("too_large".into());
-        }
         let mut s = self.state();
+        let text = serialize_table(at, &list, s.manual_hold)?;
         if s.saved && at < s.at {
             // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one. The
             // page orders its saves past every `at` it has seen (`resumeBoot.ts`), so this is a save that really is older. It
@@ -220,7 +269,7 @@ impl Table {
                 return Err("memory_only".into());
             }
             if !s.durable {
-                let kept = serde_json::to_string(&json!({ "sessions": VERSION, "at": s.at, "list": s.list })).map_err(|e| e.to_string())?;
+                let kept = serialize_table(s.at, &s.list, s.manual_hold)?;
                 self.write(&kept)?;
                 s.last = Some(kept);
                 s.durable = true;
@@ -244,6 +293,146 @@ impl Table {
         Ok(())
     }
 
+    /// Apply one targeted mutation immediately and persist atomically to `~/.manut/sessions.json` (item 218b), closing the
+    /// 400 ms snapshot debounce loss window. Returns the updated table snapshot and the journal event name + target session
+    /// id (if any) for `session.*` journalling.
+    pub fn apply(&self, at: u64, cmd: SessionCommand) -> Result<(CoreSessions, Option<(String, &'static str)>), String> {
+        if let SessionCommand::Replace { list } = cmd {
+            self.save(at, list)?;
+            return Ok((self.read(), None));
+        }
+        let mut s = self.state();
+        let mut next = s.list.clone();
+        let mut next_hold = s.manual_hold;
+        let event: Option<(String, &'static str)> = match cmd {
+            SessionCommand::Upsert { record } => {
+                if !valid_record(&record) {
+                    return Err("bad_record".into());
+                }
+                let masked = mask_record(record);
+                let id = masked["id"].as_str().unwrap_or_default().to_string();
+                if let Some(pos) = next.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+                    next[pos] = masked;
+                    Some((id, "session.updated"))
+                } else {
+                    if next.len() >= ROWS_MAX {
+                        return Err("too_many".into());
+                    }
+                    next.insert(0, masked);
+                    Some((id, "session.created"))
+                }
+            }
+            SessionCommand::Patch { id, patch } => {
+                if !super::journal::valid_session(&id) || !patch.is_object() {
+                    return Err("bad_record".into());
+                }
+                let Some(pos) = next.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(id.as_str())) else {
+                    return Err("not_found".into());
+                };
+                let mut merged = next[pos].clone();
+                let Some(dst) = merged.as_object_mut() else {
+                    return Err("bad_record".into());
+                };
+                for (k, v) in patch.as_object().unwrap() {
+                    if k == "id" && v.as_str() != Some(id.as_str()) {
+                        return Err("bad_record".into());
+                    }
+                    if v.is_null() {
+                        dst.remove(k);
+                    } else {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+                if !valid_record(&merged) {
+                    return Err("bad_record".into());
+                }
+                next[pos] = mask_record(merged);
+                Some((id, "session.updated"))
+            }
+            SessionCommand::Remove { id } => {
+                if !super::journal::valid_session(&id) {
+                    return Err("bad_record".into());
+                }
+                let before = next.len();
+                next.retain(|r| r.get("id").and_then(Value::as_str) != Some(id.as_str()));
+                (next.len() != before).then_some((id, "session.removed"))
+            }
+            SessionCommand::Move { id, to, after } => {
+                if id == to || !super::journal::valid_session(&id) || !super::journal::valid_session(&to) {
+                    return Ok((CoreSessions { v: VERSION, saved: s.saved, at: s.at, list: s.list.clone() }, None));
+                }
+                let Some(from) = next.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(id.as_str())) else {
+                    return Err("not_found".into());
+                };
+                let item = next.remove(from);
+                let Some(target) = next.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(to.as_str())) else {
+                    return Err("not_found".into());
+                };
+                let insert_at = if after { target + 1 } else { target };
+                next.insert(insert_at, item);
+                Some((id, "session.moved"))
+            }
+            SessionCommand::SetHold { hold } => {
+                next_hold = hold;
+                None
+            }
+            SessionCommand::Replace { .. } => unreachable!(),
+        };
+        // Advance `at` monotonically past any saved timestamp so rapid consecutive commands never lose ordering.
+        let next_at = if s.saved { at.max(s.at.saturating_add(1)) } else { at };
+        let text = serialize_table(next_at, &next, next_hold)?;
+        s.saved = true;
+        s.at = next_at;
+        s.list = next;
+        s.manual_hold = next_hold;
+        s.durable = false;
+        self.write(&text)?;
+        s.last = Some(text);
+        s.durable = self.path.is_some();
+        if self.volatile {
+            return Err("memory_only".into());
+        }
+        Ok((CoreSessions { v: VERSION, saved: s.saved, at: s.at, list: s.list.clone() }, event))
+    }
+
+    /// Whether the durable remote-update hold flag is set (no automatic chat continuation on boot).
+    #[cfg(test)]
+    pub fn is_held(&self) -> bool {
+        self.state().manual_hold
+    }
+
+    /// The adoptable chats saved as running that the core may start automatically at boot before the page draws (item 218b).
+    /// Excludes drafts, helper lanes, daemon-kept lanes, pending forks, terminal views, sessions without a conversation id,
+    /// and returns empty while `manual_hold` is set. Strips any mode that skips every ask (item 355).
+    pub fn continuing_chats(&self) -> Vec<SessionRecord> {
+        let s = self.state();
+        if s.manual_hold {
+            return Vec::new();
+        }
+        s.list
+            .iter()
+            .filter_map(|v| v.as_object().map(record))
+            .filter(|r| {
+                r.running
+                    && !r.draft
+                    && !r.helper
+                    && !r.daemon_kept
+                    && r.fork_from.is_none()
+                    && r.view == "chat"
+                    && r.open.as_deref() != Some("terminal")
+                    && matches!(r.agent.as_str(), "claude" | "codex")
+                    && r.agent_session.as_deref().is_some_and(|id| !id.is_empty())
+            })
+            .map(|mut r| {
+                if r.mode.as_deref().is_some_and(|m| crate::agent_chat::skips_every_ask(&r.agent, m)) {
+                    r.mode = None;
+                }
+                r
+            })
+            .take(MAX_BOOT_CONTINUING)
+            .collect()
+    }
+
     /// Write `text` to the file, if there is one.
     fn write(&self, text: &str) -> Result<(), String> {
         if let Some(path) = &self.path {
@@ -262,7 +451,6 @@ impl Table {
     }
 }
 
-#[cfg(test)]
 fn record(o: &Map<String, Value>) -> SessionRecord {
     let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
     let b = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
@@ -271,6 +459,7 @@ fn record(o: &Map<String, Value>) -> SessionRecord {
         agent: s("agent").unwrap_or_default(),
         cwd: s("cwd").unwrap_or_default(),
         view: s("view").unwrap_or_else(|| "chat".into()),
+        open: s("open"),
         running: b("running"),
         daemon_kept: b("daemonKept"),
         draft: b("draft"),
@@ -279,6 +468,7 @@ fn record(o: &Map<String, Value>) -> SessionRecord {
         model: s("model"),
         effort: s("effort"),
         agent_session: s("agentSession"),
+        fork_from: s("forkFrom"),
         lane_dir: o.get("lane").and_then(|l| l.get("dir")).and_then(Value::as_str).map(str::to_string),
         helper: o.get("helperOf").is_some_and(Value::is_object),
     }
@@ -465,6 +655,84 @@ mod tests {
     }
 
     #[test]
+    fn targeted_commands_persist_immediately_masked_and_ordered_and_continuing_filters_safely() {
+        let dir = temp("commands");
+        let path = dir.join("sessions.json");
+        let t = Table::open(path.clone());
+        let key = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx";
+
+        // Upsert creates new row at front, masked, written 0600 immediately
+        let mut s1 = row("s1");
+        s1["title"] = json!(format!("secret {key}"));
+        let (snap, ev) = t.apply(100, SessionCommand::Upsert { record: s1 }).unwrap();
+        assert_eq!(ev, Some(("s1".into(), "session.created")));
+        assert_eq!(snap.list.len(), 1);
+        assert!(!snap.list[0]["title"].as_str().unwrap().contains(key));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        // Upsert second row prepends; Patch merges fields and drops nulls; monotonic `at` advances even on same ms
+        let (snap2, ev2) = t.apply(100, SessionCommand::Upsert { record: row("s2") }).unwrap();
+        assert_eq!(ev2, Some(("s2".into(), "session.created")));
+        assert_eq!(snap2.at, 101);
+        assert_eq!(snap2.list.iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["s2", "s1"]);
+
+        let (snap3, ev3) = t.apply(100, SessionCommand::Patch { id: "s1".into(), patch: json!({ "model": "sonnet", "account": null }) }).unwrap();
+        assert_eq!(ev3, Some(("s1".into(), "session.updated")));
+        assert_eq!(snap3.at, 102);
+        let r1 = snap3.list.iter().find(|r| r["id"] == "s1").unwrap();
+        assert_eq!(r1["model"], "sonnet");
+        assert!(r1.get("account").is_none());
+
+        // Move reorders in place
+        let (snap4, ev4) = t.apply(100, SessionCommand::Move { id: "s1".into(), to: "s2".into(), after: false }).unwrap();
+        assert_eq!(ev4, Some(("s1".into(), "session.moved")));
+        assert_eq!(snap4.list.iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["s1", "s2"]);
+
+        // Continuing chats: filters out draft, helper, daemonKept, forkFrom, terminal, non-claude/codex; strips skip-all-asks mode
+        let mut bypass = row("s3");
+        bypass["mode"] = json!("bypassPermissions");
+        t.apply(200, SessionCommand::Upsert { record: bypass }).unwrap();
+        let mut helper = row("s4");
+        helper["helperOf"] = json!({ "lead": "s1", "job": "j", "round": "r", "index": 0 });
+        t.apply(200, SessionCommand::Upsert { record: helper }).unwrap();
+        let mut kept = row("s5");
+        kept["daemonKept"] = json!(true);
+        t.apply(200, SessionCommand::Upsert { record: kept }).unwrap();
+        let mut fork = row("s6");
+        fork["forkFrom"] = json!("11111111-2222-4333-8444-555555555555");
+        t.apply(200, SessionCommand::Upsert { record: fork }).unwrap();
+        let mut term = row("s7");
+        term["open"] = json!("terminal");
+        t.apply(200, SessionCommand::Upsert { record: term }).unwrap();
+
+        let cont = t.continuing_chats();
+        assert_eq!(cont.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["s3", "s1", "s2"]);
+        assert_eq!(cont[0].mode, None, "bypassPermissions is stripped on continuing boot");
+
+        // Durable remote-update hold blocks all automatic continuation across restarts
+        t.apply(250, SessionCommand::SetHold { hold: true }).unwrap();
+        assert!(t.is_held());
+        assert!(t.continuing_chats().is_empty());
+        let reopened = Table::open(path.clone());
+        assert!(reopened.is_held());
+        assert!(reopened.continuing_chats().is_empty());
+        reopened.apply(251, SessionCommand::SetHold { hold: false }).unwrap();
+        assert!(!reopened.is_held());
+        assert_eq!(reopened.continuing_chats().len(), 3);
+
+        // Remove drops row cleanly and persists
+        let (snap5, ev5) = reopened.apply(260, SessionCommand::Remove { id: "s2".into() }).unwrap();
+        assert_eq!(ev5, Some(("s2".into(), "session.removed")));
+        assert!(snap5.list.iter().all(|r| r["id"] != "s2"));
+        assert!(Table::open(path).read().list.iter().all(|r| r["id"] != "s2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_page_types_are_current() {
         use ts_rs::{Config, TS};
         let cfg = Config::new().with_large_int("number");
@@ -472,7 +740,9 @@ mod tests {
             "// Generated by `the_page_types_are_current` in apps/desktop/src-tauri/src/session_core/table.rs from the session list's\n\
              // Rust types (item 218). Do not edit: change the Rust and run that test with UPDATE_JOURNAL_TYPES=1.\n",
         );
-        text.push_str(&format!("\nexport {}\n", CoreSessions::decl(&cfg)));
+        for decl in [CoreSessions::decl(&cfg), SessionCommand::decl(&cfg)] {
+            text.push_str(&format!("\nexport {decl}\n"));
+        }
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/sessions/sessionTable.gen.ts");
         if std::env::var("UPDATE_JOURNAL_TYPES").as_deref() == Ok("1") {
             fs::write(&path, &text).unwrap();

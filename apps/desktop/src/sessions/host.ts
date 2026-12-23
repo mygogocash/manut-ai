@@ -4,6 +4,8 @@
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
 import type { Read } from "./journalProtocol.gen";
 import type { Effect, Kind, Receipt } from "./outbox.gen";
+import type { QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./steerQueue.gen";
+import type { SessionCommand } from "./sessionTable.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -68,6 +70,8 @@ export type OutboxEffect = Effect;
 export type OutboxKind = Kind;
 /** The core's receipt when a page settles an outbox card (item 219), its type generated from the core's Rust. */
 export type OutboxReceipt = Receipt;
+/** Core-owned steer queue types (item 219b), generated from `session_core/steer_queue.rs`. */
+export type { QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem, SessionCommand };
 
 /** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
 export interface HeldChat {
@@ -198,6 +202,14 @@ export interface SessionHost extends HistoryHost {
   outboxPost?(session: string, turn: number, kind: OutboxKind, outcome: string, payload?: unknown): Promise<string>;
   /** Decide an outbox card once in the core under `commandId` before carrying out `answer` (item 219a, `session_core/outbox.rs`). */
   outboxSettle?(id: string, commandId: string, answer: string): Promise<OutboxReceipt>;
+  /** Hold a message in the core's steer queue behind `session`'s running turn (item 219b, `session_core/steer_queue.rs`). */
+  queueHold?(session: string, id: string, text: string, images?: string[]): Promise<QueueHoldResult>;
+  /** Execute a menu pick (`now`, `steer`, `edit`, `delete`) on held message `id` atomically in the core (item 219b, #1122). */
+  queuePick?(chatId: number, session: string, id: string, choice: QueueChoice, steers: boolean): Promise<QueuePickOutcome>;
+  /** List waiting steer-queue items held in the core for `session` (item 219b). */
+  queueList?(session: string): Promise<SteerItem[]>;
+  /** Clear all waiting steer-queue items in the core on deliberate sign-out (item 219b, #1180). */
+  queueClear?(): Promise<void>;
   /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
    *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
   journalRead?(session: string, before?: number): Promise<JournalRead>;

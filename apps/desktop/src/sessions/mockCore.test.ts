@@ -6,6 +6,7 @@ import type { ChatEvent } from "./host";
 import {
   CORE_DISK_KEY,
   CORE_PROCESS_KEY,
+  CORE_TABLE_KEY,
   MOCK_CHATS,
   MOCK_CHAT_EVENTS,
   MOCK_JOURNAL_ENTRIES,
@@ -15,6 +16,7 @@ import {
   MOCK_NOTICE_TEXT,
   MOCK_PULL_COMMANDS,
   MOCK_PULL_OUTPUT,
+  MOCK_QUEUE_MAX_PER_SESSION,
   MOCK_SESSION_EFFECTS,
   MOCK_STREAM_HOLD,
   MOCK_STREAM_HOLD_MAX,
@@ -708,5 +710,97 @@ describe("cards, acting effects and test lines (item 219a)", () => {
     const trimmed = testCandidate({ event: "tool.end", command: "vitest run", output: `${long}TAIL`, ok: true })!;
     expect(String(trimmed.output)).toHaveLength(MOCK_TEST_OUTPUT);
     expect(String(trimmed.output).endsWith("TAIL")).toBe(true);
+  });
+});
+
+describe("steer queue and durable session commands (items 218b and 219b)", () => {
+  it("holds waiting items in FIFO order, enforces bounds, #1122 turn_ended, steer/now rules, and #1180 sign-out clear", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+
+    expect(a.queueHold("s1", "l1", "first")).toEqual({ status: "held", id: "l1" });
+    expect(a.queueHold("s1", "l1", "dup")).toEqual({ status: "refused", code: "duplicate" });
+    expect(a.queueHold("../bad", "l2", "nope")).toEqual({ status: "refused", code: "invalid" });
+    expect(a.queueHold("s1", "l2", "second", ["/tmp/a.png"])).toEqual({ status: "held", id: "l2" });
+    expect(a.queueHold("s1", "l3", "third")).toEqual({ status: "held", id: "l3" });
+
+    // Edit/delete removes from queue and returns text
+    expect(a.queuePick(id, "s1", "l3", "edit", true).outcome).toEqual({ status: "removed", text: "third" });
+
+    // Steer with image moves to front instead of steering
+    expect(a.queuePick(id, "s1", "l2", "steer", true)).toEqual({ outcome: { status: "front" } });
+    expect(a.queueList("s1").map((x) => x.id)).toEqual(["l2", "l1"]);
+
+    // Steer plain text while running removes and returns steerText
+    expect(a.queuePick(id, "s1", "l1", "steer", true)).toEqual({ outcome: { status: "steered" }, steerText: "first" });
+
+    // Send now moves to front and marks interrupt; duplicate Send now returns front without second interrupt
+    expect(a.queueHold("s1", "l4", "fourth")).toEqual({ status: "held", id: "l4" });
+    expect(a.queuePick(id, "s1", "l4", "now", true)).toEqual({ outcome: { status: "interrupt" }, interrupt: true });
+    expect(a.queuePick(id, "s1", "l2", "now", true)).toEqual({ outcome: { status: "front" } });
+    expect(a.onTurnEndQueue("s1", true)).toMatchObject({ kind: "send", item: { id: "l2", text: "second" } });
+
+    // Real stop drops all waiting items
+    expect(a.onTurnEndQueue("s1", true)).toEqual({ kind: "drop", ids: ["l4"] });
+
+    // #1122: when no turn runs, now/steer returns turn_ended with text without sending or interrupting
+    a.record(id, end("done"));
+    expect(a.queueHold("s1", "l5", "late click")).toEqual({ status: "held", id: "l5" });
+    expect(a.queuePick(id, "s1", "l5", "now", true)).toEqual({ outcome: { status: "turn_ended", text: "late click" } });
+    expect(a.queueList("s1")).toEqual([]);
+
+    // #1180 sign-out clears everything, bumps generation, and emits message.dropped
+    a.record(id, { event: "turn.start" });
+    expect(a.queueHold("s1", "l6", "private")).toEqual({ status: "held", id: "l6" });
+    const dropped = a.queueClear();
+    expect(dropped).toEqual([{ session: "s1", id: "l6" }]);
+    expect(a.queueList("s1")).toEqual([]);
+    expect(a.isSteerGenCurrent(0)).toBe(false);
+
+    // Per-session bound enforced
+    for (let i = 1; i <= MOCK_QUEUE_MAX_PER_SESSION; i++) {
+      expect(a.queueHold("s1", `cap-${i}`, `msg ${i}`)).toEqual({ status: "held", id: `cap-${i}` });
+    }
+    expect(a.queueHold("s1", "cap-over", "too many")).toEqual({ status: "refused", code: "full" });
+  });
+
+  it("replays away-drained user.message to the adopting page and persists targeted session commands with masking", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    // Detach page (reload), record away user message, then adopt
+    const b = w.page();
+    b.recordAwayUserMessage(id, "local-s2", "drained sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
+    const replay = b.adopt(id, "s1", () => undefined);
+    const replayedUser = replay.find((e) => e.event === "user.message");
+    expect(replayedUser).toBeDefined();
+    expect(replayedUser?.id).toBe("local-s2");
+    expect(String(replayedUser?.text)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+
+    // Targeted session commands persist immediately under CORE_TABLE_KEY, mask secrets, and journal session.*
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    b.sessionCommand(10, { kind: "upsert", record: { id: "s1", agent: "claude", cwd: "/w/app", startedAt: 1, view: "chat", running: true, title: `fix ${secret}` } });
+    b.sessionCommand(11, { kind: "upsert", record: { id: "s2", agent: "codex", cwd: "/w/app", startedAt: 2, view: "chat", running: false } });
+    b.sessionCommand(12, { kind: "patch", id: "s1", patch: { title: null, model: "sonnet" } });
+    b.sessionCommand(13, { kind: "move", id: "s2", to: "s1", after: true });
+    b.sessionCommand(14, { kind: "set_hold", hold: true });
+
+    expect(w.disk.map.get(CORE_TABLE_KEY)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    const read = b.sessionsRead();
+    expect(read.saved).toBe(true);
+    expect(read.list.map((r) => (r as { id: string }).id)).toEqual(["s1", "s2"]);
+    expect((read.list[0] as Record<string, unknown>).title).toBeUndefined();
+    expect((read.list[0] as Record<string, unknown>).model).toBe("sonnet");
+    expect(b.manualHold()).toBe(true);
+
+    b.sessionCommand(15, { kind: "remove", id: "s2" });
+    expect(b.sessionsRead().list.map((r) => (r as { id: string }).id)).toEqual(["s1"]);
+    const events = b.journalRead("s1").entries.map((e) => e.event.event);
+    expect(events).toContain("session.created");
+    expect(events).toContain("session.updated");
+    const s2Events = b.journalRead("s2").entries.map((e) => e.event.event);
+    expect(s2Events).toEqual(["session.created", "session.moved", "session.removed"]);
   });
 });

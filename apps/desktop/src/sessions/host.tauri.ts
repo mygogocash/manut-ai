@@ -21,7 +21,7 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress } from "../co
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
@@ -82,6 +82,22 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async outboxSettle(id: string, commandId: string, answer: string) {
     const { invoke } = await this.core();
     return invoke<OutboxReceipt>("core_outbox_settle", { id, commandId, answer });
+  }
+  async queueHold(session: string, id: string, text: string, images?: string[]) {
+    const { invoke } = await this.core();
+    return invoke<QueueHoldResult>("core_queue_hold", { session, id, text, ...(images?.length ? { images } : {}) });
+  }
+  async queuePick(chatId: number, session: string, id: string, choice: QueueChoice, steers: boolean) {
+    const { invoke } = await this.core();
+    return invoke<QueuePickOutcome>("core_queue_pick", { chatId, session, id, choice, steers });
+  }
+  async queueList(session: string) {
+    const { invoke } = await this.core();
+    return invoke<SteerItem[]>("core_queue_list", { session });
+  }
+  async queueClear() {
+    const { invoke } = await this.core();
+    await invoke("core_queue_clear");
   }
   async journalRead(session: string, before?: number) {
     const { invoke } = await this.core();

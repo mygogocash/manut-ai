@@ -35,7 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { draftGen } from "../app/draftScope";
-import { getDraft, setDraft as setUnsent } from "../app/drafts";
+import { getDraft, leftOfDraft, setDraft as setUnsent } from "../app/drafts";
 import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
 import { heldByCore, noticeEvent } from "./turnNotice";
@@ -133,6 +133,12 @@ const realClock: SessionClock = {
   },
 };
 
+/** One targeted change to the sessions list, sent immediately to the core (item 218b). */
+export type SessionMutation =
+  | { kind: "upsert"; id: string }
+  | { kind: "remove"; id: string }
+  | { kind: "move"; id: string; to: string; after: boolean };
+
 /** Payload carried in a `workflow_step` outbox effect (item 219a). */
 export interface WorkflowStepPayload {
   run: string;
@@ -173,6 +179,9 @@ class RefusedSend extends Error {
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null, pulls: () => Pick<TaskHost, "remote" | "view"> | null = () => null, clock: SessionClock = realClock) {
   let state: SessionsState = { agents: null, home: null, scratch: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
   const listeners = new Set<() => void>();
+  const mutationListeners = new Set<(m: SessionMutation) => void>();
+  let restoring = false;
+  let explicitMove: { id: string; to: string; after: boolean } | null = null;
   const terms = new Map<string, Term>();
   const procs = new Map<string, ChatProc>();
   const daemonAsks = new DaemonLaneAsks();
@@ -223,8 +232,26 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let notify: ((ev: BridgeEvent) => void) | null = null;
   let notifyState: ((id: string, n: SessionNote) => void) | null = null;
 
+  const emitMutation = (m: SessionMutation) => {
+    for (const fn of [...mutationListeners]) fn(m);
+  };
   const set = (patch: Partial<SessionsState>) => {
+    const prevList = state.list;
     state = { ...state, ...patch };
+    if (patch.list) {
+      const move = explicitMove;
+      explicitMove = null;
+      if (!restoring && mutationListeners.size > 0) {
+        if (move) {
+          emitMutation({ kind: "move", ...move });
+        } else {
+          const prevById = new Map(prevList.map((r) => [r.id, r]));
+          const nextById = new Map(state.list.map((r) => [r.id, r]));
+          for (const r of prevList) if (!nextById.has(r.id)) emitMutation({ kind: "remove", id: r.id });
+          for (const r of state.list) if (prevById.get(r.id) !== r) emitMutation({ kind: "upsert", id: r.id });
+        }
+      }
+    }
     for (const l of [...listeners]) l();
   };
   const rec = (id: string) => state.list.find((s) => s.id === id);
@@ -985,6 +1012,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchLive(id, { commands: parseCommands(ev.commands) });
       } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
         patchLive(id, { usage: { used: ev.used, max: ev.max } });
+      } else if (ev.event === "user.message") {
+        // Item 219b: a steer-queue message drained by the core while no page listened is recorded in the chat's
+        // replay ring so the adopting page draws the user bubble once and strips it from the composer draft.
+        const key = keys.get(id);
+        const uid = typeof ev.id === "string" ? ev.id : "";
+        const text = typeof ev.text === "string" ? ev.text : "";
+        if (key && uid && text) {
+          const n = /^local-[as](\d+)$/.exec(uid);
+          if (n) localSeq = Math.max(localSeq, Number(n[1]));
+          const existing = store().getState().chats[key]?.items.some((i) => i.kind === "user" && (i.id === uid || i.id === `r-${uid}`));
+          if (!existing) store().dispatch({ type: "local.user", bot: key, id: uid, text, now: Date.now() });
+          stripRestoredDraft(key, [text]);
+        }
       } else if (!ev.event.startsWith("session.") && ev.event !== "exit") {
         const got = askContext(id, ev);
         if (got) {
@@ -1182,6 +1222,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       default:
+        if (ev.event === "message.send_failed" && typeof ev.id === "string") {
+          steerQueue.onCoreFailed(id, ev.id, typeof ev.error === "string" ? ev.error : "");
+          return;
+        }
+        if (ev.event === "message.taken" && ev.handover === true && typeof ev.id === "string") {
+          steerQueue.onCoreTaken(id, ev.id);
+        }
+        if (ev.event === "message.dropped" && typeof ev.id === "string") {
+          steerQueue.onCoreDropped(id, ev.id);
+        }
         // a turn that failed because the agent is not signed in (a model that needs its account): the shell's
         // sentence, said in the person's language
         if (ev.event === "turn.end" && typeof ev.error === "string") ev = { ...ev, error: signedOutSaid(ev.error) };
@@ -1577,6 +1627,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // an exit replayed in the adoption has ended the row already
     if (rec(id)?.status === "starting") patchRec(id, { status: "running", paused: undefined });
+    // Restore waiting steer-queue messages still held by the core before taking window-held messages (item 219b).
+    void steerQueue.restoreCore(id);
     // what the lane's own window sent while this page was away goes now, through this page's own send (item 221e)
     void windowHeld.take(id);
     return true;
@@ -1789,6 +1841,25 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   // edited or deleted; the head goes out when the turn ends (steerQueue.ts).
 
   const chatOf = (key: string) => store().getState().chats[key];
+  const stripRestoredDraft = (key: string, texts: readonly string[]) => {
+    const cur = getDraft(key);
+    if (!cur) return;
+    let next = cur;
+    for (const text of texts) {
+      const trimmed = text.trim();
+      if (trimmed) next = leftOfDraft(trimmed, next);
+    }
+    if (next !== cur) {
+      setUnsent(key, next);
+      store().dispatch({ type: "ui.draft", bot: key, text: next });
+    }
+  };
+  const isCoreBacked = (id: string): boolean => {
+    if (!host.queueHold || !host.queuePick || !host.queueList || !host.queueClear) return false;
+    const p = procs.get(id);
+    const r = rec(id);
+    return !!p && p.kind === "agent" && p.hostId !== undefined && !!r && !r.daemonKept && (!p.kept || p.local === true) && !r.forkFrom && TAKES_UP.includes(r.agent);
+  };
   const steerQueue = createSteerQueue({
     store: () => store(),
     keyOf: (id) => keys.get(id),
@@ -1799,6 +1870,25 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     steers: (id) => steersOf(rec(id)?.agent ?? ""),
     draftOf: (key) => getDraft(key),
     refused: (e) => e instanceof RefusedSend,
+    core: {
+      isCoreBacked,
+      hold: (id, lid, text, images) => (host.queueHold ? host.queueHold(id, lid, text, images) : Promise.resolve({ status: "refused" as const, code: "unsupported" })),
+      pick: (id, lid, choice, steers) => {
+        const hostId = procs.get(id)?.hostId;
+        if (hostId === undefined || !host.queuePick) return Promise.resolve({ status: "not_found" as const });
+        return host.queuePick(hostId, id, lid, choice, steers);
+      },
+      list: (id) => (host.queueList ? host.queueList(id) : Promise.resolve([])),
+      clear: () => (host.queueClear ? host.queueClear() : Promise.resolve()),
+      noteId: (lid) => {
+        const n = /^local-[as](\d+)$/.exec(lid);
+        if (n) localSeq = Math.max(localSeq, Number(n[1]));
+      },
+      onRestored: (id, texts) => {
+        const key = keys.get(id);
+        if (key) stripRestoredDraft(key, texts);
+      },
+    },
   });
   const mustHoldHere = steerQueue.mustHold;
   const hold = steerQueue.hold;
@@ -3503,7 +3593,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       taken.add(linkId);
       list[i] = { ...r, linkId };
     }
-    set({ list: [...list, ...state.list] });
+    restoring = true;
+    try {
+      set({ list: [...list, ...state.list] });
+    } finally {
+      restoring = false;
+    }
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
     // chat lanes the terminal helper kept running through the restart are taken up again below, once the helper is asked
     const keptLane = (s: SavedSession) => !manual && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat";
@@ -3908,6 +4003,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const i = rest.findIndex((x) => x.id === to);
     const list = [...rest.slice(0, after ? i + 1 : i), r, ...rest.slice(after ? i + 1 : i)];
     if (list.every((x, k) => x === state.list[k])) return;
+    explicitMove = { id, to, after };
     set({ list });
   };
 
@@ -4354,6 +4450,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** Hook for system notifications of what a session did outside its chat (the app sets it). */
     setNotifyState(fn: ((id: string, n: SessionNote) => void) | null) {
       notifyState = fn;
+    },
+    /** Subscribe to immediate targeted session list mutations (item 218b). */
+    onMutation(fn: (m: SessionMutation) => void): () => void {
+      mutationListeners.add(fn);
+      return () => {
+        mutationListeners.delete(fn);
+      };
     },
   };
 }

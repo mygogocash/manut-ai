@@ -242,3 +242,64 @@ test("an app restart draws the chat from the journal: nothing lost, nothing doub
   expect(await notes(page)).toEqual([]);
   expect(await journal(page, id)).toEqual(before);
 });
+
+test("a core-backed steer queue survives reload without duplicating drafts and drains across an away turn end (item 219b)", async ({ page }) => {
+  await open(page);
+  const id = await chatWith(page, "first");
+  await show(page, id);
+
+  // Start a turn that pauses on a plan approval so it remains running while we hold a follow-up message in the core steer queue.
+  await page.evaluate(async (i) => {
+    const s = (window as unknown as { __manutSessions: { send(id: string, text: string): Promise<boolean> } }).__manutSessions;
+    await s.send(i, "/plan");
+  }, id);
+  await expect(page.getByTestId("card-approval").getByText("Start working on this plan?")).toBeVisible();
+
+  await page.evaluate(async (i) => {
+    const s = (window as unknown as { __manutSessions: { send(id: string, text: string): Promise<boolean> } }).__manutSessions;
+    await s.send(i, "second");
+  }, id);
+  await expect
+    .poll(() =>
+      page.evaluate(([k, s]) => {
+        const p = JSON.parse(sessionStorage.getItem(k!) || "null") as { steerQueue?: Record<string, { text: string }[]> } | null;
+        return (p?.steerQueue?.[s!] ?? []).map((x) => x.text);
+      }, [PROCESS_KEY, id]),
+    )
+    .toEqual(["second"]);
+
+  // Reload while the turn is still running: core restores the waiting bubble without duplicating it into the composer draft.
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await show(page, id);
+  await expect.poll(() => said(page, "user").then((u) => u.filter((x) => x === "second"))).toEqual(["second"]);
+  await expect
+    .poll(() =>
+      page.evaluate(async (i) => {
+        const { getDraft } = (await import("/src/app/drafts.ts" as string)) as typeof import("../src/app/drafts");
+        return getDraft(`agent:${i}`);
+      }, id),
+    )
+    .toBe("");
+
+  // Turn ends while no page listens: core drains the waiting message, records it in the journal and replay ring, and empties the queue.
+  await page.evaluate((i) => {
+    const away = (window as unknown as { __manutMockCoreAway: (s: string, e: unknown[]) => void }).__manutMockCoreAway;
+    away(i, [{ event: "turn.end", outcome: "done" }]);
+  }, id);
+  await expect
+    .poll(() =>
+      page.evaluate(([k, s]) => {
+        const p = JSON.parse(sessionStorage.getItem(k!) || "null") as { steerQueue?: Record<string, { text: string }[]> } | null;
+        return p?.steerQueue?.[s!] ?? [];
+      }, [PROCESS_KEY, id]),
+    )
+    .toEqual([]);
+
+  // Reload after the away drain: the drained user message appears once, nothing stays queued, and the journal holds it.
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await show(page, id);
+  await expect.poll(() => said(page, "user").then((u) => u.filter((x) => x === "second"))).toEqual(["second"]);
+  expect((await journal(page, id)).some((l) => l.includes(":user.message:second"))).toBe(true);
+});

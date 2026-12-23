@@ -113,7 +113,11 @@ export interface MockCall {
     | "outbox.done"
     | "outbox.post"
     | "outbox.settle"
-    | "notice.take";
+    | "notice.take"
+    | "queue.hold"
+    | "queue.pick"
+    | "queue.list"
+    | "queue.clear";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
   /** daemon.stopAll: the number the card named; daemon.quit: the answer and whether it was saved; daemon.set: what it set */
@@ -528,6 +532,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   journalRead?: SessionHost["journalRead"];
   journalPrune?: SessionHost["journalPrune"];
   chatNotice?: SessionHost["chatNotice"];
+  queueHold?: SessionHost["queueHold"];
+  queuePick?: SessionHost["queuePick"];
+  queueList?: SessionHost["queueList"];
+  queueClear?: SessionHost["queueClear"];
   askSays?: SessionHost["askSays"];
   laneTake?: SessionHost["laneTake"];
   laneSettle?: SessionHost["laneSettle"];
@@ -538,7 +546,11 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.core = core;
     g.__manutMockCoreAway = (session, events) => {
       const id = core.chatOf(session);
-      if (id !== undefined) for (const ev of events) core.record(id, ev, true);
+      if (id === undefined) return;
+      for (const ev of events) {
+        core.record(id, ev, true);
+        if (ev.event === "turn.end" && ev.replay !== true) this.drainCoreQueue(id, ev.outcome === "interrupted", true);
+      }
     };
     g.__manutMockCoreRestart = () => MockCore.restart(sessionStorage);
     this.chatList = async () => core.list();
@@ -600,11 +612,80 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       this.log({ op: "notice.take", id, size: seq, answer: notice ? "given" : "none" });
       return notice;
     };
+    this.queueHold = async (session, id, text, images) => {
+      const res = core.queueHold(session, id, text, images);
+      this.log({ op: "queue.hold", session, id, answer: res.status });
+      return res;
+    };
+    this.queuePick = async (chatId, session, id, choice, steers) => {
+      const res = core.queuePick(chatId, session, id, choice, steers);
+      this.log({ op: "queue.pick", session, id, answer: `${choice}:${res.outcome.status}` });
+      if (res.interrupt) {
+        try {
+          await this.chatInput(chatId, { kind: "interrupt" });
+        } catch (e) {
+          core.queueCancelSendingNow(session);
+          throw e;
+        }
+      } else if (res.steerText !== undefined) {
+        try {
+          await this.chatInput(chatId, { kind: "steer", id, text: res.steerText });
+        } catch {
+          core.queuePutFront(session, id, res.steerText);
+          return { status: "front" };
+        }
+      }
+      return res.outcome;
+    };
+    this.queueList = async (session) => {
+      const items = core.queueList(session);
+      this.log({ op: "queue.list", session, keep: items.map((x) => x.id) });
+      return items;
+    };
+    this.queueClear = async () => {
+      const dropped = core.queueClear();
+      this.log({ op: "queue.clear", keep: dropped.map((x) => x.id) });
+    };
+  }
+  /** Drain or drop session `id`'s core-held steer queue when a turn ends, mirroring `agent_chat/live.rs::drain_steer_queue`. */
+  private drainCoreQueue(id: number, interrupted: boolean, away: boolean): void {
+    const core = this.core;
+    const session = core?.chatSession(id);
+    if (!core || !session) return;
+    const action = core.onTurnEndQueue(session, interrupted);
+    if (action.kind === "drop") {
+      for (const lid of action.ids) core.record(id, { event: "message.dropped", id: lid }, away);
+      return;
+    }
+    if (action.kind !== "send") return;
+    const { item, gen } = action;
+    if (away) {
+      if (!core.isSteerGenCurrent(gen)) return;
+      core.record(id, { event: "message.taken", id: item.id, handover: true }, true);
+      core.recordAwayUserMessage(id, item.id, item.text);
+      return;
+    }
+    setTimeout(() => {
+      if (!core.isSteerGenCurrent(gen) || !this.chats.has(id)) return;
+      core.record(id, { event: "message.taken", id: item.id, handover: true });
+      void this.chatInput(id, {
+        kind: "send",
+        id: item.id,
+        text: item.text,
+        ...(item.images.length ? { images: item.images } : {}),
+      }).catch((e) => {
+        core.record(id, { event: "message.send_failed", id: item.id, error: e instanceof Error ? e.message : String(e) });
+        this.drainCoreQueue(id, false, false);
+      });
+    }, 0);
   }
   /** An event of a recorded chat's agent: the core records it, and sends it to the page that listens. */
   private coreEmit(id: number, ev: ChatEvent) {
     if (ev.event === "exit") this.core?.exit(id, typeof ev.code === "number" ? ev.code : null, typeof ev.error === "string" ? ev.error : "");
-    else this.core?.record(id, ev);
+    else {
+      this.core?.record(id, ev);
+      if (ev.event === "turn.end" && ev.replay !== true) this.drainCoreQueue(id, ev.outcome === "interrupted", false);
+    }
   }
 
   private turns?: TurnFilesHost;
