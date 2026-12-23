@@ -429,16 +429,38 @@ def project_sync(wanted, by_id, done, checks):
         print("project: create the Backlog field")
         gh("project", "field-create", PROJECT, "--owner", ORG, "--name", "Backlog", "--data-type", "SINGLE_SELECT",
            "--single-select-options", ",".join(options))
+        # Read the fields back so the newly created Backlog field and its option IDs are available for node-ID edits.
+        fields = gh("project", "field-list", PROJECT, "--owner", ORG, "--format", "json", parse=True).get("fields", [])
     items = [(by_id[item]["url"], GROUPS[g][2]) for item, (_, g) in wanted.items() if item in by_id]
     items += [(by_id[item]["url"], DONE_OPTION) for item in done if item in by_id]
     if checks:
         items.append((checks["url"], GROUPS["owner"][2]))
-    calls = board_changes(board_now(), items, STATUS)
+    now, item_ids = board_state()
+    calls = board_changes(now, items, STATUS)
+    if not calls:
+        print(f"project {PROJECT}: {len(items)} items, 0 changes")
+        return
+    # Resolving the project, item, field and option node IDs once avoids making gh re-query them on every edit, which
+    # exhausted the owner's 5,000-point hourly GraphQL limit on large Project 20 syncs (23 Dec 2026).
+    project_id = gh("project", "view", PROJECT, "--owner", ORG, "--format", "json", parse=True).get("id")
+    fmap = field_ids_of(fields)
     for verb, url, field, value in calls:
+        key = issue_key(url)
         if verb == "item-add":
-            gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
+            added = gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url, "--format", "json", parse=True)
+            if isinstance(added, dict) and added.get("id"):
+                item_ids[key] = added["id"]
         else:
-            gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", field, "--value", value)
+            iid = item_ids.get(key)
+            entry = fmap.get(field)
+            oid = entry[1].get(value) if entry else None
+            if project_id and iid and entry and oid:
+                gh("project", "item-edit", "--project-id", project_id, "--id", iid, "--field-id", entry[0],
+                   "--single-select-option-id", oid)
+            else:
+                gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", field, "--value", value)
+        if EDIT_PAUSE > 0:
+            time.sleep(EDIT_PAUSE)
     print(f"project {PROJECT}: {len(items)} items, {len(calls)} changes")
 
 
@@ -447,13 +469,27 @@ STATUS = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
 
 
 BOARD_LIMIT = 5000
+# Small pause between project mutations so a large backlog sync stays below GitHub's secondary GraphQL burst limit.
+EDIT_PAUSE = 0.15
 
 
-def board_now():
-    """The board as it stands, from one listing: each issue's URL to its (Backlog, Status). gh names a field's key after
-    the field, so the keys are matched without case; a draft has no URL and is left out. A listing cut short would make
-    every item past the cut look missing, so it stops the sync instead: short of `totalCount` when gh gives one, and at
-    the limit when it does not (gh pages until the limit or the end, so a shorter listing is whole)."""
+def field_ids_of(fields):
+    """Maps each project single-select field name to (field_id, {option_name: option_id}) from `gh project field-list`."""
+    out = {}
+    for f in fields:
+        name, fid = f.get("name"), f.get("id")
+        if name and fid:
+            opts = {o["name"]: o["id"] for o in f.get("options", []) if o.get("name") and o.get("id")}
+            out[name] = (fid, opts)
+    return out
+
+
+def board_state():
+    """The board as it stands, from one listing: (values_by_key, item_id_by_key). Each issue's URL maps to its
+    (Backlog, Status) values and its GraphQL project item ID. gh names a field's key after the field, so the keys are
+    matched without case; a draft has no URL and is left out. A listing cut short would make every item past the cut
+    look missing, so it stops the sync instead: short of `totalCount` when gh gives one, and at the limit when it does
+    not (gh pages until the limit or the end, so a shorter listing is whole)."""
     listing = gh("project", "item-list", PROJECT, "--owner", ORG, "--format", "json", "--limit", str(BOARD_LIMIT),
                  parse=True)
     found = listing.get("items", [])
@@ -462,12 +498,21 @@ def board_now():
         raise SystemExit(f"project {PROJECT}: the listing stopped at {len(found)} items of "
                          f"{total if total is not None else 'an unknown number'}")
     now = {}
+    item_ids = {}
     for it in found:
         url = (it.get("content") or {}).get("url")
         if url:
+            key = issue_key(url)
             keys = {k.lower(): v for k, v in it.items()}
-            now[issue_key(url)] = (keys.get("backlog"), keys.get("status"))
-    return now
+            now[key] = (keys.get("backlog"), keys.get("status"))
+            if it.get("id"):
+                item_ids[key] = it["id"]
+    return now, item_ids
+
+
+def board_now():
+    """The board's (Backlog, Status) values keyed by issue_key(url)."""
+    return board_state()[0]
 
 
 def issue_key(url):
