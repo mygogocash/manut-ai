@@ -84,15 +84,22 @@ describe("an agent that would not ask before it acts", () => {
     expect(signedOutSaid(shell(".omp/tools"))).toContain("open this folder in a terminal session of oh-my-pi");
   });
 
-  // item 233: project_files.rs `refusal(label, what)`, word for word, for Qwen Code and Cursor, with what it found named in
-  // every language
-  it("a Qwen Code or Cursor chat refused for its own project settings names the agent and the file", () => {
+  // items 233 and 233b: project_files.rs `refusal(label, what)`, word for word, for every held agent (including Kimi
+  // Code, Copilot CLI, Cline, Antigravity, Grok, DSH and a custom agent), with what it found named in every language
+  it("a chat refused for its own project settings names the agent and the file", () => {
     const shell = (agent: string, what: string) =>
       `${agent} did not start because this folder holds its own settings for it (${what}), which could run a program or let a tool run before anything asks you.`;
     for (const [agent, what] of [
       ["Qwen Code", ".qwen"],
       ["Cursor", ".cursor/hooks.json"],
       ["Cursor", "/Users/k/work/.cursor/mcp.json"],
+      ["Kimi Code", ".kimi-code/local.toml"],
+      ["Copilot CLI", ".github/copilot/settings.json"],
+      ["Cline", ".cline/plugins"],
+      ["Antigravity", ".agents/hooks.json"],
+      ["Grok", ".grok/config.toml"],
+      ["DSH", "cordis.yml"],
+      ["Mistral Vibe", ".vibe"],
     ] as const) {
       expect(PROJECT_FILES.exec(shell(agent, what))?.slice(1)).toEqual([agent, what]);
       for (const lang of ["en", "ja", "ko", "zh"] as const) {
@@ -105,6 +112,7 @@ describe("an agent that would not ask before it acts", () => {
     }
     setLang("en");
     expect(signedOutSaid(shell("Cursor", ".cursor/cli.json"))).toContain("open this folder in a terminal session of Cursor");
+    expect(signedOutSaid(shell("Grok", ".grok/config.toml"))).toContain("open this folder in a terminal session of Grok");
     // oh-my-pi's own sentence is still its own
     expect(OMP_PROJECT_CODE.exec(shell("Cursor", ".cursor/cli.json"))).toBeNull();
   });
