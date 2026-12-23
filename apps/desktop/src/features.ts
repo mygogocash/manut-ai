@@ -110,7 +110,7 @@ function collectSlots(modules: Record<string, SlotModule>): Slots {
     if (out[name]) console.warn(`[manut] slot "${name}" registered twice; ${path} wins`);
     out[name] = m.default;
   }
-  return out as Slots;
+  return out;
 }
 
 // Settings.slot.tsx is excluded from the eager startup glob because Settings opens only on demand (SettingsView.tsx

@@ -32,7 +32,7 @@ export function cutBelow(bottom: number, rows: readonly { top: number; bottom: n
     if (moved) continue;
     let last: (typeof rows)[number] | null = null;
     for (const r of rows) if (r.bottom <= from + 0.5 && r.bottom > (last?.bottom ?? -Infinity)) last = r;
-    if (last?.head && rows.some((r) => r.top >= last!.bottom - 0.5 && r.top < bottom)) {
+    if (last?.head && rows.some((r) => r.top >= last.bottom - 0.5 && r.top < bottom)) {
       from = last.top;
       moved = true;
     }

@@ -239,7 +239,7 @@ describe("UX #1132b regression suite", () => {
 
     await openFirstItem();
     expect(allById("made-link-row")).toHaveLength(2);
-    const facts = byId("made-shared-facts")!.textContent!;
+    const facts = byId("made-shared-facts")!.textContent;
     expect(facts).toContain("Who can open it");
     expect(facts).toContain("Anyone with the link");
     expect(facts).toContain("When it stops");
@@ -274,7 +274,7 @@ describe("UX #1132b regression suite", () => {
     expect(byId("made-live")!.textContent).toContain("Stopped sharing “Spring teaser” from");
     expect(host.querySelectorAll('[data-testid="made"] [role="status"]')).toHaveLength(1);
     expect(allById("made-link-row")).toHaveLength(1);
-    expect(allById("made-link-row")[0]!.getAttribute("data-link-id")).toBe("art-b");
+    expect(allById("made-link-row")[0].getAttribute("data-link-id")).toBe("art-b");
     expect(byId("made-link-mark")!.textContent).toBe("Shared · Anyone with the link");
     expect(byId("made-link-mark")!.getAttribute("data-count")).toBe("1");
     expect(allById("made-item")).toHaveLength(1);
@@ -389,7 +389,7 @@ describe("UX #1132b regression suite", () => {
 
     expect(byId("made-link-ask")).toBeNull();
     expect(allById("made-link-row")).toHaveLength(1);
-    expect(allById("made-link-row")[0]!.getAttribute("data-link-id")).toBe("art-b");
+    expect(allById("made-link-row")[0].getAttribute("data-link-id")).toBe("art-b");
     expect(byId("made-links-note")!.textContent).toContain("already stopped elsewhere");
     expect(byId("made-links-note")!.textContent).not.toContain("Stopped sharing");
   });
@@ -782,12 +782,12 @@ describe("UX #1132b regression suite", () => {
     await flush();
 
     // Open ITEM and start stopping art-a.
-    await click(allById("made-item")[0]!);
+    await click(allById("made-item")[0]);
     await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
     expect(byId("made-link-ask")).not.toBeNull();
 
     // Open ITEM_TWO -> cancels art-a's removal ask with approve=false.
-    await click(allById("made-item")[1]!);
+    await click(allById("made-item")[1]);
     await flush();
     expect(byId("made-link-ask")).toBeNull();
     expect(harness.artifactsRemovalDecision).toHaveBeenCalledWith({ id: "appr-art-a", revision: 1 }, false);

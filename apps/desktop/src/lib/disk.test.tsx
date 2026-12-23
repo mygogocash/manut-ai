@@ -38,7 +38,7 @@ describe("disk note", () => {
 describe("mock host disk watch", () => {
   it("follows the shell's rules: the event only when the level gets worse, better only past the margin", async () => {
     const g: Record<string, unknown> = { __manutDiskFree: 30e9 };
-    const h = new MockHost(g as never);
+    const h = new MockHost(g);
     const heard: string[] = [];
     h.onDiskLevel((s) => heard.push(s.level));
     expect((await h.diskWatch(20)).level).toBe("ok");
@@ -59,7 +59,7 @@ describe("mock host disk watch", () => {
 
   it("startDiskWatch sends one note per worse level and keeps the reading for the chip", async () => {
     const g: Record<string, unknown> = { __manutDiskFree: 4.5e9 };
-    const h = new MockHost(g as never);
+    const h = new MockHost(g);
     const notes: Note[] = [];
     startDiskWatch(h, (n) => notes.push(n), 1e9);
     await new Promise((r) => setTimeout(r, 0));

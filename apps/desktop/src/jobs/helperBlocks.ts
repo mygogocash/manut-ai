@@ -193,7 +193,7 @@ export function helperFrom(entry: unknown): HelperBrief | HelperRefusal {
   if (!isPlainObject(entry)) return { why: "shape" };
   for (const key of Object.keys(entry)) if (!(HELPER_KEYS as readonly string[]).includes(key)) return { why: "key", key: cut(oneLine(key), 40) };
   for (const key of HELPER_KEYS) if (key in entry && typeof entry[key] !== "string") return { why: "value", key };
-  const text = (key: (typeof HELPER_KEYS)[number]): string => (typeof entry[key] === "string" ? (entry[key] as string) : "");
+  const text = (key: (typeof HELPER_KEYS)[number]): string => (typeof entry[key] === "string" ? (entry[key]) : "");
   const brief = text("brief").trim();
   if (!brief) return { why: "brief" };
   if (brief.length > BRIEF_MAX) return { why: "long" };

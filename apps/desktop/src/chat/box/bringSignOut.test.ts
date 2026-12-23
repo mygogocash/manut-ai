@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Carried } from "./carry";
 
-const read = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
+const read = vi.hoisted(() => ({ wait: Promise.resolve() }));
 vi.mock("./threadContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./threadContext")>()),
   bringContext: async (_ref: unknown, to: { key: string }, _reader: unknown, put: (key: string, chip: Carried) => string | null) => {

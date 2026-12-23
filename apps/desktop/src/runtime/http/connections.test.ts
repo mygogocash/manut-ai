@@ -540,7 +540,7 @@ describe("changing a sign-in's account or addresses", () => {
 
   it("takes addresses away with no password at all, and leaves whether the sign-in works as it was", async () => {
     const { api, ask, vaults } = await setup({ shops: false });
-    vaults[SIGNED_IN].signIns[0]!.origins = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
+    vaults[SIGNED_IN].signIns[0].origins = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
     const { signIn } = await ask("connections.change", { shop: null, signIn: "signin-1", origins: ["https://accounts.shopee.co.th"],
       username: "northlight@example.com", password: null });
     expect(signIn).toMatchObject({ origins: ["https://accounts.shopee.co.th"], state: "broken" });

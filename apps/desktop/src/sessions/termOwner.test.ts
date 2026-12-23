@@ -66,8 +66,9 @@ async function drain(owner: TermOwner, view: TransferPresentation) {
     expect(owner.delivered(stamp)).toBe(true);
   }
   expect(stamp).toBeDefined();
-  expect(owner.ready(stamp!)).toBe(true);
-  return stamp!;
+  if (!stamp) throw new Error("expected stamp");
+  expect(owner.ready(stamp)).toBe(true);
+  return stamp;
 }
 
 const lines = (t: Terminal) => {
@@ -215,7 +216,7 @@ describe("a display of the terminal", () => {
     const h = setup();
     h.bind(h.begin(), 7);
     for (const answer of [undefined, null, 1, "true", {}]) {
-      h.pty.io.close = async () => answer as unknown as boolean;
+      h.pty.io.close = async () => answer as boolean;
       expect(await h.owner.closeProgram()).toBe(false);
       expect(h.t.closed).toBe(false);
     }

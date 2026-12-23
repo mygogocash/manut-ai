@@ -72,7 +72,7 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
         <span className="st-pair keys-row" data-testid={`keys-${a}`} data-changed={changed || undefined}>
           {waiting ? (
             <span className="keys-wait" role="status" data-testid="keys-wait">
-              {t(p.recording!.add ? "key.pressAdd" : "key.press")}
+              {t(p.recording.add ? "key.pressAdd" : "key.press")}
             </span>
           ) : chords.length ? (
             chords.map((c) => {
@@ -93,12 +93,12 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
               {t("key.none")}
             </kbd>
           )}
-          <button type="button" className={chords.length ? "st-btn keys-act" : "st-btn"} onClick={() => p.onChange(a)} aria-pressed={waiting && !p.recording!.add} data-testid="keys-change">
-            {waiting && !p.recording!.add ? t("key.cancel") : t(chords.length ? "key.change" : "key.set")}
+          <button type="button" className={chords.length ? "st-btn keys-act" : "st-btn"} onClick={() => p.onChange(a)} aria-pressed={waiting && !p.recording.add} data-testid="keys-change">
+            {waiting && !p.recording.add ? t("key.cancel") : t(chords.length ? "key.change" : "key.set")}
           </button>
           {chords.length > 0 && chords.length < MAX_KEYS && !isFamily(a) && (
-            <button type="button" className="st-btn keys-act" onClick={() => p.onAdd(a)} aria-pressed={waiting && p.recording!.add} data-testid="keys-add">
-              {waiting && p.recording!.add ? t("key.cancel") : t("key.add")}
+            <button type="button" className="st-btn keys-act" onClick={() => p.onAdd(a)} aria-pressed={waiting && p.recording.add} data-testid="keys-add">
+              {waiting && p.recording.add ? t("key.cancel") : t("key.add")}
             </button>
           )}
           {changed && !waiting && (

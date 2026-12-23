@@ -142,7 +142,7 @@ async function opened(approvals: unknown[]) {
   const i18n = await import("../../i18n");
   i18n.setLang("en");
   const api = kit.serveShop(kit.fakeApi(), { approvals, tasks: [] });
-  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch as never, vault: kit.memoryVault(kit.storedSession(NOW)) });
+  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch, vault: kit.memoryVault(kit.storedSession(NOW)) });
   const store: import("../../state/store").Store = createStore(new HttpRuntime(new HttpHost({ session })), {
     firstRoster: "all",
     watchSeen: { get: () => null, set: () => {} },
@@ -150,7 +150,7 @@ async function opened(approvals: unknown[]) {
   });
   await store.actions.init();
   await settled();
-  const card = store.getState().chats.buddy?.items.find((i) => i.kind === "approval") as import("../../state/store").ApprovalItem | undefined;
+  const card = store.getState().chats.buddy?.items.find((i): i is import("../../state/store").ApprovalItem => i.kind === "approval");
   return { store, card, selectAsks, i18n };
 }
 

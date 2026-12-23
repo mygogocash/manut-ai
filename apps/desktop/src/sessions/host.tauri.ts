@@ -617,7 +617,7 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     const got = await invoke<unknown>("session_files_in_folder", { cwd, paths });
     // one answer for each path asked, a string or null
-    return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i] as string) : null));
+    return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i]) : null));
   }
   async saveCsv(name: string, text: string) {
     const { invoke } = await this.core();

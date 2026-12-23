@@ -93,7 +93,7 @@ async function renameRoute(request: Request, url: URL, env: WorkspaceEnv): Promi
       await response.body?.cancel();
       return json({ error: "shop_unavailable" }, 503);
     }
-    const renamed = (await response.json()) as { shop: { tenant: string; name: string } };
+    const renamed = await response.json<{ shop: { tenant: string; name: string } }>();
     return json({ shop: { id: renamed.shop.tenant, name: renamed.shop.name } });
   } catch {
     return json({ error: "shop_unavailable" }, 503);

@@ -134,7 +134,7 @@ describe("the sheet's search", () => {
     expect(rowsOf(sheetGroups(defaultKeys(true), true, "  ")).length).toBe(rowsOf(all).length);
     const found = sheetGroups(defaultKeys(true), true, "find in a chat");
     expect(found.map((g) => g.group)).toEqual(["chat"]);
-    expect(found[0]!.rows.map((r) => r.action)).toEqual(["find"]);
+    expect(found[0].rows.map((r) => r.action)).toEqual(["find"]);
   });
 
   it("finds by the words shown, every word in any order and in any case", () => {

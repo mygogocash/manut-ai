@@ -72,7 +72,7 @@ export function createRestarts(deps: RestartDeps) {
     try {
       r = await deps.restart(bot, interrupt);
     } catch (e) {
-      const msg = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+      const msg = typeof e === "object" && e && "message" in e ? String((e).message) : String(e);
       for (const m of sc.all) put(m.name, IDLE);
       return set(bot, { step: "failed", line: msg });
     }

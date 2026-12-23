@@ -6,10 +6,10 @@ import type { AgentId, SessionRec } from "./agents";
 import type { ChatEvent, SessionHost } from "./host";
 import { parseResume } from "../app/resume";
 import { getDraft, setDraft } from "../app/drafts";
-import { answerScriptCard, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "../code/laneScripts";
+import { answerScriptCard, MockScriptHost, resetScriptCards, scriptCards, setScriptHost } from "../code/laneScripts";
 
 const UUID = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 beforeEach(() => {
   resetLanes();
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -55,7 +55,7 @@ for (const agent of ["claude", "codex"] as AgentId[]) {
     expect(t.chatInput).not.toHaveBeenCalled();
     expect(getDraft(`agent:${id}`)).toBe("");
     expect(getDraft(`agent:${t.id}`)).toBe("Unsent original message");
-    expect(t.store.getState().chats[t.ss.chatKey(id!)!].messages.map(m => m.text)).toEqual(["First approach"]);
+    expect(t.store.getState().chats[t.ss.chatKey(id)!].messages.map(m => m.text)).toEqual(["First approach"]);
     t.sinks.get(id!)!({ event: "session.info", agent_session: "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f5" });
     expect(t.row(id!).forkFrom).toBeUndefined();
     expect(t.row(id!).agentSession).not.toBe(UUID);
@@ -131,7 +131,7 @@ test("a refused Codex copy offers Restart and retries the fork without sending",
 // Item 145: the project's setup commands are asked for every new lane before its agent starts, and a copy is one. The stand-in
 // shell's script host reads the list for the copy's own folder.
 const withSetup = () => {
-  setScriptHost(new MockScriptHost({ __manutMockLaneScripts: { "/lanes/another-way": { source: ".manut/lane.json", setup: { commands: ["pnpm install"], hash: "setup-one", allowed: false, refused: null } } } } as ScriptMockGlobals));
+  setScriptHost(new MockScriptHost({ __manutMockLaneScripts: { "/lanes/another-way": { source: ".manut/lane.json", setup: { commands: ["pnpm install"], hash: "setup-one", allowed: false, refused: null } } } }));
 };
 test("the copy's agent waits for the project's setup card, and starts after Not now", async () => {
   const t = await setup();

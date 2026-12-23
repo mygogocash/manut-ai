@@ -167,7 +167,7 @@ describe("the composer", () => {
 
   it("sends nothing empty: Send waits for words", () => {
     const { spies } = show(viewOf(openChat("agent:7")), "agent:7", false);
-    const send = screen.getByRole("button", { name: m.sendMessage }) as HTMLButtonElement;
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: m.sendMessage });
     expect(send.disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "   " } });
     expect(send.disabled).toBe(true);
@@ -188,8 +188,8 @@ describe("the composer", () => {
   it("waits, keeping its words, while something else is on its way to the Mac", () => {
     const { spies } = show(viewOf(openChat("agent:7"), { operation: { busy: true, note: null, confirm: null } }), "agent:7", false);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Add the menu" } });
-    expect((screen.getByRole("button", { name: m.sendMessage }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Add the menu");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: m.sendMessage }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Add the menu");
     expect(spies.sendMessage).not.toHaveBeenCalled();
   });
 });
@@ -206,7 +206,7 @@ describe("a receipt", () => {
     const shown = show(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready.")])), "agent:7", false);
     typeAndSend("Add the menu");
     expect(shown.spies.sendMessage).toHaveBeenCalledWith("Add the menu");
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("");
     expect(screen.getByTestId("chat-receipt").textContent).toBe(f["phone.sending"]);
     expect(screen.getByTestId("chat-outgoing").textContent).toContain("Add the menu");
     await act(async () => shown.answer({ t: "done" }));
@@ -426,7 +426,7 @@ describe("a text file with a message to a coding chat (item 343b)", () => {
 
   it("sends a file with no words (item 343c): Send waits for the file, then goes with empty words and no empty bubble", async () => {
     const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
-    const send = screen.getByTestId("chat-send") as HTMLButtonElement;
+    const send = screen.getByTestId<HTMLButtonElement>("chat-send");
     expect(send.disabled).toBe(true);
     attachPasted("Prices for May", "prices.txt");
     expect(send.disabled).toBe(false);
@@ -449,7 +449,7 @@ describe("a text file with a message to a coding chat (item 343b)", () => {
     const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
     attachPasted("Prices", "prices.txt");
     fireEvent.click(within(screen.getByTestId("chat-attached")).getByRole("button"));
-    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-send").disabled).toBe(true);
     fireEvent.click(screen.getByTestId("chat-send"));
     expect(shown.spies.sendMessage).not.toHaveBeenCalled();
   });

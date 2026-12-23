@@ -66,7 +66,7 @@ async function readListing(env: Pick<TenantDataEnv, "TASK">, tenant: string, tas
       await response.body?.cancel();
       return undefined;
     }
-    return (await response.json()) as ListedTask;
+    return await response.json<ListedTask>();
   } catch {
     return undefined;
   }
@@ -81,7 +81,7 @@ async function deletedAt(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Pr
       await response.body?.cancel();
       return undefined;
     }
-    const { tombstone } = (await response.json()) as { tombstone?: { deletedAt?: unknown } | null };
+    const { tombstone } = await response.json<{ tombstone?: { deletedAt?: unknown } | null }>();
     return typeof tombstone?.deletedAt === "string" ? tombstone.deletedAt : null;
   } catch {
     return undefined;

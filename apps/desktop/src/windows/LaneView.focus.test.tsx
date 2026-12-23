@@ -225,13 +225,13 @@ describe("a card in the lane's window", () => {
     expect(stops()).toEqual([0, -1, -1]);
     expect(byTest("second-iv-q0-clear")).toBeNull();
     // ArrowDown on the focused first radio, with nothing chosen, chooses the second, never the first again
-    radios()[0]!.focus();
-    key(radios()[0]!, "ArrowDown");
+    radios()[0].focus();
+    key(radios()[0], "ArrowDown");
     expect(checked()).toEqual(["false", "true", "false"]);
     expect(document.activeElement).toBe(radios()[1]);
     expect(stops()).toEqual([-1, 0, -1]);
     // a press on the chosen radio (a click, or Space, which a button turns into one) keeps it chosen
-    act(() => radios()[1]!.click());
+    act(() => radios()[1].click());
     expect(checked()).toEqual(["false", "true", "false"]);
     expect(stops()).toEqual([-1, 0, -1]);
     // Clear unchooses it, after it moved focus to the group's first radio, which is the tab stop again
@@ -245,7 +245,7 @@ describe("a card in the lane's window", () => {
     expect(byTest("second-iv-q0-clear")).toBeNull();
     expect(byTest("second-ask-count")?.textContent).toContain("0 of 2 answered");
     // ArrowUp on the first wraps to the last, and the tab stop goes with it
-    key(radios()[0]!, "ArrowUp");
+    key(radios()[0], "ArrowUp");
     expect(checked()).toEqual(["false", "false", "true"]);
     expect(document.activeElement).toBe(radios()[2]);
     expect(stops()).toEqual([-1, -1, 0]);
@@ -264,8 +264,8 @@ describe("a card in the lane's window", () => {
       // the legend of its own question, not a neighbour's
       expect(legend.closest("fieldset")).toBe(group.closest("fieldset"));
     }
-    expect(document.getElementById(groups[0]!.getAttribute("aria-labelledby")!)!.textContent).toContain("Where should it go?");
-    expect(document.getElementById(groups[1]!.getAttribute("aria-labelledby")!)!.textContent).toContain("Which checks?");
+    expect(document.getElementById(groups[0].getAttribute("aria-labelledby")!)!.textContent).toContain("Where should it go?");
+    expect(document.getElementById(groups[1].getAttribute("aria-labelledby")!)!.textContent).toContain("Which checks?");
   });
 
   it("keeps an interview's Submit off and says why once its answers together are over what one answer carries, and on at that limit (item 265b)", () => {
@@ -305,14 +305,14 @@ describe("a card in the lane's window", () => {
     act(() => submit.click());
     expect(answer).toHaveBeenCalledTimes(1);
     const calls = answer.mock.calls as unknown as [string, unknown, ClarificationPayload, unknown][];
-    expect(calls[0]![2]).toEqual(sent("a".repeat(fill)));
+    expect(calls[0][2]).toEqual(sent("a".repeat(fill)));
     const most = Number.MAX_SAFE_INTEGER;
     const worst = {
       kind: "intent",
       operationId: most,
       startDeadline: most,
       seen: { version: PROTOCOL_VERSION, ownerEpoch: most, scopeGeneration: most, displayGeneration: most, sequence: most, target: { kind: "lane", laneId: "\u0001".repeat(LIMITS.idBytes) } },
-      action: { ...ref, ...calls[0]![2] },
+      action: { ...ref, ...calls[0][2] },
     };
     expect(byteLength(JSON.stringify({ ...worst, action: 0 })) - 1).toBeLessThanOrEqual(INTENT_ENVELOPE_BYTES);
     expect(decodeIntent(worst).ok).toBe(true);
@@ -346,7 +346,7 @@ describe("a card in the lane's window", () => {
       expect(card.querySelector('[role="group"]')).toBeNull();
       expect(card.querySelector('[data-testid="second-ask-words"]')).not.toBeNull();
     }
-    expect(cards[0]!.querySelector(".lane-ask-hint")).toBeNull();
+    expect(cards[0].querySelector(".lane-ask-hint")).toBeNull();
     // the interview's first question has none left, so no group and no hint; its second keeps the choice the journal left whole
     expect(document.querySelector('[data-testid="second-iv-q-q0"] [role="group"]')).toBeNull();
     expect(document.querySelector('[data-testid="second-iv-q-q0"] .lane-iv-hint')).toBeNull();

@@ -71,7 +71,7 @@ describe("the Security page, drawn", () => {
 
   it("asks once in the device's row before anything is signed out, with Keep signed in holding the focus", () => {
     const asked: [string, string][] = [];
-    (byTestId(props({ onAsk: (h, d) => asked.push([h, d]) }), "security-sign-out")[0]!.props.onClick as () => void)();
+    (byTestId(props({ onAsk: (h, d) => asked.push([h, d]) }), "security-sign-out")[0].props.onClick as () => void)();
     expect(asked).toEqual([["helper-mint", "hs-phone"]]);
     const open = props({ ui: { ...SECURITY_START, ask: { helper: "helper-mint", device: "hs-phone" } } });
     const html = words(renderToString(<SecurityView p={open} />));
@@ -169,8 +169,8 @@ describe("Pause everyone on the Security page (item 359)", () => {
     );
     const button = pauseBy("security-pause-open", over);
     expect(button).toHaveLength(1);
-    expect(button[0]!.props.disabled).toBe(false);
-    (button[0]!.props.onClick as () => void)();
+    expect(button[0].props.disabled).toBe(false);
+    (button[0].props.onClick as () => void)();
     expect(asked).toEqual(["ask"]);
   });
 
@@ -189,7 +189,7 @@ describe("Pause everyone on the Security page (item 359)", () => {
   it("still offers the button while the team has not been read: My team reads it and says what it cannot do", () => {
     const unread = { team: null };
     expect(words(renderToString(<PauseSwitchView {...rowOf(unread)} />))).toContain("One button stops the whole team at the next safe point.");
-    expect(pauseBy("security-pause-open", unread)[0]!.props.disabled).toBe(false);
+    expect(pauseBy("security-pause-open", unread)[0].props.disabled).toBe(false);
   });
 
   it("draws no row where the team is Manut alone: nobody to pause, and My team offers no button either", () => {
@@ -198,7 +198,7 @@ describe("Pause everyone on the Security page (item 359)", () => {
 
   it("holds the button and says why while offline, and says nothing of it once the team is paused or while online", () => {
     const off = { online: false };
-    expect(pauseBy("security-pause-open", off)[0]!.props.disabled).toBe(true);
+    expect(pauseBy("security-pause-open", off)[0].props.disabled).toBe(true);
     expect(pauseBy("security-pause-offline", off)).toHaveLength(1);
     expect(words(renderToString(<PauseSwitchView {...rowOf(off)} />))).toContain("You're offline");
     expect(pauseBy("security-pause-offline")).toEqual([]);
@@ -208,13 +208,13 @@ describe("Pause everyone on the Security page (item 359)", () => {
   });
 
   it("holds the button while a switch of workspaces is on its way, so no ask is made for one about to be left", () => {
-    expect(pauseBy("security-pause-open", { held: true })[0]!.props.disabled).toBe(true);
+    expect(pauseBy("security-pause-open", { held: true })[0].props.disabled).toBe(true);
     expect(pauseBy("security-pause-offline", { held: true })).toEqual([]);
   });
 
   it("is a section of its own under a band that says whose it is, not one more device of the last helper's, and not a switch", () => {
     const [section] = pauseBy("security-pause");
-    expect(section!.props["aria-label"]).toBe("My team");
+    expect(section.props["aria-label"]).toBe("My team");
     const html = renderToString(<PauseSwitchView {...rowOf()} />);
     expect(html).toContain('<div class="band"><h2 class="bh">My team</h2></div>');
     // pressing it flips nothing here, so it is a button and does not claim to be a switch

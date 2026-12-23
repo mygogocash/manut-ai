@@ -142,24 +142,24 @@ describe("Settings > Appearance, used", () => {
         el.dispatchEvent(new KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }));
       });
     // Medium -> ArrowRight -> Large -> ArrowRight -> Largest
-    await press(sizeRadios[1]!, "ArrowRight");
+    await press(sizeRadios[1], "ArrowRight");
     expect(store.getState().ui.look.text).toBe("large");
     expect(document.activeElement).toBe(sizeRadios[2]);
-    await press(sizeRadios[2]!, "ArrowRight");
+    await press(sizeRadios[2], "ArrowRight");
     expect(store.getState().ui.look.text).toBe("largest");
     expect(document.activeElement).toBe(sizeRadios[3]);
     expect(markOf("text-seg").textContent).toBe("Saved");
     // Home -> Small, End -> Largest
-    await press(sizeRadios[3]!, "Home");
+    await press(sizeRadios[3], "Home");
     expect(store.getState().ui.look.text).toBe("small");
     expect(document.activeElement).toBe(sizeRadios[0]);
     const before = localStorage.getItem("manut.look");
     storage.shut = true;
-    await press(sizeRadios[0]!, "End");
+    await press(sizeRadios[0], "End");
     expect(document.activeElement).toBe(sizeRadios[3]);
     expect(store.getState().ui.look.text).toBe("small");
-    expect(sizeRadios[0]!.getAttribute("aria-checked")).toBe("true");
-    expect(sizeRadios[3]!.getAttribute("aria-checked")).toBe("false");
+    expect(sizeRadios[0].getAttribute("aria-checked")).toBe("true");
+    expect(sizeRadios[3].getAttribute("aria-checked")).toBe("false");
     expect(markOf("text-seg").textContent).toBe("");
     expect(whyOf("text-seg")?.textContent).toBe("Couldn’t save. This computer would not keep it. Try again.");
     expect(localStorage.getItem("manut.look")).toBe(before);

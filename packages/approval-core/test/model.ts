@@ -26,7 +26,6 @@ import {
   type SettledDecision,
   type Standing,
   type WireRecord,
-  type WireStanding,
   type WithdrawResult,
 } from "../src/index";
 
@@ -449,7 +448,7 @@ function worldAfter(world: World, op: Op, step: Step): World {
 export const viaWire = {
   record: (record: ApprovalRecord): unknown => decodeRecord(JSON.parse(JSON.stringify(encodeRecord(record as unknown as WireRecord)))),
   standing: (standing: Standing): unknown =>
-    decodeStanding(JSON.parse(JSON.stringify(encodeStanding(standing as unknown as WireStanding)))),
+    decodeStanding(JSON.parse(JSON.stringify(encodeStanding(standing)))),
   decision: (decision: SettledDecision): unknown => decodeDecision(JSON.parse(JSON.stringify(encodeDecision(decision)))),
 };
 

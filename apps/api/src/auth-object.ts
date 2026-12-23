@@ -173,7 +173,7 @@ async function alarmBy(storage: DurableObjectTransaction, seconds: number): Prom
 /// provider subject, or from an address a code proved.
 export class AuthObject extends DurableObject {
   private get authEnv(): AuthEnv {
-    return this.env as unknown as AuthEnv;
+    return this.env;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -259,7 +259,7 @@ export class AuthObject extends DurableObject {
       if (request.method === "POST") {
         let body: Record<string, unknown>;
         try {
-          body = (await request.json()) as Record<string, unknown>;
+          body = await request.json<Record<string, unknown>>();
         } catch {
           return Response.json({ error: "invalid_json" }, { status: 400 });
         }
@@ -270,7 +270,7 @@ export class AuthObject extends DurableObject {
           if (typeof body[key] !== "boolean") {
             return Response.json({ error: "invalid_request" }, { status: 400 });
           }
-          next[key] = body[key] as boolean;
+          next[key] = body[key];
         }
         await this.ctx.storage.put("flags", next);
         return Response.json(next);
@@ -550,7 +550,7 @@ export class AuthObject extends DurableObject {
   private async verify(request: Request): Promise<Response> {
     let body: { token?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ ok: false });
     }
@@ -611,7 +611,7 @@ export class AuthObject extends DurableObject {
   private async csrfCheck(request: Request): Promise<Response> {
     let body: { token?: unknown; csrf?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ ok: false });
     }
@@ -682,7 +682,7 @@ export class AuthObject extends DurableObject {
     }
     const entries = (await this.ctx.storage.get<MembershipEntry[]>(`memberships:${body.tenant}`)) ?? [];
     const next = entries.filter((entry) => entry.companyId !== body.companyId);
-    next.push({ companyId: body.companyId as string, role: body.role as string });
+    next.push({ companyId: body.companyId, role: body.role });
     await this.ctx.storage.put(`memberships:${body.tenant}`, next);
     return Response.json({ memberships: next });
   }
@@ -753,7 +753,7 @@ export class AuthObject extends DurableObject {
     }
     let body: { tenant?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ error: "invalid_json" }, { status: 400 });
     }

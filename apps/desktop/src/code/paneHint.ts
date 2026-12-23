@@ -44,7 +44,7 @@ function focusOutOf(from: Element | null | undefined): void {
   }
   if (!pane) return;
   if (pane.getAttribute("tabindex") === null) pane.setAttribute("tabindex", "-1");
-  (pane as HTMLElement).focus();
+  (pane).focus();
 }
 
 /** The person closed the line: it is not drawn again, here or, when storage took the flag, in the other window. `opener` is the button

@@ -46,7 +46,7 @@ describe("a member's face state", () => {
   it("works a member's state out again when the store's team or chats change; a turn that failed stands the face at rest", () => {
     const s = state();
     expect(faceStateIn(s, "nam")).toBe("work");
-    const stopped = { ...s, bots: s.bots.map((b) => (b.name === "nam" ? { ...b, running: false } : b)) } as AppState;
+    const stopped = { ...s, bots: s.bots.map((b) => (b.name === "nam" ? { ...b, running: false } : b)) };
     expect(faceStateIn(stopped, "nam")).toBe("idle");
     const failed = { ...stopped, chats: { ...stopped.chats, nam: { items: [], turn: null, lastTurn: { id: "x", outcome: "error" } } } } as unknown as AppState;
     expect(faceStateIn(failed, "nam")).toBe("idle");
@@ -119,11 +119,11 @@ describe("a member's look", () => {
   it("wears the person's choice over the member's own, and the choice's colour is then taken", () => {
     const chosen: Record<string, FacePick> = { nam: { colour: "mint", accessory: "glasses" }, stock: { colour: "sky", accessory: "flower" } };
     const looks = teamLooks(["nam", "kit", "stock", "ads"], chosen);
-    expect(looks.get("nam")).toEqual(lookOf(chosen.nam!));
-    expect(looks.get("stock")).toEqual(lookOf(chosen.stock!));
+    expect(looks.get("nam")).toEqual(lookOf(chosen.nam));
+    expect(looks.get("stock")).toEqual(lookOf(chosen.stock));
     // Kit keeps its own sky even though the person chose sky for another: a choice is the person's to make
     expect(looks.get("kit")).toEqual(FAMILY.kit);
-    expect([lookOf(chosen.nam!).ground, FAMILY.kit!.ground]).not.toContain(looks.get("ads")!.ground);
+    expect([lookOf(chosen.nam).ground, FAMILY.kit.ground]).not.toContain(looks.get("ads")!.ground);
     // Manut cannot be changed, whatever is kept for it
     expect(teamLooks([BUDDY], { [BUDDY]: { colour: "rose", accessory: "bowtie" } }).get(BUDDY)).toBe(MANUT_LOOK);
   });
@@ -149,7 +149,7 @@ describe("a member's look", () => {
     const s = { bots, ui: { faces: {} }, shops: { current: null } } as unknown as AppState;
     const first = lookIn(s, "stock");
     expect(lookIn(s, "stock")).toBe(first);
-    expect(lookIn({ ...s, ui: { ...s.ui } } as AppState, "stock")).toBe(first);
+    expect(lookIn({ ...s, ui: { ...s.ui } }, "stock")).toBe(first);
     const chose = { bots, ui: { faces: { [teamKey(null)]: { stock: { colour: "rose", accessory: "flower" } } } } } as unknown as AppState;
     expect(lookIn(chose, "stock")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
     expect(lookIn(chose, "gone")).toEqual(memberLook("gone"));

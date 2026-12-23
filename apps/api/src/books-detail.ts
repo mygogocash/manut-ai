@@ -184,7 +184,7 @@ function lineOf(value: unknown, month: string, vatRegistered: boolean): BookLine
     return null;
   }
   return { date, ref, kind: kind as BookLine["kind"], channelOrCategory, amountSatang,
-    beforeVatSatang: vatLine ? beforeVatSatang as number : null, vatSatang: vatLine ? vatSatang as number : null };
+    beforeVatSatang: vatLine ? beforeVatSatang : null, vatSatang: vatLine ? vatSatang : null };
 }
 
 /// A payload's `earlier`, checked: null for none, the earlier send when it is whole, undefined for anything else.

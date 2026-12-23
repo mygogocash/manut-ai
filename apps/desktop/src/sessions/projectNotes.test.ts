@@ -7,7 +7,7 @@ import { notesSaid } from "./projectNotes";
 import { createStore, type BridgeLike } from "../state/store";
 import type { ChatEvent, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 function setup() {
   const sinks = new Map<number, (e: ChatEvent) => void>();

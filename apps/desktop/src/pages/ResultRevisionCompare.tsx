@@ -113,11 +113,11 @@ export function ResultRevisionCompare({
       return;
     }
     const sorted = [...thread.revisions].sort((a, b) => a.rev - b.rev);
-    const right = sorted[sorted.length - 1]!;
+    const right = sorted[sorted.length - 1];
     const left =
       (thread.acceptedRev && thread.acceptedRev !== right.rev
         ? sorted.find((r) => r.rev === thread.acceptedRev)
-        : sorted[sorted.length - 2]) ?? sorted[0]!;
+        : sorted[sorted.length - 2]) ?? sorted[0];
     onOpenCompare(left.rev, right.rev);
   };
 

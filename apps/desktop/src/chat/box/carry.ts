@@ -303,7 +303,7 @@ function readAt(v: unknown): NoteAt | undefined {
 function readChip(v: unknown): Carried | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const c = v as Record<string, unknown>;
-  const str = (k: string): string | null => (typeof c[k] === "string" ? (c[k] as string) : null);
+  const str = (k: string): string | null => (typeof c[k] === "string" ? (c[k]) : null);
   const id = str("id");
   if (!id || !isScope(c.scope)) return null;
   const quote = str("quote");

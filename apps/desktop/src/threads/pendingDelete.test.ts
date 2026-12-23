@@ -92,8 +92,8 @@ describe("PendingDeleteManager (8-second deferred-commit Undo)", () => {
     expect(actions.hide).toHaveBeenCalledExactlyOnceWith(C1);
     expect(manager.isPending(C1.bot, C1.thread)).toBe(true);
     expect(toastNotes()).toHaveLength(1);
-    expect(toastNotes()[0]!.text).toBe("Chat deleted");
-    expect(typeof toastNotes()[0]!.undo).toBe("function");
+    expect(toastNotes()[0].text).toBe("Chat deleted");
+    expect(typeof toastNotes()[0].undo).toBe("function");
 
     await vi.advanceTimersByTimeAsync(DELETE_UNDO_MS - 1);
     expect(actions.decide).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("PendingDeleteManager (8-second deferred-commit Undo)", () => {
     const { manager, actions } = fixture();
 
     manager.schedule(C1, A1);
-    const undoFn = toastNotes()[0]!.undo!;
+    const undoFn = toastNotes()[0].undo!;
     undoFn();
     await Promise.resolve();
 
@@ -342,7 +342,7 @@ describe("reducer thread.hide / thread.restore and store stopThread", () => {
     // Restore puts it back in its exact original slot with the updated running: false state.
     s = reduce(s, { type: "thread.restore", bot: "buddy", thread: "t2" });
     expect(s.threads.buddy.map((r) => r.thread)).toEqual(["t1", "t2", "t3"]);
-    expect(s.threads.buddy[1]!.running).toBe(false);
+    expect(s.threads.buddy[1].running).toBe(false);
   });
 
   it("clears hiddenThreads on shop.switched and drafts.cleared so nothing leaks across workspaces or sign-out", () => {
@@ -374,7 +374,7 @@ describe("reducer thread.hide / thread.restore and store stopThread", () => {
         onStatus: () => () => {},
         request: async (op) => {
           if (op === "chat.interrupt") throw new Error("stop refused");
-          return {} as never;
+          return {};
         },
       },
       { firstRoster: "all", hiddenBots: () => [], resume: () => null },
@@ -407,7 +407,7 @@ describe("reducer thread.hide / thread.restore and store stopThread", () => {
             decided.push([p.approval.id, p.approve]);
             return { settled: true } as never;
           }
-          return {} as never;
+          return {};
         },
       },
       { firstRoster: "all", hiddenBots: () => [], resume: () => null },

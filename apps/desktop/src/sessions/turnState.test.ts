@@ -6,7 +6,7 @@ import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 test("Terminal and back during a Claude Code turn leaves the chat idle, not Working", async () => {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -46,7 +46,7 @@ test("Terminal and back during a Claude Code turn leaves the chat idle, not Work
   ss.setDraft(id, { cwd: "/w/proj" });
   await ss.start(id, "Run a long command");
   const key = ss.chatKey(id)!;
-  const chat = () => store.getState().chats[key]!;
+  const chat = () => store.getState().chats[key];
   expect(chat().turn).not.toBeNull();
   sinks.get(1)!({ event: "tool.start", tool_id: "t1", name: "terminal", detail: "sleep 40" });
   await ss.setView(id, "terminal");

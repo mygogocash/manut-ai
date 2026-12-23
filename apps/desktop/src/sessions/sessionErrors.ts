@@ -70,7 +70,7 @@ export const errText = (e: unknown) =>
         : e instanceof Error
           ? e.message
           : typeof e === "object" && e && "message" in e
-            ? String((e as { message: unknown }).message)
+            ? String((e).message)
             : String(e),
       tr,
     ),

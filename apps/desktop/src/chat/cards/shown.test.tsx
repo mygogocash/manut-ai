@@ -22,7 +22,7 @@ const ask = (command: string, over: Partial<ApprovalItem> = {}): ApprovalItem =>
 function commandOf(html: string): string {
   const m = /<pre class="card-cmd"[^>]*data-testid="card-command"[^>]*>([\s\S]*?)<\/pre>/.exec(html);
   if (!m) throw new Error(`no command block in ${html}`);
-  return m[1]!.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&");
+  return m[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&");
 }
 
 afterEach(() => setLang("en"));

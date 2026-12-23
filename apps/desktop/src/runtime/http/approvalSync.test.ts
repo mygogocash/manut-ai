@@ -92,7 +92,7 @@ function makeApproval(over: {
   const unreadable: unknown[] = [];
   const decoded = decodeApprovals({ approvals: [raw] }, unreadable);
   expect(unreadable).toEqual([]);
-  return decoded[0]!;
+  return decoded[0];
 }
 
 const baseCtx = (): DecidedContext => ({

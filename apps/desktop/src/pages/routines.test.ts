@@ -802,7 +802,7 @@ describe("safe draft preview across timezones and honest states (#1126)", () => 
       expect(daily.state.kind).toBe("ready");
       expect(daily.nextRunMs).toHaveLength(3);
       // First run is 30 seconds away on Bangkok's date (2026-11-23 00:00 Bangkok == 2026-11-22T17:00:00Z).
-      expect(daily.nextRunMs[0]! - bkk235930).toBe(30_000);
+      expect(daily.nextRunMs[0] - bkk235930).toBe(30_000);
       expect(daily.nextRuns[0]).toContain("23 Nov");
       expect(daily.nextRuns[0]).toContain("00:00");
       expect(daily.nextRuns[0]).toContain("Bangkok time");

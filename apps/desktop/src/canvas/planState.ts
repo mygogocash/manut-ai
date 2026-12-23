@@ -592,7 +592,7 @@ export async function startPlanIdempotent(
         source: latest.source,
       };
     } catch (e) {
-      const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "";
+      const code = typeof e === "object" && e !== null && "code" in e ? String((e).code) : "";
       const lost = code === "disconnected" || code === "timeout" || code === "unknown" || code === "unavailable";
       if (draftGen() === startGen && plansByShop.get(shop)?.has(latest.planId)) {
         savePlanDraft({ ...startingDraft, status: lost ? "unconfirmed_start" : "review" });
@@ -601,7 +601,7 @@ export async function startPlanIdempotent(
         e instanceof Error
           ? e.message
           : typeof e === "object" && e !== null && "message" in e
-            ? String((e as { message: unknown }).message)
+            ? String((e).message)
             : "";
       const message = rawMessage ? cleanPlanText(rawMessage) : undefined;
       return {

@@ -319,7 +319,7 @@ describe("what the Mac no longer holds", () => {
   });
 
   it("is an empty page for a Mac that is not paired, with no foot", () => {
-    const { container } = show({ phase: "checking" } as MacView);
+    const { container } = show({ phase: "checking" });
     expect(container.querySelector(".pf-scroll")).not.toBeNull();
     expect(container.querySelector("footer")).toBeNull();
     expect(container.textContent).toBe("");
@@ -502,7 +502,7 @@ describe("the box", () => {
     show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", loaded: false }) }), { chat: "agent:7", allowed: ["allow", "reply", "stop", "send"] });
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "hello" } });
-    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-send").disabled).toBe(true);
   });
 
   it("is the web app's own message box, in a coding lane where the Mac lets this phone send", () => {

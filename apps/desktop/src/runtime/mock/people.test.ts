@@ -82,12 +82,12 @@ describe("Practice's people", () => {
 
   it("sets what one helper may see, one switch at a time, and lists it with them", async () => {
     const { rt } = await open();
-    expect((await rt.request("people.list", {})).helpers[0]!.sees).toEqual({ sales: false, chats: false });
+    expect((await rt.request("people.list", {})).helpers[0].sees).toEqual({ sales: false, chats: false });
     expect(await rt.request("people.setAccess", { shop: OWN_SHOP, helper: "practice-helper-mint", access: "chats", on: true })).toEqual({
       helper: "practice-helper-mint",
       sees: { sales: false, chats: true },
     });
-    expect((await rt.request("people.list", {})).helpers[0]!.sees).toEqual({ sales: false, chats: true });
+    expect((await rt.request("people.list", {})).helpers[0].sees).toEqual({ sales: false, chats: true });
     expect(await refusal(rt.request("people.setAccess", { shop: OWN_SHOP, helper: "nobody", access: "sales", on: true }))).toBe("not_a_helper");
     expect(await refusal(rt.request("people.setAccess", { shop: OWN_SHOP, helper: "practice-helper-mint", access: "sales" } as never))).toBe("invalid_request");
     // The other switch keeps what is stored: Sales set after Chats leaves Chats on.

@@ -129,7 +129,7 @@ describe("installTerminalCopyHandler", () => {
         setData: (type: string, text: string) => data.set(type, text),
       });
     terminal.element?.addEventListener("copy", (event) => {
-      (event as ClipboardEvent).clipboardData?.setData(
+      (event).clipboardData?.setData(
         "text/plain",
         terminal.getSelection(),
       );

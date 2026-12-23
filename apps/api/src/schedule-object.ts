@@ -407,11 +407,11 @@ export class ScheduleObject extends DurableObject {
       prompt,
       hour,
       minute,
-      weekdays: [...new Set(weekdays as number[])].sort((a, b) => a - b),
+      weekdays: [...new Set(weekdays)].sort((a, b) => a - b),
       timeZone,
       ...(typeof body.skillId === "string" ? { skillId: body.skillId } : {}),
       ...(Number.isInteger(body.skillVersion) ? { skillVersion: body.skillVersion as number } : {}),
-      ...(typeof body.instructionRevision === "string" ? { instructionRevision: body.instructionRevision as string } : {}),
+      ...(typeof body.instructionRevision === "string" ? { instructionRevision: body.instructionRevision } : {}),
       funding: body.funding === "localProvider" || body.funding === "managedAI" ? body.funding : "cloudBYOK",
       enabled: body.enabled !== false,
       hasSchedulingConsent: body.hasSchedulingConsent === true,
@@ -641,7 +641,7 @@ export class ScheduleObject extends DurableObject {
       new Request(`https://tenant/consent?tenant=${encodeURIComponent(tenant)}`),
     );
     if (!response.ok) return false;
-    const record = (await response.json()) as { cloudWork?: boolean; updatedAt?: string };
+    const record = await response.json<{ cloudWork?: boolean; updatedAt?: string }>();
     if (typeof record.updatedAt !== "string") return true;
     return record.cloudWork === true;
   }
@@ -651,7 +651,7 @@ export class ScheduleObject extends DurableObject {
       new Request("https://auth/flags"),
     );
     if (!response.ok) return null;
-    return (await response.json()) as { officeRoutines?: boolean };
+    return await response.json<{ officeRoutines?: boolean }>();
   }
 
   /// Tenant deletion, worker-orchestrated. The object IS the tenant's (M4
@@ -962,7 +962,7 @@ export class ScheduleObject extends DurableObject {
     const stub = this.scheduleEnv.TASK.get(this.scheduleEnv.TASK.idFromName(taskId));
     const response = await stub.fetch(new Request("https://task/", { headers: { "x-tenant": tenant } }));
     if (!response.ok) return null;
-    const doc = (await response.json()) as { state?: string };
+    const doc = await response.json<{ state?: string }>();
     return typeof doc.state === "string" ? doc.state : null;
   }
 }

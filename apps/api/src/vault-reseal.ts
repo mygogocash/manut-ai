@@ -31,7 +31,7 @@ function countOf(answer: { status: number; body: Record<string, unknown> } | nul
   const { resealed, current, unreadable, remaining } = answer.body;
   return typeof resealed === "number" && typeof current === "number" && typeof remaining === "number" &&
       Array.isArray(unreadable) && unreadable.every((id) => typeof id === "string")
-    ? { resealed, current, unreadable: unreadable as string[], remaining }
+    ? { resealed, current, unreadable: unreadable, remaining }
     : null;
 }
 

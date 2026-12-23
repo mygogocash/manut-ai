@@ -37,7 +37,7 @@ interface Built {
 const words = (k: Key | undefined): string => (k ? withoutSlots(t(k)) : "");
 
 function lineOf(page: string, e: Entry): Line {
-  const name = t(SEARCH_PAGES[page]!.label);
+  const name = t(SEARCH_PAGES[page].label);
   return {
     id: t((e.as ?? e.title ?? e.hint)!),
     hint: e.hint ? t(e.hint) : undefined,
@@ -49,7 +49,7 @@ let built: Built | null = null;
 
 /** What each row with a `when` says now, in the index's order: the part of the index that is not the words. */
 function shownNow(): string {
-  return SEARCH_PAGE_IDS.map((id) => SEARCH_PAGES[id]!.rows().map((e) => (e.when ? (e.when() ? "1" : "0") : "")).join("")).join("|");
+  return SEARCH_PAGE_IDS.map((id) => SEARCH_PAGES[id].rows().map((e) => (e.when ? (e.when() ? "1" : "0") : "")).join("")).join("|");
 }
 
 /** The index read in the language shown now and for the rows shown now: built once for each language and each set of shown
@@ -60,7 +60,7 @@ function index(): Built {
   if (built && built.lang === l && built.shown === shown) return built;
   const pages = new Map<string, PageIndex>();
   for (const id of SEARCH_PAGE_IDS) {
-    const p = SEARCH_PAGES[id]!;
+    const p = SEARCH_PAGES[id];
     const lines = p.rows().filter((e) => !e.when || e.when()).map((e) => lineOf(id, e));
     const byId = new Map<string, Line[]>();
     for (const line of lines) byId.set(line.id, [...(byId.get(line.id) ?? []), line]);

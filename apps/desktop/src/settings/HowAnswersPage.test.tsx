@@ -22,7 +22,7 @@ function memoryStorage(): Storage {
     clear: () => m.clear(),
     key: () => null,
     length: 0,
-  } as Storage;
+  };
 }
 
 const flush = () =>
@@ -422,7 +422,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
             else {
               // Like the server, merge the patch into the stored record and answer the whole record.
               stored = { ...stored, ...p };
-              resolve({ ...stored, editable: true, at: 200 } as never);
+              resolve({ ...stored, editable: true, at: 200 });
             }
           });
         }) as never;
@@ -452,19 +452,19 @@ describe("Settings › How Manut answers (item 237x)", () => {
       await flush();
       expect(resolvers).toHaveLength(1);
       // Settle #1 (tone fails): tone reverts to friendly while queued length stays short.
-      await act(async () => resolvers[0]!());
+      await act(async () => resolvers[0]());
       await flush();
       expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
       expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
 
       // Settle #2 (length succeeds): tone must STILL be friendly (never re-displaying failed formal).
-      await act(async () => resolvers[1]!());
+      await act(async () => resolvers[1]());
       await flush();
       expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
       expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
 
       // Settle #3 (instructions fails): tone stays friendly and length stays short.
-      await act(async () => resolvers[2]!());
+      await act(async () => resolvers[2]());
       await flush();
       expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
       expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
@@ -648,7 +648,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
         return Promise.resolve({ shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Owner text.", editable: true, at: 1 } as never);
       }
       return new Promise((resolve) => {
-        releaseHelped = () => resolve({ shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 } as never);
+        releaseHelped = () => resolve({ shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 });
       }) as never;
     });
     // Both the editable field and the read-only display, so a regression that hands the owner's text to the helper's view fails too.
@@ -975,7 +975,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
       if (reads === 1) {
         return new Promise((resolve) => {
           releaseOwn = () =>
-            resolve({ shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Late owner text.", editable: true, at: 1 } as never);
+            resolve({ shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Late owner text.", editable: true, at: 1 });
         }) as never;
       }
       return Promise.resolve({ shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 } as never);
@@ -1029,7 +1029,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
     submit();
     expect(onSave).toHaveBeenCalledTimes(2);
     // B settles first, so the confirmed text becomes B while C is still queued.
-    await act(async () => resolvers[0]!());
+    await act(async () => resolvers[0]());
     render("B text.");
     expect(ta().value).toBe("C text.");
     act(() => setNativeValue(ta(), "typing"));
@@ -1038,7 +1038,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
     });
     expect(ta().value).toBe("C text.");
     // C settles: with nothing else queued the draft takes the confirmed text.
-    await act(async () => resolvers[1]!());
+    await act(async () => resolvers[1]());
     render("C text.");
     expect(ta().value).toBe("C text.");
   });

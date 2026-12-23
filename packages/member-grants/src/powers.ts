@@ -39,7 +39,7 @@ export function neverOf(raw: unknown): ReadonlySet<string> {
   if (!raw || typeof raw !== "object") return new Set();
   const list = (raw as { never?: unknown }).never;
   if (!Array.isArray(list) || list.length > MAX_NEVER_POWERS || !list.every((p) => typeof p === "string")) return new Set();
-  return new Set(list as string[]);
+  return new Set(list);
 }
 
 /// The answer a power has for this member now: Never where the record says so, and otherwise what the rules give it.

@@ -196,7 +196,7 @@ export function SimulatorsView(p: SimulatorsViewProps) {
                     </div>
                   )}
                   {p.held(d.id) && <p className="sims-note" role="status" data-testid="sims-held">{t("sims.held")}</p>}
-                  {notes[d.id] && <p className="sims-note" role="alert" data-tone="err">{t(notes[d.id]!)}</p>}
+                  {notes[d.id] && <p className="sims-note" role="alert" data-tone="err">{t(notes[d.id])}</p>}
                   {shown === d.id && d.state === "on" && p.screen(d)}
                 </li>
               ))}

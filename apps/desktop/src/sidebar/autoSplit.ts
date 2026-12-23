@@ -35,7 +35,7 @@ export function planSplit(room: number, b: Region, t: Region, min = AUTO_MIN): [
   if (sr.need <= room * AUTO_WHOLE) {
     const fit = hs(big).filter((h) => h <= room - sr.need && h >= Math.min(big.need, min));
     if (fit.length) {
-      const h = fit[fit.length - 1]!;
+      const h = fit[fit.length - 1];
       return small === "t" ? [h, t.need] : [b.need, h];
     }
   }

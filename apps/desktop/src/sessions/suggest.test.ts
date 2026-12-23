@@ -8,7 +8,7 @@ import type { ChatEvent, SessionHost } from "./host";
 import { setSuggestOn } from "../lib/suggest";
 import { resetSuggestions, suggestionFor } from "../chat/suggestion";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 function setup(agent: "claude" | "codex") {
   const asked: (boolean | undefined)[] = [];
@@ -69,10 +69,10 @@ test("the agent's suggestion goes to the composer's store and stays out of the t
   const t = await started("claude");
   t.emit({ event: "turn.start" });
   t.emit({ event: "turn.end", outcome: "done" });
-  const before = t.store.getState().chats[t.key]!.items.length;
+  const before = t.store.getState().chats[t.key].items.length;
   t.emit({ event: "suggestion", text: "Now add a test for the empty cart" });
   expect(suggestionFor(t.key)).toBe("Now add a test for the empty cart");
-  expect(t.store.getState().chats[t.key]!.items.length).toBe(before);
+  expect(t.store.getState().chats[t.key].items.length).toBe(before);
   t.emit({ event: "turn.start" });
   expect(suggestionFor(t.key)).toBeNull();
 });

@@ -47,8 +47,9 @@ async function drain(owner: TerminalTransfer, view: TransferPresentation) {
     expect(owner.delivered(stamp)).toBe(true);
   }
   expect(stamp).toBeDefined();
-  expect(owner.ready(stamp!)).toBe(true);
-  return stamp!;
+  if (!stamp) throw new Error("expected stamp");
+  expect(owner.ready(stamp)).toBe(true);
+  return stamp;
 }
 
 const plain = Array.from({ length: 24 }, (_, i) => `line ${i}: \x1b[32mgreen\x1b[0m`).join("\r\n");

@@ -221,16 +221,16 @@ describe("while an answer is on its way", () => {
   it("says so on the pressed button, holds the others, and gives the sheet to a screen reader as busy", () => {
     show(sending("allow"));
     expect(screen.getByTestId("phone-sheet-allow").getAttribute("aria-busy")).toBe("true");
-    expect((screen.getByTestId("phone-sheet-no") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("phone-sheet-later") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-sheet-no").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-sheet-later").disabled).toBe(true);
     expect(sheet().getAttribute("aria-busy")).toBe("true");
   });
 
   it("holds Allow once and Answer later while No is on its way", () => {
     show(sending("no"));
     expect(screen.getByTestId("phone-sheet-no").getAttribute("aria-busy")).toBe("true");
-    expect((screen.getByTestId("phone-sheet-allow") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("phone-sheet-later") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-sheet-allow").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-sheet-later").disabled).toBe(true);
   });
 
   it("answers nothing again when the pressed button is pressed again", () => {

@@ -9,7 +9,7 @@ import type { AgentId } from "./agents";
 import { buildResume, parseResume, type SavedMsg, type SavedSession } from "../app/resume";
 import { setLang } from "../i18n";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const ask: ChatEvent = { event: "approval.request", request_id: "agent-request-17", title: "Run?", command: "ls", choices: ["once", "deny"] };
 const lines: ChatEvent[] = [
   { event: "session.info", agent_session: "11111111-2222-4333-8444-555555555555", model: "stand-in" },
@@ -65,7 +65,7 @@ async function rig(options: { agent?: AgentId; missing?: boolean; idle?: boolean
 
 test("S3: replay twice rebuilds one exact agent request, writes nothing, and settles one press through approval-core", async () => {
   const t = await rig();
-  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval");
+  const items = t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "approval");
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ request_id: "agent-request-17", id: "approval-agent-request-17" });
   expect(t.inputs()).toEqual([]);
@@ -74,7 +74,7 @@ test("S3: replay twice rebuilds one exact agent request, writes nothing, and set
   const results = await Promise.all([t.store.actions.respondApproval("agent-request-17", "once", "agent:s1"), t.store.actions.respondApproval("agent-request-17", "once", "agent:s1")]);
   expect(results.filter((result) => result.ok)).toHaveLength(1);
   expect(t.inputs()).toHaveLength(1);
-  expect(t.inputs()[0]!.input).toEqual({ kind: "approve", request_id: "agent-request-17", choice: "once" });
+  expect(t.inputs()[0].input).toEqual({ kind: "approve", request_id: "agent-request-17", choice: "once" });
 });
 
 // Item 268: oh-my-pi, an ACP agent (OpenCode) and a custom agent are kept in the helper as Claude Code and Codex are. The page's side
@@ -82,7 +82,7 @@ test("S3: replay twice rebuilds one exact agent request, writes nothing, and set
 test.each<AgentId>(["omp", "opencode", "my-agent"])("item 268: a kept %s lane is handed back with its one open card, answered once", async (agent) => {
   const t = await rig({ agent });
   expect(t.calls().filter((c) => c.op === "chat.start").map((c) => c.agent)).toEqual([agent]);
-  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval");
+  const items = t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "approval");
   expect(items).toHaveLength(1);
   expect(t.inputs()).toEqual([]);
   const results = await Promise.all([t.store.actions.respondApproval("agent-request-17", "once", "agent:s1"), t.store.actions.respondApproval("agent-request-17", "once", "agent:s1")]);
@@ -99,7 +99,7 @@ test("a kept lead lane's replay keeps the restored helper-round card the reset w
   sessions.restore([{ ...saved, lane, helperRounds: rounds, messages: [{ id: "a1", role: "assistant", text: "Earlier", ts: 1 }] }]);
   await waitUntil(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(1));
   await nextTurn();
-  const items = store.getState().chats["agent:s1"]!.items;
+  const items = store.getState().chats["agent:s1"].items;
   expect(items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
   expect(items.some((i) => i.kind === "assistant" && i.text === "Earlier")).toBe(true);
 });
@@ -120,13 +120,13 @@ test("replaying a decided request into another adapter never reopens or resends 
 test("S3: a replayed question has one card and approval-core lets exactly one answer reach the agent", async () => {
   const question: ChatEvent = { event: "clarify.request", request_id: "question-17", question: "Which branch?", choices: ["main", "dev"] };
   const t = await rig({ events: [{ event: "turn.start" }, question, question] });
-  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "clarify");
+  const items = t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "clarify");
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ request_id: "question-17", question: "Which branch?" });
   expect(t.inputs()).toEqual([]);
   await Promise.all([t.store.actions.respondClarify("question-17", "main", "agent:s1"), t.store.actions.respondClarify("question-17", "dev", "agent:s1")]);
   expect(t.inputs()).toHaveLength(1);
-  expect(t.inputs()[0]!.input).toEqual({ kind: "clarify", request_id: "question-17", answer: "main" });
+  expect(t.inputs()[0].input).toEqual({ kind: "clarify", request_id: "question-17", answer: "main" });
 });
 
 test("S3: stable native event ordinals replay saved answers and a partial turn twice without duplicate text or tools", async () => {
@@ -135,8 +135,8 @@ test("S3: stable native event ordinals replay saved answers and a partial turn t
     { event: "turn.start" }, { event: "delta", text: "Working now" }, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, ask,
   ];
   const events = raw.map((event, index) => ({ ...event, daemon_event: `lane-s1-fixture:${index + 1}` }));
-  const t = await rig({ events: [...events, ...events, events[5]!], messages: [{ id: "a1", role: "assistant", text: "Finished answer", ts: 1 }] });
-  const chat = t.store.getState().chats["agent:s1"]!;
+  const t = await rig({ events: [...events, ...events, events[5]], messages: [{ id: "a1", role: "assistant", text: "Finished answer", ts: 1 }] });
+  const chat = t.store.getState().chats["agent:s1"];
   expect(chat.items.filter((item) => item.kind === "assistant" && item.text === "Finished answer")).toHaveLength(1);
   expect(chat.turn?.streaming).toBe("Working now");
   expect(chat.turn?.steps.filter((step) => step.id === "t1")).toHaveLength(1);
@@ -173,8 +173,8 @@ test("S9: mid-turn missing history keeps running until explicit Resume closes it
   await t.sessions.resumeHistory("s1");
   const actions = t.calls().filter((c) => c.op === "chat.start" || c.op === "chat.close");
   expect(actions.map((c) => c.op)).toEqual(["chat.start", "chat.close", "chat.start"]);
-  expect(actions[2]!.resume).toBe(saved.agentSession);
-  expect(t.sessions.getState().list[0]!.historyMissing).toBeUndefined();
+  expect(actions[2].resume).toBe(saved.agentSession);
+  expect(t.sessions.getState().list[0].historyMissing).toBeUndefined();
 });
 
 test("S9: explicit Stop ends a history-missing process without starting a replacement", async () => {
@@ -182,7 +182,7 @@ test("S9: explicit Stop ends a history-missing process without starting a replac
   await t.sessions.stopHistory("s1");
   expect(t.calls().filter((c) => c.op === "chat.start")).toHaveLength(1);
   expect(t.calls().filter((c) => c.op === "chat.close")).toHaveLength(1);
-  expect(t.sessions.getState().list[0]!.status).toBe("exited");
+  expect(t.sessions.getState().list[0].status).toBe("exited");
 });
 
 test("S9: a lane running without history takes no input through its adapter, a turn's Stop included", async () => {
@@ -197,7 +197,7 @@ test("S9: a lane running without history takes no input through its adapter, a t
 test("a kept lane that ended while the app was away comes back ended, with no Stop or Resume of a history", async () => {
   const t = await rig({ missing: true, exit: 3 });
   expect(t.sessions.getState().list[0]).toMatchObject({ status: "exited", exitCode: 3 });
-  expect(t.sessions.getState().list[0]!.historyMissing).toBeUndefined();
+  expect(t.sessions.getState().list[0].historyMissing).toBeUndefined();
   expect(t.inputs()).toEqual([]);
 });
 
@@ -220,7 +220,7 @@ test("switch off, manual restore and a lost daemon retain paused Resume without 
 
 test("the saved marker survives parsing and the running fallback offers Stop and Resume", () => {
   const snap = buildResume({ bot: "", bots: [], view: "session", session: "s1", panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {}, sessions: [saved], messages: () => [] }, 1);
-  expect(parseResume(JSON.stringify(snap))!.sessions[0]!.daemonKept).toBe(true);
+  expect(parseResume(JSON.stringify(snap))!.sessions[0].daemonKept).toBe(true);
   const stop = vi.fn();
   const resume = vi.fn();
   const html = renderToStaticMarkup(<KeptHistory stop={stop} resume={resume} />);
@@ -288,14 +288,14 @@ test("the kept flag goes only when the helper keeps no lane of the session, or w
   // the page comes back and the helper, asked, keeps nothing of it: the flag goes, and the row waits for a Resume
   const gone = await rig({ noKept: true });
   expect(gone.sessions.getState().list[0]).toMatchObject({ paused: true, status: "exited" });
-  expect(gone.sessions.getState().list[0]!.daemonKept).toBeUndefined();
+  expect(gone.sessions.getState().list[0].daemonKept).toBeUndefined();
   // a Resume of a session still flagged, whose lane the helper no longer keeps, starts its agent in the app: its first event is not
   // the helper's `session.kept`, so the flag goes once it speaks
   const local = await rig({ manual: true, noKept: true });
   expect(local.sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true });
   await local.sessions.resume("s1");
   await waitUntil(() => expect(local.sessions.getState().list[0]).toMatchObject({ status: "running" }));
-  await waitUntil(() => expect(local.sessions.getState().list[0]!.daemonKept).toBeUndefined());
+  await waitUntil(() => expect(local.sessions.getState().list[0].daemonKept).toBeUndefined());
   expect(local.calls().filter((c) => c.op === "chat.start").at(-1)!.resume).toBe(saved.agentSession);
 });
 
@@ -304,7 +304,7 @@ test("the kept flag goes only when the helper keeps no lane of the session, or w
 test("item 267: a lane whose connection ended says it is reconnecting, takes no input, and is live again after the replay", async () => {
   const t = await rig();
   const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
-  const highBefore = t.store.getState().chats["agent:s1"]!.items.length;
+  const highBefore = t.store.getState().chats["agent:s1"].items.length;
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
   expect(t.sessions.getState().list[0]).toMatchObject({ status: "running", historyMissing: true, reconnecting: true });
   await t.sessions.send("s1", "hello").catch(() => undefined);
@@ -317,13 +317,13 @@ test("item 267: a lane whose connection ended says it is reconnecting, takes no 
   expect(t.sessions.getState().list[0]).toMatchObject({ historyMissing: true, reconnecting: true });
   for (const ev of lines) t.host.keptEvent(hostId, { ...ev, replay: true });
   t.host.keptEvent(hostId, { event: "session.live" });
-  const row = t.sessions.getState().list[0]!;
+  const row = t.sessions.getState().list[0];
   expect(row.status).toBe("running");
   expect(row.historyMissing).toBeUndefined();
   expect(row.reconnecting).toBeUndefined();
   // the open ask is still the one card, and nothing was started, sent or closed
-  expect(t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval")).toHaveLength(1);
-  expect(t.store.getState().chats["agent:s1"]!.items.length).toBeGreaterThanOrEqual(highBefore);
+  expect(t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "approval")).toHaveLength(1);
+  expect(t.store.getState().chats["agent:s1"].items.length).toBeGreaterThanOrEqual(highBefore);
   // the message typed while it reconnected stays the person's to send: nothing sends it by itself when the lane is live again
   expect(t.calls().filter((c) => c.op === "chat.start")).toHaveLength(1);
   expect(t.inputs()).toEqual([]);
@@ -369,7 +369,7 @@ test("item 267: a reconnect that fails leaves the lane running without history, 
   const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true });
-  const row = t.sessions.getState().list[0]!;
+  const row = t.sessions.getState().list[0];
   expect(row).toMatchObject({ status: "running", historyMissing: true });
   expect(row.reconnecting).toBeUndefined();
   const stop = vi.fn();
@@ -411,7 +411,7 @@ test("item 267: a kept lane taken up after a restart has its last test run back 
 test("267b: what a reconnect's replay held is heard only after the lane takes input, so a step it sends is not refused", async () => {
   const t = await rig();
   const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
-  const id = t.sessions.getState().list[0]!.id;
+  const id = t.sessions.getState().list[0].id;
   const lane = "lane-s1-0123456789abcdef";
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
@@ -430,7 +430,7 @@ test("267b: what a reconnect's replay held is heard only after the lane takes in
 test("267b: closing the session in the first held event's watcher stops the drain", async () => {
   const t = await rig();
   const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
-  const id = t.sessions.getState().list[0]!.id;
+  const id = t.sessions.getState().list[0].id;
   const lane = "lane-s1-0123456789abcdef";
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });

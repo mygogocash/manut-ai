@@ -106,7 +106,7 @@ class MockSecretMover implements SecretMover {
         after: `const ${lhs} = (process.env.${chosen} ?? "");`,
       };
     });
-    const first = items[0]!;
+    const first = items[0];
     const a: MoveAsk = { id: `move-${++this.n}`, file, line: first.line, name: first.name, before: first.before, after: first.after, items };
     this.asks.set(a.id, a);
     return a;
@@ -116,7 +116,7 @@ class MockSecretMover implements SecretMover {
     this.asks.delete(id);
     if (!a) throw new Error("not_found");
     const names = askItems(a).map((i) => i.name);
-    return yes ? { file: a.file, name: names[0]!, names } : null;
+    return yes ? { file: a.file, name: names[0], names } : null;
   }
   async withdraw(id: string) {
     this.asks.delete(id);

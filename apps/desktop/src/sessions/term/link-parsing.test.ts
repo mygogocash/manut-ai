@@ -11,7 +11,6 @@ import {
   detectLinkSuffixes,
   detectLinks,
   getLinkSuffix,
-  type ILinkSuffix,
   type IParsedLink,
   OperatingSystem,
   removeLinkQueryString,
@@ -810,7 +809,7 @@ describe("TerminalLinkParsing", () => {
                   index: testLink.link.length - testLink.suffix.length,
                   text: testLink.suffix,
                 },
-              } as ReturnType<typeof getLinkSuffix>),
+              }),
         );
       });
     }
@@ -832,7 +831,7 @@ describe("TerminalLinkParsing", () => {
                     index: testLink.link.length - testLink.suffix.length,
                     text: testLink.suffix,
                   },
-                } as ILinkSuffix,
+                },
               ],
         );
       });
@@ -1292,11 +1291,11 @@ describe("TerminalLinkParsing", () => {
     describe("should detect 3 suffix links on a single line", () => {
       for (let i = 0; i < testLinksWithSuffix.length - 2; i++) {
         // biome-ignore lint/style/noNonNullAssertion: we know these indices are valid in the loop
-        const link1 = testLinksWithSuffix[i]!;
+        const link1 = testLinksWithSuffix[i];
         // biome-ignore lint/style/noNonNullAssertion: we know these indices are valid in the loop
-        const link2 = testLinksWithSuffix[i + 1]!;
+        const link2 = testLinksWithSuffix[i + 1];
         // biome-ignore lint/style/noNonNullAssertion: we know these indices are valid in the loop
-        const link3 = testLinksWithSuffix[i + 2]!;
+        const link3 = testLinksWithSuffix[i + 2];
         const line = ` ${link1.link} ${link2.link} ${link3.link} `;
         it(`\`${line.replaceAll("\u00A0", "<nbsp>")}\``, () => {
           expect(detectLinks(line, OperatingSystem.Linux).length).toBe(3);

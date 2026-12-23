@@ -371,7 +371,7 @@ export function WorkspaceDeleteView(p: WorkspaceDeleteProps) {
           </button>
         </div>
         <p className={copy === "saved" ? "st-del-help" : "st-del-msg"} aria-live="polite" data-testid="workspace-copy-said" data-copy={copy}>
-          {COPY_SAID[copy] ? t(COPY_SAID[copy]!) : ""}
+          {COPY_SAID[copy] ? t(COPY_SAID[copy]) : ""}
         </p>
       </div>
       <div className="st-del-dialog" role="group" aria-labelledby="workspace-send-title" data-testid="workspace-send">

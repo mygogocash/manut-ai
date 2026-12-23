@@ -83,7 +83,7 @@ describe("the generic ACP agents come from the shell's rows", () => {
 });
 
 describe("a saved Kilo Code session", () => {
-  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
   const raw = JSON.stringify({
     v: RESUME_VERSION,
     at: 1,
@@ -116,7 +116,7 @@ describe("a saved Kilo Code session", () => {
     expect(ended).toMatchObject({ agent: "kilo", status: "exited", title: "fix login" });
     expect(ended.paused).toBeUndefined();
     // its chat comes back as it was
-    const chat = store.getState().chats[ss.chatKey("s3")!]!;
+    const chat = store.getState().chats[ss.chatKey("s3")!];
     expect(chat.items.some((i) => i.kind === "user" && (i as { text: string }).text === "fix the login")).toBe(true);
     // the never-started draft is a draft on the usual agent, same folder
     expect(draft).toMatchObject({ status: "draft", agent: "claude", cwd: "/w/old" });

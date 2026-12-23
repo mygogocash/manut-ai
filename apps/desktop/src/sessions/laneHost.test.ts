@@ -78,7 +78,7 @@ describe("TauriHost: a lane's folder", () => {
 /** A browser stand-in with the given globals. */
 class MockSetup {
   make(g: Record<string, unknown>) {
-    return { h: new MockHost({ __manutSessionCalls: [] as MockCall[], ...g } as never) };
+    return { h: new MockHost({ __manutSessionCalls: [] as MockCall[], ...g }) };
   }
 }
 
@@ -96,7 +96,7 @@ describe("a lane's folder read by itself, past the list's newest twenty (item 25
 
   it("MockHost reads the one folder it made and rejects any other", async () => {
     const g = { __manutBranches: { "/home/you/code/web-app": "main" }, __manutMockTaken: [] as string[], __manutSessionCalls: [] as MockCall[] } as Record<string, unknown>;
-    const h = new MockHost(g as never);
+    const h = new MockHost(g);
     const a = await h.laneWorktree("/home/you/code/web-app", ["kit/a"]);
     g.__manutLaneChanged = { [a.worktree]: 3 };
     expect(await h.laneStatus(a.worktree)).toMatchObject({ worktree: a.worktree, branch: "kit/a", exists: true, changed: 3, ahead: 0 });
@@ -108,7 +108,7 @@ describe("MockHost: a lane's folder, as the shell makes it", () => {
   const DEV = "/home/you/code/web-app";
   const host = (g: Record<string, unknown> = {}) => {
     const globals = { __manutBranches: { [DEV]: "main" }, __manutMockTaken: [] as string[], __manutSessionCalls: [] as MockCall[], ...g };
-    return { h: new MockHost(globals as never), g: globals as typeof globals & Record<string, unknown> };
+    return { h: new MockHost(globals), g: globals as typeof globals & Record<string, unknown> };
   };
 
   it("makes each lane a folder of its own from the developer's branch, which never moves", async () => {
@@ -184,7 +184,7 @@ describe("Settings › Worktrees through the hosts", () => {
   const DEV = "/home/you/code/web-app";
   const mock = (g: Record<string, unknown> = {}) => {
     const globals = { __manutBranches: { [DEV]: "main" }, __manutMockTaken: [] as string[], __manutSessionCalls: [] as MockCall[], ...g };
-    return { h: new MockHost(globals as never), g: globals as typeof globals & Record<string, unknown> };
+    return { h: new MockHost(globals), g: globals as typeof globals & Record<string, unknown> };
   };
 
   it("MockHost makes a lane under the chosen folder and says where it started", async () => {
@@ -237,9 +237,9 @@ describe("Settings › Source control through the hosts", () => {
 
   it("MockHost answers what e2e set, or git and gh here and signed out", async () => {
     const calls: MockCall[] = [];
-    const m = new MockHost({ __manutSessionCalls: calls } as never);
+    const m = new MockHost({ __manutSessionCalls: calls });
     expect((await m.sourceTools()).github).toMatchObject({ installed: true, signedIn: false });
-    const set = new MockHost({ __manutSessionCalls: calls, __manutSourceTools: { git: { installed: false } } } as never);
+    const set = new MockHost({ __manutSessionCalls: calls, __manutSourceTools: { git: { installed: false } } });
     expect((await set.sourceTools(true)).git.installed).toBe(false);
     expect(calls.map((c) => c.op)).toEqual(["source.tools", "source.tools"]);
   });

@@ -62,7 +62,7 @@ it("uses the shell's passkey for another-device Revoke, retries a closed sheet, 
     if (s.remote.view.phase === "paired") s.remote.view.operation.confirm!();
     expect(await revoking).toMatchObject({ t: "done" });
     expect(s.keyring.signed).toHaveLength(1);
-    expect(s.keyring.signed[0]!.reason).toContain("remove a device");
+    expect(s.keyring.signed[0].reason).toContain("remove a device");
     expect(await s.backend.vault.load(s.remote.hostId!)).not.toBeNull();
     const signed = s.keyring.signed.length;
     await s.remote.revoke(DEVICE);

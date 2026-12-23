@@ -197,7 +197,7 @@ export function nextAccount(
   let bestAt = Infinity;
   if (label !== null) {
     resets.forEach((m, k) => {
-      const at = m.get(label as string);
+      const at = m.get(label);
       if (at !== undefined && at < bestAt) {
         best = k;
         bestAt = at;

@@ -163,9 +163,9 @@ function doScoreFuzzy(
 		const queryIndexGtNull = queryIndex > 0;
 
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — index in bounds by loop
-		const queryCharAtIndex = query[queryIndex]!;
+		const queryCharAtIndex = query[queryIndex];
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code
-		const queryLowerCharAtIndex = queryLower[queryIndex]!;
+		const queryLowerCharAtIndex = queryLower[queryIndex];
 
 		for (let targetIndex = 0; targetIndex < targetLength; targetIndex++) {
 			const targetIndexGtNull = targetIndex > 0;
@@ -240,7 +240,7 @@ function computeCharScore(
 	let score = 0;
 
 	// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — index in bounds by loop
-	if (!considerAsEqual(queryLowerCharAtIndex, targetLower[targetIndex]!)) {
+	if (!considerAsEqual(queryLowerCharAtIndex, targetLower[targetIndex])) {
 		return score;
 	}
 
@@ -707,15 +707,15 @@ function computeLabelAndDescriptionMatchDistance<T>(
 
 	if (score.descriptionMatch?.length) {
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked
-		matchStart = score.descriptionMatch[0]!.start;
+		matchStart = score.descriptionMatch[0].start;
 	} else if (score.labelMatch?.length) {
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked
-		matchStart = score.labelMatch[0]!.start;
+		matchStart = score.labelMatch[0].start;
 	}
 
 	if (score.labelMatch?.length) {
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked
-		matchEnd = score.labelMatch[score.labelMatch.length - 1]!.end;
+		matchEnd = score.labelMatch[score.labelMatch.length - 1].end;
 		if (score.descriptionMatch?.length) {
 			const itemDescription = accessor.getItemDescription(item);
 			if (itemDescription) {
@@ -724,7 +724,7 @@ function computeLabelAndDescriptionMatchDistance<T>(
 		}
 	} else if (score.descriptionMatch?.length) {
 		// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked
-		matchEnd = score.descriptionMatch[score.descriptionMatch.length - 1]!.end;
+		matchEnd = score.descriptionMatch[score.descriptionMatch.length - 1].end;
 	}
 
 	return matchEnd - matchStart;
@@ -747,15 +747,15 @@ function compareByMatchLength(
 	}
 
 	// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked above
-	const matchStartA = matchesA[0]!.start;
+	const matchStartA = matchesA[0].start;
 	// biome-ignore lint/style/noNonNullAssertion: ported from VS Code
-	const matchEndA = matchesA[matchesA.length - 1]!.end;
+	const matchEndA = matchesA[matchesA.length - 1].end;
 	const matchLengthA = matchEndA - matchStartA;
 
 	// biome-ignore lint/style/noNonNullAssertion: ported from VS Code — length already checked above
-	const matchStartB = matchesB[0]!.start;
+	const matchStartB = matchesB[0].start;
 	// biome-ignore lint/style/noNonNullAssertion: ported from VS Code
-	const matchEndB = matchesB[matchesB.length - 1]!.end;
+	const matchEndB = matchesB[matchesB.length - 1].end;
 	const matchLengthB = matchEndB - matchStartB;
 
 	return matchLengthA === matchLengthB

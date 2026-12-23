@@ -36,7 +36,7 @@ export function useGraphDrag({
     if (mode !== "full" || e.button !== 0) return;
     const o = id ? rect(id) : view;
     drag.current = { id, sx: e.clientX, sy: e.clientY, ox: o.x, oy: o.y, moved: false };
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget).setPointerCapture?.(e.pointerId);
   };
   const onMove = (e: RPE) => {
     const d = drag.current;

@@ -28,7 +28,7 @@ const offPhone = (): Verdict => v("live", say("kit.say.phoneRemove"));
 function plain(words: string[], valued: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {
-    const w = words[i]!;
+    const w = words[i];
     if (valued.has(w)) { i++; continue; }
     if (!w.startsWith("-")) out.push(w);
   }
@@ -52,9 +52,9 @@ function altool(words: string[]): Verdict | null {
 export function phoneTool(name: string, words: string[]): Verdict | null {
   if (name === "xcrun") {
     let i = 1;
-    for (; i < words.length && words[i]!.startsWith("-"); i++) {
-      if (XCRUN_VALUE.has(words[i]!)) i++;
-      else if (!XCRUN_FLAGS.has(words[i]!)) return null;
+    for (; i < words.length && words[i].startsWith("-"); i++) {
+      if (XCRUN_VALUE.has(words[i])) i++;
+      else if (!XCRUN_FLAGS.has(words[i])) return null;
     }
     const rest = words.slice(i);
     if (rest[0] === "devicectl") return devicectl(rest);
@@ -65,9 +65,9 @@ export function phoneTool(name: string, words: string[]): Verdict | null {
   }
   if (name === "adb") {
     let i = 1;
-    for (; i < words.length && words[i]!.startsWith("-"); i++) {
-      if (ADB_VALUE.has(words[i]!)) i++;
-      else if (!ADB_FLAGS.has(words[i]!)) return null;
+    for (; i < words.length && words[i].startsWith("-"); i++) {
+      if (ADB_VALUE.has(words[i])) i++;
+      else if (!ADB_FLAGS.has(words[i])) return null;
     }
     const command = words[i] ?? "";
     return command === "uninstall" ? offPhone() : ADB_APPS.has(command) ? onPhone() : null;

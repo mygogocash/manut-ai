@@ -7,7 +7,7 @@
 // through `respondClarify`, and Stop through `interrupt`, for that chat.
 import { phonePlain } from "../chat/cards/plain";
 import { settleApproval, settleQuestionOutcome } from "../chat/cards/respond";
-import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
+import type { ApprovalChoice } from "../lib/protocol";
 import { type AppState, type ApprovalItem, type ClarifyItem, type Store, askFrom, askOpen } from "../state/store";
 import type { ChatSource, SourceItem } from "./project";
 import type { ChatSources, MacActions } from "./serve";
@@ -167,7 +167,7 @@ export function storeActions(store: Pick<Store, "getState" | "actions">): MacAct
       if (!item) return "gone";
       // through the question's one settlement (item 265), so the phone, the card and a lane's window never all send an answer. A question
       // someone else answered or that ended reads as it did before: nothing more for the phone to do.
-      const settled = await settleQuestionOutcome(store, chat, item, answer as string | ClarifyAnswers, { from: "phone" });
+      const settled = await settleQuestionOutcome(store, chat, item, answer, { from: "phone" });
       return settled.kind === "accepted" || settled.kind === "elsewhere" ? null : settled.words;
     },
     stop: async (chat) => {

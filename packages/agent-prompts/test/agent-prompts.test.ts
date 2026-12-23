@@ -180,8 +180,8 @@ describe("the size limit", () => {
       if (!r.ok) throw new Error(`fact ${i} refused: ${r.reason}`);
       state = r.state;
     }
-    const conversation = Array.from({ length: 6 }, (_, i) => ({
-      from: (i % 2 === 0 ? "customer" : "shop") as "customer" | "shop",
+    const conversation: { from: "customer" | "shop"; text: string }[] = Array.from({ length: 6 }, (_, i) => ({
+      from: i % 2 === 0 ? "customer" : "shop",
       text: `Turn ${i} ${long}`,
     }));
     const input = nam({ memory: state, job: { member: "nam", conversation, newest: "Newest question" }, limitTokens: 3_000 });

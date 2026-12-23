@@ -140,7 +140,7 @@ export async function ownerLineRoute(
 async function readAccount(env: PilotEnv): Promise<OwnerLineAccountRecord | null> {
   const response = await authCall(env, "/owner-line/account");
   if (!response.ok) throw new Error(`owner_line_account_${response.status}`);
-  return ((await response.json()) as { account: OwnerLineAccountRecord | null }).account;
+  return (await response.json<{ account: OwnerLineAccountRecord | null }>()).account;
 }
 
 /// The account's two secrets, unsealed for one call, or null when the vault
@@ -202,7 +202,7 @@ async function setAccount(env: PilotEnv, body: Record<string, unknown>): Promise
     }),
   })).catch(() => null);
   if (!stored?.ok) return json({ error: "vault_unavailable" }, 503);
-  const { id: connectionId } = (await stored.json()) as { id: string };
+  const { id: connectionId } = await stored.json<{ id: string }>();
   const written = await authCall(env, "/owner-line/account", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -212,7 +212,7 @@ async function setAccount(env: PilotEnv, body: Record<string, unknown>): Promise
     await revoke(env, connectionId);
     return json({ error: "account_unavailable" }, 503);
   }
-  const { account, previous } = (await written.json()) as { account: OwnerLineAccountRecord; previous: string | null };
+  const { account, previous } = await written.json<{ account: OwnerLineAccountRecord; previous: string | null }>();
   if (previous && previous !== connectionId) await revoke(env, previous);
   return json(publicAccount(env, account));
 }
@@ -317,7 +317,7 @@ async function unlinkOwner(env: PilotEnv, shop: PilotShopRecord, actor: AuditAct
     body: JSON.stringify({ tenant: shop.tenant, actor }),
   }).catch(() => null);
   if (!unlinked?.ok) return json({ error: "unlink_unavailable" }, 503);
-  return json((await unlinked.json()) as { unlinked: boolean });
+  return json(await unlinked.json<{ unlinked: boolean }>());
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +397,7 @@ async function redeem(env: PilotEnv, code: string, lineUserId: string): Promise<
     body: JSON.stringify({ codeHash: await hashCode(secret, code), lineUserId }),
   });
   if (!checked.ok) throw new Error(`owner_line_redeem_${checked.status}`);
-  const result = (await checked.json()) as RedeemOutcome;
+  const result = await checked.json<RedeemOutcome>();
   if (result.outcome === "limited") return { answer: codeAnswers.limited };
   if (result.outcome !== "linked") return { answer: codeAnswers.wrong };
   const linked = await tenantCall(env, result.tenant, "/pilot-owner/link", {
@@ -412,7 +412,7 @@ async function redeem(env: PilotEnv, code: string, lineUserId: string): Promise<
     return { answer: codeAnswers.wrong };
   }
   if (!linked.ok) throw new Error(`owner_line_link_${linked.status}`);
-  const { shopName, changed } = (await linked.json()) as { shopName: string; changed: boolean };
+  const { shopName, changed } = await linked.json<{ shopName: string; changed: boolean }>();
   return { answer: codeAnswers.linked(shopName), ...(changed ? { newOwnerOf: result.tenant } : {}) };
 }
 
@@ -455,7 +455,7 @@ function shownCard(card: OwnerCard): OwnerCard {
 async function begin(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>):
   Promise<{ to: string; generation: number } | { refusal: string }> {
   const begun = await tenantPost(env, tenant, path, body);
-  if (begun.ok) return (await begun.json()) as { to: string; generation: number };
+  if (begun.ok) return await begun.json<{ to: string; generation: number }>();
   const { error } = (await begun.json().catch(() => ({}))) as { error?: string };
   return { refusal: begun.status === 409 && error ? error : "begin_unavailable" };
 }
@@ -477,7 +477,7 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
   const contextResponse = await tenantCall(env, tenant,
     `/pilot/context?tenant=${encodeURIComponent(tenant)}&actionId=${encodeURIComponent(actionId)}`);
   if (!contextResponse.ok) return { refused: { status: 503, error: "card_unavailable" } };
-  const context = (await contextResponse.json()) as { reply: PilotReplyRecord | null; message: InboundMessage | null };
+  const context = await contextResponse.json<{ reply: PilotReplyRecord | null; message: InboundMessage | null }>();
   if (!context.reply) return { refused: { status: 404, error: "reply_not_found" } };
   const action = await readAction(env, tenant, context.reply.taskId, actionId);
   if (!action) return { refused: { status: 404, error: "reply_not_found" } };
@@ -497,10 +497,10 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
 
   const claim = await tenantPost(env, tenant, "/pilot-owner/card-claim", { actionId, retry });
   if (claim.status === 409) {
-    return { refused: { status: 409, error: ((await claim.json()) as { error: string }).error } };
+    return { refused: { status: 409, error: (await claim.json<{ error: string }>()).error } };
   }
   if (!claim.ok) return { refused: { status: 503, error: "card_unavailable" } };
-  const claimed = (await claim.json()) as { claimed: boolean; card: OwnerCard };
+  const claimed = await claim.json<{ claimed: boolean; card: OwnerCard }>();
   if (!claimed.claimed) {
     if (retry && claimed.card.state === "sending") return { refused: { status: 409, error: "card_sending" } };
     return { card: shownCard(claimed.card) };
@@ -511,7 +511,7 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
     try {
       const settled = await tenantPost(env, tenant, "/pilot-owner/card-settle", { actionId, attempt, state,
         ...(reason ? { reason } : {}) });
-      if (settled.ok) return { card: shownCard(((await settled.json()) as { card: OwnerCard }).card) };
+      if (settled.ok) return { card: shownCard((await settled.json<{ card: OwnerCard }>()).card) };
       if (settled.status === 409) return { refused: { status: 409, error: "card_sending" } };
     } catch {
       // Answered below.
@@ -585,7 +585,7 @@ async function cardsForNewOwner(env: PilotEnv, flags: OwnerFlags, tenant: string
     const listed = await tenantCall(env, tenant, `/pilot-owner/waiting?tenant=${encodeURIComponent(tenant)}` +
       `&since=${Date.now() - APPROVAL_LINK_TTL_MS}`);
     if (!listed.ok) return;
-    const { replies } = (await listed.json()) as { replies: BriefReply[] };
+    const { replies } = await listed.json<{ replies: BriefReply[] }>();
     for (const reply of replies) await pushCard(env, shop, reply.actionId, false).catch(() => undefined);
   } catch {
     // As above: the console shows each card that did not go, and offers to send it.
@@ -619,7 +619,7 @@ async function gatherBrief(env: PilotEnv, shop: PilotShopRecord, day: { fromMs: 
   const response = await tenantCall(env, tenant, `/pilot-owner/brief-counts?tenant=${encodeURIComponent(tenant)}` +
     `&from=${day.fromMs}&to=${day.toMs}`);
   if (!response.ok) throw new Error(`brief_counts_${response.status}`);
-  const listed = (await response.json()) as { messages: number; payments: number; replies: BriefReply[] };
+  const listed = await response.json<{ messages: number; payments: number; replies: BriefReply[] }>();
   let repliesSent = 0;
   const waiting: { reply: BriefReply; action: ActionProposalJSON }[] = [];
   for (const reply of listed.replies) {
@@ -656,7 +656,7 @@ async function briefShop(
   if ((await isLive(env, shop)) !== true) return null;
   const claim = await tenantPost(env, tenant, "/pilot-owner/brief-claim", { date: day.date });
   if (!claim.ok) return null;
-  const claimed = (await claim.json()) as { claimed: boolean; brief: OwnerBriefRecord };
+  const claimed = await claim.json<{ claimed: boolean; brief: OwnerBriefRecord }>();
   if (!claimed.claimed) return null;
   const attempt = claimed.brief.attempts;
   const { counts, oldest } = await gatherBrief(env, shop, day, nowMs);
@@ -703,7 +703,7 @@ export async function runMorningBriefs(env: PilotEnv, flags: OwnerFlags, schedul
   if (!credentials) return run;
   const registry = await authCall(env, "/pilot-shops").catch(() => null);
   if (!registry?.ok) return run;
-  const { tenants } = (await registry.json()) as { tenants: string[] };
+  const { tenants } = await registry.json<{ tenants: string[] }>();
   for (const tenant of tenants) {
     const outcome = await briefShop(env, credentials, tenant, day, nowMs).catch(() => null);
     if (outcome) run[outcome]++;

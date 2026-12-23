@@ -48,7 +48,7 @@ async function setup(options: { grant?: Grant; trees?: Map<string, Tree>; road?:
   let seq = 0;
   const challenges: Record<string, unknown>[] = [];
   const send = async (p: Record<string, unknown>, device = A, session = "one"): Promise<Record<string, unknown>> => {
-    const reply = (await server.handle(device, encoder.encode(JSON.stringify({ ...p, id: ++seq })), session))[0]!;
+    const reply = (await server.handle(device, encoder.encode(JSON.stringify({ ...p, id: ++seq })), session))[0];
     if (reply.t === "challenge") challenges.push(reply);
     return reply;
   };
@@ -119,11 +119,11 @@ it("requires Work for every step of every move request, at the source and at the
   }
   // Terminal and Manage ride on Work and add nothing here; Work alone is enough
   m.grants.set(A, { level: "work", terminal: false, manage: false });
-  expect((await m.send(requests[0]!)).t).toBe("move_list");
+  expect((await m.send(requests[0])).t).toBe("move_list");
   // the level is read from this connection's own record: another device's does not count
   m.grants.set(A, { level: "answer", terminal: false, manage: false });
-  expect((await m.send(requests[0]!, B)).t).toBe("move_list");
-  expect(await m.send(requests[0]!, A)).toMatchObject({ reason: "level" });
+  expect((await m.send(requests[0], B)).t).toBe("move_list");
+  expect(await m.send(requests[0], A)).toMatchObject({ reason: "level" });
   expect(m.shell.scan).toHaveBeenCalledTimes(2);
   expect(m.shell.pack).not.toHaveBeenCalled();
   expect(m.shell.begin).not.toHaveBeenCalled();
@@ -181,8 +181,8 @@ it("lists what would go, held and left out included, and the digest of it change
   const digest = await moveDigest(list.plan);
   expect(digest).toMatch(/^[0-9a-f]{64}$/);
   const edits: ((p: MovePlan) => MovePlan)[] = [
-    (p) => ({ ...p, name: "other" }), (p) => ({ ...p, current: "main" }), (p) => ({ ...p, branches: [{ ...p.branches[0]!, tip: "c".repeat(40) }, p.branches[1]!] }), (p) => ({ ...p, remote: null }),
-    (p) => ({ ...p, patch: { ...p.patch, sha256: "0".repeat(64) } }), (p) => ({ ...p, files: [{ ...p.files[0]!, sha256: "0".repeat(64) }, p.files[1]!] }), (p) => ({ ...p, files: [p.files[0]!, { ...p.files[1]!, exec: false }] }),
+    (p) => ({ ...p, name: "other" }), (p) => ({ ...p, current: "main" }), (p) => ({ ...p, branches: [{ ...p.branches[0], tip: "c".repeat(40) }, p.branches[1]] }), (p) => ({ ...p, remote: null }),
+    (p) => ({ ...p, patch: { ...p.patch, sha256: "0".repeat(64) } }), (p) => ({ ...p, files: [{ ...p.files[0], sha256: "0".repeat(64) }, p.files[1]] }), (p) => ({ ...p, files: [p.files[0], { ...p.files[1], exec: false }] }),
     (p) => ({ ...p, held: [] }), (p) => ({ ...p, leftOut: [] }), (p) => ({ ...p, submodules: true }),
   ];
   for (const edit of edits) expect(await moveDigest(edit(list.plan))).not.toBe(digest);
@@ -307,7 +307,7 @@ it("takes a plan only if it hashes to the digest the passkey was bound to, and k
   expect(m.shell.plan).not.toHaveBeenCalled();
   // a field the plan does not have is dropped, not passed on to the shell
   expect(await m.send({ t: "move_in", step: "plan", move, plan: { ...list.plan, extra: "x" }, bundle })).toMatchObject({ t: "done" });
-  expect(m.shell.plan.mock.calls[0]![1]).toEqual(list.plan);
+  expect(m.shell.plan.mock.calls[0][1]).toEqual(list.plan);
   expect(await m.send({ t: "move_in", step: "plan", move, plan: list.plan, bundle })).toMatchObject({ reason: "planned" });
 });
 
@@ -326,11 +326,11 @@ it("holds a move to 256 MB over the relay and to the declared maximum on the tai
   const door = await setup({ trees: new Map([[`${HOME}/shop`, tree({ estimate: big })]]), road: "door" });
   const opened = await door.act((await outOpen(door)).request);
   expect(opened).toMatchObject({ t: "done" });
-  expect(door.shell.pack.mock.calls[0]![2]).toBe(MOVE_LIMIT - (700 + 300 + 40));
+  expect(door.shell.pack.mock.calls[0][2]).toBe(MOVE_LIMIT - (700 + 300 + 40));
   // exactly 256 MB over the relay still goes: the limit is on the bytes, and the bundle gets what the patch and files leave
   const edge = await setup({ trees: new Map([[`${HOME}/shop`, tree({ estimate: RELAY_MOVE_LIMIT })]]), road: "relay" });
   expect((await edge.act((await outOpen(edge)).request)).t).toBe("done");
-  expect(edge.shell.pack.mock.calls[0]![2]).toBe(RELAY_MOVE_LIMIT - (700 + 300 + 40));
+  expect(edge.shell.pack.mock.calls[0][2]).toBe(RELAY_MOVE_LIMIT - (700 + 300 + 40));
   const over = await setup({ trees: new Map([[`${HOME}/shop`, tree({ estimate: RELAY_MOVE_LIMIT + 1 })]]), road: "relay" });
   expect(await over.send((await outOpen(over)).request)).toMatchObject({ reason: "too_large" });
   // the target holds the same limit on what the plan and the bundle declare
@@ -375,7 +375,7 @@ it("takes a chunk only at the offset a part has reached, never past its size, an
   expect(whole, JSON.stringify(whole)).toMatchObject({ t: "done" });
   expect(await w("patch", 0, 0, filled(700, 9))).toMatchObject({ t: "done" });
   expect(await m.send({ t: "move_in", step: "finish", move })).toMatchObject({ t: "done", moved: { name: "shop-copy" } });
-  expect(m.fake.built[0]!.files[0]).toEqual(data);
+  expect(m.fake.built[0].files[0]).toEqual(data);
 });
 
 it("gives a move to the device and the channel that opened it, and to nothing else", async () => {
@@ -512,19 +512,19 @@ it("carries the whole move from one machine to another through the client, a pas
   // the target holds exactly the plan that was shown and every part of it
   const built = dst.fake.built;
   expect(built).toHaveLength(1);
-  expect(built[0]!.folder).toBe(folder);
-  expect(built[0]!.plan).toEqual(list.plan);
-  expect(built[0]!.bundle).toEqual(source.bundle);
-  expect(built[0]!.patch).toEqual(source.patch);
-  expect(built[0]!.files).toEqual(source.files.map((f) => f.data));
-  expect(built[0]!.plan.files.map((f) => f.exec)).toEqual([false, false, true]);
+  expect(built[0].folder).toBe(folder);
+  expect(built[0].plan).toEqual(list.plan);
+  expect(built[0].bundle).toEqual(source.bundle);
+  expect(built[0].patch).toEqual(source.patch);
+  expect(built[0].files).toEqual(source.files.map((f) => f.data));
+  expect(built[0].plan.files.map((f) => f.exec)).toEqual([false, false, true]);
   expect(dst.added).toEqual([folder]);
   // one passkey on each side, each bound to the digest of the list the person was shown
   const digest = await moveDigest(list.plan);
   expect(src.challenges).toHaveLength(1);
   expect(dst.challenges).toHaveLength(1);
-  expect(src.challenges[0]!.option).toBe(await answerOption(JSON.stringify(["move_out", { step: "open", project: "p1", branches: ["feat", "main"], digest }])));
-  expect(dst.challenges[0]!.option).toBe(await answerOption(JSON.stringify(["move_in", { step: "open", digest, folder }])));
+  expect(src.challenges[0].option).toBe(await answerOption(JSON.stringify(["move_out", { step: "open", project: "p1", branches: ["feat", "main"], digest }])));
+  expect(dst.challenges[0].option).toBe(await answerOption(JSON.stringify(["move_in", { step: "open", digest, folder }])));
   // nothing was deleted: the source is what it was, no folder on the target was touched, and the only thing either machine let go
   // of is the staging folder it made for the move
   expect(source).toEqual(snapshot);
@@ -593,7 +593,7 @@ it("builds nothing from a chunk that changed on the way, and lists nothing on th
   // the client carries the chunks, so the target is the one that checks them: one byte changed in the patch fails its hash
   const flipping = { ...target, write: async (move: string, part: MovePart, index: number, offset: number, data: string) => {
     if (part !== "patch") return target.write(move, part, index, offset, data);
-    const bytes = fromBase64Url(data); bytes[0] = bytes[0]! ^ 1;
+    const bytes = fromBase64Url(data); bytes[0] = bytes[0] ^ 1;
     return target.write(move, part, index, offset, toBase64Url(bytes));
   } };
   expect(await runMove({ source: remoteSource(remoteOf(src)), target: flipping, project: "p1", list, folder: `${HOME}/work/shop-copy` })).toEqual({ ok: false, why: "hash" });

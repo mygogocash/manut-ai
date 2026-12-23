@@ -89,7 +89,7 @@ describe("Sending… and Still sending after 10 seconds", () => {
   it("shows Sending… with a spinner on the pressed button, disables sibling buttons, and adds Still sending after 10 seconds", async () => {
     let release!: () => void;
     const store = setupStoreWith([makeAsk()]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
     vi.spyOn(store.actions, "respondApproval").mockImplementation(
       () =>
         new Promise((res) => {
@@ -133,7 +133,7 @@ describe("Sending… and Still sending after 10 seconds", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    const updated = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const updated = store.getState().chats.buddy.items[0] as ApprovalItem;
     act(() => root.render(<Cards bot="buddy" item={updated} />));
     expect(host.querySelector('[data-testid="card-still-sending"]')).toBeNull();
     expect(host.querySelector('[data-testid="card-line"]')?.textContent).toContain(`Sent · ${dayTime(AT, AT)}`);
@@ -142,7 +142,7 @@ describe("Sending… and Still sending after 10 seconds", () => {
   it("clears the 10-second timer cleanly on unmount while in-flight", async () => {
     let release!: () => void;
     const store = setupStoreWith([makeAsk({ id: "approval-r-unmount", request_id: "r-unmount" })]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
     vi.spyOn(store.actions, "respondApproval").mockImplementation(
       () => new Promise((res) => (release = () => res({ ok: false, code: "cancelled" }))),
     );
@@ -284,7 +284,7 @@ describe("refused send on the card with Copy the text", () => {
       resolvedAt: AT,
     });
 
-    const settledItem = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const settledItem = store.getState().chats.buddy.items[0] as ApprovalItem;
     expect(settledItem.copyText).toBe("Revised owner-approved words.");
 
     act(() => root.render(<Cards bot="buddy" item={settledItem} />));
@@ -320,10 +320,10 @@ describe("settled timestamps and phone or link wording", () => {
 
   it("shows Answered on your phone and returns that wording on a losing click when settled from a paired phone", async () => {
     const store = setupStoreWith([makeAsk()]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
     // Settle through the store as a paired phone (passing `by`).
     store.dispatch({ type: "approval.resolved", bot: "buddy", request_id: item.request_id, choice: "once", by: PHONE, via: "phone", resolvedAt: AT });
-    const settledItem = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const settledItem = store.getState().chats.buddy.items[0] as ApprovalItem;
 
     act(() => root.render(<Cards bot="buddy" item={settledItem} />));
     expect(host.querySelector('[data-testid="card-line"]')?.textContent).toContain("Answered on your phone");
@@ -335,9 +335,9 @@ describe("settled timestamps and phone or link wording", () => {
 
   it("shows Answered from a link when expired with decidedVia link and no runtime note", async () => {
     const store = setupStoreWith([makeAsk()]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
     store.dispatch({ type: "event", now: AT, ev: { event: "prompt.expired", bot: "buddy", request_id: item.request_id, reason: "resolved", via: "link" } });
-    const expiredItem = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const expiredItem = store.getState().chats.buddy.items[0] as ApprovalItem;
 
     act(() => root.render(<Cards bot="buddy" item={expiredItem} />));
     expect(host.querySelector('[data-testid="card-line"]')?.textContent).toContain("Answered from a link");
@@ -349,7 +349,7 @@ describe("settled timestamps and phone or link wording", () => {
 describe("polite live region and focus handoff", () => {
   it("announces arriving cards politely without interrupting typing, and stays silent for already-settled cards", () => {
     const store = setupStoreWith([makeAsk()]);
-    const openItem = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const openItem = store.getState().chats.buddy.items[0] as ApprovalItem;
     act(() => root.render(<Cards bot="buddy" item={openItem} />));
 
     const live = host.querySelector('[data-testid="card-live"]')!;
@@ -386,7 +386,7 @@ describe("polite live region and focus handoff", () => {
     const tlRoot = createRoot(timeline);
 
     const renderBoth = () => {
-      const items = store.getState().chats.buddy!.items as ApprovalItem[];
+      const items = store.getState().chats.buddy.items as ApprovalItem[];
       act(() =>
         tlRoot.render(
           <>
@@ -405,7 +405,7 @@ describe("polite live region and focus handoff", () => {
     expect(cards).toHaveLength(2);
 
     // Focus the first card's Approve button, then settle the first card: focus moves to the second waiting card.
-    const firstApprove = cards[0]!.querySelector<HTMLButtonElement>('button[data-choice="once"]')!;
+    const firstApprove = cards[0].querySelector<HTMLButtonElement>('button[data-choice="once"]')!;
     firstApprove.focus();
     expect(document.activeElement).toBe(firstApprove);
 
@@ -449,7 +449,7 @@ describe("member and recipient naming and middle clipping", () => {
   it("renders the requesting member and recipient, middle-clipping long recipients with full title", () => {
     const longRecipient = "Khun Mali Phrommachart Wholesale Customer Account 99887766";
     const store = setupStoreWith([makeAsk({ member: "Nong Nam", recipient: longRecipient })]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
 
     act(() => root.render(<Cards bot="buddy" item={item} />));
 
@@ -481,7 +481,7 @@ describe("member and recipient naming and middle clipping", () => {
         recipient: `https://hook.example.com/?token=${secret}`,
       }),
     ]);
-    const item = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const item = store.getState().chats.buddy.items[0] as ApprovalItem;
 
     act(() => root.render(<Cards bot="buddy" item={item} />));
 
@@ -527,7 +527,7 @@ describe("member and recipient naming and middle clipping", () => {
         },
       }),
     );
-    const updated = store.getState().chats.buddy!.items[0] as ApprovalItem;
+    const updated = store.getState().chats.buddy.items[0] as ApprovalItem;
     expect(updated.member).toBeUndefined();
     expect(updated.recipient).toBeUndefined();
     expect(updated.copyText).toBeUndefined();

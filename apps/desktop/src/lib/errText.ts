@@ -4,4 +4,4 @@ import { maskSecrets } from "./secrets";
 // message when there is one, and the value itself otherwise, keeps a failed call from ever printing `[object Object]`,
 // and masking secrets stops raw tokens or API keys inside thrown errors from reaching UI banners or persisted state.
 export const errText = (e: unknown): string =>
-  maskSecrets(typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
+  maskSecrets(typeof e === "object" && e && "message" in e ? String((e).message) : String(e));

@@ -21,7 +21,7 @@ const VS = { id: "vscode", label: "Visual Studio Code" };
 const CUR = { id: "cursor", label: "Cursor" };
 const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
-const bridge = (): BridgeLike => ({ connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] });
+const bridge = (): BridgeLike => ({ connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) });
 
 function setup(editors?: { id: string; label: string }[]) {
   const g: Record<string, unknown> = { __manutMockAgents: ["claude"], ...(editors ? { __manutEditors: editors } : {}) };

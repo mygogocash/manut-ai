@@ -192,7 +192,7 @@ describe("FirstRunAskCard on the desktop store", () => {
     const starters = host.querySelectorAll<HTMLButtonElement>('[data-testid="first-run-ask-starter"]');
     expect(starters.length).toBe(2);
     act(() => {
-      starters[0]!.click();
+      starters[0].click();
     });
     expect(picked).toEqual(["Help me answer customers who write to me on LINE"]);
   });
@@ -398,7 +398,7 @@ describe("FirstRunAskCard on the desktop store", () => {
     act(() => {
       store.dispatch({
         type: "shops",
-        list: [...prevShops.list, { ...prevShops.list[0]!, id: "practice:second-own", name: "Second Studio" }],
+        list: [...prevShops.list, { ...prevShops.list[0], id: "practice:second-own", name: "Second Studio" }],
         current: "practice:second-own",
         left: prevShops.left,
       });

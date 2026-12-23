@@ -197,7 +197,7 @@ async function switchedOn(env: FeedObjectEnv): Promise<boolean> {
       await response.body?.cancel();
       return fallback;
     }
-    const dynamic = (await response.json()) as { shopFeed?: unknown };
+    const dynamic = await response.json<{ shopFeed?: unknown }>();
     return typeof dynamic.shopFeed === "boolean" ? dynamic.shopFeed : fallback;
   } catch {
     return fallback;

@@ -6,7 +6,7 @@ import { createStore, type BridgeLike } from "../state/store";
 import { createSessions } from "./sessions";
 import type { SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 async function setup(answer: () => number) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -28,7 +28,7 @@ async function setup(answer: () => number) {
     ss,
     /** A coding chat in `cwd`, started with `text`. */
     startIn: async (cwd: string, text: string) => {
-      const id = ss.draft("claude" as never);
+      const id = ss.draft("claude");
       ss.setDraft(id, { cwd });
       await ss.start(id, text);
       return id;
@@ -38,7 +38,7 @@ async function setup(answer: () => number) {
 
 test("a coding chat has the id the shell answered once it started, and none before", async () => {
   const { ss, startIn } = await setup(() => 7);
-  const draft = ss.draft("claude" as never);
+  const draft = ss.draft("claude");
   ss.setDraft(draft, { cwd: "/w/northlight-portal" });
   // a draft runs nothing
   expect(ss.chatIdOf(draft)).toBeNull();

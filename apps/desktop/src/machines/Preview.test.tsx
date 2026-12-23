@@ -45,7 +45,7 @@ it("hands the opened preview to its raster screen",async()=>{
 });
 it("closes a preview answered after its card left",async()=>{
   let answer!:(p:MachinePreview)=>void;const s=stand(()=>new Promise((r)=>{answer=r;}));
-  const nodes=draw(s.remote);const cleanup=hooks.effects[0]!()as()=>void;
+  const nodes=draw(s.remote);const cleanup=hooks.effects[0]()as()=>void;
   nodes.find((n)=>n.type==="form")!.props.onSubmit({preventDefault(){}});cleanup();
   const preview=new MachinePreview("0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f",async()=>({t:"done"}));answer(preview);await flush();expect(preview.closed).toBe(true);
 });

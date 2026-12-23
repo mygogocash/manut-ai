@@ -276,7 +276,7 @@ export class MockCore {
     const all = this.readDisk()[session]?.entries ?? [];
     const older = all.filter((e) => before === undefined || e.seq < before);
     const entries = older.slice(-MOCK_JOURNAL_PAGE);
-    return { entries, more: entries.length > 0 && entries[0]!.seq > 1 };
+    return { entries, more: entries.length > 0 && entries[0].seq > 1 };
   }
 
   /** `journal_prune`: forget every session not in `keep`. */
@@ -583,7 +583,7 @@ export class MockCore {
       c.notices = before.notices;
       c.ends = before.ends;
     });
-    return taken!.notice;
+    return taken.notice;
   }
 
   /** The chat is closed: its record goes. */

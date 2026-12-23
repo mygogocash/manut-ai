@@ -198,7 +198,7 @@ describe("the Lanes band", () => {
     const key = { caps: ["⌘", "N"], text: "⌘N", aria: "Meta+N" };
     const asked = (rows: LaneRow[]) => ({ rows, now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: key }) as unknown as Parameters<typeof LanesView>[0];
     for (const rows of [canvas(), []]) {
-      const link = drawn(LanesView(asked(rows))).filter((e) => e.props["data-testid"] === "lane-new")[0]!;
+      const link = drawn(LanesView(asked(rows))).filter((e) => e.props["data-testid"] === "lane-new")[0];
       expect(link.props.title).toBe("Start a lane: choose an agent and a folder. It starts with your first message.");
       expect(link.props["aria-keyshortcuts"]).toBeUndefined();
       expect(renderToString(createElement(LanesView, asked(rows)))).not.toContain('data-testid="keycaps"');
@@ -432,7 +432,7 @@ describe("pinned, settled, snoozed and archived lanes (item 76)", () => {
   it("says on a lane settled by itself why, and nothing on one the person settled (item 94)", () => {
     setLang("en");
     const rows = canvas();
-    const out = renderToString(createElement(LanesView, { rows, now: NOW, onOpen: vi.fn(), marks: { [laneKey(rows[0]!)]: { settled: true, why: "merged" }, [laneKey(rows[1]!)]: { settled: true } } }));
+    const out = renderToString(createElement(LanesView, { rows, now: NOW, onOpen: vi.fn(), marks: { [laneKey(rows[0])]: { settled: true, why: "merged" }, [laneKey(rows[1])]: { settled: true } } }));
     expect(out.match(/data-testid="lane-why"/g)?.length).toBe(1);
     expect(out).toContain("Done: its pull request merged");
   });

@@ -242,7 +242,7 @@ describe("Remove", () => {
     // A browser moves focus off a disabled button, so the pressed one must not be disabled while it waits.
     await waitFor(() => expect(remove.getAttribute("aria-busy")).toBe("true"));
     expect((remove as HTMLButtonElement).disabled).toBe(false);
-    expect((within(row("r1")).getByTestId("routine-remove") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(row("r1")).getByTestId<HTMLButtonElement>("routine-remove").disabled).toBe(true);
     settle({ ok: false, code: "not_found" });
     await waitFor(() => expect(row("r2")).toBeNull());
     expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));

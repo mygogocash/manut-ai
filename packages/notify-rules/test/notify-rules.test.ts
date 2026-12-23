@@ -97,7 +97,7 @@ describe("a body shown whole", () => {
   });
 
   it("is not fooled by something that is not text", () => {
-    expect(shownWhole(5 as never)).toBe(false);
+    expect(shownWhole(5)).toBe(false);
     expect(shownWhole(undefined as never)).toBe(false);
     expect(ids(notificationFor({ type: "request", kind: "reply", member: "Nam", summary: "Hi", action: 5 } as never, {}, at("12:00")))).toEqual(["look_first"]);
   });
@@ -197,7 +197,7 @@ describe("a plain notice", () => {
     expect(notificationFor(notice, {}, at("23:30"))).toMatchObject({ show: false, sound: false, reason: "waits_in_updates" });
   });
   it("falls back to the app's name for a blank title, and refuses what is not text", () => {
-    expect(notificationFor({ ...notice, title: "  " } as NotifyEvent, {}, at("12:00")).title).toBe("Manut AI");
+    expect(notificationFor({ ...notice, title: "  " }, {}, at("12:00")).title).toBe("Manut AI");
     expect(notificationFor({ type: "notice", title: 5, body: "x" } as never, {}, at("12:00")).reason).toBe("unreadable");
     expect(notificationFor({ type: "notice", title: "x" } as never, {}, at("12:00")).reason).toBe("unreadable");
   });

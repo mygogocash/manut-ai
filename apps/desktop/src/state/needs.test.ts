@@ -1,6 +1,6 @@
 // Needs you: open asks across bots, expiry, interview answers, ⌘J order, the roster and pinned sidebar order.
 import { describe, expect, it } from "vitest";
-import { askFrom, askOpen, askText, asksIn, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type Action, type AppState, type ApprovalItem, type ChatItem } from "./store";
+import { askFrom, askOpen, askText, asksIn, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type AppState, type ApprovalItem, type ChatItem } from "./store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
 import { answerOf } from "../chat/cards/answers";
 import { nextAsk, shortcutFor } from "../app/shortcuts";
@@ -20,7 +20,7 @@ const bot = (name: string): Bot => ({
 function run(state: AppState, evs: BridgeEvent[], t = T0): AppState {
   let s = state;
   evs.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev, now: t + i * 1000 } as Action);
+    s = reduce(s, { type: "event", ev, now: t + i * 1000 });
   });
   return s;
 }
@@ -387,7 +387,7 @@ describe("indexed askOpen and sidebar selectors", () => {
     );
     const listed = selectSidebarBots(s);
     expect(listed).toHaveLength(61);
-    expect(listed[0]!.name).toBe("bot-59");
+    expect(listed[0].name).toBe("bot-59");
     expect(listed[1]).toBe(firstKami);
     expect(selectUnlisted(s).map((b) => b.name)).toEqual(many.slice(60).map((b) => b.name));
   });

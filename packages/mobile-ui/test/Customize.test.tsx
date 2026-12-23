@@ -66,7 +66,7 @@ describe("remember, confirm and correct", () => {
     await draw(api);
     const button = screen.getByTestId("remember");
     expect(button.getAttribute("aria-disabled") === "true" || (button as HTMLButtonElement).disabled).toBe(true);
-    const field = screen.getByTestId("remember-field") as HTMLTextAreaElement;
+    const field = screen.getByTestId<HTMLTextAreaElement>("remember-field");
     fireEvent.change(field, { target: { value: "   " } });
     fireEvent.click(button);
     expect(api.remember).not.toHaveBeenCalled();
@@ -96,7 +96,7 @@ describe("remember, confirm and correct", () => {
     const { api } = host();
     api.remember.mockResolvedValueOnce({ ok: false, code });
     await draw(api);
-    const field = screen.getByTestId("remember-field") as HTMLTextAreaElement;
+    const field = screen.getByTestId<HTMLTextAreaElement>("remember-field");
     fireEvent.change(field, { target: { value: "Card 4111 1111 1111 1111" } });
     fireEvent.click(screen.getByTestId("remember"));
     expect((await screen.findByTestId("remember-error")).textContent).toBe(w[word]);
@@ -259,7 +259,7 @@ describe("Forget, in three steps", () => {
 });
 
 describe("one request at a time, a fact found gone, and where the focus goes (item 378's review)", () => {
-  const button = (id: string, testId: string) => within(fact(id)).getByTestId(testId) as HTMLButtonElement;
+  const button = (id: string, testId: string) => within(fact(id)).getByTestId<HTMLButtonElement>(testId);
   /** A step that waits until the test answers it. */
   function held<T>() {
     let answer: (value: Done<T>) => void = () => {};
@@ -325,7 +325,7 @@ describe("one request at a time, a fact found gone, and where the focus goes (it
     fireEvent.click(button("f3", "fact-confirm"));
     for (const [id, testId] of [["f1", "forget-yes"], ["f1", "forget-keep"], ["f1", "fact-forget"], ["f2", "fact-forget"], ["f2", "fact-correct"]] as const)
       expect(button(id, testId).disabled, `${id} ${testId}`).toBe(true);
-    expect((screen.getByTestId("remember") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("remember").disabled).toBe(true);
     await act(async () => confirmed.answer(ok({ ...guess, status: "confirmed" as const })));
     expect(button("f1", "forget-yes").disabled).toBe(false);
     expect(button("f1", "forget-keep").disabled).toBe(false);

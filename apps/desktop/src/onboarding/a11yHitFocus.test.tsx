@@ -169,9 +169,9 @@ describe("Composer keyboard focus return on chip dismissal (UX G07)", () => {
     });
     const removes = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="attach-remove"]')];
     expect(removes).toHaveLength(2);
-    removes[0]!.focus();
+    removes[0].focus();
     await act(async () => {
-      removes[0]!.click();
+      removes[0].click();
     });
     const remaining = host.querySelector<HTMLButtonElement>('[data-testid="attach-remove"]')!;
     expect(remaining).not.toBeNull();
@@ -203,9 +203,9 @@ describe("Composer keyboard focus return on chip dismissal (UX G07)", () => {
 
     const removes = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="folder-remove"]')];
     expect(removes).toHaveLength(2);
-    removes[0]!.focus();
+    removes[0].focus();
     await act(async () => {
-      removes[0]!.click();
+      removes[0].click();
     });
     const remaining = host.querySelector<HTMLButtonElement>('[data-testid="folder-remove"]')!;
     expect(remaining).not.toBeNull();

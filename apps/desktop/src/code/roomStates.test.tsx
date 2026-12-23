@@ -75,7 +75,7 @@ describe("the room's guard", () => {
     const b = new ErrorBoundary(el.props);
     b.setState = ((s: { error: Error | null }) => {
       b.state = s;
-    }) as typeof b.setState;
+    });
     return { b, props: el.props };
   }
 

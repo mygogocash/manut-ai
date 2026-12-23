@@ -265,7 +265,7 @@ describe("what the window can carry of a question", () => {
     });
     const ivParts = windowQuestionParts(iv)!;
     expect(ivParts.questions!.map((q) => q.question)).toEqual(["Target \uFFFD\uFFFD?", `Notes ${EMOJI}?`]);
-    expect(ivParts.questions![0]!.options[0]!.label).toBe("Prod\uFFFD");
+    expect(ivParts.questions![0].options[0].label).toBe("Prod\uFFFD");
     expect(clarificationAnswer(iv, { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] })).toEqual({ env: `Prod${HIGH}`, note: null });
   });
 });

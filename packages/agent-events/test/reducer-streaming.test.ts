@@ -272,7 +272,7 @@ describe("out-of-order deltas", () => {
     const thread = started();
     thread.rehearse({ type: "toolStarted", id: "t", call: command("Open the orders page") });
     // Over the wire and through the decoder, as the task's log reaches a reader.
-    thread.rehearse(decodeProviderEvent(overTheWire({ type: "toolUpdated", id: "t", update: { status: "failed", output: "step_expired", cutOff: true } })) as ProviderEvent);
+    thread.rehearse(decodeProviderEvent(overTheWire({ type: "toolUpdated", id: "t", update: { status: "failed", output: "step_expired", cutOff: true } })));
     expect(thread.call("t")).toMatchObject({ status: "failed", cutOff: true, output: "step_expired" });
     expect(isOutcomeUnknown(thread.call("t") as ToolCall)).toBe(true);
     thread.rehearse({ type: "toolStarted", id: "t", call: command("Open the orders page") });

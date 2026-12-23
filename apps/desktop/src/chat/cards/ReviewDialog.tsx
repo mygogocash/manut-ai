@@ -421,8 +421,8 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
         'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
       )];
       if (focusables.length === 0) return;
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) {
         e.preventDefault();
         last.focus();

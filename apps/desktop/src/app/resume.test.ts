@@ -423,7 +423,7 @@ function quietBridge(): BridgeLike {
     connect: async () => {},
     onAny: () => () => {},
     onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
+    request: (async () => ({})),
   };
 }
 

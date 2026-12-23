@@ -185,7 +185,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
       return;
     }
     sought.current = found.pages[0]!;
-    s.openSettings(found.pages[0]!);
+    s.openSettings(found.pages[0]);
     // `s` is the store's state, new at every change; the page and the results are what this follows
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found, marked]);

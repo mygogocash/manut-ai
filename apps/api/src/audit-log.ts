@@ -634,6 +634,6 @@ export async function auditAdminRoute(request: Request, url: URL, env: Pick<Tena
     await response.body?.cancel();
     return json({ error: "audit_unavailable" }, 503);
   }
-  const page = (await response.json()) as AuditPage;
+  const page = await response.json<AuditPage>();
   return json({ tenant, entries: page.entries, next: page.next, missed: page.missed });
 }

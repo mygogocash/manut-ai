@@ -121,7 +121,7 @@ describe("shared-path overlap comparison across parallel lanes (UX E06, #1120)",
 
     // `partial` and `ok-main` share `src/a.ts` on `main`, while `other-base` (`release/2.0`) and `moved` are NOT falsely merged into `main`.
     expect(report.overlaps).toHaveLength(1);
-    expect(report.overlaps[0]!.lanes.map((l) => l.laneId)).toEqual(["partial", "ok-main"]);
+    expect(report.overlaps[0].lanes.map((l) => l.laneId)).toEqual(["partial", "ok-main"]);
     expect(report.differentBases).toEqual(["main", "release/2.0"]);
 
     const byId = new Map(report.unknownLanes.map((u) => [u.laneId, u.reasons]));

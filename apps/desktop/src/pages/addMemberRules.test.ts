@@ -244,7 +244,7 @@ describe("where the focus starts at each step (CodeRabbit, 5 Dec 2026)", () => {
     for (const role of ["pim", "buddy"]) {
       const steps = stepsFor(role);
       for (let i = 1; i < steps.length; i += 1) {
-        const [from, to] = [steps[i - 1]!, steps[i]!];
+        const [from, to] = [steps[i - 1], steps[i]];
         expect(focusStart(from, renames), `${from} to ${to}`).not.toBe(focusStart(to, renames));
         expect(focusStart(to, renames), `${to} back to ${from}`).not.toBe(focusStart(from, renames));
       }

@@ -221,7 +221,7 @@ export function checkVars(id: string, vars: { name: string; value?: string | nul
 
 /** A refusal from `why:<code>` or `why:<code>:<name>` (the shell's), or null for any other error. */
 export function refusalOf(e: unknown): Refusal | null {
-  const text = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  const text = typeof e === "object" && e && "message" in e ? String((e).message) : String(e);
   const m = /^why:([a-z_]+)(?::(.*))?$/s.exec(text.trim());
   return m ? { why: m[1] as Why, what: m[2] ?? "" } : null;
 }
@@ -263,7 +263,7 @@ export function refusalText(r: Refusal, agent: string): string {
 export function errorText(e: unknown, agent: string): string {
   const r = refusalOf(e);
   if (r) return refusalText(r, agent);
-  return typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  return typeof e === "object" && e && "message" in e ? String((e).message) : String(e);
 }
 
 /** What the form would send, checked as the shell will check it; null when it passes. */

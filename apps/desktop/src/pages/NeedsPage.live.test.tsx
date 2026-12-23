@@ -18,14 +18,21 @@ import type { AppState, ApprovalItem } from "../state/store";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** What the page reads of the store: the state it is given, the actions it calls, and the start's promise. */
-const box = vi.hoisted(() => {
+const box = vi.hoisted((): {
+  listeners: Set<() => void>;
+  state: unknown;
+  snapshot: unknown;
+  actions: Record<string, unknown>;
+  resumed: Promise<void>;
+  subscribe: (l: () => void) => () => void;
+} => {
   const listeners = new Set<() => void>();
   return {
     listeners,
-    state: null as unknown,
-    snapshot: null as unknown,
-    actions: {} as Record<string, unknown>,
-    resumed: Promise.resolve() as Promise<void>,
+    state: null,
+    snapshot: null,
+    actions: {},
+    resumed: Promise.resolve(),
     subscribe: (l: () => void) => {
       listeners.add(l);
       return () => void listeners.delete(l);
@@ -300,9 +307,9 @@ describe("when a read failed", () => {
     expect(q("needs-retry")!.getAttribute("aria-busy")).toBe("true");
 
     // shop-a's older retry finishes first: shop-b's button stays busy until shop-b's own retry finishes.
-    await act(async () => pending[0]!(false));
+    await act(async () => pending[0](false));
     expect(q("needs-retry")!.getAttribute("aria-busy")).toBe("true");
-    await act(async () => pending[1]!(false));
+    await act(async () => pending[1](false));
     expect(q("needs-retry")!.hasAttribute("aria-busy")).toBe(false);
   });
 });
@@ -452,7 +459,7 @@ describe("grouping, per workspace", () => {
   it("moves a focused header to that member's first remaining card when grouping ends", async () => {
     setState(twentyOne());
     await mount();
-    all("needs-group")[1]!.focus();
+    all("needs-group")[1].focus();
     await act(async () => setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } }));
     expect(document.activeElement).toBe(all("needs-open").find((card) => text(card).includes("Allow Nam-7?")));
   });
@@ -474,13 +481,13 @@ describe("grouping, per workspace", () => {
     await mount();
     expect(all("needs-group")).toHaveLength(2);
     expect(all("needs-row")).toHaveLength(0);
-    act(() => all("needs-group")[0]!.click());
-    expect(all("needs-group")[0]!.getAttribute("aria-expanded")).toBe("true");
+    act(() => all("needs-group")[0].click());
+    expect(all("needs-group")[0].getAttribute("aria-expanded")).toBe("true");
     expect(all("needs-row")).toHaveLength(12);
-    act(() => all("needs-group")[1]!.click());
+    act(() => all("needs-group")[1].click());
     expect(all("needs-row")).toHaveLength(21);
-    act(() => all("needs-group")[0]!.click());
-    expect(all("needs-group")[0]!.getAttribute("aria-expanded")).toBe("false");
+    act(() => all("needs-group")[0].click());
+    expect(all("needs-group")[0].getAttribute("aria-expanded")).toBe("false");
     expect(all("needs-row")).toHaveLength(9);
   });
 
@@ -500,14 +507,14 @@ describe("grouping, per workspace", () => {
     box.state = twentyOne();
     box.snapshot = { ...(box.state as AppState), ...box.actions };
     await mount();
-    act(() => all("needs-group")[0]!.click());
+    act(() => all("needs-group")[0].click());
     expect(all("needs-row")).toHaveLength(12);
     await act(async () => setState({ shops: { ...base().shops, current: "shop-b" } }));
     expect(all("needs-group")).toHaveLength(2);
     expect(all("needs-row")).toHaveLength(0);
     // the member's group key is the same one in the other workspace, so a leak would show it open
     expect(all("needs-group").every((g) => g.getAttribute("aria-expanded") === "false")).toBe(true);
-    const key = groupByMember([{ who: "Mali" }])[0]!.key;
+    const key = groupByMember([{ who: "Mali" }])[0].key;
     expect(key).toBeTruthy();
   });
 });

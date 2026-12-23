@@ -29,7 +29,7 @@ const draw = (props: MoveViewProps) => elements(MoveProjectView(props));
 const byId = (nodes: Element[], id: string) => {
   const found = nodes.filter((e) => e.props["data-testid"] === id);
   expect(found, id).toHaveLength(1);
-  return found[0]!;
+  return found[0];
 };
 const has = (nodes: Element[], id: string) => nodes.some((e) => e.props["data-testid"] === id);
 beforeEach(() => { hooks.values = []; hooks.index = 0; });

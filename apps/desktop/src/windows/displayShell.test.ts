@@ -102,7 +102,7 @@ describe("a lane's window opened after a deliberate sign-out", () => {
       );
       laneCleared();
       await w.asked(2);
-      w.answers[0]!();
+      w.answers[0]();
       await vi.advanceTimersByTimeAsync(LANE_CLEAR_WAIT_MS);
       await opening;
       expect(String(outcome)).toContain("lane_clear_late");

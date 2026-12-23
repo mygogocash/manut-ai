@@ -82,7 +82,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
 const byTestId = (node: ReactNode, id: string) => drawn(node).filter((e) => e.props["data-testid"] === id);
-const press = (node: ReactNode, id: string) => (byTestId(node, id)[0]!.props.onClick as () => void)();
+const press = (node: ReactNode, id: string) => (byTestId(node, id)[0].props.onClick as () => void)();
 
 /** The page's state after each action, as `useReducer` keeps it. */
 const reduce = (...actions: GoogleAction[]): GoogleUi => actions.reduce(googleReduce, GOOGLE_START);
@@ -114,7 +114,7 @@ describe("how the row is said", () => {
       tag: { text: "Connected", tone: "ok" },
       lines: ["Last sent: October 2026, on 3 November."],
     });
-    expect(googleRow({ ...WORKING, sheet: { ...SHEET, sent: [SHEET.sent[1]!] } }, NOW).lines).toEqual(["Last sent: September 2026, on 3 October. Google did not say whether it arrived."]);
+    expect(googleRow({ ...WORKING, sheet: { ...SHEET, sent: [SHEET.sent[1]] } }, NOW).lines).toEqual(["Last sent: September 2026, on 3 October. Google did not say whether it arrived."]);
     expect(googleRow({ ...WORKING, sheet: { ...SHEET, sent: [] } }, NOW).lines).toEqual(["Nothing sent yet."]);
     expect(googleRow({ ...WORKING, sheet: null }, NOW)).toEqual({
       name: "Google Sheets",
@@ -154,11 +154,11 @@ describe("how the row is said", () => {
 
   it("says, before a month that was sent is asked for again, that it went and what asking again does", () => {
     const [october, september, august] = monthOptions(WORKING, NOW);
-    expect(againText(october!, NOW)).toBe("October 2026 was already sent on 3 November (41 rows). Sending it again adds the same rows a second time.");
-    expect(againText(september!, NOW)).toBe(
+    expect(againText(october, NOW)).toBe("October 2026 was already sent on 3 November (41 rows). Sending it again adds the same rows a second time.");
+    expect(againText(september, NOW)).toBe(
       "September 2026 may already be in your sheet: it was sent on 3 October (38 rows), but Google did not say whether the rows arrived. Look in the sheet first. Sending it again adds the rows again.",
     );
-    expect(againText(august!, NOW)).toBe("");
+    expect(againText(august, NOW)).toBe("");
   });
 });
 
@@ -436,9 +436,9 @@ describe("the month picker", () => {
     const dispatched: GoogleAction[] = [];
     let sent = 0;
     const p = { ...open(), dispatch: (a: GoogleAction) => dispatched.push(a), onSend: () => sent++ };
-    (byTestId(GooglePane({ p }), "google-month")[0]!.props.onChange as (e: unknown) => void)({ target: { value: "2026-08" } });
-    (byTestId(GooglePane({ p }), "google-pick")[0]!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
-    (byTestId(GooglePane({ p }), "google-pick")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
+    (byTestId(GooglePane({ p }), "google-month")[0].props.onChange as (e: unknown) => void)({ target: { value: "2026-08" } });
+    (byTestId(GooglePane({ p }), "google-pick")[0].props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    (byTestId(GooglePane({ p }), "google-pick")[0].props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
     press(GooglePane({ p }), "google-pick-cancel");
     expect(dispatched).toEqual([{ type: "month", month: "2026-08" }, { type: "cancel" }, { type: "cancel" }]);
     expect(sent).toBe(1);
@@ -448,11 +448,11 @@ describe("the month picker", () => {
     const dispatched: GoogleAction[] = [];
     let sent = 0;
     const busy = { ...open("2026-10", { busy: true }), dispatch: (a: GoogleAction) => dispatched.push(a), onSend: () => sent++ };
-    (byTestId(GooglePane({ p: busy }), "google-pick")[0]!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    (byTestId(GooglePane({ p: busy }), "google-pick")[0].props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
     expect(sent).toBe(0);
     expect(byTestId(GooglePane({ p: busy }), "google-ask")[0]?.props.disabled).toBe(true);
     expect(byTestId(GooglePane({ p: busy }), "google-ask")[0]?.props.children).toBe("Asking Ton…");
-    (byTestId(GooglePane({ p: busy }), "google-pick")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: true } });
+    (byTestId(GooglePane({ p: busy }), "google-pick")[0].props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: true } });
     expect(dispatched).toEqual([]);
   });
 });
@@ -480,7 +480,7 @@ describe("the month that was sent before", () => {
     press(GooglePane({ p }), "google-again-yes");
     expect(sent).toBe(1);
     press(GooglePane({ p }), "google-again-keep");
-    (byTestId(GooglePane({ p }), "google-again")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
+    (byTestId(GooglePane({ p }), "google-again")[0].props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
     expect(dispatched).toEqual([{ type: "cancel" }, { type: "cancel" }]);
   });
 });
@@ -557,12 +557,12 @@ describe("in every language", () => {
 
   it("names months and counts rows as each language does, and words a month sent before in each", () => {
     setLang("ko");
-    expect(againText(monthOptions(WORKING, NOW)[0]!, NOW)).toContain("2026년 10월");
+    expect(againText(monthOptions(WORKING, NOW)[0], NOW)).toContain("2026년 10월");
     expect(rowsText(41)).toBe("41행");
     setLang("ja");
-    expect(againText(monthOptions(WORKING, NOW)[1]!, NOW)).toContain("2026年9月");
+    expect(againText(monthOptions(WORKING, NOW)[1], NOW)).toContain("2026年9月");
     setLang("zh");
-    expect(optionText(monthOptions(WORKING, NOW)[0]!, NOW)).toContain("2026年10月");
+    expect(optionText(monthOptions(WORKING, NOW)[0], NOW)).toContain("2026年10月");
   });
 
   it("never lets a stubbed clock decide a month: the labels come from the month alone", () => {

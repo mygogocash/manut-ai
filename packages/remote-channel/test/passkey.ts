@@ -10,7 +10,7 @@ export const RP = { id: "manut.xyz", origin: "https://manut.xyz" } as const;
 
 export const FLAG = { UP: 0x01, UV: 0x04, BE: 0x08, BS: 0x10, AT: 0x40, ED: 0x80 } as const;
 
-const enc = (value: string): Bytes => new TextEncoder().encode(value) as Bytes;
+const enc = (value: string): Bytes => new TextEncoder().encode(value);
 
 function cat(...parts: Uint8Array[]): Bytes {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));

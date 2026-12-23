@@ -154,7 +154,7 @@ export function needRows(
             } catch {
               liveStore = { getState: () => s, actions: s };
             }
-            void checkApprovalStatus(liveStore, a.bot, a.item as ApprovalItem);
+            void checkApprovalStatus(liveStore, a.bot, a.item);
           }
         : undefined;
     return {
@@ -387,7 +387,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
                       data-need-stop
                       data-testid="needs-group"
                     >
-                      {g.rows[0]!.face}
+                      {g.rows[0].face}
                       <span className="need-group-who">{g.who}</span>
                       <span className="need-group-n">{t("needs.waiting", { n: g.rows.length })}</span>
                     </button>

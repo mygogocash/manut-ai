@@ -89,7 +89,7 @@ async function ask(client: ReturnType<typeof createViewClient>, action: Action) 
 }
 const finalOf = (id: number): Pick<Receipt, "state" | "reason"> | undefined => {
   const r = shell.receiptOf(id);
-  return r && { state: r.state, reason: r.reason } as Pick<Receipt, "state" | "reason">;
+  return r && { state: r.state, reason: r.reason };
 };
 const texts = (s: { view: { kind: string; items?: { kind: string; text?: string }[] } } | null) => (s?.view.items ?? []).map((i) => i.text);
 
@@ -343,7 +343,7 @@ describe("carrying out what the second window asks of the lane", () => {
       "another lane": (d) => ({ ...d, target: lane("lane-2") }),
       "an intent with a field it does not know": (d) => ({ ...d, intent: { ...d.intent, by: "owner" } as never }),
       "a receipt for another operation": (d) => ({ ...d, receipt: { ...d.receipt, operationId: d.receipt.operationId + 50 } }),
-      "a receipt that is not a started one": (d) => ({ ...d, receipt: { ...d.receipt, state: "accepted", reason: "completed" } as Receipt }),
+      "a receipt that is not a started one": (d) => ({ ...d, receipt: { ...d.receipt, state: "accepted", reason: "completed" } }),
     };
     for (const [name, tamper] of Object.entries(hostile)) {
       shell = new FakeShell(assignedTo(lane("lane-1")));
@@ -722,7 +722,7 @@ describe("the pane beside the lane (item 163h)", () => {
       stop: () => void (made.stopped += 1),
       ...over,
     };
-    return made as PaneOwner & { asked: Action[]; stopped: number; wakers: Set<() => void> };
+    return made;
   }
 
   it("is published with the conversation, carried out for the lane's pane alone, and let go with the binding", async () => {

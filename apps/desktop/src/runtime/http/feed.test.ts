@@ -74,10 +74,10 @@ describe("following a shop", () => {
     await settle();
     expect(w.looks).toEqual(["pilot:shop-a"]);
     expect(w.sockets).toHaveLength(1);
-    expect(w.sockets[0]!.url).toBe(URL_);
-    expect(w.sockets[0]!.url).not.toContain("ticket-1");
-    expect(w.sockets[0]!.protocols).toEqual([FEED_PROTOCOL, `${TICKET_PROTOCOL}c2hvcC1h.ticket-1`]);
-    w.sockets[0]!.opened();
+    expect(w.sockets[0].url).toBe(URL_);
+    expect(w.sockets[0].url).not.toContain("ticket-1");
+    expect(w.sockets[0].protocols).toEqual([FEED_PROTOCOL, `${TICKET_PROTOCOL}c2hvcC1h.ticket-1`]);
+    w.sockets[0].opened();
     expect(w.feeds.states()).toEqual({ "pilot:shop-a": "open" });
   });
 
@@ -85,13 +85,13 @@ describe("following a shop", () => {
     const w = world(ON("t.1"), ON("t.2"), ON("t.3"));
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    w.sockets[0]!.opened();
-    w.sockets[0]!.drops();
+    w.sockets[0].opened();
+    w.sockets[0].drops();
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
     await settle();
-    w.sockets[1]!.opened();
+    w.sockets[1].opened();
     await vi.advanceTimersByTimeAsync(FEED_STEADY_MS);
-    w.sockets[1]!.drops(4000);
+    w.sockets[1].drops(4000);
     await settle();
     expect(w.looks).toHaveLength(3);
     expect(w.sockets.map((s) => s.ticket)).toEqual(["t.1", "t.2", "t.3"]);
@@ -101,7 +101,7 @@ describe("following a shop", () => {
     const w = world(ON());
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    const socket = w.sockets[0]!;
+    const socket = w.sockets[0];
     socket.opened();
     socket.says(PING);
     for (const other of ["pong", "ping", "{}", JSON.stringify({ v: 2, seq: 1 }), JSON.stringify({ v: 1 }), JSON.stringify({ v: 1, seq: "1" }),
@@ -149,13 +149,13 @@ describe("following a shop", () => {
     const w = world(ON());
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    w.sockets[0]!.opened();
-    w.sockets[0]!.drops();
+    w.sockets[0].opened();
+    w.sockets[0].drops();
     expect(w.feeds.states()).toEqual({ "pilot:shop-a": "waiting" });
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
     await settle();
     expect(w.sockets).toHaveLength(2);
-    w.sockets[1]!.drops();
+    w.sockets[1].drops();
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
     await settle();
     expect(w.sockets).toHaveLength(2);
@@ -163,9 +163,9 @@ describe("following a shop", () => {
     await settle();
     expect(w.sockets).toHaveLength(3);
     // A good run: the next drop waits the shortest time again, and no less: only a 4000 opens the next one at once.
-    w.sockets[2]!.opened();
+    w.sockets[2].opened();
     await vi.advanceTimersByTimeAsync(FEED_STEADY_MS);
-    w.sockets[2]!.drops();
+    w.sockets[2].drops();
     await settle();
     expect(w.sockets).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
@@ -183,8 +183,8 @@ describe("following a shop", () => {
     await vi.advanceTimersByTimeAsync(FEED_OFF_MS);
     await settle();
     expect(w.sockets).toHaveLength(1);
-    w.sockets[0]!.opened();
-    w.sockets[0]!.drops();
+    w.sockets[0].opened();
+    w.sockets[0].drops();
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
     await settle();
     expect(w.sockets).toHaveLength(2);
@@ -194,8 +194,8 @@ describe("following a shop", () => {
     const w = world(ON());
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    w.sockets[0]!.opened();
-    w.sockets[0]!.drops(4503);
+    w.sockets[0].opened();
+    w.sockets[0].drops(4503);
     expect(w.feeds.states()).toEqual({ "pilot:shop-a": "off" });
     await vi.advanceTimersByTimeAsync(FEED_OFF_MS - 1);
     expect(w.looks).toHaveLength(1);
@@ -208,14 +208,14 @@ describe("following a shop", () => {
     const w = world(ON());
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    w.sockets[0]!.opened();
+    w.sockets[0].opened();
     await vi.advanceTimersByTimeAsync(FEED_STEADY_MS);
-    w.sockets[0]!.drops(4000);
+    w.sockets[0].drops(4000);
     await settle();
     expect(w.sockets).toHaveLength(2);
     // One that had no good run is not trusted to say so: nothing loops on a socket that keeps closing.
-    w.sockets[1]!.opened();
-    w.sockets[1]!.drops(4000);
+    w.sockets[1].opened();
+    w.sockets[1].drops(4000);
     await settle();
     expect(w.sockets).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
@@ -227,7 +227,7 @@ describe("following a shop", () => {
     const w = world(ON());
     w.feeds.follow(["pilot:shop-a"]);
     await settle();
-    const socket = w.sockets[0]!;
+    const socket = w.sockets[0];
     socket.opened();
     await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
     expect(socket.sent).toEqual(["ping"]);
@@ -289,8 +289,8 @@ describe("letting shops go", () => {
     const [a, b] = w.sockets;
     w.feeds.follow(["pilot:shop-a", "pilot:shop-c"]);
     await settle();
-    expect(a!.closed).toBeNull();
-    expect(b!.closed).toEqual({ code: 1000, reason: "done" });
+    expect(a.closed).toBeNull();
+    expect(b.closed).toEqual({ code: 1000, reason: "done" });
     expect(w.sockets).toHaveLength(3);
     expect(Object.keys(w.feeds.states()).sort()).toEqual(["pilot:shop-a", "pilot:shop-c"]);
   });
@@ -301,17 +301,17 @@ describe("letting shops go", () => {
     await settle();
     for (const socket of w.sockets) socket.opened();
     w.feeds.drop(["pilot:shop-b"]);
-    expect(w.sockets[1]!.closed).toEqual({ code: 1000, reason: "done" });
+    expect(w.sockets[1].closed).toEqual({ code: 1000, reason: "done" });
     w.feeds.stop();
-    expect(w.sockets[0]!.closed).toEqual({ code: 1000, reason: "done" });
+    expect(w.sockets[0].closed).toEqual({ code: 1000, reason: "done" });
     expect(w.feeds.states()).toEqual({});
     // A ping or a close that comes after is not heard, and no timer is left to look again or say ping.
-    w.sockets[0]!.says(PING);
-    w.sockets[0]!.drops();
+    w.sockets[0].says(PING);
+    w.sockets[0].drops();
     await vi.advanceTimersByTimeAsync(FEED_OFF_MS * 2);
     expect(w.pings).toEqual([]);
     expect(w.looks).toHaveLength(2);
-    expect(w.sockets[0]!.sent).toEqual([]);
+    expect(w.sockets[0].sent).toEqual([]);
   });
 
   it("leaves no look to come when a shop is let go while it waits, to try again or for the hour off to end", async () => {
@@ -365,10 +365,10 @@ describe("where a feed can be opened", () => {
   it("is exactly what the packaged app's CSP lets the page connect to, so no socket the page opens is one the CSP refuses", () => {
     const conf = JSON.parse(confText) as { app: { security: { csp: Record<string, string>; devCsp: Record<string, string> } } };
     for (const csp of [conf.app.security.csp, conf.app.security.devCsp]) {
-      const wss = csp["connect-src"]!.split(" ").filter((s) => s.startsWith("wss:"));
+      const wss = csp["connect-src"].split(" ").filter((s) => s.startsWith("wss:"));
       expect(wss).toEqual(["wss://manut.xyz", "wss://*.manut.xyz", "wss://*.ts.net:47100"]);
       // Machine clients also dial the tailnet door at its fixed TLS port; HTTP still goes through the shell.
-      expect(csp["connect-src"]!.split(" ").filter((s) => s.startsWith("https:"))).toEqual([]);
+      expect(csp["connect-src"].split(" ").filter((s) => s.startsWith("https:"))).toEqual([]);
     }
     const allowed = (url: string) => {
       const { protocol, hostname, port } = new URL(url);

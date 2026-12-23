@@ -23,7 +23,7 @@ import { agentLabel, chatAgents, folderName, offeredAgents, type AgentId } from 
 import { agentSignedOut } from "../sessions/signedOut";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { Icon } from "../ui";
-import { agentLimit, askRefusal, firstPicks, MAX_ASK, MIN_ASK, tidyPick, type AgentChoices, type AskPick, type AskRefusal } from "./ask";
+import { agentLimit, askRefusal, firstPicks, MAX_ASK, MIN_ASK, tidyPick, type AskPick, type AskRefusal } from "./ask";
 import { useAgentChoices } from "./choices";
 
 /** One row as the view draws it. */
@@ -91,7 +91,7 @@ export function AskSeveralView(p: AskSeveralViewProps) {
               <span className="ask-mark" aria-hidden="true">
                 <AgentMark agent={r.pick.agent} size={16} />
               </span>
-              <select className="ask-sel ask-agent" aria-label={t("several.agent")} value={r.pick.agent} onChange={(e) => p.onAgent(i, e.target.value as AgentId)} data-testid={`ask-agent-${i}`}>
+              <select className="ask-sel ask-agent" aria-label={t("several.agent")} value={r.pick.agent} onChange={(e) => p.onAgent(i, e.target.value)} data-testid={`ask-agent-${i}`}>
                 {r.agents.map((a) => (
                   <option key={a.id} value={a.id} disabled={!!a.limit && a.id !== r.pick.agent}>
                     {a.limit ? `${a.label} · ${a.limit}` : a.label}
@@ -245,7 +245,7 @@ export function AskSeveralPanel({ at, accountWord, onBack, onClose, initial }: {
     setProblem("");
     // the deliberate sign-outs there had been when the ask began: one while the lanes were started clears what was half done (item 377)
     const gen = draftGen();
-    const tidy = picks.map((p) => tidyPick(p, choices as AgentChoices));
+    const tidy = picks.map((p) => tidyPick(p, choices));
     const refused = askRefusal({ cwd: at, hasMessage: !!text.trim() || files.length > 0, picks: tidy, agents: ss.agents ?? [], groups: accounts.groups });
     const res = refused ? { ok: false as const, refused, ids: [] as string[] } : await getSessions().startJob({ cwd: at, text, files, picks: tidy });
     // A deliberate sign-out came while the lanes were started: the answer is the ended session's, and it changes nothing here. It does not close

@@ -23,7 +23,7 @@ function memoryStorage(refuseWrite = false): Storage {
     clear: () => m.clear(),
     key: () => null,
     length: 0,
-  } as Storage;
+  };
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: { code: string }) => e.code);

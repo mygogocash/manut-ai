@@ -444,7 +444,7 @@ export async function readIdentityShops(env: Pick<TenantDataEnv, "AUTH">, subjec
       await response.body?.cancel();
       return null;
     }
-    const { rows } = (await response.json()) as { rows?: unknown };
+    const { rows } = await response.json<{ rows?: unknown }>();
     return Array.isArray(rows) ? (rows as IdentityShopRow[]) : null;
   } catch {
     return null;
@@ -506,7 +506,7 @@ export async function beginMake(env: Pick<TenantDataEnv, "AUTH">, make: { tenant
       return error === "has_workspace" ? "has_workspace" : "too_many";
     }
     if (response.status === 429) {
-      const { retryAfter, error } = (await response.json()) as { retryAfter?: unknown; error?: unknown };
+      const { retryAfter, error } = await response.json<{ retryAfter?: unknown; error?: unknown }>();
       const full = typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 1;
       return error === "too_many_from_here" ? { full, fromHere: true } : { full };
     }
@@ -514,7 +514,7 @@ export async function beginMake(env: Pick<TenantDataEnv, "AUTH">, make: { tenant
       await response.body?.cancel();
       return null;
     }
-    const { tenant } = (await response.json()) as { tenant?: unknown };
+    const { tenant } = await response.json<{ tenant?: unknown }>();
     return typeof tenant === "string" ? { tenant } : null;
   } catch {
     return null;
@@ -564,7 +564,7 @@ export async function redeemOwnerCode(env: Pick<TenantDataEnv, "AUTH">, codeHash
       await response.body?.cancel();
       return null;
     }
-    const { subject } = (await response.json()) as { subject?: unknown };
+    const { subject } = await response.json<{ subject?: unknown }>();
     return typeof subject === "string" ? { subject } : null;
   } catch {
     return null;

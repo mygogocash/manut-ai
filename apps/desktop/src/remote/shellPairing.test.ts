@@ -46,7 +46,7 @@ async function harness(handlers: Record<string, Handler> = {}, madeLater = false
   };
   const invoke = async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
     said.push([cmd, args]);
-    return (await answers[cmd]!(args)) as T;
+    return (await answers[cmd](args)) as T;
   };
   const allowed: string[] = [];
   const views: PairingView[] = [];

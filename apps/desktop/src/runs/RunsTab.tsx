@@ -78,7 +78,7 @@ function useRuns(bot: string, n = 0) {
     };
   }, [bot, n]);
   const ready = own.runs !== null && cli?.bot === bot;
-  return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
+  return { runs: ready ? own.runs : null, cli: ready ? cli.runs : [], error: own.runs ? null : own.error };
 }
 
 /** One plan in the list, as plain text: a small state dot, its goal (its title when it has none), then "3/7 · 12m".
@@ -311,7 +311,7 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
               !max &&
               node && (
                 <div ref={drawer}>
-                  <NodeDrawer run={run} node={node} parents={parentsOf(run, node.id)} bot={bot} text={detail!.handoffs[node.id]} nowS={nowS} onClose={() => setOpen(null)} />
+                  <NodeDrawer run={run} node={node} parents={parentsOf(run, node.id)} bot={bot} text={detail.handoffs[node.id]} nowS={nowS} onClose={() => setOpen(null)} />
                 </div>
               )
             }
@@ -319,7 +319,7 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
         )}
         {max && run && node && (
           <div className="rf-drawer">
-            <NodeDrawer run={run} node={node} parents={parentsOf(run, node.id)} bot={bot} text={detail!.handoffs[node.id]} nowS={nowS} onClose={() => setOpen(null)} />
+            <NodeDrawer run={run} node={node} parents={parentsOf(run, node.id)} bot={bot} text={detail.handoffs[node.id]} nowS={nowS} onClose={() => setOpen(null)} />
           </div>
         )}
       </div>

@@ -21,7 +21,7 @@ import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
 import type { Intent, ViewItem } from "./protocol";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/northlight-portal";
 
 async function setup(during?: () => void) {
@@ -62,7 +62,7 @@ async function setup(during?: () => void) {
   const sessions = createSessions(host, () => store);
   await sessions.loadAgents();
   const start = async (text: string) => {
-    const id = sessions.draft("claude" as never);
+    const id = sessions.draft("claude");
     sessions.setDraft(id, { cwd: DEV });
     await sessions.start(id, text);
     return id;
@@ -104,7 +104,7 @@ describe("reading a lane by its id", () => {
   it("is nothing for an id that is not a lane: unknown, a draft that has not started, a lane that was closed", async () => {
     const t = await setup();
     const a = await t.start("Fix A");
-    const draft = t.sessions.draft("claude" as never);
+    const draft = t.sessions.draft("claude");
     for (const id of ["nope", "", draft]) expect(t.access.read({ kind: "lane", laneId: id }), id).toBeNull();
     t.sessions.close(a);
     expect(t.access.read({ kind: "lane", laneId: a })).toBeNull();
@@ -185,7 +185,7 @@ describe("acting on a lane by its id", () => {
     const t = await setup();
     const a = await t.start("Fix A");
     const lane = { kind: "lane" as const, laneId: a };
-    t.sinks.get(a)!({ event: "turn.start", turn: 5 } as ChatEvent);
+    t.sinks.get(a)!({ event: "turn.start", turn: 5 });
     t.running.turn = 5;
     expect(t.access.read(lane)!.turn).toBe(5);
     const before = t.inputs.length;
@@ -202,13 +202,13 @@ describe("acting on a lane by its id", () => {
     expect(t.inputs.length).toBe(before);
     expect(t.stops.length).toBe(2);
     // once the turn ends, the view names none
-    t.sinks.get(a)!({ event: "turn.end", turn: 5 } as ChatEvent);
+    t.sinks.get(a)!({ event: "turn.end", turn: 5 });
     expect(t.access.read(lane)!.turn).toBeUndefined();
     // a number the core could not have given is no number, so it never makes the whole view one the window refuses
     for (const turn of [0, -1, 1.5, "7"]) {
-      t.sinks.get(a)!({ event: "turn.start", turn } as unknown as ChatEvent);
+      t.sinks.get(a)!({ event: "turn.start", turn });
       expect(t.access.read(lane)!.turn, JSON.stringify(turn)).toBeUndefined();
-      t.sinks.get(a)!({ event: "turn.end" } as ChatEvent);
+      t.sinks.get(a)!({ event: "turn.end" });
     }
   });
 });
@@ -345,7 +345,7 @@ describe("answering a lane's ask from its window", () => {
     resetKitProjects();
     const t = await setup();
     const a = await t.start("Add a package");
-    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
+    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] });
     const w = await windowOf(t, a);
     // the window offers what the card offers for a coding session's ask, in its words: Not now, Approve, Always allow in this project
     expect(w.row().options).toEqual([
@@ -367,7 +367,7 @@ describe("answering a lane's ask from its window", () => {
     // the dial moves to where Kit does this alone, so the card no longer offers Always allow for it
     const t = await setup(() => updateKitProjects((p) => setLevel(p, DEV, "everything_in_project")));
     const a = await t.start("Add a package");
-    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
+    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] });
     const w = await windowOf(t, a);
     expect(await w.answer("always")).toMatchObject({ state: "accepted", reason: "completed" });
     expect(approves(t)).toHaveLength(1);
@@ -380,7 +380,7 @@ describe("answering a lane's ask from its window", () => {
     vi.useFakeTimers();
     const t = await setup();
     const a = await t.start("Fix A");
-    [...t.sinks.values()][0]({ event: "clarify.request", request_id: "q1", question: "Which file?", choices: ["src/a.ts", "src/b.ts"] } as never);
+    [...t.sinks.values()][0]({ event: "clarify.request", request_id: "q1", question: "Which file?", choices: ["src/a.ts", "src/b.ts"] });
     const key = t.sessions.chatKey(a)!;
     const w = await windowOf(t, a);
     expect(w.row()).toMatchObject({ askKind: "clarification", title: "Which file?", options: [{ id: "c0" }, { id: "c1" }, { id: "other" }] });

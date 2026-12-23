@@ -23,7 +23,7 @@ function memoryStorage(): Storage {
     clear: () => m.clear(),
     key: () => null,
     length: 0,
-  } as Storage;
+  };
 }
 
 const flush = () =>

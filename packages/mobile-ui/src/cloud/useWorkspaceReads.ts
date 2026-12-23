@@ -559,9 +559,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     older,
     sending,
     sendError,
-    outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
+    outcomes: fresh ? outcomes : (EMPTY_OUTCOMES),
     deciding,
-    passes: fresh ? passes : (EMPTY_PASSES as ReadonlyMap<string, PassOutcome>),
+    passes: fresh ? passes : (EMPTY_PASSES),
     passing,
     retry: load, retryThreads, checkThread, retryAsks, readEarlier, send, decide, passOn,
   };

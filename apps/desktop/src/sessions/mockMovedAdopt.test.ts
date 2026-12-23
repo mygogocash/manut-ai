@@ -4,7 +4,7 @@
 // push). The host that adopts it starts with nothing recorded, so the replay of what the core held is read for it.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { MockHost, type MockGlobals } from "./host.mock";
+import { MockHost } from "./host.mock";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 
@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 
 /** One page's host: every host shares `g`, as pages of one app share the shell's lane records, and `sessionStorage` stands for the core. */
-const hostOn = (g: Record<string, unknown>) => new MockHost(g as unknown as MockGlobals);
+const hostOn = (g: Record<string, unknown>) => new MockHost(g);
 
 describe("an adopted chat in a lane's folder", () => {
   it("has the work it did before the page took it up, and the work it does after, as its lane's own", async () => {

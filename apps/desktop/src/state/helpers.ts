@@ -168,7 +168,7 @@ export function withSubagent(chat: Chat, ev: EventOf<"subagent">, now: number): 
       // the step line is the current tool's; it goes when the child ends (its result line takes its place)
       ...(ev.step !== undefined ? { step: ev.step, tool: ev.tool } : {}),
       ...(ended ? { endedAt: old?.endedAt ?? now, summary: ev.summary, seconds: ev.seconds, step: undefined, tool: undefined } : {}),
-    } as SubagentRow;
+    };
     const subs = old ? f.subs.map((s) => (s.id === ev.id ? row : s)) : [...f.subs, row].sort((a, b) => a.index - b.index);
     fanouts[fi] = { ...f, subs, updatedAt: now, count: Math.max(f.count, ev.count), ...(ev.delegation ? { delegation: ev.delegation } : {}) };
     return { ...t, fanouts };

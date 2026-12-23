@@ -16,11 +16,11 @@ function token(selector: string, name: string): string {
   const at = TOKENS.indexOf(`${selector} {`);
   const m = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i").exec(TOKENS.slice(at, TOKENS.indexOf("\n}", at)));
   if (!m) throw new Error(`${selector} ${name}`);
-  return m[1]!;
+  return m[1];
 }
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 const hex = (c: number[]) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
-const over = (top: string, under: string, a: number) => hex(rgb(under).map((u, i) => u * (1 - a) + rgb(top)[i]! * a));
+const over = (top: string, under: string, a: number) => hex(rgb(under).map((u, i) => u * (1 - a) + rgb(top)[i] * a));
 
 const tint = () => {
   const m = /rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/.exec(decl(".st-mark", "background"));

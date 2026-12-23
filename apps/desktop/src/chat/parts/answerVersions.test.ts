@@ -79,7 +79,7 @@ describe("noteRegen", () => {
     let marks = one;
     for (let i = 0; i < MAX_REGENS + 1; i++) marks = noteRegen(marks, { from: `b${i}`, text: "x" });
     expect(marks).toHaveLength(MAX_REGENS);
-    expect(marks[0]!.from).toBe("b1");
+    expect(marks[0].from).toBe("b1");
   });
 });
 
@@ -182,8 +182,8 @@ describe("after a regeneration the last drawn message keeps Edit and the Read ma
     const hid = versionsOf(unread, [{ from: "a1", text: "hi" }]).hidden;
     const mark = sentMark(unread, hid);
     expect(mark).toEqual({ id: "u1", readAt: undefined });
-    expect((withSentMark(unread[0]!, mark) as { readAt?: number }).readAt).toBeUndefined();
-    expect(withSentMark(unread[1]!, mark)).toBe(unread[1]);
+    expect((withSentMark(unread[0], mark) as { readAt?: number }).readAt).toBeUndefined();
+    expect(withSentMark(unread[1], mark)).toBe(unread[1]);
   });
 });
 

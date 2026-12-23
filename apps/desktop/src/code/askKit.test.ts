@@ -9,7 +9,7 @@ import { askKit, fixAsk, laneOf, type Lanes } from "./askKit";
 const ROOT = "/Users/fon/northlight-portal";
 const ASK = "main changed while you worked on kit/promptpay-qr. Merge main into kit/promptpay-qr.";
 
-const rec = (id: string, over: Partial<SessionRec> = {}): SessionRec => ({ id, agent: "claude", cwd: ROOT, startedAt: 1, status: "running", view: "chat", ...over }) as SessionRec;
+const rec = (id: string, over: Partial<SessionRec> = {}): SessionRec => ({ id, agent: "claude", cwd: ROOT, startedAt: 1, status: "running", view: "chat", ...over });
 
 function lanes(list: SessionRec[], o: { chats?: string[]; recent?: Recent[] } = {}) {
   const calls: unknown[][] = [];

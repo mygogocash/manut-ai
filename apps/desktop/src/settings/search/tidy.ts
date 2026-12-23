@@ -19,7 +19,7 @@ function sweep(parent: Element): void {
     if (el.matches(ROW)) return;
     if (el.classList.contains("st-gh")) {
       let kept = false;
-      for (let j = i + 1; j < kids.length && !kids[j]!.classList.contains("st-gh"); j += 1) kept ||= holdsRow(kids[j]!);
+      for (let j = i + 1; j < kids.length && !kids[j].classList.contains("st-gh"); j += 1) kept ||= holdsRow(kids[j]);
       if (!kept) el.setAttribute(HIDE, "");
       return;
     }

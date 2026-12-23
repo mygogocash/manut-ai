@@ -23,7 +23,7 @@ export function parseHex(value: unknown): Rgba | null {
   if (typeof value !== "string") return null;
   const m = HEX_COLOUR.exec(value.trim());
   if (!m) return null;
-  const h = m[1]!.length === 3 ? m[1]!.replace(/./g, (c) => c + c) : m[1]!;
+  const h = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
   const n = (i: number) => parseInt(h.slice(i, i + 2), 16);
   return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? n(6) / 255 : 1 };
 }
@@ -64,7 +64,7 @@ function luminance(hex: string): number {
 /** The contrast ratio of two opaque colours, 1 to 21. */
 export function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi! + 0.05) / (lo! + 0.05);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 /** A ratio as the refusals say it: one decimal, never rounded up past the line it missed (4.46 reads 4.4, not 4.5). */

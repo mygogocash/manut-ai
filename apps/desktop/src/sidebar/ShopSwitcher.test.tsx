@@ -147,7 +147,7 @@ describe("command palette workspace switch command (item 371)", () => {
       { id: "do:workspace-switch:ws-b", label: "Switch workspace: Willow Studio", hint: "Helper · Noi" },
       { id: "do:workspace-switch:ws-c", label: "Switch workspace: Ran Pa Noi", hint: "Helper" },
     ]);
-    rows[0]!.run();
+    rows[0].run();
     expect(switchTo).toHaveBeenCalledWith("ws-b");
 
     // Registered live place is read when ctx.workspaces is omitted and cleared on deliberate sign-out.

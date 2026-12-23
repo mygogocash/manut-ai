@@ -2923,7 +2923,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       scope.look();
       // Through `actions`, as the store calls itself, so whatever stands in for `newThread` there (the browser tests hold it open, or make it
       // fail, e2e/home-box.spec.ts) makes this thread too. The scope goes with it, and is looked at once it answers, whatever answered.
-      const thread = await (actions.newThread as typeof makeThread)(bot, away, scope);
+      const createThread: typeof makeThread = actions.newThread;
+      const thread = await createThread(bot, away, scope);
       scope.look();
       if (!thread) return null;
       // What was picked before the thread existed is set before its first message goes, so that message is answered as picked. `agent.set`

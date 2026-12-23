@@ -46,10 +46,10 @@ describe("the session's bytes", () => {
     const [phoneRecord] = await phoneChannel.seal(new TextEncoder().encode(phoneMessage));
     const [macRecord] = await macChannel.seal(new TextEncoder().encode(macMessage));
     // The package agrees with itself before the shell is asked to.
-    expect(new TextDecoder().decode((await macChannel.open(phoneRecord!))!)).toBe(phoneMessage);
+    expect(new TextDecoder().decode((await macChannel.open(phoneRecord))!)).toBe(phoneMessage);
     const vector = {
       hostId: HOST, deviceId: DEVICE, k: toHex(K), hello: toHex(hello), welcome: toHex(welcome), finish: toHex(finish),
-      ecdh: toHex(ecdh), th: toHex(th), phoneMessage, phoneRecord: toHex(phoneRecord!), macMessage, macRecord: toHex(macRecord!),
+      ecdh: toHex(ecdh), th: toHex(th), phoneMessage, phoneRecord: toHex(phoneRecord), macMessage, macRecord: toHex(macRecord),
     };
     const want = `${JSON.stringify(vector, null, 2)}\n`;
     if (process.env.UPDATE_CHANNEL_VECTOR === "1") writeFileSync(FILE, want);
@@ -67,9 +67,9 @@ describe("pageSessions", () => {
     const { finish, channel } = await phone.receiveWelcome(welcome);
     expect(await session.finish(finish)).toBe(DEVICE);
     const [frame] = await channel.seal(new TextEncoder().encode("hi"));
-    expect(new TextDecoder().decode((await session.open(frame!))!)).toBe("hi");
+    expect(new TextDecoder().decode((await session.open(frame))!)).toBe("hi");
     const [back] = await session.seal(new TextEncoder().encode("yes"));
-    expect(new TextDecoder().decode((await channel.open(back!))!)).toBe("yes");
+    expect(new TextDecoder().decode((await channel.open(back))!)).toBe("yes");
     session.close();
     await expect(session.seal(new Uint8Array(1))).rejects.toThrow(RemoteChannelError);
   });
@@ -112,7 +112,7 @@ describe("pageSessions", () => {
     await session.finish(finish);
     const [frame] = await channel.seal(new TextEncoder().encode("hi"));
     sessions.reset();
-    await expect(session.open(frame!)).rejects.toMatchObject({ problem: "closed" });
+    await expect(session.open(frame)).rejects.toMatchObject({ problem: "closed" });
     await expect(session.seal(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
   });
 

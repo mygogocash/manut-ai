@@ -64,7 +64,7 @@ export function MoveProjectView(p: MoveViewProps) {
   const ready = p.phase.at === "ready" ? p.phase.list : null;
   const plan = ready?.plan;
   const name = plan?.name || "";
-  const total = plan ? ready!.estimate : 0;
+  const total = plan ? ready.estimate : 0;
   const can = !!ready && !!p.target && p.folder.trim() !== "";
   const submit = (e: FormEvent) => {
     e.preventDefault();

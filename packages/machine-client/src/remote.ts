@@ -1870,7 +1870,7 @@ export class MacRemote {
       if (offset && (p.total !== total || p.mime !== mime)) return null;
       total = p.total; mime = p.mime as string;
       let data: Uint8Array<ArrayBuffer>;
-      try { data = fromBase64Url(p.data) as Uint8Array<ArrayBuffer>; } catch { return null; }
+      try { data = fromBase64Url(p.data); } catch { return null; }
       if (data.length !== Math.min(32 * 1024, total - offset)) return null;
       chunks.push(data); offset += data.length;
     } while (offset < total);

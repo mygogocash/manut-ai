@@ -212,8 +212,8 @@ function encodeOption(option: WireOption): Json {
 export function encodeRequest(request: WireRequest | ApprovalRequest): Json {
   return {
     id: request.id,
-    kind: rawOf(request.kind as string | Unknown),
-    options: request.options.map((option) => encodeOption(option as WireOption)),
+    kind: rawOf(request.kind),
+    options: request.options.map((option) => encodeOption(option)),
     revision: request.revision,
     createdAt: request.createdAt,
     ...(request.turnId != null ? { turnId: request.turnId } : {}),
@@ -231,7 +231,7 @@ export function encodeDecision(decision: WireDecision | SettledDecision): Json {
     optionId: decision.optionId,
     seenRevision: decision.seenRevision,
     decidedBy: decision.decidedBy,
-    role: rawOf(decision.role as string | Unknown),
+    role: rawOf(decision.role),
     decidedAt: decision.decidedAt,
   };
 }

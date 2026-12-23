@@ -23,14 +23,14 @@ const ascii = (b: Uint8Array, at: number, s: string): boolean => [...s].every((c
 
 /** Whether the start `b` of a png or webp says the picture has several frames (apng's `acTL` chunk, webp's animation flag). */
 export function animatedHead(b: Uint8Array): boolean {
-  if (b.length >= 21 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return ascii(b, 12, "VP8X") && (b[20]! & 0x02) !== 0;
+  if (b.length >= 21 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return ascii(b, 12, "VP8X") && (b[20] & 0x02) !== 0;
   if (b.length < 8 || !ascii(b, 1, "PNG")) return false;
   let at = 8;
   while (at + 8 <= b.length) {
     if (ascii(b, at + 4, "acTL")) return true;
     // the pixels start at the first data chunk, and no animation chunk may come after it
     if (ascii(b, at + 4, "IDAT")) return false;
-    const len = ((b[at]! << 24) | (b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!) >>> 0;
+    const len = ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
     at += 12 + len;
   }
   return false;

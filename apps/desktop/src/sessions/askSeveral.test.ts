@@ -15,7 +15,7 @@ import { ASK_MODE } from "./controls";
 import { createSessions } from "./sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/northlight-portal";
 const MSG = "Add a PromptPay QR to the checkout.";
 

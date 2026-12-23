@@ -27,7 +27,7 @@ export interface PhoneSocket {
 
 export type PhoneConnect = (hostId: string) => PhoneSocket | Promise<PhoneSocket>;
 
-const enc = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>;
+const enc = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
 
 function cat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -64,7 +64,7 @@ export class TestAuthenticator {
   }
 
   async #pair(): Promise<CryptoKeyPair> {
-    this.#keys ??= (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
+    this.#keys ??= (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]));
     return this.#keys;
   }
 

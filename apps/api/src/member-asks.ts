@@ -89,7 +89,7 @@ async function withdrawIn(env: SweepEnv, tenant: string, call: WithdrawCall):
       await response.body?.cancel();
       return undefined;
     }
-    const { outcomes } = (await response.json()) as { outcomes?: Record<string, unknown> };
+    const { outcomes } = await response.json<{ outcomes?: Record<string, unknown> }>();
     const found = new Map<string, WithdrawOutcome>();
     for (const requestId of call.requestIds) {
       const outcome = outcomes?.[requestId];

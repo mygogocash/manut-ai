@@ -188,10 +188,10 @@ export function PluginsPage() {
                 <InstalledCard
                   key={r.key}
                   r={r}
-                  bot={scope!}
+                  bot={scope}
                   onToggle={(on) =>
                     void run(async () => {
-                      const res = await s.pluginsToggle(scope!.name, r.key, on);
+                      const res = await s.pluginsToggle(scope.name, r.key, on);
                       if (on && res.load && res.load !== "live")
                         setLoaded({ plugin: r.name, load: res.load, restartBot: res.restart_bot, n: Date.now() });
                       return null;
@@ -199,7 +199,7 @@ export function PluginsPage() {
                   }
                   onUpdate={() =>
                     void run(async () => {
-                      const u = await s.pluginsUpdate(scope!.name, r.name);
+                      const u = await s.pluginsUpdate(scope.name, r.name);
                       if (!u.unchanged && u.load && u.load !== "live")
                         setLoaded({ plugin: r.name, load: u.load, restartBot: u.restart_bot, n: Date.now() });
                       return u.unchanged ? t("plug.upToDate", { name: r.title || r.name }) : t("plug.updated", { name: r.title || r.name });
@@ -207,7 +207,7 @@ export function PluginsPage() {
                   }
                   onRemove={() =>
                     void run(async () => {
-                      await s.pluginsRemove(scope!.name, r.name);
+                      await s.pluginsRemove(scope.name, r.name);
                       return t("plug.removed", { name: r.title || r.name });
                     })
                   }

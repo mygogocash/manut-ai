@@ -455,7 +455,7 @@ describe("saving a remote lane's file", () => {
       const reads = sent(s, "file_read").length;
       s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
       // a read that fails keeps the edits, the only copy of them
-      s.state.read = () => ({ t: "refused", reason: "unwritten" }) as never;
+      s.state.read = () => ({ t: "refused", reason: "unwritten" });
       await s.remote.loadFromMachine();
       expect(draftsOf(s)).toHaveLength(1);
       s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
@@ -469,7 +469,7 @@ describe("saving a remote lane's file", () => {
   it("a save whose rollback kept a newer local edit is its own word, not nothing written, and keeps the edits", async () => {
     const s = await editing();
     try {
-      s.state.save = () => ({ t: "refused", reason: "displaced_kept" }) as never;
+      s.state.save = () => ({ t: "refused", reason: "displaced_kept" });
       s.remote.editFile("mine");
       await s.remote.saveFile();
       expect(paired(s.remote.view).operation.note).toBe("displaced_kept");
@@ -582,7 +582,7 @@ describe("saving a remote lane's file", () => {
     const revoked = await editing();
     try {
       revoked.remote.editFile("mine");
-      revoked.refuse({ why: "revoked" } as SessionEnd);
+      revoked.refuse({ why: "revoked" });
       revoked.link().drop("revoked");
       expect(draftsOf(revoked)).toEqual([]);
     } finally { revoked.remote.dispose(); }

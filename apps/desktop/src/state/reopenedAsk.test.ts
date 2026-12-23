@@ -3,15 +3,15 @@
 // old stamp on the new words. Also the tail of a journal fill, which must not lose a message because the fill's own older half put
 // one with the same page-issued id above.
 import { expect, it } from "vitest";
-import { initialState, reduce, type Action, type AppState } from "./store";
+import { initialState, reduce, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 
 const BOT = "agent:s1";
 const opened = (): AppState =>
   reduce(initialState(), { type: "chat.opened", bot: BOT, res: { session_id: BOT, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
-const event = (s: AppState, ev: Record<string, unknown>): AppState => reduce(s, { type: "event", ev: { ...ev, bot: BOT } as unknown as BridgeEvent, now: 2000 } as Action);
-const approvals = (s: AppState) => s.chats[BOT]!.items.filter((i) => i.kind === "approval");
-const clarifies = (s: AppState) => s.chats[BOT]!.items.filter((i) => i.kind === "clarify");
+const event = (s: AppState, ev: Record<string, unknown>): AppState => reduce(s, { type: "event", ev: { ...ev, bot: BOT } as unknown as BridgeEvent, now: 2000 });
+const approvals = (s: AppState) => s.chats[BOT].items.filter((i) => i.kind === "approval");
+const clarifies = (s: AppState) => s.chats[BOT].items.filter((i) => i.kind === "clarify");
 
 it("an approval reopened with another stamp replaces the card's content and stamp together, and the same stamp changes nothing", () => {
   const ask = (gen: number, title: string) => ({ event: "approval.request", request_id: "r1", title, command: "", choices: ["deny", "once"], ask_gen: gen });
@@ -33,19 +33,19 @@ it("a question reopened with another stamp replaces the card whole", () => {
 
 it("a tail message keeps its place when only the same fill's older half holds an id like it", () => {
   let s = opened();
-  s = reduce(s, { type: "local.user", bot: BOT, id: "r-kept", text: "held", now: 3 } as Action);
-  const known = s.chats[BOT]!.items.map((i) => i.id);
+  s = reduce(s, { type: "local.user", bot: BOT, id: "r-kept", text: "held", now: 3 });
+  const known = s.chats[BOT].items.map((i) => i.id);
   // the fill's older half puts an earlier prompt above, and the tail holds a later prompt the page numbered the same way
   s = reduce(s, { type: "chat.older", bot: BOT, messages: [{ id: "r-local-s1", role: "user", text: "first question", ts: 1 }], older: null });
   s = reduce(s, { type: "chat.newer", bot: BOT, messages: [{ id: "r-local-s1", role: "user", text: "second question", ts: 5 }], known });
-  const texts = s.chats[BOT]!.items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
+  const texts = s.chats[BOT].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
   expect(texts).toEqual(["first question", "held", "second question"]);
   // CodeRabbit on #428: two sibling rows never share one id, which the timeline uses as a React key and as `data-row`
-  const ids = s.chats[BOT]!.items.map((i) => i.id);
+  const ids = s.chats[BOT].items.map((i) => i.id);
   expect(new Set(ids).size).toBe(ids.length);
   // a message the chat already showed before the fill is still not drawn twice
   s = reduce(s, { type: "chat.newer", bot: BOT, messages: [{ id: "r-kept", role: "user", text: "held", ts: 3 }], known });
-  expect(s.chats[BOT]!.items.filter((i) => i.id === "r-kept")).toHaveLength(1);
+  expect(s.chats[BOT].items.filter((i) => i.id === "r-kept")).toHaveLength(1);
 });
 
 // CodeRabbit on #428: a completion carries the generation of the ask it answered, so a late one never closes the card of a reopened ask.
@@ -80,7 +80,7 @@ it("a question reopened with new context shows the new words, in place of the ol
   const ask = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
   let s = opened();
   for (const ev of [...writes("Old context."), ask(1), ...writes("New context."), ask(2)]) s = event(s, ev);
-  const notes = s.chats[BOT]!.items.filter((i) => i.id === "clarify-note-q1");
+  const notes = s.chats[BOT].items.filter((i) => i.id === "clarify-note-q1");
   expect(notes).toHaveLength(1);
   expect(notes[0]).toMatchObject({ text: "New context." });
   expect(clarifies(s)).toHaveLength(1);
@@ -91,7 +91,7 @@ it("a question reopened with no context drops the old question's context row", (
   const ask = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
   let s = opened();
   for (const ev of [{ event: "turn.start" }, { event: "delta", text: "Old context." }, { event: "tool.start", tool_id: "t", name: "clarify", detail: "" }, ask(1), ask(2)]) s = event(s, ev);
-  expect(s.chats[BOT]!.items.filter((i) => i.id === "clarify-note-q1")).toHaveLength(0);
+  expect(s.chats[BOT].items.filter((i) => i.id === "clarify-note-q1")).toHaveLength(0);
   expect(clarifies(s)).toHaveLength(1);
 });
 

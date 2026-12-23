@@ -560,9 +560,9 @@ async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature,
       : { ok: false, status: 503, error: "meter_unavailable" };
   }
   if (reserved.status === 402) {
-    const refusal = (await reserved.json()) as {
+    const refusal = await reserved.json<{
       month: string; capSatang: number; spentMillisatang: number; heldMillisatang: number; freeCap?: unknown;
-    };
+    }>();
     return {
       ok: false, status: 402, error: "budget_exceeded", month: refusal.month, capSatang: refusal.capSatang,
       spentSatang: ceilSatang(refusal.spentMillisatang), heldSatang: ceilSatang(refusal.heldMillisatang),
@@ -578,7 +578,7 @@ async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature,
     await reserved.body?.cancel();
     return { ok: false, status: 503, error: "meter_unavailable" };
   }
-  const { callId } = (await reserved.json()) as { callId: string };
+  const { callId } = await reserved.json<{ callId: string }>();
   return { ok: true, callId };
 }
 
@@ -635,7 +635,7 @@ async function readMonth(env: ModelGatewayEnv, url: URL): Promise<Response> {
   if (!settings.ok) return json({ error: "not_configured", setting: settings.setting }, 503);
   const response = await tenantCall(env, tenant, `/model/usage?tenant=${encodeURIComponent(tenant)}&month=${month}`);
   if (!response.ok) return json({ error: "meter_unavailable" }, 503);
-  const state = (await response.json()) as UsageState;
+  const state = await response.json<UsageState>();
   // The cap the meter holds this team to, the free cap for a waiting team when it is on (self-serve-cap.ts).
   const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const spent = state.totals.spentMillisatang;
@@ -698,7 +698,7 @@ async function writeCap(request: Request, env: ModelGatewayEnv, ctx: ExecutionCo
     nowMs: Date.now(),
   });
   if (!written.ok) return json({ error: "meter_unavailable" }, 503);
-  const { capOverride, teamWaits } = (await written.json()) as { capOverride: CapOverride | null; teamWaits?: true };
+  const { capOverride, teamWaits } = await written.json<{ capOverride: CapOverride | null; teamWaits?: true }>();
   const effective = shownCap(env, settings.settings.defaultCapSatang, { capOverride, ...(teamWaits ? { teamWaits } : {}) });
   return json({ tenant: body.tenant, capSatang: effective.capSatang, capSource: effective.source, capOverride,
     ...(effective.freeCap ? { freeCap: true } : {}) });
@@ -720,7 +720,7 @@ async function readAlerts(env: Pick<TenantDataEnv, "AUTH">): Promise<Response> {
     await response.body?.cancel();
     return json({ error: "alerts_unavailable" }, 503);
   }
-  const { rows, truncated } = (await response.json()) as { rows: CapNotice[]; truncated: boolean };
+  const { rows, truncated } = await response.json<{ rows: CapNotice[]; truncated: boolean }>();
   const latest = (row: CapNotice) => row.crossings.reduce((at, crossing) => (crossing.at > at ? crossing.at : at), "");
   const shops = rows
     .filter((row) => row.crossings.length > 0)

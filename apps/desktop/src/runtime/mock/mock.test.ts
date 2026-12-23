@@ -52,9 +52,9 @@ describe("the in-process runtime", () => {
     expect(routines.length).toBeGreaterThan(0);
     const listed = (await rt.request("automations.list", {})).automations;
     expect(listed.map((a) => a.name)).toEqual(routines.map((r) => r.name));
-    await rt.request("automations.pause", { bot: "buddy", job: routines[0]!.id });
-    expect((await rt.request("automations.list", {})).automations[0]!.paused).toBe(true);
-    expect((await rt.request("routine.list", {})).routines[0]!.enabled).toBe(false);
+    await rt.request("automations.pause", { bot: "buddy", job: routines[0].id });
+    expect((await rt.request("automations.list", {})).automations[0].paused).toBe(true);
+    expect((await rt.request("routine.list", {})).routines[0].enabled).toBe(false);
     expect(await rt.request("elsewhere.list", { bot: "buddy" })).toEqual({ sessions: [] });
     expect(await rt.request("plugins.list", { bot: "buddy" })).toEqual({ plugins: [] });
     expect(await rt.request("accounts.list", {})).toEqual({ groups: [] });

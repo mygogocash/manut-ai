@@ -137,7 +137,7 @@ export function fakeApi(): FakeApi {
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
       const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
-      if (held >= 0) await holds.splice(held, 1)[0]!.gate;
+      if (held >= 0) await holds.splice(held, 1)[0].gate;
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
@@ -214,7 +214,7 @@ export async function keptPlain(store: { files: Map<string, string>; key: string
 export function microtaskCrypto(): Crypto {
   const real = webcrypto as unknown as Crypto;
   const keys = new WeakMap<object, Buffer>();
-  const bytes = (b: BufferSource) => (ArrayBuffer.isView(b) ? Buffer.from(b.buffer, b.byteOffset, b.byteLength) : Buffer.from(b as ArrayBuffer));
+  const bytes = (b: BufferSource) => (ArrayBuffer.isView(b) ? Buffer.from(b.buffer, b.byteOffset, b.byteLength) : Buffer.from(b));
   const owned = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
   const keyOf = (key: CryptoKey) => {
     const raw = keys.get(key);
@@ -260,7 +260,7 @@ export function microtaskCrypto(): Crypto {
     getRandomValues: real.getRandomValues.bind(real),
     randomUUID: real.randomUUID.bind(real),
     subtle: subtle as unknown as SubtleCrypto,
-  } as Crypto;
+  };
 }
 
 /** One stand-in for a whole test file, so a key one test imported (a `ShopCache` the page keeps for its life holds its
@@ -353,7 +353,7 @@ export function actionJson(over: Record<string, unknown> = {}) {
 /** One task as the shop's records hold it, in the shape of an entry of `GET /v1/tenant/export`'s `tasks`: the document,
  *  its event log, its actions and attempts. The task list carries what `listedJson` keeps of it. */
 export function taskJson(over: { task?: Record<string, unknown>; actions?: Record<string, unknown>[]; [k: string]: unknown } = {}) {
-  const { task, actions, ...rest } = over as { task?: Record<string, unknown>; actions?: Record<string, unknown>[]; [k: string]: unknown };
+  const { task, actions, ...rest } = over;
   return {
     task: {
       id: "task-1",
@@ -1113,7 +1113,7 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
     not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409,
   };
   const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
-    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body));
   const stateOf = (shop: string): MemoryState => (served.memory[shop] ??= emptyState());
   api.on("GET", "/v1/memory", (req) =>
     owned(req, (shop) => {
@@ -1127,7 +1127,7 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
     api.on("POST", path, (req) =>
       owned(req, (shop) => {
         if (!exact(req.body, keys)) return { status: 400, json: { error: "invalid_request" } };
-        const body = req.body as Record<string, unknown>;
+        const body = req.body;
         if ("id" in body && !(typeof body.id === "string" && body.id.length > 0 && body.id.length <= 64)) return { status: 400, json: { error: "invalid_request" } };
         const done = run(stateOf(shop), body);
         if (!done.ok) return { status: STATUS[done.reason] ?? 400, json: { error: done.reason } };
@@ -1349,8 +1349,9 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       // what is kept is the words, with the title (trimmed) and that a note went with them; the note itself is given to the answer and kept nowhere
       const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
       const answered = served.chatAnswer(text, sent);
+      const mediaKind: "pdf" | "picture" = file?.mediaType === "application/pdf" ? "pdf" : "picture";
       const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}),
-        ...(file ? { file: media ? { name: file.name as string, kind: (file.mediaType === "application/pdf" ? "pdf" : "picture") as "pdf" | "picture", bytes: Math.floor((String(file.data).length * 3) / 4) } : { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
+        ...(file ? { file: media ? { name: file.name as string, kind: mediaKind, bytes: Math.floor((String(file.data).length * 3) / 4) } : { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
       const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
       c.messages.push(message, answer);
       c.updatedAt = at;
@@ -1529,7 +1530,7 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
   // that does not reply or does not run across midnight, and the routine as it now stands. Granting twice, or taking back what is not
   // there, answers it unchanged.
   const exactly = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
-    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body));
   api.on("POST", "/v1/routines/allowance", (req) =>
     owned(req, (_shop, w) => {
       const body = req.body;

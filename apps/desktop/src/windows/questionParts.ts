@@ -58,7 +58,7 @@ export function questionParts(item: ClarifyItem): AskParts | null {
     if (qs.length > LIMITS.questions) return null;
     const questions: AskQuestion[] = [];
     for (let i = 0; i < qs.length; i++) {
-      const q = qs[i]!;
+      const q = qs[i];
       const prompt = shown(q.question);
       if (byteLength(prompt) > LIMITS.textBytes) return null;
       const choices = questionChoices(q.choices);
@@ -131,7 +131,7 @@ function resolveMulti(choices: readonly string[], choiceIds: readonly string[], 
     }
     const idx = parseChoiceIndex(id, choices.length);
     if (idx === null) return null;
-    picked.push(choices[idx]!);
+    picked.push(choices[idx]);
   }
   // Free text is accepted only when "other" is explicitly selected; words sent alongside choices without "other" are refused.
   if (!hasOther && text !== "") return null;
@@ -153,7 +153,7 @@ export function questionAnswer(item: ClarifyItem, id: string, text: string): str
   if (id === OWN_WORDS) return text.trim() || null;
   if (text !== "") return null;
   const idx = parseChoiceIndex(id, choices.length);
-  return idx !== null ? choices[idx]! : null;
+  return idx !== null ? choices[idx] : null;
 }
 
 /** The answer a multi-pick question's card sends for `choiceIds` and optional `text` (item 265b): exact agent strings for every `c*` id
@@ -181,7 +181,7 @@ export function questionInterviewAnswers(item: ClarifyItem, entries: readonly Cl
     const qi = Number(at[1]);
     if (qi >= qs.length || seenQ.has(qi)) return null;
     seenQ.add(qi);
-    const q = qs[qi]!;
+    const q = qs[qi];
     const choices = questionChoices(q.choices);
     const multi = Boolean(q.multi_select && choices.length > 0);
     if (entry.choiceIds.length === 0) {
@@ -195,7 +195,7 @@ export function questionInterviewAnswers(item: ClarifyItem, entries: readonly Cl
       result[q.qid] = resolved;
     } else {
       if (entry.choiceIds.length !== 1) return null;
-      const cid = entry.choiceIds[0]!;
+      const cid = entry.choiceIds[0];
       if (cid === OWN_WORDS) {
         const trimmed = entry.text.trim();
         if (!trimmed) return null;

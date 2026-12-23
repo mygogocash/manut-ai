@@ -46,7 +46,7 @@ const URL_MADE = `https://web.manut.test/shared/${"S".repeat(43)}.${"k".repeat(3
 function fakeStorage(): Storage {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k),
-    clear: () => m.clear(), key: () => null, length: 0 } as Storage;
+    clear: () => m.clear(), key: () => null, length: 0 };
 }
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
@@ -178,7 +178,7 @@ describe("the steps behind it", () => {
     expect((await artifactAskRecord(first))?.status).toBe("withdrawn");
     expect((await artifactAskRecord(second))?.request.detail).toMatchObject({ plan: { includeDetails: true } });
     await f.confirm();
-    expect(JSON.parse(made[0]!)).toMatchObject({ includeDetails: true });
+    expect(JSON.parse(made[0])).toMatchObject({ includeDetails: true });
   });
 
   it("makes nothing on Cancel, and takes the ask back", async () => {
@@ -234,7 +234,7 @@ describe("the steps behind it", () => {
     expect(heldAsk(f)).toBe(current);
     expect(f.get().details).toBe(false);
     await f.confirm();
-    expect(JSON.parse(made[0]!)).toMatchObject({ includeDetails: false });
+    expect(JSON.parse(made[0])).toMatchObject({ includeDetails: false });
   });
 
   it("does not let a tick whose withdrawal was slow overtake a newer tick and install an ask for details the person unticked", async () => {
@@ -251,7 +251,7 @@ describe("the steps behind it", () => {
     expect(heldAsk(f)).toBe(current);
     expect(f.get().details).toBe(false);
     await f.confirm();
-    expect(JSON.parse(made[0]!)).toMatchObject({ includeDetails: false });
+    expect(JSON.parse(made[0])).toMatchObject({ includeDetails: false });
   });
 
   it("leaves another chat's dialog alone when a copy finishes after its own was closed", async () => {

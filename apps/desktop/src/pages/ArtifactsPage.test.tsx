@@ -32,7 +32,7 @@ const shareDisabled = (html: string) => /<button[^>]*disabled=""[^>]*data-testid
 function fakeStorage(seed: Record<string, string> = {}): Storage {
   const m = new Map(Object.entries(seed));
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k),
-    clear: () => m.clear(), key: () => null, length: 0 } as Storage;
+    clear: () => m.clear(), key: () => null, length: 0 };
 }
 
 beforeEach(() => setLang("en"));

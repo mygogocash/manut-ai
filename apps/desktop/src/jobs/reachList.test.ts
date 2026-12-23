@@ -38,7 +38,7 @@ describe("where the list is offered", () => {
     { name: "an agent opened in its own terminal", rec: { ...chat, open: "terminal" as const }, offered: false },
     { name: "an oh-my-hermes folder chat", rec: { ...chat, agent: "omh" }, offered: false },
   ])("$name: $offered", ({ rec, offered }) => {
-    expect(reachOffered(rec as SessionRec, agents)).toBe(offered);
+    expect(reachOffered(rec, agents)).toBe(offered);
   });
 });
 

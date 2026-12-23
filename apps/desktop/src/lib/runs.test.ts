@@ -305,8 +305,8 @@ describe("repairedNodeIds and grouped attachDelegations", () => {
       },
     ];
     const out = attachDelegations(run, delegs);
-    expect(out.nodes[0]!.attempts.map((a) => a.model)).toEqual(["model-a", "model-b"]);
-    expect(out.nodes[0]!.model).toBe("model-b");
-    expect(out.nodes[1]!.model).toBe("model-n2");
+    expect(out.nodes[0].attempts.map((a) => a.model)).toEqual(["model-a", "model-b"]);
+    expect(out.nodes[0].model).toBe("model-b");
+    expect(out.nodes[1].model).toBe("model-n2");
   });
 });

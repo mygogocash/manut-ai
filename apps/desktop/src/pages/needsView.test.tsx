@@ -202,18 +202,18 @@ describe("many waiting: grouped by member past twenty", () => {
     const [mali, nam] = groupByMember(rows);
     const onToggle = vi.fn();
     await draw(<NeedsView rows={rows} open={new Set()} onToggle={onToggle} />);
-    const first = all("needs-group")[0]!;
+    const first = all("needs-group")[0];
     expect(first.getAttribute("aria-expanded")).toBe("false");
     expect(first.hasAttribute("aria-controls")).toBe(false);
     act(() => first.click());
-    expect(onToggle).toHaveBeenCalledExactlyOnceWith(mali!.key);
-    await draw(<NeedsView rows={rows} open={new Set([mali!.key])} onToggle={onToggle} />);
-    expect(all("needs-group")[0]!.getAttribute("aria-expanded")).toBe("true");
-    expect(all("needs-group")[1]!.getAttribute("aria-expanded")).toBe("false");
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(mali.key);
+    await draw(<NeedsView rows={rows} open={new Set([mali.key])} onToggle={onToggle} />);
+    expect(all("needs-group")[0].getAttribute("aria-expanded")).toBe("true");
+    expect(all("needs-group")[1].getAttribute("aria-expanded")).toBe("false");
     expect(all("needs-row")).toHaveLength(12);
-    const controlled = host.querySelector(`#${all("needs-group")[0]!.getAttribute("aria-controls")}`);
+    const controlled = host.querySelector(`#${all("needs-group")[0].getAttribute("aria-controls")}`);
     expect(controlled?.querySelectorAll('[data-testid="needs-row"]')).toHaveLength(12);
-    await draw(<NeedsView rows={rows} open={new Set([mali!.key, nam!.key])} onToggle={onToggle} />);
+    await draw(<NeedsView rows={rows} open={new Set([mali.key, nam.key])} onToggle={onToggle} />);
     expect(all("needs-row")).toHaveLength(21);
   });
 
@@ -300,29 +300,29 @@ describe("J and K", () => {
 
   it("stops at the ends, and takes no key it does not use there", async () => {
     await draw(<Page rows={[row("a"), row("b")]} />);
-    stops()[0]!.focus();
-    expect(press(stops()[0]!, "k").defaultPrevented).toBe(false);
+    stops()[0].focus();
+    expect(press(stops()[0], "k").defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(stops()[0]);
-    stops()[1]!.focus();
-    expect(press(stops()[1]!, "j").defaultPrevented).toBe(false);
+    stops()[1].focus();
+    expect(press(stops()[1], "j").defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(stops()[1]);
   });
 
   it("counts a card as the one it is on while the focus is on its other button, Look first", async () => {
     await draw(<Page rows={[row("a"), row("b"), row("c")]} />);
-    const look = all("needs-look")[1]!;
+    const look = all("needs-look")[1];
     look.focus();
     press(look, "j");
     expect(document.activeElement).toBe(stops()[2]);
-    all("needs-look")[1]!.focus();
+    all("needs-look")[1].focus();
     press(document.activeElement!, "k");
     expect(document.activeElement).toBe(stops()[0]);
   });
 
   it("reaches a card whose chat is gone, as it reaches the others", async () => {
     await draw(<Page rows={[row("a"), row("g", "Nightly", { kind: "workflow", gone: true }), row("c")]} />);
-    stops()[0]!.focus();
-    press(stops()[0]!, "j");
+    stops()[0].focus();
+    press(stops()[0], "j");
     expect(document.activeElement).toBe(q("needs-gone"));
     press(document.activeElement!, "j");
     expect(document.activeElement).toBe(stops()[2]);
@@ -331,11 +331,11 @@ describe("J and K", () => {
   it("goes by the member's heading when the asks are grouped, and through an open group's cards in their order", async () => {
     const rows = [...many(12, "Mali"), ...many(9, "Nam")];
     const [mali] = groupByMember(rows);
-    await draw(<Page rows={rows} open={new Set([mali!.key])} />);
+    await draw(<Page rows={rows} open={new Set([mali.key])} />);
     expect(stops()).toHaveLength(2 + 12);
-    expect(stops()[0]!.getAttribute("data-testid")).toBe("needs-group");
-    expect(stops()[1]!.getAttribute("data-testid")).toBe("needs-open");
-    expect(stops()[13]!.getAttribute("data-testid")).toBe("needs-group");
+    expect(stops()[0].getAttribute("data-testid")).toBe("needs-group");
+    expect(stops()[1].getAttribute("data-testid")).toBe("needs-open");
+    expect(stops()[13].getAttribute("data-testid")).toBe("needs-group");
     press(document.body, "j");
     expect(document.activeElement).toBe(stops()[0]);
     press(document.activeElement!, "j");

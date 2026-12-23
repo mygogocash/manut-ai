@@ -160,7 +160,7 @@ export const useMeData = () => useSyncExternalStore(subscribeMe, getMeData, getM
 export async function detectAccounts(fresh = false): Promise<GhAccounts> {
   const got = await taskHost()
     .ghAccounts(fresh)
-    .catch(() => ({ installed: false, accounts: [] }) as GhAccounts);
+    .catch(() => ({ installed: false, accounts: [] }));
   data = { ...data, detected: got };
   emit();
   return got;

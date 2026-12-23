@@ -206,7 +206,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
         const msg =
           err instanceof Error && err.message
             ? err.message
-            : typeof err === "object" && err && "message" in err && typeof (err as { message: unknown }).message === "string" && (err as { message: string }).message
+            : typeof err === "object" && err && "message" in err && typeof (err).message === "string" && (err as { message: string }).message
               ? (err as { message: string }).message
               : t("row.renameInvalid");
         setError(msg);

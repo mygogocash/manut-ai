@@ -13,7 +13,7 @@ import { closeTerminalTab, onPendingPanelClose, resetTermPanel } from "../termin
 import { exitLocalKeep, registerLocalKeep, resetLocalKeep, type LocalKeepGlobals } from "./localKeepMock";
 import { setLang } from "../i18n";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const LOCAL = "local-00000001deadbeef";
 const PANEL_LOCAL = "local-00000001cafebabe";
 const HELPER = "s12-0123456789abcdef";
@@ -135,7 +135,7 @@ test("a failed chat cleanup does not reject the reset until the terminals' clean
         await new Promise<void>((done) => (release = done));
         finished = true;
       }
-      return real.invoke(cmd as never, args as never);
+      return real.invoke(cmd, args as never);
     };
     return { ...real, invoke } as unknown as Awaited<ReturnType<TauriHost["core"]>>;
   };

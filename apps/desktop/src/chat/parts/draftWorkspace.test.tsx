@@ -1481,8 +1481,8 @@ describe("a draft in the box stays with its workspace", () => {
         });
         expect(onSendFiles).toHaveBeenCalledTimes(1);
         // text, files, how, key, what the box took, and the workspace it was opened in
-        expect(onSendFiles.mock.calls[0]![4]).toBe("see attached");
-        expect(onSendFiles.mock.calls[0]![5]).toBe("shop-a");
+        expect(onSendFiles.mock.calls[0][4]).toBe("see attached");
+        expect(onSendFiles.mock.calls[0][5]).toBe("shop-a");
       } finally {
         slice.mockRestore();
       }

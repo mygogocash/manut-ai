@@ -40,7 +40,7 @@ async function squarePicture(file: Blob): Promise<string> {
 }
 
 const msg = (e: unknown) =>
-  typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  typeof e === "object" && e && "message" in e ? String((e).message) : String(e);
 
 /** Picture editing state shared by the big avatar (click or drop) and the inline "Change picture" link. */
 export function usePictureEditor(bot: Bot) {

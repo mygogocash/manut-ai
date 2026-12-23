@@ -47,7 +47,7 @@ export function browserPush(): PhonePush {
         // stands, so it goes first.
         if (existing && !sameKey(existing.options.applicationServerKey, serverKey)) await existing.unsubscribe();
         else if (existing) return { ok: true, endpoint: existing.endpoint };
-        const subscription = await found.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey as Uint8Array<ArrayBuffer> });
+        const subscription = await found.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
         return { ok: true, endpoint: subscription.endpoint };
       } catch {
         return { ok: false, why: "failed" };

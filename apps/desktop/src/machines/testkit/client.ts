@@ -61,7 +61,7 @@ export async function clientFixture(level: Level = "work") {
   const machines = new Machines(backend);
   await machines.start();
   await settle();
-  const remote = machines.entries[0]!.remote;
+  const remote = machines.entries[0].remote;
   await remote.openChat(CHAT.chat);
   return { machines, remote, keyring, backend, clock, state, sent, link, person: (value: boolean) => { person = value; } };
 }

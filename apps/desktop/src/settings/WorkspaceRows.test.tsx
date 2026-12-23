@@ -60,7 +60,7 @@ const field = () => q("workspace-name") as HTMLInputElement;
 const next = (op: string): Pending => {
   const i = pending.findIndex((p) => p.op === op);
   if (i < 0) throw new Error(`no ${op} waiting`);
-  return pending.splice(i, 1)[0]!;
+  return pending.splice(i, 1)[0];
 };
 const press = (el: HTMLElement | null) => act(() => el!.click());
 /** Types as React reads a change: through the input's own value setter, then an input event. */

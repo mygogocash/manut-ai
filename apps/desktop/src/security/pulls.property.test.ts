@@ -4,7 +4,7 @@ import { propertyOptions } from "../../../../test/property-options";
 import { chatPullOf, noteChatPull, resetChatPulls } from "../code/chatPull";
 import { dropPull, notePulls, pullFor, resetPulls } from "../tasks/pulls";
 import type { TaskHost } from "../tasks/host";
-import type { CliSource, TaskItem } from "../tasks/types";
+import type { TaskItem } from "../tasks/types";
 
 const name = fc.array(fc.constantFrom(...Array.from("abcdef0123456789")), { minLength: 1, maxLength: 12 }).map((xs) => xs.join(""));
 const item = (number: number, branch: string, same: boolean | undefined): TaskItem => ({
@@ -47,7 +47,7 @@ describe("pull identity properties from items 86 and 120", () => {
           resetPulls();
           const row = item(failure === "number" ? number + 1 : number, failure === "branch" ? `${branch}-other` : branch, failure !== "fork");
           const host = {
-            remote: async () => ({ source: source as CliSource, repo: failure === "repository" ? `${repo}-other` : repo }),
+            remote: async () => ({ source: source, repo: failure === "repository" ? `${repo}-other` : repo }),
             view: async () => ({ item: row, body: "", comments: [], checks: [] }),
           } satisfies Pick<TaskHost, "remote" | "view">;
           const result = await noteChatPull(host, "agent:property", event, where);

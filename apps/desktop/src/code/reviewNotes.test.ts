@@ -94,7 +94,7 @@ describe("revision-bound review notes (UX E04, #1118)", () => {
         ],
       }),
     );
-    const list = parsed["agent:lane-1"]!;
+    const list = parsed["agent:lane-1"];
     expect(list).toHaveLength(2);
     expect(list[0].kind === "note" && list[0].anchorRev).toBe("rev-001");
     expect(list[0].kind === "note" && list[0].anchorStatus).toBe("valid");
@@ -161,7 +161,7 @@ describe("revision-bound review notes (UX E04, #1118)", () => {
 
     const reconciled = applyRevision(chatKey, nextRev);
     expect(reconciled).toHaveLength(1);
-    const moved = reconciled[0]!;
+    const moved = reconciled[0];
     expect(moved.anchorStatus).toBe("moved");
     expect(moved.resolved).toBe(false);
     // Original anchor must NOT jump silently.
@@ -267,9 +267,9 @@ describe("revision-bound review notes (UX E04, #1118)", () => {
     finish(true);
     const first = await p1;
     expect(first).toEqual({ ok: true, sentCount: 2, publicPrComment: false });
-    expect(deliver.mock.calls[0]![0]).toContain("First note");
-    expect(deliver.mock.calls[0]![0]).toContain("Second note");
-    expect(deliver.mock.calls[0]![0]).toContain("rev-1");
+    expect(deliver.mock.calls[0][0]).toContain("First note");
+    expect(deliver.mock.calls[0][0]).toContain("Second note");
+    expect(deliver.mock.calls[0][0]).toContain("rev-1");
     // Unsent carry chips were cleared on send.
     expect(getCarried(chatKey)).toHaveLength(0);
 
@@ -373,8 +373,8 @@ describe("revision-bound review notes (UX E04, #1118)", () => {
     }
     const perChat = getReviewNotes(chatKey);
     expect(perChat).toHaveLength(MAX_REVIEW_NOTES_PER_CHAT);
-    expect(perChat[0]!.id).toBe("n-1");
-    expect(perChat[perChat.length - 1]!.id).toBe(`n-${MAX_REVIEW_NOTES_PER_CHAT}`);
+    expect(perChat[0].id).toBe("n-1");
+    expect(perChat[perChat.length - 1].id).toBe(`n-${MAX_REVIEW_NOTES_PER_CHAT}`);
 
     resetReviewNotes();
     for (let i = 0; i < MAX_REVIEW_NOTE_CHATS + 1; i += 1) {

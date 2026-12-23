@@ -53,7 +53,7 @@ describe("the question a tab with unsaved edits asks", () => {
 
   it("refuses Discard while the save is going, and keeps the tab when that save does not go through", async () => {
     let finish!: (v: { status: "conflict"; hash: string }) => void;
-    const flow = setup(() => new Promise((r) => { finish = r as typeof finish; }));
+    const flow = setup(() => new Promise((r) => { finish = r; }));
     await draw();
     await press("lane-file-tab-close");
     expect(q("lane-file-tab-ask")).not.toBeNull();

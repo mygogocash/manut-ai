@@ -10,7 +10,7 @@ import type { ChatEvent, SessionHost } from "./host";
 import { skipConfirmations, SKIP_CONFIRMED_MAX } from "./skipAsk";
 
 const UUID = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 beforeEach(() => {
   resetLanes();
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };

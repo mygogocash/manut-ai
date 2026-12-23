@@ -545,7 +545,7 @@ export function givesWay(keys: Keys, action: KeyAction, c: Chord, mac: boolean):
 }
 
 /** Whether two lists of chords are the same chords in the same order. */
-export const sameKeys = (a: readonly Chord[], b: readonly Chord[]): boolean => a.length === b.length && a.every((c, i) => sameChord(c, b[i]!));
+export const sameKeys = (a: readonly Chord[], b: readonly Chord[]): boolean => a.length === b.length && a.every((c, i) => sameChord(c, b[i]));
 
 /** The actions whose keys are not their defaults'. */
 export const changedKeys = (keys: Keys, defaults: Keys): KeyAction[] => KEY_ACTIONS.filter((a) => !sameKeys(keys[a], defaults[a]));

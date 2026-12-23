@@ -3,7 +3,7 @@
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Activity, { callTokensText } from "./Activity.slot";
-import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
+import { initialState, reduce, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { resetCodeView, setCodeView } from "../../code/codeView";
 import { foldId, forceOpen } from "../find/folds";
@@ -13,8 +13,8 @@ const T0 = 1_800_000_000_000;
 const LANE = "agent:s1";
 
 const build = (evs: BridgeEvent[]): AppState =>
-  evs.reduce((s, ev, i) => reduce(s, { type: "event", ev, now: T0 + i * 1000 } as Action), initialState());
-const activity = (s: AppState, bot: string): ActivityItem => s.chats[bot]!.items.find((i): i is ActivityItem => i.kind === "activity")!;
+  evs.reduce((s, ev, i) => reduce(s, { type: "event", ev, now: T0 + i * 1000 }), initialState());
+const activity = (s: AppState, bot: string): ActivityItem => s.chats[bot].items.find((i): i is ActivityItem => i.kind === "activity")!;
 
 const kept = new Map<string, string>();
 beforeEach(() => {

@@ -15,7 +15,7 @@ import { laneRowsFrom, openLane, openLaneView, paneInMain, useLaneStores } from 
 import { useLaneReview } from "../code/laneReview";
 import { isLaneChat } from "../code/laneStore";
 import { openLaneSwitcher } from "../code/switcherState";
-import { t, type Key } from "../i18n";
+import { t } from "../i18n";
 import { openKeySheet } from "../keysheet/state";
 import { composing } from "../lib/ime";
 import { helpedShop } from "../lib/shops";
@@ -109,7 +109,7 @@ function sourceNoticeText(group: Group): string {
   const src = group.source;
   if (!src) return "";
   if (src.message) return src.message;
-  const label = group.heading ? t(group.heading as Key) : t("pal.chats");
+  const label = group.heading ? t(group.heading) : t("pal.chats");
   return t(src.phase === "offline" ? "pal.sourceOffline" : "pal.sourceFailed", { group: label });
 }
 
@@ -214,7 +214,7 @@ export function PaletteView(p: PaletteViewProps) {
         >
           {listGroups.map((g) => {
             const headingId = g.heading ? `palette-group-h-${g.key}` : undefined;
-            const headingText = g.heading ? t(g.heading as Key) : "";
+            const headingText = g.heading ? t(g.heading) : "";
             const src = g.source;
             return (
               <li key={g.key} role="presentation" className="pal-g" data-testid={`palette-group-${g.key}`}>
@@ -290,7 +290,7 @@ export function PaletteView(p: PaletteViewProps) {
           <div className="pal-recovery" data-testid="palette-recovery">
             {degradedSources.map((g) => {
               const src = g.source!;
-              const headingText = g.heading ? t(g.heading as Key) : "";
+              const headingText = g.heading ? t(g.heading) : "";
               return (
                 <div
                   key={g.key}

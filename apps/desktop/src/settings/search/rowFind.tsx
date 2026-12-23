@@ -26,7 +26,7 @@ export function rowFind(id: string | undefined, hint?: string): RowFind {
 export function Marked({ text, query }: { text: string; query: string }): ReactNode {
   if (!query) return text;
   const runs = markRuns(text, query);
-  if (runs.length === 1 && !runs[0]!.mark) return text;
+  if (runs.length === 1 && !runs[0].mark) return text;
   return (
     <>
       {runs.map((r, i) =>

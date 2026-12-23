@@ -72,7 +72,7 @@ function setup() {
   const g = globalThis as Record<string, unknown>;
   delete g.__manutSessionCalls;
   const host = new MockHost();
-  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
   const store = createStore(bridge);
   return { ss: createSessions(host, () => store), store };
 }
