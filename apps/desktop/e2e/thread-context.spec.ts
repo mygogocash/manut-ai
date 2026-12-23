@@ -241,6 +241,8 @@ async function codingChat(page: Page, first: string): Promise<string> {
     store.getStore().actions.openSession(i);
   }, id);
   await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: Fix the totals");
+  // Wait for `turn.end` so the initial turn is fully idle before callers continue in the same lane.
+  await expect(page.getByTestId("stop")).toHaveCount(0);
   return id;
 }
 type Call = { op: string; agent?: string; cwd?: string };
@@ -297,11 +299,13 @@ test("Continue with, by keyboard: a new chat in the same lane with the old one's
 test("one working agent in a lane: the old chat's box waits while the new one works", async ({ page }) => {
   const old = await codingChat(page, "Fix the totals");
   const next = await page.evaluate((i) => (window as any).__manutSessions.continueWith(i, { agent: "codex" }), old);
+  await expect.poll(() => page.evaluate((i) => (window as any).__manutSessions.waitsFor(i), next)).toBeNull();
   // the new one works: its turn runs (the stand-in's slow answer)
-  await page.evaluate(async (i) => {
+  const started = await page.evaluate(async (i) => {
     const s = (window as any).__manutSessions;
-    await s.start(i, "/slow");
+    return await s.start(i, "/slow");
   }, next);
+  expect(started).toBe(true);
   await page.evaluate(async (i) => {
     const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { openSession(id: string): void } } };
     store.getStore().actions.openSession(i);

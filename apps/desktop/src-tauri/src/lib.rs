@@ -495,8 +495,9 @@ async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPrevie
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
 }
 
-/// Only the main window hosts Settings. Guard ACP registry keys and MCP draft Save and Check in their handlers.
-fn main_window_only(label: &str) -> Result<(), String> {
+/// Only the main window hosts Settings and owner photo-read approvals. Guard ACP registry keys, MCP draft Save and Check,
+/// and photo-read grant commands in their handlers.
+pub(crate) fn main_window_only(label: &str) -> Result<(), String> {
     if label == MAIN { Ok(()) } else { Err("main_only".into()) }
 }
 

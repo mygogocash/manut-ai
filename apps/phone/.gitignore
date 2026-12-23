@@ -20,3 +20,6 @@ src-tauri/prefs/.tauri/
 src-tauri/api/.tauri/
 # The offline copy plugin's build (item 345), as the vault's.
 src-tauri/offline/.tauri/
+# The haptics and scanner plugins' builds, as the other Swift plugins' above.
+src-tauri/haptics/.tauri/
+src-tauri/scanner/.tauri/
