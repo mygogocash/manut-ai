@@ -191,6 +191,8 @@ test("a turn that ends while the page reloads is drawn once, worked once and tol
   expect((await noticesTaken(page)).map((n) => n[1])).toEqual(["given"]);
   await expect.poll(() => notes(page)).toHaveLength(1);
   expect((await notes(page))[0]).toContain("second");
+  // item 219a: every turn-end follow-up is now in the core outbox, so the temporary reload caveat line is gone
+  await expect(page.getByText("This turn ended while Manut AI reloaded")).toHaveCount(0);
   expect(await sends(page)).toEqual([]);
   const after = await processOf(page);
   expect(after!.effects).toEqual([]);

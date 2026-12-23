@@ -9,7 +9,7 @@ import { maskSecrets } from "../lib/secrets";
 import type { ChatEvent, HeldChat } from "./host";
 import { emptyStream, pushStream, readStream, type MockStream } from "./mockStream";
 import type { Entry } from "./journalProtocol.gen";
-import type { Effect, Kind } from "./outbox.gen";
+import type { Class, Effect, Kind, Receipt, State } from "./outbox.gen";
 import type { TurnNotice } from "./turnNotice";
 
 /** Where the core's process state is kept (the page's tab storage) and where its files are (the page's local storage). */
@@ -82,6 +82,12 @@ export const MOCK_SESSION_EFFECTS = 64;
 /** Commands one turn's pull request link carries, and how much of each one's output (from its end, in UTF-16 units). */
 export const MOCK_PULL_COMMANDS = 8;
 export const MOCK_PULL_OUTPUT = 4_096;
+/** Test commands one turn's `test_lines` effect carries, and how much of each output (from its end, in UTF-16 units). */
+export const MOCK_TEST_COMMANDS = 8;
+export const MOCK_TEST_OUTPUT = 12_000;
+const MOCK_RECEIPTS = 512;
+const MOCK_COMMAND_ID_MAX = 128;
+const MOCK_COMPLETED = 4_096;
 
 /** The first id of a chat the host makes that the core does not record. The core's ids count up from 1 and it holds at most `MOCK_CHATS`
  *  chats, so an id from here never meets one of its own, in this page or after a reload that gives a core its old counter back. */
@@ -116,6 +122,7 @@ interface ChatRec {
   notices: { n: number; notice: TurnNotice }[];
   said: string;
   pulls: ChatEvent[];
+  tests?: ChatEvent[];
   /** The number of its latest turn (item 221e). */
   turn?: number;
   /** Whether that turn runs now (item 221f, `Turns::running`). */
@@ -131,9 +138,13 @@ interface Held {
   turn: number;
   kind: Kind;
   outcome: string;
-  /** the page (`pageSeq`) that took it, or 0 while it waits */
+  /** the page (`pageSeq`) that took or decided it, or 0 while it waits / is uncertain */
   page: number;
   payload: unknown;
+  /** true once an acting effect or a settled card lost its page before `done` */
+  uncertain?: boolean;
+  /** a card's settled answer, once `settleWork` accepted a press */
+  answer?: string | null;
 }
 
 interface Process {
@@ -143,6 +154,11 @@ interface Process {
   nextChat: number;
   chats: ChatRec[];
   effects: Held[];
+  /** Settled card receipts keyed by command id, matching `outbox.rs`. */
+  receipts?: Record<string, Receipt>;
+  receiptOrder?: string[];
+  /** Completed effect ids remembered so re-posting an already finished effect changes nothing. */
+  completed?: string[];
   /** The newest generation an ask was stamped with (`AgentAsks::stamp`), counted across the process's chats; absent in a process kept
    *  before item 221c, and read as 0. */
   askGen?: number;
@@ -180,6 +196,42 @@ export function pullCandidate(e: ChatEvent): ChatEvent | null {
 }
 
 const READS: readonly Kind[] = ["finished", "agent_title", "branch", "title_run", "test_lines", "pull_link"];
+const CARDS: readonly Kind[] = ["start_helpers", "reach"];
+const classOf = (kind: Kind): Class => (READS.includes(kind) ? "reads" : CARDS.includes(kind) ? "card" : "acts");
+
+const TEST_DIRECT = new Set(["vitest", "jest", "pytest", "mocha", "ava", "uvu", "rspec", "phpunit", "playwright", "cypress", "ctest", "gotestsum", "unittest"]);
+const TEST_RUNNERS = new Set(["cargo", "go", "npm", "pnpm", "yarn", "bun", "deno", "dotnet", "mvn", "gradle", "swift", "mix", "flutter", "zig", "node", "make", "just", "uv"]);
+const TEST_SUB = new Set(["test", "nextest", "--test", "test:unit", "test:e2e"]);
+
+/** `turn_end::test_candidate`: coarse check for a test command carried in `Kind::TestLines` (item 219a). */
+export function testCandidate(e: ChatEvent): ChatEvent | null {
+  if (e.event !== "tool.end" || e.declined === true) return null;
+  const command = typeof e.command === "string" ? e.command : "";
+  if (!command) return null;
+  const words = command
+    .split(/[\s;&|()]+/)
+    .filter(Boolean)
+    .map((w) => w.split("/").pop() ?? w);
+  const direct = words.some((w) => TEST_DIRECT.has(w));
+  const withSub = words.some((w) => TEST_RUNNERS.has(w)) && words.some((w) => TEST_SUB.has(w));
+  if (!direct && !withSub) return null;
+  const output = typeof e.output === "string" ? e.output : "";
+  return {
+    event: "tool.end",
+    command,
+    output: output.slice(Math.max(0, output.length - MOCK_TEST_OUTPUT)),
+    ...(typeof e.ok === "boolean" ? { ok: e.ok } : {}),
+    ...(typeof e.tool_id === "string" && e.tool_id ? { tool_id: e.tool_id } : {}),
+  };
+}
+
+/** `turn_end::is_lane_change`: whether `e` marks a file edit in the lane. */
+function isLaneChange(e: ChatEvent): boolean {
+  if (e.event === "tool.diff") return true;
+  if (e.event === "tool.start") return e.name === "patch";
+  if (e.event === "subagent") return Array.isArray(e.diff) && e.diff.length > 0;
+  return false;
+}
 
 export class MockCore {
   private proc: Process;
@@ -369,23 +421,40 @@ export class MockCore {
     if (kind === "turn.start") {
       c.said = "";
       c.pulls = [];
-    } else if (kind === "tool.end" && c.pulls.length < MOCK_PULL_COMMANDS) {
-      const p = pullCandidate(e);
-      if (p) c.pulls.push(p);
+      c.tests = [];
+    } else if (kind === "tool.end") {
+      if (c.pulls.length < MOCK_PULL_COMMANDS) {
+        const p = pullCandidate(e);
+        if (p) c.pulls.push(p);
+      }
+      const tests = (c.tests ??= []);
+      const t = testCandidate(e);
+      if (t) {
+        while (tests.filter((x) => x.event === "tool.end").length >= MOCK_TEST_COMMANDS) {
+          const pos = tests.findIndex((x) => x.event === "tool.end");
+          if (pos < 0) break;
+          tests.splice(pos, 1);
+          while (tests[0]?.event === "tool.diff") tests.shift();
+        }
+        tests.push(t);
+      }
     } else if (kind === "message") {
       const text = typeof e.text === "string" ? e.text : "";
       if (text.trim()) c.said = clip(text, MOCK_NOTICE_TEXT);
       e.chat_seq = n;
     } else if (kind === "turn.end") {
       e.chat_seq = n;
-      e.outbox = this.ended(c.session, n, typeof e.outcome === "string" ? e.outcome : "", c.pulls);
+      e.outbox = this.ended(c.session, n, typeof e.outcome === "string" ? e.outcome : "", c.pulls, c.tests ?? []);
       c.pulls = [];
+      c.tests = [];
       c.ends.push({ n, e: { ...e } });
       const error = typeof e.error === "string" ? e.error : "";
       c.notices.push({ n, notice: { outcome: String(e.outcome ?? ""), ...(error ? { error } : {}), text: c.said } });
       c.said = "";
       if (c.notices.length > MOCK_NOTICES) c.notices.splice(0, c.notices.length - MOCK_NOTICES);
       this.trimEnds(c);
+    } else if (c.tests?.length && isLaneChange(e)) {
+      if (c.tests[c.tests.length - 1]?.event !== "tool.diff") c.tests.push({ event: "tool.diff" });
     }
     const rid = typeof e.request_id === "string" ? e.request_id : "";
     if (isAsk(kind) && rid) c.asks[rid] = { n, e: { ...e } };
@@ -602,24 +671,67 @@ export class MockCore {
   }
 
   // ---- the outbox (`session_core/outbox.rs`) -----------------------------------------------------------------------------
-  /** `TurnEnd::ended`: the effects only the page can run, raised once each, and a pull link carrying the turn's commands. */
-  private ended(session: string, turn: number, outcome: string, pulls: ChatEvent[]): string[] {
+  /** `TurnEnd::ended`: the effects only the page can run, raised once each, plus `pull_link` and `test_lines` when relevant. */
+  private ended(session: string, turn: number, outcome: string, pulls: ChatEvent[], tests: ChatEvent[] = []): string[] {
     const kinds: Kind[] = ["finished", "agent_title", "branch", ...(outcome === "done" ? (["title_run"] as Kind[]) : [])];
     const ids = kinds.map((k) => this.raise(session, turn, k, outcome, null));
     if (pulls.length) ids.push(this.raise(session, turn, "pull_link", outcome, { commands: pulls }));
+    if (tests.length) ids.push(this.raise(session, turn, "test_lines", outcome, { events: tests }));
     return ids;
   }
   private raise(session: string, turn: number, kind: Kind, outcome: string, payload: unknown): string {
     const id = `${session}:${turn}:${kind}`;
-    if (this.proc.effects.some((x) => x.id === id)) return id;
+    const completed = this.proc.completed ?? [];
+    if (this.proc.effects.some((x) => x.id === id) || completed.includes(id)) return id;
     this.proc.effects.push({ id, session, turn, kind, outcome, page: 0, payload });
-    const mine = this.proc.effects.filter((x) => x.session === session);
-    // past the session's bound the oldest go: each only reads or records what is already so
-    for (const x of mine.slice(0, Math.max(0, mine.length - MOCK_SESSION_EFFECTS))) this.proc.effects = this.proc.effects.filter((y) => y !== x);
+    // Past the session's bound the oldest reads go first, then non-cards, keeping unsettled cards last (matching `outbox.rs`).
+    while (this.proc.effects.filter((x) => x.session === session).length > MOCK_SESSION_EFFECTS) {
+      const mine = this.proc.effects.filter((x) => x.session === session);
+      const victim = mine.find((x) => classOf(x.kind) === "reads") ?? mine.find((x) => classOf(x.kind) !== "card") ?? mine[0];
+      if (!victim) break;
+      this.proc.effects = this.proc.effects.filter((y) => y !== victim);
+    }
     return id;
   }
   private holds(session: string, turn: number): boolean {
     return this.proc.effects.some((x) => x.session === session && x.turn === turn);
+  }
+
+  /** `core_outbox_post`: page posts a card or acting step into the outbox under the same rules as `outbox.rs`. */
+  postWork(session: string, turn: number, kind: Kind, outcome: string, payload: unknown = null): string {
+    if (!validSession(session)) throw new Error("no such session");
+    const id = this.raise(session, turn, kind, outcome, payload);
+    this.save();
+    return id;
+  }
+
+  /** `core_outbox_settle`: decide a card once under `commandId`, returning its receipt (`outbox.rs::settle`). */
+  settleWork(id: string, commandId: string, answer: string): Receipt {
+    const known = commandId.length > 0 && commandId.length <= MOCK_COMMAND_ID_MAX;
+    const receipts = (this.proc.receipts ??= {});
+    const order = (this.proc.receiptOrder ??= []);
+    if (known && receipts[commandId]) return receipts[commandId];
+    const item = this.proc.effects.find((x) => x.id === id);
+    let receipt: Receipt;
+    if (!item) receipt = { status: "refused", code: "not_found", answer: null };
+    else if (classOf(item.kind) !== "card") receipt = { status: "refused", code: "not_a_card", answer: null };
+    else if (item.answer !== undefined && item.answer !== null) receipt = { status: "refused", code: "already_decided", answer: item.answer };
+    else {
+      item.answer = answer;
+      item.page = this.proc.pageSeq;
+      item.uncertain = false;
+      receipt = { status: "accepted", answer };
+    }
+    if (known) {
+      receipts[commandId] = receipt;
+      order.push(commandId);
+      while (order.length > MOCK_RECEIPTS) {
+        const old = order.shift();
+        if (old) delete receipts[old];
+      }
+    }
+    this.save();
+    return receipt;
   }
 
   /** `core_outbox_take`: what waits for `session`, each marked taken by this page before it is handed over. `again`: the last take got
@@ -628,29 +740,59 @@ export class MockCore {
     const out: Effect[] = [];
     for (const x of this.proc.effects) {
       if (x.session !== session) continue;
-      if (x.page === 0 || (again && x.page === this.proc.pageSeq && READS.includes(x.kind))) {
+      const cls = classOf(x.kind);
+      let state: State | null = null;
+      if (x.uncertain) {
+        state = "uncertain";
+      } else if (x.answer !== undefined && x.answer !== null) {
+        if (x.page === 0) state = "uncertain";
+      } else if (x.page === 0) {
         x.page = this.proc.pageSeq;
-        out.push({ id: x.id, session: x.session, turn: x.turn, kind: x.kind, class: "reads", outcome: x.outcome, state: "taken", payload: x.payload, answer: null });
+        state = "taken";
+      } else if (again && x.page === this.proc.pageSeq && cls === "reads") {
+        state = "taken";
       }
+      if (!state) continue;
+      out.push({ id: x.id, session: x.session, turn: x.turn, kind: x.kind, class: cls, outcome: x.outcome, state, payload: x.payload, answer: x.answer ?? null });
     }
     this.save();
     return out;
   }
 
-  /** `core_outbox_done`: the effects the page ran are forgotten. Unlike the Rust outbox it keeps no list of what was done: no end is
-   *  ever heard twice here (a replay is never journalled or raised again, and there is no daemon to hand an end over twice). */
+  /** `core_outbox_done`: forget effects finished by this page (or uncertain); an unsettled card cannot be marked done (`outbox.rs`). */
   doneWork(ids: readonly string[]): void {
     const before = this.proc.effects;
-    this.proc.effects = before.filter((x) => !ids.includes(x.id));
+    const beforeCompleted = [...(this.proc.completed ?? [])];
+    const completed = (this.proc.completed ??= []);
+    const removable = new Set<string>();
+    for (const x of before) {
+      if (!ids.includes(x.id)) continue;
+      const cls = classOf(x.kind);
+      const finished = x.uncertain === true
+        || (cls === "card" && x.answer !== undefined && x.answer !== null && (x.page === 0 || x.page === this.proc.pageSeq))
+        || (cls !== "card" && x.page === this.proc.pageSeq);
+      if (finished) {
+        removable.add(x.id);
+        if (!completed.includes(x.id)) completed.push(x.id);
+      }
+    }
+    while (completed.length > MOCK_COMPLETED) completed.shift();
+    this.proc.effects = before.filter((x) => !removable.has(x.id));
     this.saveClaim(() => {
       this.proc.effects = before;
+      this.proc.completed = beforeCompleted;
     });
   }
 
-  /** A page's load: what the earlier page took and never finished waits again (only reads are ever raised here, which are safe to run
-   *  twice). Called by the constructor's page count: an effect taken by an older page than the current one is no longer held. */
+  /** A page's load (`Outbox::page_gone`): reads wait again, acts become uncertain, unsettled cards wait again, settled cards whose
+   *  carrying-out was cut short become uncertain. */
   releaseOlderPages(): void {
-    for (const x of this.proc.effects) if (x.page !== 0 && x.page < this.proc.pageSeq) x.page = 0;
+    for (const x of this.proc.effects) {
+      if (x.page === 0 || x.page >= this.proc.pageSeq) continue;
+      const cls = classOf(x.kind);
+      x.page = 0;
+      if (cls === "acts" || (cls === "card" && x.answer !== undefined && x.answer !== null)) x.uncertain = true;
+    }
     this.save();
   }
 

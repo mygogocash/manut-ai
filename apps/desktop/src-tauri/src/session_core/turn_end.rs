@@ -41,7 +41,11 @@ impl TurnEnd {
     /// `pulls`: the turn's commands that may have opened a pull request ([`pull_candidate`]). When there are any, a pull request's
     /// link is raised too, carrying them, so the page links the chat to its request even when it heard none of those commands live
     /// (item 218b): a page that reloads mid-turn redraws them from a replay, and a replay is state only.
-    pub fn ended(&self, session: &str, turn: u64, outcome: &str, pulls: &[Value]) -> Vec<String> {
+    ///
+    /// `tests`: the turn's test-run commands and any file-change markers after them ([`test_candidate`], [`is_lane_change`]). When
+    /// there are any, `test_lines` is raised too so the lane's Tests view still reflects the turn even if later output pushes the
+    /// command past the 16 MiB replay bound (item 219a).
+    pub fn ended(&self, session: &str, turn: u64, outcome: &str, pulls: &[Value], tests: &[Value]) -> Vec<String> {
         let mut kinds = vec![Kind::Finished, Kind::AgentTitle, Kind::Branch];
         if outcome == "done" {
             kinds.push(Kind::TitleRun);
@@ -49,6 +53,9 @@ impl TurnEnd {
         let mut ids = self.outbox.raise(session, turn, outcome, &kinds);
         if !pulls.is_empty() {
             ids.push(self.outbox.post(session, turn, Kind::PullLink, outcome, Some(json!({ "commands": pulls }))));
+        }
+        if !tests.is_empty() {
+            ids.push(self.outbox.post(session, turn, Kind::TestLines, outcome, Some(json!({ "events": tests }))));
         }
         ids
     }
@@ -59,6 +66,11 @@ pub const PULL_COMMANDS: usize = 8;
 /// How much of a command's output is carried, from its end: `gh pr create` prints the request's address last, and the page reads
 /// the last address it finds (`chatPull.ts`, `pullAddress`).
 pub const PULL_OUTPUT: usize = 4096;
+
+/// The most test-run commands one turn's `test_lines` effect carries.
+pub const TEST_COMMANDS: usize = 8;
+/// How much of a test command's output is carried, from its end (matching `OUTPUT_KEEP` in `code/lane.ts`).
+pub const TEST_OUTPUT: usize = 12_000;
 
 /// A `tool.end` that may have opened a pull or merge request, as the page needs it to link one (`noteChatPull`): its command, the
 /// end of its output and whether it ran. None for anything else. The check here is only a coarse one, so the outbox does not carry
@@ -80,6 +92,65 @@ pub fn pull_candidate(e: &Value) -> Option<Value> {
     Some(json!({ "event": "tool.end", "command": command, "output": &output[start..] }))
 }
 
+/// A `tool.end` that may have run the lane's tests, carried for `Kind::TestLines` (item 219a). Coarse check here so the outbox
+/// does not hold every shell command; the page still applies `runsTests`, `ownRun`, masking and `readTestOutput` (`code/lane.ts`).
+pub fn test_candidate(e: &Value) -> Option<Value> {
+    let text = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default();
+    if text("event") != "tool.end" || e.get("declined") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let command = text("command");
+    if command.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.rsplit('/').next().unwrap_or(w))
+        .collect();
+    let direct = words.iter().any(|w| {
+        matches!(
+            *w,
+            "vitest" | "jest" | "pytest" | "mocha" | "ava" | "uvu" | "rspec" | "phpunit" | "playwright" | "cypress" | "ctest" | "gotestsum" | "unittest"
+        )
+    });
+    let runner_with_test = words.iter().any(|w| {
+        matches!(
+            *w,
+            "cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "dotnet" | "mvn" | "gradle" | "swift" | "mix" | "flutter" | "zig" | "node" | "make" | "just" | "uv"
+        )
+    }) && words.iter().any(|w| matches!(*w, "test" | "nextest" | "--test" | "test:unit" | "test:e2e"));
+    if !direct && !runner_with_test {
+        return None;
+    }
+    let output = text("output");
+    let start = output.len().saturating_sub(TEST_OUTPUT);
+    let start = (start..=output.len()).find(|i| output.is_char_boundary(*i)).unwrap_or(output.len());
+    let mut out = serde_json::Map::new();
+    out.insert("event".into(), json!("tool.end"));
+    out.insert("command".into(), json!(command));
+    out.insert("output".into(), json!(&output[start..]));
+    if let Some(ok) = e.get("ok").and_then(Value::as_bool) {
+        out.insert("ok".into(), json!(ok));
+    }
+    let tool_id = text("tool_id");
+    if !tool_id.is_empty() {
+        out.insert("tool_id".into(), json!(tool_id));
+    }
+    Some(Value::Object(out))
+}
+
+/// Whether `e` marks a file change in the lane (`code/lane.ts` `changed`), so a test run recorded earlier in the same turn stays
+/// marked stale if a file was edited after it.
+pub fn is_lane_change(e: &Value) -> bool {
+    match e.get("event").and_then(Value::as_str) {
+        Some("tool.diff") => true,
+        Some("tool.start") => e.get("name").and_then(Value::as_str) == Some("patch"),
+        Some("subagent") => e.get("diff").and_then(Value::as_array).is_some_and(|a| !a.is_empty()),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,7 +166,7 @@ mod tests {
             o2.lock().unwrap().push(format!("rewind {s} {}", b2.holds(s, 3)));
         })));
         te.rewind("s1", false);
-        let ids = te.ended("s1", 3, "done", &[]);
+        let ids = te.ended("s1", 3, "done", &[], &[]);
         assert_eq!(*order.lock().unwrap(), ["rewind s1 false"]);
         assert_eq!(ids.len(), 4);
         let kinds: Vec<Kind> = outbox.take("main", "s1").iter().map(|e| e.kind).collect();
@@ -109,23 +180,23 @@ mod tests {
         let k2 = kept.clone();
         let te = TurnEnd::new(outbox.clone(), Some(Box::new(move |_: &str| *k2.lock().unwrap() += 1)));
         te.rewind("s1", true);
-        let first = te.ended("s1", 3, "done", &[]);
+        let first = te.ended("s1", 3, "done", &[], &[]);
         assert_eq!(*kept.lock().unwrap(), 0, "the files now are not the files at that end");
         // the same end heard again changes nothing
-        assert_eq!(te.ended("s1", 3, "done", &[]), first);
+        assert_eq!(te.ended("s1", 3, "done", &[], &[]), first);
         let taken = outbox.take("main", "s1");
         assert_eq!(taken.len(), 4, "the work is raised once");
         // the page finishes it all, then the very same end is replayed again: nothing is raised a second time
         let done: Vec<String> = taken.iter().map(|e| e.id.clone()).collect();
         outbox.done("main", &done);
-        assert_eq!(te.ended("s1", 3, "done", &[]), first);
+        assert_eq!(te.ended("s1", 3, "done", &[], &[]), first);
         assert!(outbox.take("main", "s1").is_empty(), "finished work is not queued again");
     }
 
     #[test]
     fn a_turn_that_did_not_finish_runs_no_title() {
         let te = TurnEnd::new(Arc::new(Outbox::default()), None);
-        te.ended("s1", 3, "interrupted", &[]);
+        te.ended("s1", 3, "interrupted", &[], &[]);
         let kinds: Vec<Kind> = te.outbox.take("main", "s1").iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::Finished, Kind::AgentTitle, Kind::Branch]);
     }
@@ -134,14 +205,44 @@ mod tests {
     fn a_turn_that_ran_a_pull_request_command_raises_its_link_with_the_command_and_one_that_did_not_raises_none() {
         let te = TurnEnd::new(Arc::new(Outbox::default()), None);
         let pull = pull_candidate(&json!({"event": "tool.end", "command": "git push -u origin feat/x && gh pr create --fill", "output": "https://github.com/o/r/pull/7\n", "ok": true})).unwrap();
-        let ids = te.ended("s1", 3, "done", &[pull.clone()]);
+        let ids = te.ended("s1", 3, "done", &[pull.clone()], &[]);
         assert_eq!(ids.last().unwrap(), "s1:3:pull_link");
         let taken = te.outbox.take("main", "s1");
         let link = taken.iter().find(|e| e.kind == Kind::PullLink).unwrap();
         assert_eq!(link.class, super::super::outbox::Class::Reads, "linking records what is already so, so it may run again");
         assert_eq!(link.payload, Some(json!({"commands": [pull]})));
-        te.ended("s1", 4, "done", &[]);
+        te.ended("s1", 4, "done", &[], &[]);
         assert!(te.outbox.take("main", "s1").iter().all(|e| e.kind != Kind::PullLink));
+    }
+
+    #[test]
+    fn a_turn_that_ran_tests_raises_test_lines_with_trailing_change_and_one_without_raises_none() {
+        let te = TurnEnd::new(Arc::new(Outbox::default()), None);
+        let run = test_candidate(&json!({"event": "tool.end", "command": "pnpm test", "output": "5 passed\n", "ok": true, "tool_id": "t1"})).unwrap();
+        assert!(is_lane_change(&json!({"event": "tool.diff"})));
+        assert!(is_lane_change(&json!({"event": "tool.start", "name": "patch"})));
+        assert!(!is_lane_change(&json!({"event": "tool.start", "name": "terminal"})));
+        let events = vec![run.clone(), json!({"event": "tool.diff"})];
+        let ids = te.ended("s1", 3, "done", &[], &events);
+        assert_eq!(ids.last().unwrap(), "s1:3:test_lines");
+        let taken = te.outbox.take("main", "s1");
+        let tl = taken.iter().find(|e| e.kind == Kind::TestLines).unwrap();
+        assert_eq!(tl.class, super::super::outbox::Class::Reads);
+        assert_eq!(tl.payload, Some(json!({"events": events})));
+        te.ended("s1", 4, "done", &[], &[]);
+        assert!(te.outbox.take("main", "s1").iter().all(|e| e.kind != Kind::TestLines));
+    }
+
+    #[test]
+    fn test_candidate_picks_test_commands_and_truncates_output_at_char_boundary() {
+        assert!(test_candidate(&json!({"event": "tool.end", "command": "pnpm exec vitest run", "output": "ok", "ok": true})).is_some());
+        assert!(test_candidate(&json!({"event": "tool.end", "command": "cargo test --locked", "output": "ok", "ok": false})).is_some());
+        assert!(test_candidate(&json!({"event": "tool.end", "command": "git status", "output": "clean", "ok": true})).is_none());
+        assert!(test_candidate(&json!({"event": "tool.end", "command": "pnpm test", "output": "no", "declined": true})).is_none());
+        let long = format!("{}3 passed", "é".repeat(TEST_OUTPUT));
+        let got = test_candidate(&json!({"event": "tool.end", "command": "pytest", "output": long, "ok": true})).unwrap();
+        let out = got["output"].as_str().unwrap();
+        assert!(out.len() <= TEST_OUTPUT && out.ends_with("3 passed"));
     }
 
     #[test]

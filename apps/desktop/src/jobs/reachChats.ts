@@ -20,7 +20,7 @@ import { maskSecrets } from "../lib/secrets";
 import { scopeRefusal, tookIn, type Carried, type Scope } from "../chat/box/carry";
 import { gatherContext, refKey, type ContextReader } from "../chat/box/threadContext";
 import { agentDef, sessionMode, type AgentInfo, type SessionRec } from "../sessions/agents";
-import type { ChatEvent } from "../sessions/host";
+import type { ChatEvent, OutboxEffect, OutboxReceipt } from "../sessions/host";
 import type { ModelOption } from "../sessions/sessionTypes";
 import type { AppState, ReachAskItem } from "../state/types";
 import type { Action } from "../state/reducer";
@@ -55,6 +55,13 @@ export interface OpenLane {
   program?: string;
 }
 
+/** Core outbox hooks provided by the sessions store so reach cards survive reloads and settle once in Rust (item 219a). */
+export interface ReachOutbox {
+  post(session: string, turn: number, outcome: string, payload: unknown): Promise<string | null>;
+  settle(id: string, commandId: string, answer: string): Promise<OutboxReceipt | null>;
+  done(ids: string[]): Promise<void>;
+}
+
 /** What the reach cards need from the sessions store. */
 export interface ReachDeps {
   rec(id: string): SessionRec | undefined;
@@ -77,6 +84,7 @@ export interface ReachDeps {
   openLane(p: OpenLane): Promise<{ ok: true; id: string } | { ok: false; why: string }>;
   /** what a new lane on `agent` would run under (the account picked for new sessions) */
   laneScope(agent: string): Scope;
+  outbox?: ReachOutbox;
   now?(): number;
 }
 
@@ -120,7 +128,12 @@ const passed = (scope: Scope): Carried => ({ kind: "thread", id: "reach", ref: "
 export function createReach(deps: ReachDeps) {
   const now = () => deps.now?.() ?? Date.now();
   const said = new Map<string, Said>();
+  const replayedSaid = new Map<string, Said>();
+  const replayedTurns = new Map<string, Map<number, Said>>();
+  const outboxIds = new Set<string>();
+  const evaluatedTurns = new Set<string>();
   let seq = 0;
+  let cmdSeq = 0;
 
   const offered = (id: string) => reachOffered(deps.rec(id), deps.agents());
   const listOf = (id: string): readonly ReachEntry[] => deps.rec(id)?.reach ?? [];
@@ -137,6 +150,17 @@ export function createReach(deps: ReachDeps) {
     return r ? `${agentDef(r.agent).label}, a coding chat` : "a coding chat";
   };
 
+  /** Settles an outbox-backed reach card as gone and removes it from the outbox when accepted. */
+  const settleGone = (askId: string) => {
+    if (!outboxIds.has(askId) || !deps.outbox) return;
+    outboxIds.delete(askId);
+    const cmdId = `reach:gone:${askId}:${++cmdSeq}`;
+    void deps.outbox
+      .settle(askId, cmdId, "gone")
+      .then((r) => (r?.status === "accepted" ? deps.outbox?.done([askId]) : undefined))
+      .catch(() => undefined);
+  };
+
   /** The open cards of session `id` taken back, each saying it is no longer open. `only`: just those naming that listed chat. */
   const withdrawOpen = (id: string, only?: string) => {
     const key = deps.chatKey(id);
@@ -145,7 +169,17 @@ export function createReach(deps: ReachDeps) {
       if (card.done) continue;
       if (only !== undefined && (card.ask.kind === "open" || refKey(card.ask.target.ref) !== only)) continue;
       void withdrawReachAsk(card.id);
+      settleGone(card.id);
       deps.store().dispatch({ type: "reach.done", bot: key, id: card.id, done: "gone" });
+    }
+  };
+
+  /** Opens a reach card in approval-core, tolerating a card already open under the same canonical outbox id. */
+  const openAsk = async (ask: ReachAsk) => {
+    try {
+      await openReachAsk(ask);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "duplicate_id")) throw e;
     }
   };
 
@@ -172,10 +206,13 @@ export function createReach(deps: ReachDeps) {
   const unreachableWords = (why: Unreachable, title: string, kind: ReachKind) =>
     why === "notCoding" ? tr("reach.notCoding", { title }) : why === "gone" ? tr(`reach.gone.${kind === "send" ? "send" : "read"}`, { title }) : tr(`reach.${why}`, { title });
 
-  /** The turn ended: a reach block becomes its card, or a line that says why there is none. */
-  const turnEnded = async (id: string, outcome: unknown) => {
-    const s = said.get(id);
-    said.delete(id);
+  /** The turn ended (live or recovered from the outbox after a reload): a reach block becomes its card, or a line that says why there is none. */
+  const evaluateTurn = async (id: string, s: Said | undefined, outcome: unknown, turnSeq?: number) => {
+    if (turnSeq !== undefined) {
+      const turnKey = `${id}:${turnSeq}`;
+      if (evaluatedTurns.has(turnKey)) return;
+      evaluatedTurns.add(turnKey);
+    }
     const r = deps.rec(id);
     const key = deps.chatKey(id);
     if (!s?.reach || !r || !key) return;
@@ -191,6 +228,7 @@ export function createReach(deps: ReachDeps) {
     const turn = deps.store().getState().chats[key]?.lastTurn?.id;
     if (!turn) return;
     const req = asked.request;
+    const useOutbox = typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq > 0 && !!deps.outbox;
     const base = { id: `reach-${id}-${turn}-${++seq}`, asker: id, turn };
     let ask: ReachAsk;
     if (req.kind === "open") {
@@ -215,8 +253,26 @@ export function createReach(deps: ReachDeps) {
         ask = { ...base, kind: "read", target, text };
       }
     }
-    await openReachAsk(ask);
+    if (useOutbox && deps.outbox) {
+      const canonical: ReachAsk = { ...ask, id: `${id}:${turnSeq}:reach` };
+      const posted = await deps.outbox.post(id, turnSeq, String(outcome ?? "done"), { ask: canonical }).catch(() => null);
+      if (posted) {
+        ask = { ...canonical, id: posted };
+        outboxIds.add(posted);
+      }
+    }
+    await openAsk(ask);
     deps.store().dispatch({ type: "reach.ask", bot: key, item: { kind: "reachAsk", id: ask.id, ts: now() / 1000, ask } });
+  };
+
+  /** Validate an outbox payload carrying a coding chat's reach ask. */
+  const payloadAskOf = (e: OutboxEffect): ReachAsk | null => {
+    const raw = e.payload && typeof e.payload === "object" ? (e.payload as { ask?: unknown }).ask : undefined;
+    if (!raw || typeof raw !== "object") return null;
+    const a = raw as Partial<ReachAsk>;
+    if (typeof a.id !== "string" || a.asker !== e.session || typeof a.turn !== "string") return null;
+    if (a.kind !== "read" && a.kind !== "send" && a.kind !== "open") return null;
+    return a as ReachAsk;
   };
 
   /** Checked again at the press, before anything is settled: the chat named is still listed and still one Kit may reach, a chat to
@@ -334,13 +390,95 @@ export function createReach(deps: ReachDeps) {
       }
       return ev;
     },
+    /** Pure replay collector (item 219a): marks replayed turns with a reach list so reach blocks stay hidden in the timeline, and
+     *  buffers each replayed turn's texts keyed by `chat_seq` with zero side effects until the outbox says a turn end is unworked. */
+    replay(id: string, ev: ChatEvent): ChatEvent {
+      if (ev.event === "turn.start") {
+        const reach = active(id);
+        replayedSaid.set(id, { texts: [], streaming: "", reach });
+        return reach ? { ...ev, reach: true } : ev;
+      }
+      const s = replayedSaid.get(id);
+      if (ev.event === "turn.end") {
+        replayedSaid.delete(id);
+        if (s?.reach && typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0) {
+          let byTurn = replayedTurns.get(id);
+          if (!byTurn) {
+            byTurn = new Map();
+            replayedTurns.set(id, byTurn);
+          }
+          byTurn.set(ev.chat_seq, s);
+        }
+        return ev;
+      }
+      if (!s?.reach) return ev;
+      if (ev.event === "delta" && typeof ev.text === "string") s.streaming += ev.text;
+      else if (ev.event === "message" && typeof ev.text === "string") {
+        s.texts.push(ev.text);
+        s.streaming = "";
+      } else if (ev.event === "tool.start" && s.streaming) {
+        s.texts.push(s.streaming);
+        s.streaming = "";
+      }
+      return ev;
+    },
+    /** Work a turn that ended while no page listened (called from `workOutbox` on `Finished`), using texts collected during replay. */
+    fromTurnEnd(id: string, turnSeq: number, outcome: string): Promise<void> {
+      const byTurn = replayedTurns.get(id);
+      const s = byTurn?.get(turnSeq);
+      byTurn?.delete(turnSeq);
+      return s ? evaluateTurn(id, s, outcome, turnSeq) : Promise.resolve();
+    },
+    /** Drop buffered replay texts for session `id` once adoption outbox work has drained. */
+    clearReplay(id: string): void {
+      replayedSaid.delete(id);
+      replayedTurns.delete(id);
+    },
+    /** Restore a `reach` card from the core outbox (item 219a). Returns true when the caller may mark the effect done
+     *  (uncertain or already superseded), false while the card stays open waiting for the person to settle it. */
+    async fromOutbox(e: OutboxEffect): Promise<boolean> {
+      const payloadAsk = payloadAskOf(e);
+      if (!payloadAsk) return false;
+      evaluatedTurns.add(`${e.session}:${e.turn}`);
+      const key = deps.chatKey(e.session);
+      const chat = key ? deps.store().getState().chats[key] : undefined;
+      if (!key || !chat) return false;
+      if (e.state === "uncertain") {
+        // A yes whose carrying-out was cut short by reload is never repeated by itself; say so on the card and mark done.
+        const done: NonNullable<ReachAskItem["done"]> = e.answer === "no" ? "no" : e.answer === "gone" ? "gone" : "yes";
+        const ask: ReachAsk = { ...payloadAsk, id: e.id };
+        deps.store().dispatch({ type: "reach.ask", bot: key, item: { kind: "reachAsk", id: ask.id, ts: now() / 1000, ask } });
+        deps.store().dispatch({
+          type: "reach.done",
+          bot: key,
+          id: ask.id,
+          done,
+          ...(done === "yes" ? { error: tr("reach.notSent") } : {}),
+        });
+        return true;
+      }
+      if (cardsOf(key).some((c) => c.id === e.id)) return false;
+      if (chat.turn) {
+        const r = await deps.outbox?.settle(e.id, `reach:superseded:${e.id}:${++cmdSeq}`, "gone").catch(() => null);
+        return r?.status === "accepted";
+      }
+      const ask: ReachAsk = { ...payloadAsk, id: e.id, turn: chat.lastTurn?.id ?? payloadAsk.turn };
+      outboxIds.add(e.id);
+      await openAsk(ask);
+      deps.store().dispatch({ type: "reach.ask", bot: key, item: { kind: "reachAsk", id: ask.id, ts: now() / 1000, ask } });
+      return false;
+    },
     /** An event of session `id`'s agent, after the chat took it: a turn's end reads what it asked for. */
     after(id: string, ev: ChatEvent): Promise<void> {
-      return ev.event === "turn.end" ? turnEnded(id, ev.outcome) : Promise.resolve();
+      if (ev.event !== "turn.end") return Promise.resolve();
+      const s = said.get(id);
+      said.delete(id);
+      const turnSeq = typeof ev.chat_seq === "number" && Number.isSafeInteger(ev.chat_seq) && ev.chat_seq > 0 ? ev.chat_seq : undefined;
+      return evaluateTurn(id, s, ev.outcome, turnSeq);
     },
     /** The person pressed a card's yes (`yes`) or no on card `askId` of session `id`. Checked again first (still listed, same shop
-     *  and account, the chat to send to runs); then the card's approval settles once in approval-core, against the asking chat's
-     *  turn now (read from its chat, never from the card); only then does anything move. */
+     *  and account, the chat to send to runs); then the card's approval settles once in the core outbox (when backed by one) and in
+     *  approval-core, against the asking chat's turn now (read from its chat, never from the card); only then does anything move. */
     async answer(id: string, askId: string, yes: boolean): Promise<ReachAnswer> {
       const key = deps.chatKey(id);
       const chat = key ? deps.store().getState().chats[key] : undefined;
@@ -352,30 +490,67 @@ export function createReach(deps: ReachDeps) {
         if (!pre.ok) {
           if (pre.gone) {
             void withdrawReachAsk(askId);
+            settleGone(askId);
             deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "gone" });
           }
           return { ok: false, refused: pre.refused };
         }
         at = pre;
       }
-      const decided = await answerReachAsk(askId, card.ask.kind, yes, { turnId: chat.turn?.id ?? chat.lastTurn?.id ?? null });
+      const currentTurn = chat.turn?.id ?? chat.lastTurn?.id ?? null;
+      const inOutbox = outboxIds.has(askId) && !!deps.outbox;
+      if (inOutbox && !card.done && currentTurn !== null && currentTurn !== card.ask.turn) {
+        await answerReachAsk(askId, card.ask.kind, yes, { turnId: currentTurn });
+        settleGone(askId);
+        deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "gone" });
+        return { ok: false, refused: "superseded" };
+      }
+      if (inOutbox && deps.outbox) {
+        const receipt = await deps.outbox.settle(askId, `reach:${askId}:${++cmdSeq}`, yes ? "yes" : "no").catch(() => null);
+        if (!receipt) return { ok: false, refused: "not_settled" };
+        if (receipt.status === "refused") {
+          if (receipt.code === "already_decided") {
+            const done: NonNullable<ReachAskItem["done"]> = receipt.answer === "no" ? "no" : receipt.answer === "yes" ? "yes" : "gone";
+            deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done });
+            outboxIds.delete(askId);
+          }
+          return { ok: false, refused: receipt.code };
+        }
+      }
+      const decided = await answerReachAsk(askId, card.ask.kind, yes, { turnId: currentTurn });
       if (!decided.ok) {
-        if (decided.refused === "superseded") deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "gone" });
+        if (decided.refused === "superseded") {
+          settleGone(askId);
+          deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "gone" });
+        }
         return { ok: false, refused: decided.refused };
       }
       if (!yes) {
         deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "no" });
+        if (inOutbox && deps.outbox) {
+          outboxIds.delete(askId);
+          await deps.outbox.done([askId]).catch(() => undefined);
+        }
         return { ok: true };
       }
       // settled before anything moves: a read starts the asking chat's next turn, whose start takes back every card still open
       deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "yes" });
       const did = await act(card.ask, at);
       if (did.lane || did.error) deps.store().dispatch({ type: "reach.done", bot: key, id: askId, done: "yes", ...did });
+      if (inOutbox && deps.outbox) {
+        outboxIds.delete(askId);
+        await deps.outbox.done([askId]).catch(() => undefined);
+      }
       return { ok: true };
     },
     /** Session `id` closed: what was kept for it goes. */
     forget(id: string): void {
       said.delete(id);
+      replayedSaid.delete(id);
+      replayedTurns.delete(id);
+      const prefix = `${id}:`;
+      for (const k of [...outboxIds]) if (k.startsWith(prefix)) outboxIds.delete(k);
+      for (const k of [...evaluatedTurns]) if (k.startsWith(prefix)) evaluatedTurns.delete(k);
     },
   };
 }

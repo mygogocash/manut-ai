@@ -19,9 +19,12 @@ import {
   MOCK_STREAM_HOLD,
   MOCK_STREAM_HOLD_MAX,
   MOCK_STREAM_MAX,
+  MOCK_TEST_COMMANDS,
+  MOCK_TEST_OUTPUT,
   MockCore,
   pullCandidate,
   readStreams,
+  testCandidate,
   type KeyStore,
 } from "./mockCore";
 
@@ -623,5 +626,87 @@ describe("the running turn's words", () => {
     a.record(id, { event: "delta", text: "password hunter2secret\n" });
     expect(readStreams(w.disk).s1.text).toContain("password ••••");
     expect([...w.disk.map.values()].some((v) => v.includes("hunter2secret"))).toBe(false);
+  });
+});
+
+describe("cards, acting effects and test lines (item 219a)", () => {
+  it("shows an unsettled card again across reloads, settles it once, and marks an interrupted carry-out uncertain", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.postWork("s1", 4, "start_helpers", "done", { ask: { id: "s1:4:start_helpers" } });
+    expect(id).toBe("s1:4:start_helpers");
+    // posting the same effect again keeps the first
+    expect(a.postWork("s1", 4, "start_helpers", "done", { ask: { id: "different" } })).toBe(id);
+    const firstTake = a.takeWork("s1");
+    expect(firstTake).toHaveLength(1);
+    expect(firstTake[0]).toMatchObject({ id, class: "card", state: "taken", answer: null });
+    // an unsettled card is never removed by doneWork
+    a.doneWork([id]);
+    // reload before settling: card goes back to waiting and is shown to the new page
+    const b = w.page();
+    const secondTake = b.takeWork("s1");
+    expect(secondTake).toHaveLength(1);
+    expect(secondTake[0]).toMatchObject({ id, class: "card", state: "taken", answer: null });
+    // settle once with idempotent receipt and refusal on a second press
+    expect(b.settleWork(id, "cmd-1", "start")).toEqual({ status: "accepted", answer: "start" });
+    expect(b.settleWork(id, "cmd-1", "start")).toEqual({ status: "accepted", answer: "start" });
+    expect(b.settleWork(id, "cmd-2", "notNow")).toEqual({ status: "refused", code: "already_decided", answer: "start" });
+    // reload before doneWork: settled card whose carrying-out did not finish comes back uncertain with its answer
+    const c = w.page();
+    const thirdTake = c.takeWork("s1");
+    expect(thirdTake).toHaveLength(1);
+    expect(thirdTake[0]).toMatchObject({ id, class: "card", state: "uncertain", answer: "start" });
+    c.doneWork([id]);
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("keeps an untaken acting effect waiting across reloads and turns an interrupted taken one uncertain", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.postWork("s1", 4, "workflow_step", "done", { run: "r1", file: "nightly.json", step: 1, text: "Step 2" });
+    // page reloads before taking: next page still receives it as taken
+    const b = w.page();
+    const taken = b.takeWork("s1");
+    expect(taken).toHaveLength(1);
+    expect(taken[0]).toMatchObject({ id, class: "acts", state: "taken" });
+    // retake never hands an acting effect over twice to the same page
+    expect(b.takeWork("s1", true)).toEqual([]);
+    // page reloads after taking before doneWork: next page receives it as uncertain, never taken again
+    const c = w.page();
+    const unsure = c.takeWork("s1");
+    expect(unsure).toHaveLength(1);
+    expect(unsure[0]).toMatchObject({ id, class: "acts", state: "uncertain" });
+    c.doneWork([id]);
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("raises test_lines for test commands with trailing change markers and bounds command count and output", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "tool.end", command: "ls", output: "a" });
+    a.record(id, { event: "tool.end", command: "pnpm test", output: "2 passed", ok: true });
+    a.record(id, { event: "tool.diff", files: [{ path: "a.ts" }] });
+    a.record(id, { event: "tool.diff", files: [{ path: "b.ts" }] });
+    const ended = a.record(id, end("done"));
+    const tl = a.takeWork("s1").find((x) => x.kind === "test_lines")!;
+    expect(ended.outbox).toContain(tl.id);
+    expect(tl.payload).toEqual({
+      events: [{ event: "tool.end", command: "pnpm test", output: "2 passed", ok: true }, { event: "tool.diff" }],
+    });
+    // bounded command count and truncated output tail
+    a.record(id, { event: "turn.start" });
+    for (let i = 0; i < MOCK_TEST_COMMANDS + 2; i++) {
+      a.record(id, { event: "tool.end", command: `pnpm test ${i}`, output: "ok", ok: true });
+    }
+    a.record(id, end("done"));
+    const evs = (a.takeWork("s1").find((x) => x.kind === "test_lines")!.payload as { events: { command: string }[] }).events;
+    expect(evs).toHaveLength(MOCK_TEST_COMMANDS);
+    expect(evs[evs.length - 1].command).toBe(`pnpm test ${MOCK_TEST_COMMANDS + 1}`);
+    const long = "z".repeat(MOCK_TEST_OUTPUT + 50);
+    const trimmed = testCandidate({ event: "tool.end", command: "vitest run", output: `${long}TAIL`, ok: true })!;
+    expect(String(trimmed.output)).toHaveLength(MOCK_TEST_OUTPUT);
+    expect(String(trimmed.output).endsWith("TAIL")).toBe(true);
   });
 });

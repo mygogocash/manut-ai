@@ -3,12 +3,20 @@
 // record against a stand-in agent): 153h's markers with `local`, the replay, and `session.live`. The safety rule is the kept lane's: a
 // replayed ask is one card that nothing answers by itself, and only one press reaches the agent.
 import { beforeEach, expect, test, vi } from "vitest";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore, type BridgeLike, type HelpersAskItem, type ReachAskItem } from "../state/store";
 import { createSessions } from "./sessions";
-import { MockHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type SessionHost } from "./host";
+import { MockHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type OutboxKind, type OutboxReceipt, type SessionHost } from "./host";
+import { MockCore, type KeyStore } from "./mockCore";
 import type { SavedSession } from "../app/resume";
 import { setLang, t as tr } from "../i18n";
 import type { TurnNotice } from "./turnNotice";
+import { laneOf, resetLanes } from "../code/laneStore";
+import { resetHelpersAsks } from "../jobs/helperAsks";
+import { resetReachAsks } from "../jobs/reachAsks";
+import { createWorkflows } from "../workflows/runner";
+import { setWorkflowSettings } from "../workflows/settings";
+import type { WorkflowsHost } from "../workflows/host";
+import { sha256Hex } from "../runtime/http/sha256";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const SESSION = "11111111-2222-4333-8444-555555555555";
@@ -24,6 +32,9 @@ const ids = (effects: OutboxEffect[]) => effects.map((e) => e.id);
 
 beforeEach(() => {
   setLang("en");
+  resetLanes();
+  resetHelpersAsks();
+  resetReachAsks();
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 });
 
@@ -188,8 +199,8 @@ test("mid-ask: one card, nothing answers it by itself, and one press reaches the
 
 const reloadLines = (t: Awaited<ReturnType<typeof rig>>) => t.store.getState().chats["agent:s1"].items.filter((i) => i.kind === "system" && i.text === tr("ss.turnEndedReloading"));
 
-test("a turn that ended during the reload: its work is taken from the outbox once, the line shown, nothing else run", async () => {
-  // item 219: the core raised the turn's work as it ended; the replay is state only, and the page takes the work once it is live
+test("a turn that ended during the reload: its work is taken from the outbox once, no caveat line shown, nothing else run", async () => {
+  // item 219 / 219a: the core raised the turn's work as it ended; the replay is state only, and the page takes the work once it is live
   const end = { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ids(work(4)) };
   const t = await rig({ outbox: work(4), replay: marked([{ event: "turn.start" }, { event: "delta", text: "Done." }, { event: "message", id: "m1", text: "Done." }, end]) });
   await vi.waitFor(() => expect(t.done).toHaveLength(4));
@@ -197,7 +208,7 @@ test("a turn that ended during the reload: its work is taken from the outbox onc
   expect(chat.turn).toBeNull();
   expect(chat.lastTurn?.outcome).toBe("done");
   expect(t.takes).toEqual(["s1"]);
-  expect(reloadLines(t)).toHaveLength(1);
+  expect(reloadLines(t)).toHaveLength(0);
   // the turn no page heard end notifies here, once; the row says it finished
   expect(t.notify).toHaveBeenCalledTimes(1);
   expect(t.notify.mock.calls[0][0]).toMatchObject({ event: "turn.end", outcome: "done", bot: "agent:s1" });
@@ -212,7 +223,7 @@ test("a turn that ended during the reload: its work is taken from the outbox onc
   t.sinks.get(7)!({ event: "turn.end", outcome: "done", chat_seq: 9, outbox: ids(work(9)) });
   await vi.waitFor(() => expect(t.done).toHaveLength(8));
   expect(t.done.slice(4)).toEqual(ids(work(9)));
-  expect(reloadLines(t)).toHaveLength(1);
+  expect(reloadLines(t)).toHaveLength(0);
   expect(t.watch).toHaveBeenCalled();
 });
 
@@ -271,7 +282,7 @@ test("a turn end whose work the old page finished is replayed as state only", as
 });
 
 // Items 216b and 219 together: a turn that ended during the reload has both a notice in the core and work in the outbox. The
-// page works the end once and says so once, and the notification is the core's, so the outbox's late path adds no second one.
+// page works the end once, with no temporary reload caveat line, and the notification is the core's, so the outbox's late path adds no second one.
 test("a turn that ended during the reload with a notice in the core is worked once and told once, by the core's notice", async () => {
   const c = core({ 4: { outcome: "done", text: "Done." } });
   const t = await rig({ core: c, outbox: work(4), replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 4, notice: true, outbox: ids(work(4)) }]) });
@@ -279,14 +290,14 @@ test("a turn that ended during the reload with a notice in the core is worked on
   await vi.waitFor(() => expect(c.asked).toEqual([4]));
   await settle();
   expect(told(t.notify)).toEqual([expect.objectContaining({ text: "Done." })]);
-  expect(reloadLines(t)).toHaveLength(1);
+  expect(reloadLines(t)).toHaveLength(0);
 });
 
-test("a turn that was stopped during the reload is not marked finished and runs no title, but still says so once", async () => {
+test("a turn that was stopped during the reload is not marked finished and runs no title, with no caveat line", async () => {
   const t = await rig({ outbox: work(4, "interrupted"), replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "interrupted", chat_seq: 4, outbox: ids(work(4, "interrupted")) }]) });
   await vi.waitFor(() => expect(t.done).toHaveLength(3));
   expect(t.sessions.getState().unseen["s1"]).toBeUndefined();
-  expect(reloadLines(t)).toHaveLength(1);
+  expect(reloadLines(t)).toHaveLength(0);
   expect(t.notify).toHaveBeenCalledTimes(1);
 });
 
@@ -496,4 +507,402 @@ test("a refused close's drain draws an adopted chat again from its saved message
   sink({ event: "message", id: "m3", text: "newest", replay: true, daemon_event: "chat-7:2" });
   const texts = t.store.getState().chats["agent:s1"].messages.map((m) => m.text);
   expect(texts).toEqual(["start", "ok", "newer", "newest"]);
+});
+
+// ---- Item 219a: remaining turn-end follow-up effects in the core outbox ---------------------------------------------------
+
+const memStore = (): KeyStore => {
+  const map = new Map<string, string>();
+  return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+};
+
+/** Wire a `rig` with a real `MockCore` outbox (`post`, `take`, `settle`, `done`) so card and workflow outbox lifecycles run
+ *  through the exact same rules as Rust's `session_core/outbox.rs`. */
+async function outboxRig(
+  options: {
+    process?: KeyStore;
+    disk?: KeyStore;
+    replay?: ChatEvent[];
+    saved?: SavedSession[];
+    held?: HeldChat[];
+    missing?: boolean;
+    seed?: (mc: MockCore) => void;
+    beforeRestore?: (sessions: ReturnType<typeof createSessions>, store: ReturnType<typeof createStore>) => void;
+  } = {},
+) {
+  const process = options.process ?? memStore();
+  const disk = options.disk ?? memStore();
+  const mc = new MockCore(process, disk);
+  options.seed?.(mc);
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
+  const host: SessionHost = new MockHost(g);
+  const resets: (string[] | undefined)[] = [];
+  const sinks = new Map<number, (e: ChatEvent) => void>();
+  host.reset = async (keep?: string[]) => { resets.push(keep); };
+  host.chatList = async () => options.held ?? [{ id: 7, session: "s1", agent: "claude", exited: false }];
+  host.chatAdopt = async (id: number, _session: string, on: (e: ChatEvent) => void) => {
+    sinks.set(id, on);
+    on({ event: "session.kept", history_missing: options.missing === true, idle: false, adopted: true, local: true });
+    for (const e of options.replay ?? []) on(e);
+    on({ event: "session.live" });
+    return id;
+  };
+  const written: { id: number; input: ChatInput }[] = [];
+  host.chatInput = async (id: number, input: ChatInput) => { written.push({ id, input }); };
+  const posted: { session: string; turn: number; kind: OutboxKind; payload: unknown }[] = [];
+  const settled: { id: string; answer: string; receipt: OutboxReceipt }[] = [];
+  const done: string[] = [];
+  host.outboxTake = async (session: string, again?: boolean) => mc.takeWork(session, again);
+  host.outboxDone = async (ids: string[]) => {
+    done.push(...ids);
+    mc.doneWork(ids);
+  };
+  host.outboxPost = async (session: string, turn: number, kind: OutboxKind, outcome: string, payload?: unknown) => {
+    posted.push({ session, turn, kind, payload });
+    return mc.postWork(session, turn, kind, outcome, payload);
+  };
+  host.outboxSettle = async (id: string, commandId: string, answer: string) => {
+    const receipt = mc.settleWork(id, commandId, answer);
+    settled.push({ id, answer, receipt });
+    return receipt;
+  };
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  await sessions.loadAgents();
+  options.beforeRestore?.(sessions, store);
+  sessions.restore(options.saved ?? [saved()]);
+  await vi.waitFor(() => expect(resets).toHaveLength(1));
+  await settle();
+  return { process, disk, mc, host, sessions, store, sinks, written, posted, settled, done };
+}
+
+test("item 219a: test_lines restores lane test results and trailing stale change past the 16 MiB replay bound", async () => {
+  const tl: OutboxEffect = {
+    id: "s1:4:test_lines",
+    session: "s1",
+    turn: 4,
+    kind: "test_lines",
+    class: "reads",
+    outcome: "done",
+    state: "taken",
+    payload: {
+      events: [
+        { event: "tool.end", command: "pnpm test", output: "Tests  3 passed (3)", ok: true },
+        { event: "tool.diff" },
+      ],
+    },
+    answer: null,
+  };
+  const t = await rig({
+    missing: true,
+    outbox: [...work(4), tl],
+    replay: marked([{ event: "turn.end", outcome: "done", chat_seq: 4, outbox: ids([...work(4), tl]) }]),
+  });
+  await vi.waitFor(() => expect(t.done).toContain("s1:4:test_lines"));
+  const lane = laneOf("agent:s1");
+  expect(lane.run?.read).toEqual({ kind: "passed", passed: 3 });
+  expect(lane.changed).toBe(true);
+});
+
+test("item 219a: test_lines does not clobber a lane run already reconstructed from replay within 16 MiB", async () => {
+  const tl: OutboxEffect = {
+    id: "s1:4:test_lines",
+    session: "s1",
+    turn: 4,
+    kind: "test_lines",
+    class: "reads",
+    outcome: "done",
+    state: "taken",
+    payload: {
+      events: [{ event: "tool.end", command: "pnpm test", output: "Tests  9 passed (9)", ok: true }],
+    },
+    answer: null,
+  };
+  const t = await rig({
+    missing: false,
+    outbox: [...work(4), tl],
+    replay: marked([
+      { event: "turn.start" },
+      { event: "tool.end", command: "pnpm test", output: "Tests  1 passed (1)", ok: true },
+      { event: "tool.diff", files: [{ path: "src/a.ts" }] },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ids([...work(4), tl]) },
+    ]),
+  });
+  await vi.waitFor(() => expect(t.done).toContain("s1:4:test_lines"));
+  const lane = laneOf("agent:s1");
+  expect(lane.run?.read).toEqual({ kind: "passed", passed: 1 });
+  expect(lane.changed).toBe(true);
+});
+
+test("item 219a: Start helpers card survives reload via outbox, settles once, and never repeats when uncertain", async () => {
+  const lane = { name: "kit/qr", base: "main", dir: "/w/.manut/lanes/p/qr", worktree: "/w/.manut/lanes/p/qr" };
+  const helperMsg = `Sure.\n\n\`\`\`manut-helpers\n${JSON.stringify({ title: "Write tests", brief: "Add unit tests." })}\n\`\`\``;
+  const process = memStore();
+  const disk = memStore();
+
+  // Turn with a helper block ended during reload: Finished in outbox triggers fromTurnEnd -> outboxPost("start_helpers")
+  const t1 = await outboxRig({
+    process,
+    disk,
+    saved: [saved({ lane, helpers: true })],
+    seed: (mc) => {
+      mc.postWork("s1", 4, "finished", "done");
+    },
+    replay: marked([
+      { event: "turn.start" },
+      { event: "message", id: "m1", text: helperMsg, chat_seq: 3 },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ["s1:4:finished"] },
+    ]),
+  });
+  await vi.waitFor(() => expect(t1.posted.some((p) => p.kind === "start_helpers")).toBe(true));
+  await settle();
+  const cards1 = t1.store.getState().chats["agent:s1"].items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk");
+  expect(cards1).toHaveLength(1);
+  expect(cards1[0].id).toBe("s1:4:start_helpers");
+  expect(cards1[0].done).toBeUndefined();
+
+  // Reload while card is still open: shown again from outbox, never marked done until person settles once
+  resetHelpersAsks();
+  const t2 = await outboxRig({
+    process,
+    disk,
+    saved: [saved({ lane, helpers: true })],
+    replay: marked([
+      { event: "turn.start" },
+      { event: "message", id: "m1", text: helperMsg, chat_seq: 3 },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ["s1:4:finished"] },
+    ]),
+  });
+  await vi.waitFor(() =>
+    expect(t2.store.getState().chats["agent:s1"].items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk")).toHaveLength(1),
+  );
+  expect(t2.done).not.toContain("s1:4:start_helpers");
+  const approved: unknown[] = [];
+  t2.sessions.whenHelperRoundApproved((r) => approved.push(r));
+  const [a1, a2] = await Promise.all([
+    t2.sessions.answerHelpers("s1", "s1:4:start_helpers", true),
+    t2.sessions.answerHelpers("s1", "s1:4:start_helpers", true),
+  ]);
+  expect([a1.ok, a2.ok].filter(Boolean)).toHaveLength(1);
+  expect(approved).toHaveLength(1);
+  expect(t2.done).toContain("s1:4:start_helpers");
+
+  // Uncertain card (settled before reload, carry-out interrupted): shows collapsed settled without ever approving a round
+  resetHelpersAsks();
+  const p3 = memStore();
+  const d3 = memStore();
+  const prev = new MockCore(p3, d3);
+  prev.postWork("s1", 6, "start_helpers", "done", { ask: { ...cards1[0].ask, id: "s1:6:start_helpers" } });
+  prev.settleWork("s1:6:start_helpers", "cmd-old", "start");
+  const approved3: unknown[] = [];
+  const t3 = await outboxRig({
+    process: p3,
+    disk: d3,
+    saved: [saved({ lane, helpers: true })],
+    beforeRestore: (ss) => ss.whenHelperRoundApproved((r) => approved3.push(r)),
+    replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 6, outbox: [] }]),
+  });
+  await vi.waitFor(() => expect(t3.done).toContain("s1:6:start_helpers"));
+  const cards3 = t3.store.getState().chats["agent:s1"].items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk");
+  expect(cards3).toHaveLength(1);
+  expect(cards3[0].done).toBe("gone");
+  expect(approved3).toEqual([]);
+});
+
+test("item 219a: Kit reach card survives reload via outbox, settles once, and uncertain yes never re-sends", async () => {
+  const reachEntry = { n: 1, ref: { kind: "session" as const, id: "s2" }, link: "link-s2", title: "Target", scope: {} };
+  const reachMsg = `Sending.\n\n\`\`\`manut-send\n${JSON.stringify({ chat: "Target", message: "Ship it" })}\n\`\`\``;
+  const s1Saved = saved({ id: "s1", reach: [reachEntry] });
+  const s2Saved = saved({ id: "s2", linkId: "link-s2", cwd: "/w/other" });
+  const heldBoth: HeldChat[] = [
+    { id: 7, session: "s1", agent: "claude", exited: false },
+    { id: 8, session: "s2", agent: "claude", exited: false },
+  ];
+  const process = memStore();
+  const disk = memStore();
+
+  // Turn with a reach block ended during reload -> posted to outbox and shown
+  const t1 = await outboxRig({
+    process,
+    disk,
+    saved: [s1Saved, s2Saved],
+    held: heldBoth,
+    seed: (mc) => {
+      mc.postWork("s1", 4, "finished", "done");
+    },
+    replay: marked([
+      { event: "turn.start" },
+      { event: "message", id: "m1", text: reachMsg, chat_seq: 3 },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ["s1:4:finished"] },
+    ]),
+  });
+  await vi.waitFor(() => expect(t1.posted.some((p) => p.kind === "reach")).toBe(true));
+  await settle();
+  const cards1 = t1.store.getState().chats["agent:s1"].items.filter((i): i is ReachAskItem => i.kind === "reachAsk");
+  expect(cards1).toHaveLength(1);
+  expect(cards1[0].id).toBe("s1:4:reach");
+
+  // Reload before decision: card returns open; concurrent presses settle once and route message once
+  resetReachAsks();
+  const t2 = await outboxRig({
+    process,
+    disk,
+    saved: [s1Saved, s2Saved],
+    held: heldBoth,
+    replay: marked([
+      { event: "turn.start" },
+      { event: "message", id: "m1", text: reachMsg, chat_seq: 3 },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ["s1:4:finished"] },
+    ]),
+  });
+  await vi.waitFor(() =>
+    expect(t2.store.getState().chats["agent:s1"].items.filter((i): i is ReachAskItem => i.kind === "reachAsk")).toHaveLength(1),
+  );
+  expect(t2.done).not.toContain("s1:4:reach");
+  const [r1, r2] = await Promise.all([
+    t2.sessions.answerReach("s1", "s1:4:reach", true),
+    t2.sessions.answerReach("s1", "s1:4:reach", true),
+  ]);
+  expect([r1.ok, r2.ok].filter(Boolean)).toHaveLength(1);
+  expect(t2.done).toContain("s1:4:reach");
+  const sentToTarget = t2.written.filter((w) => w.id === 8 && w.input.kind === "send");
+  expect(sentToTarget).toHaveLength(1);
+
+  // Uncertain yes (settled before reload, carry-out interrupted): shows settled error and never sends again
+  resetReachAsks();
+  const p3 = memStore();
+  const d3 = memStore();
+  const prev = new MockCore(p3, d3);
+  prev.postWork("s1", 6, "reach", "done", { ask: { ...cards1[0].ask, id: "s1:6:reach" } });
+  prev.settleWork("s1:6:reach", "cmd-old", "yes");
+  const t3 = await outboxRig({
+    process: p3,
+    disk: d3,
+    saved: [s1Saved, s2Saved],
+    held: heldBoth,
+    replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 6, outbox: [] }]),
+  });
+  await vi.waitFor(() => expect(t3.done).toContain("s1:6:reach"));
+  const cards3 = t3.store.getState().chats["agent:s1"].items.filter((i): i is ReachAskItem => i.kind === "reachAsk");
+  expect(cards3).toHaveLength(1);
+  expect(cards3[0]).toMatchObject({ done: "yes", error: tr("reach.notSent") });
+  expect(t3.written.filter((w) => w.id === 8)).toEqual([]);
+});
+
+test("item 219a: workflow_step runs once via outbox, uncertain stops resume_unsure, deferred taken waits for check, late end advances", async () => {
+  const wfObj = {
+    name: "Nightly",
+    project: "/w/project",
+    agent: "claude",
+    steps: [
+      "Step 1",
+      { if: "ALL GREEN", yes: 3, no: 4 },
+      "Step 3 green",
+      "Step 4 red",
+    ],
+  };
+  const wfText = JSON.stringify(wfObj);
+  const digest = sha256Hex(wfText);
+  const wfHost = (): WorkflowsHost => ({
+    kind: "mock",
+    read: async () => ({ path: "/w/.manut/workflows", state: "ok", more: 0, files: [{ name: "nightly.json", text: wfText }] }),
+    allowed: async () => ({ "nightly.json": { digest, project: "/w/project", at: 1 } }),
+    allow: async () => ({ ok: true }),
+    disallow: async () => {},
+    project: async () => ({ real: "/w/project" }),
+    folder: async () => "/w/.manut/workflows",
+    write: async () => ({ ok: true, path: "/w/.manut/workflows/nightly.json" }),
+    replace: async () => ({ ok: true, path: "/w/.manut/workflows/nightly.json" }),
+    remove: async () => ({ ok: true }),
+    rename: async () => ({ ok: true, path: "/w/.manut/workflows/nightly.json" }),
+  });
+  const installStorage = (run: Record<string, unknown>) => {
+    const map = new Map<string, string>([["manut.workflows.runs", JSON.stringify([run])]]);
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+      removeItem: (k: string) => void map.delete(k),
+    };
+    setWorkflowSettings({ on: true });
+  };
+
+  // 1) Uncertain workflow_step after reload -> stops run with resume_unsure, marks done, never sends step again
+  installStorage({ id: "r-unsure", file: "nightly.json", name: "Nightly", by: "person", at: 1, steps: 4, reached: 1, done: 1, state: "running", session: "s1", digest });
+  const p1 = memStore();
+  const d1 = memStore();
+  const prev1 = new MockCore(p1, d1);
+  prev1.postWork("s1", 4, "workflow_step", "done", { run: "r-unsure", file: "nightly.json", step: 2, text: "Step 3 green" });
+  prev1.takeWork("s1"); // claimed by old page before reload -> becomes uncertain on new page
+  const t1 = await outboxRig({
+    process: p1,
+    disk: d1,
+    saved: [saved({ workflow: "Nightly" })],
+    replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 4, outbox: [] }]),
+  });
+  const wf1 = createWorkflows({ sessions: () => t1.sessions, store: () => t1.store, host: wfHost() });
+  wf1.start();
+  try {
+    await vi.waitFor(() => expect(wf1.getState().runs[0]).toMatchObject({ id: "r-unsure", state: "stopped", why: "resume_unsure" }));
+    await vi.waitFor(() => expect(t1.done).toContain("s1:4:workflow_step"));
+    expect(t1.written.filter((w) => w.input.kind === "send")).toEqual([]);
+  } finally {
+    wf1.stop();
+  }
+
+  // 2) Deferred taken workflow_step (posted before reload, never taken before reload) -> waits for resumeLeftovers then sends once + marks done
+  const p2 = memStore();
+  const d2 = memStore();
+  const prev2 = new MockCore(p2, d2);
+  prev2.postWork("s1", 4, "workflow_step", "done", { run: "r-defer", file: "nightly.json", step: 1, text: "Step 2 deferred" });
+  const wf2Obj = { name: "Nightly", project: "/w/project", agent: "claude", steps: ["Step 1", "Step 2 deferred"] };
+  const wf2Text = JSON.stringify(wf2Obj);
+  const wf2Digest = sha256Hex(wf2Text);
+  installStorage({ id: "r-defer", file: "nightly.json", name: "Nightly", by: "person", at: 1, steps: 2, reached: 1, done: 1, state: "running", session: "s1", digest: wf2Digest });
+  const t2 = await outboxRig({
+    process: p2,
+    disk: d2,
+    saved: [saved({ workflow: "Nightly" })],
+    replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 4, outbox: [] }]),
+  });
+  const wf2 = createWorkflows({
+    sessions: () => t2.sessions,
+    store: () => t2.store,
+    host: { ...wfHost(), read: async () => ({ path: "/w/.manut/workflows", state: "ok", more: 0, files: [{ name: "nightly.json", text: wf2Text }] }), allowed: async () => ({ "nightly.json": { digest: wf2Digest, project: "/w/project", at: 1 } }) },
+  });
+  wf2.start();
+  try {
+    await vi.waitFor(() => expect(t2.written.filter((w) => w.input.kind === "send")).toHaveLength(1));
+    expect(t2.written[0].input).toMatchObject({ kind: "send", text: "Step 2 deferred" });
+    await vi.waitFor(() => expect(t2.done).toContain("s1:4:workflow_step"));
+  } finally {
+    wf2.stop();
+  }
+
+  // 3) Turn that ended during reload (`Finished` in outbox) -> advances past `if` using replayed answer, posts workflow_step once, sends matching branch
+  installStorage({ id: "r-late", file: "nightly.json", name: "Nightly", by: "person", at: 1, steps: 4, reached: 1, done: 0, state: "running", session: "s1", digest });
+  const p3 = memStore();
+  const d3 = memStore();
+  const t3 = await outboxRig({
+    process: p3,
+    disk: d3,
+    saved: [saved({ workflow: "Nightly" })],
+    seed: (mc) => {
+      mc.postWork("s1", 4, "finished", "done");
+    },
+    replay: marked([
+      { event: "turn.start" },
+      { event: "message", id: "m1", text: "ALL GREEN", chat_seq: 3 },
+      { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ["s1:4:finished"] },
+    ]),
+  });
+  const wf3 = createWorkflows({ sessions: () => t3.sessions, store: () => t3.store, host: wfHost() });
+  wf3.start();
+  try {
+    await vi.waitFor(() => expect(t3.written.filter((w) => w.input.kind === "send")).toHaveLength(1));
+    expect(t3.written[0].input).toMatchObject({ kind: "send", text: "Step 3 green" });
+    expect(t3.posted.some((p) => p.kind === "workflow_step")).toBe(true);
+    await vi.waitFor(() => expect(t3.done).toContain("s1:4:workflow_step"));
+  } finally {
+    wf3.stop();
+  }
 });
