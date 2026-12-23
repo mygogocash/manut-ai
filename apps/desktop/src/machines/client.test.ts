@@ -43,7 +43,7 @@ it("new entries inherit hidden/offline state; the window's events stop polling a
     s.clock.advance(5_000); await settle();
     expect(s.sent.some((m) => m.t === "list")).toBe(true);
     nav.onLine = false; win.dispatchEvent(new Event("offline"));
-    expect(client.entries[0]!.remote.may("start")).toBe(false);
-    expect(client.entries[0]!.remote.view).toMatchObject({ link: "down", down: "offline" });
+    expect(client.entries[0].remote.may("start")).toBe(false);
+    expect(client.entries[0].remote.view).toMatchObject({ link: "down", down: "offline" });
   } finally { s.machines.dispose(); }
 });

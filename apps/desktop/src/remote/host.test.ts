@@ -89,7 +89,7 @@ describe("sessions", () => {
     socket.send(hello);
     await waitFor(() => frames.length === 1);
     // The phone cannot check the Mac's proof with the wrong K, and a made-up finish closes the stream on the Mac.
-    await expect(handshake.receiveWelcome(frames[0]!)).rejects.toThrow();
+    await expect(handshake.receiveWelcome(frames[0])).rejects.toThrow();
     socket.send(Uint8Array.of(0x22, 0x01, ...new Uint8Array(32)));
     await waitFor(() => closed);
     expect(h.remote.snapshot().phones[0]?.connected).toBe(false);
@@ -210,7 +210,7 @@ describe("a phone's level (item 108b)", () => {
     const persist = h.keyring.setLevel;
     h.keyring.setLevel = async (deviceId, grant) => { await held; await persist(deviceId, grant); };
     const shown: string[] = [];
-    const unsubscribe = h.remote.subscribe((s) => shown.push((s.phones[0]!.pendingGrant ?? s.phones[0]!.grant).level));
+    const unsubscribe = h.remote.subscribe((s) => shown.push((s.phones[0].pendingGrant ?? s.phones[0].grant).level));
     const widening = h.remote.setLevel(id, "answer");
     await settle(1);
     expect(shown.at(-1)).toBe("answer");
@@ -406,7 +406,7 @@ describe("the Tailscale road (item 78f-2b)", () => {
     expect(d.calls).toEqual([]);
     await turnOn(h);
     await pairPhone(h);
-    const phoneId = h.remote.snapshot().phones[0]!.id;
+    const phoneId = h.remote.snapshot().phones[0].id;
     expect(await h.remote.turnTailscaleOn()).toBe(true);
     expect(h.remote.snapshot().tailscale).toEqual({ state: "on", name: "mac.tail1234.ts.net", port: 47100 });
     expect(d.calls[0]).toBe("on host https://dev.manut.xyz");
@@ -439,10 +439,10 @@ describe("the Tailscale road (item 78f-2b)", () => {
     await settle();
     expect(answers).toHaveLength(2);
     // The first start fails late: the newer start's door stays, and its state with it.
-    answers[0]!.reject(new Error("Tailscale is not ready on this Mac"));
+    answers[0].reject(new Error("Tailscale is not ready on this Mac"));
     expect(await first).toBe(false);
     expect(h.remote.snapshot().tailscale).toEqual({ state: "starting" });
-    answers[1]!.resolve({ name: "mac.tail1234.ts.net", port: 47100 });
+    answers[1].resolve({ name: "mac.tail1234.ts.net", port: 47100 });
     expect(await second).toBe(true);
     expect(h.remote.snapshot().tailscale).toEqual({ state: "on", name: "mac.tail1234.ts.net", port: 47100 });
 
@@ -453,10 +453,10 @@ describe("the Tailscale road (item 78f-2b)", () => {
     h.remote.turnTailscaleOff();
     const fourth = h.remote.turnTailscaleOn();
     await settle();
-    answers[2]!.resolve({ name: "old.tail1234.ts.net", port: 47100 });
+    answers[2].resolve({ name: "old.tail1234.ts.net", port: 47100 });
     expect(await third).toBe(false);
     expect(h.remote.snapshot().tailscale).toEqual({ state: "starting" });
-    answers[3]!.resolve({ name: "mac.tail1234.ts.net", port: 47100 });
+    answers[3].resolve({ name: "mac.tail1234.ts.net", port: 47100 });
     expect(await fourth).toBe(true);
   });
 
@@ -516,12 +516,12 @@ describe("a door's session the shell holds (item 206g)", () => {
     const h = macHarness({ door: d.shell });
     await turnOn(h);
     await pairPhone(h);
-    device = h.remote.snapshot().phones[0]!.id;
+    device = h.remote.snapshot().phones[0].id;
     expect(await h.remote.turnTailscaleOn()).toBe(true);
     // The road message goes to the phone at once, sealed in the shell for exactly that session, and again once the road is on.
     await waitFor(() => d.sent.length >= 2);
     expect(d.sent.map((m) => [m.stream, m.session, m.message.t])).toEqual([[31, 5, "road"], [31, 5, "road"]]);
-    expect(d.sent[1]!.message).toEqual({ t: "road", name: "mac.tail1234.ts.net", port: 47100 });
+    expect(d.sent[1].message).toEqual({ t: "road", name: "mac.tail1234.ts.net", port: 47100 });
     // A whole message from the phone is answered on the same session.
     d.emit({ t: "message", stream: 31, message: btoa(JSON.stringify({ t: "status", id: 7 })) });
     await waitFor(() => d.sent.some((m) => m.message.id === 7));
@@ -777,7 +777,7 @@ describe("webhook addresses (item 109)", () => {
     h.remote.hookRoad().confirm(A, kept);
     await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 1);
     expect(h.remote.snapshot().unreadableHooks).toEqual([B]);
-    expect(h.relay.sent("hook")[0]!.ask).toBe(kept);
+    expect(h.relay.sent("hook")[0].ask).toBe(kept);
     expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: kept }]);
     // nothing was kept in time since, so a second confirm of that version sends nothing
     h.remote.hookRoad().confirm(A, kept);
@@ -873,9 +873,9 @@ describe("webhook addresses (item 109)", () => {
     h.relay.tellMac({ t: "hook", v: 1, id: A });
     expect(await waiting).toBe("kept");
     // and the page's confirm then names the version this Mac asked with, which such a relay ignores
-    h.remote.hookRoad().confirm(A, h.relay.sent("hook")[0]!.ask as string);
+    h.remote.hookRoad().confirm(A, h.relay.sent("hook")[0].ask as string);
     await waitFor(() => h.relay.sent("confirm").length === 1);
-    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: h.relay.sent("hook")[0]!.ask }]);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A, ask: h.relay.sent("hook")[0].ask }]);
   });
 
   it("sends a confirm nobody acknowledged with its own version, so it never settles a newer secret (CodeRabbit on #161)", async () => {
@@ -885,11 +885,11 @@ describe("webhook addresses (item 109)", () => {
     h.relay.answerConfirms = false;
     await turnOn(h);
     expect(await h.remote.keepHook(A, "github", SECRET)).toBe("kept");
-    const first = h.relay.sent("hook")[0]!.ask as string;
+    const first = h.relay.sent("hook")[0].ask as string;
     h.remote.hookRoad().confirm(A, first);
     // a newer secret is kept before the relay acknowledged the confirm of the first, which goes again just before it
     expect(await h.remote.keepHook(A, "github", "test-only-hook-secret-abcdefghij")).toBe("kept");
-    const newer = h.relay.sent("hook")[1]!.ask as string;
+    const newer = h.relay.sent("hook")[1].ask as string;
     // at the next ready the confirm goes again, naming the first version: acknowledged, it settles nothing, and the card
     // goes on asking until the page confirms the newer one
     h.relay.answerConfirms = true;

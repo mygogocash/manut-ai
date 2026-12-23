@@ -15,7 +15,6 @@ import { elapsed } from "../app/time";
 import { useClock } from "../app/clock";
 import { revealHidden } from "../lib/secrets";
 import { AgentMark } from "../sessions/AgentMark";
-import type { AgentId } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { getStore, asksIn, selectAsks, useStore } from "../state/store";
 import { Progress, Spinner } from "../ui";
@@ -171,7 +170,7 @@ export function HelperRunView({ rows, atOnce, now, onOpen, onAnswer, onStop, onS
         {rows.map((r) => (
           <div key={r.index} className={`sa-row hr-row s-${r.state}`} data-testid="helper-run-row" data-state={r.state} data-index={r.index}>
             <span className="sa-mark" aria-hidden="true">
-              <AgentMark agent={r.agent as AgentId} size={12} />
+              <AgentMark agent={r.agent} size={12} />
             </span>
             <span className="sa-main">
               <span className="hr-top">

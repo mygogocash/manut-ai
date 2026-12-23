@@ -279,7 +279,7 @@ describe("RoutineDraftPanel (#1126)", () => {
       await Promise.resolve();
     });
     expect(seen).toHaveLength(2);
-    expect(seen[0]!.createId).toBe("cid-1");
+    expect(seen[0].createId).toBe("cid-1");
     expect(seen[1]).toEqual(seen[0]);
 
     // 3. Close and reopen the panel for the same workspace + job: fields stay locked and Save resends the EXACT SAME createId and body.
@@ -323,7 +323,7 @@ describe("RoutineDraftPanel (#1126)", () => {
       q("routine-draft-save")!.click();
     });
     expect(seen).toHaveLength(1);
-    expect(seen[0]!.createId).toBe("cid-unmount-1");
+    expect(seen[0].createId).toBe("cid-unmount-1");
 
     // Unmount mid-request, then lose the response while unmounted.
     act(() => root.render(null));
@@ -408,7 +408,7 @@ describe("RoutineDraftPanel (#1126)", () => {
     });
     expect(seen).toHaveLength(2);
     expect(seen[1]).toEqual(seen[0]);
-    expect(seen[1]!.createId).toBe("cid-exact-1");
+    expect(seen[1].createId).toBe("cid-exact-1");
     expect(q("routine-draft-confirm")).not.toBeNull();
   });
 

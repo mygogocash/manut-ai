@@ -53,7 +53,7 @@ export function PluginLoad({ bot, plugin, load, compact = false, testId = "plug-
       if (r.load === "failed") setSt({ load: "failed", why: r.line ?? "" });
       else setSt({ load: r.load });
     } catch (e) {
-      setSt({ load: "failed", why: typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e) });
+      setSt({ load: "failed", why: typeof e === "object" && e && "message" in e ? String((e).message) : String(e) });
     }
   };
   return (

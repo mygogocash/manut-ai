@@ -533,7 +533,7 @@ async function taskRequests(env: Pick<TenantDataEnv, "TASK">, tenant: string, ta
       await response.body?.cancel();
       return undefined;
     }
-    return ((await response.json()) as { requests: { record: ApprovalRecord; standing: Standing }[] }).requests;
+    return (await response.json<{ requests: { record: ApprovalRecord; standing: Standing }[] }>()).requests;
   } catch {
     return undefined;
   }

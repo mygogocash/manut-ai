@@ -494,7 +494,7 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
 
   it("reads the list again after a change whose end it cannot tell, and never says it was done", async () => {
     for (const what of ["remember", "confirm", "correct", "forget"] as const) {
-      const step = await memoryDo(refuses("unavailable", "No reply from the API. Checking whether it changed."), facts, { what, text: "x", fact: "f1" } as never);
+      const step = await memoryDo(refuses("unavailable", "No reply from the API. Checking whether it changed."), facts, { what, text: "x", fact: "f1" });
       expect(step.facts, what).toEqual(facts);
       expect(step.action, what).toEqual({ type: "failed", message: "No reply from the API. Checking whether it changed." });
       expect(step.reread, what).toBe(true);

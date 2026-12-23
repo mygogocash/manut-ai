@@ -127,7 +127,7 @@ describe("the composer clears only an unchanged draft (#571)", () => {
   it("keeps words typed after the send began even when they were typed back to the sent ones", async () => {
     let finish: (went: boolean) => void = () => undefined;
     render(<Composer label="Message" sendLabel="Send" locked={false} send={() => new Promise<boolean>((go) => (finish = go))} />);
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
     fireEvent.change(box, { target: { value: "A" } });
     fireEvent.click(screen.getByTestId("chat-send"));
     fireEvent.change(box, { target: { value: "B" } });
@@ -139,7 +139,7 @@ describe("the composer clears only an unchanged draft (#571)", () => {
   it("still clears a draft nobody touched", async () => {
     let finish: (went: boolean) => void = () => undefined;
     render(<Composer label="Message" sendLabel="Send" locked={false} send={() => new Promise<boolean>((go) => (finish = go))} />);
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
     fireEvent.change(box, { target: { value: "A" } });
     fireEvent.click(screen.getByTestId("chat-send"));
     await act(async () => finish(true));

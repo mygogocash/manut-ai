@@ -253,7 +253,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         : undefined,
     [takesFiles, rec.agent, rec.id, label],
   );
-  const commands = ss.live[rec.id]?.commands?.length ? ss.live[rec.id]!.commands : undefined;
+  const commands = ss.live[rec.id]?.commands?.length ? ss.live[rec.id].commands : undefined;
   // the agent's predicted next message, when the person turned suggestions on and this agent can give one (lib/suggest.ts)
   const suggestion = useSuggestion(chatKey);
   const limitOffer = useLimitOffer(chatKey, rec);
@@ -1268,7 +1268,7 @@ export function SessionView() {
           </span>
         </span>
         {/* the branch is the code's and goes in the owner's view; the lane's state, which is Kit's, stays */}
-        {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
+        {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
         {/* when the owner's preview pane is hidden or unavailable, a live preview's state and Stop still show in the header */}
         {ownerHead && (
@@ -1286,7 +1286,7 @@ export function SessionView() {
         {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
         {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
-            {lane && showChat && <LaneViewSwitch key={chatKey!} laneId={rec.id} chatKey={chatKey!} laneDir={rec.lane?.dir || null} />}
+            {lane && showChat && <LaneViewSwitch key={chatKey} laneId={rec.id} chatKey={chatKey} laneDir={rec.lane?.dir || null} />}
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}
@@ -1336,7 +1336,7 @@ export function SessionView() {
             lane ? (
               <LaneSplit
                 rec={rec}
-                chatKey={chatKey!}
+                chatKey={chatKey}
                 chat={c}
                 slot={stepSlot}
                 view={codeView}
@@ -1344,7 +1344,7 @@ export function SessionView() {
                 onAwayPreviewFocus={() => focusTerminalAwayFallback(ownerPreviewToggleRef.current)}
               />
             ) : (
-              <ChatPane rec={rec} chatKey={chatKey!} />
+              <ChatPane rec={rec} chatKey={chatKey} />
             )
           ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
             <TerminalIdle rec={rec} />

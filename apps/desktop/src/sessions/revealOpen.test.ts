@@ -13,7 +13,7 @@ const bridgeStub = (): BridgeLike => ({
   connect: async () => undefined,
   onAny: () => () => {},
   onStatus: () => () => {},
-  request: (async () => ({})) as BridgeLike["request"],
+  request: (async () => ({})),
 });
 
 /** A New session that never started, in `cwd`: the plainest row a store can list. */

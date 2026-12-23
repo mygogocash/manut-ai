@@ -36,7 +36,7 @@ function mac(options: { chats?: FakeChats; grant?: Grant | undefined; core?: Cor
     ...(options.core ? { core: options.core } : {}),
   });
   let id = 0;
-  const send = async (message: Record<string, unknown>) => (await server.handle(PHONE, encode({ ...message, id: ++id })))[0]!;
+  const send = async (message: Record<string, unknown>) => (await server.handle(PHONE, encode({ ...message, id: ++id })))[0];
   return { chats, server, send, pushed, seen, grants };
 }
 
@@ -57,7 +57,7 @@ describe("the Mac's search (item 348b)", () => {
       ["kit", "message", "k2", 1_800_000_500],
       ["buddy", "message", "m1", 1_800_000_000],
     ]);
-    expect(found.hits[1]!.snippet).toBe(PLAIN.message);
+    expect(found.hits[1].snippet).toBe(PLAIN.message);
     // The open question and approval come before Kit's newer message that also matches, each marked waiting.
     const sale = readFound(await send({ t: "search", q: "SALE" }))!;
     expect(sale.hits.map((h) => [h.kind, h.ref, h.waiting ?? false])).toEqual([
@@ -82,9 +82,9 @@ describe("the Mac's search (item 348b)", () => {
     const { send } = mac({ chats });
     const tonight = readFound(await send({ t: "search", q: "tonight" }))!;
     expect(tonight.hits).toHaveLength(1);
-    expect(tonight.hits[0]!.snippet).not.toContain(TOKEN);
-    expect(tonight.hits[0]!.snippet).not.toContain("0123456789abcdef");
-    expect(tonight.hits[0]!.snippet).toContain("tonight");
+    expect(tonight.hits[0].snippet).not.toContain(TOKEN);
+    expect(tonight.hits[0].snippet).not.toContain("0123456789abcdef");
+    expect(tonight.hits[0].snippet).toContain("tonight");
     expect(readFound(await send({ t: "search", q: TOKEN }))!.hits).toEqual([]);
     expect(readFound(await send({ t: "search", q: "0123456789abcdefABCDEF" }))!.hits).toEqual([]);
   });

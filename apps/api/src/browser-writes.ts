@@ -338,7 +338,7 @@ async function readRequest(env: Pick<TenantDataEnv, "TASK">, tenant: string, tas
       await response.body?.cancel();
       return undefined;
     }
-    return (await response.json()) as StoredRequest;
+    return await response.json<StoredRequest>();
   } catch {
     return undefined;
   }

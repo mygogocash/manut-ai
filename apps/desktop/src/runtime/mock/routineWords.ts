@@ -71,7 +71,7 @@ function triggerOf(words: string): Trigger | null {
     // with (CodeRabbit on #964). Only the words before "until" can give the start, so a later "at 9pm" is not the night's start.
     const end = /\b(?:until|till)\s+(\d[\d:]*(?:\s*(?:am|pm)\b)?)/.exec(words);
     if (end) {
-      const shape = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(end[1]!);
+      const shape = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(end[1]);
       const to = shape ? timeOf(`at ${end[1]}`) : null;
       if (!to) return null;
       const before = words.slice(0, end.index);

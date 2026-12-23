@@ -44,7 +44,7 @@ export function parseCodePreferences(raw: string | null): Pick<Snapshot, "projec
   try { prefs = JSON.parse(raw ?? "{}") ?? {}; } catch { /* An unreadable preference chooses nothing. */ }
   return {
     project: typeof prefs.project === "string" && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(prefs.project) ? prefs.project : null,
-    agent: typeof prefs.agent === "string" && asksFirst(prefs.agent as AgentId) ? prefs.agent as AgentId : null,
+    agent: typeof prefs.agent === "string" && asksFirst(prefs.agent) ? prefs.agent : null,
   };
 }
 
@@ -72,14 +72,14 @@ export const chooseCodeProject = (project: string): void => put({ project });
 
 /** Check again at the press, so a stale or fabricated NO_ASKS row cannot become the preferred agent. */
 export function chooseCodeAgent(id: string, offered: readonly ProviderView[]): void {
-  if (visitAgents(offered).some((v) => v.id === id)) put({ agent: id as AgentId });
+  if (visitAgents(offered).some((v) => v.id === id)) put({ agent: id });
 }
 
 export function chooseCodeLevel(root: string, level: KitLevel): void {
   if (root) updateKitProjects((p) => setLevel(p, root, level));
 }
 
-export const visitAgents = (views: readonly ProviderView[]): ProviderView[] => views.filter((v) => asksFirst(v.id as AgentId));
+export const visitAgents = (views: readonly ProviderView[]): ProviderView[] => views.filter((v) => asksFirst(v.id));
 
 export interface VisitProviders { views: ProviderView[]; signins: Record<string, SignIn> }
 

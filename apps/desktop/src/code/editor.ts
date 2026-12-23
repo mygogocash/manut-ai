@@ -203,7 +203,7 @@ export function useEditorChoice(host: EditorHost, folder?: string | null): Edito
 
 /** The app's own words for why an open failed. The shell's text is for its log, not for the person. */
 export function editorWhy(e: unknown): string {
-  const text = typeof e === "string" ? e : e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : "";
+  const text = typeof e === "string" ? e : e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e).message) : "";
   if (/not there/i.test(text)) return t("editor.fail.gone");
   if (/not a folder/i.test(text)) return t("editor.fail.folder");
   if (/not installed|not an editor|no editor/i.test(text)) return t("editor.fail.missing");

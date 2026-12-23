@@ -193,7 +193,7 @@ describe("deleting the account", () => {
   it("asks for every owned workspace's exact name, and only then can Delete be pressed", async () => {
     const { api, sent } = host();
     await draw(api);
-    const button = screen.getByTestId("account-delete") as HTMLButtonElement;
+    const button = screen.getByTestId<HTMLButtonElement>("account-delete");
     expect(button.disabled).toBe(true);
     typeName("Northlight Studio", "Northlight Studio");
     expect(button.disabled).toBe(true);

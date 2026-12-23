@@ -21,11 +21,11 @@ const EXEMPT: Record<string, string> = {
 /** The size in px a font-size or font declaration sets, as a literal or as a `--fs-N` step of the scale; null if neither. */
 function size(prop: string, value: string): number | null {
   const step = /var\(--fs-(\d+)(?:-(\d))?\)/.exec(value);
-  if ((prop === "font-size" || prop === "font") && step) return Number.parseFloat(step[2] ? `${step[1]}.${step[2]}` : step[1]!);
+  if ((prop === "font-size" || prop === "font") && step) return Number.parseFloat(step[2] ? `${step[1]}.${step[2]}` : step[1]);
   if (prop === "font-size") return /^([\d.]+)px(?:\s*!important)?$/i.test(value.trim()) ? Number.parseFloat(value) : null;
   if (prop === "font") {
     const m = /(?:^|\s)([\d.]+)px(?:\/|\s|$)/.exec(value);
-    return m ? Number.parseFloat(m[1]!) : null;
+    return m ? Number.parseFloat(m[1]) : null;
   }
   return null;
 }

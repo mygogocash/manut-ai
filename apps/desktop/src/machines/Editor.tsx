@@ -20,7 +20,7 @@ export function MachineEditorPanel({ remote, name, chat }: { remote: MacRemote; 
   const editors = remote.editors();
   if (view.phase !== "paired" || !editors.length) return null;
   // The person's pick while the machine still has it; otherwise the first it names, in 107's order.
-  const chosen = editor !== "" && editors.includes(editor) ? editor : editors[0]!;
+  const chosen = editor !== "" && editors.includes(editor) ? editor : editors[0];
   const projects = view.projects;
   const target = chat !== undefined ? { chat } : projects.some((p) => p.id === project) ? { project } : projects[0] ? { project: projects[0].id } : null;
   const busy = view.operation.busy || !!view.operation.confirm;

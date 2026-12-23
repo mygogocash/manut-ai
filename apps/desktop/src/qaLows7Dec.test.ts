@@ -44,7 +44,7 @@ describe("Practice's sample team", () => {
     expect(members.map((b) => b.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-5"]);
     expect(PROVIDERS).toEqual([{ slug: "anthropic", name: "Anthropic", models: ["claude-sonnet-5-5", "claude-opus-5-5"] }]);
     expect(JSON.stringify([BOT_SEED, PROVIDERS])).not.toMatch(/demo|mock/i);
-    for (const b of members) expect(PROVIDERS[0]!.models).toContain(b.model);
+    for (const b of members) expect(PROVIDERS[0].models).toContain(b.model);
   });
 });
 

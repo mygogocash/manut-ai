@@ -59,7 +59,7 @@ it("is not offered when the machine names no editor for this connection", () => 
 
 it("offers only the editors the machine named, by their own names", () => {
   const s = stand("agent:fix-cart");
-  const pick = byId(s.draw(), "machine-editor-pick")[0]!;
+  const pick = byId(s.draw(), "machine-editor-pick")[0];
   expect(elements(pick.props.children).map((o) => [o.props.value, text(o)])).toEqual([["vscode", "VS Code"], ["zed", "Zed"]]);
   // a chat's card names no project
   expect(byId(s.draw(), "machine-editor-project")).toEqual([]);
@@ -67,7 +67,7 @@ it("offers only the editors the machine named, by their own names", () => {
 
 it("opens the chat's lane in the picked editor, and says where it opened", async () => {
   const s = stand("agent:fix-cart");
-  byId(s.draw(), "machine-editor-pick")[0]!.props.onChange({ target: { value: "zed" } });
+  byId(s.draw(), "machine-editor-pick")[0].props.onChange({ target: { value: "zed" } });
   const after = await s.submit();
   expect(s.remote.openInEditor).toHaveBeenCalledExactlyOnceWith({ chat: "agent:fix-cart" }, "zed");
   expect(text(byId(after, "machine-editor-opened")[0])).toBe(t("machines.editor.opened", { editor: "Zed", machine: "Studio Mac" }));
@@ -77,7 +77,7 @@ it("opens a project the machine listed, the first until the person picks another
   const s = stand();
   await s.submit();
   expect(s.remote.openInEditor).toHaveBeenLastCalledWith({ project: "p-site" }, "vscode");
-  byId(s.draw(), "machine-editor-project")[0]!.props.onChange({ target: { value: "p-till" } });
+  byId(s.draw(), "machine-editor-project")[0].props.onChange({ target: { value: "p-till" } });
   await s.submit();
   expect(s.remote.openInEditor).toHaveBeenLastCalledWith({ project: "p-till" }, "vscode");
 });
@@ -87,12 +87,12 @@ it("says nothing opened when the machine refused, and is locked while another op
   s.state.answer = { t: "refused", reason: "no_editor" };
   expect(byId(await s.submit(), "machine-editor-opened")).toEqual([]);
   s.state.busy = true;
-  expect(byId(s.draw(), "machine-editor-open")[0]!.props.disabled).toBe(true);
+  expect(byId(s.draw(), "machine-editor-open")[0].props.disabled).toBe(true);
 });
 
 it("falls back to an editor the machine still names when the picked one is gone", () => {
   const s = stand("agent:fix-cart");
-  byId(s.draw(), "machine-editor-pick")[0]!.props.onChange({ target: { value: "zed" } });
+  byId(s.draw(), "machine-editor-pick")[0].props.onChange({ target: { value: "zed" } });
   s.state.editors = ["vscode"];
-  expect(byId(s.draw(), "machine-editor-pick")[0]!.props.value).toBe("vscode");
+  expect(byId(s.draw(), "machine-editor-pick")[0].props.value).toBe("vscode");
 });

@@ -47,7 +47,7 @@ async function setup(options: { early?: Uint8Array } = {}) {
     challenges: new DecisionChallenges(), rp: RP, now: () => clock.now, push: () => {}, terminals, timers: clock,
     pushSession: (device, session, message) => { pushed.push({ device, session, message }); return gate.hold ?? undefined; } });
   let seq = 0;
-  const send = async (p: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, encoder.encode(JSON.stringify({ ...p, id: ++seq })), session))[0]!;
+  const send = async (p: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, encoder.encode(JSON.stringify({ ...p, id: ++seq })), session))[0];
   const sign = async (c: Record<string, unknown>) => {
     const signed = await decisionChallenge(fromBase64Url(String(c.nonce)), { deviceId: A, requestId: String(c.binding), revision: 1, optionId: String(c.option) });
     const a = await auth.get(RP, signed);
@@ -281,10 +281,10 @@ it("erases the scrollback bytes themselves when the terminal closes, whatever cl
   for (const how of ["close", "idle", "exit", "session"]) {
     const s = await setup(); const { terminal } = await s.act();
     s.output("private-output-marker\n"); await settle(2);
-    expect(s.buffers).toHaveLength(1); expect(s.buffers[0]!.bytes().length).toBeGreaterThan(0);
+    expect(s.buffers).toHaveLength(1); expect(s.buffers[0].bytes().length).toBeGreaterThan(0);
     if (how === "close") await s.send({ t: "term_close", terminal }); else if (how === "idle") s.clock.advance(TERMINAL_IDLE_MS); else if (how === "exit") s.exit(); else s.server.endSession(A, "one");
     await settle(2);
-    expect(s.terminals.list(), how).toEqual([]); expect(s.buffers[0]!.bytes(), how).toHaveLength(0); s.server.clear();
+    expect(s.terminals.list(), how).toEqual([]); expect(s.buffers[0].bytes(), how).toHaveLength(0); s.server.clear();
   }
 });
 it("a shell that cannot be sent to as fast as it prints is closed rather than held in memory without end", async () => {
@@ -320,7 +320,7 @@ it("holds a flood to the pace and the burst, so a reply never waits behind megab
   s.clock.advance(wait - 1); await settle(); expect(s.acked()).toBe(OUTPUT_BURST);
   s.clock.advance(1); await settle(); expect(s.acked()).toBe(OUTPUT_BURST + TERMINAL_PART);
   // A reply to typing is not held by it: it goes at once, whatever the flood has left to send.
-  expect(await s.send({ t: "term_input", terminal: s.terminals.list()[0]!.terminal, data: "x" })).toMatchObject({ t: "done" });
+  expect(await s.send({ t: "term_input", terminal: s.terminals.list()[0].terminal, data: "x" })).toMatchObject({ t: "done" });
   for (let i = 0; i < 20 && s.acked() < 1024 * 1024; i++) { s.clock.advance(1_000); await settle(2); }
   expect(s.acked()).toBe(1024 * 1024); expect(s.terminals.list()).toHaveLength(1); s.server.clear();
 });

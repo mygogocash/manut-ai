@@ -128,7 +128,7 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const help = chat !== undefined ? m.editor.help(name) : m.editor.projectHelp(name);
   return (
     <section ref={card} tabIndex={-1} className="box" style={{ ...OWNER_CARD, outline: "none" }} aria-label={title} data-testid="machine-editor"
-      onFocus={() => { hadFocus.current = true; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.relatedTarget) hadFocus.current = false; }}>
+      onFocus={() => { hadFocus.current = true; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget) hadFocus.current = false; }}>
       <h2 style={{ margin: 0, fontSize: 17 }}>{title}</h2>
       <p className="hint" style={{ margin: 0 }}>{help}</p>
       <form style={COLUMN} onSubmit={(e) => {

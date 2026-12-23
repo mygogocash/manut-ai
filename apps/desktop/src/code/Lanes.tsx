@@ -1034,7 +1034,7 @@ function stepAttentionHits(hits: readonly LaneAttentionHit[], delta: 1 | -1, onO
   if (!hits.length) return;
   const nextIdx = stepAttentionIndex(hits.length, getAttentionCursor(), delta);
   if (nextIdx < 0) return;
-  const target = hits[nextIdx]!;
+  const target = hits[nextIdx];
   const live = `${target.row.title}${target.reasonText ? ` · ${target.reasonText}` : ""}`;
   setAttentionCursor(nextIdx, live);
   captureAndJump(target.row.id, delta === 1 ? "lane-attention-next" : "lane-attention-prev", onOpen);

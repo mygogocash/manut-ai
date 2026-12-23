@@ -7,7 +7,7 @@ import { TITLE_MODEL_KEY } from "../lib/titleModel";
 import { createSessions } from "./sessions";
 import type { ChatEvent, SessionHost, TitleRequest, TitleWords } from "./host";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 const saved = new Map<string, string>();
 beforeEach(() => {
@@ -52,7 +52,7 @@ async function setup() {
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const start = async (text: string) => {
-    const id = ss.draft("claude" as never);
+    const id = ss.draft("claude");
     ss.setDraft(id, { cwd: "/w/shop" });
     await ss.start(id, text);
     return id;

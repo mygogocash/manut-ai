@@ -647,7 +647,7 @@ async function pauseTeam(env: RoutineEnv, tenant: string, paused: boolean, actor
     await response?.body?.cancel();
     return json({ error: "routines_unavailable" }, 503);
   }
-  const { team } = (await response.json()) as { team: Team };
+  const { team } = await response.json<{ team: Team }>();
   return json({ team: teamView(team) });
 }
 
@@ -700,7 +700,7 @@ async function readFacts(env: RoutineEnv, tenant: string): Promise<Fact[] | null
       await response.body?.cancel();
       return null;
     }
-    const { facts } = (await response.json()) as { facts?: Fact[] };
+    const { facts } = await response.json<{ facts?: Fact[] }>();
     return Array.isArray(facts) ? facts : null;
   } catch {
     return null;
@@ -761,8 +761,8 @@ async function runFlags(env: RoutineEnv): Promise<RunFlags> {
       await response.body?.cancel();
       return defaults;
     }
-    const dynamic = (await response.json()) as Partial<Record<keyof RunFlags, unknown>>;
-    const pick = (key: keyof RunFlags) => (typeof dynamic[key] === "boolean" ? dynamic[key] as boolean : defaults[key]);
+    const dynamic = await response.json<Partial<Record<keyof RunFlags, unknown>>>();
+    const pick = (key: keyof RunFlags) => (typeof dynamic[key] === "boolean" ? dynamic[key] : defaults[key]);
     return { officeCloud: pick("officeCloud"), officeRoutines: pick("officeRoutines"),
       officeExternalWrites: pick("officeExternalWrites"), ownerLine: pick("ownerLine") };
   } catch {
@@ -965,7 +965,7 @@ async function waitingMessage(env: RoutineEnv, tenant: string, since: string | n
       await response.body?.cancel();
       return undefined;
     }
-    const { messages } = (await response.json()) as { messages?: InboundMessage[] };
+    const { messages } = await response.json<{ messages?: InboundMessage[] }>();
     const after = since === null ? -Infinity : Date.parse(since);
     return (messages ?? []).find((message) => message.replyActionId === undefined &&
       Date.parse(message.receivedAt) > after) ?? null;
@@ -986,7 +986,7 @@ async function readShop(env: RoutineEnv, tenant: string): Promise<PilotShopRecor
       await response.body?.cancel();
       return undefined;
     }
-    return ((await response.json()) as { shop: PilotShopRecord }).shop;
+    return (await response.json<{ shop: PilotShopRecord }>()).shop;
   } catch {
     return undefined;
   }
@@ -1118,7 +1118,7 @@ async function readMessage(env: RoutineEnv, tenant: string, messageId: string): 
       await response.body?.cancel();
       return null;
     }
-    const { message } = (await response.json()) as { message?: InboundMessage };
+    const { message } = await response.json<{ message?: InboundMessage }>();
     return message && typeof message.text === "string" ? message : null;
   } catch {
     return null;

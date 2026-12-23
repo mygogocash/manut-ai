@@ -9,7 +9,7 @@ const B = threadRowKey("buddy", "b");
 const C = threadRowKey("buddy", "c");
 const D = threadRowKey("buddy", "d");
 
-const pinnedOrder = (m: RowMarks) => Object.keys(m).filter((k) => m[k]?.pinned !== undefined).sort((x, y) => m[x]!.pinned! - m[y]!.pinned!);
+const pinnedOrder = (m: RowMarks) => Object.keys(m).filter((k) => m[k]?.pinned !== undefined).sort((x, y) => m[x].pinned! - m[y].pinned!);
 const three = (): RowMarks => ({ [A]: { pinned: 100 }, [B]: { pinned: 200 }, [C]: { pinned: 300 } });
 
 /** A drag's data as a browser holds it. */

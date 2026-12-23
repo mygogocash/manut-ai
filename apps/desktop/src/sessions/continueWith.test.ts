@@ -13,7 +13,7 @@ import type { ChatEvent, ChatInput, SessionHost } from "./host";
 import type { AgentInfo, SessionRec } from "./agents";
 import { continuedDraft, continuePicks, laneFree, linkedOf } from "./continueWith";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/northlight-portal";
 const LANE = "/w/.manut/lanes/northlight-portal/fix-totals";
 
@@ -97,7 +97,7 @@ async function setup() {
   const store = createStore(bridge);
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
-  const id = ss.draftChat("claude" as never, DEV);
+  const id = ss.draftChat("claude", DEV);
   await ss.start(id, "Fix the totals");
   const row = (x: string) => ss.getState().list.find((r) => r.id === x)!;
   return { ss, store, calls, started, inputs, id, row, emit: (x: string, e: ChatEvent) => sinks.get(x)?.(e) };
@@ -124,7 +124,7 @@ describe("in the sessions store", () => {
     expect(getCarried(`agent:${n}`)).toEqual([expect.objectContaining({ kind: "thread", title: "Fix the totals", text: "Context of the old chat" })]);
     expect(t.store.getState().ui.session).toBe(n);
     // the person's own New session never takes it over
-    const d = t.ss.draft("claude" as never);
+    const d = t.ss.draft("claude");
     expect(d).not.toBe(n);
     expect(t.row(n).agent).toBe("codex");
   });
@@ -174,7 +174,7 @@ describe("in the sessions store", () => {
 
   test("continues only a chat that has started", async () => {
     const t = await setup();
-    const d = t.ss.draft("claude" as never);
+    const d = t.ss.draft("claude");
     expect(t.ss.continueWith(d, { agent: "codex" })).toBeNull();
   });
 });

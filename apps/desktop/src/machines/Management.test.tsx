@@ -19,7 +19,7 @@ function elements(node: ReactNode): Element[] {
   return [node, ...elements(node.props.children)];
 }
 function draw(view: () => ReactNode) { hooks.index = 0; return elements(view()); }
-function byId(nodes: Element[], id: string) { const found = nodes.filter((e) => e.props["data-testid"] === id); expect(found, id).toHaveLength(1); return found[0]!; }
+function byId(nodes: Element[], id: string) { const found = nodes.filter((e) => e.props["data-testid"] === id); expect(found, id).toHaveLength(1); return found[0]; }
 beforeEach(() => { hooks.values = []; hooks.index = 0; });
 const info: MachineInfo = { binding: "channel", grant: { level: "work", terminal: false, manage: true }, requests: ["status", "list", "set_level", "report", "pair_code", "pair_allow", "update", "revoke"], status: {
   name: "Mini", version: "1.0.0", update: { newest: "1.1.0", state: "waiting", reason: null }, atOnce: 3, working: 2, waiting: 1, asks: 1,

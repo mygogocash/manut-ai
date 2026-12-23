@@ -11,18 +11,27 @@ import type { TeamState } from "../runtime/mission";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const fixture = vi.hoisted(() => ({
-  st: {
-    conn: "open" as "open" | "offline",
-    shops: { current: "pilot:a" as string | null, switching: null as string | null },
+const fixture = vi.hoisted(() => {
+  const st: {
+    conn: "open" | "offline";
+    shops: { current: string | null; switching: string | null };
+    openPauseAsk: ReturnType<typeof vi.fn>;
+    teamPause: ReturnType<typeof vi.fn>;
+    teamResume: ReturnType<typeof vi.fn>;
+    teamPauseMember: ReturnType<typeof vi.fn>;
+    teamResumeMember: ReturnType<typeof vi.fn>;
+  } = {
+    conn: "open",
+    shops: { current: "pilot:a", switching: null },
     openPauseAsk: vi.fn(),
     // Every way the store has to pause or resume the team: none may be reached from this page.
     teamPause: vi.fn(),
     teamResume: vi.fn(),
     teamPauseMember: vi.fn(),
     teamResumeMember: vi.fn(),
-  },
-}));
+  };
+  return { st };
+});
 
 vi.mock("../state/store", async (original) => ({ ...(await original<typeof import("../state/store")>()), useStore: () => fixture.st }));
 

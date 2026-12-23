@@ -501,7 +501,7 @@ describe("item 365: Practice last 10 runs, Waiting for you, and Paused with ever
     }
     const brief = (await rt.request("routine.list", {})).routines.find((r: RoutineRow) => r.id === "morning-brief")!;
     expect(brief.recentRuns).toHaveLength(10);
-    expect(brief.recentRuns![0]!.at).toBe(NOW + 12 * 60);
+    expect(brief.recentRuns![0].at).toBe(NOW + 12 * 60);
     expect(brief.recentRuns!.at(-1)!.at).toBe(NOW + 3 * 60);
   });
 
@@ -523,8 +523,8 @@ describe("item 365: Practice last 10 runs, Waiting for you, and Paused with ever
   it("marks enabled routines Paused with everyone with no next run while team is paused", async () => {
     const { rt, rows } = await open();
     const all = await rows();
-    const first = all[0]!;
-    const second = all[1]!;
+    const first = all[0];
+    const second = all[1];
     await rt.request("routine.pause", { shop: OWN_SHOP, routine: second.id });
     await rt.request("team.pause", { shop: OWN_SHOP });
     const pausedRows = await rows();

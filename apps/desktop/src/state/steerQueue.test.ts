@@ -587,7 +587,7 @@ describe("steer queue: review fixes", () => {
     const [A] = heldIds(chat());
     f.setSteer("queued");
     await a.queueSteer(A);
-    f.emit({ event: "tool.start", bot: "kami", tool_id: "t1", name: "read", detail: "" } as BridgeEvent);
+    f.emit({ event: "tool.start", bot: "kami", tool_id: "t1", name: "read", detail: "" });
     f.emit({ event: "tool.end", bot: "kami", tool_id: "t1", ok: true } as BridgeEvent);
     await a.interrupt();
     await turn(f, "interrupted");
@@ -959,12 +959,12 @@ describe("a deliberate sign-out", () => {
     expect(chat().steering).toBe(next);
     expect(steers()).toEqual(["my private words", "the next words"]);
     // the first steer's answer comes now
-    answers[0]!({ status: "queued" });
+    answers[0]({ status: "queued" });
     await late;
     expect(chat().steering).toBe(next);
     expect(steers()).toEqual(["my private words", "the next words"]);
     // the second one's own answer lands as any steer's does
-    answers[1]!({ status: "queued" });
+    answers[1]({ status: "queued" });
     await until(store, () => !chat().steering);
     expect(chat().items.find((i) => i.kind === "user" && i.id === next)).toMatchObject({ steered: true });
     expect(userTexts(chat())).toEqual(["the next words"]);

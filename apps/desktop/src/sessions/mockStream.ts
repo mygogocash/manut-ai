@@ -149,7 +149,7 @@ function firstFrom(ends: readonly MaskSpan[], at: number): number {
   let hi = ends.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (ends[mid]!.from < at) lo = mid + 1;
+    if (ends[mid].from < at) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -190,8 +190,8 @@ function lineEnds(text: string, from: number, to: number, blocks: readonly Block
   let i = to > 0 ? text.lastIndexOf("\n", to - 1) : -1;
   while (i >= 0 && i + 1 >= from && out.length < tries) {
     const p = i + 1;
-    while (k > 0 && inside[k - 1]!.from >= p) k -= 1;
-    if (!(k > 0 && p < inside[k - 1]!.to)) out.push(p);
+    while (k > 0 && inside[k - 1].from >= p) k -= 1;
+    if (!(k > 0 && p < inside[k - 1].to)) out.push(p);
     i = i > 0 ? text.lastIndexOf("\n", i - 1) : -1;
   }
   return out;

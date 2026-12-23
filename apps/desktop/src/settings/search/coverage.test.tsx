@@ -74,7 +74,7 @@ describe("the search index and the rows the pages draw", () => {
     it(`${id}: every row it draws has a line, and every line has a row`, () => {
       clearSettingsQuery();
       const drawn = drawnRows(renderToString(<Settings page={id} onClose={noop} />)).map((d) => ALIAS[id]?.[d] ?? d);
-      const lines = SEARCH_PAGES[id]!.rows().filter((e) => !e.when || e.when()).map((e) => t((e.as ?? e.title ?? e.hint)!));
+      const lines = SEARCH_PAGES[id].rows().filter((e) => !e.when || e.when()).map((e) => t((e.as ?? e.title ?? e.hint)!));
       const unlined = drawn.filter((d) => !hasLine(id, d) && !(OWN[id] ?? []).includes(d));
       expect(unlined, `rows ${id} draws that the index does not know`).toEqual([]);
       const unmet = lines.filter((l) => !drawn.includes(l) && !(WITH_STATE[id] ?? []).includes(l));

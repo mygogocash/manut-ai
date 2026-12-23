@@ -85,7 +85,7 @@ describe("what a job offers when its log or actions are not simple", () => {
     payload: {}, state, proposedAt: T0, expiresAt, approvedAt: null, approvedBy: "", dispatchedAt: null });
   const offered = async (task: Record<string, unknown>) => {
     const api = fakeApi();
-    serveShops(api, [SHOP_A, SHOP_B], {}, () => NOW, { [SHOP_A.id]: { ...work(), tasks: [task as never] }, [SHOP_B.id]: work() });
+    serveShops(api, [SHOP_A, SHOP_B], {}, () => NOW, { [SHOP_A.id]: { ...work(), tasks: [task] }, [SHOP_B.id]: work() });
     const cache = new ShopCache(memoryCacheStore());
     const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault: memoryVault(storedSession(NOW)), onEnd: () => cache.clear() });
     const rt = new HttpRuntime(new HttpHost({ session, cache }));

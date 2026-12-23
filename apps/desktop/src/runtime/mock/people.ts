@@ -117,7 +117,7 @@ export class PracticePeople {
           joinedAt: h.joinedAt / 1000,
           devices: h.sessions.length,
           lastSeenAt: seen.length > 0 ? Math.max(...seen) : null,
-          hours: this.hours[h.id] ? { ...this.hours[h.id]! } : null,
+          hours: this.hours[h.id] ? { ...this.hours[h.id] } : null,
           mayHours: this.mayHours.has(h.id),
           sees: helperSees(h),
         };

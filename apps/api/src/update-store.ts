@@ -193,7 +193,7 @@ export function draftOf(value: unknown): UpdateDraft | null {
   if ((merge !== undefined && !isKey(merge)) || (once !== undefined && !isKey(once))) return null;
   if (merge !== undefined && once !== undefined) return null;
   if (!textFits(kind, text)) return null;
-  return { kind, member, at, opens, ...(params !== undefined ? { params: params as UpdateParams } : {}),
+  return { kind, member, at, opens, ...(params !== undefined ? { params: params } : {}),
     ...(merge !== undefined ? { merge } : {}), ...(once !== undefined ? { once } : {}),
     ...(typeof text === "string" ? { text } : {}) };
 }

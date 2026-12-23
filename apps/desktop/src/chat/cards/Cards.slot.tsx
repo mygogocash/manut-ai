@@ -753,7 +753,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         }}
         onBlur={(e) => {
           // Clear card-focus tracking only when focus intentionally moves to another control outside the card.
-          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) inCardRef.current = false;
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) inCardRef.current = false;
         }}
       >
         <AskedBy who={item.subagent} />

@@ -22,7 +22,7 @@ function elements(node: ReactNode): Element[] {
   return [node, ...elements(node.props.children)];
 }
 function draw(view: () => ReactNode) { hooks.index = 0; hooks.effects = []; return elements(view()); }
-const byId = (nodes: Element[], id: string) => { const found = nodes.filter((e) => e.props["data-testid"] === id); expect(found, id).toHaveLength(1); return found[0]!; };
+const byId = (nodes: Element[], id: string) => { const found = nodes.filter((e) => e.props["data-testid"] === id); expect(found, id).toHaveLength(1); return found[0]; };
 const has = (nodes: Element[], id: string) => nodes.some((e) => e.props["data-testid"] === id);
 const words = (nodes: Element[]) => nodes.flatMap((n) => typeof n.props.children === "string" ? [n.props.children] : []);
 beforeEach(() => { hooks.values = []; hooks.index = 0; hooks.effects = []; });
@@ -110,7 +110,7 @@ it("a terminal that opens after the card has gone is closed, not left open on th
   const s = stand(() => new Promise<MachineTerminal | null>((resolve) => { finish = resolve; }));
   const nodes = draw(s.view);
   // The first effect is the card's own: what it returns runs when the card goes.
-  const unmount = hooks.effects[0]!() as () => void;
+  const unmount = hooks.effects[0]() as () => void;
   nodes.find((n) => n.type === "form")!.props.onSubmit({ preventDefault() {} });
   unmount();
   finish(t); await flush();
@@ -118,7 +118,7 @@ it("a terminal that opens after the card has gone is closed, not left open on th
   // An opening that failed after the card went has nothing to close and nothing to show.
   const again = stand(() => new Promise<MachineTerminal | null>((resolve) => { finish = resolve; }));
   hooks.values = [];
-  const redrawn = draw(again.view); const gone = hooks.effects[0]!() as () => void;
+  const redrawn = draw(again.view); const gone = hooks.effects[0]() as () => void;
   redrawn.find((n) => n.type === "form")!.props.onSubmit({ preventDefault() {} });
   gone(); finish(null); await flush();
   expect(words(draw(again.view))).not.toContain("The terminal could not open. Try again.");

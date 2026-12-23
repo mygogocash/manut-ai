@@ -141,7 +141,7 @@ describe("recording and counting answers", () => {
 describe("the limits of what is kept", () => {
   it("keeps the newest answers of a workspace, and drops the oldest at the limit plus one", () => {
     for (let i = 0; i <= ANSWERS_KEPT_PER_WORKSPACE; i += 1) recordAnswer("shop-a", `ask-${i}`, NOW - 3_600_000 + i * 1_000);
-    const kept = stored()["shop-a"]!;
+    const kept = stored()["shop-a"];
     expect(kept).toHaveLength(ANSWERS_KEPT_PER_WORKSPACE);
     expect(kept).not.toContain("ask-0");
     expect(kept).toContain("ask-1");
@@ -200,7 +200,7 @@ describe("what is stored", () => {
     const newest = "x".repeat(120);
     recordAnswer(last, newest, NOW);
     expect(memory.get(ANSWERS_KEY)!.length).toBeLessThanOrEqual(ANSWERS_MAX_STORED_CHARS);
-    expect(stored()["0"]).not.toContain(w[0]![1][0]![0]);
+    expect(stored()["0"]).not.toContain(w[0][1][0][0]);
     expect(stored()[last]).toContain(newest);
     reloadAnswers();
     expect(answeredToday(last, NOW, BANGKOK)).toBe(ANSWERS_KEPT_PER_WORKSPACE);

@@ -109,7 +109,7 @@ export class MachinePreview {
         if (offset && (p.total !== total || p.mime !== mime || p.frame !== frame || p.width !== width || p.height !== height)) throw new Error("preview_invalid");
         total = p.total; mime = p.mime as string; frame = p.frame; width = p.width; height = p.height;
         let bytes: Uint8Array<ArrayBuffer>;
-        try { bytes = fromBase64Url(p.data) as Uint8Array<ArrayBuffer>; } catch { throw new Error("preview_invalid"); }
+        try { bytes = fromBase64Url(p.data); } catch { throw new Error("preview_invalid"); }
         if (bytes.length !== Math.min(PREVIEW_PART, total - offset)) throw new Error("preview_invalid");
         chunks.push(bytes); offset += bytes.length;
       } while (offset < total);

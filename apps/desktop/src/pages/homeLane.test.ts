@@ -39,7 +39,7 @@ async function home() {
     request: (async (op: string, params: unknown) => {
       requests.push({ op, params });
       return {};
-    }) as BridgeLike["request"],
+    }),
   };
   const host = {
     kind: "mock",

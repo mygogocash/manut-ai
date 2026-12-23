@@ -45,7 +45,7 @@ export async function budgetRoute(request: Request, url: URL, env: BudgetEnv): P
       await response.body?.cancel();
       return json({ error: "budget_unavailable" }, 503);
     }
-    const state = (await response.json()) as UsageState;
+    const state = await response.json<UsageState>();
     // The cap the meter's reserve holds the team to (self-serve-cap.ts), so the page never shows another number.
     const cap = shownCap(env, settings.settings.defaultCapSatang, state);
     const spent = state.totals.spentMillisatang;

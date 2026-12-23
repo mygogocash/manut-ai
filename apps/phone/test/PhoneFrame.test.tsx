@@ -68,7 +68,7 @@ function refusing(backend: MacBackend, reason: string | undefined): MacBackend {
       const opened = await backend.connect(mac);
       if (!opened.ok) return opened;
       const link = opened.link;
-      return { ok: true, link: Object.assign(Object.create(link) as MacLink, { request: async (message: Message, ms?: number) => (message.t === "reply" ? ({ t: "refused", reason } as Message) : link.request(message, ms)) }) };
+      return { ok: true, link: Object.assign(Object.create(link) as MacLink, { request: async (message: Message, ms?: number) => (message.t === "reply" ? ({ t: "refused", reason }) : link.request(message, ms)) }) };
     },
   };
 }

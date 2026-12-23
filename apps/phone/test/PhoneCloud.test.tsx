@@ -573,7 +573,7 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
     const original = HTMLElement.prototype.scrollTo;
     HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
       scrolls.push(this.querySelector("[data-brief]") !== null);
-    } as typeof HTMLElement.prototype.scrollTo;
+    };
     try {
       let release = () => {};
       const { api } = (() => {

@@ -156,7 +156,7 @@ describe("a refusal and a lost answer", () => {
     type("Over my limit");
     press();
     await waitFor(() => expect(screen.getByTestId("cloud-ask-pass-error").textContent).toBe(cloudReadsEn.passOnFailed));
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Over my limit");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Over my limit");
     expect(screen.queryByTestId("cloud-ask-passed")).toBeNull();
     press();
     await waitFor(() => expect(screen.getByTestId("cloud-ask-passed")).toBeTruthy());

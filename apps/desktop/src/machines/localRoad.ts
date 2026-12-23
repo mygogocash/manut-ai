@@ -35,7 +35,7 @@ export function privateEndpoint(value: string): boolean {
     // No leading zeros (a number a lookup could read another way) and nothing above 255.
     if (v4.slice(1).some((p) => String(Number(p)) !== p) || parts.some((n) => n > 255)) return false;
     const [a, b] = parts;
-    return a === 10 || a === 172 && b! >= 16 && b! <= 31 || a === 192 && b === 168 || a === 169 && b === 254;
+    return a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 169 && b === 254;
   }
   const v6 = /^\[([a-fA-F0-9:]+)(?:%([1-9][0-9]{0,9}))?\]:47101$/.exec(value);
   if (!v6) return false;

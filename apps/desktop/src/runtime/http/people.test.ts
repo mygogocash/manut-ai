@@ -117,7 +117,7 @@ function servePeople(api: FakeApi, served: ServedShops | null) {
   };
   const exactly = (req: Recorded, keys: string[]) => {
     const body = req.body;
-    return !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+    return !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body));
   };
   const bad: FakeAnswer = { status: 400, json: { error: "invalid_request" } };
   let n = 0;
@@ -594,7 +594,7 @@ describe("what one helper may see (item 237i)", () => {
       sees: { sales: true, chats: false },
     });
     expect(api.to("POST", ACCESS_PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { helperId: "helper-mint", access: "sales", on: true }]]);
-    expect((await ask("people.list", {})).helpers[0]!.sees).toEqual({ sales: true, chats: false });
+    expect((await ask("people.list", {})).helpers[0].sees).toEqual({ sales: true, chats: false });
   });
 
   it("sends nothing for a switch that is not named or not true or false, or a shop the person only helps at, and says a gone helper in words", async () => {

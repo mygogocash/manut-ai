@@ -65,7 +65,7 @@ export function findAll(runs: readonly Run[], query: string, options: FindOption
   for (let block = 0; block < runs.length; block++) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(runs[block]!.text))) {
+    while ((m = re.exec(runs[block].text))) {
       // the pattern is never empty, but a zero-length match must never stall the loop
       if (m[0].length === 0) {
         re.lastIndex++;

@@ -485,7 +485,7 @@ export async function chatLinkTenantRoute(storage: DurableObjectStorage, request
         (body.ownerSessionHash !== undefined && typeof body.ownerSessionHash !== "string")) {
       return json({ error: "invalid_request" }, 400);
     }
-    const owner = { id: body.owner, sessionHash: body.ownerSessionHash as string | undefined };
+    const owner = { id: body.owner, sessionHash: body.ownerSessionHash };
     if (route === "POST /chat-links/ask") {
       if (typeof body.thread !== "string" || !THREAD_ID.test(body.thread) || typeof body.includeDetails !== "boolean" ||
           typeof body.shopName !== "string") return json({ error: "invalid_request" }, 400);
@@ -501,7 +501,7 @@ export async function chatLinkTenantRoute(storage: DurableObjectStorage, request
   }
   if (route === "POST /chat-links/stop") {
     if (typeof body.id !== "string" || !CHAT_LINK_ID.test(body.id)) return json({ error: "invalid_request" }, 400);
-    const { tenant, id, by } = { tenant: body.tenant, id: body.id, by: body.by as string | undefined };
+    const { tenant, id, by } = { tenant: body.tenant, id: body.id, by: body.by };
     const answer = storage.transactionSync(() => {
       const kv = storage.kv;
       const nowMs = Date.now();
@@ -693,24 +693,24 @@ async function open(storage: DurableObjectStorage, secret: string): Promise<Resp
     const nowMs = Date.now();
     const way = kv.get<{ tenant: string; id: string }>(keys.link(hash));
     const link = way ? kv.get<StoredChatLink>(keys.record(way.tenant, way.id)) : undefined;
-    if (!way || !link) return { status: 404, body: { error: "not_found" } as unknown };
+    if (!way || !link) return { status: 404, body: { error: "not_found" } };
     // Retention holds on this read too, not only on the owner's next list: past it the record and its way in go, and the
     // link is one that never was.
     if (!isLive(link, nowMs) && endOf(link) + TOMBSTONE_MS <= nowMs) {
       clearMessages(kv, way.tenant, link.id);
       kv.delete(keys.record(way.tenant, link.id));
       kv.delete(keys.link(hash));
-      return { status: 404, body: { error: "not_found" } as unknown };
+      return { status: 404, body: { error: "not_found" } };
     }
-    if (link.ended !== undefined) return { status: 410, body: { error: "switched_off" } as unknown };
+    if (link.ended !== undefined) return { status: 410, body: { error: "switched_off" } };
     if (link.expiresAt <= nowMs) {
       if (!link.cleared) endLink(kv, way.tenant, link, null, nowMs);
-      return { status: 410, body: { error: "expired" } as unknown };
+      return { status: 410, body: { error: "expired" } };
     }
     const messages = [...kv.list<SnapshotMessage>({ prefix: keys.messages(way.tenant, link.id) })].map(([, message]) => message);
     kv.put(keys.record(way.tenant, link.id), { ...link, opens: link.opens + 1 });
     return { status: 200, body: { title: link.title, createdAt: link.createdAt, expiresAt: link.expiresAt, cut: link.cut,
-      messages } as unknown };
+      messages } };
   });
   return json(answer.body, answer.status);
 }

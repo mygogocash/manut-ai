@@ -21,7 +21,7 @@ import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
 import { errorCode } from "./log-safe";
-import { nextPushAt, notifyTenantRoute, pruneRegistrations, pushDue, type PushEnv, recordEvent, sendPending,
+import { nextPushAt, notifyTenantRoute, pruneRegistrations, pushDue, recordEvent, sendPending,
   wipeNotifyTenant, type WorkspaceKind } from "./workspace-push";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -30,7 +30,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 /// to tell a push which workspace an event belongs to (workspace-push.ts); the route itself checks the body again.
 async function tenantNamed(copy: Request): Promise<string | null> {
   try {
-    const body = (await copy.json()) as { tenant?: unknown };
+    const body = await copy.json<{ tenant?: unknown }>();
     return isValidTenant(body.tenant) ? body.tenant : null;
   } catch {
     return null;
@@ -146,7 +146,7 @@ export class TenantObject extends DurableObject {
       name: "workspace-push",
       due: pushDue,
       nextAt: (kv) => nextPushAt(kv),
-      run: (nowMs) => sendPending(this.ctx.storage, this.env as unknown as PushEnv, nowMs),
+      run: (nowMs) => sendPending(this.ctx.storage, this.env, nowMs),
     },
     {
       // A feed socket's hour: closed with 4000 so its desktop opens it again, which checks its session and the switch.
@@ -422,7 +422,7 @@ export class TenantObject extends DurableObject {
   private async routineEvents(tenant: string, pathname: string, answer: Response, questionsBefore: number): Promise<void> {
     let body: { outcome?: unknown; ended?: unknown; run?: { status?: unknown; reason?: unknown } } = {};
     try {
-      body = (await answer.json()) as typeof body;
+      body = await answer.json<typeof body>();
     } catch {
       return;
     }

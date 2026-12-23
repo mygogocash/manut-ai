@@ -86,7 +86,9 @@ export class EventJournal<E> {
     journal.bytes += bytes;
     let drop = 0;
     while (drop < journal.entries.length && (journal.entries.length - drop > this.#maxEvents || journal.bytes > this.#maxBytes)) {
-      journal.bytes -= journal.entries[drop]!.bytes;
+      const entry = journal.entries[drop];
+      if (!entry) break;
+      journal.bytes -= entry.bytes;
       drop += 1;
     }
     if (drop > 0) journal.entries.splice(0, drop);

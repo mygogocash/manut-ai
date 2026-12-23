@@ -79,9 +79,9 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
 
   it("disambiguates two specialists with similar display names across two roles using role and linked job", () => {
     const memberList = bots.map((b) => ({ name: b.name, displayName: b.display_name, role: b.description }));
-    expect(disambiguateMemberLabel(memberList[1]!, memberList)).toBe("Nok · Customer replies");
-    expect(disambiguateMemberLabel(memberList[2]!, memberList)).toBe("Nok S. · Books and receipts");
-    expect(disambiguateMemberLabel(memberList[3]!, memberList)).toBe("Pim");
+    expect(disambiguateMemberLabel(memberList[1], memberList)).toBe("Nok · Customer replies");
+    expect(disambiguateMemberLabel(memberList[2], memberList)).toBe("Nok S. · Books and receipts");
+    expect(disambiguateMemberLabel(memberList[3], memberList)).toBe("Pim");
 
     // Two identical display names: linked job id picks the right specialist without confusion.
     const sameDisplayBots = [

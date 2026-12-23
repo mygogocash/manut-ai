@@ -93,7 +93,7 @@ function onRadioGroupKey(e: KeyboardEvent<HTMLDivElement>, options: readonly { r
   const focused = buttons.indexOf(e.target as HTMLButtonElement);
   const from = focused !== -1 ? focused : options.findIndex((o) => o.id === current);
   const next = from === -1 ? (step > 0 ? 0 : options.length - 1) : (from + step + options.length) % options.length;
-  select(options[next]!.id);
+  select(options[next].id);
   buttons[next]?.focus();
 }
 
@@ -153,7 +153,7 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
   const validMultiPicked = multi ? row.options.filter((o) => o.id !== OWN_WORDS && draft.picked.includes(o.id)).map((o) => o.id) : [];
   const multiTrimmed = own ? draft.words.trim() : "";
   const multiReady = validMultiPicked.length > 0 || multiTrimmed.length > 0;
-  const ivState = interview ? interviewSummary(row.questions!, draft.iv) : null;
+  const ivState = interview ? interviewSummary(row.questions, draft.iv) : null;
   // Each answer field is bounded by itself, and the answers together by what one intent carries (item 265b): over that, Submit stays off
   // and the card says why, rather than send what the shell refuses as too large.
   const ivFits = ivState ? answerFits(row, { answers: ivState.entries }) : true;
@@ -281,7 +281,7 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
           }}
         >
           <ol className="lane-iv-list">
-            {row.questions!.map((q, i) => {
+            {row.questions.map((q, i) => {
               const choices = q.options.filter((o) => o.id !== OWN_WORDS);
               const qOwn = q.options.find((o) => o.id === OWN_WORDS);
               const qDraft = draft.iv[q.id] ?? EMPTY_Q_DRAFT;
@@ -392,8 +392,8 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
               {t("card.submit")}
             </Button>
             <span className="lane-ask-count" data-testid="second-ask-count">
-              {t("card.answered", { given: ivState.given, n: row.questions!.length })}
-              {ivState.given < row.questions!.length ? t("card.skipped", { n: row.questions!.length - ivState.given }) : ""}
+              {t("card.answered", { given: ivState.given, n: row.questions.length })}
+              {ivState.given < row.questions.length ? t("card.skipped", { n: row.questions.length - ivState.given }) : ""}
             </span>
             {/* one polite region, always there, so the words are read out when they come and again only when they change */}
             <span className="lane-ask-count lane-ask-limit" role="status" data-testid="second-ask-too-long">

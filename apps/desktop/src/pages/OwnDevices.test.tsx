@@ -49,7 +49,7 @@ const ids = () => all("own-device").map((e) => e.dataset.device);
 const next = (op: string): Pending => {
   const i = pending.findIndex((p) => p.op === op);
   if (i < 0) throw new Error(`no ${op} waiting; waiting: ${pending.map((p) => p.op).join(", ")}`);
-  return pending.splice(i, 1)[0]!;
+  return pending.splice(i, 1)[0];
 };
 const answer = (op: string, value: unknown) => act(async () => next(op).resolve(value));
 const refuse = (op: string, code: string) => act(async () => next(op).reject({ code, message: code }));
@@ -78,7 +78,7 @@ describe("the owner's own devices", () => {
     expect(q("own-loading")).not.toBeNull();
     await answer("workspace.devices", list(A, "phone"));
     expect(ids()).toEqual(["here", "phone"]);
-    expect(all("own-device")[0]!.querySelector('[data-testid="own-this"]')?.textContent?.trim()).toBe(t("wsx.dev.this"));
+    expect(all("own-device")[0].querySelector('[data-testid="own-this"]')?.textContent?.trim()).toBe(t("wsx.dev.this"));
     expect(all("own-sign-out").map((b) => b.dataset.device)).toEqual(["phone"]);
     expect(q("own-everywhere")).not.toBeNull();
   });

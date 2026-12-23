@@ -30,7 +30,7 @@ describe("the Mac message form's send button", () => {
   it("stays off until the person has typed words, and sends exactly those words", () => {
     const { remote, sendMessage } = remoteOf();
     render(<SendMessage m={m} remote={remote} />);
-    const send = screen.getByRole("button", { name: m.sendMessage }) as HTMLButtonElement;
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: m.sendMessage });
     expect(send.disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Add the menu" } });
     expect(send.disabled).toBe(false);

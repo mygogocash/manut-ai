@@ -171,12 +171,12 @@ describe("draft routine eligibility and safe prefill (#1126)", () => {
     const allowed = ["sent", "checked", "partly"] as const;
     const refused = ["proposed", "approved", "working", "paused", "failed", "cancelled", "drafted", "unconfirmed"] as const;
     for (const stage of allowed) {
-      expect(canMakeRoutine({ stage } as never, true), `owner ${stage}`).toBe(true);
-      expect(canMakeRoutine({ stage } as never, false), `helper ${stage}`).toBe(false);
+      expect(canMakeRoutine({ stage }, true), `owner ${stage}`).toBe(true);
+      expect(canMakeRoutine({ stage }, false), `helper ${stage}`).toBe(false);
     }
     for (const stage of refused) {
-      expect(canMakeRoutine({ stage } as never, true), `owner ${stage}`).toBe(false);
-      expect(canMakeRoutine({ stage } as never, false), `helper ${stage}`).toBe(false);
+      expect(canMakeRoutine({ stage }, true), `owner ${stage}`).toBe(false);
+      expect(canMakeRoutine({ stage }, false), `helper ${stage}`).toBe(false);
     }
     expect(canMakeRoutine(null, true)).toBe(false);
   });

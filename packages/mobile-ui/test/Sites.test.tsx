@@ -132,7 +132,7 @@ describe("a password", () => {
   async function typeNewPassword(api: SitesApi) {
     const view = await draw(api);
     fireEvent.click(within(card("si2")).getByTestId("sign-in-password-open"));
-    const field = screen.getByTestId("password-field") as HTMLInputElement;
+    const field = screen.getByTestId<HTMLInputElement>("password-field");
     expect(field.type).toBe("password");
     expect(field.getAttribute("autocomplete")).toBe("new-password");
     fireEvent.change(field, { target: { value: SECRET } });
@@ -274,7 +274,7 @@ describe("Google", () => {
     await draw(api);
     expect(screen.getByTestId("google-state").getAttribute("data-connected")).toBe("no");
     fireEvent.click(screen.getByTestId("google-connect"));
-    const link = (await screen.findByTestId("google-consent-link")) as HTMLAnchorElement;
+    const link = await screen.findByTestId<HTMLAnchorElement>("google-consent-link");
     expect(link.href).toBe("https://accounts.google.com/o/oauth2/v2/auth?state=x");
     expect(link.target).toBe("_blank");
     expect(link.rel).toBe("noopener noreferrer");
@@ -297,7 +297,7 @@ describe("Google", () => {
   it("sends last month's books by default and says Ton asked first", async () => {
     const { api, calls } = host();
     await draw(api);
-    expect((screen.getByTestId("books-month") as HTMLInputElement).value).toBe("2026-11");
+    expect(screen.getByTestId<HTMLInputElement>("books-month").value).toBe("2026-11");
     fireEvent.click(screen.getByTestId("books-send"));
     await waitFor(() => expect(screen.getByTestId("google-said").textContent).toBe(w.booksAsked));
     expect(calls.find((c) => c.name === "books")!.args).toEqual(["2026-11"]);

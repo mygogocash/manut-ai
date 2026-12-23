@@ -1057,11 +1057,11 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
     const name = await shopCookieName(entry.id);
     if (kept.has(name)) continue;
     kept.add(name);
-    const shop = {
+    const shop: Omit<ShopView, "you" | "ready"> = {
       id: entry.id,
       name: entry.name,
       ownerName: entry.ownerName,
-      role: entry.role as Role,
+      role: entry.role,
       ...(typeof entry.teamWaits === "string" ? { teamWaits: entry.teamWaits } : {}),
     };
     const held = jar.shops.get(name);

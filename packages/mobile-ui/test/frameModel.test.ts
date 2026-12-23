@@ -58,7 +58,7 @@ const paired = (over: Partial<Paired> = {}): Paired => ({
 
 /** Machines with the views given; only `view` is read by the rules under test. */
 const machines = (...views: MacView[]): Pick<Machines, "entries"> => ({
-  entries: views.map((view, i) => ({ id: `mac${i + 1}`, remote: { view } as unknown as MacRemote })) as unknown as Machines["entries"],
+  entries: views.map((view, i) => ({ id: `mac${i + 1}`, remote: { view } as unknown as MacRemote })),
 });
 
 const row = (chat: string, state: ChatRow["state"], updatedAt: number, title = chat): ChatRow => ({ chat, title, state, updatedAt });

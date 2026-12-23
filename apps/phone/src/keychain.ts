@@ -52,7 +52,7 @@ export interface KeychainItem {
 }
 
 function refusalOf(error: unknown): VaultRefusal {
-  const code = typeof error === "string" ? error : error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
+  const code = typeof error === "string" ? error : error && typeof error === "object" && "code" in error ? (error).code : null;
   return code === "cancelled" || code === "locked" ? code : "failed";
 }
 

@@ -123,7 +123,8 @@ describe("cases.json, the rules' one case file", () => {
     if (UPDATE) {
       // Node's own module, imported by a name the type check does not resolve, since the package
       // has no Node types (raw.d.ts) and only this one path, run by hand, writes a file.
-      const fs = (await import(/* @vite-ignore */ "node:fs" as string)) as { writeFileSync(path: URL, text: string): void };
+      const nodeFs: string = "node:fs";
+      const fs = (await import(/* @vite-ignore */ nodeFs)) as { writeFileSync(path: URL, text: string): void };
       fs.writeFileSync(new URL("./cases.json", import.meta.url), text);
       return;
     }

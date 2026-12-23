@@ -155,7 +155,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                           title={oldNote(v.id, versions[v.id]) || undefined}
                           data-testid={`provider-version-${v.id}`}
                         >
-                          {tooOld(v.id, versions[v.id]) ? t("prov.verOld", { v: versions[v.id]! }) : versions[v.id]}
+                          {tooOld(v.id, versions[v.id]) ? t("prov.verOld", { v: versions[v.id] }) : versions[v.id]}
                         </span>
                       )}
                     </span>

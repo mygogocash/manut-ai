@@ -114,7 +114,7 @@ export function Appearance() {
   const show = (th: UserTheme | null): boolean => {
     const palette = s.setLook({ palette: th ? th.id : BRAND_ID });
     const kinds = th ? kindsOf(th) : [];
-    const theme = kinds.length === 1 && kinds[0] !== mode ? s.setTheme(kinds[0]!) : true;
+    const theme = kinds.length === 1 && kinds[0] !== mode ? s.setTheme(kinds[0]) : true;
     return palette && theme;
   };
   /** Change part of the look through its row: when this computer would not keep it, the look goes back to what it was and the row says

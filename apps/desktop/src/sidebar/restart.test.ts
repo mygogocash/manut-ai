@@ -27,7 +27,7 @@ function setup(answers: RestartResult[], scope: RestartScope = HOST) {
       return () => {};
     },
   });
-  return { r, calls, back: (bot: string, ok = true) => emit({ event: "bot.restarted", bot, ok } as BridgeEvent) };
+  return { r, calls, back: (bot: string, ok = true) => emit({ event: "bot.restarted", bot, ok }) };
 }
 
 const chat = (bot: string | null, secs = 60): WorkUnit => ({ kind: "chat", name: null, secs, bot });

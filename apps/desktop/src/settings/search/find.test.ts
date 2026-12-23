@@ -22,7 +22,7 @@ afterEach(() => {
 /** Every row of every page, as the index names it: the page, the name the page draws it by and its words. */
 const lines = () =>
   SEARCH_PAGE_IDS.flatMap((page) =>
-    SEARCH_PAGES[page]!.rows()
+    SEARCH_PAGES[page].rows()
       .filter((e) => !e.when || e.when())
       .map((e) => ({ page, id: t((e.as ?? e.title ?? e.hint)!), title: e.title ? t(e.title) : undefined, hint: e.hint ? t(e.hint) : undefined })),
   );
@@ -35,7 +35,7 @@ describe("the pages the search covers", () => {
 
   it("have rows that each answer to a name: a title, a note or the key a row says it answers to", () => {
     for (const page of SEARCH_PAGE_IDS)
-      for (const e of SEARCH_PAGES[page]!.rows()) expect(e.as ?? e.title ?? e.hint, `${page} ${JSON.stringify(e)}`).toBeTruthy();
+      for (const e of SEARCH_PAGES[page].rows()) expect(e.as ?? e.title ?? e.hint, `${page} ${JSON.stringify(e)}`).toBeTruthy();
   });
 });
 
@@ -59,10 +59,10 @@ describe("a row is found by its words", () => {
 
   it("every row by its page's name and its group's heading, with a word of its own", () => {
     for (const page of SEARCH_PAGE_IDS) {
-      const name = t(SEARCH_PAGES[page]!.label);
-      for (const e of SEARCH_PAGES[page]!.rows().filter((r) => !r.when || r.when())) {
+      const name = t(SEARCH_PAGES[page].label);
+      for (const e of SEARCH_PAGES[page].rows().filter((r) => !r.when || r.when())) {
         const id = t((e.as ?? e.title ?? e.hint)!);
-        const own = (e.title ? t(e.title) : t(e.hint!)).split(/\s+/)[0]!;
+        const own = (e.title ? t(e.title) : t(e.hint!)).split(/\s+/)[0];
         // the page's name alone finds the page whole; with a word of the row's own it is the row that is found
         expect(rowShown(page, id, `${name} ${own}`), `${page}: ${id}`).toBe(true);
         if (e.group) expect(rowShown(page, id, `${t(e.group)} ${own}`), `${page}: ${id} under ${e.group}`).toBe(true);
@@ -105,7 +105,7 @@ describe("the count on each page", () => {
   });
 
   it("counts every row of a page found by its name, and a page with no rows once", () => {
-    const rows = (page: string) => SEARCH_PAGES[page]!.rows().filter((e) => !e.when || e.when()).length;
+    const rows = (page: string) => SEARCH_PAGES[page].rows().filter((e) => !e.when || e.when()).length;
     const terminal = searchSettings(t("set.terminal"));
     expect(terminal.whole.has("terminal")).toBe(true);
     expect(terminal.counts.terminal).toBe(rows("terminal"));
@@ -119,10 +119,10 @@ describe("the count on each page", () => {
   it("counts the Shortcuts page's rows under its name, the keys the person can set and the fixed ones (item 99)", () => {
     const found = searchSettings(t("set.shortcuts"));
     expect(found.whole.has("shortcuts")).toBe(true);
-    expect(found.counts.shortcuts).toBe(SEARCH_PAGES.shortcuts!.rows().length);
+    expect(found.counts.shortcuts).toBe(SEARCH_PAGES.shortcuts.rows().length);
     expect(found.counts.shortcuts).toBeGreaterThanOrEqual(KEY_ACTIONS.length);
     // General no longer holds a Keyboard list: its rows are the Shortcuts page's
-    expect(SEARCH_PAGES.general!.rows().some((e) => e.group && t(e.group) === "Keyboard")).toBe(false);
+    expect(SEARCH_PAGES.general.rows().some((e) => e.group && t(e.group) === "Keyboard")).toBe(false);
   });
 
   it("finds the team's and the scripts' rows by the note the page shows on a Mac, which says that ⌥ alone types a character (the review of 99c)", () => {

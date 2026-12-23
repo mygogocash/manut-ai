@@ -225,7 +225,7 @@ export class MockShellHost implements ShellHost {
     // as the shell does: the folder when it exists (the mock's list; any absolute path when none is set), else home
     const folders = this.g.__manutShellFolders;
     const ok = !!cwd && cwd.startsWith("/") && (!folders || folders.includes(cwd));
-    const at = ok ? cwd! : home;
+    const at = ok ? cwd : home;
     const die = this.g.__manutShellDie;
     if (die?.error) throw new Error(die.error);
     this.log({ op: "start", id, cwd, at, cols, rows, ...(shell ? { shell } : {}), ...(kept === true || kept === "local" ? { kept } : {}) });

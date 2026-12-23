@@ -12,7 +12,7 @@ import { createStore, type BridgeLike } from "../state/store";
 import { setMeasures, type MeasureMark } from "./shell";
 import { resetStart } from "./start";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const SESSION = "11111111-2222-4333-8444-555555555555";
 /** A machine that is busy, as a test run on a laptop often is, still tells it in this long. */
 const LONG = { timeout: 8000 };
@@ -77,7 +77,7 @@ describe("a chat that goes on by itself at a start", () => {
     const sessions = rig(heldBy("s1"));
     sessions.restore([kept]);
     await advanceUntil(() => expect(told.map((m) => m.kind)).toEqual(["chat"]));
-    expect(Number.isFinite(told[0]!.ms) && told[0]!.ms >= 0).toBe(true);
+    expect(Number.isFinite(told[0].ms) && told[0].ms >= 0).toBe(true);
     // what it replays after that, and the live line that follows, are not another first event
     await settled();
     expect(told).toHaveLength(1);

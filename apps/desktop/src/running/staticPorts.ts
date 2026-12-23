@@ -41,7 +41,7 @@ function validatePortEntry(
 		};
 	}
 
-	const { port, label } = entry as { port: unknown; label: unknown };
+	const { port, label } = entry;
 
 	if (typeof port !== "number" || !Number.isInteger(port)) {
 		return { valid: false, error: `ports[${index}].port must be an integer` };
@@ -90,7 +90,7 @@ export function parseStaticPortsConfig(
 		};
 	}
 
-	const portsField = (parsed as { ports: unknown }).ports;
+	const portsField = (parsed).ports;
 	if (!Array.isArray(portsField)) {
 		return { ports: null, error: "'ports' field must be an array" };
 	}

@@ -70,7 +70,7 @@ export class MockRuntime implements RuntimeAdapter {
     return Promise.resolve()
       .then(() => {
         if (this.status !== "open") throw DISCONNECTED;
-        return this.host.handle(op, (params ?? {}) as Record<string, unknown>) as OpResult<K> | Promise<OpResult<K>>;
+        return this.host.handle(op, (params ?? {})) as OpResult<K> | Promise<OpResult<K>>;
       })
       .catch((e: unknown) => {
         throw refusal(e);
@@ -80,12 +80,12 @@ export class MockRuntime implements RuntimeAdapter {
   on<K extends EventName>(event: K, handler: (ev: EventOf<K>) => void): () => void {
     let set = this.handlers.get(event);
     if (!set) this.handlers.set(event, (set = new Set()));
-    set.add(handler as (ev: never) => void);
-    return () => set!.delete(handler as (ev: never) => void);
+    set.add(handler);
+    return () => set.delete(handler);
   }
 
   onAny(handler: (ev: BridgeEvent) => void): () => void {
-    return this.on("*" as EventName, handler as (ev: EventOf<EventName>) => void);
+    return this.on("*" as EventName, handler);
   }
 
   onStatus(handler: (s: RuntimeStatus) => void): () => void {

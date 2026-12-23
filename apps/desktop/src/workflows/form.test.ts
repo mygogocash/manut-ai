@@ -229,7 +229,7 @@ describe("editing a workflow in the form (item 271b)", () => {
     const c = checkDraft(draftOf(before), [], "nightly.json");
     if (!c.ok) throw new Error("draft");
     expect(await saveEdit(c, before, h)).toEqual({ ok: false, why: "changed" });
-    expect(JSON.parse((await h.read()).files[0]!.text!).name).toBe("Edited elsewhere");
+    expect(JSON.parse((await h.read()).files[0].text!).name).toBe("Edited elsewhere");
   });
 
   it("never makes a file that is gone, and never writes under another name than the card's", async () => {
@@ -295,8 +295,8 @@ describe("ask, wait and if steps in the form (item 271c)", () => {
     expect(jump("later")).toBe("jump");
     expect(why([{ ...blankStep("ask"), text: "Ready?" }, say("a")])).toBe("first");
     // the form never lets the first step become another kind, so the one way to that refusal is closed
-    expect(withStep(emptyDraft(), 0, { kind: "wait" }).steps[0]!.kind).toBe("say");
-    expect(withStep({ ...emptyDraft(), steps: [say("a"), say("b")] }, 1, { kind: "ask" }).steps[1]!.kind).toBe("ask");
+    expect(withStep(emptyDraft(), 0, { kind: "wait" }).steps[0].kind).toBe("say");
+    expect(withStep({ ...emptyDraft(), steps: [say("a"), say("b")] }, 1, { kind: "ask" }).steps[1].kind).toBe("ask");
   });
 
   it("an if step added to the form ends the run on both answers, which the file takes", () => {

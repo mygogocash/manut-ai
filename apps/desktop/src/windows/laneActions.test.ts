@@ -398,7 +398,7 @@ describe("a message is sent once", () => {
     // the same id with other words is a conflict, and an id the shell has passed is unknown: neither is ever run
     const other = await bridge.enqueue({ ...original, action: { kind: "send", text: "other words under the same id" } } as Intent);
     expect(other).toMatchObject({ ok: true, value: { state: "refused", reason: "operation_conflict" } });
-    const old = await bridge.enqueue({ ...original, operationId: original.operationId - 1 } as Intent);
+    const old = await bridge.enqueue({ ...original, operationId: original.operationId - 1 });
     expect(old).toMatchObject({ ok: true, value: { state: "unknown", reason: "evicted" } });
     await flush(POLL_MS * 3);
     expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "delivered twice" }]);

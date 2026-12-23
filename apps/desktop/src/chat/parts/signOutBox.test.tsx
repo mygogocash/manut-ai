@@ -382,7 +382,7 @@ describe("the box and a deliberate sign-out", () => {
       await type("see attached");
       await press("Enter");
       expect(onSendFiles).toHaveBeenCalledTimes(1);
-      const [text, files] = onSendFiles.mock.calls[0]!;
+      const [text, files] = onSendFiles.mock.calls[0];
       expect(text).toBe("see attached");
       expect(files.map((f) => f.name)).toEqual(["notes.txt"]);
     } finally {

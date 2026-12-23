@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { type ApnsBindings, type HeldToken, apnsSigner, reuseToken, signProviderToken, signerPublicKey } from "./apns";
+import { type HeldToken, apnsSigner, reuseToken, signProviderToken, signerPublicKey } from "./apns";
 
 /// The one signer of APNs provider tokens for one key (item 241, apns.ts), named `apns:<key id>`: GoSpark's
 /// `ApnsTokenObject` (its spike B0, docs/plans/worker-apns-spike.md at a7537c80, "One Durable Object as the only
@@ -27,7 +27,7 @@ export class ApnsTokenObject extends DurableObject {
 
   /// The token held, while `reuseToken` says it may be handed out, or a new one signed now and kept.
   private async current(): Promise<string | null> {
-    const signer = apnsSigner(this.env as unknown as ApnsBindings);
+    const signer = apnsSigner(this.env);
     if (signer === null) return null;
     const publicKey = await signerPublicKey(signer);
     if (publicKey === null) return null;

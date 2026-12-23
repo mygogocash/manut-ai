@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { designFrameName } from "../code/designPick";
 import { PANE_HINT_KEY } from "../code/paneHint";
 import { FRAME_SANDBOX } from "../code/previewFrame";
-import { DICT, LANGS, setLang, type Lang } from "../i18n";
+import { DICT, LANGS, setLang } from "../i18n";
 import { PaneView } from "./PaneView";
 import type { OpenFile, PageState, PaneActions, PaneState } from "./paneActions";
 
@@ -226,7 +226,7 @@ describe("a file", () => {
   });
 
   it("reads in every language with that language's own words, for the editor and for the conflict", () => {
-    for (const lang of LANGS as readonly Lang[]) {
+    for (const lang of LANGS) {
       setLang(lang);
       const markup = open({ editing: true, conflict: "a".repeat(64), state: "dirty" });
       for (const key of ["files.conflict", "files.keepEditing", "files.loadDisk", "files.overwrite", "files.save", "files.closeEdit"] as const) {

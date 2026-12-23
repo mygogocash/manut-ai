@@ -39,7 +39,7 @@ function rig(initial: Block[] = chat()) {
     log,
     painted,
     results,
-    last: () => results[results.length - 1]!,
+    last: () => results[results.length - 1],
     set: (b: Block[]) => void (blocks = b),
     scrolledTo: (n: number) => void (top = n),
   };

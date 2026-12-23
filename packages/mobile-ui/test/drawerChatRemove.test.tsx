@@ -804,7 +804,7 @@ describe("Drawer Remove affordance and accessibility", () => {
     const cloudItem = screen.getByTestId("phone-cloud-chat");
     const rowBtn = within(cloudItem).getByRole("button", { name: /^Restock jasmine rice/ });
     fireEvent.keyDown(rowBtn, { key: "ArrowLeft" });
-    const removeBtn = within(cloudItem).getByTestId("phone-chat-remove") as HTMLButtonElement;
+    const removeBtn = within(cloudItem).getByTestId<HTMLButtonElement>("phone-chat-remove");
     expect(removeBtn.disabled).toBe(true);
     fireEvent.click(removeBtn);
     expect(onRemove).not.toHaveBeenCalled();
@@ -850,7 +850,7 @@ describe("Drawer Remove affordance and accessibility", () => {
     expect(actionsBtn.getAttribute("aria-expanded")).toBe("true");
     expect(actionsBtn.querySelector("[aria-hidden='true']")?.textContent).toBe("•••");
 
-    const removeBtn = within(cloudItem).getByTestId("phone-chat-remove") as HTMLButtonElement;
+    const removeBtn = within(cloudItem).getByTestId<HTMLButtonElement>("phone-chat-remove");
     removeBtn.focus();
     expect(document.activeElement).toBe(removeBtn);
 
@@ -992,7 +992,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
 
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     expect(await screen.findByText(removeChatEn.refusal.rate_limited!)).toBeTruthy();
-    expect((screen.getByTestId("phone-remove-keep") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-remove-keep").disabled).toBe(true);
 
     // Retry invokes Step 3 only; Step 2 was already settled once.
     fireEvent.click(screen.getByTestId("phone-remove-confirm"));
@@ -1052,16 +1052,16 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     const { rerender } = render(
       <RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={close} />,
     );
-    const confirmBtn = (await screen.findByTestId("phone-remove-confirm")) as HTMLButtonElement;
+    const confirmBtn = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
     confirmBtn.focus();
     expect(document.activeElement).toBe(confirmBtn);
 
     rerender(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online={false} onRemoved={vi.fn()} close={close} />);
     expect(confirmBtn.disabled).toBe(true);
-    expect((screen.getByTestId("phone-remove-keep") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-remove-keep").disabled).toBe(true);
     expect(document.activeElement).toBe(screen.getByTestId("phone-remove-sheet"));
     expect(screen.getByTestId("phone-remove-offline").textContent).toBe(removeChatEn.offline);
-    expect((screen.getByTestId("phone-remove-later") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-remove-later").disabled).toBe(false);
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     expect(close).toHaveBeenCalledTimes(1);
   });
@@ -1112,7 +1112,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
 
     // Re-open, exercise Tab + Shift+Tab + native Enter activation on focused Confirm, complete 3-step removal, and restore focus.
     fireEvent.click(opener);
-    const confirmBtn = (await screen.findByTestId("phone-remove-confirm")) as HTMLButtonElement;
+    const confirmBtn = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
     const laterBtn = screen.getByTestId("phone-remove-later");
     laterBtn.focus();
     fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Tab" });
@@ -1159,7 +1159,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     await act(async () => {
       gateWs2.resolve({ ok: true, value: { id: "fresh-2", revision: 1, title: "Workspace 2 chat", expiresAt: T0 + REMOVAL_TTL_MS } });
     });
-    const firstBtn = (await screen.findByTestId("phone-remove-confirm")) as HTMLButtonElement;
+    const firstBtn = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
     expect(screen.getByTestId("phone-remove-title").textContent).toContain("Workspace 2 chat");
 
     await act(async () => {
@@ -1364,13 +1364,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       window.dispatchEvent(new Event("offline"));
     });
     fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
-    expect((within(rows[0]!).getByTestId("phone-chat-remove") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(rows[0]!).getByTestId<HTMLButtonElement>("phone-chat-remove").disabled).toBe(true);
 
     act(() => {
       setNavigatorOnline(true);
       window.dispatchEvent(new Event("online"));
     });
-    expect((within(rows[0]!).getByTestId("phone-chat-remove") as HTMLButtonElement).disabled).toBe(false);
+    expect(within(rows[0]!).getByTestId<HTMLButtonElement>("phone-chat-remove").disabled).toBe(false);
 
     // Open removal sheet and cancel -> focus returns to cht-1 in the sidebar.
     fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
@@ -4000,7 +4000,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         close={vi.fn()}
       />,
     );
-    const confirmBtn = (await screen.findByTestId("phone-remove-confirm")) as HTMLButtonElement;
+    const confirmBtn = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
     confirmBtn.focus();
     expect(document.activeElement).toBe(confirmBtn);
     fireEvent.click(confirmBtn);

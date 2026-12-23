@@ -17,7 +17,7 @@ async function waitingApproval() {
   await vi.advanceTimersByTimeAsync(2_000);
   await sent;
   const [ask] = selectAsks(store.getState());
-  return { store, ask: ask!, item: ask!.item as ApprovalItem };
+  return { store, ask: ask, item: ask.item as ApprovalItem };
 }
 
 /** A store whose actions only record what they were asked, over a state a test writes. */
@@ -44,12 +44,12 @@ describe("the store as a phone sees it", () => {
     const shown = source.items.find((i) => i.kind === "approval" && i.id === item.request_id);
     expect(shown).toMatchObject({ kind: "approval", open: true, command: item.command });
     expect(await storeActions(store).allowOnce(ask.bot, item.request_id, PHONE)).toBeNull();
-    const after = store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem;
+    const after = store.getState().chats[ask.bot].items.find((i) => i.id === item.id) as ApprovalItem;
     expect(after).toMatchObject({ resolved: "once", decidedBy: PHONE });
     expect(selectAsks(store.getState())).toEqual([]);
     // Settled once: a second answer changes nothing (serve.ts never sends one for a closed ask), and the first stands.
     await storeActions(store).decline(ask.bot, item.request_id, PHONE);
-    expect((store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("once");
+    expect((store.getState().chats[ask.bot].items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("once");
     expect(fromStore(store).get(ask.bot)!.items.find((i) => i.kind === "approval" && i.id === item.request_id)).toMatchObject({ open: false, resolved: "once" });
   });
 
@@ -63,8 +63,8 @@ describe("the store as a phone sees it", () => {
     // not null: its answer was not taken, and the words are the ask's own, with who won
     expect(await phone).toBe("Not approved");
     expect(reached).toHaveBeenCalledTimes(1);
-    expect(store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id)).toMatchObject({ resolved: "deny" });
-    expect((store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem).decidedBy).toBeUndefined();
+    expect(store.getState().chats[ask.bot].items.find((i) => i.id === item.id)).toMatchObject({ resolved: "deny" });
+    expect((store.getState().chats[ask.bot].items.find((i) => i.id === item.id) as ApprovalItem).decidedBy).toBeUndefined();
   });
 
   it("maps No, an answer and Stop to the store's own actions for that chat, and nothing else", async () => {

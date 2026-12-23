@@ -232,7 +232,7 @@ describe("ShareChatSheet", () => {
     await act(async () => gate.resolve({ ok: true, value: { shared: true, link: linkBody(), url: URL1 } }));
     expect(phase()).toBe("made");
     expect(screen.getByRole("heading").textContent).toBe(w.made);
-    expect((screen.getByTestId("phone-share-url") as HTMLInputElement).value).toBe(URL1);
+    expect(screen.getByTestId<HTMLInputElement>("phone-share-url").value).toBe(URL1);
     fireEvent.click(screen.getByTestId("phone-share-copy"));
     await waitFor(() => expect(status()).toBe(w.copied));
     expect(writeText).toHaveBeenCalledWith(URL1);
@@ -453,7 +453,7 @@ describe("CodeRabbit's findings on merged #884", () => {
     const yes = await screen.findByTestId("phone-share-confirm");
     yes.focus();
     view.rerender(<ShareChatSheet chat={{ id: "cht-1", title: "Restock jasmine rice" }} workspace="t_1" api={api} online={false} close={vi.fn()} />);
-    expect((screen.getByTestId("phone-share-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("phone-share-confirm").disabled).toBe(true);
     expect(document.activeElement).toBe(screen.getByTestId("phone-share-sheet"));
     view.unmount();
 

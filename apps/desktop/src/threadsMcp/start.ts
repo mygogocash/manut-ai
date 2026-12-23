@@ -7,7 +7,7 @@ import { memberName } from "../lib/lead";
 import { getStore, notifyEnabled, asksIn } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { getHost } from "../sessions/host";
-import { agentLabel, laneAgentNamed, sessionMode, type AgentInfo } from "../sessions/agents";
+import { agentLabel, laneAgentNamed, sessionMode } from "../sessions/agents";
 import { t } from "../i18n";
 import { getMcpShell } from "./shell";
 import { getMcp, provideMcpDeps, type McpCard } from "./store";
@@ -66,7 +66,7 @@ provideMcpDeps(() => {
     sendable: (ref) => {
       if (ref.kind !== "session") return false;
       const r = rec(ref.id);
-      return !!r && r.status !== "draft" && sessionMode(getSessions().getState().agents as AgentInfo[] | null, r) === "chat";
+      return !!r && r.status !== "draft" && sessionMode(getSessions().getState().agents, r) === "chat";
     },
     route: (session, text) => getSessions().route(session, text),
     laneBase: (ref) => {

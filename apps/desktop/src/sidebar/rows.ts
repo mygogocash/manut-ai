@@ -143,10 +143,10 @@ export function movePinned(marks: RowMarks, order: readonly string[], key: strin
   const next = [...keys];
   next.splice(from, 1);
   next.splice(at, 0, key);
-  const times = keys.map((k) => marks[k]!.pinned!).sort((a, b) => a - b);
-  for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i]!, times[i - 1]! + 1);
+  const times = keys.map((k) => marks[k].pinned!).sort((a, b) => a - b);
+  for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i], times[i - 1] + 1);
   const out: Record<string, RowMark> = { ...marks };
-  for (const [i, k] of next.entries()) out[k] = { pinned: times[i]! };
+  for (const [i, k] of next.entries()) out[k] = { pinned: times[i] };
   return out;
 }
 

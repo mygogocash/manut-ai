@@ -36,23 +36,23 @@ describe("chips for big pictures", () => {
   it("marks a picture over 20 MB, and reads the smaller one", async () => {
     encode.mockResolvedValue(new Blob(["tiny"], { type: "image/png" }));
     const [big, exact, svg] = chipsFor([file("a.png", IMAGE_SHRINK_BYTES + 1), file("b.png", IMAGE_SHRINK_BYTES), file("c.svg", IMAGE_SHRINK_BYTES + 1)], 0);
-    expect(big!.smaller).toBe(true);
-    expect(exact!.smaller).toBeUndefined();
-    expect(svg!.smaller).toBeUndefined();
-    expect(await big!.read()).toBe("dGlueQ==");
+    expect(big.smaller).toBe(true);
+    expect(exact.smaller).toBeUndefined();
+    expect(svg.smaller).toBeUndefined();
+    expect(await big.read()).toBe("dGlueQ==");
     expect(encode).toHaveBeenCalledTimes(1);
   });
 
   it("a picture that cannot be made smaller fails its read, so the original is never sent", async () => {
     encode.mockResolvedValue(null);
     const [big] = chipsFor([file("a.png", IMAGE_SHRINK_BYTES + 1)], 0);
-    await expect(big!.read()).rejects.toThrow();
+    await expect(big.read()).rejects.toThrow();
   });
 
   it("a picture turned away for the count is not drawn smaller", () => {
     const [over] = chipsFor([file("a.png", IMAGE_SHRINK_BYTES + 1)], 20);
-    expect(over!.reason).not.toBeNull();
-    expect(over!.smaller).toBeUndefined();
+    expect(over.reason).not.toBeNull();
+    expect(over.smaller).toBeUndefined();
   });
 });
 
@@ -65,10 +65,10 @@ describe("an animated picture does not claim to go smaller (#710)", () => {
     const made = chipsFor([still, anim], 0);
     const dropped: string[] = [];
     dropSmallerIfAnimated(made, [still, anim], (id) => dropped.push(id));
-    await vi.waitFor(() => expect(dropped).toEqual([made[1]!.id]));
-    const plain = withoutSmaller(made[1]!);
+    await vi.waitFor(() => expect(dropped).toEqual([made[1].id]));
+    const plain = withoutSmaller(made[1]);
     expect(plain.smaller).toBeUndefined();
     expect(plain.readOriginal).toBeUndefined();
-    expect(made[0]!.smaller).toBe(true);
+    expect(made[0].smaller).toBe(true);
   });
 });

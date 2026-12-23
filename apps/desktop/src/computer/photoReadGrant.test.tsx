@@ -34,13 +34,19 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const storeBox = vi.hoisted(() => {
+const storeBox = vi.hoisted((): {
+  listeners: Set<() => void>;
+  state: unknown;
+  snapshot: unknown;
+  actions: Record<string, unknown>;
+  subscribe: (l: () => void) => () => void;
+} => {
   const listeners = new Set<() => void>();
   return {
     listeners,
-    state: null as unknown,
-    snapshot: null as unknown,
-    actions: {} as Record<string, unknown>,
+    state: null,
+    snapshot: null,
+    actions: {},
     subscribe: (l: () => void) => {
       listeners.add(l);
       return () => void listeners.delete(l);
@@ -278,8 +284,8 @@ describe("photoReadGrant controller & boundary invariants (#1161 UX I01)", () =>
     // Zero full filesystem paths or raw image payloads anywhere in history or ActivityEvent projection.
     const events = photoReadHistoryToActivityEvents(entries);
     expect(events).toHaveLength(1);
-    expect(events[0]!.text).toBeNull();
-    expect(events[0]!.note).toContain("No background access");
+    expect(events[0].text).toBeNull();
+    expect(events[0].note).toContain("No background access");
     const serialized = JSON.stringify({ entries, events });
     expect(serialized).not.toContain("/Users/owner");
     expect(serialized).not.toContain("data:image");
@@ -485,7 +491,7 @@ describe("PhotoReadCard UI (#1161 UX I01)", () => {
       document.body.querySelector<HTMLElement>('[data-testid="review-confirm-step1"]')!.click();
     });
     // Mutate live store item silently (without triggering React re-render of ReviewDialog's reviewed scope) to a different folder.
-    (storeBox.state as AppState).chats.pim!.items = [makePhotoItem({ revision: 2 }, OTHER_FOLDER, NOW + 60_000)];
+    (storeBox.state as AppState).chats.pim.items = [makePhotoItem({ revision: 2 }, OTHER_FOLDER, NOW + 60_000)];
     await act(async () => {
       document.body.querySelector<HTMLElement>('[data-testid="review-confirm-step2"]')!.click();
     });

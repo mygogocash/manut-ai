@@ -226,7 +226,7 @@ describe("ChatList in-place rename", () => {
     renderList(items, { workspace: "ws-a" });
 
     // Start rename in ws-a, then switch to ws-b before it resolves.
-    const firstBtn = host.querySelectorAll<HTMLButtonElement>('[data-testid="menu-recent"]')[0]!;
+    const firstBtn = host.querySelectorAll<HTMLButtonElement>('[data-testid="menu-recent"]')[0];
     act(() => {
       firstBtn.focus();
       firstBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", bubbles: true, cancelable: true }));
@@ -252,7 +252,7 @@ describe("ChatList in-place rename", () => {
     // Offline disables Rename menu item and ignores F2.
     renderList(items, { offline: true, workspace: "ws-a" });
     act(() => {
-      host.querySelectorAll<HTMLButtonElement>('[data-testid="row-more"]')[0]!.click();
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="row-more"]')[0].click();
     });
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("aria-disabled")).toBe("true");
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("title")).toBe("Needs a connection");
@@ -263,7 +263,7 @@ describe("ChatList in-place rename", () => {
     // Task row disables Rename with its own reason.
     renderList(items, { offline: false, workspace: "ws-a" });
     act(() => {
-      host.querySelectorAll<HTMLButtonElement>('[data-testid="row-more"]')[1]!.click();
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="row-more"]')[1].click();
     });
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("aria-disabled")).toBe("true");
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("title")).toBe("Team work chats keep their task name.");

@@ -51,6 +51,6 @@ export function parseChatLink(url: string | null | undefined): ChatLinkRef | nul
   if (typeof url !== "string") return null;
   const m = DESKTOP.exec(url.trim());
   if (!m) return null;
-  const ref = { workspace: m[1]!, chat: m[2]! };
+  const ref = { workspace: m[1], chat: m[2] };
   return isChatLinkRef(ref) ? ref : null;
 }

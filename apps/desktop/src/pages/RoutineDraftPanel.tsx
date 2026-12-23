@@ -580,7 +580,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       data-testid="job-again-panel"
       onFocusCapture={() => p.onFocusWithinChange?.(true)}
       onBlurCapture={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) p.onFocusWithinChange?.(false);
+        if (!e.currentTarget.contains(e.relatedTarget)) p.onFocusWithinChange?.(false);
       }}
       onKeyDown={formKeys(busy === null ? close : undefined)}
     >

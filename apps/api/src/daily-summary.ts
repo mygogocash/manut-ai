@@ -126,7 +126,7 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
       }
       return json({ error: "summary_unavailable" }, 503);
     }
-    const kept = (await written.json()) as SummarySwitch;
+    const kept = await written.json<SummarySwitch>();
     // A device turning the summary off at the same moment can remove the clock made above after this switch write is still to
     // come, and its own read then finds the switch off and leaves it. The clock is made once more now the switch is on, so the
     // last of the two requests to finish leaves them agreeing. The switch is committed by now and the first clock is armed at
@@ -172,7 +172,7 @@ async function readSwitchOf(env: Pick<TenantDataEnv, "TENANT">, tenant: string):
     await response?.body?.cancel();
     return null;
   }
-  return (await response.json()) as SummarySwitch;
+  return await response.json<SummarySwitch>();
 }
 
 async function setClock(env: Pick<TenantDataEnv, "SCHEDULES">, tenant: string,
@@ -219,14 +219,14 @@ export async function runDailySummary(env: SummaryEnv, tenant: string, day: Summ
     await consent?.body?.cancel();
     return "unavailable";
   }
-  if (((await consent.json()) as { cloudWork?: unknown }).cloudWork !== true) return "no_consent";
+  if ((await consent.json<{ cloudWork?: unknown }>()).cloudWork !== true) return "no_consent";
   const read = await tenantCall(env, tenant,
     `/updates/day?tenant=${encodeURIComponent(tenant)}&from=${day.fromMs}&to=${day.toMs}`).catch(() => null);
   if (!read?.ok) {
     await read?.body?.cancel();
     return "unavailable";
   }
-  const { counts } = (await read.json()) as { counts: DayCounts };
+  const { counts } = await read.json<{ counts: DayCounts }>();
   if (Object.values(counts).every((count) => !count)) return "no_posts";
 
   const request = summaryRequest(counts, day.day, record.language);
@@ -259,7 +259,7 @@ async function aiSwitchOn(env: Pick<SummaryEnv, "AUTH" | "BUDDY_CHAT">): Promise
   try {
     const response = await authCall(env, "/flags");
     if (response.ok) {
-      const flags = (await response.json()) as { buddyChat?: unknown };
+      const flags = await response.json<{ buddyChat?: unknown }>();
       if (typeof flags.buddyChat === "boolean") return flags.buddyChat;
     } else {
       await response.body?.cancel();
@@ -283,7 +283,7 @@ async function budgetRoom(env: SummaryEnv, tenant: string, request: ChatRequest,
     await response?.body?.cancel();
     return null;
   }
-  const state = (await response.json()) as UsageState;
+  const state = await response.json<UsageState>();
   // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
   const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);

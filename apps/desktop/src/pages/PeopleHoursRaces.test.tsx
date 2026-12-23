@@ -46,7 +46,7 @@ describe("a helper's own hours, with answers in a different order", () => {
   };
   const take = (op: string): Pending => {
     const i = (fixture.pending as Pending[]).findIndex((p) => p.op === op);
-    return (fixture.pending as Pending[]).splice(i, 1)[0]!;
+    return (fixture.pending as Pending[]).splice(i, 1)[0];
   };
 
   beforeEach(async () => {
@@ -116,7 +116,7 @@ describe("invite approval unmount, revisit, and in-flight races (item 327b)", ()
   };
   const take = (op: string): Pending => {
     const i = (fixture.pending as Pending[]).findIndex((p) => p.op === op);
-    return (fixture.pending as Pending[]).splice(i, 1)[0]!;
+    return (fixture.pending as Pending[]).splice(i, 1)[0];
   };
 
   beforeEach(() => {

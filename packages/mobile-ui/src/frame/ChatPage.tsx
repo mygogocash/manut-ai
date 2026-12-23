@@ -359,7 +359,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
         {catchingUp && (
           <p className="pf-line" role="status" data-testid="phone-catching-up">
             <Pulse />
-            {m.catchingUp(whenText(s, new Date(open.asOf!).toISOString(), now))}
+            {m.catchingUp(whenText(s, new Date(open.asOf).toISOString(), now))}
           </p>
         )}
         {!open.loaded && (live || paired.link === "connecting" ? <ChatSkeleton label={m.chatLoading} /> : <p className="pf-line" role="status">{m.chatNotLoaded}</p>)}

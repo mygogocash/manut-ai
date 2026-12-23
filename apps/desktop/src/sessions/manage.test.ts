@@ -14,7 +14,7 @@ function bridgeStub(): BridgeLike {
     connect: async () => undefined,
     onAny: () => () => {},
     onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
+    request: (async () => ({})),
   };
 }
 

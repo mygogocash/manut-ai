@@ -1,13 +1,13 @@
 // Watch results: a delivered automation's answer is one tagged message (unread +1, a "<bot> · <watch>" note), its
 // routine.ran draws nothing, and answers that came in while manut was closed count exactly, under one note.
 import { describe, expect, it } from "vitest";
-import { initialState, newWatchRows, reduce, selectUnreadTotal, type Action, type AppState } from "./store";
+import { initialState, newWatchRows, reduce, selectUnreadTotal, type AppState } from "./store";
 import { noteFor, watchMissedNote } from "../lib/notify";
 import { badgeCount } from "../app/badge";
 import type { BridgeEvent, Msg } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
-const ev = (s: AppState, e: BridgeEvent, now = T0) => reduce(s, { type: "event", ev: e, now } as Action);
+const ev = (s: AppState, e: BridgeEvent, now = T0) => reduce(s, { type: "event", ev: e, now });
 const base = (): AppState => ({ ...initialState(), selectedBot: "kami" });
 
 describe("watch results", () => {

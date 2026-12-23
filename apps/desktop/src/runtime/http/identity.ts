@@ -41,7 +41,7 @@ export function faceRefusal(data: unknown): "invalid_face" | "face_too_large" | 
   if (typeof data !== "string") return "invalid_face";
   const match = FACE_LABEL.exec(data);
   if (!match) return data.length > MAX_FACE_BYTES * 2 ? "face_too_large" : "invalid_face";
-  const base64 = match[1]!;
+  const base64 = match[1];
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return (base64.length * 3) / 4 - padding > MAX_FACE_BYTES ? "face_too_large" : null;
 }

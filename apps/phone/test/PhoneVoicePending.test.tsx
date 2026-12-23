@@ -250,7 +250,7 @@ describe("opening an approval ask while native phone listen is still starting (i
     native.releasePending();
     await flush();
     expect(native.state.captureStarts).toBe(0);
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("");
     expect(send).not.toHaveBeenCalled();
   });
 });

@@ -29,7 +29,7 @@ function hasZhBieNegation(text: string): boolean {
   while ((m = ZH_BIE_NEGATION.exec(text)) !== null) {
     const idx = m.index;
     if (idx === 0 || text[idx - 1] !== "分") return true;
-    if (idx >= 2 && ZH_FEN_WORD_PREFIX.test(text[idx - 2]!)) return true;
+    if (idx >= 2 && ZH_FEN_WORD_PREFIX.test(text[idx - 2])) return true;
   }
   return false;
 }
@@ -68,7 +68,7 @@ export function matchAddFromChat(text: string): AddFromChatMatch | null {
   if (!ADD_INTENT.test(clean)) return null;
   const matched = ROLE_HINTS.filter((r) => r.pattern.test(clean)).map((r) => r.template);
   // Only pre-fill a specific role when exactly one ready role matches unambiguously; otherwise open on the role picker.
-  return { template: matched.length === 1 ? matched[0]! : null };
+  return { template: matched.length === 1 ? matched[0] : null };
 }
 
 /** Filters a chat match against the workspace's current roster so we never suggest adding a role that is already on the team

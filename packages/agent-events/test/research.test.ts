@@ -55,7 +55,7 @@ describe("ResearchEvidenceTests", () => {
     };
     for (const key of ["providerSourceID", "title", "publishedDate", "updatedDate", "excerpt"] as const) {
       const { [key]: _dropped, ...rest } = found();
-      expected[key] = rest as ResearchSourceRecord;
+      expected[key] = rest;
     }
     expect(Object.keys(full).sort()).toEqual(Object.keys(expected).sort());
     for (const key of Object.keys(full)) {

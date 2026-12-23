@@ -64,14 +64,14 @@ export function folderLabels(paths: readonly string[]): Map<string, string> {
   const labels = new Map<string, string>();
   for (const [name, same] of byName) {
     if (same.length === 1) {
-      labels.set(same[0]!, name);
+      labels.set(same[0], name);
       continue;
     }
     const up = same.map(holders);
     const pick: (string | undefined)[] = up.map((mine, i) => mine.find((h) => up.every((other, j) => j === i || !other.includes(h))) ?? mine[0]);
     // Two can still meet on one holder when each is held where the other is. Of those, the one with the fewest holders free keeps it
     // and the rest move to their nearest holder no label names yet, so the labels do not hang on the order the folders came in.
-    const free = (i: number) => up[i]!.filter((h) => !pick.includes(h));
+    const free = (i: number) => up[i].filter((h) => !pick.includes(h));
     for (let round = 0; round < same.length; round++) {
       let moved = false;
       for (const held of new Set(pick)) {

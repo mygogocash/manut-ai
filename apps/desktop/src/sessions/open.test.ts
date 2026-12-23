@@ -83,7 +83,7 @@ describe("the remembered pick", () => {
 // ---- the sessions store with the mock host -----------------------------------------------------
 
 function bridgeStub(): BridgeLike {
-  return { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+  return { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 }
 
 function setup(installed: string[], storedOpens?: Record<string, string>, more: Record<string, unknown> = {}) {

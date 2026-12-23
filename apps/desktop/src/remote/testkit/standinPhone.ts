@@ -179,8 +179,8 @@ export class StandInPhone {
       const done = new Set(rows.map((r) => r.move));
       const at = MOVES.findIndex((m) => !done.has(m));
       if (at >= 0) {
-        add(MOVES[at]!, null, why(e, limit));
-        if (at + 1 < MOVES.length) rest(MOVES[at + 1]!, "not tried: the move before it failed");
+        add(MOVES[at], null, why(e, limit));
+        if (at + 1 < MOVES.length) rest(MOVES[at + 1], "not tried: the move before it failed");
       }
       return rows;
     } finally {

@@ -54,23 +54,23 @@ describe("rangeOf", () => {
     const block = makeBlock(["hello ", "world", " again"]);
     // Inside first segment.
     const r1 = rangeOf(block, 1, 5) as unknown as FakeRange;
-    expect(r1.startContainer).toBe(block.segs[0]!.node);
+    expect(r1.startContainer).toBe(block.segs[0].node);
     expect(r1.startOffset).toBe(1);
-    expect(r1.endContainer).toBe(block.segs[0]!.node);
+    expect(r1.endContainer).toBe(block.segs[0].node);
     expect(r1.endOffset).toBe(5);
 
     // Exact segment boundaries (second segment: 6..11).
     const r2 = rangeOf(block, 6, 11) as unknown as FakeRange;
-    expect(r2.startContainer).toBe(block.segs[1]!.node);
+    expect(r2.startContainer).toBe(block.segs[1].node);
     expect(r2.startOffset).toBe(0);
-    expect(r2.endContainer).toBe(block.segs[1]!.node);
+    expect(r2.endContainer).toBe(block.segs[1].node);
     expect(r2.endOffset).toBe(5);
 
     // Spanning all three segments.
     const r3 = rangeOf(block, 3, 15) as unknown as FakeRange;
-    expect(r3.startContainer).toBe(block.segs[0]!.node);
+    expect(r3.startContainer).toBe(block.segs[0].node);
     expect(r3.startOffset).toBe(3);
-    expect(r3.endContainer).toBe(block.segs[2]!.node);
+    expect(r3.endContainer).toBe(block.segs[2].node);
     expect(r3.endOffset).toBe(4);
   });
 
@@ -85,9 +85,9 @@ describe("rangeOf", () => {
     expect(rangeOf(block, 5, 2)).toBeNull();
     // Skips the zero-length middle segment cleanly.
     const hit = rangeOf(block, 3, 6) as unknown as FakeRange;
-    expect(hit.startContainer).toBe(block.segs[2]!.node);
+    expect(hit.startContainer).toBe(block.segs[2].node);
     expect(hit.startOffset).toBe(0);
-    expect(hit.endContainer).toBe(block.segs[2]!.node);
+    expect(hit.endContainer).toBe(block.segs[2].node);
     expect(hit.endOffset).toBe(3);
 
     const detached = makeBlock(["abc", "def"], 1);
@@ -103,11 +103,11 @@ describe("rangeOf", () => {
       const end = Math.min(block.text.length, i * 6 + 9);
       const r = rangeOf(block, start, end) as unknown as FakeRange;
       expect(r).not.toBeNull();
-      expect(r.startContainer).toBe(block.segs[i]!.node);
+      expect(r.startContainer).toBe(block.segs[i].node);
       expect(r.startOffset).toBe(1);
       const expectedEndSeg = i + 1 < parts.length ? i + 1 : i;
-      expect(r.endContainer).toBe(block.segs[expectedEndSeg]!.node);
-      expect(r.endOffset).toBe(end - block.segs[expectedEndSeg]!.start);
+      expect(r.endContainer).toBe(block.segs[expectedEndSeg].node);
+      expect(r.endOffset).toBe(end - block.segs[expectedEndSeg].start);
     }
   });
 });

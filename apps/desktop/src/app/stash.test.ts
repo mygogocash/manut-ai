@@ -229,7 +229,7 @@ describe("taking a draft into another chat", () => {
       connect: async () => undefined,
       onAny: () => () => {},
       onStatus: () => () => {},
-      request: (async (op: string) => (ops.push(op), {})) as BridgeLike["request"],
+      request: (async (op: string) => (ops.push(op), {})),
     };
     return { store: createStore(bridge), ops };
   }

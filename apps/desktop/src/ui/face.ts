@@ -91,7 +91,7 @@ export function teamLooks(members: readonly string[], chosen: Readonly<Record<st
   }
   const free = SWATCH_IDS.filter((c) => !taken.has(c));
   const pool = free.length ? free : SWATCH_IDS;
-  rest.sort().forEach((m, i) => out.set(m, lookOf({ colour: pool[i % pool.length]!, accessory: "none" })));
+  rest.sort().forEach((m, i) => out.set(m, lookOf({ colour: pool[i % pool.length], accessory: "none" })));
   return out;
 }
 
@@ -100,7 +100,7 @@ export function teamLooks(members: readonly string[], chosen: Readonly<Record<st
 export function memberLook(member: string, chosen: Readonly<Record<string, FacePick>> = {}): FaceLook {
   if (member === BUDDY) return MANUT_LOOK;
   const pick = pickOf(member, chosen);
-  return lookOf(pick ?? { colour: SWATCH_IDS[hashOf(member) % SWATCH_IDS.length]!, accessory: "none" });
+  return lookOf(pick ?? { colour: SWATCH_IDS[hashOf(member) % SWATCH_IDS.length], accessory: "none" });
 }
 
 /** What of the store a member's look is read from: the team the runtime lists, the person's choices and the shop being
@@ -110,7 +110,7 @@ type LookState = Pick<AppState, "bots"> & { ui?: Pick<AppState["ui"], "faces">; 
 /** What a member wears as the look editor opens on it: what the team list draws, said as a choice of the set. */
 export function pickIn(state: LookState, member: string): FacePick {
   const look = lookIn(state, member);
-  const colour = SWATCH_IDS.find((c) => lookOf({ colour: c, accessory: "none" }).ground === look.ground) ?? SWATCH_IDS[0]!;
+  const colour = SWATCH_IDS.find((c) => lookOf({ colour: c, accessory: "none" }).ground === look.ground) ?? SWATCH_IDS[0];
   return { colour, accessory: look.accessory ?? "none" };
 }
 
@@ -141,7 +141,7 @@ export function lookIn(state: LookState, member: string): FaceLook {
 /** A person's face: round and wearing nothing. The owner (`null`) wears the logo's own ground; a helper or an invite one of
  *  the set's colours from their id, so it stays theirs when the list around them changes. */
 export function personFace(id: string | null): FaceLook {
-  return id === null ? OWNER_LOOK : personLook(SWATCH_IDS[hashOf(id) % SWATCH_IDS.length]!);
+  return id === null ? OWNER_LOOK : personLook(SWATCH_IDS[hashOf(id) % SWATCH_IDS.length]);
 }
 
 let stateMemo: { bots: AppState["bots"]; chats: AppState["chats"]; out: Map<string, FaceState | null> } | null = null;

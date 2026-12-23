@@ -25,7 +25,7 @@ test("Steer is offered only to the agents with their own mid-turn input; the oth
   expect(queueOff("claude", "Claude Code", false, false)).toBeNull();
 });
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 
 /** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). `more`: more of the
  *  shell, for a test that needs it; its `sending` holds a send the shell has taken until the promise it gives for the words settles. `first`:
@@ -69,11 +69,11 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
   const acted = (match: (a: Action) => boolean) => new Promise<void>((done) => waiting.push({ match, done }));
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
-  const id = ss.draft(agent as never);
+  const id = ss.draft(agent);
   ss.setDraft(id, { cwd: "/w/proj" });
   await ss.start(id, first ?? undefined);
   const key = ss.chatKey(id)!;
-  const chat = () => store.getState().chats[key]!;
+  const chat = () => store.getState().chats[key];
   const row = (text: string) =>
     chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string; posted?: boolean; error?: string; leaving?: boolean } | undefined;
   const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -325,7 +325,7 @@ test("a deliberate sign-out lets go of the signed-out person's Send now, so the 
   announceDraftGen();
   hold("l2", "the next words");
   // the turn Send now stopped ends now
-  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"], turn: null } } };
   queue.afterTurn("s1", true);
   expect(inputs).toEqual(["interrupt"]);
   expect(dropped).toEqual(["l2"]);
@@ -369,7 +369,7 @@ test("the signed-out person's Send now failing late leaves the next person's Sen
   expect(inputs).toEqual(["interrupt", "interrupt"]);
   refuse(new Error("no answer"));
   await first;
-  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"], turn: null } } };
   queue.afterTurn("s1", true);
   expect(inputs).toEqual(["interrupt", "interrupt", "send: the next words"]);
   expect(dropped).toEqual([]);

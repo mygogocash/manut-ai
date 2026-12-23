@@ -351,7 +351,7 @@ describe("the first run in the store", () => {
         });
       }
       return origRequest(op as never, params as never);
-    }) as typeof rt.request;
+    });
     const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
     expect(store.getState().shops.current).toBe(OWN_SHOP);
@@ -393,7 +393,7 @@ describe("the first run in the store", () => {
         });
       }
       return origRequest(op as never, params as never);
-    }) as typeof rt.request;
+    });
     const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
 
@@ -481,7 +481,7 @@ describe("the first run in the store", () => {
         });
       }
       return origRequest(op as never, params as never);
-    }) as typeof rt.request;
+    });
     const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
     expect(store.getState().shops.current).toBe(OWN_SHOP);
@@ -538,7 +538,7 @@ describe("the first run in the store", () => {
         renames.push(params as { shop: string; name: string });
       }
       return origRequest(op as never, params as never);
-    }) as typeof rt.request;
+    });
 
     const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
@@ -560,7 +560,7 @@ describe("the first run in the store", () => {
         throw new Error("ECONNREFUSED 127.0.0.1:8787 internal gateway error");
       }
       return origRequest(op as never, params as never);
-    }) as typeof rt.request;
+    });
 
     const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();

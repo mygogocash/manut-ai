@@ -457,7 +457,7 @@ describe("Settings › Updates", () => {
         const words = (DICT[lang] as Record<string, string>)[key];
         expect(words, `${lang} ${key}`).toBeTruthy();
         // the version and the number are said in every language
-        for (const slot of (DICT.en as Record<string, string>)[key]!.match(/\{[a-z]+\}/g) ?? []) expect(words, `${lang} ${key}`).toContain(slot);
+        for (const slot of (DICT.en as Record<string, string>)[key].match(/\{[a-z]+\}/g) ?? []) expect(words, `${lang} ${key}`).toContain(slot);
       }
     }
   });

@@ -337,7 +337,7 @@ async function publish(storage: DurableObjectStorage, tenant: string, body: Reco
   const answer = storage.transactionSync(() => {
     const kv = storage.kv;
     if ([...kv.list({ prefix: keys.records(tenant) })].length >= MAX_ARTIFACTS) {
-      return { status: 409, body: { error: "too_many", max: MAX_ARTIFACTS } as unknown };
+      return { status: 409, body: { error: "too_many", max: MAX_ARTIFACTS } };
     }
     const nowMs = Date.now();
     const record: StoredArtifact = { id: sortableId("art", nowMs, 0), title: title.trim(), kind, bytes, createdAt: nowMs,
@@ -347,7 +347,7 @@ async function publish(storage: DurableObjectStorage, tenant: string, body: Reco
     kv.put(keys.link(linkHash), { tenant, id: record.id });
     auditPutSync(kv, tenant, actor ? { actor, action: "artifact.published", subject: { artifactId: record.id }, outcome: "ok" }
       : null, "artifact.published");
-    return { status: 200, body: { artifact: view(record) } as unknown };
+    return { status: 200, body: { artifact: view(record) } };
   });
   return json(answer.body, answer.status);
 }
@@ -359,7 +359,7 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   const permission = artifactRemoval.permission(kv, tenant, owner, id, approval, now);
   if (!permission.ok) return permission.answer;
   const record = kv.get<StoredArtifact>(keys.record(tenant, id));
-  if (!record) return { status: 404, body: { error: "not_found" } as unknown };
+  if (!record) return { status: 404, body: { error: "not_found" } };
   if (permission.detail.title !== record.title) return { status: 409, body: { error: "artifact_changed" } };
   kv.put(artifactRemoval.key(tenant, approval), artifactRemoval.consumed(permission.stored, now));
   kv.delete(keys.record(tenant, id));
@@ -367,7 +367,7 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   kv.delete(keys.link(record.linkHash));
   auditPutSync(kv, tenant, actor ? { actor, action: "artifact.removed", subject: { artifactId: id }, outcome: "ok" } : null,
     "artifact.removed");
-  return { status: 200, body: { id } as unknown };
+  return { status: 200, body: { id } };
 }
 
 /// The public read's lookup, by the link's secret: the page's kind, title and text and nothing else of its record (never its

@@ -189,7 +189,7 @@ describe("the page's counters hold nothing that could reach out", () => {
   it("imports only the shell's bridge and its own files", () => {
     const allowed = /^(\.\/(shell|start|dial)|\.\.\/lib\/tauri|@tauri-apps\/api\/core)$/;
     for (const { f, text } of code) {
-      const specs = [...text.matchAll(/(?:from|import\()\s*"([^"]+)"/g)].map((m) => m[1]!);
+      const specs = [...text.matchAll(/(?:from|import\()\s*"([^"]+)"/g)].map((m) => m[1]);
       for (const s of specs) expect([f, s, allowed.test(s)]).toEqual([f, s, true]);
     }
   });
@@ -210,7 +210,7 @@ describe("the report a paired phone is sent is gathered without the counters", (
     .filter((f) => /\.tsx?$/.test(f) && !/\.test\.|\/testkit\//.test(f))
     .flatMap((f) => {
       const text = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-      return [...text.matchAll(/\bgather\(([^)]*)\)/g)].map((m) => ({ f: f.slice(remote.length + 1), args: m[1]! }));
+      return [...text.matchAll(/\bgather\(([^)]*)\)/g)].map((m) => ({ f: f.slice(remote.length + 1), args: m[1] }));
     });
 
   it("still has the call that gathers the phone's report", () => {

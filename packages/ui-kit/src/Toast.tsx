@@ -114,7 +114,7 @@ function Toast({ note, onGone }: { note: ToastNote; onGone: (id: number) => void
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
       }}
     >
       <span className="k-toast-msg">{note.text}</span>

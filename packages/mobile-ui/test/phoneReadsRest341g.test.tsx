@@ -100,7 +100,7 @@ describe("the task chat's box", () => {
     expect(await screen.findByText("Reply")).toBeTruthy();
     expect(screen.getByText("Second")).toBeTruthy();
     expect(sent.filter((r) => r.method === "POST")).toHaveLength(1);
-    expect((screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
   });
 
   it("keeps the words and says why when the server refused", async () => {
@@ -108,7 +108,7 @@ describe("the task chat's box", () => {
     render(chat(client));
     await type("Second");
     expect((await screen.findByTestId("cloud-reply-error")).textContent).toBe(cloudReadsEn.sendFailed("thread_full"));
-    expect((screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement).value).toBe("Second");
+    expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Second");
   });
 
   it("says it could not confirm, not that nothing was sent, when no answer came", async () => {
@@ -116,7 +116,7 @@ describe("the task chat's box", () => {
     render(chat(client));
     await type("Second");
     expect((await screen.findByTestId("cloud-reply-error")).textContent).toBe(cloudReadsEn.replyUnknown);
-    expect((screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement).value).toBe("Second");
+    expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Second");
   });
 
   it("reads the chat again after an unknown reply, keeping the box, the draft and the notice, and Send locked until then", async () => {
@@ -131,13 +131,13 @@ describe("the task chat's box", () => {
     });
     render(chat(client));
     await type("Second");
-    const box = screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
     await waitFor(() => expect(gets).toBe(2));
     // A newer draft typed while the read is pending is kept, and the box is never unmounted.
     fireEvent.change(box, { target: { value: "Third" } });
-    expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLButtonElement>(cloudReadsEn.send).disabled).toBe(true);
     await act(async () => release());
-    await waitFor(() => expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>(cloudReadsEn.send).disabled).toBe(false));
     expect(screen.getByLabelText(cloudReadsEn.replyLabel)).toBe(box);
     expect(box.value).toBe("Third");
     expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
@@ -153,7 +153,7 @@ describe("the task chat's box", () => {
     render(chat(client));
     await type("Second");
     await waitFor(() => expect(gets).toBe(2));
-    await waitFor(() => expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>(cloudReadsEn.send).disabled).toBe(false));
     expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
     expect(screen.getByLabelText(cloudReadsEn.replyLabel)).toBeTruthy();
   });
@@ -174,10 +174,10 @@ describe("the task chat's box", () => {
   it("moves focus off Send before the box locks it, and limits the words to what the API takes", async () => {
     const { client } = stand((r) => (r.method === "GET" ? GOOD_THREAD(r) : new Promise<CloudReply>(() => undefined)));
     render(chat(client));
-    const box = (await screen.findByLabelText(cloudReadsEn.replyLabel)) as HTMLTextAreaElement;
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
     expect(box.maxLength).toBe(8000);
     fireEvent.change(box, { target: { value: "Second" } });
-    const send = screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement;
+    const send = screen.getByLabelText<HTMLButtonElement>(cloudReadsEn.send);
     send.focus();
     fireEvent.submit(send.form!);
     await waitFor(() => expect(send.disabled).toBe(true));
@@ -296,7 +296,7 @@ describe("a reply that lands while the copy is being erased (CodeRabbit on #705)
     await type("Second");
     await waitFor(() => expect(puts).toHaveLength(1));
     offlineErasing(store);
-    await act(async () => release(GOOD_THREAD({ method: "POST", path: "/v1/web/chat/messages" } as CloudRequest)));
+    await act(async () => release(GOOD_THREAD({ method: "POST", path: "/v1/web/chat/messages" })));
     await waitFor(() => expect(screen.getByText("Reply")).toBeTruthy());
     expect(puts).toHaveLength(1);
   });

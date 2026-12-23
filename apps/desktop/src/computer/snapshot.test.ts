@@ -215,7 +215,7 @@ describe("opening a snapshot", () => {
   // half done; the next person must not find it in a box or in Drafts, and no notice may say it was kept
   it("puts the block in no box and keeps it in no Drafts list when a deliberate sign-out comes while the chat is made, and says nothing was kept", async () => {
     setDraftShop("shop-a");
-    const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+    const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
     const store = createStore(bridge);
     const key = threadKey("kami", "t9");
     // the chat is made after the sign-out, and then one that cannot be made at all, which would keep the block in Drafts

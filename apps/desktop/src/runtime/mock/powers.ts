@@ -59,7 +59,7 @@ export class PracticePowers {
   read(shop: string, member: string): unknown {
     if (shop !== OWN_SHOP) return this.forRun.get(shop)?.[member];
     const kept = this.readKept();
-    return kept && Object.hasOwn(kept, shop) && Object.hasOwn(kept[shop]!, member) ? kept[shop]![member] : undefined;
+    return kept && Object.hasOwn(kept, shop) && Object.hasOwn(kept[shop], member) ? kept[shop][member] : undefined;
   }
 
   /** Sets one power of `member` in `shop`, by the package's rule (`withChoice`). A refusal changes nothing; a write the store

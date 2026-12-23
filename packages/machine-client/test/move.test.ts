@@ -243,7 +243,7 @@ it("stops where a machine refuses and lets go of what was opened: a source that 
     ["read", { source: { read: async () => ({ ok: false as const, why: "no_move" }) } }, "no_move"],
     ["finish", { target: { finish: async () => ({ ok: false as const, why: "hash" }) } }, "hash"],
   ] as const) {
-    const e = ends(over as Parameters<typeof ends>[0]);
+    const e = ends(over);
     expect(await runMove({ source: e.source, target: e.target, project: "p1", list: list(), folder: "/f" }), where).toEqual({ ok: false, why });
     expect(e.calls.slice(-2), where).toEqual(["out.end s-move", "in.end t-move"]);
   }

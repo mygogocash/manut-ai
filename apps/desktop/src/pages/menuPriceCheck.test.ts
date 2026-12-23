@@ -34,12 +34,12 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
     expect(rows.map((r) => r.status)).toEqual(["unchanged", "changed", "changed", "unchanged", "unresolved"]);
 
     // Fractional baht formatted from integer satang via @manut/format.
-    expect(formatBahtOrDash(rows[1]!.previousSatang)).toBe("฿55.50");
-    expect(formatBahtOrDash(rows[1]!.proposedSatang)).toBe("฿60.50");
-    expect(formatDeltaOrDash(rows[1]!.deltaSatang)).toBe("+฿5");
-    expect(formatBahtOrDash(rows[2]!.previousSatang)).toBe("฿95");
-    expect(formatBahtOrDash(rows[2]!.proposedSatang)).toBe("฿105.50");
-    expect(formatDeltaOrDash(rows[2]!.deltaSatang)).toBe("+฿10.50");
+    expect(formatBahtOrDash(rows[1].previousSatang)).toBe("฿55.50");
+    expect(formatBahtOrDash(rows[1].proposedSatang)).toBe("฿60.50");
+    expect(formatDeltaOrDash(rows[1].deltaSatang)).toBe("+฿5");
+    expect(formatBahtOrDash(rows[2].previousSatang)).toBe("฿95");
+    expect(formatBahtOrDash(rows[2].proposedSatang)).toBe("฿105.50");
+    expect(formatDeltaOrDash(rows[2].deltaSatang)).toBe("+฿10.50");
 
     // Exact integer satang sums:
     // Previous (rows 1..4): 7500 + 5550 + 9500 + 8500 = 31050 (฿310.50)
@@ -58,17 +58,17 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
     expect(summary.boundary).toEqual(MENU_REVIEW_BOUNDARY);
 
     // Unresolved missing row cannot be marked verified.
-    expect(rows[4]!.unresolvedReason).toBe("missing_source");
-    expect(rows[4]!.canMarkVerified).toBe(false);
-    const badVerify = toggleRowVerified(rows, new Set(), rows[4]!.id, true);
+    expect(rows[4].unresolvedReason).toBe("missing_source");
+    expect(rows[4].canMarkVerified).toBe(false);
+    const badVerify = toggleRowVerified(rows, new Set(), rows[4].id, true);
     expect(badVerify.ok).toBe(false);
     expect(badVerify.reason).toBe("unresolved");
     expect(badVerify.boundary).toEqual({ mutatesLivePrices: false, publishesMenu: false });
 
     // Changed row can be marked verified by owner without mutating live prices or publishing.
-    const goodVerify = toggleRowVerified(rows, new Set(), rows[1]!.id, true);
+    const goodVerify = toggleRowVerified(rows, new Set(), rows[1].id, true);
     expect(goodVerify.ok).toBe(true);
-    expect(goodVerify.verifiedIds.has(rows[1]!.id)).toBe(true);
+    expect(goodVerify.verifiedIds.has(rows[1].id)).toBe(true);
     expect(goodVerify.boundary).toEqual({ mutatesLivePrices: false, publishesMenu: false });
   });
 
@@ -113,21 +113,21 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
     });
 
     // Both Iced Thai Tea rows flagged duplicate_item -> unresolved, never verifiable.
-    expect(rows[1]!.status).toBe("unresolved");
-    expect(rows[1]!.unresolvedReason).toBe("duplicate_item");
-    expect(rows[1]!.canMarkVerified).toBe(false);
-    expect(rows[2]!.status).toBe("unresolved");
-    expect(rows[2]!.unresolvedReason).toBe("duplicate_item");
+    expect(rows[1].status).toBe("unresolved");
+    expect(rows[1].unresolvedReason).toBe("duplicate_item");
+    expect(rows[1].canMarkVerified).toBe(false);
+    expect(rows[2].status).toBe("unresolved");
+    expect(rows[2].unresolvedReason).toBe("duplicate_item");
 
     // Ambiguous price stays unresolved.
-    expect(rows[3]!.status).toBe("unresolved");
-    expect(rows[3]!.unresolvedReason).toBe("ambiguous_price");
-    expect(rows[3]!.canMarkVerified).toBe(false);
+    expect(rows[3].status).toBe("unresolved");
+    expect(rows[3].unresolvedReason).toBe("ambiguous_price");
+    expect(rows[3].canMarkVerified).toBe(false);
 
     // Non-integer satang rejected as invalid_satang.
-    expect(rows[4]!.status).toBe("unresolved");
-    expect(rows[4]!.unresolvedReason).toBe("invalid_satang");
-    expect(rows[4]!.canMarkVerified).toBe(false);
+    expect(rows[4].status).toBe("unresolved");
+    expect(rows[4].unresolvedReason).toBe("invalid_satang");
+    expect(rows[4].canMarkVerified).toBe(false);
   });
 
   it("invalidates affected evidence on source version bump while keeping prior version readable when authorized", () => {
@@ -139,7 +139,7 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
       verifiedIds: new Set(["menu-2"]),
       authorized: true,
     });
-    expect(eval1.rows[1]!.verifiedByOwner).toBe(true);
+    expect(eval1.rows[1].verifiedByOwner).toBe(true);
 
     const v2Source: MenuSourceRow[] = SYNTHETIC_SOURCE_V1.map((s) =>
       s.rowId === "src-2"
@@ -166,13 +166,13 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
     });
 
     expect(eval2.summary.priorVersionReadable).toBe(true);
-    expect(eval2.rows[1]!.status).toBe("unresolved");
-    expect(eval2.rows[1]!.unresolvedReason).toBe("outdated_source");
-    expect(eval2.rows[1]!.evidenceInvalidated).toBe(true);
-    expect(eval2.rows[1]!.verifiedByOwner).toBe(false);
-    expect(eval2.rows[1]!.canMarkVerified).toBe(false);
+    expect(eval2.rows[1].status).toBe("unresolved");
+    expect(eval2.rows[1].unresolvedReason).toBe("outdated_source");
+    expect(eval2.rows[1].evidenceInvalidated).toBe(true);
+    expect(eval2.rows[1].verifiedByOwner).toBe(false);
+    expect(eval2.rows[1].canMarkVerified).toBe(false);
 
-    const inspected = resolveSourceInspection(eval2.rows[1]!, bumped, true);
+    const inspected = resolveSourceInspection(eval2.rows[1], bumped, true);
     expect(inspected.allowed).toBe(true);
     if (inspected.allowed) {
       expect(inspected.invalidated).toBe(true);
@@ -195,7 +195,7 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
     expect(summary.priorVersionReadable).toBe(false);
     expect(rows.every((r) => r.sourceLabel === null && r.sourceSatang === null && !r.canMarkVerified && !r.verifiedByOwner)).toBe(true);
 
-    const inspected = resolveSourceInspection(rows[1]!, state, false);
+    const inspected = resolveSourceInspection(rows[1], state, false);
     expect(inspected).toEqual({
       allowed: false,
       reason: "restricted",
@@ -204,7 +204,7 @@ describe("menuPriceCheck integer satang evaluation and invariants (#1159)", () =
       invalidated: false,
     });
 
-    const verifyAttempt = toggleRowVerified(rows, new Set(), rows[1]!.id, false);
+    const verifyAttempt = toggleRowVerified(rows, new Set(), rows[1].id, false);
     expect(verifyAttempt.ok).toBe(false);
     expect(verifyAttempt.reason).toBe("unauthorized");
   });

@@ -43,7 +43,7 @@ describe("the composer's microphone", () => {
       </MobileHostProvider>
     );
     const view = render(ui(props.asking ?? false));
-    return { send, ask: (asking: boolean) => view.rerender(ui(asking)), field: () => screen.getByRole("textbox") as HTMLTextAreaElement };
+    return { send, ask: (asking: boolean) => view.rerender(ui(asking)), field: () => screen.getByRole<HTMLTextAreaElement>("textbox") };
   }
   const press = async () => {
     fireEvent.click(screen.getByTestId("chat-mic"));
@@ -114,7 +114,7 @@ describe("the composer's microphone", () => {
         <Composer label="Message" sendLabel="Send" locked={false} send={send} max={12} mic={{ asking: false }} />
       </MobileHostProvider>,
     );
-    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
     fireEvent.change(field, { target: { value: "Remind me" } });
     await press();
     act(() => engine.hear("to call the florist"));
@@ -136,7 +136,7 @@ describe("the composer's microphone", () => {
     view.rerender(ui(true));
     expect(engine.log.cancelled).toBe(1);
     expect(engine.listening()).toBe(false);
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("hello");
   });
 
   it("withholds the microphone while the chat cannot say whether an ask waits, and drops a listening when that is lost (CodeRabbit, #531)", async () => {
@@ -156,7 +156,7 @@ describe("the composer's microphone", () => {
     expect(engine.listening()).toBe(false);
     expect(screen.queryByTestId("chat-mic")).toBeNull();
     // the box keeps what was typed and heard, and the microphone is back after a complete read
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("hello");
     view.rerender(ui(false));
     expect(screen.getByTestId("chat-mic")).not.toBeNull();
   });

@@ -95,7 +95,7 @@ describe("projectTasks (UX C01, #1155)", () => {
       makeInput({
         refreshSeq: 2,
         jobs,
-        asks: [asks[1]!],
+        asks: [asks[1]],
         askJobIds: { "nam:q2": "job-wait" },
         resultIds: ["made-1", "made-2"],
       }),
@@ -130,9 +130,9 @@ describe("projectTasks (UX C01, #1155)", () => {
 
     // Completing job-2 removes it from active count into finished.
     const completedJobs: JobRow[] = [
-      jobs[0]!,
-      { ...jobs[1]!, stage: "sent", at: NOW_SEC },
-      jobs[2]!,
+      jobs[0],
+      { ...jobs[1], stage: "sent", at: NOW_SEC },
+      jobs[2],
     ];
     const afterComplete = projectTasks(makeInput({ refreshSeq: 3, jobs: completedJobs, resultIds: ["made-a", "made-b"] }));
     expect(afterComplete.counts.inProgressJobs).toBe(0);
@@ -236,7 +236,7 @@ describe("projectTasks (UX C01, #1155)", () => {
         askJobIds: { "nam:q1": "j-wait" },
       }),
     );
-    const waitingJob = proj.jobs[0]!;
+    const waitingJob = proj.jobs[0];
     expect(guardJobTransition(waitingJob, "in_progress").allowed).toBe(false);
     expect(guardJobTransition(waitingJob, "in_progress").reason).toBe("open_questions_pending");
     expect(guardJobTransition(waitingJob, "deferred").allowed).toBe(true);

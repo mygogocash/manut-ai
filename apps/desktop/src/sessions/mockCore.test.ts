@@ -63,7 +63,7 @@ describe("the journal", () => {
     const c = w.page();
     const id = c.start("claude", "s1", () => undefined);
     c.record(id, { event: "message", id: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here" });
-    const e = c.journalRead("s1").entries[0]!.event;
+    const e = c.journalRead("s1").entries[0].event;
     expect(String(e.text)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
     expect(e.id).toBe("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
   });
@@ -75,8 +75,8 @@ describe("the journal", () => {
     for (let i = 0; i < MOCK_JOURNAL_ENTRIES + 1; i++) c.record(id, { event: "turn.start" });
     const all = JSON.parse(w.disk.map.get(CORE_DISK_KEY)!).s1.entries as { seq: number }[];
     expect(all).toHaveLength(MOCK_JOURNAL_ENTRIES);
-    expect(all[0]!.seq).toBe(2);
-    expect(all[all.length - 1]!.seq).toBe(MOCK_JOURNAL_ENTRIES + 1);
+    expect(all[0].seq).toBe(2);
+    expect(all[all.length - 1].seq).toBe(MOCK_JOURNAL_ENTRIES + 1);
   });
 
   it("keeps a file for MOCK_JOURNAL_SESSIONS sessions and no event of one more, never dropping another's", () => {
@@ -99,9 +99,9 @@ describe("the journal", () => {
     for (let i = 0; i < MOCK_JOURNAL_PAGE + 1; i++) c.record(id, { event: "turn.start" });
     const first = c.journalRead("s1");
     expect(first.entries).toHaveLength(MOCK_JOURNAL_PAGE);
-    expect(first.entries[0]!.seq).toBe(2);
+    expect(first.entries[0].seq).toBe(2);
     expect(first.more).toBe(true);
-    const next = c.journalRead("s1", first.entries[0]!.seq);
+    const next = c.journalRead("s1", first.entries[0].seq);
     expect(next.entries.map((e) => e.seq)).toEqual([1]);
     expect(next.more).toBe(false);
   });
@@ -240,7 +240,7 @@ describe("a chat's record and its adoption", () => {
     expect(replay.filter((e) => e.event === "approval.request").map((e) => e.request_id)).toEqual(["r2"]);
     expect(replay.map((e) => e.event).slice(-2)).toEqual(["session.live", "exit"]);
     expect(replay[replay.length - 1]).toMatchObject({ code: 2, error: "gone" });
-    expect(w.page().list()[0]!.exited).toBe(true);
+    expect(w.page().list()[0].exited).toBe(true);
   });
 
   // Item 221c: as the Rust core does before any page hears an ask, so a lane's window can bind its press to the exact ask.
@@ -334,8 +334,8 @@ describe("a turn end's notice", () => {
     const id = a.start("claude", "s1", () => undefined);
     const seqs: number[] = [];
     for (let i = 0; i < MOCK_NOTICES + 1; i++) seqs.push(a.record(id, end()).chat_seq as number);
-    expect(a.takeNotice(id, seqs[0]!)).toBeNull();
-    expect(a.takeNotice(id, seqs[1]!)).not.toBeNull();
+    expect(a.takeNotice(id, seqs[0])).toBeNull();
+    expect(a.takeNotice(id, seqs[1])).not.toBeNull();
     a.record(id, say("x".repeat(MOCK_NOTICE_TEXT + 1)));
     const s = a.record(id, end()).chat_seq as number;
     expect(a.takeNotice(id, s)!.text).toHaveLength(MOCK_NOTICE_TEXT);
@@ -380,7 +380,7 @@ describe("the outbox", () => {
     const id = a.start("claude", "s1", () => undefined);
     const e = a.record(id, end("done"));
     a.takeWork("s1");
-    a.doneWork([(e.outbox as string[])[0]!]);
+    a.doneWork([(e.outbox as string[])[0]]);
     // a page that went before finishing the rest leaves the rest to the next page; the one done is not handed over again
     expect(w.page().takeWork("s1").map((x) => x.kind)).toEqual(["agent_title", "branch", "title_run"]);
   });
@@ -424,7 +424,7 @@ describe("the outbox", () => {
     for (let i = 0; i < MOCK_SESSION_EFFECTS / 4 + 1; i++) a.record(id, end("done"));
     const got = a.takeWork("s1");
     expect(got).toHaveLength(MOCK_SESSION_EFFECTS);
-    expect(got[0]!.kind).toBe("finished");
+    expect(got[0].kind).toBe("finished");
     expect(got.map((x) => x.turn)).not.toContain(1);
   });
 });
@@ -465,7 +465,7 @@ describe("a pull request's link", () => {
     a.record(id, end("done"));
     const commands = (a.takeWork("s1").find((x) => x.kind === "pull_link")!.payload as { commands: { command: string }[] }).commands;
     expect(commands).toHaveLength(MOCK_PULL_COMMANDS);
-    expect(commands[MOCK_PULL_COMMANDS - 1]!.command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
+    expect(commands[MOCK_PULL_COMMANDS - 1].command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
     const long = "a".repeat(MOCK_PULL_OUTPUT + 1);
     expect(pullCandidate(ran("gh pr create", `${long}END`))!.output).toHaveLength(MOCK_PULL_OUTPUT);
     expect(String(pullCandidate(ran("gh pr create", `${long}END`))!.output).endsWith("END")).toBe(true);
@@ -543,7 +543,7 @@ describe("the running turn's words", () => {
     a.record(id, { event: "delta", text: "Reading " });
     a.record(id, { event: "delta", text: "the key sk-ant-api03-AbCdEfGhIj" });
     a.record(id, { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl\n" });
-    const kept = readStreams(w.disk).s1!;
+    const kept = readStreams(w.disk).s1;
     expect(kept.turn_id).toMatch(/^ct-[0-9a-f]{16}-1$/);
     expect(kept.text.startsWith("Reading the key ")).toBe(true);
     expect(kept.text).not.toContain("AbCdEfGhIjKlMn");
@@ -583,9 +583,9 @@ describe("the running turn's words", () => {
     a.record(id, { event: "turn.start" });
     const line = `${"a".repeat(63)}\n`;
     a.record(id, { event: "delta", text: line.repeat(MOCK_STREAM_MAX / line.length) });
-    expect([readStreams(w.disk).s1!.text.length, readStreams(w.disk).s1!.cut]).toEqual([MOCK_STREAM_MAX, false]);
+    expect([readStreams(w.disk).s1.text.length, readStreams(w.disk).s1.cut]).toEqual([MOCK_STREAM_MAX, false]);
     a.record(id, { event: "delta", text: "b" });
-    const cut = readStreams(w.disk).s1!;
+    const cut = readStreams(w.disk).s1;
     expect([cut.text.length <= MOCK_STREAM_MAX, cut.cut, cut.text.startsWith("a"), cut.text.endsWith("\nb")]).toEqual([true, true, true, true]);
   });
 
@@ -604,7 +604,7 @@ describe("the running turn's words", () => {
     const stream = saved.chats.find((c) => c.session === "s1")?.stream;
     expect(stream?.raw.length).toBeLessThanOrEqual(MOCK_STREAM_HOLD_MAX);
     expect(JSON.stringify(stream).length).toBeLessThan(MOCK_STREAM_MAX + MOCK_STREAM_HOLD_MAX + 1024);
-    const kept = readStreams(w.disk).s1!;
+    const kept = readStreams(w.disk).s1;
     expect(kept.cut).toBe(true);
     expect(kept.text.length).toBeLessThanOrEqual(MOCK_STREAM_MAX);
     expect(kept.text).toContain("the key ");
@@ -621,7 +621,7 @@ describe("the running turn's words", () => {
     a.record(id, { event: "turn.start" });
     a.record(id, { event: "delta", text: `${"plain words of an answer\n".repeat(1024)}machine example.com login alice\n${" ".repeat(8193)}` });
     a.record(id, { event: "delta", text: "password hunter2secret\n" });
-    expect(readStreams(w.disk).s1!.text).toContain("password ••••");
+    expect(readStreams(w.disk).s1.text).toContain("password ••••");
     expect([...w.disk.map.values()].some((v) => v.includes("hunter2secret"))).toBe(false);
   });
 });

@@ -61,9 +61,8 @@
     // Partial fixtures and host replies are cast on purpose (`as never`, `as unknown as T`) and the code checks the shape by
     // hand where it reads from outside. 2,314 findings.
     "typescript/no-unsafe-type-assertion": "off",
-    // Real, but 968 redundant casts in 324 files is one mechanical change for a quiet moment (`oxlint --fix`), not a gate to
-    // add while other branches edit the same files.
-    "typescript/no-unnecessary-type-assertion": "off",
+    // Enforced since item 211b: redundant casts were cleaned up across the workspace so unnecessary type assertions fail lint.
+    "typescript/no-unnecessary-type-assertion": "error",
     // Helpers are written inside the closure that uses them (these modules are closure factories), and a helper that moves
     // out would only need its state passed in. 806 findings.
     "unicorn/consistent-function-scoping": "off",

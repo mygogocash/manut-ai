@@ -109,13 +109,13 @@ describe("pairing", () => {
 
   it("a wrong secret at pairing is refused, and spends the code's one try on the Mac", async () => {
     const offer = newPairingOffer(HOST_ID, seededRandom(1));
-    const guessed = { ...copyOf(offer), secret: offer.secret.map((byte) => byte ^ 1) as Bytes };
+    const guessed = { ...copyOf(offer), secret: offer.secret.map((byte) => byte ^ 1) };
     expect((await pair(offer, guessed)).refused).toBe("mac at proof");
 
     // The real phone, with the right secret, comes too late: the code was good for one try.
     const mac = macPairing(offer, T0);
     anotherPhone();
-    const wrong = await startPairing({ ...copyOf(offer), secret: offer.secret.map((byte) => byte ^ 1) as Bytes });
+    const wrong = await startPairing({ ...copyOf(offer), secret: offer.secret.map((byte) => byte ^ 1) });
     const key = await mac.receiveCommit(wrong.commit, T0 + 1);
     expect(await refusal(async () => mac.receiveProof(await wrong.phone.receiveKey(key), T0 + 2))).toBe("unauthenticated");
     anotherPhone();
@@ -273,7 +273,7 @@ describe("pairing", () => {
     const first = await run();
     const { confirm } = await first.mac.receiveProof(first.proof, T0 + 2);
     const second = await run();
-    const reflected = Uint8Array.from([...second.proof.slice(0, 67), ...confirm.slice(2)]) as Bytes;
+    const reflected = Uint8Array.from([...second.proof.slice(0, 67), ...confirm.slice(2)]);
     expect(await refusal(() => second.mac.receiveProof(reflected, T0 + 2))).toBe("unauthenticated");
   });
 

@@ -96,7 +96,7 @@ function parseOne(body: string): DraftBlock {
   const args = o.args ?? [];
   if (typeof o.name !== "string" || typeof o.program !== "string" || typeof install !== "string" || !Array.isArray(args) || !args.every((a) => typeof a === "string"))
     return { draft: null, why: "shape" };
-  const draft: AgentDraft = { name: o.name.trim(), program: o.program.trim(), args: args as string[], install: install.trim() };
+  const draft: AgentDraft = { name: o.name.trim(), program: o.program.trim(), args: args, install: install.trim() };
   // stricter than the form first (a shell or interpreter, OpenCode, Kilo Code, a built-in's program), then the form's
   // own checks (whether an absolute path is a program here is the shell's to say)
   const why = botRefusal(draft.program) ?? mockCheck({ id: "draft", label: draft.name, program: draft.program, args: draft.args, install: draft.install }, () => true);

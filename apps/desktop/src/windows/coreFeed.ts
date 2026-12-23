@@ -246,7 +246,7 @@ export function answerWords(v: unknown): string | undefined {
  *  or the chat's exit came after. Null when no turn is shown running. */
 export function runningTurn(entries: readonly Entry[]): number | null {
   for (let i = entries.length - 1; i >= 0; i--) {
-    const ev = entries[i]!.event as { event?: unknown; turn?: unknown } | null;
+    const ev = entries[i].event as { event?: unknown; turn?: unknown } | null;
     if (ev?.event === "turn.start") return typeof ev.turn === "number" ? ev.turn : null;
     if (ev?.event === "turn.end" || ev?.event === "exit") return null;
   }
@@ -261,7 +261,7 @@ export function runningStopTarget(entries: readonly Entry[], older: readonly Ent
   const first = entries[0]?.seq ?? Infinity;
   const before = older.filter((e) => e.seq < first);
   for (let i = entries.length - 1; i >= 0; i--) {
-    const ev = entries[i]!.event as { event?: unknown; turn?: unknown; turn_id?: unknown } | null;
+    const ev = entries[i].event as { event?: unknown; turn?: unknown; turn_id?: unknown } | null;
     if (ev?.event === "turn.start") {
       if (typeof ev.turn === "number" && Number.isSafeInteger(ev.turn) && ev.turn > 0) return ev.turn;
       const row = coreRowId(ev.turn_id);
@@ -270,7 +270,7 @@ export function runningStopTarget(entries: readonly Entry[], older: readonly Ent
     if (ev?.event === "turn.end" || ev?.event === "exit") return null;
   }
   for (let i = before.length - 1; i >= 0; i--) {
-    const ev = before[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    const ev = before[i].event as { event?: unknown; turn_id?: unknown } | null;
     if (ev?.event === "turn.start") {
       const row = coreRowId(ev.turn_id);
       return row?.startsWith("cl-") ? row : null;
@@ -289,7 +289,7 @@ const ENDS: ReadonlySet<string> = new Set(["turn.end", "exit", "turn.start"]);
 /** The row id of the turn `entries` show running (the `turn_id` the core put on its `turn.start`, items 221g and 221k), or null. */
 export function runningTurnId(entries: readonly Entry[]): string | null {
   for (let i = entries.length - 1; i >= 0; i--) {
-    const ev = entries[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    const ev = entries[i].event as { event?: unknown; turn_id?: unknown } | null;
     if (ev?.event === "turn.start") return typeof ev.turn_id === "string" && ev.turn_id ? ev.turn_id : null;
     if (ev?.event === "turn.end" || ev?.event === "exit") return null;
   }
@@ -305,7 +305,7 @@ export function runningTurnId(entries: readonly Entry[]): string | null {
 export function withStream(entries: readonly Entry[], stream: Streamed | null): readonly Entry[] {
   const at = streamAt(entries, stream);
   if (at === -1 || !stream) return entries;
-  const before = entries[at - 1]!;
+  const before = entries[at - 1];
   // the words were cut at the core's limit: a line of the mark says so above the newest, as a cut row does
   const text = stream.cut ? `${MARK}\n${stream.text}` : stream.text;
   const words = { cursor: before.cursor, session: before.session, seq: before.seq, at: before.at, event: { event: "delta", text } } as unknown as Entry;
@@ -317,7 +317,7 @@ export function streamAt(entries: readonly Entry[], stream: Streamed | null): nu
   if (!stream || !stream.text) return -1;
   let start = -1;
   for (let i = entries.length - 1; i >= 0; i--) {
-    const ev = entries[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    const ev = entries[i].event as { event?: unknown; turn_id?: unknown } | null;
     if (ev?.event === "turn.start" && ev.turn_id === stream.turn_id) {
       start = i;
       break;
@@ -327,7 +327,7 @@ export function streamAt(entries: readonly Entry[], stream: Streamed | null): nu
   let seen = 0;
   let at = -1;
   for (let i = start + 1; i < entries.length && at === -1; i++) {
-    const kind = (entries[i]!.event as { event?: unknown } | null)?.event;
+    const kind = (entries[i].event as { event?: unknown } | null)?.event;
     if (typeof kind !== "string") continue;
     if (RESTARTS.has(kind)) {
       if (seen === stream.after) at = i;
@@ -710,9 +710,9 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     }
     const asksFrom = Math.max(0, all.length - entries.length);
     // a gap in the core's sequence between two entries the window holds is a part it was not sent, never silence
-    const gap = all.some((e, i) => i > 0 && e.seq !== all[i - 1]!.seq + 1);
+    const gap = all.some((e, i) => i > 0 && e.seq !== all[i - 1].seq + 1);
     // the core could not send all of this run, and the older page did not reach back to where this run's entries begin
-    const unfilled = missing && (before.length === 0 || before[before.length - 1]!.seq + 1 !== entries[0]?.seq);
+    const unfilled = missing && (before.length === 0 || before[before.length - 1].seq + 1 !== entries[0]?.seq);
     // the running turn's words, which the journal never holds, go in where the core heard them (item 221j); the fold's asks are counted
     // by position, so the one entry put in before them moves where this run's begin by one
     const at = streamAt(all, streamed);
@@ -920,7 +920,7 @@ export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]):
   const asks: ViewItem[] = [];
   // main's own core-named rows, by the id of the fold's row they follow
   const after = new Map<string, ViewItem[]>();
-  let anchor = items[first]!.itemId;
+  let anchor = items[first].itemId;
   for (const i of items.slice(first + 1)) {
     if (folded.has(i.itemId)) anchor = i.itemId;
     else if (i.kind === "ask") asks.push(i);

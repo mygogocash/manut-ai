@@ -241,7 +241,7 @@ export async function callerOf(request: Request, env: PeopleEnv): Promise<Caller
     const checked = await peopleCall(env, shop, "/people/session-check", { tokenHash: await sha256Hex(token) })
       .catch(() => null);
     if (!checked?.ok) return json({ error: "people_unavailable" }, 503);
-    const session = (await checked.json()) as SessionCheck;
+    const session = await checked.json<SessionCheck>();
     if (session.ok) {
       return { role: "helper", shop, helperId: session.helperId, name: session.name, sees: helperSees(session) };
     }
@@ -258,7 +258,7 @@ async function ownerCallerOf(env: PeopleEnv, shop: string, token: string): Promi
   const checked = await peopleCall(env, shop, "/people/owner-session-check", { tokenHash: await sha256Hex(token) })
     .catch(() => null);
   if (!checked?.ok) return json({ error: "people_unavailable" }, 503);
-  const session = (await checked.json()) as OwnerSessionCheck;
+  const session = await checked.json<OwnerSessionCheck>();
   if (session.ok) return { role: "owner", shop, accountId: session.accountId };
   if (session.error === "unlinked") return json({ error: "unlinked", unlinkedAt: iso(session.unlinkedAt) }, 401);
   return json({ error: "unauthorized" }, 401);
@@ -282,7 +282,7 @@ export async function readPeople(env: Pick<TenantDataEnv, "TENANT">, tenant: str
       await response.body?.cancel();
       return null;
     }
-    return (await response.json()) as PeopleView;
+    return await response.json<PeopleView>();
   } catch {
     return null;
   }
@@ -297,7 +297,7 @@ export async function readShop(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
     return null;
   }
   if (!response.ok) throw new Error(`shop_read_${response.status}`);
-  return ((await response.json()) as { shop: PilotShopRecord }).shop;
+  return (await response.json<{ shop: PilotShopRecord }>()).shop;
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +408,7 @@ async function securityList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleV
     await response.body?.cancel();
     throw new Error(`owner_devices_${response.status}`);
   }
-  const { devices } = (await response.json()) as { devices: OwnerDevice[] };
+  const { devices } = await response.json<{ devices: OwnerDevice[] }>();
   return { helpers, owner: { devices: devices.map((one) => ({ id: one.sessionId, kind: one.device,
     signedInAt: iso(one.openedAt), lastSeenAt: iso(one.seenAt), current: one.current })) } };
 }
@@ -498,7 +498,7 @@ const CHANGES: Readonly<Record<string, Change>> = {
     const response = await peopleCall(env, shop.tenant, "/people/revoke-invite", { inviteId: body.inviteId, actor });
     const answer = await answered(response);
     if (response.status !== 200) return answer;
-    const { invite } = (await answer.json()) as { invite: Invite };
+    const { invite } = await answer.json<{ invite: Invite }>();
     const people = await readPeople(env, shop.tenant);
     return json({ invite: inviteView(invite, people?.names[invite.id] ?? "", Date.now()) });
   } },
@@ -530,7 +530,7 @@ const CHANGES: Readonly<Record<string, Change>> = {
       const response = await peopleCall(env, shop.tenant, "/people/grant", { helperId: body.helperId, grant: body.grant,
         allowed: body.allowed, actor });
       if (response.status !== 200) return answered(response);
-      const done = (await response.json()) as { helperId: string; grants: string[] };
+      const done = await response.json<{ helperId: string; grants: string[] }>();
       return json({ helperId: done.helperId, grants: { hours: done.grants.includes("hours") } });
     } },
   // The owner signs one of a helper's devices out from the Security page (item 237k): `{ helperId, deviceId }`, the device
@@ -541,7 +541,7 @@ const CHANGES: Readonly<Record<string, Change>> = {
     const response = await peopleCall(env, shop.tenant, "/people/end-helper-device", { helperId: body.helperId,
       sessionId: body.deviceId, actor });
     if (response.status !== 200) return answered(response);
-    const done = (await response.json()) as { helperId: string; signedOut: string };
+    const done = await response.json<{ helperId: string; signedOut: string }>();
     return json({ helperId: done.helperId, signedOut: done.signedOut });
   } },
   // The owner signs one of their own other devices out of this workspace from the Security page (item 237u): `{ deviceId }`,
@@ -652,7 +652,7 @@ async function ownSignOut(env: PeopleEnv, tenant: string, tokenHash: string, act
     } else {
       const plan = (await planned.json().catch(() => null)) as { subject?: unknown; signIns?: unknown } | null;
       const named = Array.isArray(plan?.signIns) && plan.signIns.every((one) => typeof one === "string")
-        ? plan.signIns as string[] : null;
+        ? plan.signIns : null;
       if (typeof plan?.subject !== "string" || !named) {
         return ended.size > 0 ? json({ error: "sign_out_unconfirmed" }, 503) : json({ error: "sign_out_unavailable" }, 503);
       }
@@ -822,7 +822,7 @@ async function createInvite(env: PeopleEnv, shop: PilotShopRecord, body: Record<
   const response = await peopleCall(env, shop.tenant, "/people/invite", { inviteId: `inv-${crypto.randomUUID()}`,
     identity, name, actor, ...ownerEmailField, ...approvalFields });
   if (response.status !== 200) return answered(response);
-  const { invite } = (await response.json()) as { invite: Invite };
+  const { invite } = await response.json<{ invite: Invite }>();
   return json({ invite: inviteView(invite, name, Date.now()), inviteUrl: await inviteUrl(env, shop.tenant, invite) });
 }
 
@@ -882,7 +882,7 @@ async function acceptInvite(request: Request, env: PeopleEnv): Promise<Response>
       await response.body?.cancel();
       return json({ error: "people_unavailable" }, 503);
     }
-    const answer = (await response.json()) as { answer: string; helperId?: string; name?: string; invitedOn?: string };
+    const answer = await response.json<{ answer: string; helperId?: string; name?: string; invitedOn?: string }>();
     if (answer.answer === "joined") {
       // The shop goes into the person's index, so their other devices find it (docs/several-shops.md). Best effort: the
       // join stands either way, and opening the shop again writes the row.
@@ -936,7 +936,7 @@ export async function openHelperSession(env: PeopleEnv, person: SignedInPerson, 
     await response.body?.cancel();
     return response.status === 403 ? "not_a_helper" : null;
   }
-  const helper = (await response.json()) as { helperId: string; name: string };
+  const helper = await response.json<{ helperId: string; name: string }>();
   await indexShop(env, person.tenant, { shop, role: "helper", ref: helper.helperId });
   return { helper: { id: helper.helperId, name: helper.name }, session: sessionOf(session) };
 }
@@ -960,7 +960,7 @@ export async function openOwnerSession(env: PeopleEnv, person: SignedInPerson, s
     await response.body?.cancel();
     return response.status === 403 ? "not_the_owner" : null;
   }
-  const { accountId } = (await response.json()) as { accountId: string };
+  const { accountId } = await response.json<{ accountId: string }>();
   if (options.index !== false) await indexShop(env, person.tenant, { shop, role: "owner", ref: accountId });
   return { account: { id: accountId }, session: sessionOf(session) };
 }
@@ -980,7 +980,7 @@ export async function passOnToOwner(
     await response.body?.cancel();
     return json({ error: "people_unavailable" }, 503);
   }
-  const answer = (await response.json()) as Record<string, unknown>;
+  const answer = await response.json<Record<string, unknown>>();
   if (typeof answer.at === "number") answer.at = iso(answer.at);
   if (isRecord(answer.passedOn) && typeof answer.passedOn.at === "number") {
     answer.passedOn = { ...answer.passedOn, at: iso(answer.passedOn.at) };

@@ -193,7 +193,7 @@ describe("the Vault box", () => {
   it("opens Change in the row with its password first, which saves only what was typed and cancels on Escape", () => {
     const dispatch = vi.fn();
     const change = byTestId(VaultPane({ p: props({ dispatch }) }), "signin-change")[1];
-    (change!.props.onClick as () => void)();
+    (change.props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith(OPEN_CARRIER);
 
     const onSave = vi.fn();
@@ -209,11 +209,11 @@ describe("the Vault box", () => {
     const typed = props({ ui: reduce(OPEN_CARRIER, { type: "field", field: "password", text: PASSWORD }), dispatch, onSave });
     expect(byTestId(VaultPane({ p: typed }), "change-save")[0]?.props.disabled).toBe(false);
     const form = byTestId(VaultPane({ p: typed }), "change-form")[0];
-    (form!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault() {} });
+    (form.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault() {} });
     expect(onSave).toHaveBeenCalledTimes(1);
     // The field's value is drawn as the browser keeps it for a password field: never as words on the page.
     expect(words(vault(typed))).not.toContain(PASSWORD);
-    (form!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
+    (form.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
     expect(dispatch).toHaveBeenCalledWith({ type: "cancel" });
   });
 });
@@ -230,7 +230,7 @@ describe("the shop's outposts", () => {
 
   it("renames in the row: the name in a field, saved only when it says something new the vault would take", () => {
     const dispatch = vi.fn();
-    (byTestId(ShopOutpostsPane({ p: props({ dispatch }) }), "outpost-rename")[0]!.props.onClick as () => void)();
+    (byTestId(ShopOutpostsPane({ p: props({ dispatch }) }), "outpost-rename")[0].props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "rename", outpost: "outpost-mac", name: "Front desk Mac" });
     const open = (draft: string) => props({ ui: reduce({ type: "rename", outpost: "outpost-mac", name: "Front desk Mac" }, { type: "draft", text: draft }) });
     expect(byTestId(ShopOutpostsPane({ p: open("Front desk Mac") }), "outpost-name-save")[0]?.props.disabled).toBe(true);
@@ -250,7 +250,7 @@ describe("the shop's outposts", () => {
     expect(keep?.props.autoFocus).toBe(true);
     // Keys of their own, so the question's buttons are new elements and Keep takes the focus as it appears.
     expect([yes?.key, keep?.key]).toEqual(["remove-yes", "remove-keep"]);
-    (byTestId(ShopOutpostsPane({ p }), "outpost-remove-yes")[0]!.props.onClick as () => void)();
+    (byTestId(ShopOutpostsPane({ p }), "outpost-remove-yes")[0].props.onClick as () => void)();
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 });
@@ -450,9 +450,9 @@ describe("this Mac, folded into its own row", () => {
 
   it("asks Rename and Remove in this Mac's row, and says what they did there", () => {
     const dispatch = vi.fn();
-    const box = () => CustomizeView({ memory, routines, tab: "connections", onTab: () => {}, connections: running("outpost-mac"), vault: props({ dispatch }) }) as ReactNode;
-    const record = byTestId(box(), "this-mac-record")[0]!;
-    const [rename, remove] = [byTestId(record, "outpost-rename")[0]!, byTestId(record, "outpost-remove")[0]!];
+    const box = () => CustomizeView({ memory, routines, tab: "connections", onTab: () => {}, connections: running("outpost-mac"), vault: props({ dispatch }) });
+    const record = byTestId(box(), "this-mac-record")[0];
+    const [rename, remove] = [byTestId(record, "outpost-rename")[0], byTestId(record, "outpost-remove")[0]];
     (rename.props.onClick as () => void)();
     (remove.props.onClick as () => void)();
     expect(dispatch.mock.calls).toEqual([
@@ -501,7 +501,7 @@ const escape = (form: ReactElement<Record<string, unknown>> | undefined) =>
 describe("Add a sign-in", () => {
   it("opens its form in the canvas's last row, with every field empty and nobody ticked, and nothing else can be asked", () => {
     const dispatch = vi.fn();
-    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-add")[0]!.props.onClick as () => void)();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-add")[0].props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "add" });
     const open = reduce({ type: "add" });
     expect(open).toEqual({ ...CONN_START, ask: { kind: "add", draft: { site: "", addresses: [""], username: "", password: "", members: [] } }, at: "vault" });
@@ -601,13 +601,13 @@ describe("Add a sign-in", () => {
     const dispatch = vi.fn();
     const onSave = vi.fn();
     const box = () => VaultPane({ p: adding({ ...READY, addresses: ["https://a.example", ""] }, { dispatch, onSave }) });
-    (byTestId(box(), "add-site")[0]!.props.onChange as Change)({ target: { value: "Carrier" } });
-    (byTestId(box(), "add-username")[0]!.props.onChange as Change)({ target: { value: "fon" } });
-    (byTestId(box(), "add-password")[0]!.props.onChange as Change)({ target: { value: "pw" } });
-    (byTestId(box(), "add-address")[1]!.props.onChange as Change)({ target: { value: "https://b.example" } });
-    (byTestId(box(), "add-address-remove")[0]!.props.onClick as () => void)();
-    (byTestId(box(), "add-address-more")[0]!.props.onClick as () => void)();
-    (byTestId(box(), "member-pim")[0]!.props.onChange as () => void)();
+    (byTestId(box(), "add-site")[0].props.onChange as Change)({ target: { value: "Carrier" } });
+    (byTestId(box(), "add-username")[0].props.onChange as Change)({ target: { value: "fon" } });
+    (byTestId(box(), "add-password")[0].props.onChange as Change)({ target: { value: "pw" } });
+    (byTestId(box(), "add-address")[1].props.onChange as Change)({ target: { value: "https://b.example" } });
+    (byTestId(box(), "add-address-remove")[0].props.onClick as () => void)();
+    (byTestId(box(), "add-address-more")[0].props.onClick as () => void)();
+    (byTestId(box(), "member-pim")[0].props.onChange as () => void)();
     expect(dispatch.mock.calls.map(([a]) => a)).toEqual([
       { type: "field", field: "site", text: "Carrier" },
       { type: "field", field: "username", text: "fon" },
@@ -698,7 +698,7 @@ describe("Rename a sign-in's site", () => {
 
   it("opens in the sign-in's row with its name in a field, and saves only a name the vault would keep that is new", () => {
     const dispatch = vi.fn();
-    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-rename")[0]!.props.onClick as () => void)();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-rename")[0].props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
     const open = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
     expect(open).toEqual({ ...CONN_START, ask: { kind: "renameSignIn", signIn: "signin-shopee", draft: "Shopee Seller Centre" }, at: "vault" });
@@ -725,7 +725,7 @@ describe("Rename a sign-in's site", () => {
     const onSave = vi.fn();
     const ui = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" }, { type: "draft", text: "Shopee" });
     const form = () => byTestId(VaultPane({ p: props({ ui, dispatch, onSave }) }), "rename-signin-form")[0];
-    (byTestId(VaultPane({ p: props({ ui, dispatch }) }), "signin-site-input")[0]!.props.onChange as (e: unknown) => void)({ target: { value: "Shopee 2" } });
+    (byTestId(VaultPane({ p: props({ ui, dispatch }) }), "signin-site-input")[0].props.onChange as (e: unknown) => void)({ target: { value: "Shopee 2" } });
     expect(dispatch).toHaveBeenLastCalledWith({ type: "draft", text: "Shopee 2" });
     submit(form());
     expect(onSave).toHaveBeenCalledTimes(1);
@@ -769,7 +769,7 @@ describe("Rename a sign-in's site", () => {
 describe("Who uses it", () => {
   it("opens in the sign-in's row with who may use it now ticked, and saves only a change with someone ticked", () => {
     const dispatch = vi.fn();
-    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-who")[0]!.props.onClick as () => void)();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-who")[0].props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "who", signIn: "signin-shopee", members: ["nam", "ton"] });
     const open = reduce({ type: "who", signIn: "signin-shopee", members: ["ton", "nam"] });
     expect(open.ask).toEqual({ kind: "members", signIn: "signin-shopee", members: ["nam", "ton"] });
@@ -798,7 +798,7 @@ describe("Who uses it", () => {
     const onSave = vi.fn();
     const ui = reduce({ type: "who", signIn: "signin-carrier", members: ["nam"] }, { type: "member", member: "pim" });
     const box = () => VaultPane({ p: props({ ui, dispatch, onSave }) });
-    (byTestId(box(), "member-ton")[0]!.props.onChange as () => void)();
+    (byTestId(box(), "member-ton")[0].props.onChange as () => void)();
     expect(dispatch).toHaveBeenLastCalledWith({ type: "member", member: "ton" });
     submit(byTestId(box(), "members-form")[0]);
     expect(onSave).toHaveBeenCalledTimes(1);
@@ -841,8 +841,8 @@ describe("Add a sign-in and Who uses it in every language", () => {
         expect(drawn(ui), `${lang} ${i}`).not.toBe(english[i]);
         expect(drawn(ui), `${lang} ${i}`).toMatch(/Nam.*Pim.*Ton.*Kit/);
       });
-      expect(drawn(asks[0]!)).toContain(t("vault.add.notHttps"));
-      expect(drawn(asks[0]!)).not.toContain("Only addresses that start with https://");
+      expect(drawn(asks[0])).toContain(t("vault.add.notHttps"));
+      expect(drawn(asks[0])).not.toContain("Only addresses that start with https://");
     }
   });
 });
@@ -875,9 +875,9 @@ describe("Change, with the sign-in's account and addresses", () => {
     for (const draft of [
       { addresses: [...shopee.origins, NEW_ADDRESS] },
       { addresses: [NEW_ADDRESS] },
-      { addresses: [shopee.origins[0]!, NEW_ADDRESS] },
+      { addresses: [shopee.origins[0], NEW_ADDRESS] },
       { username: "orders@northlight.example" },
-      { username: "orders@northlight.example", addresses: [shopee.origins[0]!] },
+      { username: "orders@northlight.example", addresses: [shopee.origins[0]] },
     ]) {
       const p = changing(draft);
       expect(byTestId(VaultPane({ p }), "change-save")[0]?.props.disabled, JSON.stringify(draft)).toBe(true);
@@ -895,15 +895,15 @@ describe("Change, with the sign-in's account and addresses", () => {
   });
 
   it("takes addresses away with no password, keeping at least one", () => {
-    const narrowed = { ...changeStart(shopee), addresses: [shopee.origins[1]!] };
+    const narrowed = { ...changeStart(shopee), addresses: [shopee.origins[1]] };
     expect(passwordNeeded(shopee, narrowed)).toBe(false);
     expect(changeTodo(shopee, narrowed)).toEqual({ what: "change", signIn: "signin-shopee",
       change: { origins: [shopee.origins[1]], username: shopee.username, password: null } });
-    const p = changing({ addresses: [shopee.origins[1]!] });
+    const p = changing({ addresses: [shopee.origins[1]] });
     expect(byTestId(VaultPane({ p }), "change-save")[0]?.props.disabled).toBe(false);
     expect(byTestId(VaultPane({ p }), "change-password-help")[0]?.props.className).toBe("help");
     // An emptied field is left out, and no address at all is no sign-in, with a password or without.
-    expect(changeTodo(shopee, { ...changeStart(shopee), addresses: ["", shopee.origins[0]!] })).toMatchObject({ change: { origins: [shopee.origins[0]], password: null } });
+    expect(changeTodo(shopee, { ...changeStart(shopee), addresses: ["", shopee.origins[0]] })).toMatchObject({ change: { origins: [shopee.origins[0]], password: null } });
     expect(changeTodo(shopee, { ...changeStart(shopee), addresses: [""] })).toBeNull();
     expect(changeTodo(shopee, { ...changeStart(shopee), addresses: [""], password: PASSWORD })).toBeNull();
   });
@@ -924,7 +924,7 @@ describe("Change, with the sign-in's account and addresses", () => {
   });
 
   it("says under each field what the vault would not keep, and saves nothing while one is wrong", () => {
-    const p = changing({ username: "fon\u0007", addresses: ["http://seller.shopee.co.th", "https://fon:pw@seller.shopee.co.th", shopee.origins[0]!], password: PASSWORD });
+    const p = changing({ username: "fon\u0007", addresses: ["http://seller.shopee.co.th", "https://fon:pw@seller.shopee.co.th", shopee.origins[0]], password: PASSWORD });
     const said = words(vault(p));
     for (const line of ["The account's name is 1 to 256 characters.", "Only addresses that start with https:// work.",
       "Leave the account's name and password out of the address: each has a field of its own."]) {
@@ -938,11 +938,11 @@ describe("Change, with the sign-in's account and addresses", () => {
   it("changes its fields through the page's own actions, as Add a sign-in's change, and keeps no password once Save is pressed", () => {
     const dispatch = vi.fn();
     const box = () => VaultPane({ p: changing({}, { dispatch }) });
-    (byTestId(box(), "change-username")[0]!.props.onChange as Change)({ target: { value: "orders@northlight.example" } });
-    (byTestId(box(), "password-input")[0]!.props.onChange as Change)({ target: { value: "pw" } });
-    (byTestId(box(), "change-address")[1]!.props.onChange as Change)({ target: { value: NEW_ADDRESS } });
-    (byTestId(box(), "change-address-remove")[0]!.props.onClick as () => void)();
-    (byTestId(box(), "change-address-more")[0]!.props.onClick as () => void)();
+    (byTestId(box(), "change-username")[0].props.onChange as Change)({ target: { value: "orders@northlight.example" } });
+    (byTestId(box(), "password-input")[0].props.onChange as Change)({ target: { value: "pw" } });
+    (byTestId(box(), "change-address")[1].props.onChange as Change)({ target: { value: NEW_ADDRESS } });
+    (byTestId(box(), "change-address-remove")[0].props.onClick as () => void)();
+    (byTestId(box(), "change-address-more")[0].props.onClick as () => void)();
     expect(dispatch.mock.calls.map(([a]) => a)).toEqual([
       { type: "field", field: "username", text: "orders@northlight.example" },
       { type: "field", field: "password", text: "pw" },
@@ -977,7 +977,7 @@ describe("Change, with the sign-in's account and addresses", () => {
     expect(done.action).toEqual({ type: "done", notice: "Saved. Sign-ins to Shopee Seller Centre use this account and these addresses from now on." });
     expect(JSON.stringify(done)).not.toContain(PASSWORD);
     const narrowed = await connectionsDo({ ...calls, change: async () => ({ signIn: shopee }) }, DATA,
-      { what: "change", signIn: "signin-shopee", change: { ...change, origins: [shopee.origins[0]!], password: null } });
+      { what: "change", signIn: "signin-shopee", change: { ...change, origins: [shopee.origins[0]], password: null } });
     expect(narrowed.action).toEqual({ type: "done", notice: "Saved. The password for Shopee Seller Centre is no longer typed at the addresses you took away." });
     // The vault's refusals, in the owner's words; a runtime that repeats the password gets it on no page; a sign-in gone is
     // dropped.
@@ -996,7 +996,7 @@ describe("Change, with the sign-in's account and addresses", () => {
 describe("Removing a sign-in", () => {
   it("asks first in the row, naming the site and the account, that the team can no longer sign in there and that it cannot be undone", () => {
     const dispatch = vi.fn();
-    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-remove")[1]!.props.onClick as () => void)();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-remove")[1].props.onClick as () => void)();
     expect(dispatch).toHaveBeenCalledWith({ type: "removeSignIn", signIn: "signin-carrier" });
     const asking = reduce({ type: "removeSignIn", signIn: "signin-carrier" });
     expect(asking).toEqual({ ...CONN_START, ask: { kind: "removeSignIn", signIn: "signin-carrier" }, at: "vault" });
@@ -1015,9 +1015,9 @@ describe("Removing a sign-in", () => {
     expect([...byTestId(box, "signin-change"), ...byTestId(box, "signin-who"), ...byTestId(box, "signin-remove"), ...byTestId(box, "signin-add")]
       .map((e) => e.props.disabled)).toEqual([true, true, true, true]);
     expect(onRemove).not.toHaveBeenCalled();
-    (keep!.props.onClick as () => void)();
+    (keep.props.onClick as () => void)();
     expect(dispatch).toHaveBeenLastCalledWith({ type: "cancel" });
-    (yes!.props.onClick as () => void)();
+    (yes.props.onClick as () => void)();
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
@@ -1052,9 +1052,9 @@ describe("Change and Remove in every language", () => {
     for (const lang of LANGS.filter((l) => l !== "en")) {
       setLang(lang);
       asks.forEach((ui, i) => expect(drawn(ui), `${lang} ${i}`).not.toBe(english[i]));
-      expect(drawn(asks[0]!)).toContain(t("vault.change.again"));
-      expect(drawn(asks[1]!)).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "northlight" }));
-      expect(drawn(asks[1]!)).toMatch(/Carrier portal.*northlight|northlight.*Carrier portal/);
+      expect(drawn(asks[0])).toContain(t("vault.change.again"));
+      expect(drawn(asks[1])).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "northlight" }));
+      expect(drawn(asks[1])).toMatch(/Carrier portal.*northlight|northlight.*Carrier portal/);
     }
   });
 });

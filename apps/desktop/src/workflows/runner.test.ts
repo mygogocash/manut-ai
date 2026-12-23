@@ -19,7 +19,7 @@ import { workflowSettings } from "./settings";
 import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
 import { sha256Hex } from "../runtime/http/sha256";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/shop-site";
 const LANE = "/w/.manut/lanes/shop-site/nightly-tests";
 const DUE = Date.UTC(2026, 10, 24, 19, 0); // 02:00 in Bangkok on 25 November 2026
@@ -256,7 +256,7 @@ describe("a run", () => {
     const t = await setup();
     expect(await t.wf.runNow("nightly.json")).toBeNull();
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     const row = t.ss.getState().list.find((r) => r.id === sid)!;
     expect(row).toMatchObject({ agent: "claude", cwd: DEV, title: "Nightly tests", workflow: "Nightly tests", status: "running", mode: "default" });
     expect(row.lane).toMatchObject({ name: "kit/nightly-tests", dir: LANE });
@@ -278,7 +278,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.turn(sid);
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
     expect(t.runs()[0].reached).toBe(2);
@@ -294,17 +294,17 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     const key = t.ss.chatKey(sid)!;
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, { event: "approval.request", request_id: "r1", title: "Run this command?", command: "pnpm add qrcode", cwd: LANE, choices: ["deny", "once", "session"] });
     // the ask is the person's: on its card, in Needs you, unanswered, and the run sends nothing more
-    const card = t.store.getState().chats[key]!.items.find((i) => i.kind === "approval") as ApprovalItem;
+    const card = t.store.getState().chats[key].items.find((i) => i.kind === "approval") as ApprovalItem;
     expect(card.resolved).toBeUndefined();
     expect(selectAsks(t.store.getState()).some((a) => a.bot === key)).toBe(true);
     expect(t.inputs.some((i) => i.kind === "approve")).toBe(false);
     expect(t.sent).toEqual(["Run the tests."]);
-    expect(t.live()!.step).toBe(0);
+    expect(t.live().step).toBe(0);
     // the person answers on the card; the turn ends; the next step goes
     await t.emit(sid, { event: "approval.resolved", request_id: "r1", choice: "once" });
     await t.emit(sid, { event: "turn.end", outcome: "done" });
@@ -316,14 +316,14 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
     // a background turn of the same outage ends in the same drain: it is not the answer to "Fix what fails."
     await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
-    expect(t.live()!.step).toBe(1);
+    expect(t.live().step).toBe(1);
     // the step's own end, live, still goes on
     await t.turn(sid);
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
@@ -334,7 +334,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     const ask = { event: "approval.request", title: "Run this command?", command: "pnpm add qrcode", cwd: LANE, choices: ["deny", "once", "session"] };
     // drained before the end: step 1's own
     await t.emit(sid, { ...ask, request_id: "r1", held_drain: 1 });
@@ -354,7 +354,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
     await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 2 });
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
@@ -364,7 +364,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!, "error", "push refused: token=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    await t.turn(t.live().session!, "error", "push refused: token=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(t.live()).toBeUndefined();
     expect(t.runs()[0]).toMatchObject({ state: "failed", why: "turn", reached: 1, detail: "push refused: token=••••" });
     expect(t.sent).toHaveLength(1);
@@ -374,7 +374,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!, "interrupted");
+    await t.turn(t.live().session!, "interrupted");
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "interrupted" });
     expect(t.sent).toHaveLength(1);
   });
@@ -384,13 +384,13 @@ describe("a run", () => {
     await t.wf.runNow("nightly.json");
     await t.settle();
     t.wf.stopAfterStep("nightly.json");
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "person", reached: 1 });
     expect(t.sent).toHaveLength(1);
 
     await t.wf.runNow("nightly.json");
     await t.settle();
-    t.ss.close(t.live()!.session!);
+    t.ss.close(t.live().session!);
     await t.settle();
     expect(t.live()).toBeUndefined();
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "closed_lane" });
@@ -400,7 +400,7 @@ describe("a run", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.emit(t.live()!.session!, { event: "exit", code: 1, error: "claude crashed" });
+    await t.emit(t.live().session!, { event: "exit", code: 1, error: "claude crashed" });
     expect(t.runs()[0]).toMatchObject({ state: "failed", why: "ended", detail: "claude crashed" });
   });
 
@@ -923,8 +923,8 @@ describe("the switch", () => {
     await t.wf.runNow("nightly.json");
     await t.settle();
     t.wf.setOn(false);
-    expect(t.live()!.stopAfter).toBe("off");
-    await t.turn(t.live()!.session!);
+    expect(t.live().stopAfter).toBe("off");
+    await t.turn(t.live().session!);
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "off", reached: 1 });
     expect(t.sent).toHaveLength(1);
   });
@@ -1007,7 +1007,7 @@ describe("a run that survives a restart (item 272)", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.turn(sid);
     await t.emit(sid, { event: "turn.start" });
     if (ask) await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
@@ -1037,7 +1037,7 @@ describe("a run that survives a restart (item 272)", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     // step 1 ended done; the app closed before step 2 could be sent
     t.storage.set("manut.workflows.runs", JSON.stringify(t.runs().map((r) => ({ ...r, done: 1, reached: 1 }))));
     const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
@@ -1248,7 +1248,7 @@ describe("a run that survives a restart (item 272)", () => {
       const t = await setup();
       await t.wf.runNow("nightly.json");
       await t.settle();
-      const sid = t.live()!.session!;
+      const sid = t.live().session!;
       await t.turn(sid);
       await t.emit(sid, { event: "turn.start" });
       for (const a of asks) await t.emit(sid, a);
@@ -1350,7 +1350,7 @@ describe("a run that survives a restart (item 272)", () => {
       const t = await setup();
       await t.wf.runNow("nightly.json");
       await t.settle();
-      const sid = t.live()!.session!;
+      const sid = t.live().session!;
       // step 1 reads a script into the shell, which may move it anywhere (Kit's dial follows the shell's folder from then on)
       await t.emit(sid, { event: "turn.start" });
       await t.emit(sid, cmdAsk("x1", "source ./env.sh"));
@@ -1367,7 +1367,7 @@ describe("a run that survives a restart (item 272)", () => {
       const t = await setup();
       await t.wf.runNow("nightly.json");
       await t.settle();
-      const sid = t.live()!.session!;
+      const sid = t.live().session!;
       await t.emit(sid, { event: "turn.start" });
       await t.emit(sid, editAsk("x1", "src/app.ts"));
       await t.emit(sid, { event: "approval.resolved", request_id: "x1", choice: "once" });
@@ -1564,7 +1564,7 @@ describe("Kit's dial in a workflow's lane", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     const ask = (request_id: string, command: string) => ({ event: "approval.request", request_id, title: "Run this command?", command, cwd: LANE, choices: ["deny", "once", "session"] });
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, ask("w1", "pnpm add qrcode"));
@@ -1598,7 +1598,7 @@ describe("a run a webhook's delivery starts (item 109)", () => {
     bind(t);
     await t.wf.hookDesk.deliver(delivery());
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", mode: "default", cwd: DEV });
     expect(t.starts).toEqual([expect.objectContaining({ unattended: true })]);
     expect(t.modes).toEqual(["default"]);
@@ -1614,11 +1614,11 @@ describe("a run a webhook's delivery starts (item 109)", () => {
     bind(t);
     await t.wf.hookDesk.deliver(delivery());
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, { event: "approval.request", request_id: "push", title: "Run this command?", command: "git push origin HEAD", cwd: LANE, choices: ["deny", "once", "session"] });
     const key = t.ss.chatKey(sid)!;
-    const card = t.store.getState().chats[key]!.items.find((i) => i.kind === "approval") as ApprovalItem;
+    const card = t.store.getState().chats[key].items.find((i) => i.kind === "approval") as ApprovalItem;
     expect(card.resolved).toBeUndefined();
     expect(selectAsks(t.store.getState()).some((a) => a.bot === key)).toBe(true);
     expect(t.inputs.some((i) => i.kind === "approve")).toBe(false);
@@ -1744,7 +1744,7 @@ describe("a run a webhook's delivery starts (item 109)", () => {
     await t.wf.hookDesk.deliver(delivery());
     await t.settle();
     t.storage.set("manut.workflows.hooks", "{}");
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
     expect(t.runs()[0]).toMatchObject({ by: "webhook", state: "running", reached: 2 });
   });
@@ -1844,7 +1844,7 @@ describe("a workflow's webhook address (item 109)", () => {
     // each folder read takes the allowances too: the first refresh and the standing check still see the allowance, and the
     // second refresh, which the disallow finishes during, and every read after it see what the disallow left
     let reads = 0;
-    t.host.allowed = async () => (++reads <= 2 ? record() : ({} as never));
+    t.host.allowed = async () => (++reads <= 2 ? record() : ({}));
     expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "not_allowed" });
     expect(r.kept).toEqual([]);
     expect(t.wf.getState().hooks).toEqual({});
@@ -2048,7 +2048,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { ask: "Fix what fails?" }, "Fix what fails."] }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.turn(sid);
     // the row in Needs you says since when the ask waits, from the runner's own clock
     expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask", at: expect.any(Number) } });
@@ -2064,7 +2064,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     await t.settle();
     expect(t.sent).toEqual(["Run the tests.", "What failed?", "Fix what fails."]);
     expect(t.live()).toMatchObject({ step: 2 });
-    expect(t.live()!.waiting).toBeUndefined();
+    expect(t.live().waiting).toBeUndefined();
     await t.turn(sid);
     expect(t.runs()[0]).toMatchObject({ state: "done", reached: 3 });
   });
@@ -2073,7 +2073,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { ask: "Fix what fails?" }, "Fix what fails."] }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     t.wf.answerAsk("nightly.json", false);
     await t.settle();
     expect(t.live()).toBeUndefined();
@@ -2089,7 +2089,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     t.at(DUE + 3600_000);
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "wait", until: DUE + 3600_000 + 600_000 } });
     t.at(DUE + 3600_000 + 599_000);
     await t.wf.tick();
@@ -2107,14 +2107,14 @@ describe("steps that ask, wait or choose (item 273)", () => {
     const t = await setup({ files });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     t.wf.stopAfterStep("nightly.json");
     expect(t.live()).toBeUndefined();
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "person", reached: 2 });
 
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await t.turn(t.live()!.session!);
+    await t.turn(t.live().session!);
     t.wf.setOn(false);
     expect(t.live()).toBeUndefined();
     expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "off" });
@@ -2125,7 +2125,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ steps }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    let sid = t.live()!.session!;
+    let sid = t.live().session!;
     await answered(t, sid, "Done. ALL\n  PASS.");
     expect(t.sent.at(-1)).toBe("Write a one-line summary.");
     expect(t.runs()[0].reached).toBe(4);
@@ -2134,7 +2134,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
 
     await t.wf.runNow("nightly.json");
     await t.settle();
-    sid = t.live()!.session!;
+    sid = t.live().session!;
     await answered(t, sid, "Two tests fail.");
     expect(t.sent.at(-1)).toBe("Fix what fails.");
     expect(t.runs()[0].reached).toBe(3);
@@ -2144,7 +2144,7 @@ describe("steps that ask, wait or choose (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { if: "fail", yes: 3, no: "end" }, "Fix what fails."] }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    await answered(t, t.live()!.session!, "Everything passes.");
+    await answered(t, t.live().session!, "Everything passes.");
     expect(t.live()).toBeUndefined();
     expect(t.runs()[0]).toMatchObject({ state: "done" });
     expect(t.sent).toEqual(["Run the tests."]);
@@ -2163,7 +2163,7 @@ describe("a workflow's own level (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ level: "edits_and_safe_commands" }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", workflowLevel: "edits_and_safe_commands" });
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, ask("w1", "mkdir src/qr"));
@@ -2177,7 +2177,7 @@ describe("a workflow's own level (item 273)", () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ level: "edits_and_safe_commands" }) }] });
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, ask("w1", "mkdir src/qr"));
     expect(approvals(t)).toEqual([]);
@@ -2188,7 +2188,7 @@ describe("a workflow's own level (item 273)", () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
     await t.settle();
-    const sid = t.live()!.session!;
+    const sid = t.live().session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)?.workflowLevel).toBeUndefined();
     await t.emit(sid, { event: "turn.start" });
     await t.emit(sid, ask("w1", "mkdir src/qr"));

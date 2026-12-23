@@ -58,7 +58,7 @@ describe("the + sheet", () => {
     expect(screen.getByTestId("chat-attached").textContent).toContain("prices.csv");
     expect(screen.getByTestId("chat-attached").textContent).toContain("14 characters");
     // one file a message: the + waits while one is attached
-    expect((screen.getByTestId("chat-attach") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-attach").disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox", { name: "Message Manut" }), { target: { value: "What changed?" } });
     fireEvent.click(screen.getByTestId("chat-send"));
     expect(sent).toEqual([{ text: "What changed?", file: { name: "prices.csv", text: "rice,48\neggs,5" } }]);
@@ -80,7 +80,7 @@ describe("the + sheet", () => {
   it("refuses pasted text that is too long or a name the API would not take, and offers no Attach for nothing", () => {
     render(<Page sent={[]} />);
     fireEvent.click(screen.getByTestId("chat-attach"));
-    expect((screen.getByTestId("chat-attach-add") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-attach-add").disabled).toBe(true);
     fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "ก".repeat(20_001) } });
     fireEvent.click(screen.getByTestId("chat-attach-add"));
     expect(screen.getByTestId("chat-attach-refused").textContent).toBe(words.why.too_long);
@@ -117,7 +117,7 @@ describe("the + sheet", () => {
     fireEvent.click(screen.getByTestId("chat-attach-add"));
     fireEvent.click(screen.getByRole("button", { name: "Remove pasted.txt" }));
     expect(screen.queryByTestId("chat-attached")).toBeNull();
-    expect((screen.getByTestId("chat-attach") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-attach").disabled).toBe(false);
   });
 
   it("is not there in a composer given no +, as a Mac chat's is not", () => {
@@ -130,7 +130,7 @@ describe("a file with no words (item 343c)", () => {
   it("makes Send ready once a file is held, sends empty words, and is not ready again after it left", () => {
     const sent: { text: string; file: Attachment | null }[] = [];
     render(<Page sent={sent} wordless />);
-    const send = screen.getByTestId("chat-send") as HTMLButtonElement;
+    const send = screen.getByTestId<HTMLButtonElement>("chat-send");
     expect(send.disabled).toBe(true);
     fireEvent.click(screen.getByTestId("chat-attach"));
     fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48" } });
@@ -145,7 +145,7 @@ describe("a file with no words (item 343c)", () => {
     const sent: { text: string; file: Attachment | null }[] = [];
     render(<Page sent={sent} wordless />);
     fireEvent.change(screen.getByRole("textbox", { name: "Message Manut" }), { target: { value: "   " } });
-    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-send").disabled).toBe(true);
   });
 
   it("stays as it was for a page that does not take a file with no words", () => {
@@ -153,6 +153,6 @@ describe("a file with no words (item 343c)", () => {
     fireEvent.click(screen.getByTestId("chat-attach"));
     fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48" } });
     fireEvent.click(screen.getByTestId("chat-attach-add"));
-    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("chat-send").disabled).toBe(true);
   });
 });

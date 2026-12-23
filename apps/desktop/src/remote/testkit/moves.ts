@@ -51,7 +51,7 @@ export function fakeShell(trees: Map<string, Tree>, existing: string[] = []) {
   const built: { folder: string; plan: MovePlan; bundle: Uint8Array; patch: Uint8Array; files: Uint8Array[] }[] = [];
   let n = 0;
   const newId = () => { const id = `m${(++n).toString(16).padStart(32, "0")}`; made.push(id); return id; };
-  const bytesOf = (t: Tree, part: MovePart, index: number): Uint8Array => (part === "bundle" ? t.bundle : part === "patch" ? t.patch : t.files[index]!.data);
+  const bytesOf = (t: Tree, part: MovePart, index: number): Uint8Array => (part === "bundle" ? t.bundle : part === "patch" ? t.patch : t.files[index].data);
   const gate: { hold: Promise<void> | null } = { hold: null };
   const shell = {
     scan: vi.fn(async (cwd: string, _picked: string[]) => { const t = trees.get(cwd); if (!t) throw "no_folder"; return listOf(t); }),

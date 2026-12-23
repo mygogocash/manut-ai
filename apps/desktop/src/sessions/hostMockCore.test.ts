@@ -2,14 +2,14 @@
 // The mock host with its core on (item 218c): the ids it gives, and what reaches the journal from a send, a steer and an exit
 // (CodeRabbit's findings on #947). Each holds the host to what `agent_chat/live.rs` does.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MockHost, type MockGlobals } from "./host.mock";
+import { MockHost } from "./host.mock";
 import { CORE_DISK_KEY, MOCK_PLAIN_CHAT_BASE } from "./mockCore";
 
 const journal = (session: string) => {
   const j = JSON.parse(localStorage.getItem(CORE_DISK_KEY) || "{}") as Record<string, { entries: { event: { event: string; text?: string } }[] }>;
   return (j[session]?.entries ?? []).map((e) => `${e.event.event}${e.event.text ? `:${e.event.text}` : ""}`);
 };
-const host = () => new MockHost({ __manutMockCore: true, __manutMockAgents: ["claude", "codex", "omh"] } as unknown as MockGlobals);
+const host = () => new MockHost({ __manutMockCore: true, __manutMockAgents: ["claude", "codex", "omh"] });
 const quiet = () => undefined;
 
 describe("the mock host with its core", () => {

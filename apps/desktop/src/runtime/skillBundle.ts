@@ -179,7 +179,7 @@ function settingsRefusal(lines: readonly string[], from: number, fenced: boolean
     if (line.startsWith("#")) continue;
     const m = SETTING.exec(line);
     if (!m) return { why: "unreadable" };
-    if (!allowed.has(m[1]!)) return { why: "field", field: m[1]! };
+    if (!allowed.has(m[1])) return { why: "field", field: m[1] };
     open = OPENS_BLOCK.test((m[2] ?? "").trim());
     indent = null;
   }
@@ -199,13 +199,13 @@ export function fileActsAlone(path: string, text: string): ActsAlone | null {
   const first = lines.findIndex((l) => !BLANK.test(l));
   if (agentYaml) {
     if (first < 0) return null;
-    const top = lines[first]!;
+    const top = lines[first];
     if (top.startsWith("---") && top !== "---") return { why: "unreadable" };
     const refused = settingsRefusal(lines, top === "---" ? first + 1 : first, false, HARMLESS_AGENT_FIELDS);
     return refused ?? (runsOnLoad(text) ? { why: "command" } : null);
   }
   if (first >= 0) {
-    const top = lines[first]!.replace(/^[\s\u0085]+/, "");
+    const top = lines[first].replace(/^[\s\u0085]+/, "");
     if (top.startsWith("---")) {
       if (top !== "---") return { why: "unreadable" };
       const refused = settingsRefusal(lines, first + 1, true, HARMLESS_FIELDS);

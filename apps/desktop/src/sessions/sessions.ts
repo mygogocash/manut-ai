@@ -238,7 +238,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return p?.kind === "agent" && p.hostId !== undefined && rec(id)?.status === "running";
     },
     openLane: (p) => startOpenedLane(p),
-    laneScope: (agent) => chatScope("agent:", null, { agent: agent as AgentId, status: "draft" }, accounts()),
+    laneScope: (agent) => chatScope("agent:", null, { agent: agent, status: "draft" }, accounts()),
   });
   /** An agent asking to share a file of its lane as a public link (item 246, src/jobs/shareChats.ts): offered only while Settings ›
    *  Artifacts › Allow publishing public artifact links is on, on the Connected runtime, in a chat the app runs as its own. Its card
@@ -1409,9 +1409,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const entries = [...got.entries];
     let more = got.more;
     for (let pages = 0; more && pages < JOURNAL_PAGES; pages++) {
-      const first = entries[0]!.seq;
+      const first = entries[0].seq;
       const page = await host.journalRead(id, first).catch(() => null);
-      if (!page?.entries.length || page.entries[page.entries.length - 1]!.seq >= first) break;
+      if (!page?.entries.length || page.entries[page.entries.length - 1].seq >= first) break;
       entries.unshift(...page.entries);
       more = page.more;
     }
@@ -2198,7 +2198,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (state.agents === null) await loadAgents();
     const denied = machineMay?.();
     if (denied) return { ok: false, why: denied };
-    const agent = p.agent as AgentId;
+    const agent = p.agent;
     // pi and OmO cannot ask before a tool runs, so no card opens a lane on them, whoever asked (item 139): nothing is made
     if (!asksFirst(agent)) return { ok: false, why: tr("ss.noAskPath", { agent: agentLabel(agent, state.agents) }) };
     const id = `s${++seq}`;
@@ -2285,7 +2285,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       void letLaneGo(lane, lead.cwd);
       return { ok: false, why: tr("helpers.run.why.noLead") };
     }
-    const agent = p.row.agent as AgentId;
+    const agent = p.row.agent;
     const ask = ASK_MODE[agent];
     const model = helperModel(p.row, lead);
     const effort = p.row.effort && !p.row.effortUnlisted ? p.row.effort : p.row.own ? lead.effort : undefined;

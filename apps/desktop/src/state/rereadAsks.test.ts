@@ -27,7 +27,7 @@ function deferred<T>(): Deferred<T> {
 
 const makeBot = (name: string, status: BotStatus = "online", is_default = false): Bot => ({
   name,
-  display_name: name[0]!.toUpperCase() + name.slice(1),
+  display_name: name[0].toUpperCase() + name.slice(1),
   is_default,
   model: "m",
   provider: "p",
@@ -85,9 +85,9 @@ function fixture(opts: {
       }
       if (op === "chat.open") {
         const bot = String(params.bot);
-        if (holdChat[bot]) return holdChat[bot]!.promise;
+        if (holdChat[bot]) return holdChat[bot].promise;
         if (bot in failChat) {
-          const err = failChat[bot]!;
+          const err = failChat[bot];
           throw typeof err === "string" ? new Error(err) : err;
         }
         return { session_id: `s-${bot}`, messages: [], running: false, model: "m", provider: "p", reasoning: "high" };

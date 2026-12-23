@@ -32,7 +32,7 @@ const type = (text: string) => fireEvent.change(screen.getByTestId("search-input
 describe("opening", () => {
   it("raises the keyboard at once: the field has the focus, as a search field the keyboard says Search on", () => {
     draw();
-    const input = screen.getByTestId("search-input") as HTMLInputElement;
+    const input = screen.getByTestId<HTMLInputElement>("search-input");
     expect(document.activeElement).toBe(input);
     expect(input.type).toBe("search");
     expect(input.getAttribute("enterkeyhint")).toBe("search");
@@ -146,7 +146,7 @@ describe("the query", () => {
     expect(localStorage.length + sessionStorage.length).toBe(0);
     view.unmount();
     render(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [] }} close={vi.fn()} />);
-    expect((screen.getByTestId("search-input") as HTMLInputElement).value).toBe("");
+    expect(screen.getByTestId<HTMLInputElement>("search-input").value).toBe("");
   });
 
   it("never says shop in a word of it", () => {

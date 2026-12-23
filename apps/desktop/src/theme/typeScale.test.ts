@@ -59,7 +59,7 @@ describe("the type scale", () => {
   it("defines every step the stylesheets use, at its medium size times --ui-scale", () => {
     expect(TOKENS).toContain('@import "@manut/ui-kit/type-scale.css";');
     const used = new Set<string>();
-    for (const f of files) for (const m of sheet(f).matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)) used.add(m[1]!);
+    for (const f of files) for (const m of sheet(f).matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)) used.add(m[1]);
     expect(used.size).toBeGreaterThan(6); // steps 12 to 17 since the floor (item 281)
     for (const name of used) {
       const px = name.slice(5).replace("-", ".");

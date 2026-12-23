@@ -161,7 +161,7 @@ describe("how many run at once on this Mac", () => {
 
   it.each(kept)("keeps and reads back %s as %s", (_what, stored, n) => {
     expect(readAtOnce(stored)).toBe(n);
-    if (typeof stored === "number" || stored == null) expect(keptAtOnce(stored as number | null | undefined)).toBe(n);
+    if (typeof stored === "number" || stored == null) expect(keptAtOnce(stored)).toBe(n);
     expect(readAtOnce(JSON.parse(JSON.stringify({ v: keptAtOnce(readAtOnce(stored)) })).v)).toBe(n);
   });
 });

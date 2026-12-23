@@ -21,7 +21,7 @@ export async function touchFeed(env: Pick<TenantDataEnv, "TENANT">, tenant: stri
       await response.body?.cancel();
       return null;
     }
-    const body = (await response.json()) as { listening?: unknown };
+    const body = await response.json<{ listening?: unknown }>();
     return typeof body.listening === "number" ? body.listening : null;
   } catch {
     return null;

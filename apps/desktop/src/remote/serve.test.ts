@@ -98,7 +98,7 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"]; ch
     for (const device of [PHONE, OTHER]) await server.handle(device, encode({ t: "open", id: 0, chat: "buddy" }));
   }
   let id = 0;
-  const send = async (device: string, message: Record<string, unknown>) => (await server.handle(device, encode({ ...message, id: ++id })))[0]!;
+  const send = async (device: string, message: Record<string, unknown>) => (await server.handle(device, encode({ ...message, id: ++id })))[0];
   /** Both steps of Allow once from `device`; `change` alters the second step before it is sent. */
   const allow = async (
     device: string,
@@ -649,7 +649,7 @@ describe("watching a chat", () => {
     // A phone that held the snapshot's cursor gets both; one that held the first event's gets the second.
     const caught = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: opened.cursor });
     expect((caught.events as unknown[]).length).toBe(2);
-    const partial = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: events[0]!.cursor });
+    const partial = await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: events[0].cursor });
     expect((partial.events as unknown[]).length).toBe(1);
     // A cursor from a journal this Mac no longer has is answered with the whole chat.
     expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: { journal: "gone", seq: 1 } })).toMatchObject({ t: "chat" });
@@ -660,7 +660,7 @@ describe("watching a chat", () => {
     expect(s.server.journal.isOpen("buddy")).toBe(true);
     s.advance(HOLD_MS);
     expect(s.server.journal.isOpen("buddy")).toBe(false);
-    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: events[1]!.cursor })).toMatchObject({ t: "chat" });
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: events[1].cursor })).toMatchObject({ t: "chat" });
   });
 });
 
@@ -910,7 +910,7 @@ describe("the chat in front (item 278b)", () => {
   const heard = (s: Setup, device: string, session = device) =>
     s.pushed.filter((p) => p.device === device && (p.session === null || p.session === session)).map((p) => [p.message.chat, (p.message.event as { k: string }).k]);
   /** One request of `device` on its channel `session`, and the server's answer. */
-  const on = async (s: Setup, device: string, session: string, message: Record<string, unknown>) => (await s.server.handle(device, encode({ ...message, id: 1 }), session))[0]!;
+  const on = async (s: Setup, device: string, session: string, message: Record<string, unknown>) => (await s.server.handle(device, encode({ ...message, id: 1 }), session))[0];
   const thirdApproval: SourceApproval = { kind: "approval", id: "req-3", ts: 1_800_000_500, open: true, title: "Post the sale", command: "post --page shop", choices: ["once", "deny"] };
   const secondQuestion: SourceQuestion = { kind: "clarify", id: "q-2", ts: 1_800_000_600, open: true, question: "Which branch gets the stock", choices: ["Silom", "Ari"] };
 

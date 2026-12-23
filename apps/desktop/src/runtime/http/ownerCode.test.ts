@@ -60,9 +60,9 @@ describe("asking for the link code on the connected runtime", () => {
     expect(OWNER_CODE_SHAPE.test(code.code)).toBe(true);
     const sent = api.to("POST", OWNER_CODE_PATH);
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.bearer).toBe("access-1");
-    expect(sent[0]!.body).toEqual({});
-    expect(sent[0]!.url).toBe(`${ORIGIN}${OWNER_CODE_PATH}`);
+    expect(sent[0].bearer).toBe("access-1");
+    expect(sent[0].body).toEqual({});
+    expect(sent[0].url).toBe(`${ORIGIN}${OWNER_CODE_PATH}`);
   });
 
   it("asks with the sign-in even when the person is in shops, and never with a shop's own session", async () => {
@@ -73,7 +73,7 @@ describe("asking for the link code on the connected runtime", () => {
     expect(await ask(rt)).toEqual({ code: CODE, expiresAt: (NOW + OWNER_CODE_LIFE_MS) / 1000 });
     const sent = api.to("POST", OWNER_CODE_PATH);
     expect(sent.map((c) => c.bearer)).toEqual(["access-1"]);
-    expect(served.tokens.has(sent[0]!.bearer!)).toBe(false);
+    expect(served.tokens.has(sent[0].bearer!)).toBe(false);
   });
 
   it("asks again when the person asks again: each ask is one request, and the API's newest answer is the one given", async () => {

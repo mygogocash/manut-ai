@@ -214,7 +214,7 @@ describe("olderSearch controller", () => {
     const p2 = r.ctrl.searchOlder();
     expect(await p2).toBe(false);
     expect(r.loads()).toBe(1);
-    r.waiters[0]!.resolve();
+    r.waiters[0].resolve();
     expect(await p1).toBe(true);
   });
 
@@ -240,10 +240,10 @@ describe("olderSearch controller", () => {
 
     r.setScope({ chat: "fold:buddy:t2" });
     r.ctrl.invalidate(true);
-    expect(r.signals[0]!.aborted).toBe(true);
+    expect(r.signals[0].aborted).toBe(true);
     const countAfterSwitch = r.states.length;
 
-    r.waiters[0]!.reject(new Error("Stale failure"));
+    r.waiters[0].reject(new Error("Stale failure"));
     expect(await pending).toBe(false);
     expect(r.states.length).toBe(countAfterSwitch);
     expect(r.last()?.error).toBeNull();
@@ -263,7 +263,7 @@ describe("olderSearch controller", () => {
     r.ctrl.invalidate();
     const countAfterInvalidate = r.states.length;
 
-    r.afterWaiters[0]!.resolve();
+    r.afterWaiters[0].resolve();
     expect(await pending).toBe(false);
     expect(r.focusCalls).toEqual([]);
     expect(r.states.length).toBe(countAfterInvalidate);
@@ -276,7 +276,7 @@ describe("olderSearch controller", () => {
 
     r.setScope({ shop: "shop-b" });
     const countBeforeResolve = r.states.length;
-    r.waiters[0]!.resolve();
+    r.waiters[0].resolve();
     expect(await pending).toBe(false);
     expect(r.states.length).toBe(countBeforeResolve);
 
@@ -284,7 +284,7 @@ describe("olderSearch controller", () => {
     const pending2 = r.ctrl.searchOlder();
     r.setScope({ signOutGen: 2 });
     const countBeforeResolve2 = r.states.length;
-    r.waiters[1]!.resolve();
+    r.waiters[1].resolve();
     expect(await pending2).toBe(false);
     expect(r.states.length).toBe(countBeforeResolve2);
   });

@@ -13,7 +13,7 @@ import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { ownOf } from "../lib/safeKey";
 import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts, type KeptBoxes } from "./drafts";
 import { draftShop, shopOf } from "./draftScope";
-import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
+import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
 const DEBOUNCE_MS = 400;
@@ -200,7 +200,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       messages: (id) => {
         const key = ss.chatKey(id);
         const chat = key ? st.chats[key] : undefined;
-        return chat?.messages as SavedMsg[] | undefined;
+        return chat?.messages;
       },
     },
     (atFloor = Math.max(Date.now(), atFloor + 1)),

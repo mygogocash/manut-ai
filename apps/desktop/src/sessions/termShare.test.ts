@@ -40,7 +40,7 @@ describe("a bot's request to type into a terminal", () => {
     await w.share.publish();
     await w.share.poll();
     expect(w.typed).toEqual([]);
-    await w.share.answer(w.share.pending()[0]!.key, "deny");
+    await w.share.answer(w.share.pending()[0].key, "deny");
     expect(w.share.pending()).toEqual([]);
     expect(w.typed).toEqual([]);
   });
@@ -50,7 +50,7 @@ describe("a bot's request to type into a terminal", () => {
     await w.share.publish();
     w.ask("run the tests");
     await w.share.poll();
-    await w.share.answer(w.share.pending()[0]!.key, "once");
+    await w.share.answer(w.share.pending()[0].key, "once");
     expect(w.typed).toEqual([{ id: "s1", text: "run the tests" }]);
     w.ask("again");
     await w.share.poll();
@@ -63,7 +63,7 @@ describe("a bot's request to type into a terminal", () => {
     await w.share.publish();
     w.ask("one", "abcdefgh23", "Kami");
     await w.share.poll();
-    await w.share.answer(w.share.pending()[0]!.key, "once");
+    await w.share.answer(w.share.pending()[0].key, "once");
     expect(w.typed.map((x) => x.text)).toEqual(["one"]);
     w.ask("two", "abcdefgh23", "Kami");
     w.ask("three", "abcdefgh23", "Kami");
@@ -73,7 +73,7 @@ describe("a bot's request to type into a terminal", () => {
     await w.share.publish();
     await w.share.poll();
     expect(w.typed.map((x) => x.text)).toEqual(["one"]);
-    await w.share.answer(w.share.pending()[0]!.key, "once");
+    await w.share.answer(w.share.pending()[0].key, "once");
     expect(w.typed.map((x) => x.text)).toEqual(["one", "two"]);
     expect(w.share.pending().map((p) => p.prompt)).toEqual(["three"]);
     // there is no standing grant to give
@@ -100,7 +100,7 @@ describe("a bot's request to type into a terminal", () => {
     await w.share.publish();
     w.ask("run the tests");
     await w.share.poll();
-    const key = w.share.pending()[0]!.key;
+    const key = w.share.pending()[0].key;
     await w.share.answer(key, "once");
     expect(w.typed).toEqual([]);
     expect(w.share.pending()).toHaveLength(1);
@@ -121,7 +121,7 @@ describe("a bot's request to type into a terminal", () => {
     w.ask("two");
     await w.share.poll();
     expect(w.share.pending().map((p) => p.prompt)).toEqual(["two"]);
-    await w.share.answer(w.share.pending()[0]!.key, "once");
+    await w.share.answer(w.share.pending()[0].key, "once");
     expect(w.typed).toEqual([]);
     expect(w.share.pending()[0]?.failed).toBe(true);
   });

@@ -77,5 +77,5 @@ export async function fixedKeyPair(name: keyof typeof ephemeralKeys.keys): Promi
   return { privateKey, publicKey };
 }
 
-export const text = (value: string): Bytes => new TextEncoder().encode(value) as Bytes;
+export const text = (value: string): Bytes => new TextEncoder().encode(value);
 export const read = (value: Uint8Array | null): string | null => (value === null ? null : new TextDecoder().decode(value));

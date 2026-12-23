@@ -156,24 +156,24 @@ describe("the shared state", () => {
     it("is not checked again until the new channel's check has come back, and is checked when it has", async () => {
       const answers = held();
       await mount();
-      await act(async () => answers[0]!.ok(null));
+      await act(async () => answers[0].ok(null));
       expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
       await change();
       expect(view).toMatchObject({ checked: false, checkFailed: false, state: { kind: "none" } });
       expect(answers).toHaveLength(2);
-      await act(async () => answers[1]!.ok(null));
+      await act(async () => answers[1].ok(null));
       expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
     });
 
     it("forgets that the last check could not be made, which was said of the old channel", async () => {
       const answers = held();
       await mount();
-      await act(async () => answers[0]!.no(new Error("offline")));
+      await act(async () => answers[0].no(new Error("offline")));
       expect(view).toMatchObject({ checked: false, checkFailed: true });
       await change();
       expect(view).toMatchObject({ checked: false, checkFailed: false });
       // and says it for the new channel's own failure
-      await act(async () => answers[1]!.no(new Error("offline")));
+      await act(async () => answers[1].no(new Error("offline")));
       expect(view).toMatchObject({ checked: false, checkFailed: true });
     });
 
@@ -182,15 +182,15 @@ describe("the shared state", () => {
       await mount();
       await change();
       // the old channel's check lands after the change
-      await act(async () => answers[0]!.ok(null));
+      await act(async () => answers[0].ok(null));
       expect(view).toMatchObject({ checked: false, checkFailed: false });
       expect(answers).toHaveLength(2);
-      await act(async () => answers[1]!.ok(null));
+      await act(async () => answers[1].ok(null));
       expect(view).toMatchObject({ checked: true });
       // and a check that fails after a further change says nothing either: the first change asks the feed at once, the second finds it in flight
       await change();
       await change();
-      await act(async () => answers[2]!.no(new Error("offline")));
+      await act(async () => answers[2].no(new Error("offline")));
       expect(view).toMatchObject({ checked: false, checkFailed: false });
       expect(answers).toHaveLength(4);
     });
@@ -198,11 +198,11 @@ describe("the shared state", () => {
     it("leaves an offer that was found as it was until the new channel's answer replaces it", async () => {
       const answers = held();
       await mount();
-      await act(async () => answers[0]!.ok(pending("1.8.0")));
+      await act(async () => answers[0].ok(pending("1.8.0")));
       expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
       await change();
       expect(view).toMatchObject({ checked: false, state: { kind: "ready", update: { version: "1.8.0" } } });
-      await act(async () => answers[1]!.ok(null));
+      await act(async () => answers[1].ok(null));
       expect(view).toMatchObject({ checked: true, state: { kind: "none" } });
     });
   });

@@ -42,8 +42,8 @@ describe("pairing's bytes", () => {
     const phoneMessage = JSON.stringify({ t: "registered", name: "Phone" });
     const [phoneRecord] = await phoneChannel.seal(new TextEncoder().encode(phoneMessage));
     // The package agrees with itself before the shell is asked to.
-    expect(new TextDecoder().decode((await macChannel.open(phoneRecord!))!)).toBe(phoneMessage);
-    expect(await phoneChannel.open(grantRecord!)).toEqual(encodePairingGrant(grant));
+    expect(new TextDecoder().decode((await macChannel.open(phoneRecord))!)).toBe(phoneMessage);
+    expect(await phoneChannel.open(grantRecord)).toEqual(encodePairingGrant(grant));
     const peer = await crypto.subtle.importKey("raw", key.slice(2), { name: "ECDH", namedCurve: "P-256" }, false, []);
     const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: peer }, phonePair.privateKey, 256));
     const door = Uint8Array.from(DOOR.replace(/-/g, "").match(/../g)!.map((h) => parseInt(h, 16)));
@@ -53,8 +53,8 @@ describe("pairing's bytes", () => {
     const vector = {
       hostId: HOST, doorId: DOOR, secret: toHex(offer.secret), doorToken: toHex(offer.doorToken), doorTokenHash: await doorTokenHash(offer.doorToken),
       link, tailnetLink, commit: toHex(commit), key: toHex(key), proof: toHex(proof), confirm: toHex(confirm), ecdh: toHex(ecdh), th: toHex(th),
-      checkCode, deviceId: DEVICE, grantToken: toHex(grant.doorToken), k: toHex(grant.secret), grantRecord: toHex(grantRecord!),
-      phoneMessage, phoneRecord: toHex(phoneRecord!),
+      checkCode, deviceId: DEVICE, grantToken: toHex(grant.doorToken), k: toHex(grant.secret), grantRecord: toHex(grantRecord),
+      phoneMessage, phoneRecord: toHex(phoneRecord),
     };
     const want = `${JSON.stringify(vector, null, 2)}\n`;
     if (process.env.UPDATE_PAIRING_VECTOR === "1") writeFileSync(FILE, want);

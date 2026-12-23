@@ -295,7 +295,7 @@ export function withBefore(before: readonly BuddyLine[], text: string): string {
   return `Earlier in this conversation (it already happened; do not act on it again):\n\n${kept.join("\n\n")}\n\nThe owner's new message:\n${text}`;
 }
 
-const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
+const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e).message) : String(e));
 const noop = () => {};
 
 interface Chat {

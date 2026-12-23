@@ -24,7 +24,7 @@ function memoryStorage(): Storage {
     clear: () => m.clear(),
     key: () => null,
     length: 0,
-  } as Storage;
+  };
 }
 
 const flush = () =>
@@ -47,7 +47,7 @@ function fakeClient() {
   const next = (op: string) => {
     const i = waiting.findIndex((w) => w.op === op);
     if (i < 0) throw new Error(`nothing waits for ${op}`);
-    return waiting.splice(i, 1)[0]!;
+    return waiting.splice(i, 1)[0];
   };
   return { client: client as never, calls, next, waiting };
 }
@@ -293,7 +293,7 @@ describe("a change whose answer was lost", () => {
       request: (op: string) => {
         calls.push(op);
         try {
-          return Promise.resolve(answers[op]!());
+          return Promise.resolve(answers[op]());
         } catch (e) {
           return Promise.reject(e);
         }
