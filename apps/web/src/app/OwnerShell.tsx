@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { classifyMobileRoute, MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobilePrefsStore, type MobileRouteClassification, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
+import { classifyMobileRoute, MobileHostProvider, MOBILE_LANG_NAMES, MOBILE_LANGS, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobileLang, type MobilePrefsStore, type MobileRouteClassification, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -230,6 +230,8 @@ export interface OwnerShellProps {
   onOpenMac?: (target: MacChatTarget) => void;
   /// Optional explicit unsupported route override (for tests or hosts passing a non-hash route).
   unsupportedRoute?: string | null;
+  /// Optional language switcher (English / Thai) offered inside Settings.
+  language?: { current: MobileLang; choose: (lang: MobileLang) => void };
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
@@ -482,7 +484,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks: givenAsks, account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, unsupportedRoute, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks: givenAsks, account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, unsupportedRoute, language, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const asks = givenAsks ?? [];
   const w = s.shell;
   const [routeCheck, clearUnsupportedRoute] = useUnsupportedRoute(linkedChat, unsupportedRoute);
@@ -602,7 +604,17 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   }, [view, companionId, threadLive, canSend]);
   const hostSettings: HostSettings = {
     version: VERSION,
-    language: "English",
+    ...(language
+      ? {
+          languagePicker: {
+            current: language.current,
+            options: MOBILE_LANGS.map((code) => ({ value: code, label: MOBILE_LANG_NAMES[code] })),
+            choose: (next) => {
+              if (next === "en" || next === "th") language.choose(next);
+            },
+          },
+        }
+      : { language: s.locale === "th" ? MOBILE_LANG_NAMES.th : MOBILE_LANG_NAMES.en }),
     ...(account ? { person: { ...(account.name === undefined ? {} : { name: account.name }), ...((active?.name ?? account.workspace) === undefined ? {} : { workspace: (active?.name ?? account.workspace) as string }) } } : {}),
     ...(signedIn && active && shops.length > 1
       ? { workspaces: { current: active.id, options: shops.map((one) => ({ id: one.id, name: one.name })), choose: setChosen } }

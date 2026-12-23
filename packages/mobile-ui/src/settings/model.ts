@@ -43,8 +43,10 @@ export interface HostSettings {
    *  own label, given only where the person owns the workspace being worked on. Opening it sends nothing. */
   data?: { label: string; open: () => void };
   prefs?: SettingsPrefs;
-  /** The language the app is shown in, as the app names it. Read-only: no language is switchable yet. */
+  /** The language the app is shown in, as the app names it, when read-only. */
   language?: string;
+  /** Interactive language switcher for hosts that support switching (English / Thai). */
+  languagePicker?: { current: string; options: readonly { value: string; label: string }[]; choose: (lang: string) => void };
   /** What the workspace has used and may use this month, in integer satang (money is never a float). `freeCap` when the API
    *  says the workspace is spending within the free allowance a new workspace has until Manut AI counts it in (item 305c), so
    *  the limit is named as that. */

@@ -30,9 +30,15 @@ describe("permission modes", () => {
     expect(startAgain("claude", undefined)).toBeUndefined();
   });
   it("item 355: Claude Code's Auto is named as its own, not as Codex's Auto in folder, in every language", () => {
-    const want: Record<Lang, [string, string]> = { en: ["Auto", "Runs what it thinks is safe; asks you about the rest"], ja: ["Auto", "安全だと思うことは実行し、残りは確認します"], ko: ["Auto", "안전하다고 생각하는 것은 실행하고, 나머지는 물어봐요"], zh: ["Auto", "直接运行它认为安全的操作，其余的先询问"] };
+    const want: Record<Lang, [string, string]> = {
+      en: ["Auto", "Runs what it thinks is safe; asks you about the rest"],
+      th: ["Auto", "รันสิ่งที่เห็นว่าปลอดภัยเอง ส่วนที่เหลือจะถามคุณ"],
+      ja: ["Auto", "安全だと思うことは実行し、残りは確認します"],
+      ko: ["Auto", "안전하다고 생각하는 것은 실행하고, 나머지는 물어봐요"],
+      zh: ["Auto", "直接运行它认为安全的操作，其余的先询问"],
+    };
     try {
-      for (const lang of ["en", "ja", "ko", "zh"] as Lang[]) {
+      for (const lang of ["en", "th", "ja", "ko", "zh"] as Lang[]) {
         setLang(lang);
         expect([modeLabel("auto", "claude"), modeHint("auto", "claude")]).toEqual(want[lang]);
         expect(modeLabel("auto", "codex")).toBe("Auto in folder");

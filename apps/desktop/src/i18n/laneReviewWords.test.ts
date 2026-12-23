@@ -18,9 +18,9 @@ const keptEnglish = new Set<Key>([
 const words = (Object.keys(DICT.en) as Key[]).filter((k) => k.startsWith("lane.") && !keptEnglish.has(k));
 
 describe("lane words", () => {
-  it("are translated, not copied from English, in ko, ja and zh", () => {
+  it("are translated, not copied from English, in th, ko, ja and zh", () => {
     expect(words.length).toBeGreaterThan(200);
-    for (const l of ["ko", "ja", "zh"] as const) {
+    for (const l of ["th", "ko", "ja", "zh"] as const) {
       for (const k of words) {
         // Only an English copy fails here: a line that merely has the same letters in it (a bare "{n}") has no words.
         if (!/[A-Za-z]{3}/.test(DICT.en[k].replace(/\{[^}]*\}/g, ""))) continue;
@@ -31,6 +31,6 @@ describe("lane words", () => {
 
   it("keep every placeholder the English line has", () => {
     const holes = (s: string) => (s.match(/\{[^}]*\}/g) ?? []).sort().join(",");
-    for (const l of ["ko", "ja", "zh"] as const) for (const k of words) expect(holes(DICT[l][k]), `${l} ${k}`).toBe(holes(DICT.en[k]));
+    for (const l of ["th", "ko", "ja", "zh"] as const) for (const k of words) expect(holes(DICT[l][k]), `${l} ${k}`).toBe(holes(DICT.en[k]));
   });
 });

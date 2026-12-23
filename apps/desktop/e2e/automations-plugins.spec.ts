@@ -359,7 +359,7 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
   await open(page);
   await settingsFromMenu(page);
   const seg = page.getByTestId("language");
-  await expect(seg.getByRole("radio")).toHaveText(["English", "한국어", "日本語", "中文"]);
+  await expect(seg.getByRole("radio")).toHaveText(["English", "ไทย", "한국어", "日本語", "中文"]);
   await expect(seg.getByRole("radio", { name: "English" })).toHaveAttribute("aria-checked", "true");
 
   await seg.getByRole("radio", { name: "한국어" }).click();
