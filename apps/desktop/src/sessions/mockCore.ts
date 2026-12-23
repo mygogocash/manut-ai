@@ -10,11 +10,21 @@ import type { ChatEvent, HeldChat } from "./host";
 import { emptyStream, pushStream, readStream, type MockStream } from "./mockStream";
 import type { Entry } from "./journalProtocol.gen";
 import type { Class, Effect, Kind, Receipt, State } from "./outbox.gen";
+import type { CoreSessions, SessionCommand } from "./sessionTable.gen";
+import type { QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./steerQueue.gen";
 import type { TurnNotice } from "./turnNotice";
 
 /** Where the core's process state is kept (the page's tab storage) and where its files are (the page's local storage). */
 export const CORE_PROCESS_KEY = "__manutMockCoreProcess";
 export const CORE_DISK_KEY = "__manutMockCoreJournal";
+/** Where the mock keeps the durable session table (`session_core/table.rs`, item 218b). */
+export const CORE_TABLE_KEY = "__manutMockCoreSessions";
+/** Bounds of the core-owned steer queue (`session_core/steer_queue.rs`, item 219b). */
+export const MOCK_QUEUE_MAX_PER_SESSION = 64;
+export const MOCK_QUEUE_MAX_TOTAL = 1024;
+const MOCK_QUEUE_TEXT_MAX = 256 * 1024;
+const MOCK_QUEUE_IMAGES_MAX = 16;
+const MOCK_QUEUE_ID_MAX = 64;
 /** Where the mock keeps what a lane's own window held for main (item 221e), as `session_core/lane_held.rs` keeps it in the shell. */
 export const CORE_HELD_KEY = "__manutMockLaneHeld";
 /** Where the mock keeps each session's running turn's words as a lane's window reads them (item 221j, `agent_chat/stream.rs`), masked: the
@@ -167,6 +177,12 @@ interface Process {
   /** This process's mark in each turn's row id (item 221g, `row_id` in `turns.rs`): sixteen hex digits, drawn once; absent in a process kept
    *  before it, and drawn then. */
   mark?: string;
+  /** Sign-out generation for the core steer queue (`steer_queue.rs`, #1180). */
+  steerGen?: number;
+  /** Core-held waiting steer-queue items by session id (item 219b). */
+  steerQueue?: Record<string, { id: string; text: string; images: string[]; gen: number }[]>;
+  /** Sessions with an active Send now interrupt, mapped to the generation it was pressed under. */
+  steerSendingNow?: Record<string, number>;
 }
 
 type Journal = Record<string, { seq: number; entries: Entry[] }>;
@@ -331,11 +347,12 @@ export class MockCore {
     return { entries, more: entries.length > 0 && entries[0].seq > 1 };
   }
 
-  /** `journal_prune`: forget every session not in `keep`. */
+  /** `journal_prune`: forget every session not in `keep`, and prune the steer queue alongside (`lib.rs::journal_prune`). */
   journalPrune(keep: readonly string[]): void {
     const j = this.readDisk();
     for (const k of Object.keys(j)) if (!keep.includes(k)) delete j[k];
     this.disk.setItem(CORE_DISK_KEY, JSON.stringify(j));
+    this.queuePrune(keep);
   }
 
   // ---- chats: the record each one keeps for a page that loads later (`agent_chat/adopt.rs`) -------------------------------
@@ -514,6 +531,11 @@ export class MockCore {
     return this.proc.chats.find((c) => c.session === session)?.id;
   }
 
+  /** The session id that chat `id` belongs to, if the process holds it. */
+  chatSession(id: number): string | undefined {
+    return this.chat(id)?.session;
+  }
+
   /** The chat ended (the agent's exit): the record says so, and a page that adopts it is told. */
   exit(id: number, code: number | null, error: string, away = false): void {
     const c = this.chat(id);
@@ -597,6 +619,23 @@ export class MockCore {
     this.save();
   }
 
+  /** Record a steer-queue message drained while no page listens (`adopt.rs::record_away_user_message`): kept in the journal and in
+   *  the chat's replay ring so the adopting page draws the user bubble once. */
+  recordAwayUserMessage(id: number, bubble: string, text: string): void {
+    const c = this.chat(id);
+    if (!c) return;
+    this.append(c.session, { event: "user.message", id: bubble, text });
+    if (!c.attached) {
+      c.seq += 1;
+      c.events.push({ n: c.seq, e: { event: "user.message", id: bubble, text: maskSecrets(text) } });
+      if (c.events.length > MOCK_CHAT_EVENTS) {
+        c.events.splice(0, c.events.length - MOCK_CHAT_EVENTS);
+        c.dropped = true;
+      }
+    }
+    this.save();
+  }
+
   /** Keep only the newest `MOCK_HELD_ENDS` ends whose work the outbox holds, and every end whose notice still waits. */
   private trimEnds(c: ChatRec) {
     const waiting = c.notices.map((x) => x.n);
@@ -655,11 +694,12 @@ export class MockCore {
     return taken.notice;
   }
 
-  /** The chat is closed: its record goes. */
+  /** The chat is closed: its record and any waiting steer-queue items go. */
   close(id: number): void {
     // the chat's running turn's words go with it (item 221j)
     const closing = this.chat(id);
     if (closing?.stream) this.writeStream(closing.session, null);
+    if (closing) this.queueClearSession(closing.session);
     this.proc.chats = this.proc.chats.filter((c) => c.id !== id);
     this.out.delete(id);
     this.save();
@@ -794,6 +834,283 @@ export class MockCore {
       if (cls === "acts" || (cls === "card" && x.answer !== undefined && x.answer !== null)) x.uncertain = true;
     }
     this.save();
+  }
+
+  // ---- the steer queue (`session_core/steer_queue.rs`, item 219b) -------------------------------------------------------
+  /** Hold message `id` in session `session`'s core steer queue, enforcing the same bounds as `steer_queue.rs`. */
+  queueHold(session: string, id: string, text: string, images: readonly string[] = []): QueueHoldResult {
+    if (!validSession(session) || !id || id.length > MOCK_QUEUE_ID_MAX || text.length > MOCK_QUEUE_TEXT_MAX || images.length > MOCK_QUEUE_IMAGES_MAX) {
+      return { status: "refused", code: "invalid" };
+    }
+    const map = (this.proc.steerQueue ??= {});
+    let total = 0;
+    for (const q of Object.values(map)) total += q.length;
+    if (total >= MOCK_QUEUE_MAX_TOTAL) return { status: "refused", code: "full" };
+    const q = (map[session] ??= []);
+    if (q.some((x) => x.id === id)) return { status: "refused", code: "duplicate" };
+    if (q.length >= MOCK_QUEUE_MAX_PER_SESSION) return { status: "refused", code: "full" };
+    q.push({ id, text, images: [...images], gen: this.proc.steerGen ?? 0 });
+    this.save();
+    return { status: "held", id };
+  }
+
+  /** List waiting messages held by the core for `session` in FIFO order. */
+  queueList(session: string): SteerItem[] {
+    return (this.proc.steerQueue?.[session] ?? []).map(({ id, text, images }) => ({ id, text, images: [...images] }));
+  }
+
+  /** Whether generation `gen` is still current (no deliberate sign-out since it was held, #1180). */
+  isSteerGenCurrent(gen: number): boolean {
+    return (this.proc.steerGen ?? 0) === gen;
+  }
+
+  /** Clear every waiting message and bump the sign-out generation (#1180), emitting `message.dropped` for live chats. */
+  queueClear(): { session: string; id: string }[] {
+    this.proc.steerGen = (this.proc.steerGen ?? 0) + 1;
+    const dropped: { session: string; id: string }[] = [];
+    for (const [session, q] of Object.entries(this.proc.steerQueue ?? {})) {
+      for (const item of q) dropped.push({ session, id: item.id });
+    }
+    this.proc.steerQueue = {};
+    this.proc.steerSendingNow = {};
+    this.save();
+    for (const d of dropped) {
+      const chatId = this.chatOf(d.session);
+      if (chatId !== undefined) this.record(chatId, { event: "message.dropped", id: d.id });
+    }
+    return dropped;
+  }
+
+  /** Drop waiting steer-queue items for one closed session. */
+  queueClearSession(session: string): void {
+    if (this.proc.steerQueue) delete this.proc.steerQueue[session];
+    if (this.proc.steerSendingNow) delete this.proc.steerSendingNow[session];
+    this.save();
+  }
+
+  /** Forget waiting steer-queue items for sessions not in `keep`. */
+  queuePrune(keep: readonly string[]): void {
+    if (this.proc.steerQueue) {
+      for (const s of Object.keys(this.proc.steerQueue)) if (!keep.includes(s)) delete this.proc.steerQueue[s];
+    }
+    if (this.proc.steerSendingNow) {
+      for (const s of Object.keys(this.proc.steerSendingNow)) if (!keep.includes(s)) delete this.proc.steerSendingNow[s];
+    }
+    this.save();
+  }
+
+  /** Apply `choice` (`now` | `steer` | `edit` | `delete`) to waiting message `id` in `session`, enforcing #1122 and #1180 atomically. */
+  queuePick(
+    chatId: number,
+    session: string,
+    id: string,
+    choice: QueueChoice,
+    steers: boolean,
+  ): { outcome: QueuePickOutcome; steerText?: string; interrupt?: boolean } {
+    const q = this.proc.steerQueue?.[session];
+    const idx = q?.findIndex((x) => x.id === id) ?? -1;
+    if (!q || idx < 0) return { outcome: { status: "not_found" } };
+    const item = q[idx];
+    if (choice === "edit" || choice === "delete") {
+      q.splice(idx, 1);
+      if (!q.length) delete this.proc.steerQueue![session];
+      this.save();
+      return { outcome: { status: "removed", text: item.text } };
+    }
+    const gen = this.proc.steerGen ?? 0;
+    if (item.gen !== gen) return { outcome: { status: "stale_gen" } };
+    const c = this.chat(chatId);
+    // UX E08 (#1122): if the running turn ended mid-click, drop the held row and return its text for editBack without sending or interrupting.
+    if (!c?.running) {
+      q.splice(idx, 1);
+      if (!q.length) delete this.proc.steerQueue![session];
+      this.save();
+      return { outcome: { status: "turn_ended", text: item.text } };
+    }
+    if (choice === "now") {
+      q.splice(idx, 1);
+      q.unshift(item);
+      const nowMap = (this.proc.steerSendingNow ??= {});
+      if (nowMap[session] === gen) {
+        this.save();
+        return { outcome: { status: "front" } };
+      }
+      nowMap[session] = gen;
+      this.save();
+      return { outcome: { status: "interrupt" }, interrupt: true };
+    }
+    if (!steers) return { outcome: { status: "unsupported" } };
+    if (item.images.length > 0) {
+      q.splice(idx, 1);
+      q.unshift(item);
+      this.save();
+      return { outcome: { status: "front" } };
+    }
+    q.splice(idx, 1);
+    if (!q.length) delete this.proc.steerQueue![session];
+    this.save();
+    return { outcome: { status: "steered" }, steerText: item.text };
+  }
+
+  /** Roll back a `now` interrupt mark when `chatInput(interrupt)` fails. */
+  queueCancelSendingNow(session: string): void {
+    if (this.proc.steerSendingNow) delete this.proc.steerSendingNow[session];
+    this.save();
+  }
+
+  /** Put a message back at the front of `session`'s steer queue (e.g. when `steer` input failed). */
+  queuePutFront(session: string, id: string, text: string, images: readonly string[] = []): void {
+    const map = (this.proc.steerQueue ??= {});
+    const q = (map[session] ??= []);
+    q.unshift({ id, text, images: [...images], gen: this.proc.steerGen ?? 0 });
+    this.save();
+  }
+
+  /** Decide what happens to `session`'s steer queue when a turn ends (`SteerQueue::on_turn_end`). */
+  onTurnEndQueue(session: string, interrupted: boolean): { kind: "none" } | { kind: "drop"; ids: string[] } | { kind: "send"; item: SteerItem; gen: number } {
+    const gen = this.proc.steerGen ?? 0;
+    const nowGen = this.proc.steerSendingNow?.[session];
+    if (this.proc.steerSendingNow) delete this.proc.steerSendingNow[session];
+    const wasNow = nowGen !== undefined && nowGen === gen;
+    const q = this.proc.steerQueue?.[session];
+    if (!q?.length) {
+      this.save();
+      return { kind: "none" };
+    }
+    if (interrupted && !wasNow) {
+      const ids = q.map((x) => x.id);
+      delete this.proc.steerQueue![session];
+      this.save();
+      return { kind: "drop", ids };
+    }
+    const next = q.shift()!;
+    if (!q.length) delete this.proc.steerQueue![session];
+    this.save();
+    if (next.gen !== gen) return { kind: "none" };
+    return { kind: "send", item: { id: next.id, text: next.text, images: [...next.images] }, gen: next.gen };
+  }
+
+  // ---- the durable session table (`session_core/table.rs`, item 218b) ---------------------------------------------------
+  private readTableDisk(): { v: number; saved: boolean; at: number; manualHold: boolean; list: Record<string, unknown>[] } {
+    try {
+      const raw = this.disk.getItem(CORE_TABLE_KEY);
+      if (!raw) return { v: 1, saved: false, at: 0, manualHold: false, list: [] };
+      const parsed = JSON.parse(raw) as { v?: number; saved?: boolean; at?: number; manualHold?: boolean; list?: unknown[] };
+      if (parsed && parsed.v === 1 && Array.isArray(parsed.list)) {
+        return {
+          v: 1,
+          saved: parsed.saved === true,
+          at: typeof parsed.at === "number" ? parsed.at : 0,
+          manualHold: parsed.manualHold === true,
+          list: parsed.list.filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r)),
+        };
+      }
+    } catch {
+      /* corrupt table reads as unsaved */
+    }
+    return { v: 1, saved: false, at: 0, manualHold: false, list: [] };
+  }
+
+  private writeTableDisk(t: { v: number; saved: boolean; at: number; manualHold: boolean; list: Record<string, unknown>[] }): CoreSessions {
+    this.disk.setItem(CORE_TABLE_KEY, JSON.stringify(t));
+    return { v: t.v, saved: t.saved, at: t.at, list: t.list };
+  }
+
+  /** `core_sessions_read`: read the mock core's durable session table. */
+  sessionsRead(): CoreSessions {
+    const t = this.readTableDisk();
+    return { v: t.v, saved: t.saved, at: t.at, list: t.list };
+  }
+
+  /** Whether `set_hold` is currently enabled in the mock core's durable session table. */
+  manualHold(): boolean {
+    return this.readTableDisk().manualHold;
+  }
+
+  /** `core_sessions_save`: whole-list save with monotonic `at` and secret masking. */
+  sessionsSave(at: number, list: unknown[]): CoreSessions {
+    const cur = this.readTableDisk();
+    if (cur.saved && at < cur.at) return { v: cur.v, saved: cur.saved, at: cur.at, list: cur.list };
+    const clean = list
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r) && typeof (r as { id?: unknown }).id === "string")
+      .map((r) => masked(r) as Record<string, unknown>);
+    return this.writeTableDisk({ ...cur, saved: true, at, list: clean });
+  }
+
+  /** `core_session_command`: immediate targeted session mutation with masking and `session.*` journalling. */
+  sessionCommand(at: number, command: SessionCommand): CoreSessions {
+    const cur = this.readTableDisk();
+    const nextAt = Math.max(at, cur.at + 1);
+    const list = [...cur.list];
+    let journalEv: { session: string; event: string } | null = null;
+    switch (command.kind) {
+      case "upsert": {
+        const rec = masked(command.record) as Record<string, unknown>;
+        const id = typeof rec.id === "string" ? rec.id : "";
+        if (!id) throw new Error("session record has no id");
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx >= 0) {
+          list[idx] = rec;
+          journalEv = { session: id, event: "session.updated" };
+        } else {
+          list.unshift(rec);
+          journalEv = { session: id, event: "session.created" };
+        }
+        break;
+      }
+      case "patch": {
+        const idx = list.findIndex((x) => x.id === command.id);
+        if (idx >= 0) {
+          const updated: Record<string, unknown> = { ...list[idx] };
+          for (const [k, v] of Object.entries(command.patch)) {
+            if (v === null) delete updated[k];
+            else updated[k] = masked(v, k);
+          }
+          list[idx] = updated;
+          journalEv = { session: command.id, event: "session.updated" };
+        }
+        break;
+      }
+      case "remove": {
+        const before = list.length;
+        const filtered = list.filter((x) => x.id !== command.id);
+        if (filtered.length !== before) {
+          list.length = 0;
+          list.push(...filtered);
+          journalEv = { session: command.id, event: "session.removed" };
+        }
+        break;
+      }
+      case "move": {
+        if (command.id !== command.to) {
+          const fromIdx = list.findIndex((x) => x.id === command.id);
+          if (fromIdx >= 0 && list.some((x) => x.id === command.to)) {
+            const [item] = list.splice(fromIdx, 1);
+            const toIdx = list.findIndex((x) => x.id === command.to);
+            if (toIdx >= 0) {
+              list.splice(command.after ? toIdx + 1 : toIdx, 0, item);
+              journalEv = { session: command.id, event: "session.moved" };
+            }
+          }
+        }
+        break;
+      }
+      case "replace": {
+        const clean = command.list
+          .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r) && typeof (r as { id?: unknown }).id === "string")
+          .map((r) => masked(r) as Record<string, unknown>);
+        list.length = 0;
+        list.push(...clean);
+        break;
+      }
+      case "set_hold": {
+        return this.writeTableDisk({ ...cur, saved: cur.saved, at: nextAt, manualHold: command.hold });
+      }
+    }
+    const res = this.writeTableDisk({ ...cur, saved: true, at: nextAt, list });
+    if (journalEv) this.append(journalEv.session, { event: journalEv.event });
+    this.save();
+    return res;
   }
 
   /** The greeting (`core_hello`): the process's own token and the newest cursor. */

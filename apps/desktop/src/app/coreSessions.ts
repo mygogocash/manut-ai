@@ -3,12 +3,14 @@
 // In a page with no shell (a dev server, the browser specs on the mock host) there is no core, and the snapshot keeps the list as
 // it always did.
 import { inTauri } from "../lib/tauri";
-import type { CoreSessions } from "../sessions/sessionTable.gen";
+import type { CoreSessions, SessionCommand } from "../sessions/sessionTable.gen";
 import type { SavedSession } from "./resume";
 
 export interface CoreSessionsPort {
   read(): Promise<CoreSessions>;
   save(at: number, list: readonly SavedSession[]): Promise<void>;
+  /** Apply one targeted session mutation immediately (`core_session_command`, item 218b), closing the 400 ms snapshot loss window. */
+  mutate?(at: number, command: SessionCommand): Promise<void>;
 }
 
 /** How long the boot waits for the core's list before it restores from the snapshot alone, so a shell that does not answer never
@@ -23,6 +25,9 @@ export function shellCoreSessions(): CoreSessionsPort | null {
     read: async () => (await invoke())<CoreSessions>("core_sessions"),
     save: async (at, list) => {
       await (await invoke())("core_sessions_save", { at, list });
+    },
+    mutate: async (at, command) => {
+      await (await invoke())("core_session_command", { at, command });
     },
   };
 }

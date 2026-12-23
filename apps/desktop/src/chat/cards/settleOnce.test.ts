@@ -330,7 +330,7 @@ describe("no second way round", () => {
   it("gives the second window no ledger, no approval store and no chat input of its own", () => {
     for (const f of files.filter((f) => f.startsWith(root + "windows/"))) {
       const text = readFileSync(f, "utf8").replace(/\/\/.*$/gm, "");
-      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|core_answer|coreAnswer|core_outbox|outboxTake|outboxDone|outboxPost|outboxSettle|approval\.respond|respondApproval|respondClarify/);
+      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|core_answer|coreAnswer|core_outbox|outboxTake|outboxDone|outboxPost|outboxSettle|core_queue_|queueHold|queuePick|queueList|queueClear|core_session_command|approval\.respond|respondApproval|respondClarify/);
     }
   });
 
@@ -339,6 +339,13 @@ describe("no second way round", () => {
   it("takes a turn's end work from the core's outbox in one place", () => {
     expect(holding(/"core_outbox_(take|done|post|settle)"/)).toEqual(["sessions/host.tauri.ts"]);
     expect(holding(/\.outbox(Take|Done|Post|Settle)\(/)).toEqual(["sessions/sessions.ts"]);
+  });
+
+  // Item 219b: the core's steer queue is reached from the shell's host alone and driven from sessions.ts alone.
+  it("drives the core's steer queue and session commands from one place", () => {
+    expect(holding(/"core_queue_(hold|pick|list|clear)"/)).toEqual(["sessions/host.tauri.ts"]);
+    expect(holding(/\bhost\.queue(Hold|Pick|List|Clear)\(/)).toEqual(["sessions/sessions.ts"]);
+    expect(holding(/"core_session_command"/)).toEqual(["app/coreSessions.ts"]);
   });
 
   // Item 216: an agent's ask is decided in the core (`core_answer`), reached from the shell's host alone and called from the one

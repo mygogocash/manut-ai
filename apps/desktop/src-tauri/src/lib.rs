@@ -2915,6 +2915,7 @@ fn core_lane_cleared(webview: tauri::Webview, shell: State<'_, Shell>, windows: 
 fn lane_cleared(windows: &windows::Windows, chats: &ChatSessions) {
     windows.fence_lane();
     chats.lane_cleared();
+    chats.queue_clear();
 }
 
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
@@ -2926,6 +2927,8 @@ async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: V
     shell.outbox.prune(&keep);
     // and so do the messages a lane's own window held for main, with their words (item 221e)
     shell.chats.lane_prune(&keep);
+    // and its steer-queue entries (item 219b)
+    shell.chats.queue_prune(&keep);
     let journal = shell.journal.clone();
     tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
@@ -2945,6 +2948,76 @@ async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at
     main_only(&webview)?;
     let table = shell.table.clone();
     tauri::async_runtime::spawn_blocking(move || table.save(at, list)).await.map_err(|e| e.to_string())?
+}
+
+/// Apply one targeted session mutation immediately to `~/.manut/sessions.json` (0600, masked) and journal a `session.*` event
+/// (item 218b), closing the 400 ms snapshot debounce loss window. Main window only.
+#[tauri::command]
+async fn core_session_command(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    at: u64,
+    command: session_core::table::SessionCommand,
+) -> Result<session_core::table::CoreSessions, String> {
+    main_only(&webview)?;
+    let table = shell.table.clone();
+    let journal = shell.journal.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (snap, ev) = table.apply(at, command)?;
+        if let Some((session, kind)) = ev {
+            journal.append(&session, serde_json::json!({ "event": kind, "session": session }));
+        }
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Hold a message in the core's steer queue behind `session`'s running turn (item 219b). Main window only.
+#[tauri::command]
+fn core_queue_hold(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    session: String,
+    id: String,
+    text: String,
+    images: Option<Vec<String>>,
+) -> Result<session_core::steer_queue::QueueHoldResult, String> {
+    main_only(&webview)?;
+    Ok(shell.chats.queue_hold(&session, &id, text, images.unwrap_or_default()))
+}
+
+/// Execute a menu pick (`now`, `steer`, `edit`, `delete`) on held message `id` of `session` / `chat_id` (item 219b). Main window only.
+#[tauri::command]
+async fn core_queue_pick(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    chat_id: u32,
+    session: String,
+    id: String,
+    choice: session_core::steer_queue::QueueChoice,
+    steers: bool,
+) -> Result<session_core::steer_queue::QueuePickOutcome, String> {
+    main_only(&webview)?;
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.queue_pick(chat_id, &session, &id, choice, steers))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// List waiting steer-queue items held in the core for `session` (item 219b). Main window only.
+#[tauri::command]
+fn core_queue_list(webview: tauri::Webview, shell: State<'_, Shell>, session: String) -> Result<Vec<session_core::steer_queue::SteerItem>, String> {
+    main_only(&webview)?;
+    Ok(shell.chats.queue_list(&session))
+}
+
+/// Clear all waiting steer-queue items and bump the sign-out generation (item 219b, #1180). Main window only.
+#[tauri::command]
+fn core_queue_clear(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<(), String> {
+    main_only(&webview)?;
+    shell.chats.queue_clear();
+    Ok(())
 }
 
 /// The journal's commands, but for `core_hello`, `core_subscribe` and `journal_read` (items 221b and 221c, `journal_reader`), answer
@@ -3526,6 +3599,15 @@ pub fn run() {
             chats.set_turn_end(Arc::new(session_core::turn_end::TurnEnd::new(outbox.clone(), Some(Box::new(turn_files::end_now)))));
             // a paired phone's list, open and catch-up are answered from the core while no page is attached (item 222)
             remote_reads::install(chats.clone(), journal.clone(), table.clone());
+            // item 218b: start saved continuing chats detached before the page draws, so restore adopts them immediately
+            let continuing = chats.begin_boot_restore(&table);
+            if !continuing.is_empty() {
+                let boot_chats = chats.clone();
+                let boot_home = user_home().ok();
+                std::thread::spawn(move || {
+                    boot_chats.restore_continuing(continuing, boot_home.as_deref());
+                });
+            }
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
@@ -3882,6 +3964,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         journal_prune,
         core_sessions,
         core_sessions_save,
+        core_session_command,
+        core_queue_hold,
+        core_queue_pick,
+        core_queue_list,
+        core_queue_clear,
         chat_notice,
         core_answer,
         core_ask_says,
