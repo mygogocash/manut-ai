@@ -276,7 +276,7 @@ async function sessions() {
   const made: string[] = [];
   const sent: string[] = [];
   const folders: Record<string, string> = { [DEV]: "main" };
-  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
   const host = {
     kind: "mock",
     reset: async () => {},
@@ -315,7 +315,7 @@ describe("Send", () => {
     const x = await sessions();
     // a draft left open with Terminal picked for the agent: the + menu's Chat with Kit reuses it and opens it as the app's chat,
     // so the box does too, which no other way of starting a session would
-    const before = x.ss.draft("claude" as never);
+    const before = x.ss.draft("claude");
     x.ss.setOpen(before, "terminal");
     const id = startNextLane(x.ss, { agent: "claude", folder: DEV, text: "Fix the totals" });
     expect(id).toBe(before);
@@ -341,12 +341,12 @@ describe("Send", () => {
 
   it("the + menu's Chat with Kit names the Ask mode on its draft, whatever the draft held before", async () => {
     const x = await sessions();
-    const id = x.ss.draftChat("claude" as never, DEV);
+    const id = x.ss.draftChat("claude", DEV);
     expect(x.ss.getState().list.find((r) => r.id === id)?.mode).toBe("default");
     // the menu picks another agent for the same draft: the mode follows the agent
-    x.ss.draftChat("codex" as never, DEV);
+    x.ss.draftChat("codex", DEV);
     expect(x.ss.getState().list.find((r) => r.id === id)).toMatchObject({ agent: "codex", mode: "ask" });
-    x.ss.draftChat("opencode" as never, DEV);
+    x.ss.draftChat("opencode", DEV);
     expect(x.ss.getState().list.find((r) => r.id === id)?.mode).toBeUndefined();
   });
 
@@ -379,7 +379,7 @@ describe("a new lane's draft", () => {
     expect(none).toMatch(/data-testid="lane-open-details"(?:(?!<\/button>).)*Open Details<\/span><\/button>/);
     // a press does what the key does
     const onOpen = vi.fn();
-    const buttons = drawn(LaneOpensView({ rows, onOpen }) as ReactNode).filter((e) => e.type === "button");
+    const buttons = drawn(LaneOpensView({ rows, onOpen })).filter((e) => e.type === "button");
     (buttons[0].props.onClick as () => void)();
     expect(onOpen).toHaveBeenCalledWith("terminal");
     vi.unstubAllGlobals();

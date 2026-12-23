@@ -242,8 +242,8 @@ describe("the menu on the app's store", () => {
     store.dispatch({ type: "shop.switched" });
     const members = selectSidebarBots(store.getState()).map((b) => b.name);
     expect(members.length).toBeGreaterThan(1);
-    store.dispatch({ type: "threads", bot: members[0]!, threads: [] });
-    expect(store.getState().threads[members[1]!]).toBeUndefined();
+    store.dispatch({ type: "threads", bot: members[0], threads: [] });
+    expect(store.getState().threads[members[1]]).toBeUndefined();
     store.dispatch({ type: "threads.loading", on: true });
     expect(renderToString(<Sidebar />)).toContain('aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"');
     store.dispatch({ type: "threads.loading", on: false });

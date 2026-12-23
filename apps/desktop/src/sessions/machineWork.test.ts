@@ -10,7 +10,7 @@ import { storeActions, fromStore, sourceOf } from "../remote/fromStore";
 import { Server } from "../remote/serve";
 import { DecisionChallenges } from "@manut/remote-channel";
 
-const bridge: BridgeLike = { connect: async () => {}, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => {}, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const nextTurn = () =>
   typeof setImmediate === "function"
     ? new Promise<void>((done) => setImmediate(done))
@@ -137,7 +137,7 @@ it("hands a phone's text file to the agent as the composer's attach does, holds 
   const file = { name: "notes.txt", text: "ราคา 120 บาท" };
   expect(await s.sessions.routeFile(id, "Read this", file)).toBeNull();
   // Saved under the session's own folder, whole, and named in the words the agent is sent.
-  const [session, name, bytes] = s.saveFile.mock.calls[0]!;
+  const [session, name, bytes] = s.saveFile.mock.calls[0];
   expect([session, name, new TextDecoder().decode(bytes)]).toEqual([id, "notes.txt", file.text]);
   const input = (s.chatInput.mock.calls[0] as unknown as [number, { kind: string; text: string }])[1];
   expect(input.kind).toBe("send");
@@ -150,7 +150,7 @@ it("hands a phone's text file to the agent as the composer's attach does, holds 
   expect(mine().seenAt).toBeUndefined();
   s.sinks.get(id)!({ event: "turn.start" });
   expect(mine().seenAt).toEqual(expect.any(Number));
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   // While an ask waits, the file waits with its words, held as `route` holds a message, and nothing reaches the agent.
   s.sinks.get(id)!({ event: "approval.request", request_id: "push", title: "Push", command: "git push", choices: ["once", "deny"] });
   s.chatInput.mockClear();
@@ -166,7 +166,7 @@ it("asks the phone's grant again after the file is saved, and hands over nothing
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, chat = `agent:${id}`;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   let granted = true;
   s.saveFile.mockImplementationOnce(async (_session, name) => { granted = false; return `/files/${name}`; });
@@ -186,7 +186,7 @@ it("holds a file instead of steering it in when a turn began while it was being 
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   s.saveFile.mockImplementationOnce(async (_session, name) => { s.sinks.get(id)!({ event: "turn.start" }); return `/files/${name}`; });
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBeNull();
@@ -218,7 +218,7 @@ it("keeps a text file named like a picture as a named path, never an image block
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.png", text: "words" })).toBeNull();
   const sent = (s.chatInput.mock.calls[0] as unknown as [string, { text: string; images?: string[] }])[1];
@@ -233,7 +233,7 @@ it("asks the phone's grant once more after the rewind snapshot, and sends nothin
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   // The first look (after the copy is saved) passes; the second, just before the hand-over, finds the grant gone.
   let looks = 0;
@@ -249,7 +249,7 @@ it("hands nothing to the agent when the session went to its terminal view while 
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   s.saveFile.mockImplementationOnce(async (_session, name) => { s.sessions.getState().list[0].view = "terminal"; return `/files/${name}`; });
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBe("not_taken");
@@ -282,7 +282,7 @@ it("holds back a file when a turn began during the rewind snapshot, and forgets 
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   // The first look passes; a turn starts before the second, as the other file's turn would while this one waited on the snapshot.
   let looks = 0;
@@ -311,7 +311,7 @@ it("holds back a file when a linked Continue with chat began a turn during the r
   const dir = ra.lane?.worktree ?? ra.cwd;
   if (rb.lane) rb.lane = { ...rb.lane, worktree: dir }; else rb.cwd = dir;
   s.sinks.get(a.id)!({ event: "turn.start" });
-  s.sinks.get(a.id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(a.id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   // The first look passes; the linked chat's turn starts before the second, as it would while this file waited on the snapshot.
   let looks = 0;
@@ -330,7 +330,7 @@ it("refuses a file when its chat was closed during the rewind snapshot, and writ
   await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, bot = `agent:${id}`;
   s.sinks.get(id)!({ event: "turn.start" });
-  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" });
   s.chatInput.mockClear();
   // The first look passes; the chat is closed before the second, as the person could while the snapshot awaited.
   let looks = 0;

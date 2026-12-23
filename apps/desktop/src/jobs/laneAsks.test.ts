@@ -18,7 +18,7 @@ import { rowAgentWords } from "./HelpersCard";
 import { askRefusal } from "./ask";
 import { t } from "../i18n";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const memory = () => {
   const m = new Map<string, string>();

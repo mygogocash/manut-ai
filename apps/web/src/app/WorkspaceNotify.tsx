@@ -39,7 +39,7 @@ function readOf(body: unknown): Read | null {
     return null;
   }
   return { on: b.on, quietHours: { start: quiet.start, end: quiet.end }, device: { web: device.web },
-    available: { webPush: available.webPush as string | null } };
+    available: { webPush: available.webPush } };
 }
 
 type Note = "unsupported" | "unavailable" | "denied" | "failed" | null;
@@ -239,7 +239,7 @@ export function browserSubscriber(): Subscriber {
           subscription = null;
         }
         subscription ??= await found.pushManager.subscribe({ userVisibleOnly: true,
-          applicationServerKey: serverKey as Uint8Array<ArrayBuffer> });
+          applicationServerKey: serverKey });
         const { keys } = subscription.toJSON();
         if (!keys?.p256dh || !keys.auth) return { ok: false, why: "failed" };
         return { ok: true, web: { endpoint: subscription.endpoint, p256dh: keys.p256dh, auth: keys.auth } };

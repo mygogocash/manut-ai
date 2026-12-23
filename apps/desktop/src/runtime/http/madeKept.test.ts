@@ -105,7 +105,7 @@ describe("merging the drafts and the kept items a page at a time", () => {
   const task = (n: number, at: number): ShopTask => ({ id: `t${n}`, title: `Post ${n}`, objective: "", state: "draft", createdAt: at, updatedAt: at,
     actions: [], attempts: [], draft: { member: "pim", job: "post", text: `post ${n}`, at }, raw: null });
   const snap = (tasks: ShopTask[]): ShopSnapshot => ({ tasks, approvals: [], schedules: [], attention: [], attentionOff: false, unreadable: [], readAt: T,
-    viewing: SHOP_A.id, shops: [{ shop: { ...SHOP_A, role: "owner" } as never, approvals: [] }] } as unknown as ShopSnapshot);
+    viewing: SHOP_A.id, shops: [{ shop: { ...SHOP_A, role: "owner" } as never, approvals: [] }] });
   /** A link whose list answers from `all`, newest first, `page` at a time after the cursor, as the API does. */
   function link(all: ReturnType<typeof kept>[], page: number): OwnerLink & { reads: string[] } {
     const reads: string[] = [];
@@ -132,7 +132,7 @@ describe("merging the drafts and the kept items a page at a time", () => {
       writeOnce: async () => ({ kind: "offline" }),
       writeVia: async () => ({ kind: "offline" }),
       departed: () => new OpError("left", "left"),
-    } as OwnerLink & { reads: string[] };
+    };
   }
 
   it("lists every item of both sources once, newest first, however the pages fall", async () => {

@@ -28,8 +28,8 @@ export function shopItems(list: readonly ShopRow[], current: string | null): { i
   const pairCounts = new Map<string, number>();
   const pairIndex = new Map<string, number>();
   for (let i = 0; i < list.length; i++) {
-    const s = list[i]!;
-    const nk = nameKey(labels[i]!);
+    const s = list[i];
+    const nk = nameKey(labels[i]);
     if ((nameCounts.get(nk) ?? 0) <= 1) continue;
     const owner = s.owner.trim();
     const pk = `${nk}\0${s.role}\0${owner.toLocaleLowerCase()}`;
@@ -37,7 +37,7 @@ export function shopItems(list: readonly ShopRow[], current: string | null): { i
   }
 
   return list.map((s, i) => {
-    const name = labels[i]!;
+    const name = labels[i];
     const baseRole = t(s.role === "owner" ? "shops.owner" : "shops.helper");
     const nk = nameKey(name);
     let role = baseRole;

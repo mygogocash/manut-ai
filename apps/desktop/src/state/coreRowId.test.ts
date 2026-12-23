@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { BridgeEvent } from "../lib/protocol";
 import { coreRowId, isCoreRow } from "./helpers";
-import { initialState, reduce, type Action, type AppState } from "./store";
+import { initialState, reduce, type AppState } from "./store";
 
 const KEY = "agent:s1";
 const ID = "ct-0123456789abcdef-12";
@@ -11,10 +11,10 @@ const ID = "ct-0123456789abcdef-12";
 function activityIds(starts: Record<string, unknown>[]): string[] {
   let s: AppState = reduce(initialState(), { type: "chat.opened", bot: KEY, res: { session_id: KEY, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
   starts.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev: { event: "turn.start", ...ev, bot: KEY } as unknown as BridgeEvent, now: 100 * (i + 1) } as Action);
-    s = reduce(s, { type: "event", ev: { event: "turn.end", outcome: "done", bot: KEY } as unknown as BridgeEvent, now: 100 * (i + 1) + 50 } as Action);
+    s = reduce(s, { type: "event", ev: { event: "turn.start", ...ev, bot: KEY } as unknown as BridgeEvent, now: 100 * (i + 1) });
+    s = reduce(s, { type: "event", ev: { event: "turn.end", outcome: "done", bot: KEY } as unknown as BridgeEvent, now: 100 * (i + 1) + 50 });
   });
-  return s.chats[KEY]!.items.filter((i) => i.kind === "activity").map((i) => i.id);
+  return s.chats[KEY].items.filter((i) => i.kind === "activity").map((i) => i.id);
 }
 
 describe("the core's row id for a turn", () => {

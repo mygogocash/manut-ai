@@ -396,7 +396,7 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
         await Promise.resolve();
       });
       expect(started.length).toBeGreaterThan(0);
-      expect(started[0]!.env.map(([name]) => name)).toContain("MOVED_TOKEN");
+      expect(started[0].env.map(([name]) => name)).toContain("MOVED_TOKEN");
     } finally {
       act(() => root.unmount());
     }
@@ -468,7 +468,7 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
         await Promise.resolve();
       });
       expect(started).toHaveLength(1);
-      expect(started[0]!.env.map(([name]) => name)).not.toContain("INTERNAL_PRIVATE");
+      expect(started[0].env.map(([name]) => name)).not.toContain("INTERNAL_PRIVATE");
       // STRIPE_SECRET_KEY was added by the fresh read, after the keychain was asked about the pane's own names, so it may still carry
       // a saved real value: the notice claims neither it nor the name the pane loaded with.
       const notice = () => el.querySelector('[data-testid="lane-preview-samples"]')?.textContent ?? "";

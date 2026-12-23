@@ -13,13 +13,19 @@ import { clearHelperPlaceCache, rememberHelperPlace } from "../../pages/helperAc
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const storeBox = vi.hoisted(() => {
+const storeBox = vi.hoisted((): {
+  listeners: Set<() => void>;
+  state: unknown;
+  snapshot: unknown;
+  actions: Record<string, unknown>;
+  subscribe: (l: () => void) => () => void;
+} => {
   const listeners = new Set<() => void>();
   return {
     listeners,
-    state: null as unknown,
-    snapshot: null as unknown,
-    actions: {} as Record<string, unknown>,
+    state: null,
+    snapshot: null,
+    actions: {},
     subscribe: (l: () => void) => {
       listeners.add(l);
       return () => void listeners.delete(l);
@@ -95,7 +101,7 @@ beforeEach(() => {
     const items = (st.chats[bot]?.items ?? []).map((it) =>
       it.kind === "approval" && it.request_id === requestId ? { ...it, resolved: choice } : it,
     );
-    setStoreState({ chats: { ...st.chats, [bot]: { ...st.chats[bot]!, items } } });
+    setStoreState({ chats: { ...st.chats, [bot]: { ...st.chats[bot], items } } });
     return { ok: true };
   });
   reviseApproval = vi.fn(async (requestId: string, words: string, revision: number, bot: string) => {
@@ -104,7 +110,7 @@ beforeEach(() => {
     const items = (st.chats[bot]?.items ?? []).map((it) =>
       it.kind === "approval" && it.request_id === requestId ? { ...it, words, revision: nextRev } : it,
     );
-    setStoreState({ chats: { ...st.chats, [bot]: { ...st.chats[bot]!, items } } });
+    setStoreState({ chats: { ...st.chats, [bot]: { ...st.chats[bot], items } } });
     return { ok: true, revision: nextRev };
   });
   storeBox.actions = { respondApproval, reviseApproval };

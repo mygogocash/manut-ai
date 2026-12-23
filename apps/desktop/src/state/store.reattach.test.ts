@@ -65,8 +65,8 @@ it("a chat first opened while the gateway drained loads its history and drops th
   expect(f.store.getState().chats.kami.openError).toContain("update_paused");
   expect(texts(f)).toEqual([]);
   f.draining(false);
-  f.event({ event: "bot.status", bot: "kami", status: "online", running: false } as BridgeEvent);
-  f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+  f.event({ event: "bot.status", bot: "kami", status: "online", running: false });
+  f.event({ event: "bot.restarted", bot: "kami", ok: true });
   await settle();
   expect(f.store.getState().chats.kami.openError).toBeNull();
   expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
@@ -77,11 +77,11 @@ it("an open chat re-reads after its gateway came back, with no row twice", async
   await f.store.actions.init();
   await settle();
   expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
-  f.event({ event: "bot.status", bot: "kami", status: "offline", running: false } as BridgeEvent);
+  f.event({ event: "bot.status", bot: "kami", status: "offline", running: false });
   // what the bot said while manut was not attached is in the history it reads again
   f.messages([...HISTORY, { id: "m3", role: "user", text: "sent from Slack meanwhile", ts: 102 }, { id: "m4", role: "assistant", text: "answered", ts: 103 }]);
-  f.event({ event: "bot.status", bot: "kami", status: "online", running: false } as BridgeEvent);
-  f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+  f.event({ event: "bot.status", bot: "kami", status: "online", running: false });
+  f.event({ event: "bot.restarted", bot: "kami", ok: true });
   await settle();
   expect(texts(f)).toEqual(["earlier question", "earlier answer", "sent from Slack meanwhile", "answered"]);
 });

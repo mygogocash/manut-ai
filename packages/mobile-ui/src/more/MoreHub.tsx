@@ -376,9 +376,9 @@ export function MoreHub({ words, tiles, cloud = null }: { words: MoreWords; tile
                 {words.replaceTitle}
               </h2>
               {pinned.map((id) => {
-                const tile = byId.get(id as PinnableTab);
+                const tile = byId.get(id);
                 return tile ? (
-                  <button key={id} type="button" className="mh-choice" data-testid={`more-replace-${id}`} onClick={() => replace(id as PinnableTab)}>
+                  <button key={id} type="button" className="mh-choice" data-testid={`more-replace-${id}`} onClick={() => replace(id)}>
                     {fill(words.replaceWith, { name: tile.title })}
                   </button>
                 ) : null;

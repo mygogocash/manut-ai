@@ -154,7 +154,7 @@ describe("the host's way to the shell", () => {
   it("MockHost keeps the shell's rules: one answer per ask, and the text the ask showed is the text it sends", async () => {
     const calls: MockCall[] = [];
     const lane = { worktree: "/home/you/.manut/lanes/web-app/qr", dir: "/home/you/.manut/lanes/web-app/qr", branch: "kit/qr", base: "main", project: "/home/you/code/web-app", made: 1 };
-    const m = new MockHost({ __manutSessionCalls: calls, __manutLanes: [lane] } as never);
+    const m = new MockHost({ __manutSessionCalls: calls, __manutLanes: [lane] });
     const ask = await m.reviewAsk(lane.worktree, "  QR  ", "body\r\n");
     expect(ask).toMatchObject({ repo: "you/web-app", branch: "kit/qr", base: "main", title: "QR", body: "body" });
     expect(await m.reviewSettle(ask.id, true)).toMatchObject({ outcome: "opened" });

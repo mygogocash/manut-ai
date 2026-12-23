@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
-import { initialState, reduce, activityText, THINKING, WORKING, liveLabel, type Action, type AppState } from "../state/store";
+import { initialState, reduce, activityText, THINKING, WORKING, liveLabel, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Turn } from "../state/types";
 import { parseCss } from "../theme/cssRules";
@@ -17,7 +17,7 @@ const T0 = 1_800_000_000_000;
 /** The turn of a chat after these events, read as the app's own reducer leaves it. */
 function turnAfter(...evs: BridgeEvent[]): Turn | null {
   let s: AppState = initialState();
-  [{ event: "turn.start", bot: "kami" } as BridgeEvent, ...evs].forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 100 } as Action)));
+  [{ event: "turn.start", bot: "kami" } as BridgeEvent, ...evs].forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 100 })));
   return s.chats.kami?.turn ?? null;
 }
 const tool = (name: string, detail: string, id = "t1"): BridgeEvent => ({ event: "tool.start", bot: "kami", tool_id: id, name, detail });
@@ -52,7 +52,7 @@ describe("which state a running turn is in", () => {
   it("is none of the five for a step the line shows but the capsule has no state for: asking a subagent, using a skill, a status of the agent's own", () => {
     expect(capsuleOf(turnAfter(tool("delegate_task", "Count lines of b.txt")))).toBeNull();
     expect(capsuleOf(turnAfter(tool("skill_use", "plan")))).toBeNull();
-    expect(capsuleOf(turnAfter({ event: "status", bot: "kami", text: "Recalled 2 memories" } as BridgeEvent))).toBeNull();
+    expect(capsuleOf(turnAfter({ event: "status", bot: "kami", text: "Recalled 2 memories" }))).toBeNull();
     expect(capsuleOf(turnAfter({ event: "status", bot: "kami", retry: { attempt: 1, max: 3 } } as BridgeEvent))).toBeNull();
   });
 
@@ -65,10 +65,10 @@ describe("which state a running turn is in", () => {
 
 describe("never for Needs you or a failure", () => {
   it("is none while the turn waits on an approval or a question, whatever step it was on", () => {
-    const approval = turnAfter(tool("terminal", "pnpm add qrcode"), { event: "approval.request", bot: "kami", request_id: "r1", title: "Run", command: "pnpm add qrcode", choices: ["once", "deny"] } as BridgeEvent);
+    const approval = turnAfter(tool("terminal", "pnpm add qrcode"), { event: "approval.request", bot: "kami", request_id: "r1", title: "Run", command: "pnpm add qrcode", choices: ["once", "deny"] });
     expect(approval?.status).toBe(t("live.waitApproval"));
     expect(capsuleOf(approval)).toBeNull();
-    const question = turnAfter(tool("read_file", "a.ts"), { event: "clarify.request", bot: "kami", request_id: "r2", question: "Which year?", choices: ["2026", "2569"] } as BridgeEvent);
+    const question = turnAfter(tool("read_file", "a.ts"), { event: "clarify.request", bot: "kami", request_id: "r2", question: "Which year?", choices: ["2026", "2569"] });
     expect(question?.status).toBe(t("live.waitAnswer"));
     expect(capsuleOf(question)).toBeNull();
   });

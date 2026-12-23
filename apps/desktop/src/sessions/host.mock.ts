@@ -548,7 +548,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         this.noteEdits(at.cwd, ev);
         onEvent(ev);
       }
-      const chat = new MockChat(at.agent as AgentId, (ev) => {
+      const chat = new MockChat(at.agent, (ev) => {
         this.noteEdits(at.cwd, ev);
         this.coreEmit(id, ev);
       }, core.agentSession(id), at.cwd, { seq: core.lastMessage(id) });
@@ -1197,7 +1197,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // as the shell's `start_bypass` (item 355): a mode that skips every ask starts only Claude Code's Bypass, on the lane's own
     // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
     if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
-    if (recorded) this.core!.start(agent, session!, onEvent, cwd);
+    if (recorded) this.core!.start(agent, session, onEvent, cwd);
     const out = recorded ? (ev: ChatEvent) => this.coreEmit(id, ev) : onEvent;
     const c = new MockChat(agent, (ev) => {
       this.noteEdits(cwd, ev);
@@ -1590,7 +1590,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "title.run", purpose: req.purpose, key: req.key, titleModel: req.model, titleEffort: req.effort });
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
-    const w = (a ?? {}) as Partial<TitleWords>;
+    const w = (a ?? {});
     return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
@@ -1928,7 +1928,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       const file = typeof path === "string" ? (staged?.contents?.[path] as { content?: unknown } | undefined)?.content : undefined;
       return typeof file === "string" ? needs(file) : needs(text);
     };
-    return readSearch({ ...(raw as object), hits: hits.map((h: unknown) => {
+    return readSearch({ ...(raw), hits: hits.map((h: unknown) => {
       const hit = h && typeof h === "object" ? h as { path?: unknown; text?: unknown } : null;
       return hit && typeof hit.text === "string" ? { ...hit, text: hidden(hit.path, hit.text) ? MASK : maskSecrets(hit.text) } : h;
     }) });

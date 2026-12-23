@@ -523,7 +523,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
       {catchingUp && (
         <p className="mut" role="status" data-testid="mac-catching-up" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
           <Pulse />
-          {m.catchingUp(whenText(s, new Date(open.asOf!).toISOString(), now()))}
+          {m.catchingUp(whenText(s, new Date(open.asOf).toISOString(), now()))}
         </p>
       )}
       {!open.loaded && (

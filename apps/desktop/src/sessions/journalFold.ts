@@ -5,7 +5,7 @@
 // The reducer and the blank first state, not `state/store`, which builds main's store: the second window folds its lane's journal
 // with this module too (item 221b), and `windows/secondary.test.ts` keeps everything it reaches free of an owner.
 import { blankState } from "../state/blank";
-import { reduce, type Action } from "../state/reducer";
+import { reduce } from "../state/reducer";
 import type { AppState, Chat, ChatItem } from "../state/types";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Entry } from "./journalProtocol.gen";
@@ -70,7 +70,7 @@ function earlierRunsRenamed(entries: readonly Entry[]): Map<Entry, string> {
   // sequence, so a cut can fall inside one answer and take its first chunk; the later chunks and the turn's end stay, so this number
   // does not move, where the sequence of the first retained chunk (or the place among the retained runs) would, and the id a saved
   // snapshot kept would no longer be found (CodeRabbit, PR 428). Two answers of one id never share a turn, so the ids stay distinct.
-  for (const [id, list] of instances) list.slice(0, -1).forEach((group) => group.forEach((e) => renamed.set(e, `${id}#${closedBy[turnOf.get(group[0]!)!]}`)));
+  for (const [id, list] of instances) list.slice(0, -1).forEach((group) => group.forEach((e) => renamed.set(e, `${id}#${closedBy[turnOf.get(group[0])!]}`)));
   return renamed;
 }
 
@@ -106,7 +106,7 @@ function foldChat(entries: readonly Entry[], asksFrom: number = Infinity): Chat 
       if (typeof ev.id === "string" && ev.id && typeof ev.text === "string") s = reduce(s, { type: "local.user", bot: KEY, id: ev.id, text: ev.text, now: e.at });
       continue;
     }
-    s = reduce(s, { type: "event", ev: { ...ev, ...(renamed.has(e) ? { id: renamed.get(e) } : {}), bot: KEY } as unknown as BridgeEvent, now: e.at } as Action);
+    s = reduce(s, { type: "event", ev: { ...ev, ...(renamed.has(e) ? { id: renamed.get(e) } : {}), bot: KEY } as unknown as BridgeEvent, now: e.at });
   }
   return s.chats[KEY];
 }
@@ -128,10 +128,10 @@ export function journalHeldIds(ids: readonly string[]): string[] {
 export function olderThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
   if (!held.length) return [...folded];
   for (let i = folded.length - 1; i >= 0; i--) {
-    if (folded[i]!.id !== held[0]) continue;
+    if (folded[i].id !== held[0]) continue;
     // the journal may end before the snapshot does, or go on past it; they must agree as far as both reach
     const reach = Math.min(held.length, folded.length - i);
-    if (held.slice(0, reach).every((id, k) => folded[i + k]!.id === id)) return folded.slice(0, i);
+    if (held.slice(0, reach).every((id, k) => folded[i + k].id === id)) return folded.slice(0, i);
   }
   return [];
 }

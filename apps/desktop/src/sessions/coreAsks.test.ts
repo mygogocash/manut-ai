@@ -12,7 +12,7 @@ import { setLang, t as tr } from "../i18n";
 import { settleApprovalOutcome } from "../chat/cards/respond";
 import { answerInCore, receiptError } from "./coreAnswer";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const ask = (rid: string): ChatEvent => ({ event: "approval.request", request_id: rid, title: "Allow Write?", command: "", choices: ["deny", "once", "session"] });
 const question = (rid: string): ChatEvent => ({ event: "clarify.request", request_id: rid, question: "Which file?" });
@@ -75,7 +75,7 @@ test("an ask answered from the card, the phone and a window at once settles once
   expect(t.answers).toHaveLength(1);
   expect(t.answers[0]).toMatchObject({ request_id: "r1", option: "once", seen_revision: 1, by: "local:owner" });
   expect(t.written).toEqual([]);
-  const item = t.store.getState().chats["agent:s1"]!.items.find((i) => i.kind === "approval");
+  const item = t.store.getState().chats["agent:s1"].items.find((i) => i.kind === "approval");
   expect(item).toMatchObject({ resolved: "once" });
 });
 
@@ -100,7 +100,7 @@ test("an answer the core decided and could not deliver closes the card in its wo
   const t = await rig({ replay: [{ event: "turn.start" }, ask("r1")], undelivered: true });
   const first = await settleApprovalOutcome(t.store, "agent:s1", card("r1"), "once", undefined, { from: "card" });
   expect(first).toEqual({ kind: "unknown", words: tr("card.notDelivered") });
-  const item = t.store.getState().chats["agent:s1"]!.items.find((i) => i.kind === "approval");
+  const item = t.store.getState().chats["agent:s1"].items.find((i) => i.kind === "approval");
   expect(item).toMatchObject({ expired: "cancelled", expiredNote: tr("card.notDelivered") });
   // a second press finds the card over and sends nothing
   const again = await settleApprovalOutcome(t.store, "agent:s1", card("r1"), "once", undefined, { from: "card" });

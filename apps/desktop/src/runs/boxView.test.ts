@@ -1396,8 +1396,8 @@ describe("indexed statusOf, Kahn layering, and memoized waitRows", () => {
     // Empty-string target ids agree between indexed and unindexed statusOf.
     const emptyRun = dag([node("", [], { state: "failed", started: 1, ended: 2 }), node("fix-empty", [], { state: "done", repairOf: "" })]);
     const emptyIdx = createStatusIndex(emptyRun.nodes);
-    expect(statusOf(emptyRun.nodes[0]!, emptyRun, emptyIdx)).toEqual(statusOf(emptyRun.nodes[0]!, emptyRun));
-    expect(statusOf(emptyRun.nodes[0]!, emptyRun, emptyIdx).tone).toBe("repaired");
+    expect(statusOf(emptyRun.nodes[0], emptyRun, emptyIdx)).toEqual(statusOf(emptyRun.nodes[0], emptyRun));
+    expect(statusOf(emptyRun.nodes[0], emptyRun, emptyIdx).tone).toBe("repaired");
   });
 
   it("handles deep chains and cascading cap overflow in frontiers", () => {

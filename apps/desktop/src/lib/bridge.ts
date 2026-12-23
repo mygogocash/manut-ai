@@ -100,7 +100,7 @@ export class BridgeClient implements RuntimeAdapter {
     }
     const id = `r${++this.seq}`;
     return new Promise<OpResult<K>>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: never) => void, reject });
+      this.pending.set(id, { resolve: resolve, reject });
       ws.send(JSON.stringify({ ...params, id, op }));
     });
   }
@@ -108,13 +108,13 @@ export class BridgeClient implements RuntimeAdapter {
   on<K extends EventName>(event: K, handler: Handler<K>): () => void {
     let set = this.handlers.get(event);
     if (!set) this.handlers.set(event, (set = new Set()));
-    set.add(handler as (ev: never) => void);
-    return () => set!.delete(handler as (ev: never) => void);
+    set.add(handler);
+    return () => set.delete(handler);
   }
 
   /** Every event, whatever its type. */
   onAny(handler: (ev: BridgeEvent) => void): () => void {
-    return this.on("*" as EventName, handler as Handler<EventName>);
+    return this.on("*" as EventName, handler);
   }
 
   onStatus(handler: (s: BridgeStatus) => void): () => void {

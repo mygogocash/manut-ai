@@ -130,10 +130,10 @@ export class PracticeVault {
   /** Who may use a sign-in from now on, by the vault's rule for members. Nothing else about it changes. */
   members(signIn: unknown, members: unknown): VaultResult<VaultSignIn> {
     const chosen = membersOf(members);
-    if (!chosen) return refused("invalid_members", REFUSED.invalid_members!);
+    if (!chosen) return refused("invalid_members", REFUSED.invalid_members);
     const at = this.signIns.findIndex((s) => s.id === signIn);
     if (at < 0) return refused("sign_in_not_found", GONE);
-    const changed: VaultSignIn = { ...this.signIns[at]!, members: chosen };
+    const changed: VaultSignIn = { ...this.signIns[at], members: chosen };
     this.signIns[at] = changed;
     return { ok: true, value: copyOf(changed) };
   }
@@ -141,10 +141,10 @@ export class PracticeVault {
   /** A new name for a sign-in's site, by the vault's rule for a name. Nothing else about it changes. */
   renameSignIn(signIn: unknown, site: unknown): VaultResult<VaultSignIn> {
     const name = siteOf(site);
-    if (name === null) return refused("invalid_site", REFUSED.invalid_site!);
+    if (name === null) return refused("invalid_site", REFUSED.invalid_site);
     const at = this.signIns.findIndex((s) => s.id === signIn);
     if (at < 0) return refused("sign_in_not_found", GONE);
-    const changed: VaultSignIn = { ...this.signIns[at]!, site: name };
+    const changed: VaultSignIn = { ...this.signIns[at], site: name };
     this.signIns[at] = changed;
     return { ok: true, value: copyOf(changed) };
   }
@@ -158,7 +158,7 @@ export class PracticeVault {
     if (shape) return refused(shape, REFUSED[shape] ?? shape);
     const at = this.signIns.findIndex((s) => s.id === signIn);
     if (at < 0) return refused("sign_in_not_found", GONE);
-    const current = this.signIns[at]!;
+    const current = this.signIns[at];
     const code = signInChangeRefusal(current, fields);
     if (code) return refused(code, REFUSED[code] ?? code);
     const typed = typeof fields.password === "string";
@@ -188,7 +188,7 @@ export class PracticeVault {
     }
     const at = this.signIns.findIndex((s) => s.id === signIn);
     if (at < 0) return refused("sign_in_not_found", GONE);
-    const mended: VaultSignIn = { ...this.signIns[at]!, state: "working", passwordSetAt: now, brokenAt: null, brokenBy: null };
+    const mended: VaultSignIn = { ...this.signIns[at], state: "working", passwordSetAt: now, brokenAt: null, brokenBy: null };
     this.signIns[at] = mended;
     return { ok: true, value: copyOf(mended) };
   }

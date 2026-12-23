@@ -298,9 +298,9 @@ describe("a Mac that is back", () => {
 
   it("is quiet before the Macs are listed, and for a Mac that is not paired", () => {
     const { back, step } = watch(null);
-    step(machines({ phase: "checking" } as MacView));
+    step(machines({ phase: "checking" }));
     step(machines(paired("live")));
-    step(machines({ phase: "unpaired", failed: null } as MacView));
+    step(machines({ phase: "unpaired", failed: null }));
     step(null);
     expect(back).not.toHaveBeenCalled();
   });

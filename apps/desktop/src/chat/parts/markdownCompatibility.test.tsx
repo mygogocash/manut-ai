@@ -9,7 +9,7 @@ import { Markdown } from "./Markdown";
 const draw = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 it("keeps bare URL, email, mailto and xmpp recognition after removing dependency lookbehind", () => {
   for (const [text, href] of [["*https://example.com/path*", "https://example.com/path"], ["*www.example.com*", "http://www.example.com"], ["*me@example.com*", "mailto:me@example.com"], ["*mailto:me@example.com*", "mailto:me@example.com"], ["*xmpp:me@example.com*", "mailto:me@example.com"]]) {
-    expect(draw(text!), text).toContain(`href="${href}"`);
+    expect(draw(text), text).toContain(`href="${href}"`);
   }
   expect(draw("*ahttps://bad.example,http://good.example*")).toContain('href="http://good.example"');
 });
@@ -39,6 +39,6 @@ it("keeps the patched autolink transform's prefix rules, including soft breaks a
   ] as const) {
     const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: text }] }] };
     transform(tree);
-    expect(tree.children[0]!.children.flatMap((child: { type: string; url?: string }) => child.type === "link" ? [child.url] : []), text).toEqual(urls);
+    expect(tree.children[0].children.flatMap((child: { type: string; url?: string }) => child.type === "link" ? [child.url] : []), text).toEqual(urls);
   }
 });

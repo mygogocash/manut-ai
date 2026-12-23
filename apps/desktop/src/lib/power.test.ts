@@ -69,7 +69,7 @@ describe("machine mode and the General keep-awake choice", () => {
     expect(power.mock.calls).toEqual([[true, false]]);
     await machine.switch(true);
     await machine.accept();
-    store.bots[0]!.running = false;
+    store.bots[0].running = false;
     await vi.advanceTimersByTimeAsync(8_000);
     expect(power.mock.calls).toEqual([[true, false], [false, false]]);
     setAwakeEnabled(false);

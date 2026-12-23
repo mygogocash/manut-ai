@@ -258,7 +258,7 @@ async function storeConnection(storage: DurableObjectStorage, keys: VaultKeys, t
       tenant,
       provider: GOOGLE_PROVIDER,
       accountId: GOOGLE_ACCOUNT,
-      scopes: [...(scopes as string[])],
+      scopes: [...(scopes)],
       sealed,
       createdAt: nowIso,
       revokedAt: null,
@@ -372,7 +372,7 @@ function beginAppend(storage: DurableObjectStorage, tenant: string, body: Record
     if (appends.some((append) => append.actionId === actionId)) return json({ error: "already_begun" }, 409);
     const sent = appends.filter((append) => append.month === month).length;
     if (sent !== known) return json({ error: "month_changed", sent }, 409);
-    const begun: AppendRec = { actionId: actionId as string, month, at: new Date().toISOString(), rows: rows as number,
+    const begun: AppendRec = { actionId: actionId, month, at: new Date().toISOString(), rows: rows as number,
       outcome: "sending" };
     storage.kv.put(`${CONN_PREFIX}${record.id}`, { ...record,
       sheet: { ...record.sheet, appends: [...appends, begun].slice(-MAX_APPENDS) } });

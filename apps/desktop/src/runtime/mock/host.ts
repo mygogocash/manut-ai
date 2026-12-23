@@ -57,8 +57,6 @@ import {
   type MadeItem,
   type MadeOps,
   type MadeStatus,
-  type PromoAudience,
-  type PromoChannel,
   type PromoPublishApproval,
   type PromoPublishExecution,
   type PromoPublishStatus,
@@ -103,7 +101,7 @@ import { t, type Key } from "../../i18n";
 import { OpError } from "../opError";
 import { chosenAnswer, decide, powersOf, type Connection } from "@manut/member-grants";
 import { powerWords } from "../powerWords";
-import type { MemberPowers, PowerChoice } from "../mission";
+import type { MemberPowers } from "../mission";
 import { PracticePowers, PowersNotSaved } from "./powers";
 
 export { OpError } from "../opError";
@@ -933,8 +931,8 @@ export class MockHost {
       action: "made.publish",
       madeId: p.id,
       text: p.text,
-      channel: p.channel as PromoChannel,
-      audience: p.audience as PromoAudience,
+      channel: p.channel,
+      audience: p.audience,
       imageVersion: p.imageVersion,
       draftRevision: p.draftRevision,
     };
@@ -1635,7 +1633,7 @@ export class MockHost {
     const id = typeof p.request_id === "string" ? p.request_id : "";
     const wait = this.pending.get(id);
     if (!wait?.agent) return undefined;
-    const key = this.target(p as { bot?: unknown; session?: unknown });
+    const key = this.target(p);
     if (wait.key !== key) return undefined;
     if (op === "clarify.respond") {
       if (wait.kind !== "clarify") return undefined;
@@ -1723,7 +1721,7 @@ export class MockHost {
     const turn = this.turns[key];
     const bot = splitKey(key)[0];
     // `gen` is read when the ask is made, in the callback below, so a Never set while it was on its way counts
-    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop, gen: 0 } : undefined;
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot], shop, gen: 0 } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
@@ -1807,7 +1805,7 @@ export class MockHost {
     const shop = this.shop;
     let chose;
     try {
-      chose = this.powers.choose(shop, member, power, answer as PowerChoice);
+      chose = this.powers.choose(shop, member, power, answer);
     } catch (e) {
       if (e instanceof PowersNotSaved) throw new OpError("unavailable", t("powers.notSaved"));
       throw e;
@@ -2695,7 +2693,7 @@ export class MockHost {
         const detail = approval?.request.detail as { action?: string; tenant?: string; routineId?: string; name?: string } | undefined;
         if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
             detail?.action !== "routine.remove" || detail.tenant !== p.shop || detail.routineId !== key ||
-            detail.name !== this.routines[at]!.routine.name || !approval.request.expiresAt ||
+            detail.name !== this.routines[at].routine.name || !approval.request.expiresAt ||
             approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
           throw new OpError("approval_required", t("rt.change.refused"));
         }
@@ -2874,8 +2872,8 @@ export class MockHost {
   private shopRows(): ShopRow[] {
     const [own, ...helped] = sampleShops();
     // A rename in Settings (item 237u) is kept for as long as the page, as everything in Practice is.
-    const renamed = this.workspace.nameOf(own!.id);
-    return [renamed ? { ...own!, name: renamed } : own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
+    const renamed = this.workspace.nameOf(own.id);
+    return [renamed ? { ...own, name: renamed } : own, ...this.made.map((shop) => ({ ...shop })), ...helped];
   }
 
   /** Make your shop, in Practice: a shop of the person's own, named as they typed, with no network. It refuses as the API

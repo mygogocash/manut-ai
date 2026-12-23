@@ -30,7 +30,7 @@ const SKIPS_EVERY_ASK: Partial<Record<AgentId, string>> = { claude: "bypassPermi
 /** Whether `mode` of `agent` skips every ask (Claude Code's Bypass, Codex's Full access): never a default, never kept for a new
  *  lane or a restart, turned on by a card once per lane, and marked on the lane's row, its header and its box while on. */
 export const skipsEveryAsk = (agent: string, mode: string | undefined): boolean =>
-  !!mode && SKIPS_EVERY_ASK[agent as AgentId] === mode;
+  !!mode && SKIPS_EVERY_ASK[agent] === mode;
 
 const MODE_LABEL: Record<string, Key> = {
   default: "ctl.mode.ask",

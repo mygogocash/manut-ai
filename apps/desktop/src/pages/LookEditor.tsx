@@ -10,7 +10,7 @@
 // Enter) saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
+import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import { memberName } from "../lib/lead";
@@ -23,7 +23,7 @@ import { BUDDY, pickIn, shownId } from "../ui/face";
 import { changed, choicesOpen, commitLook, draftOf, lookWords, saveBlock, savePlan, type LookDraft } from "./lookDraft";
 import "./lookEditor.css";
 
-const msg = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
+const msg = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e).message) : String(e));
 
 /** Why Save waits, in the flow's words, for each block. */
 const BLOCK_WORDS: Record<"manut" | "helper" | "offline", Key> = { manut: "face.manut", helper: "face.helper", offline: "face.offline" };
@@ -164,7 +164,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                         value={sw.id}
                         checked={draft.colour === sw.id}
                         aria-label={t(`face.colour.${sw.id}` as Key)}
-                        onChange={() => pick({ colour: sw.id as SwatchId })}
+                        onChange={() => pick({ colour: sw.id })}
                         data-testid={`look-colour-${sw.id}`}
                       />
                       <span className="le-dot" aria-hidden="true" />
@@ -182,7 +182,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                         name={`${id}-thing`}
                         value={a}
                         checked={draft.accessory === a}
-                        onChange={() => pick({ accessory: a as Accessory })}
+                        onChange={() => pick({ accessory: a })}
                         data-testid={`look-thing-${a}`}
                       />
                       <DrawnFace look={worn} size={SMALL} className="le-acc-f" />

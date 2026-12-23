@@ -61,7 +61,7 @@ async function opened(settings: Record<string, string> = {}, first: Record<strin
     if (!held) return { status: 401, json: { error: "unauthorized" } };
     return held.role === "owner" ? { status: 200, json: { devices: devices[held.shop] ?? [] } } : { status: 403, json: { error: "owner_only" } };
   });
-  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch as never, vault: kit.memoryVault(kit.storedSession(NOW)) });
+  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch, vault: kit.memoryVault(kit.storedSession(NOW)) });
   const seen = { text: null as string | null };
   const rt = new HttpRuntime(new HttpHost({ session, devices: new DeviceWatch({ read: () => seen.text, write: (t) => void (seen.text = t) }) }));
   const store: import("../state/store").Store = createStore(rt, {
@@ -202,7 +202,7 @@ describe("a pressed button on that notification", () => {
       const { store, khaoHom, api } = await alertForKhaoHom();
       // before the press the app is on the chat and Settings is on its first page
       expect(store.getState().ui.view, action).not.toBe("settings");
-      await press(action, h.sent[0]!.id);
+      await press(action, h.sent[0].id);
       expect(h.front, action).toEqual(["unminimize", "show", "focus"]);
       // that shop is the one every page shows, and Settings is open on People
       expect(store.getState().shops.current, action).toBe(khaoHom.id);
@@ -218,14 +218,14 @@ describe("a pressed button on that notification", () => {
     await poll();
     await shown(1);
     expect(store.getState().shops.current).toBe(kit.SHOP_A.id);
-    await press("tap", h.sent[0]!.id);
+    await press("tap", h.sent[0].id);
     expect([store.getState().shops.current, store.getState().ui.view, store.getState().ui.settingsPage]).toEqual([kit.SHOP_A.id, "settings", "people"]);
   });
 
   it("Later only dismisses: the app does not come forward, the shop shown does not change and Settings does not open", async () => {
     const { store, kit } = await alertForKhaoHom();
     const before = store.getState().ui;
-    await press("later", h.sent[0]!.id);
+    await press("later", h.sent[0].id);
     expect(h.front).toEqual([]);
     expect(store.getState().shops.current).toBe(kit.SHOP_A.id);
     expect([store.getState().ui.view, store.getState().ui.settingsPage]).toEqual([before.view, before.settingsPage]);
@@ -237,7 +237,7 @@ describe("a pressed button on that notification", () => {
     shops.list = shops.list.filter((s) => s.id !== khaoHom.id);
     await poll();
     const before = store.getState().ui;
-    await press("look_first", h.sent[0]!.id);
+    await press("look_first", h.sent[0].id);
     // the app still comes forward, but Settings is not opened onto Northlight Studio's people under Khao Hom's alert
     expect(h.front).toEqual(["unminimize", "show", "focus"]);
     expect(store.getState().shops.current).toBe(kit.SHOP_A.id);
@@ -247,7 +247,7 @@ describe("a pressed button on that notification", () => {
   it("keeps the notification as it was: the same words and the same two buttons", async () => {
     const { store, khaoHom } = await alertForKhaoHom();
     expect(h.sent[0]).toMatchObject({ title: "Nok signed in on a new device", actionTypeId: "manut:look_first+later" });
-    expect(String(h.sent[0]!.body)).toContain("If this was not Nok, remove access.");
+    expect(String(h.sent[0].body)).toContain("If this was not Nok, remove access.");
     expect(h.types.at(-1)!.actions.map((a) => a.title)).toEqual(["Look first", "Later"]);
     expect(store.getState().shops.current).not.toBe(khaoHom.id);
   });

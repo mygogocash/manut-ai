@@ -145,7 +145,7 @@ function parseRun(v: unknown): RunRec | null {
   if (typeof o.digest === "string" && /^[0-9a-f]{64}$/.test(o.digest)) r.digest = o.digest;
   const count = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= 0 && v <= r.steps;
   if (count(o.done)) r.done = o.done;
-  if (count(o.asked) && (o.asked as number) > 0) r.asked = o.asked as number;
+  if (count(o.asked) && (o.asked) > 0) r.asked = o.asked;
   if (o.stop === "person" || o.stop === "off") r.stop = o.stop;
   if (num(o.resumed) && Number.isInteger(o.resumed) && o.resumed > 0) r.resumed = o.resumed;
   return r;

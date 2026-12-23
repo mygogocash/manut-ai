@@ -159,7 +159,7 @@ describe("an ask in a lane's view", () => {
     expect(askPrint(q, { ...parts, multi: true }, null)).not.toBe(askPrint(q, parts, null));
     const sub: AskQuestion = { id: "q0", question: "Where should it go?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "other", label: "Something else" }] };
     const print = (questions: AskQuestion[]) => askPrint(q, { ...parts, questions }, null);
-    expect(print([sub])).not.toBe(print([{ ...sub, options: [{ id: "c0", label: "Prod" }, sub.options[1]!] }]));
+    expect(print([sub])).not.toBe(print([{ ...sub, options: [{ id: "c0", label: "Prod" }, sub.options[1]] }]));
     expect(print([sub])).not.toBe(print([{ ...sub, multi: true }]));
     expect(print([sub])).toBe(print([{ ...sub }]));
   });
@@ -189,7 +189,7 @@ describe("an ask in a lane's view", () => {
     const ivPrint = (item: ClarifyItem) => askPrint(item, ivParts, null);
     expect(ivPrint({ ...iv, ask_gen: 4 })).not.toBe(ivPrint(iv));
     // the same questions in the same words, answered under other ids: the window's `q0` would now stand for `target`, not `env`
-    expect(ivPrint({ ...iv, questions: [{ ...iv.questions![0]!, qid: "target" }, iv.questions![1]!] })).not.toBe(ivPrint(iv));
+    expect(ivPrint({ ...iv, questions: [{ ...iv.questions![0], qid: "target" }, iv.questions![1]] })).not.toBe(ivPrint(iv));
     expect(ivPrint({ ...iv, questions: iv.questions!.map((q) => ({ ...q })) })).toBe(ivPrint(iv));
   });
 
@@ -237,7 +237,7 @@ describe("an ask in a lane's view", () => {
     ];
     // the lane shows the shop the app shows, so the shop's ask is in its view, and as words
     expect(rows(items, stamper(), "s").map((r) => r.kind)).toEqual(["text", "text", "text", "text", "text"]);
-    expect(askParts(items[0] as ApprovalItem)).toBeNull();
+    expect(askParts(items[0])).toBeNull();
   });
 
   it("is not cut: a title the protocol cannot carry as one goes whole into the action under the card's plain title", () => {
@@ -406,7 +406,7 @@ async function send(client: Client, action: Action, seen?: SnapshotIdentity): Pr
 }
 const finalOf = (id: number): Pick<Receipt, "state" | "reason"> | undefined => {
   const r = shell.receiptOf(id);
-  return r && ({ state: r.state, reason: r.reason } as Pick<Receipt, "state" | "reason">);
+  return r && ({ state: r.state, reason: r.reason });
 };
 const kinds = (s: Snapshot | null) => (s?.view.kind === "lane" ? s.view.items.map((i) => (i.kind === "ask" ? `ask:${i.state}` : i.kind)) : []);
 
@@ -451,7 +451,7 @@ describe("a lane's ask in its own window", () => {
     const guessed = await send(client, answer(row, "once", { renderReceipt: "guessed" }));
     const older = await send(client, answer(row, "once", { presentationVersion: row.presentationVersion + 1 }));
     const session = await send(client, answer(row, "session"));
-    const unknownAsk = await send(client, answer({ ...row, requestId: "r-other" } as Ask, "once"));
+    const unknownAsk = await send(client, answer({ ...row, requestId: "r-other" }, "once"));
     expect([guessed, older, session, unknownAsk].map(finalOf)).toEqual([
       { state: "refused", reason: "stale_sequence" },
       { state: "refused", reason: "stale_sequence" },
@@ -553,7 +553,7 @@ describe("a lane's ask in its own window", () => {
     const stale = await send(client, answer(row, "once"));
     expect(finalOf(stale)).toEqual({ state: "refused", reason: "stale_scope" });
     // the shell refuses an intent made for another display generation before main hears of it
-    const queued = await client.send({ kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: { ...seen, displayGeneration: 2 }, action: answer(row, "once") } as Intent);
+    const queued = await client.send({ kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: { ...seen, displayGeneration: 2 }, action: answer(row, "once") });
     expect(queued).toEqual({ ok: false, reason: "stale_display" });
     await flush(POLL_MS * 2);
     expect(w.requests).toEqual([]);
@@ -892,11 +892,11 @@ describe("the window answers everything main's card does (item 265)", () => {
       expect(now.presentationVersion).toBe(row.presentationVersion + 1);
       expect(now.renderReceipt).not.toBe(row.renderReceipt);
       const stamp = (r: Ask) => ({ itemId: r.itemId, requestId: r.requestId, renderReceipt: r.renderReceipt, presentationVersion: r.presentationVersion });
-      const refused = await send(client, { kind: "clarification-response", ...stamp(row), ...old } as Action);
+      const refused = await send(client, { kind: "clarification-response", ...stamp(row), ...old });
       expect(finalOf(refused)).toEqual({ state: "refused", reason: "stale_sequence" });
       expect(w.questions).toEqual([]);
       // the card drawn now is answered, with what its ids name now
-      const taken = await send(client, { kind: "clarification-response", ...stamp(now), ...fresh } as Action);
+      const taken = await send(client, { kind: "clarification-response", ...stamp(now), ...fresh });
       expect(finalOf(taken)).toEqual({ state: "accepted", reason: "completed" });
       expect(w.questions).toEqual([["q1", said, "buddy"]]);
       binding.stop();

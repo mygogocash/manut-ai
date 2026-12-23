@@ -10,7 +10,7 @@ import type { SavedSession } from "../app/resume";
 import { setLang, t as tr } from "../i18n";
 import type { TurnNotice } from "./turnNotice";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const ask: ChatEvent = { event: "approval.request", request_id: "standin-ask-1", title: "Allow Write to change note.txt?", command: "", choices: ["deny", "once", "session"] };
 const saved = (over: Partial<SavedSession> = {}): SavedSession => ({ id: "s1", agent: "claude", cwd: "/w/project", startedAt: 1, running: true, view: "chat", agentSession: SESSION, ...over });
@@ -169,12 +169,12 @@ test("a running Claude Code chat is named to the reset and taken up, never stopp
   expect(row.paused).toBeUndefined();
   // the shell keeps nothing of it in the terminal helper: a later Resume starts it as any chat
   expect(row.daemonKept).toBeUndefined();
-  expect(t.store.getState().chats["agent:s1"]!.turn).not.toBeNull();
+  expect(t.store.getState().chats["agent:s1"].turn).not.toBeNull();
 });
 
 test("mid-ask: one card, nothing answers it by itself, and one press reaches the agent once", async () => {
   const t = await rig({ replay: marked([{ event: "turn.start" }, ask]) });
-  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval");
+  const items = t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "approval");
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ request_id: "standin-ask-1" });
   expect(t.inputs()).toEqual([]);
@@ -183,24 +183,24 @@ test("mid-ask: one card, nothing answers it by itself, and one press reaches the
   const results = await Promise.all([t.store.actions.respondApproval("standin-ask-1", "once", "agent:s1"), t.store.actions.respondApproval("standin-ask-1", "once", "agent:s1")]);
   expect(results.filter((r) => r.ok)).toHaveLength(1);
   expect(t.inputs()).toHaveLength(1);
-  expect(t.inputs()[0]!.input).toEqual({ kind: "approve", request_id: "standin-ask-1", choice: "once" });
+  expect(t.inputs()[0].input).toEqual({ kind: "approve", request_id: "standin-ask-1", choice: "once" });
 });
 
-const reloadLines = (t: Awaited<ReturnType<typeof rig>>) => t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "system" && i.text === tr("ss.turnEndedReloading"));
+const reloadLines = (t: Awaited<ReturnType<typeof rig>>) => t.store.getState().chats["agent:s1"].items.filter((i) => i.kind === "system" && i.text === tr("ss.turnEndedReloading"));
 
 test("a turn that ended during the reload: its work is taken from the outbox once, the line shown, nothing else run", async () => {
   // item 219: the core raised the turn's work as it ended; the replay is state only, and the page takes the work once it is live
   const end = { event: "turn.end", outcome: "done", chat_seq: 4, outbox: ids(work(4)) };
   const t = await rig({ outbox: work(4), replay: marked([{ event: "turn.start" }, { event: "delta", text: "Done." }, { event: "message", id: "m1", text: "Done." }, end]) });
   await vi.waitFor(() => expect(t.done).toHaveLength(4));
-  const chat = t.store.getState().chats["agent:s1"]!;
+  const chat = t.store.getState().chats["agent:s1"];
   expect(chat.turn).toBeNull();
   expect(chat.lastTurn?.outcome).toBe("done");
   expect(t.takes).toEqual(["s1"]);
   expect(reloadLines(t)).toHaveLength(1);
   // the turn no page heard end notifies here, once; the row says it finished
   expect(t.notify).toHaveBeenCalledTimes(1);
-  expect(t.notify.mock.calls[0]![0]).toMatchObject({ event: "turn.end", outcome: "done", bot: "agent:s1" });
+  expect(t.notify.mock.calls[0][0]).toMatchObject({ event: "turn.end", outcome: "done", bot: "agent:s1" });
   expect(t.sessions.getState().unseen["s1"]).toBe("end");
   // each effect said done once it ran; no helper, workflow or held message hears a replay, and nothing was sent
   expect(t.done).toEqual(ids(work(4)));
@@ -319,7 +319,7 @@ test("past the bound: Running without history, its ask still shows, and a press 
   const t = await rig({ missing: true, replay: marked([ask]) });
   const row = t.sessions.getState().list.find((r) => r.id === "s1")!;
   expect(row.historyMissing).toBe(true);
-  expect(t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval")).toHaveLength(1);
+  expect(t.store.getState().chats["agent:s1"].items.filter((item) => item.kind === "approval")).toHaveLength(1);
   const results = await Promise.all([t.store.actions.respondApproval("standin-ask-1", "once", "agent:s1"), t.store.actions.respondApproval("standin-ask-1", "once", "agent:s1")]);
   expect(results.filter((r) => r.ok)).toHaveLength(1);
   expect(t.inputs()).toHaveLength(1);
@@ -332,7 +332,7 @@ test("a message sent in an adopted chat never takes the id of one it restored", 
   // A restored row keeps its saved ids, and the new page counts its own from zero: the first message must not be `local-s1` again.
   const t = await rig({ saved: [saved({ messages: [{ id: "local-s1", role: "user", text: "earlier", ts: 1 }, { id: "local-s4", role: "user", text: "later", ts: 2 }] })] });
   await t.sessions.send("s1", "hello");
-  const id = (t.inputs().map((c) => (c as { input?: { id?: string } }).input?.id).find((i) => typeof i === "string")) as string | undefined;
+  const id = t.inputs().map((c) => (c as { input?: { id?: string } }).input?.id).find((i): i is string => typeof i === "string");
   expect(id).toBeDefined();
   expect(["local-s1", "local-s4"]).not.toContain(id);
 });
@@ -408,7 +408,7 @@ test("an adopted lead keeps its helper restart card when the replay draws its ch
   const rounds = { roundsThisMessage: 1, rounds: [{ id: "round-1", helpers: [], dropped: { breaker: 0, person: 0 } }] };
   const messages = [{ id: "local-1", role: "user" as const, text: "start", ts: 1 }, { id: "m1", role: "assistant" as const, text: "ok", ts: 1 }];
   const t = await rig({ saved: [saved({ messages, helperRounds: rounds })], replay: marked([{ event: "turn.start" }]) });
-  expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
+  expect(t.store.getState().chats["agent:s1"].items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
 });
 
 // CodeRabbit on #526: switching a restored issue lane to Terminal closes its chat and ends its turn in the store, which the queue does
@@ -488,12 +488,12 @@ test("a refused close's drain draws an adopted chat again from its saved message
   let refuse: (e: Error) => void = () => {};
   t.host.chatClose = () => new Promise<void>((_, reject) => { refuse = reject; });
   const switching = t.sessions.setView("s1", "terminal");
-  sink({ event: "message", id: "m2", text: "newer", replay: true, daemon_event: "chat-7:1" } as unknown as ChatEvent);
+  sink({ event: "message", id: "m2", text: "newer", replay: true, daemon_event: "chat-7:1" });
   refuse(new Error("close refused"));
   await switching;
   // the reconnect's next replayed event comes on the live path: it must not be the first of the process, which would reset the chat and
   // drop the message the drain applied
-  sink({ event: "message", id: "m3", text: "newest", replay: true, daemon_event: "chat-7:2" } as unknown as ChatEvent);
-  const texts = t.store.getState().chats["agent:s1"]!.messages.map((m) => m.text);
+  sink({ event: "message", id: "m3", text: "newest", replay: true, daemon_event: "chat-7:2" });
+  const texts = t.store.getState().chats["agent:s1"].messages.map((m) => m.text);
   expect(texts).toEqual(["start", "ok", "newer", "newest"]);
 });

@@ -11,7 +11,7 @@ import type { Entry } from "./journalProtocol.gen";
 import { setLang } from "../i18n";
 import { SENT_FILES_KEY } from "./attach";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const T0 = 1_800_000_000_000;
 
 const nextTurn = () =>

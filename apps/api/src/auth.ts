@@ -134,7 +134,7 @@ async function loadJwks(config: AppleConfig): Promise<Jwks> {
     if (cached) return cached.keys;
     throw new Error("jwks_unavailable");
   }
-  const keys = (await response.json()) as Jwks;
+  const keys = await response.json<Jwks>();
   if (!jwksCache.has(url)) {
     for (const [entryUrl, entry] of jwksCache) {
       if (now - entry.at >= JWKS_TTL_MS) jwksCache.delete(entryUrl);

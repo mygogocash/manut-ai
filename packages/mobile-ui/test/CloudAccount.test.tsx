@@ -260,7 +260,7 @@ describe("the cloud account card", () => {
     await toCode();
     fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: w.anotherEmail }));
-    expect((screen.getByLabelText(w.emailLabel) as HTMLInputElement).value).toBe("Fon@Example.com");
+    expect(screen.getByLabelText<HTMLInputElement>(w.emailLabel).value).toBe("Fon@Example.com");
     fireEvent.click(screen.getByRole("button", { name: w.cancel }));
     expect(await screen.findByRole("button", { name: w.start })).toBeTruthy();
   });

@@ -59,7 +59,7 @@ function stand(files?: FilesView) {
     return elements(MachineFilesPanel({ remote: remote as unknown as MacRemote, files: state.files, chat: LANE, machine: "Studio Mac", note: (n) => <p role="alert" data-note={n}>{n}</p> }));
   };
   // The panel opens on the person's press, as it does on screen.
-  const show = () => { byId(draw(), "machine-files-toggle")[0]!.props.onClick(); return draw(); };
+  const show = () => { byId(draw(), "machine-files-toggle")[0].props.onClick(); return draw(); };
   return { state, remote, draw, show };
 }
 
@@ -74,10 +74,10 @@ it("offers Files only with the machine's Work grant, and lists on the person's p
   const nodes = s.show();
   expect(s.remote.listFiles).toHaveBeenCalledTimes(1);
   expect(text(byId(nodes, "machine-files-toggle")[0])).toBe(t("machines.files.close"));
-  byId(nodes, "machine-files-refresh")[0]!.props.onClick();
+  byId(nodes, "machine-files-refresh")[0].props.onClick();
   expect(s.remote.listFiles).toHaveBeenCalledTimes(2);
   // Hiding them lets go of the file shown.
-  byId(nodes, "machine-files-toggle")[0]!.props.onClick();
+  byId(nodes, "machine-files-toggle")[0].props.onClick();
   expect(s.remote.closeFile).toHaveBeenCalledTimes(1);
   expect(byId(s.draw(), "machine-files-list")).toEqual([]);
 });
@@ -86,7 +86,7 @@ it("lists the machine's paths, finds among them, and opens one only while nothin
   const s = stand(listed(["src/cart.ts", "README.md", "src/cart.test.ts"]));
   let nodes = s.show();
   expect(names(nodes).map(text)).toEqual(["src/cart.ts", "README.md", "src/cart.test.ts"]);
-  byId(nodes, "machine-files-find")[0]!.props.onChange({ target: { value: "cart" } });
+  byId(nodes, "machine-files-find")[0].props.onChange({ target: { value: "cart" } });
   nodes = s.draw();
   expect(names(nodes).map(text).sort()).toEqual(["src/cart.test.ts", "src/cart.ts"]);
   names(nodes).find((n) => text(n) === "src/cart.ts")!.props.onClick();
@@ -104,7 +104,7 @@ it("lists the machine's paths, finds among them, and opens one only while nothin
   expect(names(s.draw()).every((n) => n.props.disabled)).toBe(true);
   s.state.allowed.add("file_read");
   expect(names(s.draw()).some((n) => n.props.disabled)).toBe(false);
-  byId(s.draw(), "machine-files-find")[0]!.props.onChange({ target: { value: "nothing-like-it" } });
+  byId(s.draw(), "machine-files-find")[0].props.onChange({ target: { value: "nothing-like-it" } });
   expect(names(s.draw())).toEqual([]);
 });
 
@@ -137,7 +137,7 @@ it("shows a file read only with Back, and hides the list while it is shown", () 
   expect(byId(nodes, "machine-files-list")).toEqual([]);
   expect(byId(nodes, "machine-files-refresh")).toEqual([]);
   expect(text(byId(nodes, "machine-file-text")[0])).toBe(CART.content);
-  byId(nodes, "machine-file-back")[0]!.props.onClick();
+  byId(nodes, "machine-file-back")[0].props.onClick();
   expect(s.remote.closeFile).toHaveBeenCalledTimes(1);
 });
 
@@ -193,14 +193,14 @@ it("edits a whole text with Terminal, and Save, Copy and Discard act on the draf
   s.state.draft = draft();
   nodes = s.draw();
   expect(text(byId(nodes, "machine-file-unsaved")[0])).toBe(t("machines.files.notSaved", { machine: "Studio Mac" }));
-  byId(nodes, "machine-file-save")[0]!.props.onClick();
+  byId(nodes, "machine-file-save")[0].props.onClick();
   expect(s.remote.saveFile).toHaveBeenCalledTimes(1);
   const writeText = vi.fn(async () => {});
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  byId(nodes, "machine-file-copy")[0]!.props.onClick();
+  byId(nodes, "machine-file-copy")[0].props.onClick();
   expect(writeText).toHaveBeenCalledWith("export const total = 1;\n");
   vi.unstubAllGlobals();
-  byId(nodes, "machine-file-discard")[0]!.props.onClick();
+  byId(nodes, "machine-file-discard")[0].props.onClick();
   expect(s.remote.discardDraft).toHaveBeenCalledWith(LANE, "src/cart.ts");
   // a save on its way: no second press, and the edits cannot be discarded under it
   s.state.draft = draft({ state: "saving" });
@@ -215,9 +215,9 @@ it("shows 165's banner for a changed file, with Overwrite only when there is a h
   s.state.draft = draft({ state: "conflict", theirs: "c".repeat(64) });
   let nodes = s.show();
   expect(text(byId(nodes, "machine-file-conflict")[0]?.props.children[0])).toBe(t("machines.files.conflict", { machine: "Studio Mac" }));
-  byId(nodes, "machine-file-keep")[0]!.props.onClick();
-  byId(nodes, "machine-file-load")[0]!.props.onClick();
-  byId(nodes, "machine-file-overwrite")[0]!.props.onClick();
+  byId(nodes, "machine-file-keep")[0].props.onClick();
+  byId(nodes, "machine-file-load")[0].props.onClick();
+  byId(nodes, "machine-file-overwrite")[0].props.onClick();
   expect([s.remote.keepEditing, s.remote.loadFromMachine, s.remote.overwriteFile].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
   expect(byId(nodes, "machine-file-save")[0]?.props.disabled).toBe(true);
   s.state.draft = draft({ state: "conflict", theirs: null, found: "changed" });
@@ -233,7 +233,7 @@ it("a save that is not known offers Look again and no Save, and says what Look a
   let nodes = s.show();
   expect(text(byId(nodes, "machine-draft-unknown")[0])).toBe(t("machines.files.unknown", { machine: "Studio Mac" }));
   expect(byId(nodes, "machine-file-save")).toEqual([]);
-  byId(nodes, "machine-file-look")[0]!.props.onClick();
+  byId(nodes, "machine-file-look")[0].props.onClick();
   expect(s.remote.lookAgain).toHaveBeenCalledWith("src/cart.ts");
   expect(s.remote.saveFile).not.toHaveBeenCalled();
   for (const [found, key] of [["edits", "machines.files.foundEdits"], ["opened", "machines.files.foundOpened"]] as const) {
@@ -250,7 +250,7 @@ it("keeps edits not open in the editor with Copy and Discard, and leaves out the
   const rows = byId(nodes, "machine-draft");
   expect(rows).toHaveLength(1);
   expect(text(byId(nodes, "machine-draft-gone")[0])).toBe(t("machines.files.laneGone", { machine: "Studio Mac" }));
-  byId(nodes, "machine-draft-discard")[0]!.props.onClick();
+  byId(nodes, "machine-draft-discard")[0].props.onClick();
   expect(remote.discardDraft).toHaveBeenCalledWith(LANE, "README.md");
   // after the greyed view's clear nothing is open, and every draft shows
   expect(byId(elements(MachineDrafts({ remote, drafts, machine: "Studio Mac", shown: null })), "machine-draft")).toHaveLength(2);

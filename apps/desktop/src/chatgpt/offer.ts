@@ -196,7 +196,7 @@ function dedupePendingExplicit(entries: readonly PendingExplicitEntry[]): Pendin
   }
   if (kept.length > MAX_PENDING_EXPLICIT_SCOPES) {
     const dropCount = kept.length - MAX_PENDING_EXPLICIT_SCOPES;
-    for (let i = 0; i < dropCount; i += 1) pendingRetryTarget.delete(pendingEntryKey(kept[i]!));
+    for (let i = 0; i < dropCount; i += 1) pendingRetryTarget.delete(pendingEntryKey(kept[i]));
     return kept.slice(dropCount);
   }
   return kept;
@@ -598,7 +598,7 @@ export function promoteHeldExplicitDismissalToPending(
     return;
   }
 
-  const lastOld = existing.entries[existing.entries.length - 1]!;
+  const lastOld = existing.entries[existing.entries.length - 1];
   const nextAt = anchor.at !== undefined && Number.isFinite(anchor.at) ? anchor.at : lastOld.at;
   const refreshed: PendingExplicitEntry = {
     shop: existing.shop ?? "",
@@ -716,7 +716,7 @@ export function discardLatestPendingAttempt(
     }
     return;
   }
-  const latest = dismissedSelf.entries[dismissedSelf.entries.length - 1]!;
+  const latest = dismissedSelf.entries[dismissedSelf.entries.length - 1];
   const latestKey = pendingEntryKey(latest);
   const cur = readPendingExplicit();
   if (isEntryBound(latest, cur)) return;
@@ -887,7 +887,7 @@ export function reconcileExplicitChatgptOfferId(
     );
     if (filtered.length !== cur.length) writePendingExplicit(filtered);
   } else if (olderEntries.length > 0) {
-    const latestOlder = olderEntries[olderEntries.length - 1]!;
+    const latestOlder = olderEntries[olderEntries.length - 1];
     const dropOlder = olderEntries.slice(0, -1);
     for (const d of dropOlder) {
       if (!isEntryBound(d, cur)) pendingRetryTarget.delete(pendingEntryKey(d));
@@ -998,12 +998,12 @@ function findAnchoredTarget(
   if (minIdx > maxIdx) return { kind: "none" };
   const eligible: { id: string; hash: string; ts: number }[] = [];
   for (let idx = minIdx; idx <= maxIdx; idx += 1) {
-    const m = matches[idx]!;
+    const m = matches[idx];
     if (Math.abs(m.ts - p.at) > PENDING_EXPLICIT_WINDOW_S) continue;
     if (isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id))) continue;
     eligible.push(m);
   }
-  if (eligible.length === 1) return { kind: "match", target: eligible[0]! };
+  if (eligible.length === 1) return { kind: "match", target: eligible[0] };
   if (eligible.length > 1) return { kind: "ambiguous" };
   return { kind: "none" };
 }
@@ -1450,7 +1450,7 @@ function hasZhBieNegation(text: string): boolean {
   while ((m = ZH_BIE_NEGATED_IMPORT.exec(text)) !== null) {
     const idx = m.index;
     if (idx === 0 || text[idx - 1] !== "分") return true;
-    if (idx >= 2 && ZH_FEN_WORD_PREFIX.test(text[idx - 2]!)) return true;
+    if (idx >= 2 && ZH_FEN_WORD_PREFIX.test(text[idx - 2])) return true;
   }
   return false;
 }

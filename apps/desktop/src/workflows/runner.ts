@@ -49,7 +49,7 @@
 // lane (`swapped`, kept as skipped with why).
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
-import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
+import { chatAgents, offeredAgents } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import type { ChatEvent } from "../sessions/host";
 import { getStore, type Store } from "../state/store";
@@ -407,7 +407,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       setRefused(wf.file, null);
       // marked first: `endRun` lets the place go whether or not the record below was kept before a throw
       kept = true;
-      addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0, ...(state.live[wf.file]?.stopAfter ? { stop: state.live[wf.file]!.stopAfter } : {}) });
+      addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0, ...(state.live[wf.file]?.stopAfter ? { stop: state.live[wf.file].stopAfter } : {}) });
       const ss = deps.sessions();
       if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
       // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
@@ -436,7 +436,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
         // step 1 is always a message (file.ts); item 273: the lane carries the workflow's level, read under the project's dial
         const first = wf.steps[0].kind === "say" ? wf.steps[0].text : "";
-        const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first, unattended, made, ...(wf.level ? { level: wf.level } : {}), ...(still ? { still } : {}) });
+        const started = await ss.startWorkflowLane({ agent: wf.agent, cwd: project.real, workflow: wf.name, first, unattended, made, ...(wf.level ? { level: wf.level } : {}), ...(still ? { still } : {}) });
         if (started === "withdrawn") {
           endRun(id, "skipped", "withdrawn");
           setRefused(wf.file, "withdrawn");

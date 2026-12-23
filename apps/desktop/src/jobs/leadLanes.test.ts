@@ -17,7 +17,7 @@ import { helpersAskRecord, resetHelpersAsks } from "./helperAsks";
 import { helpersOffered, type HelperRoundApproved } from "./leadLanes";
 import { POLICY_HEAD, withoutHelperPolicy } from "./helperPolicy";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/northlight-portal";
 const laneDir = (branch: string) => `/w/.manut/lanes/northlight-portal/${branch.slice(4)}`;
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -72,7 +72,7 @@ async function setup(over: { repo?: boolean } = {}) {
   const handed: HelperRoundApproved[] = [];
   ss.whenHelperRoundApproved((r) => handed.push(r));
   const startIn = async (text: string) => {
-    const id = ss.draft("claude" as never);
+    const id = ss.draft("claude");
     ss.setDraft(id, { cwd: DEV });
     await ss.start(id, text);
     return id;
@@ -111,7 +111,7 @@ describe("where the Helpers switch is offered (R1, R4)", () => {
     { name: "an agent opened in its own terminal", rec: { ...lane, open: "terminal" as const }, offered: false },
     { name: "an oh-my-hermes folder chat", rec: { ...lane, agent: "omh" }, offered: false },
   ])("$name: $offered", ({ rec, offered }) => {
-    expect(helpersOffered(rec as SessionRec, agents)).toBe(offered);
+    expect(helpersOffered(rec, agents)).toBe(offered);
   });
 
   it("the store refuses the switch where it is not offered, and keeps it where it is", async () => {
@@ -134,7 +134,7 @@ describe("where the Helpers switch is offered (R1, R4)", () => {
   it("a workflow's lane offers no switch, and its blocks make no card", async () => {
     const t = await setup();
     let id = "";
-    expect(await t.ss.startWorkflowLane({ agent: "claude" as never, cwd: DEV, workflow: "Nightly tests", first: "Run the tests", made: (i) => (id = i) })).toBe("started");
+    expect(await t.ss.startWorkflowLane({ agent: "claude", cwd: DEV, workflow: "Nightly tests", first: "Run the tests", made: (i) => (id = i) })).toBe("started");
     // the app sent that first step, with nobody at a box when a run is unattended: a posted row, which the prompt history (item 248) never learns
     expect((t.chat(id)?.items ?? []).find((i) => i.kind === "user")).toMatchObject({ text: "Run the tests", posted: true });
     expect(t.ss.helpersOffered(id)).toBe(false);
@@ -183,20 +183,20 @@ describe("the blocks and the card", () => {
     const half = TWO.indexOf('"title": "The receipt');
     t.emit(id, { event: "delta", text: TWO.slice(0, TWO.indexOf("```")) });
     t.emit(id, { event: "delta", text: TWO.slice(TWO.indexOf("```"), half > 0 ? half : TWO.length - 20) });
-    const live = t.chat(id)!.turn!;
+    const live = t.chat(id).turn!;
     expect(live.helpers).toBe(true);
     expect(answerSoFar(live)).toBe("I'll split this in two.");
     expect(live.status).toBe("Asking for 1 helper lane");
     t.emit(id, { event: "delta", text: TWO.slice(half > 0 ? half : TWO.length - 20) });
-    expect(t.chat(id)!.turn!.status).toBe("Asking for 2 helper lanes");
-    expect(answerSoFar(t.chat(id)!.turn!)).not.toContain("manut-helpers");
+    expect(t.chat(id).turn!.status).toBe("Asking for 2 helper lanes");
+    expect(answerSoFar(t.chat(id).turn!)).not.toContain("manut-helpers");
     t.emit(id, { event: "message", id: "m1", text: TWO });
     t.emit(id, { event: "turn.end", outcome: "done" });
     await tick();
     // the answer kept is the words alone; the card comes after it, one approval waiting in approval-core
     expect(t.answers(id).at(-1)).toBe("I'll split this in two.");
     const [card] = t.cards(id);
-    expect(t.chat(id)!.items.at(-1)).toBe(card);
+    expect(t.chat(id).items.at(-1)).toBe(card);
     expect(card.ask.rows).toEqual([
       { title: "Tests for the QR builder", brief: "Write the tests in src/qr.test.ts.\n\nRun pnpm test.", agent: "codex", own: false, model: "gpt-6.1", effort: "high" },
       { title: "The receipt's Thai date", brief: "Show the date in the Thai calendar.", agent: "claude", own: true },

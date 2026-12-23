@@ -1123,7 +1123,7 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       if (index < 0) {
         return open ? { ...state, ui: { ...state.ui, thread: null } } : state;
       }
-      const row = list[index]!;
+      const row = list[index];
       const hiddenThreads = withHiddenCap({ ...state.hiddenThreads, [key]: { bot: a.bot, row, index } });
       return {
         ...state,

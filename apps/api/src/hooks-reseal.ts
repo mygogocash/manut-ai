@@ -76,7 +76,7 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
       (body.after !== undefined && (typeof body.after !== "string" || !HOOK_ID.test(body.after)))) {
     return json({ error: "invalid_request" }, 400);
   }
-  const after = body.after as string | undefined;
+  const after = body.after;
   try {
     await keyTag(env.CRED_KEY ?? "");
   } catch {
@@ -89,7 +89,7 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
         await answer.body?.cancel().catch(() => undefined);
         return null;
       }
-      return (await answer.json()) as { ids: string[]; next: string | null };
+      return await answer.json<{ ids: string[]; next: string | null }>();
     })
     .catch(() => null);
   if (!page) return json({ error: "hooks_unavailable" }, 503);

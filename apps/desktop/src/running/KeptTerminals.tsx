@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
-import { agentLabel, folderName, type AgentId } from "../sessions/agents";
+import { agentLabel, folderName } from "../sessions/agents";
 import { pathKey } from "../sessions/folders";
 import { getHost } from "../sessions/host";
 import { getSessions, useSessions } from "../sessions/sessions";
@@ -84,7 +84,7 @@ export function KeptTerminals({ project }: { project?: string }) {
   const known = getSessions().keptIds();
   const items = keptToOffer(status.held, known, project).map((held): KeptItem => ({
     held,
-    name: held.label === "shell" ? t("daemon.known.shell") : agentLabel(held.label as AgentId, ss.agents),
+    name: held.label === "shell" ? t("daemon.known.shell") : agentLabel(held.label, ss.agents),
     folder: folderName(held.folder),
     stopping: stopping[held.id] === true,
     failed: failed[held.id] === true,

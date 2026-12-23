@@ -1326,9 +1326,9 @@ describe("the job canvas, mounted", () => {
         expect(done.id).not.toBe(working.id);
         const live = stage.querySelectorAll('[data-testid="canvas-bg-stop-live"]');
         expect(live).toHaveLength(1);
-        expect(live[0]!.getAttribute("role")).toBe("status");
-        expect(live[0]!.querySelectorAll('[data-testid="canvas-bg-stop-retrying"]').length).toBeGreaterThan(1);
-        expect(live[0]!.querySelectorAll('[role="status"], [role="alert"]')).toHaveLength(0);
+        expect(live[0].getAttribute("role")).toBe("status");
+        expect(live[0].querySelectorAll('[data-testid="canvas-bg-stop-retrying"]').length).toBeGreaterThan(1);
+        expect(live[0].querySelectorAll('[role="status"], [role="alert"]')).toHaveLength(0);
       } finally {
         act(() => stageRoot.unmount());
         stage.remove();

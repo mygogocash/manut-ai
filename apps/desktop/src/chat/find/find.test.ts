@@ -17,17 +17,17 @@ function token(selector: string, name: string): string {
   const at = TOKENS.indexOf(`${selector} {`);
   const m = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i").exec(TOKENS.slice(at, TOKENS.indexOf("\n}", at)));
   if (!m) throw new Error(`${selector} ${name}`);
-  return m[1]!;
+  return m[1];
 }
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 const hex = (c: number[]) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 /** `top` laid over `under` at opacity `a`. */
-const over = (top: string, under: string, a: number) => hex(rgb(under).map((u, i) => u * (1 - a) + rgb(top)[i]! * a));
+const over = (top: string, under: string, a: number) => hex(rgb(under).map((u, i) => u * (1 - a) + rgb(top)[i] * a));
 /** `top` at opacity `a` laid over `under` with a blend mode: what the box layer does to a pixel of the page. */
 const blend = (mode: string, top: string, under: string, a: number) =>
   hex(
     rgb(under).map((u, i) => {
-      const t = rgb(top)[i]!;
+      const t = rgb(top)[i];
       const mixed = mode === "screen" ? u + t - (u * t) / 255 : mode === "multiply" ? (u * t) / 255 : t;
       return u + a * (mixed - u);
     }),

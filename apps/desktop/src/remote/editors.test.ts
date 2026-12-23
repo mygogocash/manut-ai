@@ -58,7 +58,7 @@ async function setup(offer: { editors?: boolean; host?: EditorsHost; installed?:
   const server = new Server({ chats, actions: chats.actions, phones: { has: () => true, grant: (id) => grants.get(id), passkey: () => key.passkey, seen: async () => {} },
     challenges: new DecisionChallenges(), rp: RP, now: () => clock.now, push: () => {}, work, ...(offer.editors === false ? {} : { editors }) });
   let seq = 0;
-  const send = async (p: Record<string, unknown>) => (await server.handle(A, new TextEncoder().encode(JSON.stringify({ ...p, id: ++seq })), "one"))[0]!;
+  const send = async (p: Record<string, unknown>) => (await server.handle(A, new TextEncoder().encode(JSON.stringify({ ...p, id: ++seq })), "one"))[0];
   const sign = async (c: Record<string, unknown>) => {
     const signed = await decisionChallenge(fromBase64Url(String(c.nonce)), { deviceId: A, requestId: String(c.binding), revision: 1, optionId: String(c.option) });
     const a = await auth.get(RP, signed);

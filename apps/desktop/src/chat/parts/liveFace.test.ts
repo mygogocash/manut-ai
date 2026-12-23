@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, selectTimeline, type Action, type AppState } from "../../state/store";
+import { initialState, reduce, selectTimeline, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { awaitingFirstToken } from "./Typing";
 import { liveFaceRow, turnWaits } from "./liveFace";
 import { ringDelay } from "../../ui/Live";
 
 const T0 = 1_800_000_000_000;
-const at = (s: AppState, ev: BridgeEvent, i: number) => reduce(s, { type: "event", ev, now: T0 + i * 100 } as Action);
+const at = (s: AppState, ev: BridgeEvent, i: number) => reduce(s, { type: "event", ev, now: T0 + i * 100 });
 const row = (s: AppState) => {
   const chat = s.chats.kami;
   return liveFaceRow(selectTimeline(s, "kami"), chat?.turn, awaitingFirstToken(chat));
@@ -70,7 +70,7 @@ describe("awaitingFirstToken: the typing dots stay until the answer starts", () 
       s = at(s, ev, i);
       seen.push(awaitingFirstToken(s.chats.kami));
     });
-    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" } as Action);
+    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" });
     seen.push(awaitingFirstToken(s.chats.kami));
     s = at(s, { event: "delta", bot: "kami", text: "It is" }, 9);
     seen.push(awaitingFirstToken(s.chats.kami));
@@ -114,9 +114,9 @@ describe("turnWaits: a running turn that waits on its card (item 167b)", () => {
       seen.push(turnWaits(s.chats.kami));
     });
     // one card answered, another still open: the turn still waits
-    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" } as Action);
+    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" });
     seen.push(turnWaits(s.chats.kami));
-    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r2", choice: "once" } as Action);
+    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r2", choice: "once" });
     seen.push(turnWaits(s.chats.kami));
     expect(seen).toEqual([false, false, false, false, true, true, true, false]);
   });

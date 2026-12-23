@@ -91,7 +91,7 @@ describe("SalesReportView & salesExplain (UX D03, #1160)", () => {
       ...base,
       receipts: [
         ...base.receipts,
-        { ...base.receipts[2]!, at: base.receipts[2]!.at + 60_000 },
+        { ...base.receipts[2], at: base.receipts[2].at + 60_000 },
       ],
     };
 
@@ -191,7 +191,7 @@ describe("SalesReportView & salesExplain (UX D03, #1160)", () => {
     wrap.scrollTop = 92;
 
     const inspectButtons = [...el.querySelectorAll<HTMLButtonElement>('[data-testid="sr-inspect-source"]')];
-    const targetBtn = inspectButtons[1]!;
+    const targetBtn = inspectButtons[1];
     act(() => {
       targetBtn.click();
     });

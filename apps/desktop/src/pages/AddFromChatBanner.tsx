@@ -77,7 +77,7 @@ export function AddFromChatBanner({ chatKey, items }: { chatKey: string; items: 
         bannerHadFocus.current = true;
       }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) bannerHadFocus.current = false;
+        if (!e.currentTarget.contains(e.relatedTarget)) bannerHadFocus.current = false;
       }}
     >
       <span className="chat-add-suggest-text">{line}</span>

@@ -199,12 +199,12 @@ describe("while the API says the feed is on", () => {
     await w.start();
     expect(w.sessionOf(w.socketOf(SHOP_A.id)!)).toBe(shopToken(SHOP_A.id, "owner", 1));
     w.shops.refused.add(shopToken(SHOP_A.id, "owner", 1));
-    w.sockets[0]!.drops();
+    w.sockets[0].drops();
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MIN_MS);
     await settled();
     expect(w.sockets).toHaveLength(2);
-    expect(w.sessionOf(w.sockets[1]!)).toBe(shopToken(SHOP_A.id, "owner", 2));
-    expect(w.sockets[1]!.ticket).not.toBe(w.sockets[0]!.ticket);
+    expect(w.sessionOf(w.sockets[1])).toBe(shopToken(SHOP_A.id, "owner", 2));
+    expect(w.sockets[1].ticket).not.toBe(w.sockets[0].ticket);
   });
 });
 
@@ -244,8 +244,8 @@ describe("whatever the feed does, the minute's read stands", () => {
   it("keeps the minute's read while a socket drops, and opens the socket again on its own", async () => {
     const w = world([SHOP_A]);
     await w.start();
-    w.sockets[0]!.opened();
-    w.sockets[0]!.drops();
+    w.sockets[0].opened();
+    w.sockets[0].drops();
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
     expect(w.reads()).toBe(2);
@@ -271,13 +271,13 @@ describe("whatever the feed does, the minute's read stands", () => {
   it("ignores a ping before the first read and while the API cannot be reached", async () => {
     const w = world([SHOP_A]);
     const { host } = await w.start();
-    w.sockets[0]!.opened();
+    w.sockets[0].opened();
     w.api.on("GET", "/v1/shops", "offline");
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
     expect(host.link).toBe("offline");
     const before = w.reads();
-    w.sockets[0]!.says(PING);
+    w.sockets[0].says(PING);
     await vi.advanceTimersByTimeAsync(FEED_DEBOUNCE_MS + 100);
     await settled();
     expect(w.reads()).toBe(before);

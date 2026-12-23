@@ -85,7 +85,7 @@ export function connectionResealStore(storage: DurableObjectStorage, tenant: str
 /// mismatched tenant reads as not-found.
 export class CredObject extends DurableObject {
   private get credEnv(): CredEnv {
-    return this.env as unknown as CredEnv;
+    return this.env;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -213,7 +213,7 @@ export class CredObject extends DurableObject {
       // The granted slice is set once, at connection time. Narrowing or widening
       // it later is a reviewed grant change with its own revision, not an edit
       // here. The revision starts at 1 and is never client-supplied.
-      resourceIds: Array.isArray(body.resourceIds) ? [...(body.resourceIds as string[])] : [],
+      resourceIds: Array.isArray(body.resourceIds) ? [...(body.resourceIds)] : [],
       allowsActions: body.allowsActions === true,
       grantRevision: 1,
     };
@@ -282,7 +282,7 @@ export class CredObject extends DurableObject {
   private async lease(request: Request, acquire: boolean): Promise<Response> {
     let body: { id?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ error: "invalid_json" }, { status: 400 });
     }
@@ -311,7 +311,7 @@ export class CredObject extends DurableObject {
     if (typeof key !== "string") return key;
     let body: { id?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ error: "invalid_json" }, { status: 400 });
     }
@@ -332,7 +332,7 @@ export class CredObject extends DurableObject {
     if (typeof key !== "string") return key;
     let body: { id?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ error: "invalid_json" }, { status: 400 });
     }
@@ -384,7 +384,7 @@ export class CredObject extends DurableObject {
     }
     let body: { tenant?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      body = await request.json<typeof body>();
     } catch {
       return Response.json({ error: "invalid_json" }, { status: 400 });
     }

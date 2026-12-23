@@ -388,8 +388,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // The moment the shop's object let the message through to the model (item 343): what the person's "Seen" says, and only
   // ever said of a message the model was then given. A refusal above, or a failed call below, keeps nothing, so no Seen.
   const seenAtMs = Math.max(now(), sentAtMs);
-  const { history } = (await admitted.json()) as
-    { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] };
+  const { history } = await admitted.json<
+    { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] }
+  >();
   const built = buildBuddyChat({
     shop: { name: shop.name },
     memory: { ...emptyState(), facts: facts.facts },
@@ -433,8 +434,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     return json({ error: "chat_unavailable", callId: answered.callId }, 503);
   }
   // The thread went or filled while Buddy answered: the call is in the ledger, and the answer was not kept.
-  if (kept.status !== 200) return json({ ...((await kept.json()) as object), callId: answered.callId }, kept.status);
-  const exchange = (await kept.json()) as { thread: ThreadView; message: MessageView; answer: MessageView };
+  if (kept.status !== 200) return json({ ...(await kept.json<object>()), callId: answered.callId }, kept.status);
+  const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
   return json({ ...exchange, costSatang: answered.costSatang });
 }
 
@@ -696,9 +697,10 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
     return json({ error: "chat_unavailable" }, 503);
   }
   if (admitted.status !== 200) return json(await admitted.json(), admitted.status);
-  const state = (await admitted.json()) as
+  const state = await admitted.json<
     | { ready: false; thread: ThreadView }
-    | { ready: true; claim: string; thread: ThreadView; owner: string; buddy: string };
+    | { ready: true; claim: string; thread: ThreadView; owner: string; buddy: string }
+  >();
   if (!state.ready) return json({ thread: state.thread, generated: false });
 
   const clipPart = (text: string) => [...maskSecrets(text.trim())].slice(0, TITLE_MATERIAL_PART_CHARS).join("");
@@ -732,8 +734,8 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
     await applied?.body?.cancel();
     return json({ error: "chat_unavailable", callId: answered.callId }, 503);
   }
-  if (applied.status !== 200) return json({ ...((await applied.json()) as object), callId: answered.callId }, applied.status);
-  const done = (await applied.json()) as { thread: ThreadView; generated: boolean };
+  if (applied.status !== 200) return json({ ...(await applied.json<object>()), callId: answered.callId }, applied.status);
+  const done = await applied.json<{ thread: ThreadView; generated: boolean }>();
   return json({ ...done, costSatang: answered.costSatang });
 }
 

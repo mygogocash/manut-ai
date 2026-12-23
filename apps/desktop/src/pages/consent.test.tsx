@@ -154,10 +154,10 @@ describe("the page, drawn", () => {
     const presses: boolean[] = [];
     const answers: string[] = [];
     const p = props({ ui: ui({ type: "ask" }), onSwitch: (on) => presses.push(on), onTakeBack: () => answers.push("take back"), dispatch: (a) => answers.push(a.type) });
-    (byTestId(props({ onSwitch: (on) => presses.push(on) }), "consent-switch")[0]!.props.onClick as (e: { stopPropagation(): void }) => void)({ stopPropagation: () => {} });
+    (byTestId(props({ onSwitch: (on) => presses.push(on) }), "consent-switch")[0].props.onClick as (e: { stopPropagation(): void }) => void)({ stopPropagation: () => {} });
     expect(presses).toEqual([false]);
-    (byTestId(p, "consent-take-back")[0]!.props.onClick as () => void)();
-    (byTestId(p, "consent-keep")[0]!.props.onClick as () => void)();
+    (byTestId(p, "consent-take-back")[0].props.onClick as () => void)();
+    (byTestId(p, "consent-keep")[0].props.onClick as () => void)();
     expect(answers).toEqual(["take back", "cancel"]);
   });
 
@@ -167,9 +167,9 @@ describe("the page, drawn", () => {
     expect(words(html)).toContain(t("consent.takeBackEffect", { shop: "Northlight Studio" }));
     const [yes] = byTestId(p, "consent-take-back");
     const [keep] = byTestId(p, "consent-keep");
-    expect(words(renderToString(yes!))).toBe("Take it back");
-    expect(words(renderToString(keep!))).toBe("Not now");
-    expect(keep!.props.autoFocus).toBe(true);
+    expect(words(renderToString(yes))).toBe("Take it back");
+    expect(words(renderToString(keep))).toBe("Not now");
+    expect(keep.props.autoFocus).toBe(true);
     expect(byTestId(p, "consent-switch")[0]?.props.disabled).toBe(true);
     expect(byTestId(p, "consent-question")[0]?.props.role).toBe("dialog");
   });

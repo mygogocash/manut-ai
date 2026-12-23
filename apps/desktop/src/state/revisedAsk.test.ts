@@ -2,19 +2,19 @@
 // place while it waits, and ignores a replay, an older revision and anything that arrives once it has settled or ended.
 import { expect, it } from "vitest";
 import type { BridgeEvent } from "../lib/protocol";
-import { initialState, reduce, type Action, type AppState, type ApprovalItem } from "./store";
+import { initialState, reduce, type AppState, type ApprovalItem } from "./store";
 
 const BOT = "nam";
 const opened = (): AppState => reduce(initialState(), { type: "chat.opened", bot: BOT, res: { session_id: BOT, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
-const event = (s: AppState, ev: Record<string, unknown>): AppState => reduce(s, { type: "event", ev: { ...ev, bot: BOT } as unknown as BridgeEvent, now: 2000 } as Action);
+const event = (s: AppState, ev: Record<string, unknown>): AppState => reduce(s, { type: "event", ev: { ...ev, bot: BOT } as unknown as BridgeEvent, now: 2000 });
 const ask = (revision: unknown, words: unknown, more: Record<string, unknown> = {}) => ({ event: "approval.request", request_id: "r1", title: "Send a reply", command: `Reply: "${String(words)}"`, choices: ["once", "deny"], revision, words, ...more });
-const card = (s: AppState) => s.chats[BOT]!.items.find((i): i is ApprovalItem => i.kind === "approval")!;
+const card = (s: AppState) => s.chats[BOT].items.find((i): i is ApprovalItem => i.kind === "approval")!;
 
 it("keeps the words, the revision and Ask again from the event, and takes a later revision in place", () => {
   let s = event(opened(), ask(1, "First.", { ask_again: true }));
   expect(card(s)).toMatchObject({ words: "First.", revision: 1, askAgain: true, command: 'Reply: "First."' });
   s = event(s, ask(2, "Second."));
-  expect(s.chats[BOT]!.items.filter((i) => i.kind === "approval")).toHaveLength(1);
+  expect(s.chats[BOT].items.filter((i) => i.kind === "approval")).toHaveLength(1);
   expect(card(s)).toMatchObject({ words: "Second.", revision: 2, command: 'Reply: "Second."', askAgain: true });
 });
 

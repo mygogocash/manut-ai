@@ -10,7 +10,7 @@ import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import { t } from "../i18n";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const ids = (l: { id: string }[]) => l.map((a) => a.id);
 
 describe("the Agents page model", () => {
@@ -164,7 +164,7 @@ describe("a person's own agent in SESSIONS", () => {
     expect(((g.__manutSessionCalls as MockCall[]) ?? []).find((c) => c.op === "chat.start")).toMatchObject({ agent: "stub" });
     expect(ss.getState().list.find((r) => r.id === id)!.status).toBe("running");
     // the chat answered (the mock speaks what the ACP adapter emits)
-    const chat = store.getState().chats[ss.chatKey(id)!]!;
+    const chat = store.getState().chats[ss.chatKey(id)!];
     expect(chat.items.some((i) => i.kind === "assistant")).toBe(true);
     // removed on the Agents page: the file loses it, its session ends cleanly, the + menu no longer offers it
     await host.customRemove("stub");

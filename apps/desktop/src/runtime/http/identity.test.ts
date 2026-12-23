@@ -95,7 +95,7 @@ function serveLook(api: FakeApi, served: ServedShops, reply: { name?: FakeAnswer
     /** A face the API already held, as if another device had set it. */
     seed(shop: string, member: string, data: string) {
       faces.set(member, { rev: ++rev, data });
-      const work = served.work[shop]!;
+      const work = served.work[shop];
       work.team = { ...work.team, faceRevs: { ...work.team.faceRevs, [member]: rev } };
     },
   };
@@ -277,7 +277,7 @@ describe("a member's face", () => {
     // Another device changes it: the revision moves and the picture is read again, once.
     look.seed(SHOP_A.id, "pim", PNG);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev: shops.work[SHOP_A.id]!.team.faceRevs!.pim, data: PNG });
+    expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev: shops.work[SHOP_A.id].team.faceRevs!.pim, data: PNG });
     expect(api.to("GET", FACE)).toHaveLength(2);
   });
 
@@ -290,7 +290,7 @@ describe("a member's face", () => {
     api.on("GET", FACE, { status: 200, json: { rev: 1, data: "not a picture" } });
     expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: null, data: null });
     // A picture newer than the roster's revision is not returned: it would be cached under the older revision's key.
-    const rosterRev = shops.work[SHOP_A.id]!.team.faceRevs!.nam!;
+    const rosterRev = shops.work[SHOP_A.id].team.faceRevs!.nam;
     api.on("GET", FACE, { status: 200, json: { rev: rosterRev + 1, data: PNG } });
     expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: null, data: null });
     api.on("GET", FACE, { status: 200, json: { rev: rosterRev, data: PNG } });
@@ -342,11 +342,11 @@ describe("a late answer, a kept read and a shop that left", () => {
     await reached();
     // Two requests in flight could commit in either order; only the first has reached the API.
     expect(api.calls.filter((c) => c.path === NAME)).toHaveLength(1);
-    held[0]!();
+    held[0]();
     await first;
     await reached();
     expect(api.calls.filter((c) => c.path === NAME).map((c) => (c.body as { name: string }).name)).toEqual(["One", "Two"]);
-    held[1]!();
+    held[1]();
     await second;
     expect((await botOf(req, "nam"))?.display_name).toBe("Two");
   });
@@ -359,11 +359,11 @@ describe("a late answer, a kept read and a shop that left", () => {
     const face = req("bots.set_avatar", { bot: "nam", data: PNG });
     await reached();
     expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(0);
-    held[0]!();
+    held[0]();
     await rename;
     await reached();
     expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(1);
-    held[1]!();
+    held[1]();
     await face;
 
     // A write the API refuses lets the next one go, and is not replayed.
@@ -384,11 +384,11 @@ describe("a late answer, a kept read and a shop that left", () => {
     const second = req("bots.set_avatar", { bot: "ton", data: JPEG });
     await reached();
     expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(1);
-    held[0]!();
+    held[0]();
     // Its answer is not applied, a newer change of the member having been made, so it reports what is held: nothing yet.
     expect((await first).avatar_rev).toBeNull();
     await reached();
-    held[1]!();
+    held[1]();
     const newest = (await second).avatar_rev as number;
     expect(newest).toBeGreaterThan(0);
     expect((await botOf(req, "ton"))?.avatar_rev).toBe(newest);
@@ -400,10 +400,10 @@ describe("a late answer, a kept read and a shop that left", () => {
     await reached();
     const again = req("bots.set_avatar", { bot: "ton", data: PNG });
     await reached();
-    held[0]!();
+    held[0]();
     await clear;
     await reached();
-    held[1]!();
+    held[1]();
     const latest = (await again).avatar_rev as number;
     expect((await botOf(req, "ton"))?.avatar_rev).toBe(latest);
   });
@@ -420,9 +420,9 @@ describe("a late answer, a kept read and a shop that left", () => {
     expect(held).toHaveLength(1);
     const cleared = req("bots.set_avatar", { bot: "pim", clear: true });
     await reached();
-    held[1]!();
+    held[1]();
     await cleared;
-    held[0]!();
+    held[0]();
     expect(await read).toEqual({ rev: null, data: null });
     gate.on = false;
     expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
@@ -470,7 +470,7 @@ describe("a late answer, a kept read and a shop that left", () => {
     api.on("GET", "/v1/shops", "offline");
     await vi.advanceTimersByTimeAsync(61_000);
     expect(host.cache.kind).toBe("showing");
-    held[0]!();
+    held[0]();
     await first;
     expect(await refusal(rename)).toMatchObject({ code: "offline" });
     expect(await refusal(face)).toMatchObject({ code: "offline" });
@@ -484,10 +484,10 @@ describe("a late answer, a kept read and a shop that left", () => {
     const one = req("bots.rename", { bot: "nam", name: "One" });
     await reached();
     // Another device renames the member to Two, and a read shows it before this reply arrives.
-    const work = shops.work[SHOP_A.id]!;
+    const work = shops.work[SHOP_A.id];
     work.team = { ...work.team, names: { ...work.team.names, nam: "Two" } };
     await vi.advanceTimersByTimeAsync(60_000);
-    held[0]!();
+    held[0]();
     expect(await one).toEqual({ display_name: "Two" });
     expect((await botOf(req, "nam"))?.display_name).toBe("Two");
   });
@@ -509,7 +509,7 @@ describe("a late answer, a kept read and a shop that left", () => {
     expect(host.cache.kind).toBe("showing");
     // The kept read still holds the revision inside, but shows none.
     expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
-    held[0]!();
+    held[0]();
     expect(await read).toEqual({ rev: null, data: null });
     // Nothing was kept: once the link is back, the picture is read again.
     gate.on = false;
@@ -557,13 +557,13 @@ describe("a face another device cleared while an upload was out", () => {
     const upload = req("bots.set_avatar", { bot: "pim", data: PNG });
     await reached();
     // Another device clears the face, and the minute's read shows it gone before the upload's reply arrives.
-    const work = shops.work[SHOP_A.id]!;
+    const work = shops.work[SHOP_A.id];
     const rest = { ...work.team.faceRevs };
     delete rest.pim;
     work.team = { ...work.team, faceRevs: rest };
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
-    held[0]!();
+    held[0]();
     await upload;
     expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
   });
@@ -584,10 +584,10 @@ describe("a clear whose reply is no longer current", () => {
     await reached();
     // Another device uploads a newer face and the minute's read shows it before the clear's reply arrives.
     look.seed(SHOP_A.id, "pim", PNG);
-    const newer = (shops.work[SHOP_A.id]!.team.faceRevs ?? {}).pim as number;
+    const newer = (shops.work[SHOP_A.id].team.faceRevs ?? {}).pim;
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await botOf(req, "pim"))?.avatar_rev).toBe(newer);
-    held[0]!();
+    held[0]();
     expect((await clear).avatar_rev).toBe(newer);
     expect((await botOf(req, "pim"))?.avatar_rev).toBe(newer);
   });

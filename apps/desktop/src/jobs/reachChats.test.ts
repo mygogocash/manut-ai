@@ -21,7 +21,7 @@ import { createReach, crossing, type OpenLane } from "./reachChats";
 import { reachAskRecord, resetReachAsks } from "./reachAsks";
 import { addEntry, readFromChat, REACH_HEAD, withoutReachNote, type ReachEntry } from "./reachList";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const block = (word: string, o: Record<string, unknown>) => `\`\`\`manut-${word}\n${JSON.stringify(o)}\n\`\`\``;
 const memory = () => {
@@ -303,7 +303,7 @@ async function setup(over: { echo?: boolean; learn?: boolean } = {}) {
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const startIn = async (text: string, agent = "claude") => {
-    const id = ss.draft(agent as never);
+    const id = ss.draft(agent);
     ss.setDraft(id, { cwd: DEV });
     await ss.start(id, text);
     return id;
@@ -352,7 +352,7 @@ describe("in the sessions store", () => {
     const text = `I'll read the receipt lane first.\n\n${block("read", { chat: "1" })}`;
     t.emit(a, { event: "turn.start" });
     t.emit(a, { event: "delta", text: text.slice(0, text.length - 8) });
-    const live = t.chat(a)!.turn!;
+    const live = t.chat(a).turn!;
     expect(live.reach).toBe(true);
     expect(answerSoFar(live)).toBe("I'll read the receipt lane first.");
     expect(live.status).toBe("Writing a request to reach another chat");
@@ -393,7 +393,7 @@ describe("in the sessions store", () => {
     expect(pending()).toHaveLength(1);
     // no approve, no clarify, and no text either until that turn ends
     expect(t.inputs.slice(before).filter((i) => i.id === b)).toEqual([]);
-    const item = t.chat(b)!.items.find((i) => i.kind === "approval");
+    const item = t.chat(b).items.find((i) => i.kind === "approval");
     expect(item && item.kind === "approval" && item.resolved).toBeFalsy();
     expect(t.cards(a)[0].done).toBe("yes");
   });
@@ -492,7 +492,7 @@ describe("in the sessions store", () => {
     // the bubble draws it as that chat's context, folded under its title (item 97)
     expect(t.users(a).at(-1)?.text).toBe(card.ask.kind === "read" ? card.ask.text : "");
     // the turn it starts takes back the cards still open, never the one just pressed
-    expect(t.chat(a)!.turn).toBeTruthy();
+    expect(t.chat(a).turn).toBeTruthy();
     expect(t.cards(a)[0].done).toBe("yes");
   });
 

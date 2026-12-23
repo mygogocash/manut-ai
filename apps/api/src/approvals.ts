@@ -184,7 +184,7 @@ async function readOne(env: Pick<TenantDataEnv, "TASK">, shop: string, taskId: s
     await response?.body?.cancel();
     return undefined;
   }
-  return ((await response.json()) as { record: ApprovalRecord }).record;
+  return (await response.json<{ record: ApprovalRecord }>()).record;
 }
 
 /// The task that holds the request, with its record: the one the shop's approval lookup names, read with the shop as
@@ -211,7 +211,7 @@ async function walkFind(env: ReadEnv, shop: string, requestId: string):
   Promise<{ taskId: string; record: ApprovalRecord } | Response> {
   const index = await tenantCall(env, shop, `/index?tenant=${encodeURIComponent(shop)}`).catch(() => null);
   if (!index?.ok) return json({ error: "approvals_unavailable" }, 503);
-  const { taskIds } = (await index.json()) as { taskIds?: string[] };
+  const { taskIds } = await index.json<{ taskIds?: string[] }>();
   for (const taskId of taskIds ?? []) {
     const record = await readOne(env, shop, taskId, requestId);
     if (record === null) continue;
@@ -227,14 +227,14 @@ async function walkFind(env: ReadEnv, shop: string, requestId: string):
 async function walkAll(env: ReadEnv, tenant: string): Promise<Found[] | undefined> {
   const index = await tenantCall(env, tenant, `/index?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
   if (!index?.ok) return undefined;
-  const { taskIds } = (await index.json()) as { taskIds?: string[] };
+  const { taskIds } = await index.json<{ taskIds?: string[] }>();
   const found: Found[] = [];
   for (const taskId of taskIds ?? []) {
     const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/requests",
       { headers: { "x-tenant": tenant } })).catch(() => null);
     if (response?.status === 404) continue;
     if (!response?.ok) return undefined;
-    const { requests } = (await response.json()) as { requests: Listed[] };
+    const { requests } = await response.json<{ requests: Listed[] }>();
     for (const entry of requests) found.push({ taskId, ...entry });
   }
   return found;
@@ -272,7 +272,7 @@ async function readNamed(env: Pick<TenantDataEnv, "TASK">, tenant: string, named
         await response.body?.cancel();
         return undefined;
       }
-      return { taskId, ids, requests: ((await response.json()) as { requests: Listed[] }).requests };
+      return { taskId, ids, requests: (await response.json<{ requests: Listed[] }>()).requests };
     } catch {
       return undefined;
     }

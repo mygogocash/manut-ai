@@ -42,7 +42,7 @@ function stripTags(html: string): string {
 function textOf(html: string, testid: string): string | null {
   const escaped = testid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const m = new RegExp(`data-testid="${escaped}"[^>]*>([\\s\\S]*?)</(?:div|pre|details)>`).exec(html);
-  return m ? stripTags(m[1]!).replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&") : null;
+  return m ? stripTags(m[1]).replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&") : null;
 }
 const titleOf = (html: string) => /<div class="card-title">([\s\S]*?)<\/div>/.exec(html)?.[1];
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*data-choice="([a-z]+)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2]]);
@@ -266,14 +266,14 @@ describe("what Approve sends", () => {
     runtime.request = ((op: string, params?: unknown) => {
       if (op === "approval.respond") sent.push(JSON.stringify([op, params]));
       return request(op as never, params as never);
-    }) as typeof runtime.request;
+    });
     const store = createStore(runtime, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
     await store.actions.selectBot("nam");
     const asked = store.actions.send("/approve");
     await vi.advanceTimersByTimeAsync(2_000);
     await asked;
-    const item = selectAsks(store.getState())[0]!.item as ApprovalItem;
+    const item = selectAsks(store.getState())[0].item as ApprovalItem;
     const before = JSON.stringify(item);
     // the card draws its words from the ask without touching it
     plainAsk(Object.freeze({ ...item }));

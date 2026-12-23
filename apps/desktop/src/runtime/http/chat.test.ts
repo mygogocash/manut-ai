@@ -53,7 +53,7 @@ async function opened(work: Record<string, Partial<ShopWorkJson>> = {}, hold?: (
   const host = new HttpHost({ session, cache });
   const rt = new HttpRuntime(host);
   const events: BridgeEvent[] = [];
-  rt.onAny((ev) => events.push(ev as BridgeEvent));
+  rt.onAny((ev) => events.push(ev));
   await rt.connect();
   const req = rt.request.bind(rt) as unknown as Req;
   return { api, shops, disk, host, rt, req, events };
@@ -1059,7 +1059,7 @@ describe("a text file to Manut (item 238d)", () => {
     const longest = await attach(req, ' my "list"\n.txt ', "ก".repeat(20_000));
     expect(longest.name).toBe("my 'list' .txt");
     await req("chat.send", { bot: "buddy", text: "Read this", files: [longest.id] });
-    expect(posts(api)[0]![1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
+    expect(posts(api)[0][1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
   });
 
   // Item 238j4 (docs/buddy-files.md, "The desktop"): a picture or a PDF held for the next message by its first bytes, never by its name.
@@ -1099,7 +1099,7 @@ describe("a text file to Manut (item 238d)", () => {
     const held = await attachBytes(req, "notes.txt", bytes64(...PNG), "file");
     expect(held.kind).toBe("image");
     await req("chat.send", { bot: "buddy", text: "Look", files: [held.id] });
-    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "notes.txt", mediaType: "image/png" } });
+    expect(posts(api)[0][1]).toMatchObject({ file: { name: "notes.txt", mediaType: "image/png" } });
     expect(await refusal(attachBytes(req, "words.png", btoa("just words"), "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "words.png" }) });
   });
 
@@ -1123,7 +1123,7 @@ describe("a text file to Manut (item 238d)", () => {
     const held = await attachBytes(req, "IMG_2.heic", bytes64(...JPEG));
     expect(held.name).toBe("IMG_2.jpg");
     await req("chat.send", { bot: "buddy", text: "From my phone", files: [held.id] });
-    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "IMG_2.jpg", mediaType: "image/jpeg" } });
+    expect(posts(api)[0][1]).toMatchObject({ file: { name: "IMG_2.jpg", mediaType: "image/jpeg" } });
   });
 
   it("refuses a file over 3 MiB before it is decoded or held, and takes one of exactly 3 MiB", async () => {

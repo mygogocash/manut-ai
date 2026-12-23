@@ -266,7 +266,7 @@ export class RelayObject extends DurableObject {
   }
 
   private get relayEnv(): RelayEnv {
-    return this.env as unknown as RelayEnv;
+    return this.env;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -972,7 +972,7 @@ export class RelayObject extends DurableObject {
         (ask !== undefined && (typeof ask !== "string" || !HOOK_ASK.test(ask)))) {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
-    const version = ask as string | undefined;
+    const version = ask;
     if (!hooksEnabled(this.relayEnv)) return this.hookError(id, "hooks_off", version);
     if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return this.hookError(id, "hook_failed", version);
     const host = await this.hostId();

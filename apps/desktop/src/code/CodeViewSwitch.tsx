@@ -111,7 +111,7 @@ export function CodeViewSwitchView({ view, onPick, why, tips, scopeNote, onBlock
                 onBlocked?.(why);
                 return;
               }
-              const next = OPTIONS[to]!;
+              const next = OPTIONS[to];
               const group = e.currentTarget.parentElement;
               flushSync(() => onPick(next.view));
               // the focus goes with the choice, so the next arrow starts from the option now chosen

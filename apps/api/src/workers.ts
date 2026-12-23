@@ -498,7 +498,7 @@ async function readShop(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Pro
       await response.body?.cancel();
       return undefined;
     }
-    const { shop } = (await response.json()) as { shop?: PilotShopRecord };
+    const { shop } = await response.json<{ shop?: PilotShopRecord }>();
     return shop && typeof shop.name === "string" ? shop : undefined;
   } catch {
     return undefined;
@@ -517,7 +517,7 @@ async function readMessage(env: JobFlowEnv, tenant: string, id: string): Promise
       await response.body?.cancel();
       return undefined;
     }
-    const { message } = (await response.json()) as { message?: InboundMessage };
+    const { message } = await response.json<{ message?: InboundMessage }>();
     return message && typeof message.text === "string" && typeof message.connectionId === "string" ? message
       : undefined;
   } catch {
@@ -538,7 +538,7 @@ async function replyConnection(env: JobFlowEnv, tenant: string, connectionId: st
       await response.body?.cancel();
       return undefined;
     }
-    const { connections } = (await response.json()) as { connections?: Record<string, unknown>[] };
+    const { connections } = await response.json<{ connections?: Record<string, unknown>[] }>();
     const found = (connections ?? []).find((connection) => connection.id === connectionId);
     if (!found) return null;
     // A time that does not read as one is left to `decide`, which answers not_connected for it.
@@ -729,7 +729,7 @@ export async function readIndex(env: Pick<TenantDataEnv, "TENANT">, tenant: stri
       await response.body?.cancel();
       return null;
     }
-    const { taskIds } = (await response.json()) as { taskIds?: unknown };
+    const { taskIds } = await response.json<{ taskIds?: unknown }>();
     return Array.isArray(taskIds) ? taskIds.filter((id): id is string => typeof id === "string") : null;
   } catch {
     return null;
@@ -756,7 +756,7 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
       await response.body?.cancel();
       return undefined;
     }
-    return jobOf(taskId, (await response.json()) as TaskExport, nowMs);
+    return jobOf(taskId, await response.json<TaskExport>(), nowMs);
   } catch {
     return undefined;
   }
@@ -787,7 +787,7 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
       await response.body?.cancel();
       return undefined;
     }
-    exported = (await response.json()) as TaskExport;
+    exported = await response.json<TaskExport>();
   } catch {
     return undefined;
   }

@@ -51,7 +51,7 @@ const stepPaths = (item: ApprovalItem): string[] => (Array.isArray(item.tool?.pa
 /** "Change the file a.txt?" for one path, "Change 3 files?" for more (each listed above the buttons), and the kind's own
  *  sentence with no path. */
 function sentence(paths: string[], kind: "change" | "delete" | "read"): PlainSays {
-  if (paths.length === 1) return { says: kind, file: paths[0]! };
+  if (paths.length === 1) return { says: kind, file: paths[0] };
   if (paths.length > 1) return { says: `${kind}N`, n: paths.length };
   return { says: `${kind}Any` };
 }
@@ -85,7 +85,7 @@ export function plainWords(item: ApprovalItem): PlainWords | null {
   const change = CHANGE.exec(title);
   // the names the shell put in its words when it named them nowhere else: shown above the buttons as it wrote them
   // (one whole name too: with no path in the step, the sentence below cannot hold it, so it must not go missing)
-  let listed = change && change[2] !== "files" ? [change[2]!] : [];
+  let listed = change && change[2] !== "files" ? [change[2]] : [];
   const said = (says: PlainSays, files: string[] = []): PlainWords => ({ says, files });
   const tool = item.tool;
   if (tool && typeof tool === "object") {
@@ -121,8 +121,8 @@ export function plainWords(item: ApprovalItem): PlainWords | null {
   if (RUN.test(title) && item.command.trim()) return said({ says: "run" });
   // one file, whole as the shell wrote it, is in the sentence; a list or one cut short is shown above the buttons as the
   // shell wrote it, and the sentence says only that files change
-  if (change) return notOne(change[2]!) ? said({ says: "changeAny" }, listed) : said({ says: "change", file: change[2]! });
+  if (change) return notOne(change[2]) ? said({ says: "changeAny" }, listed) : said({ says: "change", file: change[2] });
   const named = TOOL.exec(title);
-  if (named) return said(READS.test(named[1]!) ? { says: "readAny" } : { says: "tool", tool: named[1]! });
+  if (named) return said(READS.test(named[1]) ? { says: "readAny" } : { says: "tool", tool: named[1] });
   return null;
 }

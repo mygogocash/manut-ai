@@ -253,7 +253,7 @@ export function memoryMachineKeyring(options: { person?: () => Promise<boolean> 
     setRoad: async (host, road) => {
       const at = machines.findIndex((m) => m.host === host);
       if (at === -1) throw new Error("not_found");
-      const { road: _old, ...rest } = machines[at]!;
+      const { road: _old, ...rest } = machines[at];
       machines[at] = road ? { ...rest, road } : rest;
     },
     remove: async (host) => {

@@ -71,8 +71,8 @@ describe("the route's answer", () => {
     const many = Array.from({ length: 80 }, (_, i) => entry(`hs-${i}`, 80 - i));
     const read = decodeDevices({ devices: many })!;
     expect(read).toHaveLength(50);
-    expect(read[0]!.id).toBe("hs-49");
-    expect(read[49]!.id).toBe("hs-0");
+    expect(read[0].id).toBe("hs-49");
+    expect(read[49].id).toBe("hs-0");
   });
 });
 

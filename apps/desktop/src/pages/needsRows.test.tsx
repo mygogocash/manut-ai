@@ -179,10 +179,10 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
     const rows = workflowNeedRows({ "nightly.json": live() }, runs, T0 + 180_000, open);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ key: "workflow:nightly.json:r1:1", who: "Nightly tests", kind: "workflow", at: T0, age: "3m" });
-    expect(rows[0]!.text).toBe(
+    expect(rows[0].text).toBe(
       "Step 2 of 3 asks you: Shall I publish the fix? Open its lane to read it; Go on or End the run is on the workflow's card in Settings › Workflows.",
     );
-    rows[0]!.open();
+    rows[0].open();
     expect(open).toHaveBeenCalledExactlyOnceWith("s1");
     const html = renderToString(<NeedsView rows={rows} />);
     expect(html).toMatch(/<span class="tag warn">Workflow<\/span>/);
@@ -191,7 +191,7 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(words(html)).not.toMatch(/Go on<|End the run<|Approve</);
     // its chat is there, so it is not called a deleted one
-    expect(rows[0]!.gone).toBeUndefined();
+    expect(rows[0].gone).toBeUndefined();
     expect(words(html)).not.toContain("From a deleted chat");
   });
 

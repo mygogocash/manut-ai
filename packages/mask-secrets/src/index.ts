@@ -21,9 +21,9 @@ export const MASK: string = spec.mask;
 
 /** Each `whole` pattern, and its kind: `word` (its match must stand alone as a word), `block` (a private key block, which a
  *  command masks through `BLOCKS` instead), or none. */
-const WHOLE = spec.whole.map((e) => [compile(e[0] as string, e[1] as string), (e[2] as string | undefined) ?? ""] as const);
+const WHOLE = spec.whole.map((e) => [compile(e[0] as string, e[1] as string), (e[2]) ?? ""] as const);
 /** A command's private key blocks: [pattern with (BEGIN)(body)(END) groups, whether it is the form with no END]. */
-const BLOCKS = spec.blocks.map((e) => [compile(e[0] as string, (e[2] as string | undefined) ?? ""), e[1] === "unended"] as const);
+const BLOCKS = spec.blocks.map((e) => [compile(e[0] as string, (e[2]) ?? ""), e[1] === "unended"] as const);
 /** The line break a block's body starts with, which goes before its mask line, so a block whose lines end in `\r\n` keeps
  *  its shape (item 205a). Every `blocks` body starts with one; `\n` stands in should one not. */
 const BLOCK_BREAK = new RegExp(spec.blockBreak);

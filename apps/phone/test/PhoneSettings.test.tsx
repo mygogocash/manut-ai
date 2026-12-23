@@ -229,7 +229,7 @@ describe("Search", () => {
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "launch" } });
     fireEvent.click(screen.getByTestId("search-close"));
     fireEvent.click(await screen.findByTestId("more-search"));
-    expect((await screen.findByTestId("search-input") as HTMLInputElement).value).toBe("");
+    expect((await screen.findByTestId<HTMLInputElement>("search-input")).value).toBe("");
     expect(set).not.toHaveBeenCalled();
   });
 });

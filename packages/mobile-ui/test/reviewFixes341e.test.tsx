@@ -104,7 +104,7 @@ describe("the composer keeps the words of a send that did not go", () => {
   it("clears after a send that went, keeps them after one that failed, whether it answers at once or later", async () => {
     const outcomes: (boolean | Promise<boolean>)[] = [false, Promise.resolve(false), Promise.resolve(true)];
     render(<Composer label="Message" sendLabel="Send" locked={false} send={() => outcomes.shift()!} />);
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
     for (const expected of ["keep me", "keep me", ""]) {
       fireEvent.change(box, { target: { value: "keep me" } });
       fireEvent.click(screen.getByTestId("chat-send"));

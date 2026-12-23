@@ -122,7 +122,7 @@ function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppSer
 
 /** One secret row: a name and a value. A value the keychain holds shows as kept, and left empty it stays. */
 function SecretRowFields({ f, i, env, refusal, p }: { f: FormState; i: number; env: boolean; refusal: Refusal | null; p: AppServersViewProps }) {
-  const row = f.secrets[i]!;
+  const row = f.secrets[i];
   const kept = isKept(f, row);
   const bad = refusal?.field === "secrets" && refusalRow(refusal) === i;
   return (

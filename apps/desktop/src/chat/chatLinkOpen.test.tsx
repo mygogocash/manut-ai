@@ -70,7 +70,7 @@ describe("following a chat link", () => {
     expect(await followChatLink({ workspace: "pilot:elsewhere", chat: CHAT }, a.deps)).toBe(false);
     expect(a.calls).toEqual([]);
     expect(a.said.map(({ text, action }) => [text, action])).toEqual([[t("clink.notHere"), t("clink.browser")]]);
-    a.said[0]!.run!();
+    a.said[0].run!();
     expect(a.opened).toEqual([`https://dev.manut.xyz/app/chat/pilot:elsewhere/${CHAT}`]);
   });
 
@@ -123,11 +123,11 @@ describe("following a chat link", () => {
       followed.push(r);
       return true;
     };
-    await drainChatLinks(take, Promise.resolve(), follow as never);
-    await drainChatLinks(take, Promise.resolve(), follow as never);
+    await drainChatLinks(take, Promise.resolve(), follow);
+    await drainChatLinks(take, Promise.resolve(), follow);
     expect(followed).toEqual([ref]);
     queue = [{ workspace: "x", chat: "bad" }];
-    await drainChatLinks(take, Promise.resolve(), follow as never);
+    await drainChatLinks(take, Promise.resolve(), follow);
     expect(followed).toEqual([ref]);
   });
 

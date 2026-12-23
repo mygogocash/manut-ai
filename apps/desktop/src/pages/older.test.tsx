@@ -238,7 +238,7 @@ describe("pressing Show older", () => {
     const go = olderPress({ ask, set: (ui) => said.push(ui), after: () => (log.reads += 1), alive });
     return { go, said, log };
   }
-  const refused = (code: string, message: string): BridgeError => ({ code, message }) as BridgeError;
+  const refused = (code: string, message: string): BridgeError => ({ code, message });
 
   it("asks for the next page, and once it is read has the page read its list again", async () => {
     const ask = vi.fn(async () => ({ older: "more" }));

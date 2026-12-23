@@ -89,7 +89,7 @@ describe("the plain sentence a phone is sent", () => {
   it("sends no sentence where the card keeps the title: a plan, a request in its own words, a computer use card", () => {
     expect(sent(ask({ plan: "1. test" })).plain).toBeUndefined();
     expect(sent(ask({ title: "Add a row to Books?", command: "" })).plain).toBeUndefined();
-    expect(sent(ask({ title: "Allow Edit?", tool: tool({ computer: { act: "click", app: "Notes" } as AskTool["computer"] }) })).plain).toBeUndefined();
+    expect(sent(ask({ title: "Allow Edit?", tool: tool({ computer: { act: "click", app: "Notes" } }) })).plain).toBeUndefined();
   });
 
   it("masks every name as the title is masked", () => {
@@ -122,7 +122,7 @@ describe("the plain sentence a phone is sent", () => {
       key: "c", title: "C", working: false, step: null, updatedAt: 1,
       items: [{ kind: "approval", id: "r", ts: 1, open: true, title: "Allow Edit?", command: "", choices: ["once", "deny"], ...(plain ? { plain } : {}) }],
     });
-    expect(p.view(source()).asks[0]!.revision).toBe(1);
-    expect(p.view(source({ says: { says: "tool", tool: "Edit" }, files: [] })).asks[0]!.revision).toBe(2);
+    expect(p.view(source()).asks[0].revision).toBe(1);
+    expect(p.view(source({ says: { says: "tool", tool: "Edit" }, files: [] })).asks[0].revision).toBe(2);
   });
 });

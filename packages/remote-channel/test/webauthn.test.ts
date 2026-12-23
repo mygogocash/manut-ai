@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Bytes, type StoredPasskey, fromHex, toBase64Url, verifyPasskeyAssertion, verifyPasskeyRegistration } from "../src/index";
+import { type StoredPasskey, fromHex, toBase64Url, verifyPasskeyAssertion, verifyPasskeyRegistration } from "../src/index";
 import spec from "./fixtures/webauthn-l3-vectors.json";
 import { FLAG, RP, assertion, authenticatorData, derFromRaw, newAuthenticator } from "./passkey";
 
@@ -147,11 +147,11 @@ describe("a passkey's answer", () => {
     // The same r and s with a needless leading zero, a long-form length, or a byte after the end.
     const sig = answer.signature;
     const rLength = sig[3]!;
-    const padded = Uint8Array.of(0x30, sig[1]! + 1, 0x02, rLength + 1, 0x00, ...sig.slice(4)) as Bytes;
-    const longForm = Uint8Array.of(0x30, 0x81, ...sig.slice(1)) as Bytes;
-    const trailing = Uint8Array.of(...sig, 0x00) as Bytes;
-    const trailingInside = Uint8Array.of(0x30, sig[1]! + 1, ...sig.slice(2), 0x00) as Bytes;
-    for (const signature of [padded, longForm, trailing, trailingInside, new Uint8Array(0) as Bytes, Uint8Array.of(0x30, 0x00) as Bytes]) {
+    const padded = Uint8Array.of(0x30, sig[1]! + 1, 0x02, rLength + 1, 0x00, ...sig.slice(4));
+    const longForm = Uint8Array.of(0x30, 0x81, ...sig.slice(1));
+    const trailing = Uint8Array.of(...sig, 0x00);
+    const trailingInside = Uint8Array.of(0x30, sig[1]! + 1, ...sig.slice(2), 0x00);
+    for (const signature of [padded, longForm, trailing, trailingInside, new Uint8Array(0), Uint8Array.of(0x30, 0x00)]) {
       const result = await verifyPasskeyAssertion({ ...answer, signature }, { challenge, rp: RP, passkey: authenticator.passkey });
       expect(result).toEqual({ ok: false, refused: "bad_signature" });
     }

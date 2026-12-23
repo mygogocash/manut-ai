@@ -67,7 +67,7 @@ describe("the list's states", () => {
       { note: "Couldn't copy." },
       { copied: true, state: ready({ items: [POST], }), open: "p1" },
       { state: ready({ more: "failed", next: "x" }) },
-      { state: { kind: "failed", message: "No connection" } as MadeState },
+      { state: { kind: "failed", message: "No connection" } },
     ] as Partial<MadeViewProps>[]) {
       const html = draw(over);
       expect(count(html, "made-live")).toBe(1);

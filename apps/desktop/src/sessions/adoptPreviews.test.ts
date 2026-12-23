@@ -78,7 +78,7 @@ describe("sessions.restore preview adoption", () => {
       connect: async () => undefined,
       onAny: () => () => {},
       onStatus: () => () => {},
-      request: (async () => ({})) as BridgeLike["request"],
+      request: (async () => ({})),
     };
     const store = createStore(bridge);
     const sessionHost = {

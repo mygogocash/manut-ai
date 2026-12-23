@@ -178,7 +178,7 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       const state = store.getState();
       const items = state.chats[key]?.items ?? NONE;
       const item = items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === itemId);
-      return item ? { item, shop: state.shops.current, open: askOpen(items as ChatItem[], item) } : null;
+      return item ? { item, shop: state.shops.current, open: askOpen(items, item) } : null;
     },
     // The one settlement entry the card, Home, a notification and the phone use: this adds a surface to it, and nothing else.
     // Always allow in this project (item 265) is the card's own: the ask is settled as Allow once, and the rule is kept, as the card keeps it,
@@ -210,7 +210,7 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       const state = store.getState();
       const items = state.chats[key]?.items ?? NONE;
       const item = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === itemId);
-      return item ? { item, shop: state.shops.current, open: item.answer === undefined && !item.expired && askOpen(items as ChatItem[], item) } : null;
+      return item ? { item, shop: state.shops.current, open: item.answer === undefined && !item.expired && askOpen(items, item) } : null;
     },
     // the question's one settlement, which the card and the phone use too
     answer: async ({ laneId }, item, answer, how) => {

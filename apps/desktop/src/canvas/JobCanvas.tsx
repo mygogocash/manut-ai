@@ -1465,7 +1465,7 @@ export function JobCanvas({
       const ran = await getStore().actions.missionRedo(job.id, note);
       settle(ran.outcome === "drafted" ? { ...REDO_IDLE, state: "done" } : { open: true, note, state: "failed", message: t("job.redo.failed", { who, reason: ran.reason }) });
     } catch (e) {
-      const message = e instanceof Error || (typeof e === "object" && e !== null && "message" in e) ? String((e as { message: unknown }).message) : "";
+      const message = e instanceof Error || (typeof e === "object" && e !== null && "message" in e) ? String((e).message) : "";
       settle({ open: true, note, state: "failed", message: message || t("rt.change.refused") });
     }
     setReads((n) => n + 1);

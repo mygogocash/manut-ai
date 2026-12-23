@@ -110,7 +110,7 @@ export function readBlocks(root: ElLike, env: ReadEnv = {}): Block[] {
     const outer = fold;
     if (folded) fold = n.getAttribute("data-fold");
     for (let i = 0; i < n.childNodes.length; i++) {
-      const c = n.childNodes[i]!;
+      const c = n.childNodes[i];
       if (closed && !(isEl(c) && c.tagName.toUpperCase() === "SUMMARY")) continue;
       walk(c);
     }
@@ -119,7 +119,7 @@ export function readBlocks(root: ElLike, env: ReadEnv = {}): Block[] {
   };
 
   for (let i = 0; i < root.childNodes.length; i++) {
-    const c = root.childNodes[i]!;
+    const c = root.childNodes[i];
     flush();
     if (isEl(c)) {
       const own = c.getAttribute("data-row") ?? c.getAttribute("data-kind");
@@ -140,10 +140,10 @@ export function readBlocks(root: ElLike, env: ReadEnv = {}): Block[] {
 export function sameBlocks(prev: readonly Block[], next: readonly Block[]): boolean {
   if (prev.length !== next.length) return false;
   for (let i = 0; i < prev.length; i++) {
-    const a = prev[i]!;
-    const b = next[i]!;
+    const a = prev[i];
+    const b = next[i];
     if (a.key !== b.key || a.text !== b.text || a.fold !== b.fold || a.segs.length !== b.segs.length) return false;
-    for (let j = 0; j < a.segs.length; j++) if (a.segs[j]!.node !== b.segs[j]!.node) return false;
+    for (let j = 0; j < a.segs.length; j++) if (a.segs[j].node !== b.segs[j].node) return false;
   }
   return true;
 }

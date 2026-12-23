@@ -72,7 +72,7 @@ describe("the shared Rust/page mode contract", () => {
 
 describe("attachFromDaemon", () => {
   it("restores the previous implementation's handover fixture and completes its retained partial control without input", async () => {
-    const record = handover.sessions[0]!;
+    const record = handover.sessions[0];
     const snapshot = JSON.parse(new TextDecoder().decode(new Uint8Array(record.modes.bytes))) as TerminalModesSnapshot;
     const term = make();
     const input: string[] = [];

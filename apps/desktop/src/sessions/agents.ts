@@ -75,7 +75,7 @@ const acpRows = new Map<string, AcpRow>();
 export function parseAcpRow(v: unknown): AcpRow | null {
   if (!v || typeof v !== "object") return null;
   const r = v as Record<string, unknown>;
-  const str = (k: string) => (typeof r[k] === "string" && (r[k] as string).length > 0 && (r[k] as string).length <= 200 ? (r[k] as string) : null);
+  const str = (k: string) => (typeof r[k] === "string" && (r[k]).length > 0 && (r[k]).length <= 200 ? (r[k]) : null);
   const id = str("id");
   const label = str("label");
   const program = str("program");
@@ -84,7 +84,7 @@ export function parseAcpRow(v: unknown): AcpRow | null {
   const custom = r.custom === true;
   const install = custom && r.install === "" ? "" : str("install");
   const mark = custom && r.mark === "" ? "" : str("mark");
-  const args = Array.isArray(r.args) && r.args.every((a) => typeof a === "string") ? (r.args as string[]) : null;
+  const args = Array.isArray(r.args) && r.args.every((a) => typeof a === "string") ? (r.args) : null;
   if (!id || !ID.test(id) || !label || !program || !login || install === null || mark === null || !args) return null;
   if (AGENTS.some((a) => a.id === id) || typeof r.continues !== "boolean") return null;
   return { id, label, program, args, login, install, mark, continues: r.continues, ...(custom ? { custom } : {}) };
@@ -482,7 +482,7 @@ export const LAST_LINE_MAX = 160;
 export function lastPrintedLine(lines: readonly string[]): string {
   for (let i = lines.length - 1; i >= 0; i--) {
     // an input prompt's mark before the text (Codex's › and •, Claude's ❯, ⏺ and its ✻ spinner, a quote bar) is not part of what it says
-    const l = lines[i]!.replace(/\s+/g, " ").trim().replace(/^[›❯▌>•⏺✻✶✳✢✽·*]+ /, "");
+    const l = lines[i].replace(/\s+/g, " ").trim().replace(/^[›❯▌>•⏺✻✶✳✢✽·*]+ /, "");
     if (!l || /^[\u2500-\u259f\u2800-\u28ff\s|+\-=_.:>▌❯›•⏺$%#]*$/.test(l)) continue;
     return l.length > LAST_LINE_MAX ? `${l.slice(0, LAST_LINE_MAX - 1)}…` : l;
   }

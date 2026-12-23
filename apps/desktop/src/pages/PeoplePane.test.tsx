@@ -182,7 +182,7 @@ describe("what each role can do", () => {
       ["payments", ["payment_confirmation"]],
     ];
     for (const [id, kinds] of pairs) {
-      const [owner, helper] = rows()[id]!;
+      const [owner, helper] = rows()[id];
       expect(owner, id).toBe(kinds.every((k) => mayDecide("owner", k)) ? "yes" : "no");
       expect(helper, id).toBe(kinds.every((k) => mayDecide("helper", k)) ? "yes" : "asks");
     }
@@ -455,9 +455,9 @@ describe("a helper's own usual hours", () => {
     const reads: string[] = [];
     const onReload = () => reads.push("mine");
     const failed = helperPage(mine({ state: { kind: "unavailable", code: "unreachable", message: "No connection" }, onReload }));
-    (byTestId(failed, "people-mine-retry")[0]!.props.onClick as () => void)();
+    (byTestId(failed, "people-mine-retry")[0].props.onClick as () => void)();
     const waiting = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: false } }, onReload }));
-    (byTestId(waiting, "people-mine-reload")[0]!.props.onClick as () => void)();
+    (byTestId(waiting, "people-mine-reload")[0].props.onClick as () => void)();
     expect(reads).toEqual(["mine", "mine"]);
     // the owner's own retry is not the helper's
     expect(byTestId(failed, "people-retry")).toEqual([]);
@@ -472,7 +472,7 @@ describe("a helper's own usual hours", () => {
     expect(html).toContain("You have not set usual hours.");
     expect(byTestId(ready, "people-mine-save")[0]?.props.disabled).toBe(false);
     expect(byTestId(ready, "people-mine-clear")).toEqual([]);
-    (byTestId(ready, "people-mine-form")[0]!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault: () => {} });
+    (byTestId(ready, "people-mine-form")[0].props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault: () => {} });
     expect(saved).toEqual(["save"]);
     expect(byTestId(helperPage(mine({ from: "18:00", to: "18:00" })), "people-mine-save")[0]?.props.disabled).toBe(true);
     expect(byTestId(helperPage(mine({ from: "18:00", to: "" })), "people-mine-save")[0]?.props.disabled).toBe(true);
@@ -634,7 +634,7 @@ describe("making a change", () => {
     const { fake, sent } = calls({ setAccess: async (shop, helper) => (sent.push({ op: "access", shop }), { helper, sees: { sales: true, chats: false } }) });
     const step = await peopleDo(fake, people(), { what: "access", helper: "helper-mint", access: "chats", on: true });
     expect(sent).toEqual([{ op: "access", shop: SHOP }]);
-    expect(step.data.helpers[0]!.sees).toEqual({ sales: true, chats: false });
+    expect(step.data.helpers[0].sees).toEqual({ sales: true, chats: false });
     expect(step.action).toEqual({ type: "done", notice: "Mint can now see sales and the AI budget." });
     expect(accessNotice("Mint", { sales: true, chats: false }, { sales: false, chats: true })).toBe(
       "Mint can no longer see sales and the AI budget. Mint can now see customer chats and orders.",
@@ -672,7 +672,7 @@ describe("the page, drawn", () => {
     expect(off[0]?.props["aria-label"]).toBe("Mint may set their usual hours");
     const turned: [string, boolean][] = [];
     const press = { stopPropagation: () => {} };
-    (byTestId(props({ onAllowHours: (h, a) => turned.push([h, a]) }), "people-hours-switch")[0]!.props.onClick as (e: typeof press) => void)(press);
+    (byTestId(props({ onAllowHours: (h, a) => turned.push([h, a]) }), "people-hours-switch")[0].props.onClick as (e: typeof press) => void)(press);
     expect(turned).toEqual([["helper-mint", true]]);
     const withHours = people({ helpers: [{ ...mint, mayHours: true, hours: { from: "18:00", to: "22:00" } }] });
     const html = words(view(props({ state: { kind: "ready", value: withHours } })));
@@ -692,11 +692,11 @@ describe("the page, drawn", () => {
     expect(sales.map((s) => [s.props.role, s.props["aria-checked"]])).toEqual([["switch", false], ["switch", true]]);
     expect(chats.map((s) => s.props["aria-checked"])).toEqual([false, false]);
     expect(sales.map((s) => s.props["aria-label"])).toEqual(["Let Mint see sales, the AI budget and the plan", "Let Ice see sales, the AI budget and the plan"]);
-    expect(chats[0]!.props["aria-label"]).toBe("Let Mint see customer chats and orders");
+    expect(chats[0].props["aria-label"]).toBe("Let Mint see customer chats and orders");
     // Each change names only the switch pressed, so the other is never sent from what this window read (CodeRabbit, 4 Dec 2026).
     const press = (el: (typeof sales)[number]) => (el.props.onClick as (e: { stopPropagation: () => void }) => void)({ stopPropagation: () => {} });
-    press(chats[1]!);
-    press(sales[0]!);
+    press(chats[1]);
+    press(sales[0]);
     expect(seen).toEqual([
       ["helper-ice", { access: "chats", on: true }],
       ["helper-mint", { access: "sales", on: true }],
@@ -711,11 +711,11 @@ describe("the page, drawn", () => {
     const helper = (id: string): ShopHelper => ({ ...mint, id, name: id });
     const full = props({ state: { kind: "ready", value: people({ helpers: [mint, helper("ice")], invites: [beam, old] }) } });
     expect(words(view(full))).toContain("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
-    expect(byTestId(full, "people-invite")[0]!.props.disabled).toBe(true);
+    expect(byTestId(full, "people-invite")[0].props.disabled).toBe(true);
     // An invite that ran out holds no place.
     const open = props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, old] }) } });
     expect(words(view(open))).toContain("Helpers are free, up to 3. An invite that waits counts as one.");
-    expect(byTestId(open, "people-invite")[0]!.props.disabled).toBe(false);
+    expect(byTestId(open, "people-invite")[0].props.disabled).toBe(false);
     expect([placesFull(people({ helpers: [mint, helper("a"), helper("b")], invites: [] })), placesFull(people({ helpers: [], invites: [old, old, old] }))]).toEqual([true, false]);
     // A pending invite whose time has passed holds no place either, though the page still has it stored as pending.
     const lapsed = { ...beam, expiresAt: 1 };
@@ -754,7 +754,7 @@ describe("the page, drawn", () => {
     expect(madeHtml).toContain("The invite for Beam is ready.");
     expect(madeHtml).toContain("Send this link to Beam yourself. Manut AI does not send it.");
     expect(madeHtml).toContain("Copy link");
-    const link = byTestId(made, "people-link")[0]!;
+    const link = byTestId(made, "people-link")[0];
     expect([link.props.value, link.props.readOnly]).toEqual(["https://dev.manut.xyz/join/token-beam", true]);
   });
 
@@ -793,7 +793,7 @@ describe("the page, drawn", () => {
 
   it("is not ready to make a link until there is a name and an account the rules accept, and is when there is", () => {
     const make = (name: string, contact: string) =>
-      byTestId(props({ ui: ui({ type: "openInvite" }, { type: "name", text: name }, { type: "contact", text: contact }) }), "people-make")[0]!.props.disabled;
+      byTestId(props({ ui: ui({ type: "openInvite" }, { type: "name", text: name }, { type: "contact", text: contact }) }), "people-make")[0].props.disabled;
     expect([make("", ""), make("Beam", ""), make("", "beam"), make("Beam", "beam"), make("Beam", "beam@example.com")]).toEqual([true, true, true, false, false]);
   });
 
@@ -801,19 +801,19 @@ describe("the page, drawn", () => {
     const onInvite = vi.fn();
     const dispatch = vi.fn();
     const p = props({ ui: ui({ type: "openInvite" }, { type: "name", text: "Beam" }, { type: "contact", text: "beam" }), onInvite, dispatch });
-    const form = byTestId(p, "people-invite-form")[0]!;
+    const form = byTestId(p, "people-invite-form")[0];
     const submit = form.props.onSubmit as (e: { preventDefault(): void }) => void;
     const preventDefault = vi.fn();
     submit({ preventDefault });
     expect([preventDefault.mock.calls.length, onInvite.mock.calls.length]).toEqual([1, 1]);
     // not ready: an Enter in the form sends nothing
     const empty = props({ ui: ui({ type: "openInvite" }), onInvite });
-    (byTestId(empty, "people-invite-form")[0]!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault });
+    (byTestId(empty, "people-invite-form")[0].props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault });
     expect(onInvite).toHaveBeenCalledTimes(1);
     (form.props.onKeyDown as (e: { key: string; preventDefault(): void }) => void)({ key: "Escape", preventDefault });
     expect(dispatch).toHaveBeenCalledWith({ type: "cancel" });
     // typing goes to the page's state
-    (byTestId(p, "people-name")[0]!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "Beam B" } });
+    (byTestId(p, "people-name")[0].props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "Beam B" } });
     expect(dispatch).toHaveBeenCalledWith({ type: "name", text: "Beam B" });
   });
 
@@ -825,9 +825,9 @@ describe("the page, drawn", () => {
     );
     // the question stands in the row: the row's own buttons are not drawn beside it
     expect(byTestId(p, "people-helper")).toHaveLength(0);
-    const keep = byTestId(p, "people-remove-keep")[0]!;
+    const keep = byTestId(p, "people-remove-keep")[0];
     expect(keep.props.autoFocus).toBe(true);
-    expect(byTestId(p, "people-remove-yes")[0]!.props.autoFocus).toBeUndefined();
+    expect(byTestId(p, "people-remove-yes")[0].props.autoFocus).toBeUndefined();
     expect(words(view(props({ ui: ui({ type: "askRemove", helper: "helper-mint" }), shop: "" })))).toContain("Mint can no longer sign in to this workspace.");
   });
 
@@ -835,30 +835,30 @@ describe("the page, drawn", () => {
     const onRemove = vi.fn();
     const dispatch = vi.fn();
     const p = props({ ui: ui({ type: "askRemove", helper: "helper-mint" }), onRemove, dispatch });
-    (byTestId(p, "people-remove-yes")[0]!.props.onClick as () => void)();
+    (byTestId(p, "people-remove-yes")[0].props.onClick as () => void)();
     expect(onRemove).toHaveBeenCalledTimes(1);
-    (byTestId(p, "people-remove-keep")[0]!.props.onClick as () => void)();
+    (byTestId(p, "people-remove-keep")[0].props.onClick as () => void)();
     expect(dispatch).toHaveBeenLastCalledWith({ type: "cancel" });
-    (byTestId(p, "people-remove-question")[0]!.props.onKeyDown as (e: { key: string; preventDefault(): void }) => void)({ key: "Escape", preventDefault: () => {} });
+    (byTestId(p, "people-remove-question")[0].props.onKeyDown as (e: { key: string; preventDefault(): void }) => void)({ key: "Escape", preventDefault: () => {} });
     expect(dispatch).toHaveBeenLastCalledWith({ type: "cancel" });
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
   it("asks nothing and offers nothing while a change is on its way or a question is open", () => {
     const busy = props({ ui: ui({ type: "begin", at: "who" }) });
-    expect([byTestId(busy, "people-remove")[0]!.props.disabled, byTestId(busy, "people-cancel-invite")[0]!.props.disabled, byTestId(busy, "people-invite")[0]!.props.disabled]).toEqual([true, true, true]);
+    expect([byTestId(busy, "people-remove")[0].props.disabled, byTestId(busy, "people-cancel-invite")[0].props.disabled, byTestId(busy, "people-invite")[0].props.disabled]).toEqual([true, true, true]);
     const asking = props({ ui: ui({ type: "askRemove", helper: "helper-mint" }) });
-    expect(byTestId(asking, "people-cancel-invite")[0]!.props.disabled).toBe(true);
-    expect(byTestId(asking, "people-invite")[0]!.props.disabled).toBe(true);
+    expect(byTestId(asking, "people-cancel-invite")[0].props.disabled).toBe(true);
+    expect(byTestId(asking, "people-invite")[0].props.disabled).toBe(true);
     const idle = props();
-    expect([byTestId(idle, "people-remove")[0]!.props.disabled, byTestId(idle, "people-cancel-invite")[0]!.props.disabled]).toEqual([false, false]);
+    expect([byTestId(idle, "people-remove")[0].props.disabled, byTestId(idle, "people-cancel-invite")[0].props.disabled]).toEqual([false, false]);
   });
 
   it("draws Copy link for an invite with a link, says so when it has none, and copies exactly that link", () => {
     const onCopy = vi.fn();
     const p = props({ onCopy, state: { kind: "ready", value: people({ invites: [beam, { ...tum, link: null }] }) } });
     const [copy] = byTestId(p, "people-copy");
-    (copy!.props.onClick as () => void)();
+    (copy.props.onClick as () => void)();
     expect(onCopy).toHaveBeenCalledWith("inv-beam", "https://dev.manut.xyz/join/token-beam");
     expect(byTestId(p, "people-copy")).toHaveLength(1);
     expect(words(view(p))).toContain("The link could not be read. Cancel this invite and make a new one.");
@@ -904,14 +904,14 @@ describe("while you are away, drawn", () => {
 
   it("is not ready until a helper and a day that has not passed are chosen, then sets the cover", () => {
     const onCover = vi.fn();
-    const set = (helper: string, day: string) => byTestId(away({}, { ui: ui({ type: "coverHelper", helper }, { type: "coverDay", day }), onCover }), "people-cover-set")[0]!.props.disabled;
+    const set = (helper: string, day: string) => byTestId(away({}, { ui: ui({ type: "coverHelper", helper }, { type: "coverDay", day }), onCover }), "people-cover-set")[0].props.disabled;
     expect([set("", ""), set("helper-mint", ""), set("", "2026-11-27"), set("helper-mint", "2026-11-23"), set("helper-mint", "2026-11-27")]).toEqual([true, true, true, true, false]);
     const p = away({}, { ui: ui({ type: "coverHelper", helper: "helper-mint" }, { type: "coverDay", day: "2026-11-27" }), onCover });
     const preventDefault = vi.fn();
-    (byTestId(p, "people-cover-form")[0]!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault });
+    (byTestId(p, "people-cover-form")[0].props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault });
     expect(onCover).toHaveBeenCalledTimes(1);
     // the date field's earliest day is today, on this computer
-    expect(byTestId(p, "people-cover-day")[0]!.props.min).toBe("2026-11-24");
+    expect(byTestId(p, "people-cover-day")[0].props.min).toBe("2026-11-24");
   });
 
   it("says who covers and offers to end it, while it is in force, with no form beside it", () => {
@@ -919,7 +919,7 @@ describe("while you are away, drawn", () => {
     const p = away({ away: covering }, { onEndCover });
     expect(words(view(p))).toContain("You are away until Friday 27 November. Mint is covering messages. End cover");
     expect(byTestId(p, "people-cover-form")).toHaveLength(0);
-    (byTestId(p, "people-cover-end")[0]!.props.onClick as () => void)();
+    (byTestId(p, "people-cover-end")[0].props.onClick as () => void)();
     expect(onEndCover).toHaveBeenCalledTimes(1);
   });
 
@@ -968,7 +968,7 @@ describe("when the list cannot be shown", () => {
   it("asks again with Try again", () => {
     const onRetry = vi.fn();
     const p = props({ state: { kind: "unavailable", code: "unavailable", message: "x" }, onRetry });
-    (byTestId(p, "people-retry")[0]!.props.onClick as () => void)();
+    (byTestId(p, "people-retry")[0].props.onClick as () => void)();
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -1091,7 +1091,7 @@ describe("the link code on the page", () => {
       };
       walk(PeopleView({ p: props({ link: { email: false, practice: false, account } }) }));
       expect(found).toHaveLength(1);
-      return found[0]!.key;
+      return found[0].key;
     };
     expect(keyFor("apple:owner-1")).toBe("apple:owner-1");
     expect(keyFor("apple:owner-1")).toBe(keyFor("apple:owner-1"));

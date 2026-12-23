@@ -49,8 +49,8 @@ describe("the first workspace on the connected runtime", () => {
     await rt.connect();
     const sent = api.to("POST", "/v1/shops/first");
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.bearer).toBe("access-1");
-    expect(sent[0]!.body).toEqual({ name: "My workspace", ownerName: "Owner" });
+    expect(sent[0].bearer).toBe("access-1");
+    expect(sent[0].body).toEqual({ name: "My workspace", ownerName: "Owner" });
     const kept = JSON.parse(vault.value ?? "{}") as { shops?: Record<string, { role: string; accessToken: string }> };
     expect(kept.shops?.[MADE_ID]).toMatchObject({ role: "owner", accessToken: MADE_TOKEN });
     expect(await rt.request("shops.list", {})).toEqual({ shops: [{ id: MADE_ID, name: "My workspace", owner: "Owner", role: "owner" }],
@@ -64,7 +64,7 @@ describe("the first workspace on the connected runtime", () => {
     setLang("ja");
     const { api, rt } = setup();
     await rt.connect();
-    expect(api.to("POST", "/v1/shops/first")[0]!.body).toEqual({ name: "マイワークスペース", ownerName: "オーナー" });
+    expect(api.to("POST", "/v1/shops/first")[0].body).toEqual({ name: "マイワークスペース", ownerName: "オーナー" });
   });
 
   it("asks nothing for a person already in a workspace", async () => {

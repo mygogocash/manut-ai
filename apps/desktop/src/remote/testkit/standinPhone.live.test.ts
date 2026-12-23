@@ -52,7 +52,7 @@ describe.skipIf(link === "")("the stand-in phone against a built app", () => {
   it(
     "pairs as a desktop, finds the local door, and times a phone's moves with the window hidden for each mark",
     async () => {
-      const origin = new URL(link.split("#")[0]!).origin;
+      const origin = new URL(link.split("#")[0]).origin;
       const rp = { id: new URL(origin).hostname, origin };
       let address = "";
       const { phone, use } = roadPhone({

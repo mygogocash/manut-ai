@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, type Action, type AppState } from "./store";
+import { initialState, reduce, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import { addUsage, MAX_TURN_CALLS, readModelCall, readUsage, upsertModelCall, usageTokens } from "./usage";
 
@@ -8,7 +8,7 @@ const T0 = 1_800_000_000_000;
 function run(state: AppState, evs: BridgeEvent[]): AppState {
   let s = state;
   evs.forEach((ev, i) => {
-    s = reduce(s, { type: "event", ev, now: T0 + i * 500 } as Action);
+    s = reduce(s, { type: "event", ev, now: T0 + i * 500 });
   });
   return s;
 }
@@ -61,7 +61,7 @@ describe("a chat's turns and what they used", () => {
   it("a turn that reported nothing, or nothing readable, adds nothing and is not called free", () => {
     let s = run(initialState(), turn("buddy"));
     expect(s.chats.buddy.spent).toBeUndefined();
-    s = run(s, turn("buddy", { usage: { cost_satang: -4 } as never }));
+    s = run(s, turn("buddy", { usage: { cost_satang: -4 } }));
     expect(s.chats.buddy.spent).toBeUndefined();
     expect(s.chats.buddy.lastTurn?.usage).toBeUndefined();
   });
@@ -161,11 +161,11 @@ describe("per-call model trace rows (item 247c)", () => {
       { event: "model.call", bot: lane, call_id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 },
       { event: "turn.end", bot: lane, outcome: "done", usage: { input_tokens: 2120, output_tokens: 75 } },
     ]);
-    const act = s.chats[lane]!.items.find((i) => i.kind === "activity");
+    const act = s.chats[lane].items.find((i) => i.kind === "activity");
     expect(act?.kind === "activity" ? act.turn.calls : null).toEqual([
       { id: "msg_1", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 45 },
       { id: "msg_2", model: "claude-sonnet-5-5", input_tokens: 1120, output_tokens: 30 },
     ]);
-    expect(s.chats[lane]!.spent).toEqual({ turns: 1, tokens: 2195 });
+    expect(s.chats[lane].spent).toEqual({ turns: 1, tokens: 2195 });
   });
 });

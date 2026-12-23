@@ -44,13 +44,13 @@ describe("the lanes' projects, read by more than one place", () => {
   it("are not read until the shell answers, and then are", async () => {
     draw("panel");
     expect(seen.panel).toEqual({ projects: [], read: false });
-    await act(async () => answers[0]!(["/code/p"]));
+    await act(async () => answers[0](["/code/p"]));
     expect(seen.panel).toEqual({ projects: ["/code/p"], read: true });
   });
 
   it("start from what another reader already read, while their own read is still out", async () => {
     draw("panel");
-    await act(async () => answers[0]!(["/code/p"]));
+    await act(async () => answers[0](["/code/p"]));
     draw("panel", "terminal");
     // the terminal panel's own read is out, unanswered
     expect(answers.length).toBe(2);
@@ -60,7 +60,7 @@ describe("the lanes' projects, read by more than one place", () => {
   it("drops an answer that comes after its reader was unmounted, so a later reader does not start from it (CodeRabbit on #888)", async () => {
     draw("panel");
     draw();
-    await act(async () => answers[0]!(["/code/removed"]));
+    await act(async () => answers[0](["/code/removed"]));
     draw("later");
     expect(seen.later).toEqual({ projects: [], read: false });
   });

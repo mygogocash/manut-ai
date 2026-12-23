@@ -328,7 +328,7 @@ describe("sending after the session ended, and an unconfirmed send (rules 2, 7)"
         await vi.advanceTimersByTimeAsync(30_000);
       });
       type("Typed after the end");
-      const send = screen.getByTestId("chat-send") as HTMLButtonElement;
+      const send = screen.getByTestId<HTMLButtonElement>("chat-send");
       expect(send.disabled).toBe(true);
       await act(async () => {
         fireEvent.submit(screen.getByTestId("chat-composer"));

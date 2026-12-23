@@ -266,10 +266,10 @@ describe("reconcileOp (#1153 UX B02)", () => {
     const onCheckStatus = vi.fn();
     const rows = needRows(state, 1_500_000, null, onReview, onCheckStatus);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.restricted).toBeUndefined();
-    expect(rows[0]!.uncertain).toBe("Outcome unconfirmed · Check status before trying again");
-    expect(rows[0]!.review).toBeUndefined();
-    expect(rows[0]!.checkStatus).toBeDefined();
+    expect(rows[0].restricted).toBeUndefined();
+    expect(rows[0].uncertain).toBe("Outcome unconfirmed · Check status before trying again");
+    expect(rows[0].review).toBeUndefined();
+    expect(rows[0].checkStatus).toBeDefined();
 
     const html = renderToStaticMarkup(createElement(NeedsView, { rows }));
     expect(html).toContain('data-testid="needs-check-status"');
@@ -277,7 +277,7 @@ describe("reconcileOp (#1153 UX B02)", () => {
     expect(html).not.toContain('data-testid="needs-restricted"');
     expect(html).not.toContain('data-testid="needs-review"');
 
-    rows[0]!.checkStatus!();
+    rows[0].checkStatus!();
     expect(onCheckStatus).toHaveBeenCalledWith("kami", item);
     expect(onReview).not.toHaveBeenCalled();
   });

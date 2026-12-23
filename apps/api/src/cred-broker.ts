@@ -22,7 +22,7 @@ export async function readConnectionSecret(
     }),
   );
   if (!response.ok) throw new Error(`broker_${response.status}`);
-  const payload = (await response.json()) as { refreshToken?: string };
+  const payload = await response.json<{ refreshToken?: string }>();
   if (!payload.refreshToken) throw new Error("broker_empty");
   return payload.refreshToken;
 }

@@ -125,8 +125,8 @@ export function KeySheetView(p: KeySheetViewProps) {
 function trapTab(e: ReactKeyboardEvent<HTMLElement>): void {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>("input, button:not([disabled])")];
   if (!items.length) return e.preventDefault();
-  const first = items[0]!;
-  const last = items[items.length - 1]!;
+  const first = items[0];
+  const last = items[items.length - 1];
   const at = document.activeElement;
   if (e.shiftKey ? at === first : at === last) {
     e.preventDefault();

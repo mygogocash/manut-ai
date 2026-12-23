@@ -139,7 +139,7 @@ describe("switching shops under the app's store", () => {
     vi.spyOn(runtime, "request").mockImplementation(((op: string, params: unknown) => {
       if (op === "shops.switch") order.push("shops.switch");
       return request(op as never, params as never);
-    }) as never);
+    }));
     let settled = false;
     setForwarder({
       forward: async () => false,

@@ -143,7 +143,7 @@ function Confirm(p: DeleteAccountViewProps & { step: Extract<DeleteStep, { kind:
   useEffect(() => {
     if (misnamed) first.current?.focus();
   }, [misnamed]);
-  const title = owned.length === 0 ? t("acct.confirmHelper") : owned.length === 1 ? t("acct.confirmOwner", { shop: owned[0]!.name }) : t("acct.confirmOwnerMany");
+  const title = owned.length === 0 ? t("acct.confirmHelper") : owned.length === 1 ? t("acct.confirmOwner", { shop: owned[0].name }) : t("acct.confirmOwnerMany");
   return (
     <form
       className="st-del-dialog"

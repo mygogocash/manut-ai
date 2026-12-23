@@ -177,7 +177,7 @@ describe("the keys the palette teaches", () => {
   });
 
   it("ends on a foot that says what Return does, what Esc does and which key opens the palette (the person's own)", () => {
-    const foot = /<div class="pal-foot" data-testid="palette-foot">(.*?)<\/div><\/div><\/div>$/.exec(draw())![1]!;
+    const foot = /<div class="pal-foot" data-testid="palette-foot">(.*?)<\/div><\/div><\/div>$/.exec(draw())![1];
     expect(foot).toMatch(/<kbd class="kcap">Return<\/kbd><\/span>opens the marked row/);
     expect(foot).toMatch(/<kbd class="kcap">Esc<\/kbd><\/span>closes/);
     expect(foot).toMatch(/data-testid="palette-foot-key"><span class="kcaps"[^>]*><kbd class="kcap">⌘<\/kbd><kbd class="kcap">K<\/kbd><\/span>opens this menu from any screen/);

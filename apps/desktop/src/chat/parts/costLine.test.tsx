@@ -3,7 +3,7 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Activity from "../activity/Activity.slot";
-import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
+import { initialState, reduce, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent, TurnUsage } from "../../lib/protocol";
 import { CostLine } from "./Header";
 import { spentWords, usageWords } from "./costWords";
@@ -58,7 +58,7 @@ describe("a turn's activity line", () => {
       { event: "tool.end", bot, tool_id: "t1", name: "terminal", ok: true, ms: 400 },
       { event: "turn.end", bot, outcome, ...(outcome === "error" ? { error: "overloaded" } : {}), ...(usage ? { usage } : {}) },
     ];
-    evs.forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 1000 } as Action)));
+    evs.forEach((ev, i) => (s = reduce(s, { type: "event", ev, now: T0 + i * 1000 })));
     return s.chats[bot].items.find((i): i is ActivityItem => i.kind === "activity")!;
   };
   const line = (item: ActivityItem) => {

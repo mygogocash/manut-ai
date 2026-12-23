@@ -91,7 +91,7 @@ function sameClock(a: string, b: string, nowMs: number): boolean {
  *  it is not translated; the word "time" is. */
 export function zoneName(zone: string, nowMs = Date.now()): string {
   const [area, ...rest] = zone.split("/");
-  const city = rest.length > 0 && area !== "Etc" ? rest[rest.length - 1]!.replace(/_/g, " ") : "";
+  const city = rest.length > 0 && area !== "Etc" ? rest[rest.length - 1].replace(/_/g, " ") : "";
   if (city) return t("zone.city", { place: city });
   if (zone.toUpperCase() === "UTC") return "UTC";
   const fmt = getZoneFormatter(zone, "shortOffset");

@@ -183,7 +183,7 @@ describe("Settings › Storage", () => {
     // The chat with its messages, oldest first.
     const threads = within(copy).getByTestId("offline-threads");
     expect(threads.textContent).toContain("Restock jasmine rice");
-    expect(threads.textContent!.indexOf("low on rice")).toBeLessThan(threads.textContent!.indexOf("drafted an order"));
+    expect(threads.textContent.indexOf("low on rice")).toBeLessThan(threads.textContent.indexOf("drafted an order"));
     // Nothing to act with: no box to type in, no option, and Close is its only button.
     expect(copy.querySelectorAll("input, textarea, select, form, a[href]")).toHaveLength(0);
     expect(within(copy).getAllByRole("button").map((b) => b.textContent)).toEqual([w.close]);

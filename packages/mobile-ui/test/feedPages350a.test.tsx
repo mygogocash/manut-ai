@@ -46,10 +46,11 @@ const readsOf = (client: ReturnType<typeof cloudClient>) =>
 describe("the phone's feed read follows next", () => {
   it("drops the last workspace's feed when the next one reads none (CodeRabbit on #766)", async () => {
     const { client } = feedRoutes(1);
+    const initialProps: { ws: typeof OWNER; words: typeof WORDS | null } = { ws: OWNER, words: WORDS };
     const hook = renderHook(
       ({ ws, words }: { ws: typeof OWNER; words: typeof WORDS | null }) =>
         useWorkspaceReads({ client, workspace: ws, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: words, reason: "r" }),
-      { initialProps: { ws: OWNER, words: WORDS as typeof WORDS | null } },
+      { initialProps },
     );
     await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
     hook.rerender({ ws: { ...OWNER, id: "t_other" }, words: null });
@@ -97,7 +98,7 @@ describe("the phone's feed read follows next", () => {
 
 describe("the feed card shows the post the brief opens to", () => {
   const s = phoneStrings();
-  const posts = [1, 2, 3, 4, 5].map((n) => ({ id: `p${n}`, kind: "job.done", member: "manut", at: 1_000 - n, count: null, hours: null, percent: null, opens: null, text: null }) as FeedPost).concat([
+  const posts = [1, 2, 3, 4, 5].map((n): FeedPost => ({ id: `p${n}`, kind: "job.done", member: "manut", at: 1_000 - n, count: null, hours: null, percent: null, opens: null, text: null })).concat([
     { id: "sum1", kind: "summary", member: "manut", at: 1, count: null, hours: null, percent: null, opens: null, text: "Yesterday went well." },
   ]);
   const draw = (pinned?: string) =>

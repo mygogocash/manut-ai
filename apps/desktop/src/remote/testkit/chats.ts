@@ -75,7 +75,7 @@ export class FakeChats implements ChatSources {
   }
 
   #settle(chat: string, ask: string, patch: Partial<SourceApproval> & Partial<SourceQuestion>): void {
-    this.update(chat, (items) => items.map((i) => (i.kind !== "message" && i.id === ask ? ({ ...i, ...patch, open: false } as SourceItem) : i)));
+    this.update(chat, (items) => items.map((i) => (i.kind !== "message" && i.id === ask ? ({ ...i, ...patch, open: false }) : i)));
   }
 
   readonly actions: MacActions = {

@@ -223,7 +223,7 @@ describe("the page's socket over the shell's", () => {
     }
     expect(opened).toHaveLength(2);
     expect(JSON.parse(decoder.decode(opened[0]))).toEqual(request);
-    expect(opened[1]!.every((b) => b === 5) && opened[1]!.length === DEFAULT_MAX_MESSAGE_BYTES).toBe(true);
+    expect(opened[1].every((b) => b === 5) && opened[1].length === DEFAULT_MAX_MESSAGE_BYTES).toBe(true);
     // the machine's answer with a chunk of its own, frame by frame as the shell hears them
     const answer = { id: 7, ok: true, data: chunk, total: MOVE_CHUNK };
     for (const frame of await machine.seal(encoder.encode(JSON.stringify(answer)))) s.hear({ t: "binary", data: toBase64(frame) });

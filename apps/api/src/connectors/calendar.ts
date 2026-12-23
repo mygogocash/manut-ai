@@ -47,7 +47,7 @@ function eventShape(payload: unknown): CalendarEvent {
     description: typeof root.description === "string" ? root.description : "",
     start: startTime,
     end: endTime,
-    timeZone: typeof start?.timeZone === "string" ? (start.timeZone as string) : "UTC",
+    timeZone: typeof start?.timeZone === "string" ? (start.timeZone) : "UTC",
     status: typeof root.status === "string" ? root.status : "confirmed",
     ...(typeof root.recurringEventId === "string" ? { recurringEventId: root.recurringEventId } : {}),
     htmlLink: typeof root.htmlLink === "string" ? root.htmlLink : "",

@@ -593,7 +593,7 @@ describe("Settings › Workflows", () => {
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });
         expect(words(html)).not.toMatch(/wf\.hook\./);
         expect(words(html)).toContain(t("wf.hook.starts.github"));
-        const unreadable = draw({ files: hookFiles, allowed: allowedHooks, hooks: { [ID]: { ...hooks[ID]!, kept: true } }, relayHooks: [ID], unreadableHooks: [ID] });
+        const unreadable = draw({ files: hookFiles, allowed: allowedHooks, hooks: { [ID]: { ...hooks[ID], kept: true } }, relayHooks: [ID], unreadableHooks: [ID] });
         expect(words(unreadable)).not.toMatch(/wf\.hook\./);
         expect(words(unreadable)).toContain(t("wf.hook.unreadable.stripe"));
       }

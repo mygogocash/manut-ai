@@ -47,9 +47,9 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
 const byTestId = (p: OwnerCodeViewProps, id: string) => drawn(OwnerCodeView(p)).filter((e) => e.props["data-testid"] === id);
-const stateOf = (p: OwnerCodeViewProps) => byTestId(p, "people-code")[0]!.props["data-state"];
+const stateOf = (p: OwnerCodeViewProps) => byTestId(p, "people-code")[0].props["data-state"];
 /** Presses the button with this test id, as a click would. */
-const press = (p: OwnerCodeViewProps, id: string) => (byTestId(p, id)[0]!.props.onClick as () => void)();
+const press = (p: OwnerCodeViewProps, id: string) => (byTestId(p, id)[0].props.onClick as () => void)();
 
 beforeEach(() => setLang("en"));
 afterEach(() => {
@@ -96,8 +96,8 @@ describe("the section before a code is asked for", () => {
     const asking = props({ state: { kind: "asking" } });
     expect(words(view(asking))).toContain("Getting your code…");
     // one request at a time: the button does not take a second press
-    expect(byTestId(asking, "people-code-ask")[0]!.props.disabled).toBe(true);
-    expect(byTestId(p, "people-code-ask")[0]!.props.disabled).toBe(false);
+    expect(byTestId(asking, "people-code-ask")[0].props.disabled).toBe(true);
+    expect(byTestId(p, "people-code-ask")[0].props.disabled).toBe(false);
     expect(stateOf(asking)).toBe("asking");
   });
 });
@@ -199,7 +199,7 @@ describe("the code once its time has come", () => {
     const html = view(p);
     expect(html).not.toMatch(/K7M|9QXA/i);
     expect(stateOf(p)).toBe("ended");
-    expect(byTestId(p, "people-code-ended")[0]!.props.role).toBe("status");
+    expect(byTestId(p, "people-code-ended")[0].props.role).toBe("status");
     expect(byTestId(p, "people-code-lead")).toEqual([]);
     expect(words(html)).toContain("Get a new code");
     expect(byTestId(p, "people-code-ask")).toHaveLength(1);
@@ -218,8 +218,8 @@ describe("when the code could not be made", () => {
       const p = props({ state: { kind: "failed", code, message } });
       const alert = byTestId(p, "people-code-error");
       expect(alert, code).toHaveLength(1);
-      expect(alert[0]!.props.role, code).toBe("alert");
-      expect(alert[0]!.props["data-code"], code).toBe(code);
+      expect(alert[0].props.role, code).toBe("alert");
+      expect(alert[0].props["data-code"], code).toBe(code);
       expect(words(view(p)), code).toContain(expected);
       expect(byTestId(p, "people-code-ask"), code).toHaveLength(1);
       expect(byTestId(p, "people-code-value"), code).toEqual([]);

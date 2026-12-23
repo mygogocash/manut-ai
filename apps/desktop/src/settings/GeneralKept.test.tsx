@@ -177,7 +177,7 @@ describe("Settings › General, used", () => {
   );
 
   it("clears the reason and says Saved when the next try is kept", async () => {
-    const p = PREFS[0]![1]();
+    const p = PREFS[0][1]();
     await refusing(p.change);
     expect(whyOf(p.id)?.textContent).toBe(WHY);
     await p.change();

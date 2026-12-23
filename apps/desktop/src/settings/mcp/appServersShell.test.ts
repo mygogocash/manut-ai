@@ -55,8 +55,8 @@ describe("reading the shell's list", () => {
       servers: [{ ...SERVER, name: "" }, { ...SERVER, kind: "other" }, null, 7, { ...SERVER, args: ["ok", 5, null], secrets: [{ kept: true }, { name: "A", kept: "yes" }, null] }],
     });
     expect(list.servers).toHaveLength(1);
-    expect(list.servers[0]!.args).toEqual(["ok"]);
-    expect(list.servers[0]!.secrets).toEqual([{ name: "A", kept: false }]);
+    expect(list.servers[0].args).toEqual(["ok"]);
+    expect(list.servers[0].secrets).toEqual([{ name: "A", kept: false }]);
   });
 
   it("reads a malformed answer as a build that keeps no list, and an unreadable file or a keychain that did not answer as it says", () => {
@@ -130,9 +130,9 @@ describe("the desktop shell's four commands", () => {
   });
 
   it("answers a check refusal as one, and never repeats bridge error text", async () => {
-    const refused = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject({ field: "address", why: "plain_http" })) as never }));
+    const refused = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject({ field: "address", why: "plain_http" })) }));
     expect(await refused.check(draft())).toEqual({ ok: false, refusal: { field: "address", why: "plain_http" } });
-    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) as never }));
+    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) }));
     const out = await broken.check(draft());
     expect(out).toEqual({ ok: false, refusal: { field: "form", why: "failed" } });
     expect(JSON.stringify(out)).not.toContain(SECRET);
@@ -141,7 +141,7 @@ describe("the desktop shell's four commands", () => {
   it("answers a refusal as one, and anything else the bridge says as the plain did-not-work", async () => {
     const { shell } = seen();
     expect(await shell.remove("shop-db")).toEqual({ ok: false, refusal: { field: "form", why: "keychain" } });
-    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) as never }));
+    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) }));
     const out = await broken.save(draft());
     expect(out).toEqual({ ok: false, refusal: { field: "form", why: "failed" } });
     expect(JSON.stringify(out)).not.toContain(SECRET);
@@ -165,10 +165,10 @@ describe("the browser stand-in", () => {
     expect(kept.ok && kept.list.servers[0]).toMatchObject({ args: ["--other"], secrets: [{ name: "SHOP_KEY", kept: true }] });
     await shell.switch("shop-db", false);
     const off = await shell.list();
-    expect(off.ok && off.list.servers[0]!.on).toBe(false);
+    expect(off.ok && off.list.servers[0].on).toBe(false);
     // a change keeps the switch as it was
     const again = await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] }));
-    expect(again.ok && again.list.servers[0]!.on).toBe(false);
+    expect(again.ok && again.list.servers[0].on).toBe(false);
     const removed = await shell.remove("shop-db");
     expect(removed.ok && removed.list.servers).toEqual([]);
     expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["save", "save", "switch", "list", "save", "remove"]);
@@ -209,8 +209,8 @@ describe("the browser stand-in", () => {
     const { g, shell } = fresh();
     await shell.save(draft());
     await shell.save(draft({ name: "shop-api" }));
-    g.__manutAppServers!.list.servers[0] = { ...g.__manutAppServers!.list.servers[0]!, withheld: "agent_folder", heldIn: "/Users/fon" };
-    g.__manutAppServers!.list.servers[1] = { ...g.__manutAppServers!.list.servers[1]!, withheld: "agent_folder", heldIn: "/Users/fon/shop" };
+    g.__manutAppServers!.list.servers[0] = { ...g.__manutAppServers!.list.servers[0], withheld: "agent_folder", heldIn: "/Users/fon" };
+    g.__manutAppServers!.list.servers[1] = { ...g.__manutAppServers!.list.servers[1], withheld: "agent_folder", heldIn: "/Users/fon/shop" };
     expect(await shell.forgetFolder("/nowhere")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
     const out = await shell.forgetFolder("/Users/fon");
     expect(out.ok && out.list.servers.map((s) => [s.name, s.withheld, s.heldIn])).toEqual([["shop-db", undefined, undefined], ["shop-api", "agent_folder", "/Users/fon/shop"]]);
@@ -262,7 +262,7 @@ describe("the browser stand-in", () => {
     expect(g.__manutAppServers!.list.servers).toEqual([]);
     // the token itself is saved under that name, and a program's variable of that name is not a header
     const token = await shell.save(draft({ ...address, bearer: true, secrets: [{ name: "", value: "tok.en" }] }));
-    expect(token.ok && token.list.servers[0]!.secrets).toEqual([{ name: "bearer", kept: true }]);
+    expect(token.ok && token.list.servers[0].secrets).toEqual([{ name: "bearer", kept: true }]);
     const variable = await shell.save(draft({ name: "shop-db", secrets: [{ name: "bearer", value: "v" }] }));
     expect(variable.ok).toBe(true);
   });
@@ -272,12 +272,12 @@ describe("the browser stand-in", () => {
   it("refuses a change whose digest is not the server's now, and gives the server a new digest at each save", async () => {
     const { g, shell } = fresh();
     const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
-    const first = added.ok ? added.list.servers[0]!.digest : "";
+    const first = added.ok ? added.list.servers[0].digest : "";
     expect(first).toMatch(/^[0-9a-f]{64}$/);
     const loaded = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
     // another window saves the server
     const elsewhere = await shell.save(edit(g, { args: ["--elsewhere"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
-    expect(elsewhere.ok && elsewhere.list.servers[0]!.digest).not.toBe(first);
+    expect(elsewhere.ok && elsewhere.list.servers[0].digest).not.toBe(first);
     const before = structuredClone(g.__manutAppServers!.list);
     expect(await shell.save(loaded)).toEqual({ ok: false, refusal: { field: "form", why: "list_changed" } });
     expect(g.__manutAppServers!.list).toEqual(before);
@@ -299,7 +299,7 @@ describe("the browser stand-in", () => {
     const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
     const loaded = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
     const changed = await other.save(edit(g, { args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
-    expect(changed.ok && added.ok && changed.list.servers[0]!.digest).not.toBe(added.ok && added.list.servers[0]!.digest);
+    expect(changed.ok && added.ok && changed.list.servers[0].digest).not.toBe(added.ok && added.list.servers[0].digest);
     expect(await shell.save(loaded)).toEqual({ ok: false, refusal: { field: "form", why: "list_changed" } });
   });
 

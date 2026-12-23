@@ -80,7 +80,7 @@ export function BringPicker({ rows, onPick, onClose }: { rows: (query: string) =
           onChange={(e) => setQuery(e.target.value)}
           onBlur={(e) => {
             // a click on a row keeps the list (the row takes it); leaving it anywhere else closes it
-            if (!pop.current?.contains(e.relatedTarget as Node | null)) onClose();
+            if (!pop.current?.contains(e.relatedTarget)) onClose();
           }}
           onKeyDown={(e) => {
             if (composing(e)) return;

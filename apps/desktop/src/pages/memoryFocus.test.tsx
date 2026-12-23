@@ -69,7 +69,7 @@ describe("the focus when a fact is forgotten", () => {
     await draw([...PAIR, fact("k1", "Open until 8 pm")]);
     const near = factNear("f2");
     expect(near).toBe("f1");
-    await draw([PAIR[0]!, fact("k1", "Open until 8 pm")]);
+    await draw([PAIR[0], fact("k1", "Open until 8 pm")]);
     focusAfterForget(near);
     expect(focusedFact()).toBeUndefined();
     await nextFrame();
@@ -167,12 +167,12 @@ describe("the focus on a fact the team keeps but does not use (item 378)", () =>
     await draw(LIST);
     expect(factNear("n1")).toBe("n2");
     expect(factNear("n2")).toBe("n1");
-    await draw([LIST[0]!, LIST[2]!]);
+    await draw([LIST[0], LIST[2]]);
     focusAfterForget("n2");
     await nextFrame();
     expect(focusedFact()).toBe("n2");
     expect(focusedTestId()).toBe("fact-not-used");
-    await draw([LIST[0]!, LIST[2]!]);
+    await draw([LIST[0], LIST[2]]);
     expect(factNear("n2")).toBe("k1");
   });
 });

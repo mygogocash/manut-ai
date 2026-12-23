@@ -55,7 +55,7 @@ function stand(listing: SimListing | null = LISTING) {
 /** Opens the card and lets its first listing come, as the person's press does. */
 async function opened(s: ReturnType<typeof stand>) {
   draw(s.remote);
-  byId(draw(s.remote), "machine-simulators-toggle")[0]!.props.onClick();
+  byId(draw(s.remote), "machine-simulators-toggle")[0].props.onClick();
   draw(s.remote);
   // The card stays mounted for the rest of the test (its `here` mark must stay true); the effects end when the test does.
   stops.push(...hooks.effects.map((run) => run()).filter((c) => typeof c === "function") as (() => void)[]);
@@ -70,7 +70,7 @@ it("is offered only with Work, and asks the machine for nothing until the card i
   s.state.allowed = true;
   const nodes = draw(s.remote);
   expect(byId(nodes, "machine-simulators")).toHaveLength(1);
-  expect(byId(nodes, "machine-simulators-toggle")[0]!.props["aria-expanded"]).toBe(false);
+  expect(byId(nodes, "machine-simulators-toggle")[0].props["aria-expanded"]).toBe(false);
   expect(s.remote.listSimulators).not.toHaveBeenCalled();
 });
 
@@ -100,25 +100,25 @@ it("starts a device through the machine and offers nothing until a listing asked
   const s = stand();
   const { nodes, cleanup } = await opened(s);
   cleanup();
-  const start = byId(nodes, "machine-simulator-start")[0]!;
+  const start = byId(nodes, "machine-simulator-start")[0];
   let release!: () => void;
   s.remote.powerSimulator.mockImplementation(() => new Promise<unknown>((r) => { release = () => { r({ t: "done" }); }; }));
   const pending = start.props.onClick();
   await flush();
-  expect(byId(draw(s.remote), "machine-simulator-start")[0]!.props.disabled).toBe(true);
+  expect(byId(draw(s.remote), "machine-simulator-start")[0].props.disabled).toBe(true);
   release();
   await pending;
   await flush();
   expect(s.remote.powerSimulator).toHaveBeenCalledWith(PIXEL, "boot");
   expect(s.remote.listSimulators).toHaveBeenCalledTimes(2);
-  expect(byId(draw(s.remote), "machine-simulator-start")[0]!.props.disabled).toBe(false);
+  expect(byId(draw(s.remote), "machine-simulator-start")[0].props.disabled).toBe(false);
 });
 
 it("shows an iPhone screen as pictures only", async () => {
   const s = stand(withOn());
   const { nodes, cleanup } = await opened(s);
   cleanup();
-  await byId(nodes, "machine-simulator-show")[0]!.props.onClick();
+  await byId(nodes, "machine-simulator-show")[0].props.onClick();
   await flush();
   const screen = draw(s.remote).find((n) => n.type === PreviewScreen)!;
   expect(s.remote.openSimulator).toHaveBeenCalledWith(IPHONE);
@@ -129,7 +129,7 @@ it("shows an Android screen with control, and checks typing before anything is s
   const s = stand(withOn());
   const { nodes, cleanup } = await opened(s);
   cleanup();
-  await byId(nodes, "machine-simulator-show")[1]!.props.onClick();
+  await byId(nodes, "machine-simulator-show")[1].props.onClick();
   await flush();
   const screen = draw(s.remote).find((n) => n.type === PreviewScreen)!;
   expect(s.remote.openSimulator).toHaveBeenCalledWith(PIXEL);
@@ -145,7 +145,7 @@ it("says so when a screen cannot open", async () => {
   s.remote.openSimulator.mockResolvedValue(null);
   const { nodes, cleanup } = await opened(s);
   cleanup();
-  await byId(nodes, "machine-simulator-show")[0]!.props.onClick();
+  await byId(nodes, "machine-simulator-show")[0].props.onClick();
   await flush();
   expect(draw(s.remote).find((n) => n.props.role === "alert")?.props.children).toContain("could not open");
 });
@@ -157,7 +157,7 @@ it("keeps a screen that closed itself after a failure on show until the person c
   const s = stand(withOn());
   const { nodes, cleanup } = await opened(s);
   cleanup();
-  await byId(nodes, "machine-simulator-show")[0]!.props.onClick();
+  await byId(nodes, "machine-simulator-show")[0].props.onClick();
   await flush();
   // The picture screen closes its preview when a picture fails, and says so; a later redraw must not take the message away.
   await s.preview.close();

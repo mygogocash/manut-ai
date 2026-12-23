@@ -90,9 +90,9 @@ describe("ReviewNotesBatchView (UX E04, #1118)", () => {
 
     // Focus first remove button and click -> focus moves cleanly to second remove button before unmounting.
     const removes = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="review-note-remove"]')];
-    removes[0]!.focus();
+    removes[0].focus();
     await act(async () => {
-      removes[0]!.click();
+      removes[0].click();
     });
     expect(onRemove).toHaveBeenCalledWith("n1");
     expect(document.activeElement).toBe(removes[1]);
@@ -151,7 +151,7 @@ describe("ReviewNotesBatchView (UX E04, #1118)", () => {
     const resolveButtons = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="review-note-resolve"]')];
     expect(resolveButtons.length).toBeGreaterThanOrEqual(1);
     await act(async () => {
-      resolveButtons[resolveButtons.length - 1]!.click();
+      resolveButtons[resolveButtons.length - 1].click();
     });
     expect(onResolve).toHaveBeenCalledWith("m2");
   });

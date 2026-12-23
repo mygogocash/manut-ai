@@ -747,7 +747,7 @@ export class BuddyChat {
     if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (files.length === 0) return null;
     if (files.length > 1) throw new OpError("one_file", t("rt.chat.oneFile"));
-    const file = held.get(files[0] as string);
+    const file = held.get(files[0]);
     if (!file) throw new OpError("file_gone", t("rt.chat.fileGone"));
     return file;
   }

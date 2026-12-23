@@ -49,7 +49,7 @@ describe("deleting the account", () => {
     const { api, session } = setup();
     api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [], left: [{ id: "pilot:b", name: "Khao Hom" }] } });
     expect(await session.deleteAccount([])).toEqual({ kind: "deleted", shops: [], left: [{ id: "pilot:b", name: "Khao Hom" }] });
-    expect(api.calls[0]!.body).toEqual({ owned: [] });
+    expect(api.calls[0].body).toEqual({ owned: [] });
   });
 
   it("keeps the session for every answer that is not a deletion, so the person can press again", async () => {
@@ -66,7 +66,7 @@ describe("deleting the account", () => {
     ] as const;
     for (const [answer, read] of answers) {
       const { api, vault, session } = setup();
-      api.on("POST", "/v1/account/deletion", answer as never);
+      api.on("POST", "/v1/account/deletion", answer);
       expect(await session.deleteAccount(OWNED), JSON.stringify(answer)).toEqual(read);
       expect(session.state.kind).toBe("signed_in");
       expect(vault.value).not.toBeNull();
@@ -96,7 +96,7 @@ describe("the Sign in with Apple authorization code", () => {
     api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(1) });
     await session.load();
     expect((await session.signIn(IDENTITY, NONCE, " c1a2.0.code ")).kind).toBe("signed_in");
-    expect(api.calls[0]!.body).toEqual({ provider: "apple", identityToken: IDENTITY, nonce: NONCE, deviceId: "device-9",
+    expect(api.calls[0].body).toEqual({ provider: "apple", identityToken: IDENTITY, nonce: NONCE, deviceId: "device-9",
       authorizationCode: "c1a2.0.code" });
     expect(vault.value).not.toContain("c1a2");
   });
@@ -109,6 +109,6 @@ describe("the Sign in with Apple authorization code", () => {
     expect((await session.signIn(IDENTITY, NONCE, "not a code")).kind).toBe("signed_out");
     expect(api.calls).toEqual([]);
     await session.signIn(IDENTITY, NONCE);
-    expect(api.calls[0]!.body).not.toHaveProperty("authorizationCode");
+    expect(api.calls[0].body).not.toHaveProperty("authorizationCode");
   });
 });

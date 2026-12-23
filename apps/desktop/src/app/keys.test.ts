@@ -663,7 +663,7 @@ describe("AltGr is never a Ctrl+Alt shortcut (item 99, CodeRabbit's finding on P
     expect(matches(c("KeyK", { ctrl: true }), withAltGr(press("k", "KeyK", { ctrlKey: true })))).toBe(true);
     expect(matches(c("KeyK", { alt: true }), withAltGr(press("k", "KeyK", { altKey: true })))).toBe(true);
     // a key that types nothing with AltGr is still the chord's: the lane keys' Ctrl+Alt+Shift and an arrow off macOS
-    const lane = defaultKeys(false)["lane-next"][0]!;
+    const lane = defaultKeys(false)["lane-next"][0];
     expect(matches(lane, withAltGr(press("ArrowDown", "ArrowDown", { ctrlKey: true, altKey: true, shiftKey: true })))).toBe(true);
     expect(matches(c("F8", { ctrl: true, alt: true }), withAltGr(press("F8", "F8", { ctrlKey: true, altKey: true })))).toBe(true);
     expect(matches(c("Enter", { ctrl: true, alt: true }), withAltGr(press("Enter", "Enter", { ctrlKey: true, altKey: true })))).toBe(true);

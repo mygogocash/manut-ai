@@ -261,12 +261,12 @@ describe("RouteStatusBar pre-send readiness and draft retention (UX G03, #1112)"
 
     // Workspace 2 settles first (key missing); then workspace 1 settles late (key present) and must be ignored.
     await act(async () => {
-      resolves[1]!({ openai: false, anthropic: false });
+      resolves[1]({ openai: false, anthropic: false });
     });
     expect(text("route-readiness")).toBe("Setup needed");
 
     await act(async () => {
-      resolves[0]!({ openai: true, anthropic: false });
+      resolves[0]({ openai: true, anthropic: false });
     });
     expect(text("route-readiness")).toBe("Setup needed");
   });

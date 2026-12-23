@@ -92,8 +92,8 @@ export function makeChatFinder(deps: FindDeps): ChatFinder {
       let bestIdx = -1;
       let bestDist = Infinity;
       for (let i = 0; i < matches.length; i++) {
-        const m = matches[i]!;
-        if (blocks[m.block]!.key !== key) continue;
+        const m = matches[i];
+        if (blocks[m.block].key !== key) continue;
         if (m.start === targetStart) return i;
         const dist = Math.abs(m.start - targetStart);
         if (dist < bestDist) {

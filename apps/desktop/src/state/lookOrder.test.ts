@@ -47,9 +47,9 @@ describe("answers that come in another order than they were sent", () => {
     const first = store.actions.renameBot("ton", "One");
     const second = store.actions.renameBot("ton", "Two");
     await tick();
-    gates[1]!();
+    gates[1]();
     await second;
-    gates[0]!();
+    gates[0]();
     await first;
     expect(store.getState().bots.find((b) => b.name === "ton")?.display_name).toBe("Two");
   });
@@ -59,9 +59,9 @@ describe("answers that come in another order than they were sent", () => {
     const first = store.actions.setAvatar("ton", "one");
     const second = store.actions.setAvatar("ton", "two");
     await tick();
-    gates[1]!();
+    gates[1]();
     await second;
-    gates[0]!();
+    gates[0]();
     await first;
     expect(store.getState().bots.find((b) => b.name === "ton")?.avatar_rev).toBe(2);
   });
@@ -76,7 +76,7 @@ describe("a picture prepared while the shop shown changed", () => {
     expect(calls).toHaveLength(0);
     const fresh = store.actions.setAvatar("ton", "one", store.actions.shopMark());
     await tick();
-    gates[0]!();
+    gates[0]();
     await fresh;
     expect(calls).toHaveLength(1);
   });

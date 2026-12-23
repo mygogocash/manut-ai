@@ -102,7 +102,7 @@ describe("with the phone's voice", () => {
     act(() => engine.hear("order flowers for Friday"));
     expect(screen.getByTestId("home-composer").textContent).toContain("order flowers for Friday");
     fireEvent.click(screen.getByTestId("home-composer"));
-    const first = (await screen.findByLabelText(s.mac.firstMessage)) as HTMLTextAreaElement;
+    const first = await screen.findByLabelText<HTMLTextAreaElement>(s.mac.firstMessage);
     expect(first.value).toBe("order flowers for Friday");
     expect(engine.listening()).toBe(false);
     expect(sent.filter((message) => message.t === "send" || message.t === "start")).toEqual([]);

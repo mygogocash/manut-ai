@@ -73,7 +73,7 @@ function createMockBufferLine(descriptor: {
     isWrapped: false,
     getCell(x: number) {
       const cell = cells[x];
-      if (!cell) return undefined as never;
+      if (!cell) return undefined;
       return {
         getChars: () => cell.chars,
         getWidth: () => cell.width,
@@ -113,7 +113,7 @@ function createMockBufferLine(descriptor: {
       }
       return result;
     },
-  } as unknown as IBufferLine;
+  };
 }
 
 function createBufferLineArray(

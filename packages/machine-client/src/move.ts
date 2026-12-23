@@ -140,7 +140,7 @@ export function readMovePlan(value: unknown): MovePlan | null {
     if (!l || !shown(l.path, 1024) || !["repository", "lane", "link", "special", "name"].includes(String(l.why))) return null;
     leftOut.push({ path: l.path, why: l.why as MoveLeftOut["why"] });
   }
-  return { v: 1, name: p.name, current: p.current as string, branches, remote: p.remote as string | null, patch: { bytes: patch.bytes, sha256: patch.sha256, files: patchFiles }, files, held, leftOut, submodules: p.submodules };
+  return { v: 1, name: p.name, current: p.current, branches, remote: p.remote, patch: { bytes: patch.bytes, sha256: patch.sha256, files: patchFiles }, files, held, leftOut, submodules: p.submodules };
 }
 
 export function readMoveList(value: unknown): MoveList | null {

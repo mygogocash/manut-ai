@@ -641,8 +641,8 @@ describe("Memory's doubts over the API (item 237w)", () => {
     expect(picked.overruled).toMatchObject({ id: six, status: "overruled", disputes: null });
     const sent = api.to("POST", "/v1/memory/pick");
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.body).toEqual({ id: eight });
-    expect(sent[0]!.bearer).toBe(OWNER_A);
+    expect(sent[0].body).toEqual({ id: eight });
+    expect(sent[0].bearer).toBe(OWNER_A);
   });
 
   it("refuses a pick at a workspace the person only helps at with nothing sent, and says the API's refusal", async () => {

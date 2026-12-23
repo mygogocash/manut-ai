@@ -25,7 +25,7 @@ const ARTIFACT = { id: "art-1", title: "Menu", kind: "html", bytes: PAGE.length,
 function fakeStorage(): Storage {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k),
-    clear: () => m.clear(), key: () => null, length: 0 } as Storage;
+    clear: () => m.clear(), key: () => null, length: 0 };
 }
 
 async function opened() {

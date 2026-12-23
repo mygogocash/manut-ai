@@ -25,8 +25,6 @@ export type Combined = { code: string; areas: string[] };
 export type Problem = { problem: string };
 
 type Read = (path: string) => string;
-type Program = ReturnType<typeof parseAst>;
-type Statement = Program["body"][number];
 
 /** The source text of `area`'s one object, when the file is the plain shape: type-only imports and one exported const
  *  named `name` whose value is an object of string words. */
@@ -38,7 +36,7 @@ function areaObject(area: string, name: string, read: Read): string | Problem {
     return { problem: `${area} could not be read` };
   }
   let object: string | undefined;
-  for (const node of parseAst(source, { lang: "ts" }, area).body as Statement[]) {
+  for (const node of parseAst(source, { lang: "ts" }, area).body) {
     if (node.type === "ImportDeclaration" && node.importKind === "type") continue;
     const declaration = node.type === "ExportNamedDeclaration" ? node.declaration : null;
     const only = declaration?.type === "VariableDeclaration" && declaration.kind === "const" && declaration.declarations.length === 1 ? declaration.declarations[0] : null;
@@ -66,7 +64,7 @@ export function combine(file: string, read: Read): Combined | Problem | null {
   const source = read(file);
   const edits: { start: number; end: number; text: string }[] = [];
   const areas: string[] = [];
-  for (const node of parseAst(source, { lang: "ts" }, file).body as Statement[]) {
+  for (const node of parseAst(source, { lang: "ts" }, file).body) {
     if (node.type !== "ImportDeclaration" || node.importKind === "type") continue;
     const from = node.source.value;
     if (!from.startsWith(`./${lang}/`)) continue;

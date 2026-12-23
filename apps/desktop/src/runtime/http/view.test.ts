@@ -316,7 +316,7 @@ describe("schedules as automations", () => {
 describe("a team routine's last run on the Automations page (item 237t)", () => {
   const routine = (lastRun: TeamRoutine["lastRun"]): TeamRoutine => ({ id: "rt-1", name: "Morning brief", action: "brief", member: "ton", when: "Every day at 08:00", timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger: { kind: "daily", at: "08:00" }, allowance: null, allowable: false, allowanceOffer: false, lastRun });
   const last = (lastRun: TeamRoutine["lastRun"]) => {
-    const row = automationRows(snap({ schedules: [], routines: [routine(lastRun)] }))[0]!;
+    const row = automationRows(snap({ schedules: [], routines: [routine(lastRun)] }))[0];
     return [row.last_run_at, row.last_status];
   };
 
@@ -370,8 +370,8 @@ describe("a team routine's last run on the Automations page (item 237t)", () => 
       next_run_at: null,
       last_progress: { sent: 2, total: 3 },
     });
-    expect(rows[0]!.recent_runs).toHaveLength(10);
+    expect(rows[0].recent_runs).toHaveLength(10);
     expect(rows[1]).toMatchObject({ paused: true, paused_reason: "member_removed" });
-    expect(rows[1]!.paused_with_everyone).toBeUndefined();
+    expect(rows[1].paused_with_everyone).toBeUndefined();
   });
 });

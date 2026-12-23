@@ -34,7 +34,7 @@ export function MoveOutView({ file, ask, moved, why, busy, onStart, onRename, on
   if (movedList.length > 0)
     return (
       <p className="mut" role="status" data-testid="kit-move-done">
-        {movedList.length === 1 ? t("kit.move.done", { name: movedList[0]! }) : t("kit.move.doneMany", { n: movedList.length, names: movedList.join(", ") })}
+        {movedList.length === 1 ? t("kit.move.done", { name: movedList[0] }) : t("kit.move.doneMany", { n: movedList.length, names: movedList.join(", ") })}
       </p>
     );
   const items = ask ? askItems(ask) : [];

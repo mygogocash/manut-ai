@@ -92,7 +92,7 @@ it("moves the project exactly as it was shown: one passkey on the machine bound 
     const opens = s.sent.filter((m) => m.step === "open");
     expect(opens).toHaveLength(2);
     expect(opens[0]).toEqual({ t: "move_in", step: "open", digest, folder: "~/Developer/shop-copy" });
-    expect(Object.keys(opens[1]!)).toContain("passkey");
+    expect(Object.keys(opens[1])).toContain("passkey");
     expect(steps(s.sent)[0]).toBe("open");
     expect(steps(s.sent).slice(-2)).toEqual(["finish", "end"]);
     expect(s.sent.find((m) => m.step === "plan")).toMatchObject({ plan: JSON.parse(JSON.stringify(read.list.plan)), bundle: { bytes: 5000 } });
@@ -101,7 +101,7 @@ it("moves the project exactly as it was shown: one passkey on the machine bound 
     expect(progress.at(-1)).toBe(sent);
     // the machine's passkey sheet said what it was for, once; this Mac asked for none
     expect(s.keyring.signed).toHaveLength(1);
-    expect(s.keyring.signed[0]!.reason).toContain("copy a project onto");
+    expect(s.keyring.signed[0].reason).toContain("copy a project onto");
     // this Mac let go of its own staging folder and nothing else, and its project is what it was
     expect(l.fake.forgotten).toEqual(l.fake.made);
     expect(l.moves.open).toBe(0);

@@ -1,5 +1,5 @@
 import type { WindowBridge } from "./bridge";
-import { decodeReceipt, type Action, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
+import { decodeReceipt, type Action, type Intent, type Receipt, type Refusal, type Result, type Snapshot } from "./protocol";
 import type { ViewState } from "./viewClient";
 
 // How a lane window asks main for one thing (items 163g and 163h): one action as one checked intent with an id of its own, run to its receipt.
@@ -100,7 +100,7 @@ export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
           const queued = await client.send(intent);
           let receipt: Receipt;
           if (queued.ok) receipt = queued.value.state === "pending" ? await finish(intent, queued.value) : queued.value;
-          else receipt = { kind: "receipt", operationId: intent.operationId, identity: intent.seen as SnapshotIdentity, state: "refused", reason: queued.reason };
+          else receipt = { kind: "receipt", operationId: intent.operationId, identity: intent.seen, state: "refused", reason: queued.reason };
           if (receipt.state === "accepted") return { kind: "done" };
           if (receipt.state === "refused") {
             // nothing was carried out, so making the intent again against a view read again is safe, and a refusal that is not about an older

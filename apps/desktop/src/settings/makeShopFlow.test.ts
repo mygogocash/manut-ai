@@ -12,7 +12,7 @@ function maker(...answers: ({ shop: ShopRow; teamWaits?: true } | { code: string
   const m: ShopMaker = {
     make: vi.fn(async (shop: NewShop) => {
       asked.push(shop);
-      const next = answers.length > 1 ? answers.shift()! : answers[0]!;
+      const next = answers.length > 1 ? answers.shift()! : answers[0];
       if ("code" in next) throw next;
       return next;
     }),

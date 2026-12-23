@@ -281,7 +281,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     const at = m.list.servers.findIndex((s) => s.name === draft.name);
     if (draft.adding && at >= 0) return { err: refuse("name", "listed") };
     if (!draft.adding && at < 0) return { err: refuse("form", "not_listed") };
-    if (!draft.adding && draft.digest !== digestOf(m.list.servers[at]!)) return { err: refuse("form", "list_changed") };
+    if (!draft.adding && draft.digest !== digestOf(m.list.servers[at])) return { err: refuse("form", "list_changed") };
     if (draft.kind === "program") {
       if (!draft.program) return { err: refuse("program", "empty") };
     } else {
@@ -294,7 +294,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
       if (reserved >= 0) return { err: refuse("secrets", "header_reserved", String(reserved + 1)) };
     }
-    const old = at >= 0 ? m.list.servers[at]! : null;
+    const old = at >= 0 ? m.list.servers[at] : null;
     const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
     const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
     // A server changed outside the app or saved by an earlier version keeps no value: the shell's would be sealed to another entry. The
@@ -302,7 +302,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     const unsealed = old?.withheld === "changed" || old?.withheld === "earlier";
     for (const [i, s] of draft.secrets.entries()) {
       if (s.value !== "") continue;
-      if (!keptBefore.includes(names[i]!)) return { err: refuse("secrets", "value_missing", String(i + 1)) };
+      if (!keptBefore.includes(names[i])) return { err: refuse("secrets", "value_missing", String(i + 1)) };
       if (operation === "save" && unsealed) return { err: refuse("secrets", "value_again", String(i + 1)) };
     }
     return { err: null, at, old, names, keptBefore };

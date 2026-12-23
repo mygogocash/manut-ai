@@ -95,7 +95,7 @@ export function stripJsonc(text: string): string {
   const src = text.replace(/^﻿/, "");
   let out = "";
   for (let i = 0; i < src.length; ) {
-    const c = src[i]!;
+    const c = src[i];
     if (c === '"') {
       let j = i + 1;
       while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
@@ -111,7 +111,7 @@ export function stripJsonc(text: string): string {
     } else if (c === ",") {
       // a trailing comma: only space stands between it and the brace or bracket that closes
       let j = i + 1;
-      while (j < src.length && /\s/.test(src[j]!)) j++;
+      while (j < src.length && /\s/.test(src[j])) j++;
       if (src[j] !== "}" && src[j] !== "]") out += c;
       i++;
     } else {

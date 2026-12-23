@@ -108,7 +108,7 @@ function parseSeen(text: string | null): Map<string, string[]> {
     if (!isObj(file) || file.v !== 1 || !isObj(file.shops)) return new Map();
     for (const [shop, list] of Object.entries(file.shops)) {
       if (!Array.isArray(list) || !list.every((x) => typeof x === "string")) return new Map();
-      seen.set(shop, (list as string[]).slice(-KEEP_IDS));
+      seen.set(shop, (list).slice(-KEEP_IDS));
     }
     return seen;
   } catch {

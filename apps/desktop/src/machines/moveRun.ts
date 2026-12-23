@@ -80,4 +80,4 @@ const WHY: Record<string, Key> = {
 
 /** The words for a reason a move did not happen: the machine's own short code, or `move.why.other` for one this build does not know.
  *  A machine chooses the code, so `constructor` and `__proto__` are as unknown as any other word: only the table's own names count. */
-export const whyKey = (code: string): Key => (Object.prototype.hasOwnProperty.call(WHY, code) ? WHY[code]! : "move.why.other");
+export const whyKey = (code: string): Key => (Object.prototype.hasOwnProperty.call(WHY, code) ? WHY[code] : "move.why.other");

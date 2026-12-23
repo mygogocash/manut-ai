@@ -15,7 +15,7 @@ export function newLinkId(random: (b: Uint8Array<ArrayBuffer>) => Uint8Array = (
   const bytes = random(new Uint8Array(LINK_ID_LEN));
   let out = "";
   // 256 is a multiple of 32: each byte's low five bits are uniform
-  for (let i = 0; i < LINK_ID_LEN; i++) out += ALPHABET[bytes[i]! & 31];
+  for (let i = 0; i < LINK_ID_LEN; i++) out += ALPHABET[bytes[i] & 31];
   return out;
 }
 
@@ -28,7 +28,7 @@ export const termLinkUrl = (id: string): string => `manut://terminal/${id}`;
 export function parseTermLink(url: string | null | undefined): string | null {
   if (typeof url !== "string") return null;
   const m = LINK.exec(url.trim());
-  return m ? m[1]! : null;
+  return m ? m[1] : null;
 }
 
 /** The terminal links in plain text, with where each sits. Upper case in the id is not a link (ids are lower case). */
@@ -40,7 +40,7 @@ export function findTermLinks(text: string): { url: string; id: string; start: n
     const id = parseTermLink(m[0]);
     if (!id) continue;
     // a letter or digit right before it makes it part of another word
-    if (m.index > 0 && /[a-z0-9]/i.test(text[m.index - 1]!)) continue;
+    if (m.index > 0 && /[a-z0-9]/i.test(text[m.index - 1])) continue;
     out.push({ url: m[0], id, start: m.index, end: m.index + m[0].length });
   }
   return out;

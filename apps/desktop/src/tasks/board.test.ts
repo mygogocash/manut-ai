@@ -301,7 +301,7 @@ describe("other hosts, read only (item 100b)", () => {
       otherRemote: async () => azure,
       otherBoard: async () => ({ ...azure, items: [pull(31, { title: "Read the total ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789" })], more: false, at: 1 }),
     } as unknown as TaskHost;
-    const b = await new MaskingTaskHost(inner).otherBoard!("/b/az");
+    const b = await new MaskingTaskHost(inner).otherBoard("/b/az");
     expect(b?.items[0].title).not.toContain("ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789");
   });
 });

@@ -436,7 +436,7 @@ async function contextOf(request: Request, env: Env, people: People = "refused")
     }),
   );
   if (!verify.ok) return null;
-  const result = (await verify.json()) as { ok?: boolean; tenant?: string };
+  const result = await verify.json<{ ok?: boolean; tenant?: string }>();
   if (!result.ok || !result.tenant) return null;
   if (people === "refused" && REFUSED_PERSON.test(result.tenant)) return null;
   return { tenant: result.tenant, operator: false };
@@ -589,7 +589,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
   try {
     const response = await authCall(env, "/flags");
     if (!response.ok) return defaults;
-    const dynamic = (await response.json()) as Partial<Record<keyof FeatureFlags, unknown>>;
+    const dynamic = await response.json<Partial<Record<keyof FeatureFlags, unknown>>>();
     return {
       officeCloud: typeof dynamic.officeCloud === "boolean" ? dynamic.officeCloud : defaults.officeCloud,
       officeRoutines:
@@ -618,7 +618,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
 async function tenantConsent(env: Env, tenant: string): Promise<boolean> {
   const response = await tenantCall(env, tenant, `/consent?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) return false;
-  const record = (await response.json()) as { cloudWork?: boolean };
+  const record = await response.json<{ cloudWork?: boolean }>();
   return record.cloudWork === true;
 }
 
@@ -1134,7 +1134,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: Record<string, unknown>;
         try {
-          body = (await request.json()) as Record<string, unknown>;
+          body = await request.json<Record<string, unknown>>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1156,7 +1156,7 @@ export default {
       if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
       let body: Record<string, unknown>;
       try {
-        body = (await request.json()) as Record<string, unknown>;
+        body = await request.json<Record<string, unknown>>();
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
@@ -1177,7 +1177,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: Record<string, unknown>;
         try {
-          body = (await request.json()) as Record<string, unknown>;
+          body = await request.json<Record<string, unknown>>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1267,12 +1267,12 @@ export default {
         new Request(`https://cred/connections/${encodeURIComponent(connectionId)}`, { headers }),
       );
       if (!metaResp.ok) return json(await metaResp.json().catch(() => ({ error: "connection_unavailable" })), metaResp.status);
-      const meta = (await metaResp.json()) as {
+      const meta = await metaResp.json<{
         provider?: unknown;
         accountId?: unknown;
         resourceIds?: unknown;
         allowsActions?: unknown;
-      };
+      }>();
       if (meta.provider !== "linear") return json({ error: "wrong_provider" }, 400);
       if (typeof meta.accountId !== "string" || !meta.accountId) {
         return json({ error: "connection_unavailable" }, 500);
@@ -1354,7 +1354,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: { enabled?: unknown };
         try {
-          body = (await request.json()) as typeof body;
+          body = await request.json<typeof body>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1412,7 +1412,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: Record<string, unknown>;
         try {
-          body = (await request.json()) as Record<string, unknown>;
+          body = await request.json<Record<string, unknown>>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1528,7 +1528,7 @@ export default {
         }
         let parsed: Record<string, unknown>;
         try {
-          parsed = (await request.json()) as Record<string, unknown>;
+          parsed = await request.json<Record<string, unknown>>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1646,7 +1646,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let dispatchBody: { grantRevision?: unknown };
         try {
-          dispatchBody = (await request.json()) as typeof dispatchBody;
+          dispatchBody = await request.json<typeof dispatchBody>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -1716,7 +1716,7 @@ export default {
                   }),
                 }),
               );
-              const verdict = (await check.json().catch(() => null)) as unknown;
+              const verdict: unknown = await check.json().catch(() => null);
               if (!check.ok) return json(verdict, check.status);
             }
           }
@@ -1933,7 +1933,7 @@ export default {
       if (request.method === "PUT") {
         let body: TaskRecordJSON;
         try {
-          body = (await request.json()) as TaskRecordJSON;
+          body = await request.json<TaskRecordJSON>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -2032,7 +2032,7 @@ export default {
       if (!idempotencyKey) return json({ error: "idempotency_key_required" }, 400);
       let body: TaskRecordJSON;
       try {
-        body = (await request.json()) as TaskRecordJSON;
+        body = await request.json<TaskRecordJSON>();
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
@@ -2132,7 +2132,7 @@ export default {
       if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
       let body: { id?: unknown; name?: unknown; timezone?: unknown; ownerTenant?: unknown };
       try {
-        body = (await request.json()) as typeof body;
+        body = await request.json<typeof body>();
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
@@ -2295,7 +2295,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: { tenant?: unknown; role?: unknown };
         try {
-          body = (await request.json()) as typeof body;
+          body = await request.json<typeof body>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -2324,7 +2324,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: { tenant?: unknown; role?: unknown; status?: unknown };
         try {
-          body = (await request.json()) as typeof body;
+          body = await request.json<typeof body>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -2407,7 +2407,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: { tenant?: unknown };
         try {
-          body = (await request.json()) as typeof body;
+          body = await request.json<typeof body>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }
@@ -2418,7 +2418,7 @@ export default {
             body: JSON.stringify(body),
           }),
         );
-        const revoked = (await response.json().catch(() => null)) as unknown;
+        const revoked: unknown = await response.json().catch(() => null);
         if (response.ok && typeof body.tenant === "string") {
           await authCall(env, "/memberships-remove", {
             method: "POST",
@@ -2576,7 +2576,7 @@ export default {
       if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
       let body: { template?: unknown; name?: unknown; id?: unknown; ownerTenant?: unknown };
       try {
-        body = (await request.json()) as typeof body;
+        body = await request.json<typeof body>();
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
@@ -2629,7 +2629,7 @@ export default {
         if (tooLarge(request)) return json({ error: "body_too_large" }, 413);
         let body: Record<string, unknown>;
         try {
-          body = (await request.json()) as Record<string, unknown>;
+          body = await request.json<Record<string, unknown>>();
         } catch {
           return json({ error: "invalid_json" }, 400);
         }

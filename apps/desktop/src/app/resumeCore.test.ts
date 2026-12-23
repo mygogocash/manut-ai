@@ -7,7 +7,7 @@ import type { CoreSessions } from "../sessions/sessionTable.gen";
 
 const f = vi.hoisted(() => ({
   restore: vi.fn(), getState: vi.fn(),
-  resumed: Promise.resolve() as Promise<void>,
+  resumed: Promise.resolve(),
   list: [] as Record<string, unknown>[],
   waiting: new Set<string>(),
 }));
@@ -87,7 +87,7 @@ describe("the boot reads the list from the core", () => {
     expect(f.restore).not.toHaveBeenCalled();
     await booting;
     expect(f.restore).toHaveBeenCalledOnce();
-    const [sessions, manual, at] = f.restore.mock.calls[0]!;
+    const [sessions, manual, at] = f.restore.mock.calls[0];
     expect((sessions as SavedSession[]).map((s) => s.id)).toEqual(["s1", "s2"]);
     expect([manual, at]).toEqual([false, 5]);
     expect(kept()).toMatchObject({ view: "session", session: "s1" });
@@ -102,7 +102,7 @@ describe("the boot reads the list from the core", () => {
     expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false, 3);
     await settle();
     expect(c.saves).toHaveLength(1);
-    expect(c.saves[0]!.list.map((s) => s.id)).toEqual(["s1"]);
+    expect(c.saves[0].list.map((s) => s.id)).toEqual(["s1"]);
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE, bot: "kami", panelOpen: true, view: "session", session: "s1" });
     // a snapshot whose list has not changed sends nothing more to the core
     boot.saveResumeNow();
@@ -232,8 +232,8 @@ describe("the boot reads the list from the core", () => {
     flushResume();
     await settle();
     expect(c.saves).toHaveLength(1);
-    expect(c.saves[0]!.list.find((s) => s.id === "s2")).toBeDefined();
-    expect(c.saves[0]!.list.find((s) => s.id === "s2")?.queued).toBeUndefined();
+    expect(c.saves[0].list.find((s) => s.id === "s2")).toBeDefined();
+    expect(c.saves[0].list.find((s) => s.id === "s2")?.queued).toBeUndefined();
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
 });

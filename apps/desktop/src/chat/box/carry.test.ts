@@ -249,7 +249,7 @@ describe("kept by chat", () => {
 
   it("remembers every shop whose context a chat took in, so its own chips carry them on (item 121)", () => {
     // shop a's chat, brought into a coding chat and sent there
-    tookIn("agent:s1", [thread("a1", { shop: "a" } as never)]);
+    tookIn("agent:s1", [thread("a1", { shop: "a" })]);
     expect(throughOf("agent:s1")).toEqual(["a"]);
     expect(withThrough("agent:s1", { account: "claude:work" })).toEqual({ account: "claude:work", through: ["a"] });
     // that coding chat's context, brought into another coding chat, carries shop a on

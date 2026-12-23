@@ -27,7 +27,7 @@ function textOf(node: ReactNode): string {
 function fenceOf(node: unknown): string | null {
   const code = (node as { children?: { tagName?: string; properties?: { className?: unknown } }[] } | undefined)?.children?.[0];
   if (code?.tagName !== "code") return null;
-  const names = Array.isArray(code.properties?.className) ? (code.properties!.className as unknown[]) : [];
+  const names = Array.isArray(code.properties?.className) ? (code.properties.className as unknown[]) : [];
   const lang = names.map(String).find((c) => c.startsWith("language-"));
   return lang ? lang.slice("language-".length) : null;
 }

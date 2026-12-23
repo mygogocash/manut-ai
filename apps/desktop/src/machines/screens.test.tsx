@@ -30,7 +30,7 @@ function draw(view: () => ReactNode) { hooks.index = 0; return elements(view());
 function byId(nodes: Element[], id: string) {
   const found = nodes.filter((e) => e.props["data-testid"] === id);
   expect(found, id).toHaveLength(1);
-  return found[0]!;
+  return found[0];
 }
 const event = { preventDefault() {} };
 beforeEach(() => { hooks.values = []; hooks.index = 0; });
@@ -191,7 +191,7 @@ it("pairing starts only from its code form and offers the shell's key from a del
 // Picking by role (item 278f, docs/multi-machine.md part 14): the chip says why a machine was picked, a machine kept for other projects is greyed with its role,
 // and a start the machine refuses for its role says so in words and sends the person back to the pick.
 const formView = (s: Awaited<ReturnType<typeof clientFixture>>, target = "freest") => () => NewMachineThreadForm({ machines: s.machines, initial: { agent: "claude", target, folder: null }, close: vi.fn() });
-const optionOf = (nodes: Element[], value: string) => nodes.filter((e) => e.type === "option" && e.props.value === value)[0]!;
+const optionOf = (nodes: Element[], value: string) => nodes.filter((e) => e.type === "option" && e.props.value === value)[0];
 
 it("says on the chip that the machine was picked because it is kept for the project", async () => {
   const s = await clientFixture();

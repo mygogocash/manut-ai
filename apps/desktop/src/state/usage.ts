@@ -76,9 +76,9 @@ export function upsertModelCall(calls: readonly ModelCall[] | undefined, call: M
   const at = prev.findIndex((c) => c.id === call.id);
   if (at >= 0) {
     const merged: ModelCall = {
-      ...prev[at]!,
+      ...prev[at],
       ...call,
-      ...(call.model === undefined && prev[at]!.model !== undefined ? { model: prev[at]!.model } : {}),
+      ...(call.model === undefined && prev[at].model !== undefined ? { model: prev[at].model } : {}),
     };
     const next = prev.slice();
     next[at] = merged;

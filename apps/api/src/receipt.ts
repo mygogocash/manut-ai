@@ -78,6 +78,6 @@ export async function receiptRead(request: Request, url: URL, env: PeopleEnv & T
     await response.body?.cancel();
     return json({ error: "receipt_unavailable" }, 503);
   }
-  const { receipt } = (await response.json()) as { receipt: ReceiptRead };
+  const { receipt } = await response.json<{ receipt: ReceiptRead }>();
   return json({ receipt });
 }

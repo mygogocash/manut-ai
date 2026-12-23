@@ -383,7 +383,7 @@ describe("a merge asked from the owner's view carries the view's mark, and the a
     expect(ok.get()).toMatchObject({ at: "ask" });
     // the developer's ask carries no mark, the owner's carries the view's
     expect(asked().map((c) => c.mark)).toEqual([undefined, MARK]);
-    expect("mark" in asked()[0]!).toBe(false);
+    expect("mark" in asked()[0]).toBe(false);
     ok.close();
   });
 

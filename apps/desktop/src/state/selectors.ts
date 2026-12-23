@@ -86,13 +86,13 @@ function ownerForAsk(index: AskIndex, limitMs: number): number | undefined {
     let hi = activities.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (activities[mid]!.startedAt <= limitMs) lo = mid + 1;
+      if (activities[mid].startedAt <= limitMs) lo = mid + 1;
       else hi = mid;
     }
-    return lo > 0 ? activities[lo - 1]!.owner : undefined;
+    return lo > 0 ? activities[lo - 1].owner : undefined;
   }
   for (let k = activities.length - 1; k >= 0; k--) {
-    if (activities[k]!.startedAt <= limitMs) return activities[k]!.owner;
+    if (activities[k].startedAt <= limitMs) return activities[k].owner;
   }
   return undefined;
 }

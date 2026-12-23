@@ -35,7 +35,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 function pressRetry(page: ReactNode): void {
   const [banner] = drawn(page).filter((e) => e.props.testId === "team-load-error");
   expect(banner, "the error banner").toBeDefined();
-  const retry = banner!.props.action as ReactElement<{ onClick: () => void; testId: string }> | undefined;
+  const retry = banner.props.action as ReactElement<{ onClick: () => void; testId: string }> | undefined;
   expect(retry?.props.testId, "Try again in the banner's action").toBe("team-retry");
   retry!.props.onClick();
 }
@@ -407,11 +407,11 @@ describe("a member's menu", () => {
     ];
     const view = TeamView({ members: [member({ menu })], menu: "nam", onMenu, pause: ready() });
     const [held] = drawn(view).filter((e) => e.props["data-testid"] === "team-menu-pause-nam");
-    (held!.props.onClick as () => void)();
+    (held.props.onClick as () => void)();
     expect(run).not.toHaveBeenCalled();
     expect(onMenu).not.toHaveBeenCalled();
     const [message] = drawn(view).filter((e) => e.props["data-testid"] === "team-menu-new-nam");
-    (message!.props.onClick as () => void)();
+    (message.props.onClick as () => void)();
     expect(onMenu).toHaveBeenCalledWith(null);
     expect(run).toHaveBeenCalledTimes(1);
   });

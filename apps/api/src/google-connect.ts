@@ -312,7 +312,7 @@ async function callback(request: Request, url: URL, env: GoogleRouteEnv, config:
   }
   const replaced = Array.isArray(stored.body.replaced) ? stored.body.replaced.filter((one) => typeof one === "string") : [];
   await appendAudit(env, shop, { actor, action: "google.connected", subject: { connectionId: id,
-    ...(replaced[0] ? { previousConnectionId: replaced[0] as string } : {}) }, outcome: "ok" });
+    ...(replaced[0] ? { previousConnectionId: replaced[0] } : {}) }, outcome: "ok" });
   return page(200, "Google is connected", [
     "Ton can now put each month's books in a sheet in your Google Drive. Ton asks you first, every time.",
     "You can close this window and go back to Manut AI.",

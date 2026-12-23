@@ -48,7 +48,7 @@ describe("a program waiting to be let in", () => {
   });
 
   it("reads No longer open when its call is gone, with Close and no Let in", () => {
-    const html = renderToString(<McpCardsView cards={[{ ...CURSOR, gone: true } as McpCard]} onAnswer={noop} onDismiss={noop} />);
+    const html = renderToString(<McpCardsView cards={[{ ...CURSOR, gone: true }]} onAnswer={noop} onDismiss={noop} />);
     expect(words(html)).toContain("No longer open: the program gave up, or ten minutes passed.");
     expect(html).toContain('data-testid="tm-dismiss"');
     expect(html).not.toContain('data-testid="tm-yes"');

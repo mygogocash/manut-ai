@@ -256,7 +256,7 @@ describe("snooze until a picked time, or until it finishes (item 94)", () => {
     expect(pickedTime("2026-11-25", "09:00", NOW)).toBeNull();
     // a date that does not exist, or a malformed field
     expect(pickedTime("2027-02-31", "09:00", NOW)).toBeNull();
-    for (const [d, tm] of [["", "09:00"], ["2026-11-27", ""], ["27/11/2026", "09:00"], ["2026-11-27", "9:00"], ["2026-11-27", "25:00"]]) expect(pickedTime(d!, tm!, NOW), `${d} ${tm}`).toBeNull();
+    for (const [d, tm] of [["", "09:00"], ["2026-11-27", ""], ["27/11/2026", "09:00"], ["2026-11-27", "9:00"], ["2026-11-27", "25:00"]]) expect(pickedTime(d, tm, NOW), `${d} ${tm}`).toBeNull();
   });
 
   it("is snoozed while its turn runs and back once it ends", () => {
@@ -301,7 +301,7 @@ describe("settling by itself (item 94)", () => {
       { key: "a", action: { do: "autoSettle", why: "quiet", days: 3 } },
       { key: "c", action: { do: "autoSettle", why: "quiet", days: 3 } },
     ]);
-    const marks = applyRow({}, "a", due[0]!.action, NOW);
+    const marks = applyRow({}, "a", due[0].action, NOW);
     expect(marks.a).toEqual({ settled: true, why: "quiet", days: 3 });
     expect(placeOf(marks.a, false, NOW)).toBe("settled");
   });

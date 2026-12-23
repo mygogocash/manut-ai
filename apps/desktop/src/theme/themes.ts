@@ -145,7 +145,7 @@ const TEXT_MIN = 4.5;
  *  reads at 4.5 to 1 on every band (the brand's sits about 38 percent of the way). */
 function derivedMuted(ink: string, grounds: readonly string[]): string {
   for (let t = 0.38; t > 0; t -= 0.01) {
-    const c = mix(ink, grounds[0]!, t);
+    const c = mix(ink, grounds[0], t);
     if (grounds.every((g) => contrast(c, g) >= TEXT_MIN)) return c;
   }
   return ink;
@@ -266,7 +266,7 @@ export function raised(full: FullColors): Partial<FullColors> {
 
 /** One rule's declarations: only listed tokens, only `#rrggbb` values. */
 const decls = (values: Partial<FullColors>): string =>
-  THEME_TOKENS.filter((tk) => typeof values[tk] === "string" && OPAQUE_HEX.test(values[tk]!))
+  THEME_TOKENS.filter((tk) => typeof values[tk] === "string" && OPAQUE_HEX.test(values[tk]))
     .map((tk) => `  ${tk}: ${values[tk]};`)
     .join("\n");
 

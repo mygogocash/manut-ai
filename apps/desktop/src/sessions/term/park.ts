@@ -149,7 +149,7 @@ function readBuffer(b: RawBuffer | undefined): BufferExtra | null {
   const a = b?.savedCurAttrData;
   if (!b || !a || typeof b.savedX !== "number" || typeof b.savedY !== "number" || typeof b.ybase !== "number") return null;
   if (typeof a.fg !== "number" || typeof a.bg !== "number" || !b.tabs || typeof b.tabs !== "object") return null;
-  const tabs = Object.keys(b.tabs as object)
+  const tabs = Object.keys(b.tabs)
     .filter((k) => (b.tabs as Record<string, unknown>)[k])
     .map(Number);
   return { savedX: b.savedX, savedRow: b.savedY - b.ybase, savedFg: a.fg, savedBg: a.bg, savedCharset: b.savedCharset, tabs };

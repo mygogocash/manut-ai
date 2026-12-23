@@ -137,7 +137,7 @@ export function parseChoices(raw: string | null | undefined): AgentChoices {
       return o && typeof o.id === "string" && o.id && typeof o.label === "string" ? [{ id: o.id.slice(0, 200), label: o.label.slice(0, 200) }] : [];
     });
     const es = (Array.isArray(efforts) ? efforts : []).filter((e): e is string => typeof e === "string" && !!e).map((e) => e.slice(0, 40));
-    out[agent as AgentId] = { models: ms.slice(0, MAX_MODELS), efforts: es.slice(0, 12) };
+    out[agent] = { models: ms.slice(0, MAX_MODELS), efforts: es.slice(0, 12) };
   }
   return out;
 }

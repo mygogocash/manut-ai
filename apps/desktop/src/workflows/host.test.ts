@@ -38,7 +38,7 @@ describe("a project's check", () => {
 
   it("the browser's stand-in: a folder its stand-in sessions shell knows as a repository, else not one, unless a test says", async () => {
     const g = { __manutBranches: { "/home/you/code/shop": "main" } } as Record<string, unknown>;
-    const h = new MockWorkflowsHost(g as never);
+    const h = new MockWorkflowsHost(g);
     expect(await h.project("/home/you/code/shop")).toEqual({ real: "/home/you/code/shop" });
     expect(await h.project("/home/you")).toEqual({ why: "not_repo" });
     h.control.projects = { "/home/you": { why: "too_broad" } };
@@ -83,7 +83,7 @@ describe("what the person allowed, as the shell keeps it (item 235)", () => {
   it("the browser's stand-in keeps an allowance only as the shell would: the file as it is now, and the project checked", async () => {
     const text = JSON.stringify({ name: "Nightly", project: "/home/you/code/shop", agent: "claude", steps: ["Run the tests."] });
     const g = { __manutBranches: { "/home/you/code/shop": "main" }, __manutMockWorkflows: { path: "/home/you/.manut/workflows", state: "ok", files: [{ name: "nightly.json", text }], reads: 0 } } as Record<string, unknown>;
-    const h = new MockWorkflowsHost(g as never);
+    const h = new MockWorkflowsHost(g);
     expect(await h.allowed()).toEqual({});
     expect(await h.allow("nightly.json", "0".repeat(64), "/home/you/code/shop")).toEqual({ ok: false, why: "changed" });
     expect(await h.allow("gone.json", sha256Hex(text), "/home/you/code/shop")).toEqual({ ok: false, why: "changed" });

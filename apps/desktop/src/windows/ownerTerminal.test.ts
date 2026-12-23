@@ -5,7 +5,7 @@ import type { SessionsStore } from "../sessions/sessions";
 import type { Target } from "./protocol";
 import { ownerRig } from "./termkit";
 
-const { calls, answer } = vi.hoisted(() => ({ calls: [] as [string, unknown][], answer: { open: "reject" as "reject" | "accept", held: null as unknown } }));
+const { calls, answer } = vi.hoisted((): { calls: [string, unknown][]; answer: { open: "reject" | "accept"; held: unknown } } => ({ calls: [], answer: { open: "reject", held: null } }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args?: { target?: unknown }) => {
     calls.push([command, args]);

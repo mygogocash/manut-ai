@@ -81,18 +81,18 @@ describe("the owner's ask", () => {
 
   it("says a month that was sent before first, the day, how many rows, and what approving does, and a VAT shop's figures and the flags", () => {
     const sent = { count: 1, at: SENT, rows: 41, outcome: "confirmed" };
-    expect(asksAt(owner, ownerDetail({ earlier: sent }))[0]!.command).toBe(
+    expect(asksAt(owner, ownerDetail({ earlier: sent }))[0].command).toBe(
       "Already sent: this month went to the sheet on 3 November (41 rows) and Google confirmed it. Approving adds its rows a second time.\n\n" + EN,
     );
-    expect(asksAt(owner, ownerDetail({ earlier: { ...sent, count: 3, rows: 1, outcome: "unknown" } }))[0]!.command.split("\n")[0]).toBe(
+    expect(asksAt(owner, ownerDetail({ earlier: { ...sent, count: 3, rows: 1, outcome: "unknown" } }))[0].command.split("\n")[0]).toBe(
       "Maybe already sent: this month went to the sheet 3 times, the last on 3 November (1 row), but Google did not say whether the rows arrived. " +
         "Look in the sheet first: approving adds its rows again, so they would be there twice if they had arrived.",
     );
     const vat = { ...ownerDetail().totals, beforeVat: "฿11,495.33", vat: "฿804.67" };
-    const lines = asksAt(owner, ownerDetail({ totals: vat, flags: 2 }))[0]!.command.split("\n");
+    const lines = asksAt(owner, ownerDetail({ totals: vat, flags: 2 }))[0].command.split("\n");
     expect(lines.slice(-3)).toEqual(["Net sales ฿12,300", "Net sales before VAT ฿11,495.33, VAT ฿804.67", "Ton flagged 2 entries for you to check."]);
-    expect(asksAt(owner, ownerDetail({ flags: 1 }))[0]!.command.split("\n").at(-1)).toBe("Ton flagged 1 entry for you to check.");
-    expect(asksAt(owner, ownerDetail({ rows: 1 }))[0]!.command.split("\n")[1]).toBe("1 row, after the header row.");
+    expect(asksAt(owner, ownerDetail({ flags: 1 }))[0].command.split("\n").at(-1)).toBe("Ton flagged 1 entry for you to check.");
+    expect(asksAt(owner, ownerDetail({ rows: 1 }))[0].command.split("\n")[1]).toBe("1 row, after the header row.");
   });
 
   it("is in each language, with the API's amounts, sheet and month label as they are, and no English left over", () => {
@@ -101,15 +101,15 @@ describe("the owner's ask", () => {
       setLang(lang);
       const [ask] = asksAt(owner, ownerDetail({ earlier: sent }));
       const [open, close] = lang === "ja" ? ["「", "」"] : ["“", "”"];
-      expect(ask!.command, lang).toContain("฿12,300");
-      expect(ask!.command, lang).toContain(`${open}Manut AI books: Northlight Studio${close}`);
-      expect(ask!.command, lang).toContain(monthLabel("2026-10"));
-      expect(ask!.command, lang).toBe(booksText(decodeBooksDetail(ownerDetail({ earlier: sent }))!));
+      expect(ask.command, lang).toContain("฿12,300");
+      expect(ask.command, lang).toContain(`${open}Manut AI books: Northlight Studio${close}`);
+      expect(ask.command, lang).toContain(monthLabel("2026-10"));
+      expect(ask.command, lang).toBe(booksText(decodeBooksDetail(ownerDetail({ earlier: sent }))!));
       if (lang !== "en") {
-        for (const word of ["Sales", "Refunds", "Expenses", "Net sales", "Already sent", "Maybe already sent", "after the header row"]) expect(ask!.command, `${lang} ${word}`).not.toContain(word);
-        expect(ask!.title, lang).not.toContain("Ton asks");
+        for (const word of ["Sales", "Refunds", "Expenses", "Net sales", "Already sent", "Maybe already sent", "after the header row"]) expect(ask.command, `${lang} ${word}`).not.toContain(word);
+        expect(ask.title, lang).not.toContain("Ton asks");
       }
-      expect(ask!.title, lang).toBe(booksTitle(decodeBooksDetail(ownerDetail())!));
+      expect(ask.title, lang).toBe(booksTitle(decodeBooksDetail(ownerDetail())!));
     }
   });
 
@@ -136,7 +136,7 @@ describe("the owner's ask", () => {
 
   it("says it in a line for a notification, which shows no command whole and approves none", () => {
     const [ask] = asksAt(owner, ownerDetail());
-    expect(ask!.brief).toBe("Ton asks to add the books for October 2026 to Google Sheets");
+    expect(ask.brief).toBe("Ton asks to add the books for October 2026 to Google Sheets");
     // Every other request has none, and so is worded as it was.
     const line = pendingAsks(snap({ approvals: decodeApprovals({ approvals: [approvalJson({ id: "a" })] }, []) }));
     expect(line[0]).not.toHaveProperty("brief");
@@ -154,19 +154,19 @@ describe("a helper's view", () => {
       title: "Ton asks to add the books for October 2026 to Google Sheets",
     });
     expect(ask).not.toHaveProperty("outdated");
-    expect(ask!.command).not.toContain("฿");
-    expect(ask!.command).not.toContain("Manut AI books");
+    expect(ask.command).not.toContain("฿");
+    expect(ask.command).not.toContain("Manut AI books");
     // The sheet's title is the API's to show, and the helper's words do not use it: nothing of the books is on the ask.
     expect(JSON.stringify(ask)).not.toContain("SP-2291");
   });
 
   it("is in each language", () => {
     setLang("ko");
-    expect(asksAt(helper, helperDetail())[0]!.command).toBe("Ton이 2026년 10월 장부를 주인의 Google 스프레드시트에 추가하려고 해요. 장부는 주인만 볼 수 있고, 승인도 주인만 할 수 있어요.");
+    expect(asksAt(helper, helperDetail())[0].command).toBe("Ton이 2026년 10월 장부를 주인의 Google 스프레드시트에 추가하려고 해요. 장부는 주인만 볼 수 있고, 승인도 주인만 할 수 있어요.");
     setLang("ja");
-    expect(asksAt(helper, helperDetail())[0]!.command).toContain("オーナー");
+    expect(asksAt(helper, helperDetail())[0].command).toContain("オーナー");
     setLang("zh");
-    expect(asksAt(helper, helperDetail())[0]!.command).toContain("所有者");
+    expect(asksAt(helper, helperDetail())[0].command).toContain("所有者");
   });
 
   it("offers no answer for a request it cannot read either, and offers no pass on for one it cannot show", () => {
@@ -179,8 +179,8 @@ describe("a helper's view", () => {
 describe("what is kept of it", () => {
   it("keeps the words' fields in the API's own shape and never the rows, so reading it again reads the same", () => {
     const [entry] = decodeApprovals({ approvals: [append(ownerDetail({ earlier: { count: 1, at: SENT, rows: 41, outcome: "confirmed" } }))] }, []);
-    const kept = shownRecord(entry!.record).request.detail;
-    const detail = detailOf(entry!.record.request);
+    const kept = shownRecord(entry.record).request.detail;
+    const detail = detailOf(entry.record.request);
     expect(detail.books).toEqual({
       operationType: SHEETS_APPEND,
       month: "2026-10",
@@ -192,7 +192,7 @@ describe("what is kept of it", () => {
     });
     for (const gone of ["lines", "SP-2291", "129033", "payloadHash", "hash-1", "sheet1"]) expect(JSON.stringify(kept), gone).not.toContain(gone);
     // Read again from what was kept (as the offline cache reads it), it is the same, and says the same words.
-    expect(detailOf({ ...entry!.record.request, detail: kept } as never).books).toEqual(detail.books);
+    expect(detailOf({ ...entry.record.request, detail: kept }).books).toEqual(detail.books);
     expect(booksText(detail.books!, NOW)).toBe(booksText(decodeBooksDetail((kept as { books: unknown }).books)!, NOW));
   });
 
@@ -252,7 +252,7 @@ async function opened(approvals: unknown[], at: "owner" | "helper" = "owner") {
   const shop = at === "owner" ? kit.SHOP_A : kit.SHOP_B;
   const api = kit.fakeApi();
   kit.serveShops(api, [shop], { [shop.id]: approvals });
-  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch as never, vault: kit.memoryVault(kit.storedSession(START)) });
+  const session = new ApiSession({ origin: kit.ORIGIN, fetch: api.fetch, vault: kit.memoryVault(kit.storedSession(START)) });
   const store: import("../../state/store").Store = createStore(new HttpRuntime(new HttpHost({ session })), {
     firstRoster: "all",
     watchSeen: { get: () => null, set: () => {} },
@@ -260,7 +260,7 @@ async function opened(approvals: unknown[], at: "owner" | "helper" = "owner") {
   });
   await store.actions.init();
   await settled();
-  const card = store.getState().chats.buddy?.items.find((i) => i.kind === "approval") as import("../../state/store").ApprovalItem | undefined;
+  const card = store.getState().chats.buddy?.items.find((i): i is import("../../state/store").ApprovalItem => i.kind === "approval");
   return { store, card };
 }
 
@@ -293,10 +293,10 @@ describe("every surface that can approve it shows its whole text", () => {
     const { HomeView, needsYouRows } = await import("../../pages/HomePage");
     const [row] = needsYouRows(store.getSnapshot(), [], {}, START, () => {});
     expect(row).toMatchObject({ action: EN, whole: true });
-    expect(row!.approve).toBeTypeOf("function");
+    expect(row.approve).toBeTypeOf("function");
     const noop = () => {};
     const homeHtml = renderToString(
-      <HomeView greeting="Morning." mode="chat" modes={["chat", "make"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[row!]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat", "make"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
     );
     expect(homeHtml).toContain('data-testid="home-approve"');
     expect(homeHtml).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
@@ -315,16 +315,16 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(html).toContain('data-testid="card-outdated"');
     expect(html).not.toContain("data-choice");
     const { needsYouRows } = await import("../../pages/HomePage");
-    expect(needsYouRows(store.getSnapshot(), [], {}, START, () => {})[0]!.approve).toBeUndefined();
+    expect(needsYouRows(store.getSnapshot(), [], {}, START, () => {})[0].approve).toBeUndefined();
   });
 
   it("a notification says it in one line and offers Approve for no command, so the owner Looks first", async () => {
     await opened([append()]);
     await vi.waitFor(() => expect(h.sent).toHaveLength(1), { timeout: 4000, interval: 5 });
     // The body is the one line, not the whole text cut at the notification's width; a command is never approved from a notification.
-    expect(h.sent[0]!.body).toBe("Ton asks to add the books for October 2026 to Google Sheets");
-    expect(h.sent[0]!.actionTypeId).toBe("manut:look_first+later");
-    expect(String(h.sent[0]!.body)).not.toContain("฿");
+    expect(h.sent[0].body).toBe("Ton asks to add the books for October 2026 to Google Sheets");
+    expect(h.sent[0].actionTypeId).toBe("manut:look_first+later");
+    expect(String(h.sent[0].body)).not.toContain("฿");
   });
 
   it("a helper's card says it waits for the owner, offers no answer, and offers to pass it on", async () => {
@@ -337,8 +337,8 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(html).toContain('data-testid="card-ask-owner"');
     expect(html).not.toContain("฿");
     await vi.waitFor(() => expect(h.sent).toHaveLength(1), { timeout: 4000, interval: 5 });
-    expect(h.sent[0]!.body).toBe("Ton asks to add the books for October 2026 to Google Sheets");
-    expect(h.sent[0]!.actionTypeId).toBe("manut:look_first+later");
+    expect(h.sent[0].body).toBe("Ton asks to add the books for October 2026 to Google Sheets");
+    expect(h.sent[0].actionTypeId).toBe("manut:look_first+later");
   });
 });
 

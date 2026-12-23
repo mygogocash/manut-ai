@@ -25,7 +25,7 @@ import { BUDGET } from "./rules";
 import { startTaskLane } from "../tasks/lanes";
 import { DEFAULT_ISSUE_TEMPLATE } from "../tasks/message";
 
-const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) };
 const DEV = "/w/northlight-portal";
 const LANES = "/w/.manut/lanes/northlight-portal";
 const GB = 1024 ** 3;
@@ -100,7 +100,7 @@ describe("issues share the helper scheduler", () => {
     const issue = startTaskLane(t.ss, "codex", DEV, { item: { number: 9, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
     const later = await t.lead(ask([{ title: "Later lead", brief: "Three" }]));
     await t.turn(first.id, ask([{ title: "First lead's next round", brief: "Four" }]));
-    const card = t.chat(first.id)!.items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk").at(-1)!;
+    const card = t.chat(first.id).items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk").at(-1)!;
     expect(await t.ss.answerHelpers(first.id, card.id, true)).toEqual({ ok: true });
     await settle();
     expect(t.ss.helperRuns(card.id)[0].state).toBe("waiting");
@@ -745,7 +745,7 @@ async function setup(over: WorldOver = {}) {
   };
   /** A lead lane with Helpers on whose answer asked for `text`'s helper lanes, and the person's Start helpers on its card. */
   const lead = async (text = THREE, mode?: string) => {
-    const id = ss.draft("claude" as never);
+    const id = ss.draft("claude");
     ss.setDraft(id, { cwd: DEV });
     await ss.start(id, "Add a PromptPay QR");
     if (mode) await ss.setMode(id, mode);
@@ -826,7 +826,7 @@ describe("the queue and the cap (R7)", () => {
     await t.lead();
     expect(t.helperStarts()).toHaveLength(2);
     const before = t.starts.length;
-    const mine = t.ss.draft("codex" as never);
+    const mine = t.ss.draft("codex");
     t.ss.setDraft(mine, { cwd: DEV });
     await t.ss.start(mine, "Fix the totals");
     expect(t.starts.length).toBe(before + 1);

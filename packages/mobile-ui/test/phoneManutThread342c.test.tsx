@@ -522,7 +522,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     const form = await screen.findByTestId("companion-pass-on");
     fireEvent.change(within(form).getByLabelText(appEn.companion.passOnNote("Lek")), { target: { value: "Check this." } });
     // Offline: submit is disabled and even programmatic form submit sends nothing.
-    expect((within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(form).getByRole<HTMLButtonElement>("button", { name: appEn.companion.passOn("Lek") }).disabled).toBe(true);
     await act(async () => {
       fireEvent.submit(form);
     });
@@ -613,7 +613,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     ]);
     const items = timelineOf([], { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered, true);
     expect(items).toHaveLength(1);
-    expect("ask" in items[0]! && items[0]!.gone).toBe(true);
+    expect("ask" in items[0]! && items[0].gone).toBe(true);
     const { client: goneClient } = makeClient(async (r) => {
       if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-g", segment: 1 }, earlier: [] } };
       if (r.path === "/v1/web/chat/threads/cmp-g") return { status: 200, body: { messages: [], next: null } };
@@ -863,7 +863,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
       />,
     );
     await screen.findByText("Initial");
-    const box = screen.getByLabelText(appEn.companion.messageLabel) as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>(appEn.companion.messageLabel);
     fireEvent.change(box, { target: { value: "After gap" } });
     const send = screen.getByRole("button", { name: appEn.companion.send });
     await act(async () => {
@@ -935,7 +935,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         />,
       );
       await screen.findByText("Initial");
-      const box = screen.getByLabelText(appEn.companion.messageLabel) as HTMLTextAreaElement;
+      const box = screen.getByLabelText<HTMLTextAreaElement>(appEn.companion.messageLabel);
       fireEvent.change(box, { target: { value: "After gap" } });
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
@@ -1384,7 +1384,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       />,
     );
     const form = await screen.findByTestId("companion-pass-on");
-    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    const box = within(form).getByLabelText<HTMLTextAreaElement>(appEn.companion.passOnNote("Lek"));
     fireEvent.change(box, { target: { value: "Please approve." } });
     fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
     // Helper re-focuses the note box while the POST is pending; 200 moves focus to the card article before unmounting the form.
@@ -1927,7 +1927,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       />,
     );
     const form = await screen.findByTestId("companion-pass-on");
-    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    const box = within(form).getByLabelText<HTMLTextAreaElement>(appEn.companion.passOnNote("Lek"));
     fireEvent.change(box, { target: { value: "Please approve" } });
     fireEvent.submit(form);
 
@@ -2344,13 +2344,13 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     });
-    expect((screen.getByRole("button", { name: appEn.companion.send }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: appEn.companion.send }).disabled).toBe(true);
     await act(async () => {
       await prefs.update({ activeWorkspace: WS_A.id });
     });
     // Still locked while account check has not answered, even with a nonempty draft and submit attempt.
     fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Wait for check" } });
-    expect((screen.getByRole("button", { name: appEn.companion.send }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: appEn.companion.send }).disabled).toBe(true);
     fireEvent.submit(screen.getByTestId("chat-composer"));
     expect(companionPosts).toBe(1);
     expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
@@ -2361,7 +2361,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       await Promise.resolve();
     });
     await waitFor(() => expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(true));
-    await waitFor(() => expect((screen.getByRole("button", { name: appEn.companion.send }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: appEn.companion.send }).disabled).toBe(false));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     });

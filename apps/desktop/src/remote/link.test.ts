@@ -101,7 +101,7 @@ describe("the relay link", () => {
     expect(s.events).toEqual(["connecting"]);
     expect(s.last().binaryType).toBe("arraybuffer");
     await s.handshake();
-    const hello = s.last().texts()[0]!;
+    const hello = s.last().texts()[0];
     expect(Object.keys(hello).sort()).toEqual(["key", "sig", "t", "v"]);
     expect(hello).toMatchObject({ t: "hello", v: 1, key: vectors.hostKey.publicKeyX963 });
     // ECDSA signatures differ each time, so the vectors' own one is not repeated; this one verifies as the relay verifies.
@@ -240,7 +240,7 @@ describe("the relay link", () => {
     for (let i = 0; i < 9; i++) {
       s.last().drop(1006);
       await settle(2);
-      waits.push(s.clock.pending()[0]!);
+      waits.push(s.clock.pending()[0]);
       s.clock.advance(waits.at(-1)!);
     }
     expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]);
@@ -285,7 +285,7 @@ describe("the relay link", () => {
     s.link.start();
     s.clock.advance(HELLO_TIMEOUT_MS);
     await settle(2);
-    expect(s.sockets[0]!.closedWith).toBe(1000);
+    expect(s.sockets[0].closedWith).toBe(1000);
     expect(s.link.state).toBe("waiting");
   });
 
@@ -293,7 +293,7 @@ describe("the relay link", () => {
     const s = await setup();
     s.link.start();
     await s.handshake();
-    const frame = vectors.streamFrames[0]!;
+    const frame = vectors.streamFrames[0];
     s.last().receive({ t: "open", v: 1, stream: frame.stream, device: DEVICE });
     s.last().receive(Uint8Array.from(frame.frame.match(/../g)!.map((h) => parseInt(h, 16))));
     s.last().receive(Uint8Array.of(0, 0, 0, 9, 1, 2));
@@ -317,7 +317,7 @@ describe("the relay link", () => {
     s.link.start();
     await s.handshake();
     s.link.stop();
-    expect(s.sockets[0]!.closedWith).toBe(1000);
+    expect(s.sockets[0].closedWith).toBe(1000);
     expect(s.link.state).toBe("stopped");
     s.clock.advance(OFF_RETRY_MS * 4);
     expect(s.sockets).toHaveLength(1);

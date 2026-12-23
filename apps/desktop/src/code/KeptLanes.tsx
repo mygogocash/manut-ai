@@ -416,7 +416,7 @@ export function KeptLanes({ root, board = false, quiet = false }: { root: string
     asked.current.clear();
     setExtra({});
   }, [root, version]);
-  const kept = rows.filter((k) => !held.has(k.worktree)).map((k) => (k.changed === null && extra[k.worktree] ? extra[k.worktree]! : k));
+  const kept = rows.filter((k) => !held.has(k.worktree)).map((k) => (k.changed === null && extra[k.worktree] ? extra[k.worktree] : k));
   const unreadKey = kept.filter((k) => k.exists && k.changed === null && !asked.current.has(k.worktree)).slice(0, STATUS_BATCH).map((k) => k.worktree).join("\n");
   useEffect(() => {
     const host = getHost();

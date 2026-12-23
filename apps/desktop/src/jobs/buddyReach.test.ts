@@ -231,7 +231,7 @@ describe("a read (R10 on Connected)", () => {
     await settle();
     const after = r.posts().slice(posted);
     expect(after).toHaveLength(1);
-    expect(after[0].thread).toBe(r.shops.chat[SHOP_A.id]!.at(-1)!.id);
+    expect(after[0].thread).toBe(r.shops.chat[SHOP_A.id].at(-1)!.id);
     // item 97's text is the message's words, whole; the asking chat's list still holds a conversation, so its note goes beside it as its own field
     expect(after[0].text).toBe(text);
     expect(isBuddyNote(after[0].note)).toBe(true);
@@ -280,7 +280,7 @@ describe("a message sent on (R10 on Connected)", () => {
     await settle();
     const sent = r.posts().slice(posted);
     // one message, to that conversation: the words alone as its text, and the asking chat's name as the title the API gives the model as the mark
-    expect(sent).toEqual([{ thread: r.shops.chat[SHOP_A.id]![0].id, text: "Allow", sentOnFrom: "Tell the price list to go ahead" }]);
+    expect(sent).toEqual([{ thread: r.shops.chat[SHOP_A.id][0].id, text: "Allow", sentOnFrom: "Tell the price list to go ahead" }]);
     // nothing reached an approval: no request to any approval route but reads, and the ask still waits
     expect(r.api.calls.filter((c) => c.path.startsWith("/v1/approvals") && c.method !== "GET")).toEqual([]);
     expect(selectAsks(r.store.getState()).map((a) => a.item.request_id)).toEqual(waiting);
@@ -397,7 +397,7 @@ describe("a new conversation (R10 on Connected)", () => {
     expect(await r.reach.answer("buddy", card.id, true)).toEqual({ ok: true });
     await settle();
     expect(conversations()).toBe(before + 1);
-    const made = r.shops.chat[SHOP_A.id]!.at(-1)!;
+    const made = r.shops.chat[SHOP_A.id].at(-1)!;
     expect(made.title).toBe("Plan the Songkran sale: which items, what discount, from whi");
     expect(r.posts().at(-1)).toEqual({ text: "Plan the Songkran sale: which items, what discount, from which day.", sentOnFrom: "Can we plan a sale?" });
     expect(r.cards()[1]).toMatchObject({ done: "yes", thread: expect.any(String) });

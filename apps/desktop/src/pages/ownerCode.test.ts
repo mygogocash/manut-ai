@@ -38,7 +38,7 @@ type Started = ReturnType<typeof start>;
 /** Asks, and has the maker give the code at once. */
 async function showing({ flow, asked }: Started, code = CODE, endsMs = Date.now() + LIFE) {
   const p = flow.ask();
-  asked[asked.length - 1]!.give(gives(code, endsMs));
+  asked[asked.length - 1].give(gives(code, endsMs));
   await p;
 }
 
@@ -71,7 +71,7 @@ describe("asking for the code", () => {
     void s.flow.ask();
     expect(s.asked).toHaveLength(1);
     expect(s.flow.get()).toEqual({ kind: "asking" });
-    s.asked[0]!.give(gives(CODE, NOW + LIFE));
+    s.asked[0].give(gives(CODE, NOW + LIFE));
     await first;
     expect(s.flow.get()).toEqual({ kind: "showing", code: CODE, endsAt: NOW + LIFE });
     expect(s.seen).toEqual(["asking", "showing"]);
@@ -91,7 +91,7 @@ describe("asking for the code", () => {
   it("lets the person ask again after a refusal, and the refusal holds no code", async () => {
     const s = start();
     const first = s.flow.ask();
-    s.asked[0]!.refuse({ code: "unavailable", message: "Try again in a minute." });
+    s.asked[0].refuse({ code: "unavailable", message: "Try again in a minute." });
     await first;
     expect(s.flow.get()).toEqual({ kind: "failed", code: "unavailable", message: "Try again in a minute." });
     await showing(s);
@@ -101,7 +101,7 @@ describe("asking for the code", () => {
   it("keeps nothing of an error that is not the runtime's refusal, whose text could say anything", async () => {
     const s = start();
     const p = s.flow.ask();
-    s.asked[0]!.refuse(new Error(`boom ${CODE}`));
+    s.asked[0].refuse(new Error(`boom ${CODE}`));
     await p;
     expect(s.flow.get()).toEqual({ kind: "failed", code: "internal", message: "" });
     expect(held(s.flow)).not.toMatch(/K7M|9QXA/);
@@ -282,7 +282,7 @@ describe("how long the code stays on the screen", () => {
       const { maker, asked } = hand();
       const flow = new OwnerCodeFlow(maker);
       const p = flow.ask();
-      asked[0]!.give(gives(CODE, NOW + LIFE));
+      asked[0].give(gives(CODE, NOW + LIFE));
       await p;
       await vi.advanceTimersByTimeAsync(10 * MIN);
       vi.setSystemTime(Date.now() - 60 * MIN);
@@ -299,7 +299,7 @@ describe("how long the code stays on the screen", () => {
     expect(s.seen).toEqual([]);
     const p = s.flow.ask();
     s.flow.check();
-    s.asked[0]!.refuse({ code: "offline", message: "x" });
+    s.asked[0].refuse({ code: "offline", message: "x" });
     await p;
     s.flow.check();
     expect(s.seen).toEqual(["asking", "failed"]);
@@ -315,7 +315,7 @@ describe("a new code, putting it away, and leaving the page", () => {
     // the old code is gone before the new one is in: a new code replaces the last on the API
     expect(s.flow.get()).toEqual({ kind: "asking" });
     expect(held(s.flow)).not.toMatch(/K7M|9QXA/);
-    s.asked[1]!.give(gives(NEXT, Date.now() + LIFE));
+    s.asked[1].give(gives(NEXT, Date.now() + LIFE));
     await again;
     expect(s.flow.get()).toEqual({ kind: "showing", code: NEXT, endsAt: NOW + 10 * MIN + LIFE });
     // the first code's own end passes: the new one stays
@@ -329,7 +329,7 @@ describe("a new code, putting it away, and leaving the page", () => {
     const s = start();
     await showing(s);
     const again = s.flow.ask();
-    s.asked[1]!.refuse({ code: "offline", message: "No connection." });
+    s.asked[1].refuse({ code: "offline", message: "No connection." });
     await again;
     expect(s.flow.get()).toEqual({ kind: "failed", code: "offline", message: "No connection." });
     expect(held(s.flow)).not.toMatch(/K7M|9QXA/);
@@ -350,7 +350,7 @@ describe("a new code, putting it away, and leaving the page", () => {
     const s = start();
     const p = s.flow.ask();
     s.flow.done();
-    s.asked[0]!.give(gives(CODE, NOW + LIFE));
+    s.asked[0].give(gives(CODE, NOW + LIFE));
     await p;
     expect(s.flow.get()).toEqual({ kind: "idle" });
     expect(s.seen).toEqual(["asking", "idle"]);
@@ -361,7 +361,7 @@ describe("a new code, putting it away, and leaving the page", () => {
     const s = start();
     const p = s.flow.ask();
     s.flow.done();
-    s.asked[0]!.refuse({ code: "offline", message: "No connection." });
+    s.asked[0].refuse({ code: "offline", message: "No connection." });
     await p;
     expect(s.flow.get()).toEqual({ kind: "idle" });
   });
@@ -380,7 +380,7 @@ describe("a new code, putting it away, and leaving the page", () => {
     const s = start();
     const p = s.flow.ask();
     s.flow.dispose();
-    s.asked[0]!.give(gives(CODE, NOW + LIFE));
+    s.asked[0].give(gives(CODE, NOW + LIFE));
     await p;
     expect(s.flow.get()).toEqual({ kind: "idle" });
     expect(vi.getTimerCount()).toBe(0);
@@ -476,7 +476,7 @@ describe("what the flow says outside the page", () => {
     s.flow.done();
     await showing(s);
     const refused = s.flow.ask();
-    s.asked[s.asked.length - 1]!.refuse(new Error(`boom ${CODE}`));
+    s.asked[s.asked.length - 1].refuse(new Error(`boom ${CODE}`));
     await refused;
     await showing(s, NEXT);
     s.flow.dispose();

@@ -313,7 +313,7 @@ async function shopSchedules(env: TenantDataEnv, shop: string): Promise<Response
       await response.body?.cancel();
       return json({ error: "schedules_unavailable" }, 503);
     }
-    const { schedules } = (await response.json()) as { schedules?: unknown[] };
+    const { schedules } = await response.json<{ schedules?: unknown[] }>();
     return json({ schedules: schedules ?? [] });
   } catch {
     return json({ error: "schedules_unavailable" }, 503);
@@ -330,7 +330,7 @@ async function shopAttention(env: TenantDataEnv, shop: string): Promise<Response
       await response.body?.cancel();
       return json({ error: "attention_unavailable" }, 503);
     }
-    const { items } = (await response.json()) as { items?: unknown[] };
+    const { items } = await response.json<{ items?: unknown[] }>();
     return json({ items: items ?? [] });
   } catch {
     return json({ error: "attention_unavailable" }, 503);
@@ -409,7 +409,7 @@ async function endSessionRoute(request: Request, env: PeopleEnv): Promise<Respon
     }
     // The record checks the session again where it ends it, so another device sending the same token a moment before
     // wins and this one hears 401: the session is gone either way, which is what was asked.
-    const { ok } = (await response.json()) as { ok: boolean };
+    const { ok } = await response.json<{ ok: boolean }>();
     return ok ? json({ ended: { shop: caller.shop, role: caller.role } }) : json({ error: "unauthorized" }, 401);
   } catch {
     return json({ error: "people_unavailable" }, 503);
@@ -462,7 +462,7 @@ async function linkOwner(env: PeopleEnv, tenant: string, typed: string, actor: A
     await response.body?.cancel();
     return response.status === 409 ? json({ error: "already_linked" }, 409) : json({ error: "shops_unavailable" }, 503);
   }
-  const { ownerAccount } = (await response.json()) as { ownerAccount: OwnerAccount };
+  const { ownerAccount } = await response.json<{ ownerAccount: OwnerAccount }>();
   if (!(await indexShop(env, ownerAccount.subject, { shop: tenant, role: "owner", ref: ownerAccount.id }))) {
     return json({ error: "index_unavailable" }, 503);
   }
@@ -494,7 +494,7 @@ async function unlinkOwner(env: PeopleEnv, tenant: string, actor: AuditActor): P
     await response.body?.cancel();
     return response.status === 404 ? json({ error: "not_linked" }, 404) : json({ error: "shops_unavailable" }, 503);
   }
-  const done = (await response.json()) as { unlinked: string; subject: string; sessionsEnded: number };
+  const done = await response.json<{ unlinked: string; subject: string; sessionsEnded: number }>();
   await unindexShop(env, done.subject, { shop: tenant, role: "owner", ref: done.unlinked });
   return json({ tenant, unlinked: done.unlinked, sessionsEnded: done.sessionsEnded });
 }

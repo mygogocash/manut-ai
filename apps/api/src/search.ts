@@ -155,8 +155,8 @@ async function approvalHits(env: SearchEnv, caller: Caller, needle: string): Pro
     await listed?.body?.cancel();
     return null;
   }
-  const body = (await listed.json()) as { approvals: { taskId: string; record: { request: Record<string, unknown> };
-    passedOn?: { note: string } }[] };
+  const body = await listed.json<{ approvals: { taskId: string; record: { request: Record<string, unknown> };
+    passedOn?: { note: string } }[] }>();
   const hits: Found[] = [];
   for (const entry of body.approvals) {
     const request = entry.record.request;
@@ -213,7 +213,7 @@ async function chatHits(env: SearchEnv, tenant: string, query: string, limit: nu
     await response?.body?.cancel();
     return null;
   }
-  const answer = (await response.json()) as { hits: ChatSearchHit[]; partial: boolean };
+  const answer = await response.json<{ hits: ChatSearchHit[]; partial: boolean }>();
   return {
     partial: answer.partial === true,
     hits: answer.hits.map((hit): Found => hit.kind === "thread"

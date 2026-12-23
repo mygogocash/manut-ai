@@ -26,7 +26,7 @@ vi.mock("../runtime", async (original) => ({
 const SHOP = "pilot:northlight";
 const dev = (id: string) => ({ id, kind: "app" as const, signedInAt: 1, lastSeenAt: 2 });
 const list = (...ids: string[]): ShopSecurity => ({ shop: SHOP, helpers: [{ id: "helper-mint", name: "Mint", devices: ids.map(dev) }] });
-const ids = (p: SecurityProps) => (p.state.kind === "ready" ? p.state.value.helpers[0]!.devices.map((d) => d.id) : p.state.kind);
+const ids = (p: SecurityProps) => (p.state.kind === "ready" ? p.state.value.helpers[0].devices.map((d) => d.id) : p.state.kind);
 
 describe("afterSignOut", () => {
   it("takes the one device off the list now shown, and leaves that list alone when the sign-out failed or nothing is shown", () => {
@@ -47,7 +47,7 @@ describe("the Security page, with answers in a different order", () => {
   };
   const take = (op: string): Pending => {
     const i = (fixture.pending as Pending[]).findIndex((p) => p.op === op);
-    return (fixture.pending as Pending[]).splice(i, 1)[0]!;
+    return (fixture.pending as Pending[]).splice(i, 1)[0];
   };
   const gone = Object.assign(new Error("gone"), { code: "unknown_device", message: "gone" });
 
@@ -173,7 +173,7 @@ describe("the Security page, while the shop switch is not settled", () => {
     settled = true;
     await act(async () => root.render(<Probe />));
     const i = (fixture.pending as Pending[]).findIndex((p) => p.op === "people.security");
-    await act(async () => (fixture.pending as Pending[]).splice(i, 1)[0]!.resolve({ ...list("a"), shop: "pilot:other" }));
+    await act(async () => (fixture.pending as Pending[]).splice(i, 1)[0].resolve({ ...list("a"), shop: "pilot:other" }));
     expect(page.state.kind).toBe("unavailable");
   });
 });
