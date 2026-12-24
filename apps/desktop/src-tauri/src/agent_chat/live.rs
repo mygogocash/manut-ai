@@ -1735,6 +1735,7 @@ impl ChatSessions {
     /// Start Buddy's chat ([`crate::buddy_chat`]): Claude Code in its chat mode with Buddy's fixed arguments and the
     /// instructions file `prompt_file`, in Buddy's own folder `cwd`, through the same Claude adapter a coding session
     /// uses, so its asks reach the page as cards in the same way. The program comes from the allow-list, as always.
+    #[cfg(test)]
     pub fn start_buddy<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,

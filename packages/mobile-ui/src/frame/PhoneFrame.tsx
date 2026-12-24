@@ -430,6 +430,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const [activeCharId, setActiveCharId] = useState<string | null>(null);
   const [charSheet, setCharSheet] = useState<{ editing: CharacterProfile | null } | null>(null);
   const wasPracticeRef = useRef(practice);
+  const endedRef = useRef(ended);
+  endedRef.current = ended;
+  const signedIn = phaseName === "in";
   useEffect(() => {
     if (practice) {
       if (!wasPracticeRef.current) {
@@ -444,14 +447,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setCharacters([]);
     setActiveCharId(null);
     setCharSheet(null);
-    if (!showReads || !reads.owner || !sessionClient || workspaceId === null || sessionOver) return;
+    if (!showReads || !signedIn || !reads.owner || !sessionClient || workspaceId === null || sessionOver) return;
     let live = true;
     void Promise.resolve()
-      .then(() => sessionClient.webShop({ workspace: workspaceId, route: "GET /v1/web/team/characters" }))
+      .then(() => {
+        if (!live) return undefined;
+        return sessionClient.webShop({ workspace: workspaceId, route: "GET /v1/web/team/characters" });
+      })
       .then((res) => {
-        if (!live) return;
+        if (!live || !res) return;
         if (res.ok && endsSession(res.value)) {
-          void ended(res.value.status === 401 ? "signed_out" : "session_ended");
+          void endedRef.current(res.value.status === 401 ? "signed_out" : "session_ended");
           return;
         }
         if (res.ok && res.value.status === 200 && res.value.body && typeof res.value.body === "object") {
@@ -463,7 +469,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     return () => {
       live = false;
     };
-  }, [practice, showReads, reads.owner, sessionClient, workspaceId, sessionOver, ended]);
+  }, [practice, showReads, signedIn, reads.owner, sessionClient, workspaceId, sessionOver]);
   const charOn = charSheet !== null;
   const charWords = appS.locale === "th" ? CHARACTER_WORDS_TH : CHARACTER_WORDS_EN;
   const activeChar = characters.find((c) => c.id === activeCharId) ?? null;

@@ -239,6 +239,7 @@ pub fn valid_mcp_server_name(server: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+#[cfg(test)]
 pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path, bypass: bool) -> Result<Vec<OsString>, String> {
     claude_argv_with_denied(launch, prompt_file, bypass, &[])
 }
@@ -293,6 +294,7 @@ pub fn claude_argv_with_denied(
 /// Starts Buddy's chat through `agent` with `prompt`, as the account `account_env` names (the one picked for new
 /// sessions, else the CLI's own). The instructions file is removed when the chat ends. `bypass`: started in Bypass
 /// ([`bypass_at_start`], item 356).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
 where
