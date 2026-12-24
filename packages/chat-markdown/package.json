@@ -1,0 +1,28 @@
+{
+  "name": "@manut/chat-markdown",
+  "private": true,
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "description": "Dependency-free, XSS-safe streaming Markdown renderer and reusable CodeCard for chat replies across Desktop, Web, and Phone.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./markdown.css": "./src/markdown.css"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

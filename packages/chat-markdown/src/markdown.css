@@ -1,0 +1,300 @@
+/* Shared chat Markdown and CodeCard styles.
+   Kept strictly flat with kit tokens only (no literals, no nesting, line-height >= 1.45,
+   44px touch targets) so mobile-ui, web, and desktop can all import it safely. */
+
+.cmd-md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.cmd-p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.cmd-h1 {
+  margin: 8px 0 0;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.cmd-h2 {
+  margin: 6px 0 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.cmd-h3 {
+  margin: 4px 0 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.cmd-h4 {
+  margin: 4px 0 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.cmd-md code {
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-13);
+  padding: 1px 5px;
+  border-radius: var(--rad-sm);
+  background: var(--band);
+  color: var(--ink);
+}
+
+.cmd-md a {
+  color: var(--aui-info);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.cmd-hangul {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.cmd-quote {
+  margin: 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--aui-border-strong);
+  color: var(--mut);
+}
+
+.cmd-hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+
+.cmd-list {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cmd-task-list {
+  list-style: none;
+  padding-left: 2px;
+}
+
+.cmd-li {
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.cmd-task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.cmd-task-box {
+  margin-top: 5px;
+  flex: none;
+}
+
+.cmd-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+
+.cmd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--aui-font);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmd-table th {
+  padding: 8px 12px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--mut);
+  background: var(--band);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.cmd-table td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.cmd-align-center {
+  text-align: center;
+}
+
+.cmd-align-right {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cmd-code {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cmd-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--band);
+  font-family: var(--aui-font);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--mut);
+}
+
+.cmd-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cmd-code-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.cmd-code-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--rad-sm);
+  background: transparent;
+  color: var(--mut);
+  font-family: var(--aui-font);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: var(--tr-control);
+}
+
+.cmd-code-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px -2px;
+}
+
+@media (hover: hover) {
+  .cmd-code-btn:hover {
+    background: var(--hov);
+    color: var(--ink);
+  }
+}
+
+.cmd-code-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -1px;
+}
+
+.cmd-code-btn.done {
+  color: var(--aui-success);
+}
+
+.cmd-code-btn.failed {
+  color: var(--aui-danger);
+}
+
+.cmd-code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12-5);
+  line-height: 1.55;
+  color: var(--ink);
+  background: transparent;
+}
+
+.cmd-code-body {
+  display: block;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.cmd-code-wrap .cmd-code-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmd-hl-kw {
+  color: var(--aui-info);
+  font-weight: 500;
+}
+
+.cmd-hl-str {
+  color: var(--aui-success);
+}
+
+.cmd-hl-num {
+  color: var(--aui-warning);
+}
+
+.cmd-hl-com {
+  color: var(--mut);
+  font-style: italic;
+}
+
+.cmd-hl-fn {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.cmd-hl-type {
+  color: var(--aui-warning);
+}
+
+.cmd-hl-op {
+  color: var(--mut);
+}
