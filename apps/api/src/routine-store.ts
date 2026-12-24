@@ -30,6 +30,12 @@
 /// `x-memory` and `x-pilot`.
 
 import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/approval-core";
+import {
+  isCharacterId,
+  MAX_CHARACTERS_PER_WORKSPACE,
+  validateCharacter,
+  type CharacterProfile,
+} from "@manut/character-agents";
 import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
@@ -168,6 +174,9 @@ export type Team = {
   /// Optional plan limit on how many team members may be on this shop at once (item 327b). Absent or null means no
   /// plan cap is configured on the record beyond the roster itself.
   memberLimit?: number;
+  /// Custom AI characters configured by the owner for this workspace (Wave 7). Kept inside `routines:${tenant}` so
+  /// tenant export includes them and tenant deletion wipes them.
+  characters?: CharacterProfile[];
 };
 
 export type Question = {
@@ -438,6 +447,10 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       const rev = state.team.faceRevs?.[member];
       const face = kv.get<string>(keys.face(tenant, member));
       return rev === undefined || face === undefined ? json({ error: "not_found" }, 404) : json({ rev, data: face });
+    }
+    if (route === "GET /routines/team/characters") {
+      const state = readState(kv, tenant);
+      return json({ characters: state.team.characters ?? [] });
     }
     if (route === "GET /routines/runs") {
       const routineId = url.searchParams.get("routineId") ?? "";
@@ -986,6 +999,44 @@ const WRITES: Readonly<Record<string, Write>> = {
     }
     return ok({ team: state.team });
   }),
+
+  /// `{ character, requireExisting?, nowMs }`: validates, masks, and saves one custom AI character on `team.characters`.
+  /// Enforces MAX_CHARACTERS_PER_WORKSPACE for new entries and records only the character's ID in the audit log.
+  "POST /routines/team/characters/save": (kv, tenant, body, actor) => {
+    const nowMs = isTime(body.nowMs) ? body.nowMs : Date.now();
+    const checked = validateCharacter(body.character, nowMs);
+    if (!checked.ok) return { status: 400, body: { error: checked.reason, ...(checked.field ? { field: checked.field } : {}) } };
+    const state = readState(kv, tenant);
+    const list = state.team.characters ? [...state.team.characters] : [];
+    const index = list.findIndex((c) => c.id === checked.character.id);
+    if (body.requireExisting === true && index === -1) return refuse(404, "not_found");
+    if (index === -1) {
+      if (list.length >= MAX_CHARACTERS_PER_WORKSPACE) {
+        return { status: 409, body: { error: "character_limit", limit: MAX_CHARACTERS_PER_WORKSPACE } };
+      }
+      list.push(checked.character);
+    } else {
+      list[index] = checked.character;
+    }
+    state.team = { ...state.team, characters: list };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.character_saved", subject: { memberId: checked.character.id }, outcome: "ok" });
+    return ok({ character: checked.character, characters: list });
+  },
+
+  /// `{ id }`: removes one custom AI character by ID from `team.characters` and records its ID in the audit log.
+  "POST /routines/team/characters/delete": (kv, tenant, body, actor) => {
+    const id = body.id;
+    if (!isCharacterId(id)) return refuse(400, "invalid_id");
+    const state = readState(kv, tenant);
+    const list = state.team.characters ?? [];
+    if (!list.some((c) => c.id === id)) return refuse(404, "not_found");
+    const next = list.filter((c) => c.id !== id);
+    state.team = { ...state.team, characters: next };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.character_removed", subject: { memberId: id }, outcome: "ok" });
+    return ok({ characters: next });
+  },
 
   /// `{ template, members, routines, questions }`: a shop template's setup, once per shop. Its routines (each paused) and
   /// its first-week questions, in one write with one entry for the template and one for each routine. The shop's members

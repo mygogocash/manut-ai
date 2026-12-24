@@ -14,6 +14,7 @@ mod app_store;
 mod appimage;
 mod ask_tool;
 mod buddy_chat;
+mod characters;
 mod claude_usage;
 mod terminal_status;
 mod credits;
@@ -3778,6 +3779,38 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[tauri::command]
+async fn characters_list(webview: tauri::Webview, shop: String) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::list(&user_home()?, &shop))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn characters_save(
+    webview: tauri::Webview,
+    shop: String,
+    profile: characters::CharacterProfile,
+) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::save(&user_home()?, &shop, profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn characters_delete(
+    webview: tauri::Webview,
+    shop: String,
+    id: String,
+) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::delete(&user_home()?, &shop, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
@@ -3986,6 +4019,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         buddy_file_save,
         buddy_close,
         buddy_close_all,
+        characters_list,
+        characters_save,
+        characters_delete,
         own_key_status,
         own_key_save,
         own_key_clear,

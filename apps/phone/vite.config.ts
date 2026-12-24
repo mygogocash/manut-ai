@@ -16,6 +16,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
+      "@manut/character-agents": workspace("../../packages/character-agents/src/index.ts"),
       "@manut/chat-markdown/markdown.css": workspace("../../packages/chat-markdown/src/markdown.css"),
       "@manut/chat-markdown": workspace("../../packages/chat-markdown/src/index.ts"),
       // The Files page loads the code editor on its first file (packages/mobile-ui/src/mac/Files.tsx), as the web app does.

@@ -34,6 +34,7 @@
 /// 4. How the job ended, written on the run with its audit entry.
 
 import { inNightWindow, type StandingAllowance } from "@manut/approval-core";
+import { isCharacterId } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
@@ -139,7 +140,9 @@ const SESSION_ROUTES = new Set(["GET /v1/routines", "GET /v1/routines/runs", "PO
   "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
   "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face",
   "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
-  "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline", ...Object.keys(MEMBER_ROUTES)]);
+  "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline",
+  "GET /v1/team/characters", "POST /v1/team/characters", "PATCH /v1/team/characters", "DELETE /v1/team/characters",
+  ...Object.keys(MEMBER_ROUTES)]);
 
 /// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
 /// the owner are the session's, so nothing else is read, and `{ routineId }` alone is refused.
@@ -162,7 +165,7 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   const tenant = caller.shop;
   let body: Record<string, unknown> | null = null;
-  if (request.method === "POST") {
+  if (request.method === "POST" || request.method === "PATCH") {
     // A face is a picture: its route takes a body of its own size, and no other route's grows.
     const read = await bodyOf(request, route === "POST /v1/team/face" ? MAX_FACE_BODY_BYTES + 1024 : MAX_BODY_BYTES);
     if (read instanceof Response) return read;
@@ -188,6 +191,9 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
+  if (path === "/v1/team/characters") {
+    return handleCharactersRoute(request, url, env, tenant, body, ownerActor(caller));
+  }
   if (route === "GET /v1/routines/runs") return listRoutineRuns(env, tenant, url.searchParams.get("routineId"));
   if (!body) return listRoutines(env, tenant, true);
   if (REMOVAL_FIELDS[route]) {
@@ -453,6 +459,64 @@ async function changeFace(env: RoutineEnv, tenant: string, body: Record<string, 
     if (!checked.ok) return json({ error: checked.error }, checked.error === "face_too_large" ? 413 : 400);
   }
   return teamWrite(env, tenant, "/routines/face", { member: body.member, face: body.face, actor });
+}
+
+async function handleCharactersRoute(
+  request: Request,
+  url: URL,
+  env: RoutineEnv,
+  tenant: string,
+  body: Record<string, unknown> | null,
+  actor: AuditActor,
+): Promise<Response> {
+  if (request.method === "GET") {
+    try {
+      const response = await tenantCall(env, tenant, `/routines/team/characters?tenant=${enc(tenant)}`);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return json({ error: "routines_unavailable" }, 503);
+      }
+      const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      return data ? json(data, 200) : json({ error: "routines_unavailable" }, 503);
+    } catch {
+      return json({ error: "routines_unavailable" }, 503);
+    }
+  }
+  if (request.method === "DELETE") {
+    let id = url.searchParams.get("id");
+    if (!id) {
+      const read = await bodyOf(request, MAX_BODY_BYTES);
+      if (read instanceof Response) return read;
+      if ("tenant" in read) return json({ error: "invalid_request" }, 400);
+      id = typeof read.id === "string" ? read.id : null;
+    }
+    if (!id || !isCharacterId(id)) return json({ error: "invalid_id" }, 400);
+    const response = await routineWrite(env, tenant, "/routines/team/characters/delete", { id, actor });
+    if (!response || ![200, 400, 404].includes(response.status)) {
+      await response?.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    const answer = await response.json().catch(() => null);
+    return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
+  }
+  if (!body) return json({ error: "invalid_request" }, 400);
+  const candidate = isRecord(body.character) ? body.character : body;
+  const requireExisting = request.method === "PATCH";
+  if (requireExisting && !isCharacterId(candidate.id)) {
+    return json({ error: "invalid_id" }, 400);
+  }
+  const response = await routineWrite(env, tenant, "/routines/team/characters/save", {
+    character: candidate,
+    requireExisting,
+    nowMs: Date.now(),
+    actor,
+  });
+  if (!response || ![200, 400, 404, 409].includes(response.status)) {
+    await response?.body?.cancel();
+    return json({ error: "routines_unavailable" }, 503);
+  }
+  const answer = await response.json().catch(() => null);
+  return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
 }
 
 /// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. A member's picture is the

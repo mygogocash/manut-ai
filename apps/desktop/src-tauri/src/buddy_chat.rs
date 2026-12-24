@@ -230,17 +230,56 @@ pub fn bypass_at_start(from_main: bool, mode: Option<&str>) -> Result<bool, Stri
 /// `bypass` (item 356, [`bypass_at_start`]): `--permission-mode bypassPermissions` in place of `default`, the flag that lets
 /// the process take it (`agent_chat::CLAUDE_BYPASS_ALLOW`), and Claude Code's deny list naming [`BYPASS_DENIED`]. No other
 /// start carries either.
+/// Returns whether `server` is a safe MCP server identifier (`[a-zA-Z0-9_-]`, 1..=64 chars).
+pub fn valid_mcp_server_name(server: &str) -> bool {
+    !server.is_empty()
+        && server.len() <= 64
+        && server
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path, bypass: bool) -> Result<Vec<OsString>, String> {
+    claude_argv_with_denied(launch, prompt_file, bypass, &[])
+}
+
+/// Same as [`claude_argv`], plus optional validated MCP server names denied for this chat via
+/// `--disallowedTools mcp__<server> mcp__<server>__*`. Any invalid server name is refused.
+pub fn claude_argv_with_denied(
+    launch: Vec<OsString>,
+    prompt_file: &Path,
+    bypass: bool,
+    disallowed_mcp_servers: &[String],
+) -> Result<Vec<OsString>, String> {
+    let mut denied: Vec<String> = Vec::new();
+    if bypass {
+        denied.extend(BYPASS_DENIED.iter().map(|s| (*s).to_string()));
+    }
+    for server in disallowed_mcp_servers {
+        if !valid_mcp_server_name(server) {
+            return Err(format!("invalid MCP server name: {server}"));
+        }
+        let exact = format!("mcp__{server}");
+        let wild = format!("mcp__{server}__*");
+        if !denied.contains(&exact) {
+            denied.push(exact);
+        }
+        if !denied.contains(&wild) {
+            denied.push(wild);
+        }
+    }
     let mut argv = launch;
     let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
     argv.extend(CLAUDE_CHAT_ARGS.iter().map(OsString::from));
     if bypass {
         argv.extend(["--permission-mode", BUDDY_BYPASS, crate::agent_chat::CLAUDE_BYPASS_ALLOW].map(OsString::from));
         argv.extend(BUDDY_CLAUDE_ARGS.iter().skip(2).map(OsString::from));
-        argv.push("--disallowedTools".into());
-        argv.extend(BYPASS_DENIED.iter().map(OsString::from));
     } else {
         argv.extend(BUDDY_CLAUDE_ARGS.iter().map(OsString::from));
+    }
+    if !denied.is_empty() {
+        argv.push("--disallowedTools".into());
+        argv.extend(denied.into_iter().map(OsString::from));
     }
     argv.push("--append-system-prompt-file".into());
     if through_cmd {
@@ -479,5 +518,35 @@ mod tests {
             let _ = std::fs::remove_dir_all(h2);
         }
         let _ = std::fs::remove_dir_all(h);
+    }
+
+    #[test]
+    fn mcp_deny_list_is_validated_and_merged() {
+        let file = Path::new("/Users/me/.manut/buddy/prompts/1.md");
+        let denied = vec!["slack-tools".to_string(), "docs_ro".to_string()];
+        let argv = claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &denied).unwrap();
+        let pos = argv.iter().position(|a| a == "--disallowedTools").unwrap();
+        assert_eq!(
+            &argv[pos..pos + 5],
+            [
+                OsString::from("--disallowedTools"),
+                OsString::from("mcp__slack-tools"),
+                OsString::from("mcp__slack-tools__*"),
+                OsString::from("mcp__docs_ro"),
+                OsString::from("mcp__docs_ro__*"),
+            ]
+        );
+
+        let merged = claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, true, &["crm".into()]).unwrap();
+        assert!(merged.iter().any(|a| a == "mcp__manut-computer"));
+        assert!(merged.iter().any(|a| a == "mcp__crm"));
+        assert!(merged.iter().any(|a| a == "mcp__crm__*"));
+
+        for bad in ["", "bad name", "foo*", "foo;rm", "foo/bar", "a.b"] {
+            assert!(
+                claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &[bad.into()]).is_err(),
+                "{bad}"
+            );
+        }
     }
 }

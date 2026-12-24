@@ -50,6 +50,22 @@ export {
   type InstructionRefusal,
 } from "./answerStyle";
 
+export {
+  CHARACTER_CONNECTORS_CLOSE,
+  CHARACTER_CONNECTORS_OPEN,
+  CHARACTER_SKILLS_CLOSE,
+  CHARACTER_SKILLS_OPEN,
+  CHARACTER_SOUL_CLOSE,
+  CHARACTER_SOUL_OPEN,
+  MAX_CHARACTER_PROMPT_CHARS,
+  buildCharacterSystemPrompt,
+  characterPromptLines,
+  type CharacterPromptConnector,
+  type CharacterPromptInput,
+  type CharacterPromptOptions,
+  type CharacterPromptPowers,
+} from "./characterPrompt";
+
 export type Member = "nam" | "pim" | "ton";
 
 export interface Shop {
