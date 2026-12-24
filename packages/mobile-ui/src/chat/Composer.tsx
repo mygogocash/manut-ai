@@ -11,7 +11,7 @@
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { SendIcon } from "../frame/icons";
+import { SendIcon, StopIcon } from "../frame/icons";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
 import "./chat.css";
@@ -19,7 +19,7 @@ import "./chat.css";
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false, inputRef }: {
+export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false, inputRef, enterToSend = false, working = false, onStop, stopLabel }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -49,6 +49,12 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   /** Optional ref to the composer textarea so nearby controls (such as attaching a file) can return keyboard focus to an
    *  enabled input when `+` becomes disabled. */
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Desktop fine-pointer web mode: Enter sends, Shift+Enter inserts a newline. Always IME-safe. */
+  enterToSend?: boolean;
+  /** Optional inline Stop button rendered in the right action slot when a turn is running and `onStop` is provided. */
+  working?: boolean;
+  onStop?: () => void;
+  stopLabel?: string;
 }) {
   const [text, setText] = useState("");
   // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
@@ -80,11 +86,21 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     scopeKey: mic?.scopeKey,
   });
   useLayoutEffect(() => {
-    if (placeCaret.current === null || !box.current) return;
+    const el = box.current;
+    if (!el) return;
+    // JS auto-resize fallback for browsers without CSS `field-sizing: content` (older Safari/Firefox).
+    const supportsFieldSizing = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+    if (!supportsFieldSizing) {
+      el.style.height = "auto";
+      if (el.scrollHeight > 0) {
+        el.style.height = `${Math.min(144, Math.max(48, el.scrollHeight))}px`;
+      }
+    }
+    if (placeCaret.current === null) return;
     const pos = Math.max(0, Math.min(text.length, placeCaret.current));
     placeCaret.current = null;
     try {
-      box.current.setSelectionRange(pos, pos);
+      el.setSelectionRange(pos, pos);
     } catch {
       // ignore if textarea cannot set selection in headless environments
     }
@@ -122,7 +138,10 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   const isImeComposing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (enterToSend && !e.shiftKey))) {
+      e.preventDefault();
+      submit();
+    }
   };
   // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
   // with Enter or Space and keeps focus.
@@ -130,6 +149,7 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     if (isImeComposing(e)) return;
     if (e.key === "Escape" && voice.on) voice.stop();
   };
+  const showStop = working && Boolean(onStop) && !ready;
   const form = (
     <form className="pc-composer" onSubmit={submit} onKeyDown={onFormKey} data-testid="chat-composer">
       {attach}
@@ -157,9 +177,15 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
         onKeyDown={onKey}
       />
       {voice.available && !mic?.off && <MicButton on={voice.on} onPress={voice.press} testId="chat-mic" />}
-      <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">
-        <SendIcon />
-      </button>
+      {showStop ? (
+        <button type="button" className="pc-send" aria-label={stopLabel ?? sendLabel} onClick={onStop} data-testid="phone-stop">
+          <StopIcon />
+        </button>
+      ) : (
+        <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">
+          <SendIcon />
+        </button>
+      )}
     </form>
   );
   // Without voice the form stands alone, as it did before item 346b.

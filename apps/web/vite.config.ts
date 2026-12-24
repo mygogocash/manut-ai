@@ -61,6 +61,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
+      "@manut/chat-markdown/markdown.css": workspace("../../packages/chat-markdown/src/markdown.css"),
+      "@manut/chat-markdown": workspace("../../packages/chat-markdown/src/index.ts"),
+      "@manut/code-editor/highlight": workspace("../../packages/code-editor/src/highlight.ts"),
       "@manut/code-editor": workspace("../../packages/code-editor/src/index.tsx"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
       "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),

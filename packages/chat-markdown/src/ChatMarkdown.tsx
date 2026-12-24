@@ -29,7 +29,7 @@ export interface CodeCardProps {
   readonly extraAction?: ReactNode;
 }
 
-function renderInline(nodes: readonly InlineNode[]): ReactNode {
+function renderInline(nodes: readonly InlineNode[], disableLinks = false): ReactNode {
   return nodes.map((node, idx) => {
     switch (node.kind) {
       case "text":
@@ -37,19 +37,22 @@ function renderInline(nodes: readonly InlineNode[]): ReactNode {
       case "code":
         return <code key={idx}>{node.text}</code>;
       case "strong":
-        return <strong key={idx}>{renderInline(node.children)}</strong>;
+        return <strong key={idx}>{renderInline(node.children, disableLinks)}</strong>;
       case "em":
         return (
           <em key={idx} className={node.hangul ? "cmd-hangul" : undefined}>
-            {renderInline(node.children)}
+            {renderInline(node.children, disableLinks)}
           </em>
         );
       case "strike":
-        return <del key={idx}>{renderInline(node.children)}</del>;
+        return <del key={idx}>{renderInline(node.children, disableLinks)}</del>;
       case "link":
+        if (disableLinks) {
+          return <span key={idx}>{renderInline(node.label, true)}</span>;
+        }
         return (
           <a key={idx} href={node.href} target="_blank" rel="noopener noreferrer" className={node.bare ? "cmd-link-bare" : undefined}>
-            {renderInline(node.label)}
+            {renderInline(node.label, false)}
           </a>
         );
     }
@@ -148,10 +151,10 @@ export const CodeCard = memo(function CodeCard({ code, lang, closed = true, word
   );
 });
 
-function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highlight?: HighlightFn): ReactNode {
+function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highlight?: HighlightFn, disableLinks = false): ReactNode {
   switch (block.kind) {
     case "heading": {
-      const children = renderInline(block.children);
+      const children = renderInline(block.children, disableLinks);
       if (block.level === 1) return <h1 key={idx} className="cmd-h1">{children}</h1>;
       if (block.level === 2) return <h2 key={idx} className="cmd-h2">{children}</h2>;
       if (block.level === 3) return <h3 key={idx} className="cmd-h3">{children}</h3>;
@@ -160,7 +163,7 @@ function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highli
     case "paragraph":
       return (
         <p key={idx} className="cmd-p">
-          {renderInline(block.children)}
+          {renderInline(block.children, disableLinks)}
         </p>
       );
     case "code":
@@ -168,7 +171,7 @@ function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highli
     case "blockquote":
       return (
         <blockquote key={idx} className="cmd-quote">
-          {block.blocks.map((b, bi) => renderBlock(b, bi, words, highlight))}
+          {block.blocks.map((b, bi) => renderBlock(b, bi, words, highlight, disableLinks))}
         </blockquote>
       );
     case "hr":
@@ -187,7 +190,7 @@ function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highli
               {item.checked !== undefined && (
                 <input type="checkbox" className="cmd-task-box" checked={item.checked} readOnly aria-label={item.checked ? "Done" : "Pending"} />
               )}
-              <span>{renderInline(item.children)}</span>
+              <span>{renderInline(item.children, disableLinks)}</span>
             </li>
           ))}
         </Tag>
@@ -201,7 +204,7 @@ function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highli
               <tr>
                 {block.headers.map((h, hi) => (
                   <th key={hi} className={block.alignments[hi] ? `cmd-align-${block.alignments[hi]}` : undefined}>
-                    {renderInline(h)}
+                    {renderInline(h, disableLinks)}
                   </th>
                 ))}
               </tr>
@@ -211,7 +214,7 @@ function renderBlock(block: BlockNode, idx: number, words: MarkdownWords, highli
                 <tr key={ri}>
                   {row.map((cell, ci) => (
                     <td key={ci} className={block.alignments[ci] ? `cmd-align-${block.alignments[ci]}` : undefined}>
-                      {renderInline(cell)}
+                      {renderInline(cell, disableLinks)}
                     </td>
                   ))}
                 </tr>
@@ -227,15 +230,16 @@ export interface ChatMarkdownProps {
   readonly text: string;
   readonly words: MarkdownWords;
   readonly highlight?: HighlightFn | undefined;
+  readonly disableLinks?: boolean;
   readonly className?: string;
   readonly testId?: string;
 }
 
-export const ChatMarkdown = memo(function ChatMarkdown({ text, words, highlight, className, testId }: ChatMarkdownProps) {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, words, highlight, disableLinks = false, className, testId }: ChatMarkdownProps) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={className ? `cmd-md ${className}` : "cmd-md"} data-testid={testId ?? "chat-markdown"}>
-      {blocks.map((block, idx) => renderBlock(block, idx, words, highlight))}
+      {blocks.map((block, idx) => renderBlock(block, idx, words, highlight, disableLinks))}
     </div>
   );
 });

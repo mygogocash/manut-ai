@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@manut/approval-core": "workspace:*",
+    "@manut/chat-markdown": "workspace:*",
     "@manut/code-editor": "workspace:*",
     "@manut/faces": "workspace:*",
     "@manut/format": "workspace:*",

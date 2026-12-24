@@ -722,6 +722,9 @@ importers:
       '@manut/approval-core':
         specifier: workspace:*
         version: link:../approval-core
+      '@manut/chat-markdown':
+        specifier: workspace:*
+        version: link:../chat-markdown
       '@manut/code-editor':
         specifier: workspace:*
         version: link:../code-editor

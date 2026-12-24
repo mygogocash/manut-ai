@@ -16,15 +16,19 @@
 // message the person sends carries an honest receipt (chat/model.ts): Sending, Queued or Didn't send with Try again; once it
 // is in the chat, Seen only from the Mac's read acknowledgement, or Queued while the Mac says its agent holds it (item 343b).
 // On a Mac that lists `send_file` the composer has the + of the chat with Manut, for one text file a message (item 343b). The page scrolls under the shell's floating title, behind its one blur (shell.css `.ps-blur`).
+import { ChatMarkdown } from "@manut/chat-markdown";
+import "@manut/chat-markdown/markdown.css";
+import { highlightCode } from "@manut/code-editor/highlight";
 import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer, MESSAGE_MAX } from "../chat/Composer";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
+import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton } from "../chat/chatHelpers";
 import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
@@ -71,13 +75,18 @@ export function LinkBanner({ s, view, now }: { s: MobileStrings; view: Paired; n
   );
 }
 
-/** A message's words, folded past twelve lines with Show all, and its pictures. */
-function Words({ m, words, message, remote }: { m: MacStrings; words: FrameWords; message: Pick<MessageView, "id" | "text" | "pictures">; remote: MacRemote | null }) {
+/** A message's words, folded past twelve lines with Show all, and its pictures. Assistant replies render rich Markdown with links disabled so Mac URLs stay plain text. */
+function Words({ m, words, message, remote, markdown = false }: { m: MacStrings; words: FrameWords; message: Pick<MessageView, "id" | "text" | "pictures">; remote: MacRemote | null; markdown?: boolean }) {
   const [open, setOpen] = useState(false);
   const long = folds(message.text);
+  const useMarkdown = markdown && !(long && !open) && hasRichMarkdown(message.text);
   return (
     <>
-      <p className={`pf-text${long && !open ? " pf-fold" : ""}`}>{message.text}</p>
+      {useMarkdown ? (
+        <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} disableLinks className="pf-text" />
+      ) : (
+        <p className={`pf-text${long && !open ? " pf-fold" : ""}`}>{message.text}</p>
+      )}
       {long && (
         <Button kind="quiet" className="pf-more-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? words["phone.showLess"] : words["phone.showAll"]}
@@ -88,12 +97,12 @@ function Words({ m, words, message, remote }: { m: MacStrings; words: FrameWords
   );
 }
 
-/** A message: the person's on the right in a bubble. An answer in the companion is a bubble on the left, named for a screen
- *  reader (the floating title already shows whose it is); in a task or code chat it is full width under the member's face
- *  and name where the chat names them, else under the word Reply. */
+/** A message: the person's on the right in a bubble. An answer in the companion is open prose (keeping data-style="bubble" and
+ *  .pc-bubble for compatibility); in a task or code chat it is full width under the member's face and name. */
 function Bubble({ m, words, message, member, remote, when, style, receipt }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string; style: AnswerStyle; receipt: ThreadReceipt | null }) {
-  const text = <Words m={m} words={words} message={message} remote={remote} />;
-  if (message.role === "user") {
+  const isUser = message.role === "user";
+  const text = <Words m={m} words={words} message={message} remote={remote} markdown={!isUser} />;
+  if (isUser) {
     const said = receipt === "seen" ? words["phone.seen"] : receipt === "queued" ? words["phone.queued"] : null;
     return (
       <>
@@ -118,10 +127,16 @@ function Bubble({ m, words, message, member, remote, when, style, receipt }: { m
     );
   }
   const name = member === "manut" ? words["phone.manut"] : m.reply;
+  const acts = (
+    <div className="pc-msg-acts">
+      <CopyReplyButton text={message.text} />
+    </div>
+  );
   if (style === "bubble") {
     return (
       <article className="pf-reply pc-bubbled" aria-label={`${name}, ${when}`} data-message={message.id} data-style="bubble">
         <div className="pc-bubble">{text}</div>
+        {acts}
       </article>
     );
   }
@@ -135,6 +150,7 @@ function Bubble({ m, words, message, member, remote, when, style, receipt }: { m
         </p>
       </div>
       <div className="pf-reply-body">{text}</div>
+      {acts}
     </article>
   );
 }
@@ -205,6 +221,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   // is still travelling, and voice mode's no-answer clock must wait on the send itself.
   const [inFlight, setInFlight] = useState(0);
   const [file, setFile] = useState<Attachment | null>(null);
+  const [showJump, setShowJump] = useState(false);
   const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
@@ -369,23 +386,37 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
             {m.stillLoading}
           </p>
         )}
-        {items.map((item) =>
-          "message" in item ? (
-            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} receipt={receipt?.id === item.message.id ? receipt.receipt : null} />
-          ) : item.ask.open ? (
-            <div key={`a${item.ask.id}`} className="pf-ask">
-              {item.ask.kind === "approval" ? (
-                <ApprovalCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
-              ) : (
-                <QuestionCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
+        {items.map((item, idx) => {
+          const prev = idx > 0 ? items[idx - 1] : null;
+          const itemMs = item.ts * 1000;
+          const showDay = !prev || dayKeyOf(prev.ts * 1000) !== dayKeyOf(itemMs);
+          return (
+            <Fragment key={"message" in item ? `m${item.message.id}` : `a${item.ask.id}`}>
+              {showDay && (
+                <div className="pc-day-sep" data-day-sep="true">
+                  <time className="pc-day-pill" dateTime={new Date(itemMs).toISOString()}>
+                    {formatDayDivider(itemMs, now, { today: words["phone.today"], yesterday: words["phone.yesterday"] })}
+                  </time>
+                </div>
               )}
-            </div>
-          ) : (
-            <ul key={`a${item.ask.id}`} className="pf-settled">
-              <SettledAsk m={m} ask={item.ask} note={open.asks.get(item.ask.id)?.note ?? null} />
-            </ul>
-          ),
-        )}
+              {"message" in item ? (
+                <Bubble m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} receipt={receipt?.id === item.message.id ? receipt.receipt : null} />
+              ) : item.ask.open ? (
+                <div className="pf-ask">
+                  {item.ask.kind === "approval" ? (
+                    <ApprovalCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
+                  ) : (
+                    <QuestionCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
+                  )}
+                </div>
+              ) : (
+                <ul className="pf-settled">
+                  <SettledAsk m={m} ask={item.ask} note={open.asks.get(item.ask.id)?.note ?? null} />
+                </ul>
+              )}
+            </Fragment>
+          );
+        })}
         {pending.map((out) => (
           <Sent
             key={`o${out.key}`}
@@ -400,6 +431,12 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
             }}
           />
         ))}
+        {state === "working" && (
+          <p className="pf-working" data-testid="phone-working">
+            {member && <MemberFace member={member} state="work" size={20} />}
+            <span className="pf-working-text">{open?.view.step ? m.stepNow(open.view.step) : m.states.working}</span>
+          </p>
+        )}
         {open.loaded && open.view.messages.some((msg) => /https?:\/\//i.test(msg.text)) && <p className="hint pf-flat">{m.linksNote}</p>}
       </>
     );
@@ -419,7 +456,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
         tabIndex={-1}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
+          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+          atEnd.current = dist <= 80;
+          setShowJump(dist > 160);
         }}
       >
         {/* What the Mac says of its link stays in view under the floating title as the thread scrolls under it. */}
@@ -430,14 +469,20 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           {body}
         </div>
       </div>
+      {showJump && (
+        <JumpToBottomButton
+          onClick={() => {
+            const el = scroller.current;
+            if (!el) return;
+            atEnd.current = true;
+            setShowJump(false);
+            el.scrollTop = el.scrollHeight;
+            if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          }}
+        />
+      )}
       <footer className="pf-foot">
         {open?.stopNote && <NoteBanner m={m} note={open.stopNote} />}
-        {state === "working" && (
-          <p className="pf-working" data-testid="phone-working">
-            {member && <MemberFace member={member} state="work" size={20} />}
-            <span className="pf-working-text">{open?.view.step ? m.stepNow(open.view.step) : m.states.working}</span>
-          </p>
-        )}
         {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
         {canSend && takesFile && sheet}
         {canSend && takesFile && file && <AttachedChip words={m.attach} file={file} onRemove={() => setFile(null)} />}

@@ -12,12 +12,16 @@
 // - Nothing is kept beyond memory here; a host with a sealed offline copy (the iPhone app) may observe loaded messages
 //   through `onMessages` and keep only the drawn fields under its own erasure guard.
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
+import { ChatMarkdown } from "@manut/chat-markdown";
+import "@manut/chat-markdown/markdown.css";
+import { highlightCode } from "@manut/code-editor/highlight";
 import { whenText } from "@manut/format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, Tag } from "@manut/ui-kit";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { Composer } from "../chat/Composer";
+import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton, ThinkingDots } from "../chat/chatHelpers";
 import type { AppStrings } from "../strings/app";
 import { useCall, type Call } from "../voiceui/useCall";
 import { answeredWords, AskCard, askParts, langOf, NeedsNotices, type Tone } from "./AskCard";
@@ -216,6 +220,8 @@ export type ManutThreadProps = {
   onFollowSpecialist?: (follow: MobileSpecialistFollow) => void;
   /** Return-to-message signal after closing the specialist panel: restores exact scroll and focus while keeping draft intact. */
   returnTo?: { readonly messageKey: string; readonly seq: number } | null;
+  /** Desktop fine-pointer web mode: Enter sends, Shift+Enter inserts a newline. */
+  enterToSend?: boolean;
 };
 
 /** One entry of the timeline. */
@@ -345,7 +351,9 @@ function Thread({
   specialists: specialistsProp,
   onFollowSpecialist: onFollowProp,
   returnTo: returnToProp,
+  enterToSend = false,
 }: ManutThreadProps) {
+  const [showJump, setShowJump] = useState(false);
   const followCtx = useContext(SpecialistFollowContext);
   const specialists = specialistsProp ?? followCtx?.specialists ?? [];
   const onFollowSpecialist = onFollowProp ?? followCtx?.onFollow;
@@ -904,8 +912,19 @@ function Thread({
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - AT_END_SLACK_PX;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atEnd.current = dist <= AT_END_SLACK_PX;
+    setShowJump(dist > 160);
     if (el.scrollTop < OLDER_TRIGGER_PX && olderWhy === null) older();
+  };
+
+  const jumpToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atEnd.current = true;
+    setShowJump(false);
+    el.scrollTop = el.scrollHeight;
+    if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
   // Voice mode on this conversation (Call, item 346b). It reads only what is shown: a request that waits for this person's
@@ -1017,74 +1036,87 @@ function Thread({
             </div>
           )}
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
-          {items.map((item) =>
-            "brief" in item ? (
-              <BriefBubble key={item.key} s={s} brief={item.brief} when={when(item.at)} />
-            ) : "message" in item ? (
-              <Bubble
-                key={item.key}
-                s={s}
-                message={item.message}
-                when={when(item.at)}
-                seen={item.message.key === seenKey}
-                signed={
-                  item.message.from === "buddy" && onFollowSpecialist && shop
-                    ? (() => {
-                        const match = extractSignedSpecialist(item.message.text, specialists);
-                        if (!match) return null;
-                        return {
-                          id: match.id,
-                          name: match.name,
-                          onOpen: () => {
-                            const scrollTop = scroller.current?.scrollTop ?? 0;
-                            savedReturn.current = { messageKey: item.message.key, scrollTop };
-                            onFollowSpecialist({
-                              shopId: shop.id,
-                              messageKey: item.message.key,
-                              specialistId: match.id,
-                              specialistName: match.name,
-                              specialistRole: match.role,
-                              jobId: match.summary?.jobId ?? null,
-                              scrollTop,
-                              draft: composerInput.current?.value ?? "",
-                            });
-                          },
-                        };
-                      })()
-                    : null
-                }
-              />
-            ) : item.settled ? (
-              <Settled key={item.key} s={s} ask={item.ask} outcome={keptFor(answered, item.ask)} now={now} />
-            ) : (
-              <div key={item.key} className="pf-ask pc-ask-wrap" data-testid="companion-ask">
-                <AskCard
-                  s={s}
-                  ask={item.ask}
-                  outcome={answeredFor(answered, item.ask)}
-                  busy={busy && (busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval) ? busy.effect : null}
-                  live={live && !item.gone}
-                  holdUnclear={holdUnclear}
-                  waiting={busy !== null && !((busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval))}
-                  onAnswer={(effect) => onAnswer(item.ask, effect)}
-                  now={now}
-                  extra={
-                    !item.gone && passable(item.ask) ? (
-                      <PassOn
-                        key={`${item.ask.shop.id}/${item.ask.approval.record.request.id}`}
-                        s={s}
-                        api={api}
-                        ask={item.ask}
-                        live={live}
-                        onPassedOn={onPassedOn}
-                        onSessionEnded={endSession}
-                      />
-                    ) : null
-                  }
-                />
+          {items.map((item, idx) => {
+            const prev = idx > 0 ? items[idx - 1] : null;
+            const showDay = !prev || dayKeyOf(prev.at) !== dayKeyOf(item.at);
+            const divider = showDay ? (
+              <div className="pc-day-sep" data-day-sep="true">
+                <time className="pc-day-pill" dateTime={new Date(item.at).toISOString()}>
+                  {formatDayDivider(item.at, now, { today: "Today", yesterday: "Yesterday" })}
+                </time>
               </div>
-            ),
-          )}
+            ) : null;
+            return (
+              <Fragment key={item.key}>
+                {divider}
+                {"brief" in item ? (
+                  <BriefBubble s={s} brief={item.brief} when={when(item.at)} />
+                ) : "message" in item ? (
+                  <Bubble
+                    s={s}
+                    message={item.message}
+                    when={when(item.at)}
+                    seen={item.message.key === seenKey}
+                    signed={
+                      item.message.from === "buddy" && onFollowSpecialist && shop
+                        ? (() => {
+                            const match = extractSignedSpecialist(item.message.text, specialists);
+                            if (!match) return null;
+                            return {
+                              id: match.id,
+                              name: match.name,
+                              onOpen: () => {
+                                const scrollTop = scroller.current?.scrollTop ?? 0;
+                                savedReturn.current = { messageKey: item.message.key, scrollTop };
+                                onFollowSpecialist({
+                                  shopId: shop.id,
+                                  messageKey: item.message.key,
+                                  specialistId: match.id,
+                                  specialistName: match.name,
+                                  specialistRole: match.role,
+                                  jobId: match.summary?.jobId ?? null,
+                                  scrollTop,
+                                  draft: composerInput.current?.value ?? "",
+                                });
+                              },
+                            };
+                          })()
+                        : null
+                    }
+                  />
+                ) : item.settled ? (
+                  <Settled key={item.key} s={s} ask={item.ask} outcome={keptFor(answered, item.ask)} now={now} />
+                ) : (
+                  <div className="pf-ask pc-ask-wrap" data-testid="companion-ask">
+                    <AskCard
+                      s={s}
+                      ask={item.ask}
+                      outcome={answeredFor(answered, item.ask)}
+                      busy={busy && (busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval) ? busy.effect : null}
+                      live={live && !item.gone}
+                      holdUnclear={holdUnclear}
+                      waiting={busy !== null && !((busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval))}
+                      onAnswer={(effect) => onAnswer(item.ask, effect)}
+                      now={now}
+                      extra={
+                        !item.gone && passable(item.ask) ? (
+                          <PassOn
+                            key={`${item.ask.shop.id}/${item.ask.approval.record.request.id}`}
+                            s={s}
+                            api={api}
+                            ask={item.ask}
+                            live={live}
+                            onPassedOn={onPassedOn}
+                            onSessionEnded={endSession}
+                          />
+                        ) : null
+                      }
+                    />
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
           {pending.map((one) => (
             <div key={`p${one.key}`} className="pc-out" data-receipt={one.state} data-testid="companion-outgoing">
               <article className="pf-you" aria-label={`${w.you}, ${receiptOf(one)}`}>
@@ -1113,8 +1145,10 @@ function Thread({
               )}
             </div>
           ))}
+          {sending && <ThinkingDots label={w.sending} />}
         </div>
       </div>
+      {showJump && <JumpToBottomButton onClick={jumpToBottom} />}
       {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page
           again. The kit's `k-vh` hides it, which the layout check also knows is not drawn and so does not measure. */}
       <p role="status" aria-live="polite" className="k-vh" data-testid="companion-announce">
@@ -1153,6 +1187,7 @@ function Thread({
                 locked={sending || !live || sessionOver}
                 attach={plus}
                 inputRef={composerInput}
+                enterToSend={enterToSend}
                 send={(text) => send(text)}
                 mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || canSend === false }}
               />
@@ -1195,8 +1230,14 @@ function Bubble({
   seen: boolean;
   signed?: { readonly id: string; readonly name: string; readonly onOpen: () => void } | null;
 }) {
-  const text = <p className="pf-text" lang={langOf(message.text)}>{message.text}</p>;
-  if (message.from === "owner") {
+  const isOwner = message.from === "owner";
+  const text =
+    !isOwner && hasRichMarkdown(message.text) ? (
+      <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
+    ) : (
+      <p className="pf-text" lang={langOf(message.text)}>{message.text}</p>
+    );
+  if (isOwner) {
     return (
       <div className="pc-out" data-testid="companion-mine">
         <article className="pf-you" aria-label={`${s.companion.you}, ${when}${seen ? `, ${s.companion.seen}` : ""}`} data-message={message.key}>
@@ -1228,6 +1269,9 @@ function Bubble({
             {`Signed by ${signed.name}`}
           </button>
         )}
+      </div>
+      <div className="pc-msg-acts">
+        <CopyReplyButton text={message.text} />
       </div>
     </article>
   );
