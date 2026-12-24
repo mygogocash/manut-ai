@@ -67,18 +67,33 @@
   gap: 8px;
   flex: none;
 }
+.nc-hero {
+  width: 100%;
+  max-width: 696px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.nc-hero[data-centered="true"] {
+  margin-block: auto;
+}
+.home.nc:has(.drafts, .part, .hc-returning, .hc-empty) .nc-hero[data-centered="true"] {
+  margin-block: 0;
+}
 .nc-mark svg {
   display: block;
   border-radius: 12px;
 }
-/* The greeting is the page's h1: 26px, never more than two lines (a name over 24 characters is already cut, greeting.ts). */
+/* The greeting is the page's h1 in the warm reading face, never more than two lines (a name over 24 characters is already cut, greeting.ts). */
 .nc-hi {
   margin: 0;
   max-width: 696px;
-  font-size: 26px;
-  line-height: 1.45;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-family: var(--font-read);
+  font-size: 30px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   text-align: center;
   text-wrap: balance;
   overflow-wrap: anywhere;
@@ -100,7 +115,7 @@
 .nc-strip {
   margin-top: 4px;
 }
-/* Three cards in a row under the box; a card's edge darkens on hover. They stack under 760px. */
+/* Three calm prompt chips in a row under the box; they stack under 760px. */
 .nc-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -109,9 +124,9 @@
   max-width: 696px;
 }
 .nc-card {
-  min-height: 60px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  min-height: 58px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
   color: var(--ink);
@@ -119,10 +134,11 @@
   line-height: 1.45;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--tr-hover);
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
 }
 .nc-card:hover {
   border-color: var(--line-strong);
+  background: var(--soft);
 }
 .nc-card:focus-visible {
   outline: 2px solid var(--focus);
@@ -486,32 +502,33 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 0 11px;
   border-radius: var(--rad-pill);
-  border: 1px solid var(--line);
-  background: var(--aui-surface);
-  color: var(--ink);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--aui-muted);
   font-size: var(--fs-13);
   line-height: 1.5;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+  transition: background-color var(--tr-hover), color var(--tr-hover), border-color var(--tr-hover);
 }
 .home .hc-dest::after {
   content: "";
   position: absolute;
-  inset: -5px 0;
+  inset: -6px 0;
 }
 .home .hc-dest.active {
-  border-color: var(--aui-primary);
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
+  border-color: transparent;
+  background: var(--hov);
+  color: var(--ink);
 }
 @media (hover: hover) {
   .home .hc-dest:not(.active):hover {
-    background: var(--hov);
-    border-color: var(--line-strong);
+    background: var(--soft);
+    color: var(--ink);
+    border-color: transparent;
   }
 }
 .home .hc-dest:focus-visible {

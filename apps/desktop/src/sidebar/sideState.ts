@@ -4,9 +4,9 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 
-/** The canvas's width, and how narrow and how wide the menu may be dragged. */
-export const SIDE_DEFAULT = 196;
-export const SIDE_MIN = 176;
+/** The default sidebar width, and how narrow and how wide the menu may be dragged. */
+export const SIDE_DEFAULT = 248;
+export const SIDE_MIN = 200;
 export const SIDE_MAX = 360;
 
 const WIDTH_KEY = "manut.side.width";

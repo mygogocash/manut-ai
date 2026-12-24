@@ -189,6 +189,11 @@ export function HomeView(p: HomeViewProps) {
       })),
     [p.modes, p.kit, p.offline, p.trouble],
   );
+  const hasBelow =
+    Boolean(p.surface && p.surface.kind === "returning") ||
+    p.asks.length > 0 ||
+    (!p.helped && p.working.length > 0) ||
+    Boolean(p.recent && p.recent.length > 0);
   return (
     <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
       <div className="mpage-body" data-arrive-body="home">
@@ -283,49 +288,51 @@ export function HomeView(p: HomeViewProps) {
               )}
             </div>
           )}
-          <span className="nc-mark" aria-hidden="true">
-            <BrandMark size={44} />
-          </span>
-          <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
-            {p.greeting}
-          </h1>
-          {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
-          {p.hint && (
-            <p className="nc-for" data-testid="nc-hello-asks">
-              {p.hint}
-            </p>
-          )}
-          {p.firstRunAsk}
-          {p.helped?.owner && (
-            <p className="nc-for" data-testid="home-shop">
-              {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
-            </p>
-          )}
-          {p.chatOff ? (
-            // The flow's No permission: no box, one sentence and who to ask.
-            <div className="nc-off">
-              <EmptyState title={t("nc.offTitle")} line={t("nc.offText", { owner: p.chatOff.owner || t("nc.theOwner") })} level={2} testId="nc-chat-off" />
-            </div>
-          ) : (
-            <>
-              {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
-              {p.modes.length > 1 && (
-                <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
-              )}
-              {/* The chat's own box (item 248); its words say who takes the ask. */}
-              {p.box}
-              {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
-              {p.started && (
-                <p className="started mo-rise" role="status" data-testid="home-started">
-                  <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
-                  <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
-                    {t("home.open")}
-                  </button>
-                </p>
-              )}
-              <StarterCards cards={p.starters} onPick={p.onStarter} />
-            </>
-          )}
+          <div className="nc-hero" data-centered={hasBelow ? undefined : "true"}>
+            <span className="nc-mark" aria-hidden="true">
+              <BrandMark size={44} />
+            </span>
+            <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
+              {p.greeting}
+            </h1>
+            {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
+            {p.hint && (
+              <p className="nc-for" data-testid="nc-hello-asks">
+                {p.hint}
+              </p>
+            )}
+            {p.firstRunAsk}
+            {p.helped?.owner && (
+              <p className="nc-for" data-testid="home-shop">
+                {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
+              </p>
+            )}
+            {p.chatOff ? (
+              // The flow's No permission: no box, one sentence and who to ask.
+              <div className="nc-off">
+                <EmptyState title={t("nc.offTitle")} line={t("nc.offText", { owner: p.chatOff.owner || t("nc.theOwner") })} level={2} testId="nc-chat-off" />
+              </div>
+            ) : (
+              <>
+                {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
+                {p.modes.length > 1 && (
+                  <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
+                )}
+                {/* The chat's own box (item 248); its words say who takes the ask. */}
+                {p.box}
+                {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
+                {p.started && (
+                  <p className="started mo-rise" role="status" data-testid="home-started">
+                    <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
+                    <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
+                      {t("home.open")}
+                    </button>
+                  </p>
+                )}
+                <StarterCards cards={p.starters} onPick={p.onStarter} />
+              </>
+            )}
+          </div>
           {p.surface &&
             (p.surface.kind === "returning" ? (
               <div className="hc-returning wide" data-testid="home-returning">
