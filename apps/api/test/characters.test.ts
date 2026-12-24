@@ -169,4 +169,171 @@ describe("custom AI characters API", () => {
       reason: "not_found",
     });
   });
+
+  it("injects saved character context into POST /v1/chat/messages and rejects unknown or malformed characterId", async () => {
+    const { CHARACTER_SOUL_OPEN } = await import("@manut/agent-prompts");
+    const { runInDurableObject } = await import("cloudflare:test");
+    const { chatRoute } = await import("../src/chat");
+    const { CODE_DAY_KEY, codeKey, emailAccount } = await import("../src/email-code");
+    const { testOutbox } = await import("../src/email-sender");
+    const { standInProvider } = await import("../src/model-provider");
+    const { webSessionRoute } = await import("../src/web-session");
+    const { bindings, call, emailSignIn, setFlags, shopConsents } = await import("./people-fixtures");
+
+    expect((await setFlags({ buddyChat: true, officeInbound: true, officeCloud: true, officeExternalWrites: true })).status).toBe(200);
+    const shop = await setupShop();
+    const ownerEmail = `char-${crypto.randomUUID()}@northlight.example`;
+    const person = await emailSignIn(ownerEmail);
+    const owner = (await linkedOwner(shop, person)).headers;
+    await shopConsents(shop.tenant);
+
+    const saved = await asSession<{ character: CharacterProfile }>(owner, "POST", "/v1/team/characters", {
+      character: {
+        ...draftFromPreset("sales_closer"),
+        id: "ch-mali-chat",
+        name: "Mali Chat",
+        soul: {
+          ...draftFromPreset("sales_closer").soul,
+          persona: "Always answer in crisp bullets. Key ghp_1234567890abcdefghij1234567890abcdef",
+        },
+        skills: ["Order intake"],
+        connectors: [{ id: "line-inbox", kind: "channel", label: "LINE inbox", readOnly: true }],
+      },
+    });
+    expect(saved.status).toBe(200);
+
+    const seenSystems: string[] = [];
+    const base = standInProvider();
+    const spyProvider = {
+      ...base,
+      async complete(req: Parameters<typeof base.complete>[0]) {
+        seenSystems.push(req.system ?? "");
+        return base.complete(req);
+      },
+    };
+    const env = { ...bindings, MODEL_PROVIDER: "stand-in" } as Parameters<typeof chatRoute>[2];
+    const flags = async () => ({ buddyChat: true });
+
+    // Malformed characterId -> 400 invalid_request without calling the model.
+    const badReq = new Request("https://api.manut.test/v1/chat/messages", {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Hi", characterId: "bad id!" }),
+    });
+    const badRes = await chatRoute(badReq, new URL(badReq.url), env, flags, { provider: spyProvider });
+    expect(badRes?.status).toBe(400);
+    expect(await badRes?.json()).toEqual({ error: "invalid_request" });
+    expect(seenSystems).toHaveLength(0);
+
+    // Unknown valid-format characterId -> 404 character_not_found without calling the model.
+    const missingReq = new Request("https://api.manut.test/v1/chat/messages", {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Hi", characterId: "ch-missing-999" }),
+    });
+    const missingRes = await chatRoute(missingReq, new URL(missingReq.url), env, flags, { provider: spyProvider });
+    expect(missingRes?.status).toBe(404);
+    expect(await missingRes?.json()).toEqual({ error: "character_not_found" });
+    expect(seenSystems).toHaveLength(0);
+
+    // Valid characterId on /v1/chat/messages -> injects fenced soul, skills, connectors, and masks secret.
+    const okReq = new Request("https://api.manut.test/v1/chat/messages", {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Help with today's orders", characterId: "ch-mali-chat" }),
+    });
+    const okRes = await chatRoute(okReq, new URL(okReq.url), env, flags, { provider: spyProvider });
+    expect(okRes?.status).toBe(200);
+    expect(seenSystems).toHaveLength(1);
+    expect(seenSystems[0]).toContain(CHARACTER_SOUL_OPEN);
+    expect(seenSystems[0]).toContain("Mali Chat");
+    expect(seenSystems[0]).toContain("Order intake");
+    expect(seenSystems[0]).toContain("LINE inbox");
+    expect(seenSystems[0]).not.toContain("1234567890abcdefghij1234567890abcdef");
+
+    // Verify /v1/web/chat/messages proxy allows characterId (does not reject as unknown body key).
+    const key = codeKey(await emailAccount(ownerEmail));
+    await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
+      await state.storage.delete([key, CODE_DAY_KEY]);
+    });
+    const codeBody = JSON.stringify({ email: ownerEmail });
+    expect(
+      (
+        await call("/v1/auth/email/code", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(new TextEncoder().encode(codeBody).byteLength),
+          },
+          body: codeBody,
+        })
+      ).status,
+    ).toBe(200);
+    const code = /sign-in code is (\d{6})\./.exec(
+      testOutbox().filter((one) => one.to === ownerEmail).at(-1)?.text ?? "",
+    )?.[1];
+    expect(code).toBeTruthy();
+
+    const webHeaders = { "x-manut-web": "1", origin: "https://api.manut.test" };
+    const jar = new Map<string, string>();
+    const absorb = (res: Response) => {
+      for (const line of res.headers.getSetCookie()) {
+        const [pair] = line.split(";");
+        const at = pair!.indexOf("=");
+        jar.set(pair!.slice(0, at), pair!.slice(at + 1));
+      }
+    };
+    const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const signInBody = JSON.stringify({ email: ownerEmail, code });
+    const signInRes = await call("/v1/web/sign-in", {
+      method: "POST",
+      headers: {
+        ...webHeaders,
+        "content-type": "application/json",
+        "content-length": String(new TextEncoder().encode(signInBody).byteLength),
+      },
+      body: signInBody,
+    });
+    expect(signInRes.status).toBe(200);
+    absorb(signInRes);
+    const shopsBody = "{}";
+    const shopsRes = await call("/v1/web/shops", {
+      method: "POST",
+      headers: {
+        ...webHeaders,
+        cookie: cookieHeader(),
+        "content-type": "application/json",
+        "content-length": String(shopsBody.length),
+      },
+      body: shopsBody,
+    });
+    expect(shopsRes.status).toBe(200);
+    absorb(shopsRes);
+
+    const webBody = JSON.stringify({
+      shop: shop.tenant,
+      thread: "companion",
+      text: "Hello web",
+      characterId: "ch-missing-999",
+    });
+    const webReq = new Request("https://api.manut.test/v1/web/chat/messages", {
+      method: "POST",
+      headers: {
+        ...webHeaders,
+        cookie: cookieHeader(),
+        "content-type": "application/json",
+        "content-length": String(new TextEncoder().encode(webBody).byteLength),
+      },
+      body: webBody,
+    });
+    const webRes = await webSessionRoute(
+      webReq,
+      new URL(webReq.url),
+      env as Parameters<typeof webSessionRoute>[2],
+      {} as ExecutionContext,
+      async () => ({ buddyChat: true, officeCloud: true, officeExternalWrites: true }),
+    );
+    expect(webRes?.status).toBe(404);
+    expect(await webRes?.json()).toEqual({ error: "character_not_found" });
+  });
 });

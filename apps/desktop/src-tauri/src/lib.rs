@@ -2497,14 +2497,23 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// in Bypass (item 356), only when the call came from the main window, checked here in the handler
 /// (`buddy_chat::bypass_at_start`); a second window, the outpost or any other webview is refused with the reason.
 #[tauri::command]
-async fn buddy_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, prompt: String, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn buddy_start(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    agent: String,
+    prompt: String,
+    mode: Option<String>,
+    disallowed_mcp: Option<Vec<String>>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let bypass = buddy_bypass_from(webview.label(), mode.as_deref())?;
     let buddy = shell.buddy.clone();
+    let denied = disallowed_mcp.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let account_env = accounts::session_env_for(&home, &agent, None);
         accounts::prepare(&home, &agent, &account_env);
-        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, bypass, move |out| {
+        buddy_chat::start_with_denied(&buddy, &home, &agent, &prompt, &account_env, bypass, &denied, move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),

@@ -256,3 +256,71 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+.cs-mob-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--band);
+}
+.cs-mob-preview-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cs-mob-preview-name {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-mob-preview-role {
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-mob-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cs-mob-row > .cs-mob-in {
+  flex: 1 1 160px;
+}
+.cs-mob-sel {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-14);
+  line-height: 1.45;
+}
+.cs-mob-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--ink);
+  cursor: pointer;
+}
+.cs-mob-checkbox {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--pri);
+}

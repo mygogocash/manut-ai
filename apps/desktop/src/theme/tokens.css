@@ -175,8 +175,8 @@
   --r-lg: var(--rad-lg);
   --r-bubble: var(--rad-xl);
   --side-x: 8px;
-  /* The side menu's default width (sideState.ts SIDE_DEFAULT), widened for calmer workspace and chat title reading. */
-  --side-w: 248px;
+  /* The side menu's default width (sideState.ts SIDE_DEFAULT), keeping 1280px split-panel and Diff budgets intact (draggable up to 360px). */
+  --side-w: 196px;
   --panel-w: 300px;
   /* the conversation's column and its box: the Chat board's (`.col` less its padding, and `.ask`), so no line of an
      answer is ever wider than 696px */

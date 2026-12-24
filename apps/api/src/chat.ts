@@ -44,6 +44,7 @@
 /// file does.
 
 import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-prompts";
+import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
 // masked the same way on every surface.
 import { maskSecrets } from "@manut/mask-secrets";
@@ -118,7 +119,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 /// Removing a thread keeps its own 64 KiB (MAX_BODY_BYTES).
 export const MESSAGE_BODY_BYTES = 4 * 1024 * 1024 + 192 * 1024;
 /// The keys a message may carry: `text` always, and any of the others.
-const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
+const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId"];
 /// The first line of a whole note starts with this, and its last line is exactly the end line: the lines Manut AI writes
 /// (the desktop's `buddyNote`, apps/desktop/src/jobs/reachMarks.ts). No other line may begin a second note, a mark, or any
 /// line that says Manut AI wrote it, so a note is one whole note and nothing else.
@@ -345,6 +346,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   }
   // `note` and `sentOnFrom` are left out when there is none, never null: a field that is there must be a whole note, or a title.
   if (body.note !== undefined && !isWholeNote(body.note)) return json({ error: "invalid_request" }, 400);
+  if (body.characterId !== undefined && !isCharacterId(body.characterId)) return json({ error: "invalid_request" }, 400);
+  const characterId = typeof body.characterId === "string" ? body.characterId : undefined;
   const sentOnFrom = body.sentOnFrom === undefined ? undefined : sentOnFromOf(body.sentOnFrom);
   if (sentOnFrom === null) return json({ error: "invalid_request" }, 400);
   if (typeof body.text !== "string" || body.text.trim() === "") return json({ error: "invalid_text" }, 400);
@@ -369,6 +372,21 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!facts.ok) return json({ error: "chat_unavailable" }, 503);
   const answerStyle = await readWorkspaceAnswerStyle(env, caller.shop);
   if (!answerStyle.ok) return json({ error: "chat_unavailable" }, 503);
+  // Load and validate explicit characterId fail-closed before admitting a turn or counting rate limits.
+  let character: CharacterProfile | undefined;
+  if (characterId !== undefined) {
+    const charRes = await tenantCall(env, caller.shop, `/routines/team/characters?tenant=${encodeURIComponent(caller.shop)}`).catch(() => null);
+    if (!charRes?.ok) {
+      await charRes?.body?.cancel();
+      return json({ error: "chat_unavailable" }, 503);
+    }
+    const charBody = (await charRes.json().catch(() => null)) as { characters?: unknown } | null;
+    if (!charBody || !Array.isArray(charBody.characters)) return json({ error: "chat_unavailable" }, 503);
+    character = charBody.characters
+      .map((item) => sanitizeCharacter(item))
+      .find((c): c is CharacterProfile => c !== null && c.id === characterId);
+    if (!character) return json({ error: "character_not_found" }, 404);
+  }
 
   const model = await modelOf(env, caller.shop);
   if (model === null) return json({ error: "chat_unavailable" }, 503);
@@ -403,6 +421,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
     ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style } : {}),
+    ...(character ? { character } : {}),
   });
   // The owner's message is capped far below the request's limit, so this is the builder refusing input it was never meant
   // to be given, not anything the owner did.

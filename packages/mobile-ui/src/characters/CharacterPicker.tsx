@@ -1,5 +1,7 @@
 import type { CharacterProfile } from "@manut/character-agents";
-import { MemberFace } from "../frame/Face";
+import { lookOf } from "@manut/faces";
+import { CharacterFace } from "../frame/Face";
+import { CHARACTER_WORDS_EN, type CharacterWords } from "./words";
 import "./characters.css";
 
 export interface CharacterPickerProps {
@@ -9,6 +11,7 @@ export interface CharacterPickerProps {
   onAdd?: () => void;
   onEdit?: (character: CharacterProfile) => void;
   variant?: "drawer" | "pills";
+  words?: Partial<Pick<CharacterWords, "characters" | "addShort" | "edit" | "defaultName">>;
   title?: string;
   addLabel?: string;
   editLabel?: string;
@@ -23,12 +26,18 @@ export function CharacterPicker({
   onAdd,
   onEdit,
   variant = "drawer",
-  title = "Characters",
-  addLabel = "+",
-  editLabel = "Edit",
-  defaultLabel = "Manut",
+  words,
+  title,
+  addLabel,
+  editLabel,
+  defaultLabel,
 }: CharacterPickerProps) {
   if (characters.length === 0 && !onAdd) return null;
+
+  const resolvedTitle = title ?? words?.characters ?? CHARACTER_WORDS_EN.characters;
+  const resolvedAdd = addLabel ?? words?.addShort ?? CHARACTER_WORDS_EN.addShort;
+  const resolvedEdit = editLabel ?? words?.edit ?? CHARACTER_WORDS_EN.edit;
+  const resolvedDefault = defaultLabel ?? words?.defaultName ?? CHARACTER_WORDS_EN.defaultName;
 
   if (variant === "pills") {
     return (
@@ -41,7 +50,7 @@ export function CharacterPicker({
             onClick={() => onSelect(null)}
             data-testid="char-pill-default"
           >
-            <span>{defaultLabel}</span>
+            <span>{resolvedDefault}</span>
           </button>
           {characters.map((c) => (
             <button
@@ -52,7 +61,7 @@ export function CharacterPicker({
               onClick={() => onSelect(c.id)}
               data-testid={`char-pill-${c.id}`}
             >
-              <MemberFace member={c.id} size={20} />
+              <CharacterFace look={lookOf(c.look)} size={20} />
               <span>{c.name}</span>
             </button>
           ))}
@@ -60,11 +69,11 @@ export function CharacterPicker({
             <button
               type="button"
               className="cp-add"
-              aria-label={addLabel}
+              aria-label={resolvedAdd}
               onClick={onAdd}
               data-testid="char-picker-add"
             >
-              {addLabel}
+              {resolvedAdd}
             </button>
           )}
         </div>
@@ -73,18 +82,18 @@ export function CharacterPicker({
   }
 
   return (
-    <section className="cp-wrap" aria-label={title} data-testid="char-picker-drawer">
+    <section className="cp-wrap" aria-label={resolvedTitle} data-testid="char-picker-drawer">
       <div className="cp-head">
-        <span className="cp-title">{title}</span>
+        <span className="cp-title">{resolvedTitle}</span>
         {onAdd && (
           <button
             type="button"
             className="cp-add"
-            aria-label={addLabel}
+            aria-label={resolvedAdd}
             onClick={onAdd}
             data-testid="char-picker-add"
           >
-            {addLabel}
+            {resolvedAdd}
           </button>
         )}
       </div>
@@ -99,7 +108,7 @@ export function CharacterPicker({
                 onClick={() => onSelect(c.id)}
                 data-testid={`char-drawer-${c.id}`}
               >
-                <MemberFace member={c.id} size={24} />
+                <CharacterFace look={lookOf(c.look)} size={24} />
                 <span className="cp-item-name">{c.name}</span>
               </button>
               {onEdit && (
@@ -109,7 +118,7 @@ export function CharacterPicker({
                   onClick={() => onEdit(c)}
                   data-testid={`char-drawer-edit-${c.id}`}
                 >
-                  {editLabel}
+                  {resolvedEdit}
                 </button>
               )}
             </li>

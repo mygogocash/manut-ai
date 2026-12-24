@@ -23,7 +23,7 @@ import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer, MESSAGE_MAX } from "../chat/Composer";
 import { AttachedChip, useAttach } from "../chat/Attach";
@@ -222,10 +222,32 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const [inFlight, setInFlight] = useState(0);
   const [file, setFile] = useState<Attachment | null>(null);
   const [showJump, setShowJump] = useState(false);
+  const syncScrollState = useCallback((el: HTMLDivElement) => {
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atEnd.current = dist <= 80;
+    setShowJump(dist > 160);
+  }, []);
   const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atEnd.current) {
+        el.scrollTop = el.scrollHeight;
+        setShowJump(false);
+      } else {
+        syncScrollState(el);
+      }
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    const thread = el.querySelector(".pf-thread");
+    if (thread) ro.observe(thread);
+    return () => ro.disconnect();
+  }, [place.chat, open?.loaded, syncScrollState]);
   const member = memberOf(place.chat, FAMILY);
   const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
   const heldMessages = open?.loaded ? open.view.messages : null;
@@ -455,10 +477,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
         // Focusable by script only, so the focus has somewhere to land when Stop leaves on a chat with no composer.
         tabIndex={-1}
         onScroll={(e) => {
-          const el = e.currentTarget;
-          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-          atEnd.current = dist <= 80;
-          setShowJump(dist > 160);
+          syncScrollState(e.currentTarget);
         }}
       >
         {/* What the Mac says of its link stays in view under the floating title as the thread scrolls under it. */}
@@ -469,19 +488,19 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           {body}
         </div>
       </div>
-      {showJump && (
-        <JumpToBottomButton
-          onClick={() => {
-            const el = scroller.current;
-            if (!el) return;
-            atEnd.current = true;
-            setShowJump(false);
-            el.scrollTop = el.scrollHeight;
-            if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-          }}
-        />
-      )}
       <footer className="pf-foot">
+        {showJump && (
+          <JumpToBottomButton
+            onClick={() => {
+              const el = scroller.current;
+              if (!el) return;
+              atEnd.current = true;
+              setShowJump(false);
+              el.scrollTop = el.scrollHeight;
+              if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+            }}
+          />
+        )}
         {open?.stopNote && <NoteBanner m={m} note={open.stopNote} />}
         {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
         {canSend && takesFile && sheet}

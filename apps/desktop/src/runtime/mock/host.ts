@@ -8,7 +8,7 @@
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { BUDDY_PROMPT_CHARS, buddyPrompt, characterPromptLines } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
-import { getActiveCharacter } from "../characters";
+import { disallowedMcpServersFor, getActiveCharacter } from "../characters";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, mayDecide, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type Role, type StandingAllowance } from "@manut/approval-core";
 import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
@@ -1623,7 +1623,22 @@ export class MockHost {
     };
     const [name, sessionId] = splitKey(key);
     const scope = routeScope(shop, sessionId === undefined ? name : threadKey(name, sessionId));
-    this.mind.send({ key, text, routeScope: scope, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
+    const activeChar = getActiveCharacter(shop);
+    const characterKey = activeChar ? `${activeChar.id}:${activeChar.updatedAt}` : "";
+    const knownMcp = this.mind.knownMcpServers?.() ?? [];
+    const disallowedMcp = disallowedMcpServersFor(activeChar, knownMcp);
+    this.mind.send(
+      {
+        key,
+        text,
+        routeScope: scope,
+        before: this.before(key, text),
+        prompt: this.buddyInstructions(shop),
+        ...(characterKey ? { characterKey } : {}),
+        ...(disallowedMcp.length > 0 ? { disallowedMcp } : {}),
+      },
+      out,
+    );
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */

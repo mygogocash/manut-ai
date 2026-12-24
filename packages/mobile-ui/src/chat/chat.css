@@ -174,16 +174,30 @@
   background: var(--mut);
   animation: var(--anim-pulse);
 }
+/* Reserve clearance for the floating 44px .pc-jump (top: -52px) so it never overlaps message text before ResizeObserver runs. */
+.pf-thread {
+  padding-bottom: 60px;
+}
+.pf-foot {
+  position: relative;
+}
+.pf-foot > .pc-jump,
 .pc-jump {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right, 0px));
-  bottom: calc(88px + var(--pf-kb, 0px));
+  position: absolute;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  /* 44px button height + 8px gap above .pf-foot (which already shifts with --pf-kb). */
+  top: -52px;
+  bottom: auto;
   z-index: 5;
   display: grid;
   place-items: center;
   width: 44px;
+  max-width: 44px;
   height: 44px;
   min-height: 44px;
+  margin: 0;
   border: 1px solid var(--line);
   border-radius: 50%;
   background: var(--bg);

@@ -12,9 +12,6 @@
   --ans-indent: calc(var(--ans-face) + 10px);
 }
 /* Settings > Appearance can still put the answer in a bubble (Soft, Solid) */
-[data-bubbles="open"] {
-  --ans-indent: 0px;
-}
 [data-bubbles="soft"],
 [data-bubbles="solid"] {
   --ans-pad-y: 9px;
@@ -256,46 +253,37 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
+  /* centred without a transform: the arrive animation owns transform */
+  bottom: 32px;
+  width: max-content;
   margin: 0 auto;
-  padding: 0;
-  border-radius: var(--rad-pill);
-  border: 1px solid var(--line);
-  background: var(--aui-surface);
-  color: var(--ink);
+  padding: 5px 12px;
+  border-radius: var(--r);
+  border: 0;
+  /* filled with the accent, not the bubbles' grey or the raised surface: it has to read over a bot bubble in both
+     themes (dark: the pale accent with the page's dark ink) */
+  background: var(--accent);
+  color: var(--bg);
   font: inherit;
-  box-shadow: var(--aui-shadow-card);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  /* lifted by a soft shadow only: no ring */
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   cursor: pointer;
-  transition: background-color var(--tr-hover), border-color var(--tr-hover);
   --rise-by: var(--arrive-by);
   animation: var(--anim-arrive);
 }
 .tl-jump:hover {
-  background: var(--hov);
-  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 85%, #fff);
 }
+/* light: the deeper accent carries white text (about 5:1) */
 [data-theme="light"] .tl-jump {
-  background: var(--aui-surface);
-  color: var(--ink);
-  border-color: var(--line);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
 }
 [data-theme="light"] .tl-jump:hover {
-  background: var(--hov);
-}
-.tl-jump-dot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--aui-blue);
-  box-shadow: 0 0 0 1.5px var(--aui-surface);
+  background: color-mix(in srgb, var(--accent) 85%, #000);
 }
 .tl-jump:focus-visible,
 .tl-pin:focus-visible .tl-pin-t {
@@ -345,35 +333,7 @@
 .msg.a {
   align-items: flex-start;
 }
-/* the bot's face beside its bubbles (Soft/Solid modes); in open mode a compact inline header row sits above full-width prose */
-.msg-head {
-  display: none;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 2px;
-}
-.msg-head-face {
-  flex: none;
-  width: 22px;
-  height: 22px;
-}
-.msg-head-who {
-  font-family: var(--font);
-  font-size: var(--fs-13);
-  font-weight: 600;
-  color: var(--ink);
-}
-[data-bubbles="open"] .msg.a.face {
-  flex-direction: column;
-  gap: 4px;
-}
-[data-bubbles="open"] .msg.a.face > .msg-face,
-[data-bubbles="open"] .msg.a.face > .ui-ring-w {
-  display: none;
-}
-[data-bubbles="open"] .msg.a.face .msg-head {
-  display: flex;
-}
+/* the bot's face beside its bubbles: on the first of a run, the rest keep the indent */
 .msg.a.face {
   flex-direction: row;
   align-items: flex-start;
@@ -418,10 +378,10 @@
 .msg .b code {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
-/* the user's bubble: soft 20px pill, right-aligned */
+/* the kit's `.you`: 15px / 1.5 at the default size, 10px 14px inside, 82% of the column up to 560px; in a narrow
+   column (a side panel open) it may use all but 40px of it */
 .msg.u .b {
-  padding: 10px 16px;
-  border-radius: 20px;
+  padding: 10px 14px;
   font-size: var(--fs-msg);
   line-height: var(--lh-msg);
   background: var(--bub-me);
@@ -1204,7 +1164,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 10px 12px;
   transition: border-color var(--tr-hover), background-color var(--tr-hover);
 }
 .composer-row {

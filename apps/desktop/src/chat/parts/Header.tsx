@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Tag } from "@manut/ui-kit";
 import { lookOf } from "@manut/faces";
 import type { Bot } from "../../lib/protocol";
 import { runtimeKind } from "../../runtime";
@@ -118,9 +119,14 @@ export function WorkspaceModeBadge() {
   if (kind !== "mock" && kind !== "http") return null;
   const mode = kind === "http" ? "connected" : "practice";
   return (
-    <span className="head-ws-mode" data-testid="head-workspace-mode" data-workspace-mode={mode}>
-      <span className={`head-ws-dot ${mode}`} aria-hidden="true" />
-      <span>{t(mode === "connected" ? "chat.route.workspace.connected" : "chat.route.workspace.practice")}</span>
+    <span className="head-ws-mode">
+      <Tag
+        tone="idle"
+        testId="head-workspace-mode"
+        extra={{ "data-workspace-mode": mode }}
+      >
+        {t(mode === "connected" ? "chat.route.workspace.connected" : "chat.route.workspace.practice")}
+      </Tag>
     </span>
   );
 }

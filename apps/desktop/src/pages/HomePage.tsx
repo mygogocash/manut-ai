@@ -664,7 +664,12 @@ export function HomePage() {
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
   const currentShopName = viewedShopName(s) || s.ui.shop.shop || t("shops.aShop");
-  const starterList = hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k));
+  const charStarters = homeActiveChar?.soul.starterPrompts ?? [];
+  const starterList = hello
+    ? helloStarters(s.ui.shop)
+    : charStarters.length > 0
+      ? charStarters.slice(0, 3)
+      : MODE_WORDS[mode].starters.map((k) => t(k));
   const primaryStarter = starterList[0] ?? null;
 
   const surface = useMemo(

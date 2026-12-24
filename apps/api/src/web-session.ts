@@ -215,7 +215,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: {
       method: "POST",
       innerPath: "/v1/chat/messages",
-      keys: { allowed: ["thread", "text", "note", "sentOnFrom", "file"], required: ["text"] },
+      keys: { allowed: ["thread", "text", "note", "sentOnFrom", "file", "characterId"], required: ["text"] },
       maxBytes: CHAT_MESSAGE_BODY_BYTES,
       target: callChat,
     },

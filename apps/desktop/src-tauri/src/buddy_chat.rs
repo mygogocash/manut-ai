@@ -294,17 +294,41 @@ pub fn claude_argv_with_denied(
 /// sessions, else the CLI's own). The instructions file is removed when the chat ends. `bypass`: started in Bypass
 /// ([`bypass_at_start`], item 356).
 #[allow(clippy::too_many_arguments)]
-pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, mut sink: F) -> Result<u32, String>
+pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
+where
+    F: FnMut(ChatOut) + Send + 'static,
+{
+    start_with_denied(chats, home, agent, prompt, account_env, bypass, &[], sink)
+}
+
+/// Same as [`start`], plus validated MCP server names denied for this chat via `--disallowedTools`.
+/// Every server name is validated fail-closed before creating any directory or prompt file on disk.
+#[allow(clippy::too_many_arguments)]
+pub fn start_with_denied<F>(
+    chats: &ChatSessions,
+    home: &Path,
+    agent: &str,
+    prompt: &str,
+    account_env: &[(String, String)],
+    bypass: bool,
+    disallowed_mcp: &[String],
+    mut sink: F,
+) -> Result<u32, String>
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
     if !may_answer(agent) {
         return Err(format!("{agent} cannot answer as Manut"));
     }
+    for server in disallowed_mcp {
+        if !valid_mcp_server_name(server) {
+            return Err(format!("invalid MCP server name: {server}"));
+        }
+    }
     let cwd = chat_dir(home)?;
     let file = write_prompt(home, prompt)?;
     let gone = file.clone();
-    let started = chats.start_buddy(&cwd, &file, account_env, bypass, move |out| {
+    let started = chats.start_buddy_with_denied(&cwd, &file, account_env, bypass, disallowed_mcp, move |out| {
         if matches!(out, ChatOut::Exit(..)) {
             let _ = std::fs::remove_file(&gone);
         }
@@ -548,5 +572,12 @@ mod tests {
                 "{bad}"
             );
         }
+
+        let c = ChatSessions::default();
+        let h = home("bad-mcp");
+        let err = start_with_denied(&c, &h, "claude", "You are Manut.", &[], false, &["bad name".into()], |_| {}).unwrap_err();
+        assert!(err.contains("invalid MCP server name"), "{err}");
+        assert!(!buddy_dir(&h).exists(), "refused before creating buddy dir or prompt file");
+        let _ = std::fs::remove_dir_all(h);
     }
 }

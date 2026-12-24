@@ -2186,7 +2186,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     },
     webCompanionSend: async (input) => {
       await quiet(() => undefined);
-      return webSession ? webSession.world.companion.send(input.shop, input.text, input.file) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+      return webSession ? webSession.world.companion.send(input.shop, input.text, input.file, input.characterId) : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
     // Practice keeps no task threads, only the companion, which is never pinned (item 343): every pin names no thread.
     webChatPin: async (input) => {

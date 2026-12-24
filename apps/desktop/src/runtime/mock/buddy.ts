@@ -52,6 +52,10 @@ export interface BuddyTurn {
   text: string;
   before: readonly BuddyLine[];
   prompt: string;
+  /** Active character key (`id:updatedAt` or empty): changing/editing the character restarts Buddy's process. */
+  characterKey?: string;
+  /** Validated MCP server names to deny for this character (`--disallowedTools mcp__<server> mcp__<server>__*`). */
+  disallowedMcp?: readonly string[];
 }
 
 /** An ask the agent raised, as its card shows it. `id` is the agent's own request id. `plan`: the plan a "Plan first"
@@ -218,6 +222,8 @@ export interface BuddyMind {
   commands(): AgentCommand[];
   /** Keeps a copy of a file the person attached and gives its path (the shell's `buddy_file_save`). */
   saveFile(name: string, data: Uint8Array): Promise<string>;
+  /** Returns MCP server names reported by the local agent (excluding internal computer-use server), if known. */
+  knownMcpServers?(): string[];
 }
 
 /** The MCP servers a Bypass card names: `names`, and whether the agent connected more than the card lists. */
@@ -322,6 +328,8 @@ interface Chat {
   confirmed: boolean;
   /** started in Bypass (item 356): when it goes, so does the conversation's Bypass (`ended`) */
   bypass: boolean;
+  /** Active character key (`id:updatedAt` or empty) this process was started with. */
+  characterKey: string;
 }
 
 /** How long a new process may take to list its models before a message waiting on a model choice goes anyway. */
@@ -611,11 +619,12 @@ export class AgentBuddy implements BuddyMind {
       return;
     }
     let chat = this.chats.get(turn.key);
-    const fresh = !chat || chat.dead || chat.agent !== agent;
+    const charKey = turn.characterKey ?? "";
+    const fresh = !chat || chat.dead || chat.agent !== agent || chat.characterKey !== charKey;
     if (fresh) {
       if (chat) this.close(turn.key);
       // Bypass, picked for this very conversation in this run, is a start's level; every other one is set once it runs
-      chat = this.start(turn.key, agent, turn.prompt, this.picks.get(turn.key)?.approval === BUDDY_BYPASS);
+      chat = this.start(turn.key, agent, turn.prompt, this.picks.get(turn.key)?.approval === BUDDY_BYPASS, charKey, turn.disallowedMcp);
     }
     const live = chat!;
     live.out = out;
@@ -649,16 +658,44 @@ export class AgentBuddy implements BuddyMind {
     await this.host().buddyInput(id, { kind: "send", text: first ? withBefore(turn.before, turn.text) : turn.text });
   }
 
-  private start(key: string, agent: AgentId, prompt: string, bypass = false): Chat {
+  knownMcpServers(): string[] {
+    return this.mcp?.names ?? [];
+  }
+
+  private start(key: string, agent: AgentId, prompt: string, bypass = false, characterKey = "", disallowedMcp?: readonly string[]): Chat {
     this.spare();
     const host = this.host();
     this.cleared ??= host.buddyCloseAll().catch(noop);
     let onListed: () => void = noop;
     const listed = new Promise<void>((done) => (onListed = done));
     const mode = bypass ? BUDDY_BYPASS : "default";
-    const chat: Chat = { agent, id: Promise.resolve(0), out: null, stopped: null, used: ++this.tick, dead: false, model: "", effort: "", offered: [], listed, onListed, mode, asked: mode, confirmed: false, bypass };
-    // the mode is named only for Bypass, so every other start calls the shell exactly as before
-    chat.id = this.cleared.then(() => (bypass ? host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev), BUDDY_BYPASS) : host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev))));
+    const chat: Chat = {
+      agent,
+      id: Promise.resolve(0),
+      out: null,
+      stopped: null,
+      used: ++this.tick,
+      dead: false,
+      model: "",
+      effort: "",
+      offered: [],
+      listed,
+      onListed,
+      mode,
+      asked: mode,
+      confirmed: false,
+      bypass,
+      characterKey,
+    };
+    const denied = disallowedMcp && disallowedMcp.length > 0 ? disallowedMcp : undefined;
+    // Optional mode / denied list are passed only when set, keeping default starts unchanged.
+    chat.id = this.cleared.then(() =>
+      denied
+        ? host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev), bypass ? BUDDY_BYPASS : undefined, denied)
+        : bypass
+          ? host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev), BUDDY_BYPASS)
+          : host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev)),
+    );
     chat.id.catch(() => {
       chat.dead = true;
       if (this.chats.get(key) === chat) this.chats.delete(key);

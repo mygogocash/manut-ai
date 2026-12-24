@@ -113,7 +113,7 @@ export function ChatsPartialStatus({ partial, hosts, words }: { partial: boolean
   );
 }
 
-export function Drawer({ m, words, chats, partial = false, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
+export function Drawer({ m, words, chats, partial = false, cloud = null, charactersSection, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
@@ -122,6 +122,8 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, page, n
    *  `ChatsPartialStatus`, not here: the drawer and the sidebar are both mounted, and the shut drawer is hidden. */
   partial?: boolean;
   cloud?: CloudChats | null;
+  /** Optional character picker section rendered under the main nav rows (uses `.cp-*`, not `.pf-row`). */
+  charactersSection?: ReactNode;
   page: Page | null;
   now: number;
   canStart: boolean;
@@ -283,6 +285,7 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, page, n
           <Row icon={<MoreIcon />} label={words["phone.more"]} current={page?.kind === "more"} onClick={() => go({ kind: "more" })} testId="phone-row-more" />
         </li>
       </ul>
+      {charactersSection}
       {pinnedAll.length > 0 && (
         <section aria-labelledby={`${base}-pinned`} data-testid="phone-pinned">
           <h2 id={`${base}-pinned`} className="pf-day">

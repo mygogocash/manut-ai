@@ -4,7 +4,6 @@
 // so they take no room and never move the messages.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
-import { Icon } from "../../ui/icons";
 import type { TimelineItem } from "../../state/store";
 
 /** The kinds that count as a new message under the pill. */
@@ -107,23 +106,14 @@ export function PinnedOwn({ nav }: { nav: TimelineNav }) {
   );
 }
 
-/** The sticky bottom anchor with the circular jump-to-latest button. */
+/** The sticky bottom anchor with the pill. */
 export function JumpPill({ nav }: { nav: TimelineNav }) {
   const label = nav.fresh ? `${t("tl.jump")} · ${t("tl.jumpNew", { n: nav.fresh })}` : t("tl.jump");
   return (
     <div className="tl-anchor tl-anchor-bottom" aria-hidden={nav.away ? undefined : true} data-find-skip>
       {nav.away && (
-        <button
-          type="button"
-          className="tl-jump"
-          data-testid="jump-bottom"
-          data-new={nav.fresh}
-          aria-label={label}
-          title={label}
-          onClick={nav.jump}
-        >
-          <Icon name="chevron-down" size={16} />
-          {nav.fresh > 0 && <span className="tl-jump-dot" aria-hidden="true" />}
+        <button type="button" className="tl-jump" data-testid="jump-bottom" data-new={nav.fresh} onClick={nav.jump}>
+          {label}
         </button>
       )}
     </div>

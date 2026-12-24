@@ -222,6 +222,8 @@ export type ManutThreadProps = {
   returnTo?: { readonly messageKey: string; readonly seq: number } | null;
   /** Desktop fine-pointer web mode: Enter sends, Shift+Enter inserts a newline. */
   enterToSend?: boolean;
+  /** Active character ID attached to companion sends, or null for default Manut. */
+  characterId?: string | null;
 };
 
 /** One entry of the timeline. */
@@ -243,7 +245,7 @@ const OLDER_TRIGGER_PX = 160;
 const AT_END_SLACK_PX = 80;
 
 /** A message on its way, or one that did not go. */
-type Pending = { key: number; text: string; file: Attachment | null; state: "sending" | "failed"; why: CompanionRefusal | null };
+type Pending = { key: number; text: string; file: Attachment | null; characterId?: string; state: "sending" | "failed"; why: CompanionRefusal | null };
 
 /** The messages and requests in time order, oldest first, a message before a request of the same moment. A waiting request
  *  is always shown, even one older than every message read so far; a settled one only within what has been read, so an old
@@ -352,6 +354,7 @@ function Thread({
   onFollowSpecialist: onFollowProp,
   returnTo: returnToProp,
   enterToSend = false,
+  characterId = null,
 }: ManutThreadProps) {
   const [showJump, setShowJump] = useState(false);
   const followCtx = useContext(SpecialistFollowContext);
@@ -792,14 +795,15 @@ function Thread({
     // The file attached goes with an explicit text send, once (never silently attached to spoken Call messages): it leaves
     // the box with the words, and Try again sends it again.
     const withFile = again ? again.file : useComposerFile ? file : null;
+    const sendCharId = again ? again.characterId : (characterId || undefined);
     if (!again && useComposerFile) setFile(null);
     atEnd.current = true;
     setPending((list) =>
       again
         ? list.map((one) => (one.key === key ? { ...one, state: "sending", why: null } : one))
-        : [...list, { key, text, file: withFile, state: "sending", why: null }],
+        : [...list, { key, text, file: withFile, ...(sendCharId ? { characterId: sendCharId } : {}), state: "sending", why: null }],
     );
-    void sendToCompanion(api, shopId, text, was, withFile ?? undefined)
+    void sendToCompanion(api, shopId, text, was, withFile ?? undefined, sendCharId)
       .then((read) => {
         if (!mounted.current) return;
         const stale = seq !== openSeq.current;
@@ -909,12 +913,32 @@ function Thread({
     }
   }, [pager?.messages.length, lastKey, items.length, visible, returnTo]);
 
-  const onScroll = () => {
-    const el = scroller.current;
-    if (!el) return;
+  const syncScrollState = useCallback((el: HTMLDivElement) => {
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     atEnd.current = dist <= AT_END_SLACK_PX;
     setShowJump(dist > 160);
+  }, []);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atEnd.current) {
+        el.scrollTop = el.scrollHeight;
+        setShowJump(false);
+      } else {
+        syncScrollState(el);
+      }
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [shopId, visible, syncScrollState]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    syncScrollState(el);
     if (el.scrollTop < OLDER_TRIGGER_PX && olderWhy === null) older();
   };
 
@@ -1148,7 +1172,6 @@ function Thread({
           {sending && <ThinkingDots label={w.sending} />}
         </div>
       </div>
-      {showJump && <JumpToBottomButton onClick={jumpToBottom} />}
       {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page
           again. The kit's `k-vh` hides it, which the layout check also knows is not drawn and so does not measure. */}
       <p role="status" aria-live="polite" className="k-vh" data-testid="companion-announce">
@@ -1156,6 +1179,7 @@ function Thread({
       </p>
       {shop && pager && (
         <footer className="pf-foot">
+          {showJump && <JumpToBottomButton onClick={jumpToBottom} />}
           {voice.card}
           {voice.line}
           {/* The sheet and the attached file are rows of the foot's column, above the box: inside `.pf-box`, a row, the
