@@ -61,3 +61,4 @@ export {
   COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,
   type Answered, type ManutThreadApi, type ManutThreadProps,
 } from "../cloud/ManutThread";
+export { CharacterPicker, CharacterSheet, type CharacterPickerProps, type CharacterSheetProps } from "../characters";

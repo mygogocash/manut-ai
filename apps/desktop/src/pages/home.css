@@ -672,3 +672,28 @@
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+
+.home .home-char-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.home .home-char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--raise);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.home .home-char-pill[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--bg);
+  font-weight: 600;
+}

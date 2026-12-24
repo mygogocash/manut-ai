@@ -27,6 +27,7 @@ import { buddy } from "./th/buddy";
 import { canvas } from "./th/canvas";
 import { card } from "./th/card";
 import { carry } from "./th/carry";
+import { char } from "./th/char";
 import { chat } from "./th/chat";
 import { clink } from "./th/clink";
 import { cmp } from "./th/cmp";
@@ -239,6 +240,7 @@ export const th: Record<Key, string> = {
   ...canvas,
   ...card,
   ...carry,
+  ...char,
   ...chat,
   ...clink,
   ...cmp,

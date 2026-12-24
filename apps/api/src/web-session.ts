@@ -160,6 +160,7 @@ type ShopGetSpec = {
 
 type ShopWriteSpec = {
   method: "POST" | "PUT";
+  innerMethod?: "POST" | "PUT" | "DELETE";
   innerPath: string;
   keys: KeysSpec;
   maxBytes?: number;
@@ -376,6 +377,24 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   }],
   ["/v1/web/team/remove", {
     POST: { method: "POST", innerPath: "/v1/team/remove", keys: { exact: ["member", "approval"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/characters", {
+    GET: { innerPath: "/v1/team/characters", query: [], target: callRoutines },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/team/characters",
+      keys: { exact: ["character"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/team/characters/delete", {
+    POST: {
+      method: "POST",
+      innerMethod: "DELETE",
+      innerPath: "/v1/team/characters",
+      keys: { exact: ["id"] },
+      target: callRoutines,
+    },
   }],
   ["/v1/web/questions/answer", {
     POST: { method: "POST", innerPath: "/v1/questions/answer", keys: { exact: ["questionId", "text"] }, target: callRoutines },
@@ -981,7 +1000,7 @@ async function shopWrite(request: Request, url: URL, env: WebSessionEnv, jar: Ja
   if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
   const held = await heldFor(jar, shop);
   if (!held) return answer({ error: "session_ended", shop }, 401, cookies);
-  const sent = inner(url, spec.innerPath, spec.method, held.token, rest);
+  const sent = inner(url, spec.innerPath, spec.innerMethod ?? spec.method, held.token, rest);
   const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
   return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
 }

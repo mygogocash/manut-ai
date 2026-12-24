@@ -464,6 +464,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@manut/character-agents':
+        specifier: workspace:*
+        version: link:../../packages/character-agents
       '@manut/chat-markdown':
         specifier: workspace:*
         version: link:../../packages/chat-markdown
@@ -747,9 +750,15 @@ importers:
 
   packages/mobile-ui:
     dependencies:
+      '@manut/agent-prompts':
+        specifier: workspace:*
+        version: link:../agent-prompts
       '@manut/approval-core':
         specifier: workspace:*
         version: link:../approval-core
+      '@manut/character-agents':
+        specifier: workspace:*
+        version: link:../character-agents
       '@manut/chat-markdown':
         specifier: workspace:*
         version: link:../chat-markdown

@@ -39,6 +39,7 @@ const EMPTY_LIST: readonly CharacterProfile[] = [];
 const byShop = new Map<string, readonly CharacterProfile[]>();
 const activeByShop = new Map<string, string | null>();
 const listeners = new Set<() => void>();
+let pendingStudio: { readonly id: string | null } | null = null;
 
 function emit(): void {
   for (const fn of listeners) fn();
@@ -59,10 +60,37 @@ function hasTauri(): boolean {
 export function clearCharactersCache(): void {
   byShop.clear();
   activeByShop.clear();
+  pendingStudio = null;
   emit();
 }
 
 onDraftGen(clearCharactersCache);
+
+/** Requests TeamPage to open CharacterStudio on mount (id=null creates a new character). Avoids static imports from Sidebar/Home/Header. */
+export function requestOpenStudio(id: string | null): void {
+  pendingStudio = { id };
+  emit();
+}
+
+/** Reads the pending studio open request without clearing it. */
+export function getStudioRequest(): { readonly id: string | null } | null {
+  return pendingStudio;
+}
+
+/** Consumes and clears the pending studio open request once TeamPage handles it. */
+export function consumeStudioRequest(): { readonly id: string | null } | null {
+  const next = pendingStudio;
+  if (next) {
+    pendingStudio = null;
+    emit();
+  }
+  return next;
+}
+
+/** Reactive subscription for TeamPage to react to studio open requests. */
+export function useStudioRequest(): { readonly id: string | null } | null {
+  return useSyncExternalStore(subscribe, getStudioRequest, () => null);
+}
 
 /** Synchronous snapshot of loaded characters for `shopId`. */
 export function getCharactersSnapshot(shopId: string): readonly CharacterProfile[] {

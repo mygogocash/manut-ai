@@ -34,6 +34,8 @@ export interface AddMemberProps {
   onTeam?: (team: TeamState) => void;
   /** the member was added: its template name and the name it goes by, and whether its sign-in was left for later */
   onAdded: (name: string, displayName: string, later: boolean) => void;
+  /** when provided, unlocks Start from scratch to open Character Studio instead of the disabled fallback */
+  onStartFromScratch?: () => void;
 }
 
 /** The dialog over the app. */
@@ -58,7 +60,7 @@ function RoleTile({ role, on, onPick, first }: { role: AddRole; on: boolean; onP
 }
 
 /** The dialog itself, drawn where it is put (AddMember puts it over the app; a test draws it on its own). */
-export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMemberProps) {
+export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartFromScratch }: AddMemberProps) {
   const s = useStore();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -277,24 +279,47 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
                 {offer.failed ? t("addm.noRolesRead") : t("addm.noRoles")}
               </p>
             )}
-            {/* Start from scratch is last, and the runtime has no member to start from nothing: drawn, and it says why */}
-            <button
-              type="button"
-              className="am-scratch"
-              ref={offer.roles.length === 0 ? (el) => void (roleFocus.current = el) : undefined}
-              aria-disabled="true"
-              aria-describedby={`${id}-scratch`}
-              title={t("addm.scratchWhy")}
-              data-testid="addm-scratch"
-            >
-              {t("addm.scratch")}
-            </button>
-            <span id={`${id}-scratch`} className="vh">
-              {t("addm.scratchWhy")}
-            </span>
-            <p className="am-why" data-testid="addm-scratch-why">
-              {t("addm.scratchWhy")}
-            </p>
+            {/* Start from scratch opens Character Studio when the caller provides `onStartFromScratch`; otherwise stays disabled with its reason. */}
+            {onStartFromScratch ? (
+              <>
+                <button
+                  type="button"
+                  className="am-scratch"
+                  ref={offer.roles.length === 0 ? (el) => void (roleFocus.current = el) : undefined}
+                  aria-describedby={`${id}-scratch`}
+                  onClick={onStartFromScratch}
+                  data-testid="addm-scratch"
+                >
+                  {t("addm.scratch")}
+                </button>
+                <span id={`${id}-scratch`} className="vh">
+                  {t("char.scratchDesc")}
+                </span>
+                <p className="am-why" data-testid="addm-scratch-why">
+                  {t("char.scratchDesc")}
+                </p>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="am-scratch"
+                  ref={offer.roles.length === 0 ? (el) => void (roleFocus.current = el) : undefined}
+                  aria-disabled="true"
+                  aria-describedby={`${id}-scratch`}
+                  title={t("addm.scratchWhy")}
+                  data-testid="addm-scratch"
+                >
+                  {t("addm.scratch")}
+                </button>
+                <span id={`${id}-scratch`} className="vh">
+                  {t("addm.scratchWhy")}
+                </span>
+                <p className="am-why" data-testid="addm-scratch-why">
+                  {t("addm.scratchWhy")}
+                </p>
+              </>
+            )}
           </div>
         )}
 

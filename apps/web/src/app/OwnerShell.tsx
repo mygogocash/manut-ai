@@ -8,6 +8,8 @@ import { webSpeechVoice } from "@manut/mobile-ui/voice";
 import { classifyMobileRoute, MobileHostProvider, MOBILE_LANG_NAMES, MOBILE_LANGS, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobileLang, type MobilePrefsStore, type MobileRouteClassification, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
+  CharacterPicker,
+  CharacterSheet,
   ChatTitle,
   CustomizeIcon,
   CustomizePage,
@@ -65,6 +67,7 @@ import {
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import type { CharacterProfile } from "@manut/character-agents";
 import { whenText } from "../ui/owner";
 import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -521,6 +524,51 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Sites and Data controls (item 344b), the owner's too, and only in a workspace they own. The account's deletion names every
   // workspace the person owns, so it is given the whole list.
   const sites = useMemo(() => (owns && api && activeId ? sitesApi(api, activeId) : null), [owns, api, activeId]);
+  const [characters, setCharacters] = useState<CharacterProfile[]>([]);
+  const [activeCharId, setActiveCharId] = useState<string | null>(null);
+  const [charSheet, setCharSheet] = useState<{ open: true; editing: CharacterProfile | null } | null>(null);
+  useEffect(() => {
+    if (!signedIn || !owns || !api || !activeId) {
+      setCharacters([]);
+      setActiveCharId(null);
+      setCharSheet(null);
+      return;
+    }
+    let live = true;
+    // Wrap call in Promise.resolve so test stubs whose webShop rejects synchronously never trigger unhandled rejections.
+    void Promise.resolve()
+      .then(() => api.webShop({ shop: activeId, route: "GET /v1/web/team/characters" }))
+      .then((res) => {
+        if (!live || res.status !== 200) return;
+        const body = res.body as { characters?: unknown } | null;
+        if (body && Array.isArray(body.characters)) setCharacters(body.characters as CharacterProfile[]);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [signedIn, owns, api, activeId]);
+  const saveWebCharacter = useCallback(async (character: CharacterProfile) => {
+    if (!owns || !api || !activeId) return;
+    const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters", fields: { character } });
+    if (res.status === 200 && res.body && typeof res.body === "object") {
+      const body = res.body as { character?: CharacterProfile; characters?: CharacterProfile[] };
+      if (Array.isArray(body.characters)) setCharacters(body.characters);
+      if (body.character) setActiveCharId(body.character.id);
+      setCharSheet(null);
+      go("chat");
+    }
+  }, [owns, api, activeId]);
+  const deleteWebCharacter = useCallback(async (id: string) => {
+    if (!owns || !api || !activeId) return;
+    const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters/delete", fields: { id } });
+    if (res.status === 200 && res.body && typeof res.body === "object") {
+      const body = res.body as { characters?: CharacterProfile[] };
+      if (Array.isArray(body.characters)) setCharacters(body.characters);
+      setActiveCharId((cur) => (cur === id ? null : cur));
+      setCharSheet(null);
+    }
+  }, [owns, api, activeId]);
   const deleted = useRef(onAccountDeleted);
   deleted.current = onAccountDeleted;
   // A stopped account deletion has already removed the workspaces, so after signing in again there may be none owned. The retry
@@ -1001,6 +1049,28 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     typeof window.matchMedia === "function" &&
     window.matchMedia("(pointer: fine)").matches;
 
+  const characterPicker =
+    signedIn && owns ? (
+      <CharacterPicker
+        variant="drawer"
+        characters={characters}
+        activeId={activeCharId}
+        onSelect={(id) => {
+          setActiveCharId(id);
+          setMenu(false);
+          go("chat");
+        }}
+        onAdd={() => {
+          setMenu(false);
+          setCharSheet({ open: true, editing: null });
+        }}
+        onEdit={(c) => {
+          setMenu(false);
+          setCharSheet({ open: true, editing: c });
+        }}
+      />
+    ) : undefined;
+
   return (
     <>
       <MobileShell
@@ -1047,7 +1117,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         notes={combinedNotes}
         keyboard={keyboard}
         wide={wide}
-        modal={drawerOpen || top !== null}
+        modal={drawerOpen || top !== null || charSheet !== null}
         testId="app-shell"
         sidebar={
           <ShellDrawer
@@ -1059,9 +1129,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             close={() => setMenu(false)}
             onCollapse={() => setSidebarCollapsed(true)}
             id={drawerId}
+            sectionExtra={characterPicker}
           />
         }
-        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
+        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} sectionExtra={characterPicker} />}
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
@@ -1077,6 +1148,15 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 onShopsRefreshed={onShopsRefreshed}
                 onOpenMac={onOpenMac}
                 close={() => setTop(null)}
+              />
+            )}
+            {charSheet && (
+              <CharacterSheet
+                initial={charSheet.editing}
+                editable={owns}
+                onClose={() => setCharSheet(null)}
+                onSave={saveWebCharacter}
+                onDelete={deleteWebCharacter}
               />
             )}
           </>

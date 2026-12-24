@@ -627,7 +627,10 @@ export type WebShopRoute =
   | "GET /v1/web/chat/threads"
   | "POST /v1/web/chat/threads/removal"
   | "POST /v1/web/chat/threads/removal/decision"
-  | "POST /v1/web/chat/threads/remove";
+  | "POST /v1/web/chat/threads/remove"
+  | "GET /v1/web/team/characters"
+  | "POST /v1/web/team/characters"
+  | "POST /v1/web/team/characters/delete";
 
 /// One call to a shop's route, as the person's session for that shop makes it. `fields` are the inner route's own fields, with
 /// no `shop` (the client adds it, as the API strips it).

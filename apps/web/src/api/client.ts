@@ -155,6 +155,9 @@ const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
   "POST /v1/web/chat/threads/removal",
   "POST /v1/web/chat/threads/removal/decision",
   "POST /v1/web/chat/threads/remove",
+  "GET /v1/web/team/characters",
+  "POST /v1/web/team/characters",
+  "POST /v1/web/team/characters/delete",
 ]);
 
 /// How long a web request may wait for its answer's headers before it is cut off as a network error. The web requests

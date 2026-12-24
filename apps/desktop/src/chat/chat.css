@@ -1707,3 +1707,73 @@
   background: var(--hov);
   color: var(--ink);
 }
+
+/* Active character badge & inspector popover in chat header (Wave 8). */
+.head-char-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.head-char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--raise);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+.head-char-pill:hover {
+  border-color: var(--line);
+}
+.head-char-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 264px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: var(--aui-shadow-card);
+  display: grid;
+  gap: 8px;
+}
+.head-char-pop-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head-char-pop-n {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.head-char-pop-r {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.head-char-pop-sec {
+  display: grid;
+  gap: 2px;
+}
+.head-char-pop-k {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+.head-char-pop-v {
+  font-size: var(--fs-12);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.head-char-pop-acts {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}

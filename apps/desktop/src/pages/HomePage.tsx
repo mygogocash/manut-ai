@@ -44,7 +44,9 @@ import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
-import { Avatar } from "../ui";
+import { lookOf } from "@manut/faces";
+import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
+import { Avatar, DrawnFace } from "../ui";
 import { useMacKit } from "./macKit";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
@@ -118,6 +120,8 @@ export interface HomeViewProps {
   greeting: string;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
+  /** Optional compact custom character selector pills rendered above the composer box. */
+  characterBar?: ReactNode;
   /** In-chat chip card directly under `hint` when the person skipped the setup's chip questions (item 329b). */
   firstRunAsk?: ReactNode;
   mode: HomeMode;
@@ -318,6 +322,7 @@ export function HomeView(p: HomeViewProps) {
                 {p.modes.length > 1 && (
                   <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
                 )}
+                {p.characterBar}
                 {/* The chat's own box (item 248); its words say who takes the ask. */}
                 {p.box}
                 {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
@@ -593,6 +598,44 @@ export function HomePage() {
   }, [started, startedShown]);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
+  const homeShopId = s.shops.current ?? "";
+  const homeChars = useCharacters(homeShopId);
+  const homeActiveChar = useActiveCharacter(homeShopId);
+  const characterBar =
+    homeChars.length > 0 ? (
+      <div className="home-char-bar" data-testid="home-char-pill">
+        <button
+          type="button"
+          className="home-char-pill"
+          aria-pressed={!homeActiveChar}
+          onClick={() => setActiveCharacterId(homeShopId, null)}
+        >
+          <span>{t("char.selectorDefault")}</span>
+        </button>
+        {homeChars.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className="home-char-pill"
+            aria-pressed={homeActiveChar?.id === c.id}
+            onClick={() => setActiveCharacterId(homeShopId, c.id)}
+          >
+            <DrawnFace look={lookOf(c.look)} size={16} label="" />
+            <span>{c.name}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="home-char-pill"
+          onClick={() => {
+            requestOpenStudio(homeActiveChar?.id ?? null);
+            s.openPage("team");
+          }}
+        >
+          <span>{t("char.new")}</span>
+        </button>
+      </div>
+    ) : undefined;
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
   const inFlight = useRef(new Set<string>());
   const asks = selectAsks(s);
@@ -713,6 +756,7 @@ export function HomePage() {
       kit={kit ? nameOf(kit) : undefined}
       offline={offline}
       trouble={conn.trouble}
+      characterBar={characterBar}
       notifyPrompt={<HomeNotifyPrompt />}
       box={
         <HomeBox

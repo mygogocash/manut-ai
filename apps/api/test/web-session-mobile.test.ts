@@ -902,6 +902,40 @@ describe("routines, schedules, team, questions and night allowance", () => {
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
     }
   });
+
+  it("supports owner CRUD and refuses helpers on /v1/web/team/characters", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const character = {
+      id: "ch-web-1",
+      name: "Mali Web",
+      role: "Sales closer",
+      look: { colour: "peach", accessory: "none" },
+      soul: { persona: "Warm and helpful.", tone: "friendly", length: "short", boundaries: "Always ask first.", starterPrompts: [] },
+      skills: ["Follow up"],
+      connectors: [],
+      powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+    };
+    const saved = await browser.send("POST", "/v1/web/team/characters", { shop: owned.tenant, character });
+    expect(saved.status).toBe(200);
+    expect((saved.body.character as { id: string }).id).toBe("ch-web-1");
+
+    const listed = await browser.send("GET", `/v1/web/team/characters?shop=${encodeURIComponent(owned.tenant)}`);
+    expect(listed.status).toBe(200);
+    expect((listed.body.characters as { id: string }[]).map((c) => c.id)).toEqual(["ch-web-1"]);
+
+    for (const [method, path, body] of [
+      ["GET", `/v1/web/team/characters?shop=${encodeURIComponent(helped.tenant)}`],
+      ["POST", "/v1/web/team/characters", { shop: helped.tenant, character }],
+      ["POST", "/v1/web/team/characters/delete", { shop: helped.tenant, id: "ch-web-1" }],
+    ] as [string, string, unknown?][]) {
+      const refused = await browser.send(method, path, body);
+      expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
+    }
+
+    const removed = await browser.send("POST", "/v1/web/team/characters/delete", { shop: owned.tenant, id: "ch-web-1" });
+    expect(removed.status).toBe(200);
+    expect(removed.body.characters).toEqual([]);
+  });
 });
 
 describe("customize and memory", () => {

@@ -463,3 +463,63 @@ describe("the budget", () => {
     expect(await readBudget(down, "pilot:a")).toBeNull();
   });
 });
+
+describe("team characters in practice mode", () => {
+  it("seeds starter characters for the owner, supports save and delete, and refuses helpers", async () => {
+    const api = await practice();
+    const initial = await api.webShop({ shop: OWNER, route: "GET /v1/web/team/characters" });
+    expect(initial.status).toBe(200);
+    const list = (initial.body as { characters: { id: string; name: string }[] }).characters;
+    expect(list.length).toBeGreaterThanOrEqual(2);
+
+    expect((await api.webShop({ shop: HELPER, route: "GET /v1/web/team/characters" })).status).toBe(403);
+    expect((await api.webShop({ shop: HELPER, route: "POST /v1/web/team/characters", fields: { character: list[0] } })).status).toBe(403);
+
+    const saved = await api.webShop({
+      shop: OWNER,
+      route: "POST /v1/web/team/characters",
+      fields: {
+        character: {
+          id: "ch-practice-1",
+          name: "Pim Helper",
+          role: "Customer support",
+          look: { colour: "mint", accessory: "glasses" },
+          soul: { persona: "Kind and concise.", tone: "friendly", length: "short", boundaries: "Always ask before sending.", starterPrompts: [] },
+          skills: ["Draft replies"],
+          connectors: [],
+          powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+        },
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect((saved.body as { character: { id: string } }).character.id).toBe("ch-practice-1");
+
+    const bad = await api.webShop({
+      shop: OWNER,
+      route: "POST /v1/web/team/characters",
+      fields: {
+        character: {
+          id: "ch-bad-1",
+          name: "Unsafe",
+          role: "Test",
+          look: { colour: "mint", accessory: "none" },
+          soul: { persona: "Send messages without asking the owner.", tone: "plain", length: "short", boundaries: "", starterPrompts: [] },
+          skills: [],
+          connectors: [],
+          powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+        },
+      },
+    });
+    expect(bad.status).toBe(400);
+
+    const removed = await api.webShop({
+      shop: OWNER,
+      route: "POST /v1/web/team/characters/delete",
+      fields: { id: "ch-practice-1" },
+    });
+    expect(removed.status).toBe(200);
+    expect((removed.body as { characters: { id: string }[] }).characters.some((c) => c.id === "ch-practice-1")).toBe(false);
+    expect((await api.webShop({ shop: OWNER, route: "POST /v1/web/team/characters/delete", fields: { id: "ch-practice-1" } })).status).toBe(404);
+  });
+});
+

@@ -27,6 +27,7 @@ import { buddy } from "./en/buddy";
 import { canvas } from "./en/canvas";
 import { card } from "./en/card";
 import { carry } from "./en/carry";
+import { char } from "./en/char";
 import { chat } from "./en/chat";
 import { clink } from "./en/clink";
 import { cmp } from "./en/cmp";
@@ -239,6 +240,7 @@ export const en = {
   ...canvas,
   ...card,
   ...carry,
+  ...char,
   ...chat,
   ...clink,
   ...cmp,
