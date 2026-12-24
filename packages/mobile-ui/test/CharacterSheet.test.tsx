@@ -48,7 +48,7 @@ describe("mobile-ui CharacterPicker and CharacterSheet", () => {
       target: { value: "Send messages without asking the owner." },
     });
     expect(screen.getByTestId("mob-char-weakens-warn")).toBeTruthy();
-    expect((screen.getByTestId("mob-char-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("mob-char-save").disabled).toBe(true);
     expect(onSave).not.toHaveBeenCalled();
   });
 
