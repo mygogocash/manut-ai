@@ -7,7 +7,7 @@ import { MAX_END_SIGN_INS } from "../src/auth-object";
 import { ENDED_SIGN_IN_KEEP_MS, endedSignInsWith, MAX_ENDED_SIGN_INS, MAX_NAME, MAX_SIGN_INS_SENT,
   SIGN_OUT_CLAIM_MS } from "../src/people-store";
 import { END_CHAINS_LOOKAHEAD, END_CHAINS_SCAN_ROWS, endTenantChains } from "../src/session-index";
-import { tenantStub } from "../src/tenant-data";
+import { tenantExport, tenantStub } from "../src/tenant-data";
 import { deletionEmail, MAILED_DELETION_TTL_MS, RENAME_PATH, WORKSPACE_DELETION_PATH } from "../src/workspace-settings";
 import {
   admin,
@@ -50,9 +50,9 @@ afterEach(() => {
 });
 
 async function shopName(tenant: string): Promise<string | undefined> {
-  const exported = await admin<{ pilot: { shop: { name: string } | null } }>("GET",
-    `/v1/admin/pilot/export?tenant=${enc(tenant)}`);
-  return exported.body.pilot?.shop?.name;
+  const exportedRes = await tenantExport(bindings, tenant);
+  const exported = (await exportedRes.json()) as { pilot?: { shop?: { name: string } | null } };
+  return exported.pilot?.shop?.name;
 }
 
 describe("renaming the workspace", () => {
@@ -187,7 +187,7 @@ describe("asking for the deletion link by mail", () => {
     const decided = await decideDeletion(token, true);
     expect(decided.status).toBe(200);
     expect(decided.body.state).toBe("deleted");
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`)).status).toBe(404);
+    expect((await tenantExport(bindings, shop.tenant)).status).toBe(404);
     // Single use: the same link cannot decide again.
     expect((await decideDeletion(token, false)).status).toBe(409);
   });

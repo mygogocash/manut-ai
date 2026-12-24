@@ -185,10 +185,17 @@ asks LINE for it with the token.
 
 Check: the shop's LINE account tab says LINE is connected, and Verify in LINE Developers Console is answered. The console shows
 no customer's name or message text (the owner, 5 Dec 2026: it matches the spec, which allows only counts, states and
-reasons), so it no longer has the Messages tab where a message was read, a reply proposed and the owner's approval link
-copied. Until the owner says where an operator proposes a reply, the part of this check that sends one to the owner and
-sees it arrive in LINE cannot be done from the console (`docs/decisions/332-redesign-console.md`). A token LINE refuses is
-caught at Connect, before anything is stored.
+reasons), and since item 332b (`docs/decisions/332b-console-api-privacy.md`) the API enforces that on the wire:
+`GET /v1/admin/pilot/messages` answers 410 `operator_messages_retired`, `GET /v1/admin/pilot/export` answers 410
+`operator_export_retired` (pointing to owner-only `GET /v1/tenant/export`, which owners download from their own Manut AI
+app under `Settings › Privacy & data`), `GET /v1/admin/pilot/actions` omits `replyText` and `approvalUrl` (sending
+`expiresAt`), `GET /v1/admin/workers/drafts` omits `draft.text`, `GET /v1/admin/memory` empties customer words/chats and
+`notUsed` text, `POST /v1/admin/memory/{confirm,correct,forget}` refuses customer facts with 403 `customer_fact_owner_only`,
+`GET /v1/admin/people` blanks helper `passedOn` notes, and `GET /v1/admin/questions` blanks `notUsed` answer text. Both
+retired paths stay in `ADMIN_METHODS` so unauthenticated callers still receive 403 before 410. Until the owner says where
+an operator proposes a reply, the part of this check that sends one to the owner and sees it arrive in LINE cannot be
+done from the console (`docs/decisions/332-redesign-console.md`). A token LINE refuses is caught at Connect, before
+anything is stored.
 
 Manut AI's own LINE account, for owner approval cards and the morning brief, is built (`apps/api/src/owner-line.ts`, item 188) and kept switched off behind `ownerLine` / `OWNER_LINE` in every environment (see "Built, and off until the owner says", below).
 

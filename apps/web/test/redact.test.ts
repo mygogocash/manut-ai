@@ -48,23 +48,24 @@ function leaky(action: ReplyAction): ReplyAction {
 }
 
 describe("a reply as the console keeps it", () => {
-  it("is its id, its state, when it was proposed and where the owner's card about it stands, and nothing else the answer carries", () => {
+  it("is its id, its state, when it was proposed, its expiry when sent, and where the owner's card stands, and nothing else", () => {
     const card = { state: "failed" as const, attempts: 2, lastTriedAt: AT, reason: "provider_429" };
+    const expires = "2026-11-24T01:00:00.000Z";
     const given = [
-      leaky(reply({ ownerCard: card })),
+      leaky(reply({ expiresAt: expires, ownerCard: card })),
       reply({ actionId: "act_2", state: "approved", decidedAt: "2026-11-23T02:00:00.000Z" }),
       reply({ actionId: "act_3", state: "confirmed", dispatchedAt: "2026-11-23T02:01:00.000Z" }),
     ];
     const kept = heldReplies(given);
     expect(kept).toEqual([
-      { actionId: "act_1", state: "proposed", proposedAt: AT, ownerCard: card },
+      { actionId: "act_1", state: "proposed", proposedAt: AT, expiresAt: expires, ownerCard: card },
       { actionId: "act_2", state: "approved", proposedAt: AT },
       { actionId: "act_3", state: "confirmed", proposedAt: AT },
     ]);
     // Each is made from those fields alone, so a field the API adds is not carried along: the words, the customer's name, the
     // message it answers, and the approval link the console no longer offers to copy.
     expect(kept.map((entry) => Object.keys(entry))).toEqual([
-      ["actionId", "state", "proposedAt", "ownerCard"],
+      ["actionId", "state", "proposedAt", "expiresAt", "ownerCard"],
       ["actionId", "state", "proposedAt"],
       ["actionId", "state", "proposedAt"],
     ]);

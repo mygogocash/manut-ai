@@ -16,7 +16,7 @@ import {
   type PilotGate,
 } from "../src/pilot-gate";
 import type { PilotReplyRecord, PilotShopRecord, SubscriptionPayment } from "../src/pilot-store";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantExport } from "../src/tenant-data";
 
 // The roadmap's Phase 1 gate (docs/pilot-api.md, "The pilot gate"): first its rules as pure functions of the
 // records and the time, then the records and the route through the real Worker and objects.
@@ -812,10 +812,10 @@ describe("subscription payments with the shop's other data", () => {
   it("are exported with the shop and deleted with it", async () => {
     const tenant = await newShop("Sabai Tea");
     expect((await paySubscription({ tenant, amountSatang: 49900, slipRef: "KB-9" })).status).toBe(200);
-    const exported = await admin<{ pilot: { shop: PilotShopRecord; subscriptionPayments: SubscriptionPayment[] } }>(
-      "GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(tenant)}`);
-    expect(exported.status).toBe(200);
-    expect(exported.body.pilot.subscriptionPayments).toEqual([expect.objectContaining({ slipRef: "KB-9",
+    const exportedRes = await tenantExport(bindings, tenant);
+    expect(exportedRes.status).toBe(200);
+    const exported = (await exportedRes.json()) as { pilot: { shop: PilotShopRecord; subscriptionPayments: SubscriptionPayment[] } };
+    expect(exported.pilot.subscriptionPayments).toEqual([expect.objectContaining({ slipRef: "KB-9",
       amountSatang: 49900 })]);
 
     // Never connected and never consented, so the operator's request deletes it at once.
@@ -832,9 +832,10 @@ describe("subscription payments with the shop's other data", () => {
     expect((await admin("POST", "/v1/admin/pilot/payments", { tenant, orderRef: "ORD-1", amountSatang: 15000,
       promptPayId: "0812345678" })).status).toBe(200);
     expect((await paySubscription({ tenant, amountSatang: 49900, slipRef: "KB-3" })).status).toBe(200);
-    const exported = await admin<{ pilot: { shop: PilotShopRecord } }>("GET",
-      `/v1/admin/pilot/export?tenant=${encodeURIComponent(tenant)}`);
-    expect(exported.body.pilot.shop.trialStartedAt).toEqual(expect.any(String));
+    const exportedRes = await tenantExport(bindings, tenant);
+    expect(exportedRes.status).toBe(200);
+    const exported = (await exportedRes.json()) as { pilot: { shop: PilotShopRecord } };
+    expect(exported.pilot.shop.trialStartedAt).toEqual(expect.any(String));
 
     const asked = await admin<{ confirmUrl: string }>("POST", "/v1/admin/pilot/deletions",
       { tenant, confirmName: "Northlight Studio" });

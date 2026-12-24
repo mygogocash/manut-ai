@@ -394,8 +394,15 @@ describe("passing a request on", () => {
       "GET", "/v1/approvals?state=open");
     expect(open.body.approvals.find((entry) => entry.record.request.id === refund)?.passedOn).toEqual({ by: helper.id,
       name: "Mint", note: "The customer sent a photo of the broken jar.", at: expect.any(String) });
-    expect((await people(shop)).passedOn).toEqual([{ requestId: refund, kind: "money", by: helper.id, name: "Mint",
+    // The owner's own people view keeps the helper's note intact; the operator's view blanks notes on the wire.
+    const ownerPeople = await asSession<PeopleList>(owner, "GET", "/v1/people");
+    expect(ownerPeople.status).toBe(200);
+    expect(ownerPeople.body.passedOn).toEqual([{ requestId: refund, kind: "money", by: helper.id, name: "Mint",
       note: "The customer sent a photo of the broken jar.", at: expect.any(String) }]);
+    const adminPeople = await people(shop);
+    expect(adminPeople.passedOn).toEqual([{ requestId: refund, kind: "money", by: helper.id, name: "Mint",
+      note: "", at: expect.any(String) }]);
+    expect(JSON.stringify(adminPeople)).not.toContain("broken jar");
     // The log names the request, never the note.
     const logged = (await auditEntries(shop.tenant)).find((entry) => entry.action === "request.passed_on");
     expect(logged).toMatchObject({ actor: { kind: "helper", id: helper.id }, subject: { requestId: refund, taskId } });

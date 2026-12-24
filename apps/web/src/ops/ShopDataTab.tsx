@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { isLiveShop, useApi, type DeletionRequest, type Shop } from "../api";
+import { isLiveShop, type DeletionRequest, type Shop } from "../api";
 import { CopyButton } from "./CopyButton";
-import { downloadText, exportFileName } from "./download";
 import { confirmsShopName } from "./useShopDeletion";
 import {
   deleteAfterText,
@@ -9,14 +8,13 @@ import {
   deleteWhatText,
   deletionLinkHelp,
   deletionRequestText,
-  errorText,
   shopDataWords as W,
   unfinishedText,
 } from "./words";
 
-/// The selected shop's data, exported or deleted at the shop's request. Laid out like "Privacy and data" on
-/// the canvas's Settings board: the export and a `btn danger` side by side, then a dialog in the page that
-/// says what goes and ends in `btn danger solid`, the last step of something that can't be undone.
+/// The selected shop's data deletion workflow, triggered only at the shop's request. Workspace data exports contain
+/// customer messages and files, so export is retired from the operator console and lives in the owner's own Manut AI
+/// app (`Settings › Privacy & data`).
 ///
 /// A live shop's deletion waits for its owner's yes (`request`): the tab then shows the link to send the owner, and
 /// afterwards what the owner answered.
@@ -36,10 +34,6 @@ export function ShopDataTab({
   /// Sends the deletion the owner already said yes to again, which finishes a wipe that stopped part way.
   onFinish: () => Promise<unknown>;
 }) {
-  const api = useApi();
-  const [exporting, setExporting] = useState(false);
-  const [exported, setExported] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<unknown>(null);
   const [deleting, setDeleting] = useState(false);
   // Held here so the button that opened the form cannot close it while a deletion is on its way, which would
   // lose the answer the form is waiting to show.
@@ -55,24 +49,6 @@ export function ShopDataTab({
     focusOpener.current = false;
     opener.current?.focus();
   }, [deleting, deleteBusy]);
-
-  async function exportData() {
-    if (exporting) return;
-    setExporting(true);
-    setExported(null);
-    setExportError(null);
-    try {
-      const data = await api.exportShop(shop.tenant);
-      const file = exportFileName(shop.name, shop.tenant, data.exportedAt);
-      // Saved whole, as the API sent it: nothing renamed, dropped or re-indented, so the file is the export.
-      downloadText(file, JSON.stringify(data), "application/json");
-      setExported(file);
-    } catch (error) {
-      setExportError(error);
-    } finally {
-      setExporting(false);
-    }
-  }
 
   function closeDeletion() {
     focusOpener.current = true;
@@ -97,15 +73,6 @@ export function ShopDataTab({
         <div style={{ padding: "0 10px", display: "flex", flexDirection: "column", gap: 8 }}>
           <div className="chips" style={{ alignItems: "center" }}>
             <button
-              type="button"
-              className="btn"
-              disabled={exporting}
-              aria-busy={exporting ? true : undefined}
-              onClick={() => void exportData()}
-            >
-              {exporting ? W.exporting : W.exportButton}
-            </button>
-            <button
               ref={opener}
               type="button"
               className="btn danger"
@@ -117,16 +84,6 @@ export function ShopDataTab({
             </button>
           </div>
           <span className="help">{W.intro(shop.name)}</span>
-          {exportError ? (
-            <div className="banner err" role="alert">
-              <span className="grow">{errorText(exportError)}</span>
-            </div>
-          ) : null}
-          {exported && (
-            <div className="banner ok" role="status">
-              <span className="grow">{W.exported(exported, shop.ownerName)}</span>
-            </div>
-          )}
           {request && !(noted && request.state === "deleting") && (
             <DeletionRequestPanel shop={shop} request={request} onFinish={onFinish} />
           )}

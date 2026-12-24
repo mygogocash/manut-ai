@@ -157,9 +157,9 @@ type Message = { id: string; connectionId: string; lineUserId: string; displayNa
   receivedAt: string; replyActionId?: string };
 
 async function messages(tenant: string): Promise<Message[]> {
-  const listed = await admin<{ messages: Message[] }>("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(tenant)}`);
+  const listed = await tenantCall(bindings, tenant, `/pilot/messages?tenant=${encodeURIComponent(tenant)}`);
   expect(listed.status).toBe(200);
-  return listed.body.messages;
+  return ((await listed.json()) as { messages: Message[] }).messages;
 }
 
 /// A customer writes; answers the stored message.
@@ -395,18 +395,19 @@ describe("owner's approval link", () => {
     expect(headers.get("x-line-retry-key")).toBe(reply.body.actionId);
     expect(JSON.parse(String(push.init.body))).toEqual({ to: CUSTOMER, messages: [{ type: "text", text: "เปิด 9 โมงค่ะ" }] });
 
-    // The receipt holds ids only, and the console sees the same outcome.
+    // The receipt holds ids only, and the console sees the same outcome without reply text or bearer links on the wire.
     const actions = await admin<{ actions: Record<string, unknown>[] }>("GET",
       `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`);
     expect(actions.body.actions).toEqual([expect.objectContaining({
       taskId: reply.body.taskId,
       actionId: reply.body.actionId,
       messageId: message.id,
-      replyText: "เปิด 9 โมงค่ะ",
       state: "confirmed",
-      approvalUrl: reply.body.approvalUrl,
+      expiresAt: reply.body.expiresAt,
     })]);
     expect(actions.body.actions[0]).toHaveProperty("dispatchedAt");
+    expect(actions.body.actions[0]).not.toHaveProperty("replyText");
+    expect(actions.body.actions[0]).not.toHaveProperty("approvalUrl");
     expect((await messages(shop.tenant))[0]!.replyActionId).toBe(reply.body.actionId);
   });
 
@@ -700,8 +701,10 @@ describe("operator routes", () => {
     const message = await customerWrites(shop, "ok?");
     expect((await propose(shop, message.id, "")).status).toBe(400);
     expect((await propose(shop, message.id, "x".repeat(5001))).status).toBe(400);
-    expect((await admin("GET", "/v1/admin/pilot/messages?tenant=pilot%3Anobody")).body).toEqual({ error: "shop_not_found" });
-    expect((await admin("GET", "/v1/admin/pilot/messages")).body).toEqual({ error: "tenant_required" });
+    expect((await admin("GET", "/v1/admin/pilot/actions?tenant=pilot%3Anobody")).body).toEqual({ error: "shop_not_found" });
+    expect((await admin("GET", "/v1/admin/pilot/actions")).body).toEqual({ error: "tenant_required" });
+    expect(await admin("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`))
+      .toEqual({ status: 410, body: { error: "operator_messages_retired" } });
   });
 
   it("records payments and lists them newest first", async () => {
@@ -761,7 +764,7 @@ describe("pilot data under retention, export and deletion", () => {
     expect((await messages(shop.tenant)).map((entry) => entry.text)).toEqual(["new question"]);
 
     expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
-    expect((await admin("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`)).status).toBe(404);
+    expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)).status).toBe(404);
     const shops = await admin<{ shops: { tenant: string }[] }>("GET", "/v1/admin/pilot/shops");
     expect(shops.body.shops.some((entry) => entry.tenant === shop.tenant)).toBe(false);
     expect((await deliver(shop.connectionId, { destination: BOT, events: [textEvent("after deletion")] })).status).toBe(404);
@@ -770,28 +773,32 @@ describe("pilot data under retention, export and deletion", () => {
     });
   });
 
-  it("exports one shop through the operator route, without its LINE secrets", async () => {
+  it("retires the operator export route with 410 while tenantExport keeps exporting without LINE secrets", async () => {
     const shop = await setupShop();
     const message = await customerWrites(shop, "is the somtam spicy?");
     expect((await propose(shop, message.id, "Medium, and we can make it mild")).status).toBe(200);
     expect((await admin("POST", "/v1/admin/pilot/payments",
       { tenant: shop.tenant, orderRef: "ORD-7", amountSatang: 12000, promptPayId: "0812345678" })).status).toBe(200);
 
-    const exported = await admin<{ tenant: string; tasks: unknown[];
-      pilot: { shop: { name: string }; messages: unknown[]; replies: unknown[]; payments: unknown[] } }>(
-      "GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`);
-    expect(exported.status).toBe(200);
-    expect(exported.body.tenant).toBe(shop.tenant);
-    expect(exported.body.pilot.shop.name).toBe("Baan Somtam");
-    expect(exported.body.pilot.messages).toHaveLength(1);
-    expect(exported.body.pilot.replies).toHaveLength(1);
-    expect(exported.body.pilot.payments).toHaveLength(1);
-    expect(exported.body.tasks).toHaveLength(1);
-    expect(JSON.stringify(exported.body)).not.toContain(CHANNEL_SECRET);
-    expect(JSON.stringify(exported.body)).not.toContain(CHANNEL_TOKEN);
+    expect(await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`))
+      .toEqual({ status: 410, body: { error: "operator_export_retired", ownerExport: "/v1/tenant/export" } });
+    expect(await admin("GET", "/v1/admin/pilot/export?tenant=pilot%3Anobody"))
+      .toEqual({ status: 410, body: { error: "operator_export_retired", ownerExport: "/v1/tenant/export" } });
+    expect(await admin("GET", "/v1/admin/pilot/export"))
+      .toEqual({ status: 410, body: { error: "operator_export_retired", ownerExport: "/v1/tenant/export" } });
 
-    expect((await admin("GET", "/v1/admin/pilot/export?tenant=pilot%3Anobody")).body).toEqual({ error: "shop_not_found" });
-    expect((await admin("GET", "/v1/admin/pilot/export")).body).toEqual({ error: "tenant_required" });
+    const exportedRes = await tenantExport(bindings, shop.tenant);
+    expect(exportedRes.status).toBe(200);
+    const exported = (await exportedRes.json()) as { tenant: string; tasks: unknown[];
+      pilot: { shop: { name: string }; messages: unknown[]; replies: unknown[]; payments: unknown[] } };
+    expect(exported.tenant).toBe(shop.tenant);
+    expect(exported.pilot.shop.name).toBe("Baan Somtam");
+    expect(exported.pilot.messages).toHaveLength(1);
+    expect(exported.pilot.replies).toHaveLength(1);
+    expect(exported.pilot.payments).toHaveLength(1);
+    expect(exported.tasks).toHaveLength(1);
+    expect(JSON.stringify(exported)).not.toContain(CHANNEL_SECRET);
+    expect(JSON.stringify(exported)).not.toContain(CHANNEL_TOKEN);
   });
 
   it("deletes one shop through the operator route only with its exact name, and its links stop working", async () => {
@@ -828,8 +835,8 @@ describe("pilot data under retention, export and deletion", () => {
     expect((await deliver(shop.connectionId, { destination: BOT, events: [textEvent("after deletion")] })).status)
       .toBe(404);
     const gone = { error: "tenant_deleted", deletedAt, deletedBy: null };
-    for (const path of [`/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`,
-      `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`]) {
+    for (const path of [`/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`,
+      `/v1/admin/pilot/payments?tenant=${encodeURIComponent(shop.tenant)}`]) {
       expect((await admin("GET", path)).body).toEqual(gone);
     }
     expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant: shop.tenant, confirmName: "Baan Somtam" })).body)
@@ -838,8 +845,7 @@ describe("pilot data under retention, export and deletion", () => {
       .map((entry) => entry.tenant);
     expect(remaining).toContain(other.body.tenant);
     expect(remaining).not.toContain(shop.tenant);
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(other.body.tenant)}`)).status)
-      .toBe(200);
+    expect((await tenantExport(bindings, other.body.tenant)).status).toBe(200);
   });
 
   it("matches the typed name however its outer spaces and accents were entered", async () => {
@@ -863,7 +869,7 @@ describe("pilot data under retention, export and deletion", () => {
     const deleted = await adminWith<{ deletedAt: string }>(bindings, "POST", "/v1/admin/pilot/deletions",
       { tenant: shop.tenant, confirmName: "Baan Somtam" }, "ops@manut.test");
     expect(deleted.status).toBe(200);
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`)))
+    expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)))
       .toEqual({ status: 404, body: { error: "tenant_deleted", deletedAt: deleted.body.deletedAt,
         deletedBy: "ops@manut.test" } });
   });
@@ -1017,7 +1023,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ tenant: shop.tenant, cloudWork: true }) })).status).toBe(200);
     expect((await askToDelete(shop.tenant, "Khao Man Gai Lek")).status).toBe(202);
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`)).status).toBe(200);
+    expect((await tenantExport(bindings, shop.tenant)).status).toBe(200);
   });
 
   it("asks nobody and deletes nothing when it cannot tell a shop is not live, or cannot make the owner's link", async () => {
@@ -1026,7 +1032,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     expect(await adminWith(unreadable, "POST", "/v1/admin/pilot/deletions", { tenant: quiet.tenant,
       confirmName: "Sabai Tea" })).toEqual({ status: 503, body: { error: "consent_unavailable" } });
     expect(await deletionRecord(quiet.tenant)).toEqual({ deletion: null, confirmation: null });
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(quiet.tenant)}`)).status).toBe(200);
+    expect((await tenantExport(bindings, quiet.tenant)).status).toBe(200);
 
     const { shop } = await liveShopWithData();
     const { WEB_ORIGIN: _unset, ...withoutOrigin } = bindings;
@@ -1058,7 +1064,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     const after = await deletionRecord(shop.tenant);
     expect(after.confirmation).toMatchObject({ status: "decided",
       decision: { optionId: "delete", role: "owner", decidedBy: "owner-link" } });
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`)).body)
+    expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)).body)
       .toEqual({ error: "tenant_deleted", deletedAt: after.deletion?.deletedAt, deletedBy: "ops@manut.test" });
   });
 
@@ -1090,7 +1096,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
 
     const { deletion } = await deletionRecord(shop.tenant);
     expect(deletion?.counts).toMatchObject({ tasksWiped: 1, connectionsWiped: 1 });
-    expect((await admin("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`)).body)
+    expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)).body)
       .toEqual({ error: "tenant_deleted", deletedAt: deletion?.deletedAt, deletedBy: null });
     expect(await view(tokenOf(reply.approvalUrl))).toMatchObject({ status: 404, body: { error: "link_invalid" } });
     expect((await deliver(shop.connectionId, { destination: BOT, events: [textEvent("after")] })).status).toBe(404);
@@ -1188,7 +1194,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       if (won.body.state === "deleted") {
         expect(confirmation?.decision?.optionId).toBe("delete");
         expect(["deleting", "deleted"]).toContain(lost.body.view?.state);
-        expect((await admin("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`)).body.error)
+        expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)).body.error)
           .toBe("tenant_deleted");
       } else {
         expect(won.body.state).toBe("declined");
@@ -1427,7 +1433,7 @@ describe("a deletion that stops part way", () => {
     expect(await listedShop(shop.tenant)).toBeUndefined();
     expect(await registered(shop.tenant)).toBe(false);
     expect((await deletionView(token)).body.state).toBe("deleted");
-    expect((await admin("GET", `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`)).body)
+    expect((await admin("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`)).body)
       .toMatchObject({ error: "tenant_deleted", deletedAt: finished.body.deletedAt });
     expect((await askToDelete(shop.tenant)).body).toMatchObject({ error: "tenant_deleted" });
   });
@@ -1493,7 +1499,7 @@ describe("a deletion that stops part way", () => {
 
     expect((await askToDelete(shop.tenant)).status).toBe(202);
     expect((await listedShop(shop.tenant))?.deleting).toBeUndefined();
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`)).status).toBe(200);
+    expect((await tenantExport(bindings, shop.tenant)).status).toBe(200);
   });
 
   it("never takes a shop record it cannot read for one a deletion removed", async () => {
@@ -1507,7 +1513,7 @@ describe("a deletion that stops part way", () => {
 
     expect(await adminWith(failingCalls("TENANT", "GET", "/pilot/shop", 1), "POST", "/v1/admin/pilot/deletions",
       { tenant: shop.tenant, confirmName: "Baan Somtam" })).toEqual({ status: 503, body: { error: "shop_unavailable" } });
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`)).status).toBe(200);
+    expect((await tenantExport(bindings, shop.tenant)).status).toBe(200);
     expect((await askToDelete(shop.tenant)).status).toBe(202);
   });
 

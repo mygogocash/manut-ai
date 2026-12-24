@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
 import { proposeFact } from "../src/memory";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantExport } from "../src/tenant-data";
 import { tenantSession } from "./authenticated-fixtures";
 import {
   accept,
@@ -381,10 +381,15 @@ describe("the shop's export, from the owner's session", () => {
     expect(exported.tenant).toBe(shop.tenant);
     expect(exported.pilot.shop.name).toBe("Northlight Studio");
     expect(exported.people.ownerAccount).toMatchObject({ id: owner.accountId });
-    // The same parts as the operator's export of the shop.
-    const operators = await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(operators.status).toBe(200);
-    expect(Object.keys(exported).sort()).toEqual(Object.keys(operators.body).sort());
+    // The same parts as the internal tenant export primitive, while the operator export route is retired.
+    const directRes = await tenantExport(bindings, shop.tenant);
+    expect(directRes.status).toBe(200);
+    const direct = (await directRes.json()) as Record<string, unknown>;
+    expect(Object.keys(exported).sort()).toEqual(Object.keys(direct).sort());
+    expect(await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`)).toEqual({
+      status: 410,
+      body: { error: "operator_export_retired", ownerExport: "/v1/tenant/export" },
+    });
     // No session's token or hash is in it, and nothing was sent anywhere to deliver it.
     const text = JSON.stringify(exported);
     for (const headers of [owner.headers, helper.headers]) {
@@ -418,7 +423,7 @@ describe("the shop's export, from the owner's session", () => {
     expect(await asSession(owner.headers, "DELETE", "/v1/tenant/data")).toEqual({ status: 410,
       body: { error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" } });
     // The shop is all there, and the owner's session still works.
-    expect((await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`)).status).toBe(200);
+    expect((await tenantExport(bindings, shop.tenant)).status).toBe(200);
     expect((await asSession(owner.headers, "GET", "/v1/tenant/export")).status).toBe(200);
   });
 });
@@ -720,7 +725,7 @@ describe("owner self-invite refusal and owner identity privacy (item 359b)", () 
     expect(JSON.stringify(tenantExp.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
 
     const adminExp = await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(adminExp.status).toBe(200);
+    expect(adminExp.status).toBe(410);
     expect(JSON.stringify(adminExp.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
 
     const entries = await auditEntries(shop.tenant);

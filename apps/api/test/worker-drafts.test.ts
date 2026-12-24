@@ -287,7 +287,7 @@ describe("what the route checks before it reads a shop's jobs", () => {
 });
 
 describe("how each job ended", () => {
-  it("shows a finished job with its member, its kind, when it ran, the draft in full and what the call cost", async () => {
+  it("shows a finished job with its member, its kind, when it ran, draft metadata without draft text, and what the call cost", async () => {
     const s = await shop();
     const topic = "our new mango sticky rice";
     const before = Date.now();
@@ -296,25 +296,30 @@ describe("how each job ended", () => {
     expect(charged).toBeGreaterThan(0);
     const job = only((await list(s)).body);
     expect(job).toEqual({ taskId: result.taskId, member: "pim", job: "post", at: expect.any(String),
-      ending: { state: "done" }, draft: { text: `Stand-in reply to: Draft a post about: ${topic}`, at: expect.any(String) },
+      ending: { state: "done" }, draft: { at: expect.any(String) },
       costSatang: charged });
+    expect(job.draft).not.toHaveProperty("text");
+    expect(JSON.stringify(job)).not.toContain(topic);
     expect(Date.parse(job.at)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(job.at)).toBeLessThanOrEqual(Date.now());
     expect(Date.parse(job.draft!.at)).toBeGreaterThanOrEqual(Date.parse(job.at));
   });
 
-  it("names the message a reply answers and what sending it would take, and a summary's day", async () => {
+  it("names the message a reply answers and what sending it would take, and a summary's day, without draft words", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Is the green papaya salad spicy?");
     await run(s, "nam", { kind: "reply", messageId });
     await run(s, "ton", { kind: "daily_summary" });
     const [summary, reply] = (await list(s)).body.jobs;
     expect(reply).toMatchObject({ member: "nam", job: "reply", ending: { state: "done" }, draft: {
-      text: "Stand-in reply to: Customer message:\nIs the green papaya salad spicy?", about: { messageId },
+      at: expect.any(String), about: { messageId },
       send: { answer: "draft_only", kind: "reply" } } });
+    expect(reply!.draft).not.toHaveProperty("text");
+    expect(JSON.stringify(reply)).not.toContain("green papaya");
     // Ton with no sales to count calls no model, so there is a draft and no cost.
     expect(summary).toMatchObject({ member: "ton", job: "daily_summary", ending: { state: "done" },
       draft: { about: { date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) } } });
+    expect(summary!.draft).not.toHaveProperty("text");
     expect(summary).not.toHaveProperty("costSatang");
     expect(reply).toHaveProperty("costSatang", (await meteredSatang(s))[0]);
   });
@@ -354,9 +359,12 @@ describe("how each job ended", () => {
     expect((await port.ask({ operationType: "linear.issue.create", targetResourceId: LINEAR_PROJECT,
       payload: { title: "Photograph the new candles", description: "For the post." } })).ok).toBe(true);
     expect(await port.waitForOwner()).toEqual({ ok: true, value: { outcome: "awaiting_owner" } });
-    expect(only((await list(s)).body)).toEqual({ taskId, member: "pim", job: "post", at: expect.any(String),
+    const waiting = only((await list(s)).body);
+    expect(waiting).toEqual({ taskId, member: "pim", job: "post", at: expect.any(String),
       ending: { state: "awaiting_owner" },
-      draft: { text: "Rainy season specials: iced jasmine tea on us.", at: expect.any(String) } });
+      draft: { at: expect.any(String) } });
+    expect(waiting.draft).not.toHaveProperty("text");
+    expect(JSON.stringify(waiting)).not.toContain("jasmine tea");
   });
 
   it("shows a job someone cancelled", async () => {
@@ -394,9 +402,12 @@ describe("handovers", () => {
     expect(result).toMatchObject({ member: "pim", passedFrom: "nam", outcome: "done" });
     expect(await attemptsOf(result.taskId, s.tenant)).toHaveLength(2);
     const [charged] = await meteredSatang(s);
-    expect(only((await list(s)).body)).toEqual({ taskId: result.taskId, member: "pim", passedFrom: "nam", job: "post",
+    const handed = only((await list(s)).body);
+    expect(handed).toEqual({ taskId: result.taskId, member: "pim", passedFrom: "nam", job: "post",
       at: expect.any(String), ending: { state: "done" },
-      draft: { text: `Stand-in reply to: Draft a post about: ${topic}`, at: expect.any(String) }, costSatang: charged });
+      draft: { at: expect.any(String) }, costSatang: charged });
+    expect(handed.draft).not.toHaveProperty("text");
+    expect(JSON.stringify(handed)).not.toContain(topic);
   });
 
   it("shows a job passed on and not taken up as ended by the handover, naming who it went to", async () => {
@@ -489,22 +500,28 @@ describe("what an attempt's record can leave out", () => {
       }
     });
     expect((await attemptsOf(result.taskId, s.tenant))[0]).not.toHaveProperty("outcome");
-    expect(only((await list(s)).body)).toMatchObject({ taskId: result.taskId, member: "pim",
-      ending: { state: "failed", reason: "unknown" }, draft: { text: expect.any(String) } });
+    const legacy = only((await list(s)).body);
+    expect(legacy).toMatchObject({ taskId: result.taskId, member: "pim",
+      ending: { state: "failed", reason: "unknown" }, draft: { at: expect.any(String) } });
+    expect(legacy.draft).not.toHaveProperty("text");
   });
 
-  it("shows the newest draft when a job was drafted twice, and the member of the newest attempt", async () => {
+  it("shows the newest draft's metadata when a job was drafted twice, and the member of the newest attempt", async () => {
     const s = await shop();
     const taskId = await taskFor(s, { kind: "post", topic: "drafted twice" });
     const first = await begin(s, taskId, "pim");
-    expect((await first.draft({ member: "pim", job: "post", text: "The first draft." })).ok).toBe(true);
+    const firstDraft = await first.draft({ member: "pim", job: "post", text: "The first draft." });
+    expect(firstDraft.ok).toBe(true);
     expect((await first.finish("done")).ok).toBe(true);
     const second = await begin(s, taskId, "pim");
-    expect((await second.draft({ member: "pim", job: "post", text: "The second, better draft." })).ok).toBe(true);
+    const secondDraft = await second.draft({ member: "pim", job: "post", text: "The second, better draft." });
+    expect(secondDraft.ok).toBe(true);
     expect((await second.finish("done")).ok).toBe(true);
     const job = only((await list(s)).body);
     expect(job).toMatchObject({ taskId, member: "pim", ending: { state: "done" },
-      draft: { text: "The second, better draft." } });
+      draft: { at: secondDraft.ok ? secondDraft.value.at : "" } });
+    expect(job.draft).not.toHaveProperty("text");
+    expect(JSON.stringify(job)).not.toContain("better draft");
     // Two attempts by the same member are not a handover.
     expect(job).not.toHaveProperty("passedFrom");
   });

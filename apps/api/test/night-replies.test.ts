@@ -76,9 +76,11 @@ async function customerWrites(shop: Shop, text: string): Promise<string> {
     body: JSON.stringify({ tenant: shop.tenant, connectionId: shop.connectionId,
       events: [{ webhookEventId: crypto.randomUUID(), lineUserId: CUSTOMER, text }] }) });
   expect(written.status).toBe(200);
-  const listed = await admin<{ messages: { id: string; text: string }[] }>("GET",
-    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
-  return listed.body.messages.find((message) => message.text === text)!.id;
+  const listedRes = await tenantCall(bindings, shop.tenant,
+    `/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+  expect(listedRes.status).toBe(200);
+  const listed = (await listedRes.json()) as { messages: { id: string; text: string }[] };
+  return listed.messages.find((message) => message.text === text)!.id;
 }
 
 async function orderPaid(shop: Shop, orderRef: string): Promise<void> {
@@ -86,7 +88,7 @@ async function orderPaid(shop: Shop, orderRef: string): Promise<void> {
     promptPayId: "0812345678" })).status).toBe(200);
 }
 
-type ReplyRow = { taskId: string; actionId: string; state: string; replyText: string };
+type ReplyRow = { taskId: string; actionId: string; state: string; expiresAt: string };
 
 async function replies(shop: Shop): Promise<ReplyRow[]> {
   const listed = await admin<{ actions: ReplyRow[] }>("GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`);
@@ -186,14 +188,17 @@ describe("a night reply under the allowance", () => {
 
     const [reply] = await replies(shop);
     expect(reply).toMatchObject({ state: "confirmed" });
+    expect(reply).not.toHaveProperty("replyText");
+    expect(reply).not.toHaveProperty("approvalUrl");
     expect(line.pushes()).toBe(1);
     const { record, action } = await storedRequest(shop.tenant, reply!.taskId, reply!.actionId);
+    const sentText = (action.payload as { text: string }).text;
     // Settled once, by the allowance, as the owner who granted it, with the exact text in the record.
     expect(record.status).toBe("decided");
     if (record.status !== "decided") return;
     expect(allowanceIdOf(record.decision.decidedBy)).toBe(allowanceId);
     expect(record.decision.role).toBe("owner");
-    expect(record.request.detail).toMatchObject({ text: reply!.replyText, routineId: routine.id, topic: "order_status",
+    expect(record.request.detail).toMatchObject({ text: sentText, routineId: routine.id, topic: "order_status",
       orderId: "ORD-1042", orderFound: true });
     expect(action.claim).toEqual({ routineId: routine.id, topic: "order_status", orderId: "ORD-1042", orderFound: true });
     const log = await auditEntries(shop.tenant);
@@ -209,7 +214,7 @@ describe("a night reply under the allowance", () => {
       ["night.replied", "nam", { routineId: routine.id, count: 1 }],
     ]);
     const said = JSON.stringify(posts.body);
-    for (const words of ["ORD-1042", "Where is my order", reply!.replyText]) expect(said).not.toContain(words);
+    for (const words of ["ORD-1042", "Where is my order", sentText]) expect(said).not.toContain(words);
   });
 
   it("surfaces a failed reply in the morning note without counting it as answered when LINE refuses the push", async () => {
