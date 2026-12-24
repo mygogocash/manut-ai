@@ -73,8 +73,10 @@ const BLANK: UpdateView = { state: { kind: "none" }, watching: false, checked: f
 let view: UpdateView = BLANK;
 const readers = new Set<() => void>();
 let stopWatching: (() => void) | null = null;
-/** an install is running: a check waits for it (watchForUpdates' `paused`) */
+/** An install is running, so periodic checks wait for it (watchForUpdates' `paused`). */
 let busy = false;
+/** The most recent release offered by the active channel, kept so dismissing a failed install returns to ready when the offer still stands or none when it has gone. */
+let latestOffer: PendingUpdate | null = null;
 
 function set(patch: Partial<UpdateView>) {
   view = { ...view, ...patch };
@@ -101,12 +103,28 @@ function start() {
   );
   stopWatching = watchForUpdates(
     host,
-    (u) => set({ state: u ? { kind: "ready", update: u } : { kind: "none" }, checked: true, checkFailed: false }),
+    (u) => {
+      latestOffer = u;
+      // Keep a failed install or relaunch error visible until the person retries, dismisses it, switches channels, or a
+      // newer release arrives to supersede the failed version (item 326b). Still record that this check succeeded.
+      if (view.state.kind === "failed" && (!u || u.version === view.state.update.version)) {
+        set({ checked: true, checkFailed: false });
+        return;
+      }
+      set({ state: u ? { kind: "ready", update: u } : { kind: "none" }, checked: true, checkFailed: false });
+    },
     () => busy,
     () => set({ checkFailed: true }),
-    // a new channel is a new feed: "up to date" and "could not check" were about the old one, so the page is checking again until the new
-    // feed has answered. An offer that was found stays as it was: it is a release the person may take, and the answer replaces it.
-    () => set({ checked: false, checkFailed: false }),
+    // A new channel is a new feed: clear the prior channel's failure and check flags so the page shows checking until the
+    // new feed answers, while leaving a ready offer untouched as a signed release the person may still install.
+    () => {
+      latestOffer = null;
+      set({
+        ...(view.state.kind === "failed" ? { state: { kind: "none" } } : {}),
+        checked: false,
+        checkFailed: false,
+      });
+    },
   );
 }
 
@@ -146,11 +164,18 @@ export async function installUpdate(update: PendingUpdate): Promise<void> {
   }
 }
 
+/** Clear a failed install or relaunch error once the person dismisses it, returning to the latest offered release or none. */
+export function dismissFailedUpdate(): void {
+  if (view.state.kind !== "failed") return;
+  set({ state: latestOffer ? { kind: "ready", update: latestOffer } : { kind: "none" } });
+}
+
 /** Forget everything, as a test does between pages. */
 export function resetUpdates(): void {
   stopWatching?.();
   stopWatching = null;
   readers.clear();
   busy = false;
+  latestOffer = null;
   view = BLANK;
 }

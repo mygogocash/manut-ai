@@ -389,3 +389,31 @@ it("removes a stored snapshot it cannot write again without its drafts, rather t
   boot.forgetResumeDrafts();
   expect(values.has(RESUME_KEY)).toBe(false);
 });
+
+// Item 326b: Settings is a window over the app rather than a main-column page, so restarting from inside it resolves
+// the place behind the window with the exact same rule App.tsx uses (`under`, else `back` with a closed session falling back to chat).
+it("resolves the place behind the Settings window in snapshot() for a live session, a closed session, and Home (item 326b)", async () => {
+  const boot = await import("./resumeBoot");
+  const baseState = {
+    selectedBot: "kami",
+    bots: [{ name: "kami" }],
+    chats: {},
+    ui: { view: "settings", back: "chat", session: null as string | null, panelOpen: false, panelTab: "details", panelMax: false, runId: null },
+  };
+  const withUi = (over: Record<string, unknown>) => ({ ...baseState, ui: { ...baseState.ui, ...over } }) as Parameters<typeof boot.snapshot>[0];
+
+  // Settings opened over a live session keeps that session as the restored view.
+  f.list = [{ id: "s1", agent: "codex", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+  expect(boot.snapshot(withUi({ view: "settings", back: "session", session: "s1" }))).toMatchObject({ view: "session", session: "s1" });
+
+  // Settings opened over a session that has already closed (no session id, or removed from the list) falls back to chat.
+  expect(boot.snapshot(withUi({ view: "settings", back: "session", session: null }))).toMatchObject({ view: "chat", session: null });
+  expect(boot.snapshot(withUi({ view: "settings", back: "session", session: "s9" }))).toMatchObject({ view: "chat", session: null });
+
+  // Settings opened over Home restores Home, whether Home is recorded in `back` or `under`.
+  expect(boot.snapshot(withUi({ view: "settings", back: "home", session: null }))).toMatchObject({ view: "home", session: null });
+  expect(boot.snapshot(withUi({ view: "settings", back: "chat", under: "home", session: null }))).toMatchObject({ view: "home", session: null });
+
+  // A transient page stored in `under` takes precedence over `back` (matching App.tsx) and collapses to chat.
+  expect(boot.snapshot(withUi({ view: "settings", back: "home", under: "updates", session: null }))).toMatchObject({ view: "chat", session: null });
+});
