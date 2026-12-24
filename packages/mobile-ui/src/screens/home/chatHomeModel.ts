@@ -96,6 +96,11 @@ export interface MobileHomeContext {
     readonly onCode?: () => void;
     readonly codeLabel?: string;
     readonly navLabel: string;
+    readonly labels?: {
+      readonly chat: string;
+      readonly jobs: string;
+      readonly results: string;
+    };
   };
   readonly providerUnavailable?: {
     readonly message: string;
