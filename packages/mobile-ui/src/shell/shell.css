@@ -24,6 +24,13 @@
   flex: none;
   display: flex;
 }
+.pf-shell[data-desktop-web="true"] .pf-drawer.side {
+  width: 260px;
+}
+.pf-shell[data-desktop-web="true"] .ps-top {
+  min-height: 52px;
+  padding: 6px 16px;
+}
 
 /* ---- the top: round buttons over the page's ground, never an opaque bar -------------------------------------------- */
 .ps-top {

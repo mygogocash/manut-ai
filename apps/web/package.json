@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@manut/chat-markdown": "workspace:*",
     "@manut/code-editor": "workspace:*",
     "@manut/promptpay": "workspace:*",
     "@manut/shop-memory": "workspace:*",

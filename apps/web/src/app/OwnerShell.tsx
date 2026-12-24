@@ -995,6 +995,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       </>
     ) : undefined;
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const finePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: fine)").matches;
+
   return (
     <>
       <MobileShell
@@ -1025,6 +1031,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
         practice={practice ? { note: practice } : null}
         // Home starts a chat where the Manut tab would open a working thread (item 338): signed in, the conversation live and
         // its API accepting a message (`canSend`, read by ManutThread, which also covers the role and the operator's switch).
@@ -1041,7 +1049,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         wide={wide}
         modal={drawerOpen || top !== null}
         testId="app-shell"
-        sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
+        sidebar={
+          <ShellDrawer
+            words={drawerWords}
+            brand={s.brand}
+            rows={rows}
+            modal={false}
+            open
+            close={() => setMenu(false)}
+            onCollapse={() => setSidebarCollapsed(true)}
+            id={drawerId}
+          />
+        }
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
         overlay={
           <>
@@ -1070,7 +1089,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} enterToSend={finePointer} />
           </div>
         )}
         {homeView ??

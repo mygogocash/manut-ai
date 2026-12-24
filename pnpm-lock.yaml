@@ -458,6 +458,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@manut/chat-markdown':
+        specifier: workspace:*
+        version: link:../../packages/chat-markdown
       '@manut/code-editor':
         specifier: workspace:*
         version: link:../../packages/code-editor

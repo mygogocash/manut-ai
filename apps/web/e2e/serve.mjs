@@ -96,7 +96,7 @@ async function buildAssets() {
       resolve: siteBase.resolve,
       define: {
         "import.meta.env.VITE_API_ORIGIN": JSON.stringify(""),
-        "import.meta.env.VITE_MOBILE_SHELL": JSON.stringify(""),
+        "import.meta.env.VITE_MOBILE_SHELL": JSON.stringify("0"),
         "import.meta.env.VITE_PRACTICE_LATENCY_MS": JSON.stringify(latencyMs),
       },
       build: {

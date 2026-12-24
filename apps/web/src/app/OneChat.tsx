@@ -1,10 +1,22 @@
+import { ChatMarkdown, type MarkdownWords } from "@manut/chat-markdown";
+import "@manut/chat-markdown/markdown.css";
+import { highlightCode } from "@manut/code-editor/highlight";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type PilotApi } from "../api";
 import { openPath, type ChatRef } from "../open/chatLink";
 import { Link } from "../router";
 import { ChatIcon, CloudOffIcon } from "../ui/marks";
-import { Loading, Notice, OWNER_CARD as CARD, whenText } from "../ui/owner";
+import { Loading, Notice, whenText } from "../ui/owner";
 import type { AppStrings } from "@manut/mobile-ui";
+
+const MD_WORDS: MarkdownWords = {
+  code: "Code",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Failed",
+  wrap: "Wrap",
+  unwrap: "Unwrap",
+};
 
 /// One chat in the owner's web app, the page a chat link opens in the browser (item 331b, `/app/chat/<workspace>/<chat>`,
 /// docs/decisions/331b-chat-link.md). It reads the chat through `GET /v1/web/chat/link`, which checks, as reading any chat
@@ -190,17 +202,27 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
           {w.earlier}
         </button>
       )}
-      <ol aria-label={w.messages} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-        {read.messages.map((message) => (
-          <li key={message.id} style={{ ...CARD, padding: 14, display: "flex", flexDirection: "column", gap: 6,
-            ...(message.from === "owner" ? { background: "var(--band)" } : {}) }}>
-            <span className="hint" style={{ fontSize: 13 }}>
-              {message.from === "owner" ? w.you : w.manut} · {whenText(s, message.at)}
-            </span>
-            <span style={{ whiteSpace: "pre-wrap" }}>{message.text}</span>
-            {message.cut && <span className="hint" style={{ fontSize: 13 }}>{w.cut}</span>}
-          </li>
-        ))}
+      <ol className="pf-thread" aria-label={w.messages} style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {read.messages.map((message) => {
+          const isOwner = message.from === "owner";
+          return (
+            <li
+              key={message.id}
+              className={isOwner ? "pf-you" : "pf-reply pc-bubbled"}
+              style={{ display: "flex", flexDirection: "column", gap: 4 }}
+            >
+              <span className="hint" style={{ fontSize: 13 }}>
+                {isOwner ? w.you : w.manut} · {whenText(s, message.at)}
+              </span>
+              {isOwner ? (
+                <span style={{ whiteSpace: "pre-wrap" }}>{message.text}</span>
+              ) : (
+                <ChatMarkdown text={message.text} words={MD_WORDS} highlight={highlightCode} />
+              )}
+              {message.cut && <span className="hint" style={{ fontSize: 13 }}>{w.cut}</span>}
+            </li>
+          );
+        })}
       </ol>
     </>
   );
