@@ -264,6 +264,12 @@ function apply(storage: DurableObjectStorage, tenant: string, body: Record<strin
 function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, input: Input, actor: AuditActor | undefined):
   { status: number; body: unknown } {
   const before = readState(kv, tenant);
+  // Customer-sourced facts hold words and chat ids hidden from operators, so only the owner may confirm, correct, or
+  // forget them. Checking inside the transaction closes any read-then-write race against concurrent fact changes.
+  if (actor?.kind === "operator" && operation.needsId) {
+    const target = before.facts.find((fact) => fact.id === input.id);
+    if (target?.source.kind === "customer") return { status: 403, body: { error: "customer_fact_owner_only" } };
+  }
   // Only the owner settles a doubt (item 237w). Decided here, inside the transaction, on the state the change would act on,
   // so a fact that fell into doubt after the page was read is still the owner's to settle. The actor is the one the Worker
   // set: the owner's session sends the owner, and the operator's relay the operator.

@@ -135,7 +135,7 @@ describe("reading a shop's memory", () => {
     expect(await admin("GET", memoryPath("t".repeat(257)))).toEqual({ status: 400, body: { error: "tenant_required" } });
   });
 
-  it("answers every fact, waiting ones included, oldest first, and only the number of forgotten fingerprints", async () => {
+  it("answers every fact, redacting customer words and chat on the operator wire, and only the number of forgotten fingerprints", async () => {
     const tenant = freshTenant("everything");
     await remembered(tenant, "kept");
     expect((await propose(tenant, "waiting one", CUSTOMER)).status).toBe(200);
@@ -143,10 +143,12 @@ describe("reading a shop's memory", () => {
     expect((await forget(tenant, gone.id)).status).toBe(200);
     const answer = await read(tenant);
     expect(answer.status).toBe(200);
-    expect(answer.body.facts.map((fact) => [fact.id, fact.text, fact.status])).toEqual([["f1", "kept", "confirmed"], ["f2", "waiting one", "waiting"]]);
-    expect(answer.body.facts[1]!.source).toEqual(CUSTOMER);
+    expect(answer.body.facts.map((fact) => [fact.id, fact.text, fact.status])).toEqual([["f1", "kept", "confirmed"], ["f2", "", "waiting"]]);
+    expect(answer.body.facts[1]!.source).toEqual({ kind: "customer", chat: "" });
     expect(answer.body.forgottenCount).toBe(1);
     expect(JSON.stringify(answer.body)).not.toContain(fingerprint("gone"));
+    expect(JSON.stringify(answer.body)).not.toContain("waiting one");
+    expect(JSON.stringify(answer.body)).not.toContain(CUSTOMER.chat);
   });
 });
 
@@ -272,15 +274,20 @@ describe("remember", () => {
 });
 
 describe("confirm", () => {
-  it("answers 'It's true' for a waiting fact, and answering twice changes nothing more", async () => {
+  it("refuses operator confirm on a customer-sourced fact and allows idempotent confirm on a non-customer fact", async () => {
     const tenant = freshTenant("confirm");
     const waiting = (await propose(tenant, "Gift wrap is 20", CUSTOMER)).body as Fact;
-    const first = await confirm(tenant, waiting.id);
+    expect(await confirm(tenant, waiting.id)).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    // The waiting customer fact remains untouched, and operator read still redacts its words and chat.
+    expect((await read(tenant)).body.facts).toEqual([
+      expect.objectContaining({ id: waiting.id, text: "", status: "waiting", source: { kind: "customer", chat: "" } }),
+    ]);
+    // Operator confirm on a non-customer fact keeps working idempotently.
+    const docFact = (await propose(tenant, "Open at 10", { kind: "orders", days: 30 })).body as Fact;
+    const first = await confirm(tenant, docFact.id);
     expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({ id: waiting.id, text: "Gift wrap is 20", status: "confirmed", source: CUSTOMER });
-    const again = await confirm(tenant, waiting.id);
-    expect(again).toEqual(first);
-    expect((await read(tenant)).body.facts).toEqual([first.body]);
+    expect(first.body).toMatchObject({ id: docFact.id, text: "Open at 10", status: "confirmed", source: { kind: "orders", days: 30 } });
+    expect(await confirm(tenant, docFact.id)).toEqual(first);
   });
 
   it("answers not_found for an id the shop does not have, and refuses an id that is not one", async () => {
@@ -299,16 +306,24 @@ describe("confirm", () => {
 });
 
 describe("correct", () => {
-  it("gives a fact new text, confirmed and marked as corrected, keeping its source and its first time", async () => {
+  it("refuses operator correct on a customer-sourced fact, and corrects non-customer facts keeping source and first time", async () => {
     const tenant = freshTenant("correct");
     const waiting = (await propose(tenant, "Free shipping over 500", CUSTOMER)).body as Fact;
-    const answer = await correct(tenant, waiting.id, " Free shipping over 600 ");
+    expect(await correct(tenant, waiting.id, "Free shipping over 600"))
+      .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+
+    const fromOrders = (await propose(tenant, "Free shipping over 500", { kind: "orders", days: 30 })).body as Fact;
+    // Proposing matching text from orders confirmed the waiting fact in-place? No, it had source customer, so pick a fresh text.
+    expect(fromOrders.status).toBe("confirmed");
+    const own = (await propose(tenant, "Standard shipping is 40 baht", { kind: "orders", days: 30 })).body as Fact;
+    const answer = await correct(tenant, own.id, " Standard shipping is 50 baht ");
     expect(answer.status).toBe(200);
     const fact = answer.body as Fact;
-    expect(fact).toMatchObject({ id: waiting.id, text: "Free shipping over 600", status: "confirmed", source: CUSTOMER, createdAt: waiting.createdAt });
-    expect(fact.correctedAt).toBeGreaterThanOrEqual(waiting.createdAt);
+    expect(fact).toMatchObject({ id: own.id, text: "Standard shipping is 50 baht", status: "confirmed",
+      source: { kind: "orders", days: 30 }, createdAt: own.createdAt });
+    expect(fact.correctedAt).toBeGreaterThanOrEqual(own.createdAt);
     expect(fact.updatedAt).toBe(fact.correctedAt);
-    expect((await read(tenant)).body.facts).toEqual([fact]);
+    expect((await read(tenant)).body.facts.find((candidate) => candidate.id === own.id)).toEqual(fact);
   });
 
   it("refuses bad text and another fact's text, and answers not_found for an unknown id, changing nothing", async () => {
@@ -441,7 +456,14 @@ describe("the audit entry of each change", () => {
     const made = await remembered(tenant, "ลูกค้าประจำได้ส่วนลด 10% ทุกครั้ง");
     await correct(tenant, made.id, "ลูกค้าประจำได้ส่วนลด 15% ทุกครั้ง");
     const waiting = (await propose(tenant, "A customer says the shop closes at five", CUSTOMER)).body as Fact;
-    await confirm(tenant, waiting.id);
+    // Operator confirm on a customer fact is refused 403 and writes no audit entry; owner confirm succeeds and logs.
+    expect(await confirm(tenant, waiting.id)).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    const ownerConfirmed = await tenantCall(bindings, tenant, "/memory/confirm", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-memory": "1" },
+      body: JSON.stringify({ tenant, id: waiting.id, nowMs: Date.now(), actor: { kind: "owner", id: "owner-1" } }),
+    });
+    expect(ownerConfirmed.status).toBe(200);
     await forget(tenant, made.id);
 
     const { entries, missed } = await auditOf(tenant);
@@ -453,10 +475,10 @@ describe("the audit entry of each change", () => {
       ["memory.confirmed", { factId: waiting.id }, "ok"],
       ["memory.forgotten", { factId: made.id }, "ok"],
     ]);
-    // The operator's four, and the worker's proposal, which the object's door records as the system's.
+    // The operator's three, the worker's proposal (system), and the owner's confirm of the customer fact.
     expect(entries.map((entry) => entry.actor)).toEqual([
       { kind: "operator", email: EMAIL }, { kind: "operator", email: EMAIL }, { kind: "system" },
-      { kind: "operator", email: EMAIL }, { kind: "operator", email: EMAIL },
+      { kind: "owner", id: "owner-1" }, { kind: "operator", email: EMAIL },
     ]);
     const written = JSON.stringify(entries);
     for (const words of ["ลูกค้าประจำ", "closes at five", "Ucustomer0001", "line:"]) expect(written).not.toContain(words);

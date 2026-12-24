@@ -3,7 +3,7 @@ import { ANSWER_INSTRUCTIONS_CLOSE, ANSWER_INSTRUCTIONS_OPEN, MAX_ANSWER_INSTRUC
 import { answerStyleRoute } from "../src/answer-style";
 import { chatRoute } from "../src/chat";
 import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantExport } from "../src/tenant-data";
 import { runWorker } from "../src/workers";
 import { sha256Hex } from "../src/auth";
 import { tenantSession } from "./authenticated-fixtures";
@@ -167,9 +167,10 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
     const saved = await putStyle(owner, { tone: "plain", length: "detailed", instructions: "Use Thai baht symbol." });
     expect(saved.status).toBe(200);
 
-    const exported = await admin<{ answerStyle: AnswerStyleView }>("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(exported.status).toBe(200);
-    expect(exported.body.answerStyle).toEqual(saved.body);
+    const exportedRes = await tenantExport(bindings, shop.tenant);
+    expect(exportedRes.status).toBe(200);
+    const exported = (await exportedRes.json()) as { answerStyle: AnswerStyleView };
+    expect(exported.answerStyle).toEqual(saved.body);
 
     const wiped = await tenantCall(bindings, shop.tenant, "/tenant-wipe", {
       method: "POST",

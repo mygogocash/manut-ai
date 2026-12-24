@@ -3,22 +3,18 @@ import { formatStamp } from "../../format";
 import { errorText } from "./errors";
 import { countOf, listOf, whenText } from "./helpers";
 
-/// The shop data tab: exporting or deleting everything stored for a shop, at the shop's request. The wording
-/// follows the canvas's Settings and Privacy boards: say what goes, what is not touched, and that it can't
-/// be undone. Sentences that hold a name are functions.
+/// The shop data tab: deleting everything stored for a shop, at the shop's request. Exports hold customer messages and
+/// files so only the owner downloads them from their own Manut AI app (`Settings › Privacy & data`). Sentences that hold
+/// a name are functions.
 export const shopDataWords = {
   tab: "Workspace data",
-  title: "Export or delete",
+  title: "Delete workspace",
   when: "Only when the workspace asks",
   intro: (shop: string) =>
-    `The export is one file with everything stored for ${shop}, except the LINE keys. Deleting asks for the workspace's name first.`,
-  exportButton: "Export workspace data",
-  exporting: "Exporting",
-  exported: (file: string, owner: string) =>
-    `Exported as ${file}. It holds customer messages, so give it only to ${owner}.`,
+    `Workspace data exports hold customer messages and files, so ${shop}'s owner downloads them from their own Manut AI app (Settings › Privacy & data). Deleting asks for the workspace's name first.`,
   deleteButton: "Delete this workspace",
   deleteTitle: (shop: string) => `Delete ${shop}?`,
-  undone: "It can't be undone. If the workspace wants a copy, export it first.",
+  undone: "It can't be undone. If the workspace wants a copy, ask the owner to download it from Settings › Privacy & data first.",
   confirmLabel: "Type the workspace's name to confirm:",
   confirmHelp: "It must match exactly, capitals and spaces included.",
   deleteForGood: "Delete for good",

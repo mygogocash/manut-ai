@@ -686,9 +686,10 @@ type WorkerJobEnding =
   | { state: "handed_over"; to: WorkerMember }
   | { state: "cancelled" };
 
-/// One job of a shop, as the console lists it. A draft is what the member wrote, newest if there are several, and is
-/// not sent: sending a reply stays with the pilot's reply flow and the owner's approval. `costSatang` is what the job's
-/// model calls cost, in whole satang as the gateway priced them, and is absent for a job that called none.
+/// One job of a shop, as the console lists it. `draft` carries only metadata (when it was written, what it is about, and
+/// what sending would take) and omits draft text on the wire so operator reads cannot expose customer replies or private
+/// shop drafts. `costSatang` is what the job's model calls cost, in whole satang as the gateway priced them, and is absent
+/// for a job that called none.
 export type WorkerJobEntry = {
   taskId: string;
   member: WorkerMember;
@@ -697,7 +698,7 @@ export type WorkerJobEntry = {
   /// When the job started: when its first attempt was claimed.
   at: string;
   ending: WorkerJobEnding;
-  draft: { text: string; at: string; about?: Record<string, string>; send?: DraftJSON["send"] } | null;
+  draft: { at: string; about?: Record<string, string>; send?: DraftJSON["send"] } | null;
   costSatang?: number;
 };
 
@@ -867,8 +868,9 @@ function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEn
   const passedFrom = before && handoverOf(before.attempt.id, events) === last.member ? before.member : null;
 
   const newest = [...drafts].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).at(-1);
+  // Draft text is omitted on the wire because a draft may quote a customer message or private shop content.
   const draft = newest && typeof newest.text === "string"
-    ? { text: newest.text, at: newest.at, ...(newest.about ? { about: newest.about } : {}),
+    ? { at: newest.at, ...(newest.about ? { about: newest.about } : {}),
       ...(newest.send ? { send: newest.send } : {}) }
     : null;
 

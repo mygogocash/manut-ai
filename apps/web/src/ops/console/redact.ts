@@ -1,29 +1,25 @@
 import type { Fact, Memory, OwnerCard, People, ReplyAction, ShopQuestions, WorkerJobsPage } from "../../api";
 
 /// What the console never holds. The spec for the operator console (docs/design/redesign/flows/weblinks.md) says it "never shows
-/// message text, customer names or files; only counts, states and reasons". The API sends the words along with the figures on five
-/// reads and has no way to ask for less (each takes only a shop: docs/pilot-api.md), so the console drops the words the moment an
-/// answer arrives, inside the loader. The same goes for words the team keeps but does not use because they look like they hold a
-/// password or a PIN, a card number or a full ID number (item 378): they are the owner's to see, on the owner's own screens. A page, a test or a later change can then never draw what was never kept, which is stronger
-/// than a page that merely chooses not to draw it. Each function but one keeps the shape of what it was given, with the words
-/// emptied, so the pages that read the figures need no second type. The one is a shop's replies, which One shop lists a row at a time
-/// and so keeps as only the fields it names (`heldReplies`).
-///
-/// This lessens what the browser keeps, not what travels: the words are still in the answer on the wire until the API offers a read
-/// without them (the pull request's "Needs the owner").
+/// message text, customer names or files; only counts, states and reasons". Since item 332b the API strips these words on the wire
+/// before responding to operator routes, and the console keeps these redaction helpers in every loader as defense in depth so a
+/// practice fixture, older API response, or future field addition can never put customer words or private text into React state.
+/// Each function but one keeps the shape of what it was given, with the words emptied, so the pages that read the figures need no
+/// second type. The one is a shop's replies, which One shop lists a row at a time and so keeps as only the fields it names
+/// (`heldReplies`).
 
-/// What the console keeps of a reply: which one it is, its state, when it was proposed, and where the owner's card about it stands on
-/// LINE. That is all One shop draws of a reply (the approvals waiting, by age, each with its card), and all a send of the card again
-/// names.
-export type HeldReply = Pick<ReplyAction, "actionId" | "state" | "proposedAt" | "ownerCard">;
+/// What the console keeps of a reply: which one it is, its state, when it was proposed, when its link expires, and where the
+/// owner's card about it stands on LINE. That is all One shop draws of a reply (the approvals waiting, by age, each with its
+/// card), and all a send of the card again names.
+export type HeldReply = Pick<ReplyAction, "actionId" | "state" | "proposedAt" | "expiresAt" | "ownerCard">;
 
 /// The replies a shop has had proposed, as the console keeps them (`HeldReply`). Each is built afresh from those fields alone, and not
-/// copied with its words emptied, because what is kept is then what is named here and nothing else: not the words, which the API
-/// sends today, not a customer's name or message, should a later API add one, and not the approval link, which the console no longer
-/// offers to copy. The card is rebuilt from its own fields for the same reason.
+/// copied with its words emptied, because what is kept is then what is named here and nothing else: not any reply words, not a
+/// customer's name or message, and not an approval link. The card is rebuilt from its own fields for the same reason.
 export function heldReplies(actions: readonly ReplyAction[]): HeldReply[] {
   return actions.map((action) => {
     const held: HeldReply = { actionId: action.actionId, state: action.state, proposedAt: action.proposedAt };
+    if (action.expiresAt !== undefined) held.expiresAt = action.expiresAt;
     if (action.ownerCard) held.ownerCard = heldCard(action.ownerCard);
     return held;
   });

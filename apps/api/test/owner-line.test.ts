@@ -12,7 +12,7 @@ import { lineRetryKey } from "../src/connectors/line";
 import { ownerCardOnProposal, runMorningBriefs } from "../src/owner-line";
 import { briefDay } from "../src/owner-line-rules";
 import { bangkokDay } from "../src/pilot-gate";
-import { credStub, tenantCall } from "../src/tenant-data";
+import { credStub, tenantCall, tenantExport } from "../src/tenant-data";
 
 // Owner messages on LINE (docs/pilot-api.md) through the real Worker and objects: Manut AI's own LINE account,
 // linking a shop's owner with a one-time code, the approval card for each proposed reply, and the morning brief.
@@ -191,7 +191,8 @@ async function shopRow(tenant: string): Promise<ShopRow | undefined> {
 type Exported = { pilot: { shop: Record<string, unknown>; replies: Record<string, unknown>[]; briefs: Record<string, unknown>[] } };
 
 async function exported(tenant: string) {
-  return admin<Exported>("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(tenant)}`);
+  const response = await tenantExport(bindings, tenant);
+  return { status: response.status, body: (await response.json()) as Exported };
 }
 
 async function customerWrites(shop: Shop, text: string) {
@@ -199,9 +200,11 @@ async function customerWrites(shop: Shop, text: string) {
   const response = await call(`/v1/inbound/line/${shop.connectionId}`, { method: "POST",
     headers: { "content-type": "application/json", "x-line-signature": await lineSign(raw, SHOP_SECRET) }, body: raw });
   expect(response.status).toBe(200);
-  const listed = await admin<{ messages: { id: string; text: string }[] }>("GET",
-    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
-  return listed.body.messages.find((message) => message.text === text)!;
+  const listedRes = await tenantCall(bindings, shop.tenant,
+    `/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+  expect(listedRes.status).toBe(200);
+  const listed = (await listedRes.json()) as { messages: { id: string; text: string }[] };
+  return listed.messages.find((message) => message.text === text)!;
 }
 
 type Proposed = { taskId: string; actionId: string; approvalUrl: string; expiresAt: string };

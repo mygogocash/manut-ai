@@ -9,7 +9,7 @@ import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { readShop } from "../src/people";
-import { tenantCall, tenantDelete } from "../src/tenant-data";
+import { tenantCall, tenantDelete, tenantExport } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import {
   admin,
@@ -432,7 +432,7 @@ describe("R4: chats leave with the shop", () => {
     return made;
   }
 
-  it("is in the export, every thread with every message, for the owner and the operator alike", async () => {
+  it("is in the owner export, every thread with every message, while operator export is retired", async () => {
     const { shop, owner } = await shopWithChats();
     const response = await call("/v1/tenant/export", { headers: owner.headers });
     expect(response.status).toBe(200);
@@ -442,8 +442,12 @@ describe("R4: chats leave with the shop", () => {
         ["Second thread", 2, ["Second thread", "Stand-in reply to: Second thread"]],
         ["First thread", 4, ["First thread", "Stand-in reply to: First thread", "More of it", "Stand-in reply to: More of it"]],
       ]);
-    const operators = await admin<{ chat: unknown }>("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(operators.body.chat).toEqual(exported.chat);
+    const direct = (await (await tenantExport(bindings, shop.tenant)).json()) as { chat: unknown };
+    expect(direct.chat).toEqual(exported.chat);
+    expect(await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`)).toEqual({
+      status: 410,
+      body: { error: "operator_export_retired", ownerExport: "/v1/tenant/export" },
+    });
   });
 
   it("is wiped by the trusted shop deletion primitive", async () => {

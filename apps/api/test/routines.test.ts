@@ -6,7 +6,7 @@ import { routinesRoute, runRoutineOccurrence, type RoutineRun, type RoutinesView
 import { CREATE_IDS_KEPT, PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
-import { scheduleStub, tenantCall, tenantStub } from "../src/tenant-data";
+import { scheduleStub, tenantCall, tenantExport, tenantStub } from "../src/tenant-data";
 import { tenantSession } from "./authenticated-fixtures";
 import {
   admin,
@@ -288,11 +288,11 @@ describe("making, reading and changing routines", () => {
       await made(tenant, { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
       await sweepAt(tenant, nextRun(rulesOf(monthly), Date.now())! + GRACE + MINUTE);
       expect(await runsOf(tenant, monthly.id)).toHaveLength(1);
-      const exported = await admin<{ routines: { routines: unknown[]; runs: unknown[] } }>("GET",
-        `/v1/admin/pilot/export?tenant=${enc(tenant)}`);
-      expect(exported.status).toBe(200);
-      expect(exported.body.routines.routines).toHaveLength(2);
-      expect(exported.body.routines.runs).toEqual([expect.objectContaining({ routineId: monthly.id, status: "missed" })]);
+      const exportedRes = await tenantExport(bindings, tenant);
+      expect(exportedRes.status).toBe(200);
+      const exported = (await exportedRes.json()) as { routines: { routines: unknown[]; runs: unknown[] } };
+      expect(exported.routines.routines).toHaveLength(2);
+      expect(exported.routines.runs).toEqual([expect.objectContaining({ routineId: monthly.id, status: "missed" })]);
 
       // A shop that never went live is deleted at once, and nothing of its routines is left.
       expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant, confirmName: "Short-lived shop" })).status)

@@ -124,6 +124,11 @@ describe("a fact kept before item 364 whose words look private", () => {
     }
     // The words are shown to the owner as they are kept: nothing is cut or hidden from them.
     expect(mine.body.facts.map((f) => f.text).slice(1)).toEqual([PASSWORD, CARD, ID, "My card is 5555-5555-5555-4444 qz8d"]);
+    // On the operator wire, every `notUsed` fact and every customer fact has empty text and customer chat is emptied.
+    expect(relayed.body.facts.map((f) => f.text)).toEqual(["Closed on Mondays", "", "", "", ""]);
+    expect(relayed.body.facts[4]!.source).toEqual({ kind: "customer", chat: "" });
+    expect(JSON.stringify(relayed.body)).not.toMatch(LEAKS);
+    expect(JSON.stringify(relayed.body)).not.toContain("Ucustomer0378");
   });
 
   it("is deleted by nothing: reads, a reply, other changes and the export leave it exactly as it was kept", async () => {
@@ -164,9 +169,10 @@ describe("a fact kept before item 364 whose words look private", () => {
     expect(picked.body.fact).toMatchObject({ id: plain, status: "confirmed" });
     expect(Object.keys(picked.body.fact)).not.toContain("notUsed");
     expect(picked.body.overruled).toMatchObject({ id: pin, status: "overruled", notUsed: "looks_like_password" });
-    // The operator's relay answers the same.
+    // The operator's relay marks notUsed too while emptying the private words on the wire.
     const relayed = await admin<Shown>("POST", "/v1/admin/memory/confirm", { tenant, id: old[0] });
-    expect(relayed).toMatchObject({ status: 200, body: { id: old[0], notUsed: "looks_like_password" } });
+    expect(relayed).toMatchObject({ status: 200, body: { id: old[0], text: "", notUsed: "looks_like_password" } });
+    expect(JSON.stringify(relayed.body)).not.toMatch(LEAKS);
     expect(JSON.stringify(await auditEntries(tenant))).not.toMatch(LEAKS);
   });
 
@@ -276,7 +282,8 @@ describe("a first-week answer kept before item 364 whose words look private", ()
 
     const read = await admin<{ questions: Asked[] }>("GET", `/v1/admin/questions?tenant=${enc(tenant)}`);
     expect(read.status).toBe(200);
-    expect(read.body.questions[0]!.answer).toEqual({ factId: oldId, text: PASSWORD, answeredAt: expect.any(String), notUsed: "looks_like_password" });
+    expect(read.body.questions[0]!.answer).toEqual({ factId: oldId, text: "", answeredAt: expect.any(String), notUsed: "looks_like_password" });
+    expect(JSON.stringify(read.body)).not.toMatch(LEAKS);
     expect(read.body.questions[1]!.answer).toEqual({ factId: second.body.question.answer!.factId, text: "We ship in two days.", answeredAt: expect.any(String) });
     expect(read.body.questions.slice(2).map((question) => question.answer)).toEqual([null, null]);
     // The team does not use it: a worker is handed only the other answer.

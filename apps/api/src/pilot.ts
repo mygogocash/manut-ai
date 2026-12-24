@@ -79,7 +79,7 @@ import { checkedTemplate, newShopSetup } from "./routine-setup";
 import { beginMake, twice } from "./shops-store";
 import { REPLY_REVISION, type ActionProposalJSON, type ReplyClaim } from "./task-object";
 import type { GoogleEnv } from "./google";
-import { authCall, credStub, tenantCall, tenantDelete, tenantExport, type TenantDataEnv } from "./tenant-data";
+import { authCall, credStub, tenantCall, tenantDelete, type TenantDataEnv } from "./tenant-data";
 
 export type PilotEnv = TenantDataEnv & GoogleEnv & {
   /// Where the owner's approval page lives: `approvalUrl` is
@@ -906,18 +906,20 @@ async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: F
   if (request.method === "GET") {
     if (route === "GET /v1/admin/pilot/shops") return listShops(env);
     if (route === "GET /v1/admin/pilot/gate") return readGate(env);
+    // Operator reads that returned customer messages or full workspace dumps are retired so customer PII never travels
+    // to the console; both paths stay in ADMIN_METHODS so unauthenticated callers still receive 403 before 410.
+    if (route === "GET /v1/admin/pilot/messages") return json({ error: "operator_messages_retired" }, 410);
+    if (route === "GET /v1/admin/pilot/export") {
+      return json({ error: "operator_export_retired", ownerExport: "/v1/tenant/export" }, 410);
+    }
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "tenant_required" }, 400);
     if (!(await readShop(env, tenant))) return noShop(env, tenant);
-    if (route === "GET /v1/admin/pilot/messages") return listFrom(env, tenant, "/pilot/messages", "messages");
     if (route === "GET /v1/admin/pilot/payments") return listFrom(env, tenant, "/pilot/payments", "payments");
     if (route === "GET /v1/admin/pilot/subscription-payments") {
       return listFrom(env, tenant, "/pilot/subscription-payments", "payments");
     }
     if (route === "GET /v1/admin/pilot/actions") return listActions(env, tenant);
-    // Everything stored for the shop, at its request: the same tenant export
-    // a shop's own session gets, so LINE secrets never appear in it.
-    if (route === "GET /v1/admin/pilot/export") return tenantExport(env, tenant);
     return json({ error: "not_found" }, 404);
   }
   if (request.method !== "POST") return json({ error: "not_found" }, 404);
@@ -1892,9 +1894,9 @@ export async function sendAllowedReply(env: PilotEnv, tenant: string, taskId: st
   return settled?.state === "confirmed";
 }
 
-/// `GET /v1/admin/pilot/actions`: every reply's live state, newest first,
-/// with its link re-minted at the same expiry (minting is deterministic, so
-/// re-reading never extends a link).
+/// `GET /v1/admin/pilot/actions`: every reply's live state, newest first, with metadata only. Reply words and bearer
+/// approval links are omitted on the wire so operator console reads cannot expose customer replies or mint owner links;
+/// `expiresAt` is included directly so the console shows when each waiting link expires without guessing.
 async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
   const [response, shop] = await Promise.all([
     tenantCall(env, tenant, `/pilot/replies?tenant=${encodeURIComponent(tenant)}`),
@@ -1911,7 +1913,6 @@ async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
     const { generation: _link, ...shown } = card;
     return shown;
   };
-  const webOrigin = originOf(env.WEB_ORIGIN);
   const nowMs = Date.now();
   // A proposal that cannot be read fails the whole list rather than
   // vanishing from it: a reply missing from the console reads as never sent.
@@ -1920,22 +1921,15 @@ async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
       const action = await readAction(env, tenant, reply.taskId, reply.actionId);
       if (!action) return null;
       const decidedAt = reply.decidedAt ?? action.approval?.at;
-      const token = await mintApprovalToken(env.APPROVAL_LINK_SECRET, {
-        tenant,
-        taskId: reply.taskId,
-        actionId: reply.actionId,
-        expiresAtMs: Date.parse(action.expiresAt),
-      }).catch(() => null);
       return {
         taskId: reply.taskId,
         actionId: reply.actionId,
         messageId: reply.messageId,
-        replyText: lineReplyText(action.payload) ?? "",
         state: viewState(action, nowMs),
         proposedAt: action.proposedAt,
+        expiresAt: action.expiresAt,
         ...(decidedAt ? { decidedAt } : {}),
         ...(action.dispatch?.at ? { dispatchedAt: action.dispatch.at } : {}),
-        approvalUrl: webOrigin && token ? `${webOrigin}/approve/${token}` : "",
         // The owner's card about this reply on LINE, once one was tried for the owner linked now (owner-line.ts).
         ...(cardOf(reply.ownerCard) ? { ownerCard: cardOf(reply.ownerCard) } : {}),
       };

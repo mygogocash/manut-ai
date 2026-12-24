@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import type { ApprovalRecord, ApprovalRequest, Standing } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mintApprovalToken } from "../src/approval-link";
 import { ENDING_PAGE, MAX_TIME, STALE_AFTER_MS, type Ending } from "../src/approval-index";
 import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
@@ -751,9 +752,11 @@ async function nightShop(): Promise<{ s: Owned; routine: RoutineView; messageId:
     body: JSON.stringify({ tenant: s.shop.tenant, connectionId: s.shop.connectionId,
       events: [{ webhookEventId: crypto.randomUUID(), lineUserId: CUSTOMER, text: QUESTION }] }) });
   expect(written.status).toBe(200);
-  const messages = await admin<{ messages: { id: string; text: string }[] }>("GET",
-    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(s.shop.tenant)}`);
-  return { s, routine, messageId: messages.body.messages.find((message) => message.text === QUESTION)!.id };
+  const messagesRes = await tenantCall(bindings, s.shop.tenant,
+    `/pilot/messages?tenant=${encodeURIComponent(s.shop.tenant)}`);
+  expect(messagesRes.status).toBe(200);
+  const messages = (await messagesRes.json()) as { messages: { id: string; text: string }[] };
+  return { s, routine, messageId: messages.messages.find((message) => message.text === QUESTION)!.id };
 }
 
 /// A night shop's reply routine (`nightShop`) and the claimed reply it proposed for the customer's order question,
@@ -768,14 +771,21 @@ async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Re
   expect(await runRoutineOccurrence(flowEnv, { tenant: s.shop.tenant, routineId: routine.id, instant: noon, late: false },
     { flags: async () => ({ officeCloud: true, officeRoutines: true, officeExternalWrites: true }) }))
     .toMatchObject({ status: "done" });
-  const replies = await admin<{ actions: { taskId: string; actionId: string; state: string; approvalUrl: string }[] }>(
+  const replies = await admin<{ actions: { taskId: string; actionId: string; state: string; expiresAt: string }[] }>(
     "GET", `/v1/admin/pilot/actions?tenant=${encodeURIComponent(s.shop.tenant)}`);
   // Back on today's clock, where the owner's session still works.
   vi.spyOn(Date, "now").mockRestore();
   const [proposed] = replies.body.actions;
   expect(proposed).toMatchObject({ state: "proposed" });
-  return { s, routine, reply: { taskId: proposed!.taskId, actionId: proposed!.actionId,
-    token: proposed!.approvalUrl.slice(proposed!.approvalUrl.indexOf("/approve/") + "/approve/".length) } };
+  expect(proposed).not.toHaveProperty("approvalUrl");
+  expect(proposed).not.toHaveProperty("replyText");
+  const token = await mintApprovalToken(bindings.APPROVAL_LINK_SECRET, {
+    tenant: s.shop.tenant,
+    taskId: proposed!.taskId,
+    actionId: proposed!.actionId,
+    expiresAtMs: Date.parse(proposed!.expiresAt),
+  });
+  return { s, routine, reply: { taskId: proposed!.taskId, actionId: proposed!.actionId, token } };
 }
 
 /// The allowance that holds on `routine` now, as the task object reads it (routine-store.ts `GET /routines/allowance`).
