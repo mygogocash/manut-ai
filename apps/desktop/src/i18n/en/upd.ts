@@ -1,6 +1,7 @@
 export const upd = {
   "upd.tip": "Install Manut AI {version} and restart",
   "upd.retry": "Retry update",
+  "upd.dismiss": "Dismiss",
   "upd.to": "Update to {version}",
   "upd.failed": "Update failed",
   "upd.restarting": "Restarting…",

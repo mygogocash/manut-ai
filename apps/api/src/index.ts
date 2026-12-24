@@ -451,7 +451,9 @@ const ADMIN_METHODS = new Set([
   "GET /v1/admin/flags", "PUT /v1/admin/flags", "POST /v1/admin/prune",
   "GET /v1/admin/entitlements", "PUT /v1/admin/entitlements", "POST /v1/admin/connections",
   // Manut AI pilot operator console (docs/pilot-api.md). Ids travel in the
-  // query string or the body, never the path, so each entry is exact.
+  // query string or the body, never the path, so each entry is exact. The
+  // retired messages and export routes stay here so adminGate still returns
+  // 403 to unauthenticated callers before pilot.ts returns 410 to operators.
   "POST /v1/admin/pilot/shops", "GET /v1/admin/pilot/shops", "POST /v1/admin/pilot/line-connections",
   "GET /v1/admin/pilot/messages", "POST /v1/admin/pilot/replies", "GET /v1/admin/pilot/actions",
   "POST /v1/admin/pilot/payments", "GET /v1/admin/pilot/payments",

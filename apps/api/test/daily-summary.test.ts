@@ -5,7 +5,7 @@ import { maxDailySatang, summaryRoute, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUT
 import { bangkokMonth, estimateInputTokens } from "../src/model-price";
 import { ProviderError, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { nextFire, summaryDay, type ScheduleObject } from "../src/schedule-object";
-import { scheduleStub, tenantCall } from "../src/tenant-data";
+import { scheduleStub, tenantCall, tenantExport } from "../src/tenant-data";
 import { MAX_SUMMARY_CHARS, UPDATE_KINDS, type UpdatePost } from "../src/update-store";
 import { tenantSession } from "./authenticated-fixtures";
 import { admin, asSession, auditEntries, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
@@ -190,9 +190,10 @@ describe("the switch", () => {
   it("goes out with the shop's export, and is gone after its wipe, the clock with it", async () => {
     const { shop, owner } = await ownedShop();
     await set(owner, { on: true, hour: 7, minute: 45 });
-    const whole = await admin<{ dailySummary: View }>("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(whole.status).toBe(200);
-    expect(whole.body.dailySummary).toMatchObject({ on: true, hour: 7, minute: 45 });
+    const wholeRes = await tenantExport(bindings, shop.tenant);
+    expect(wholeRes.status).toBe(200);
+    const whole = (await wholeRes.json()) as { dailySummary: View };
+    expect(whole.dailySummary).toMatchObject({ on: true, hour: 7, minute: 45 });
     const wiped = await tenantCall(bindings, shop.tenant, "/tenant-wipe", { method: "POST",
       headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) });
     expect(wiped.status).toBe(200);

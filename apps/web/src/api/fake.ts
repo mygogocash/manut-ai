@@ -251,8 +251,9 @@ function practiceFlags(): FeatureFlags {
     stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
-type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
+type FakeAction = Omit<ReplyAction, "approvalUrl" | "replyText"> & {
   tenant: string;
+  replyText: string;
   token: string;
   expiresAt: string;
   outcome: Outcome;
@@ -1361,6 +1362,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
             replyText: a.replyText,
             state: a.state,
             proposedAt: a.proposedAt,
+            expiresAt: a.expiresAt,
             approvalUrl: linkOf(a),
           };
           if (a.decidedAt) action.decidedAt = a.decidedAt;

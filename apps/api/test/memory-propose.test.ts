@@ -86,9 +86,18 @@ describe("what a customer said", () => {
     const fact = (answer as { fact: Fact }).fact;
     expect((await facts(tenant)).map((f) => f.status)).toEqual(["waiting"]);
 
-    const confirmed = await admin("/v1/admin/memory/confirm", { tenant, id: fact.id });
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.body).toMatchObject({ id: fact.id, status: "confirmed", source: CUSTOMER });
+    // Operators cannot confirm customer-sourced facts; only the owner can.
+    const refused = await admin("/v1/admin/memory/confirm", { tenant, id: fact.id });
+    expect(refused).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    expect((await facts(tenant)).map((f) => f.status)).toEqual(["waiting"]);
+
+    const confirmedRes = await tenantCall(bindings, tenant, "/memory/confirm", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-memory": "1" },
+      body: JSON.stringify({ tenant, id: fact.id, nowMs: Date.now(), actor: { kind: "owner", id: "owner-1" } }),
+    });
+    expect(confirmedRes.status).toBe(200);
+    expect(await confirmedRes.json()).toMatchObject({ id: fact.id, status: "confirmed", source: CUSTOMER });
   });
 
   it("is confirmed when the owner's own data says it too, and not when another customer repeats it", async () => {

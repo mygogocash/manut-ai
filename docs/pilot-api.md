@@ -202,12 +202,12 @@ type DeletionView = {
 | `POST /v1/admin/pilot/shops` | `{ name, ownerName, template? }` | `{ tenant, name, ownerName, template? }`. 400 `{ "error": "unknown_template" }`, making no shop, for a template that is not one ("Shop templates", below). 503 `{ "error": "shop_unavailable" }` when the shop could not be made whole and listed: nothing is listed, and the same request, with the same names and template, finishes that very shop instead of making another ("A make that stops part way", below) |
 | `GET /v1/admin/pilot/shops` | none | `{ shops: Shop[] }` |
 | `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's LINE account tab connects this way (Connect LINE) |
-| `GET /v1/admin/pilot/messages` | `?tenant=` | `{ messages: InboundMessage[] }`, newest first |
+| `GET /v1/admin/pilot/messages` | retired | 410 `{ error: "operator_messages_retired" }` (kept in `ADMIN_METHODS` so unauthenticated callers still receive 403 first; item 332b) |
 | `POST /v1/admin/pilot/replies` | `{ tenant, messageId, text }` | `{ taskId, actionId, approvalUrl, expiresAt }` |
-| `GET /v1/admin/pilot/actions` | `?tenant=` | `{ actions: ReplyAction[] }`, newest first |
+| `GET /v1/admin/pilot/actions` | `?tenant=` | `{ actions: ReplyAction[] }`, newest first; omits `replyText` and `approvalUrl` on the wire and includes `expiresAt` (item 332b) |
 | `POST /v1/admin/pilot/payments` | `{ tenant, orderRef, amountSatang, promptPayId, slipNote? }` | `Payment` |
 | `GET /v1/admin/pilot/payments` | `?tenant=` | `{ payments: Payment[] }`, newest first |
-| `GET /v1/admin/pilot/export` | `?tenant=` | `ShopExport`: everything stored for the shop, LINE secrets never included |
+| `GET /v1/admin/pilot/export` | retired | 410 `{ error: "operator_export_retired", ownerExport: "/v1/tenant/export" }` (kept in `ADMIN_METHODS` so unauthenticated callers still receive 403 first; owners export via `GET /v1/tenant/export` or `GET /v1/web/tenant/export`; item 332b) |
 | `POST /v1/admin/pilot/deletions` | `{ tenant, confirmName }` | A shop that never went live: `DeletedShop`. A live shop: 202 `AwaitingOwner`, deleting nothing. Either way 409 `{ "error": "name_mismatch" }`, deleting nothing, unless `confirmName` is the shop's exact name |
 | `POST /v1/admin/pilot/subscription-payments` | `{ tenant, amountSatang, slipRef, slipNote? }` | `SubscriptionPayment`. 409 `{ "error": "slip_already_recorded" }`, recording nothing, for a slip already recorded for the shop |
 | `GET /v1/admin/pilot/subscription-payments` | `?tenant=` | `{ payments: SubscriptionPayment[] }`, newest first |
@@ -215,13 +215,13 @@ type DeletionView = {
 | `GET /v1/admin/pilot/gate` | none | `PilotGate`: every shop's trial, payment and activity, and the cohort against the gate's two lines (below) |
 | `POST /v1/admin/pilot/gate/cohort` | `{ tenant, counted }` | `{ tenant, counted }`: a shop its owner made counted in the gate's cohort, or left out again (below). 409 `{ "error": "not_self_serve" }` for a shop an operator made, which is always counted; 400 `invalid_request` for a body that is not exactly that with a boolean `counted` |
 | `GET /v1/admin/audit` | `?tenant=&before=&limit=` | `AuditPage`: one page of the shop's audit log, newest first ("Audit log", below) |
-| `GET /v1/admin/memory` | `?tenant=` | `Memory`: every fact the team holds for the shop, waiting ones included, and how many texts it was told to forget ("Memory", below) |
+| `GET /v1/admin/memory` | `?tenant=` | `Memory`: every fact the team holds for the shop, waiting ones included, and how many texts it was told to forget; customer-sourced facts return `text: ""` and `source: { kind: "customer", chat: "" }`, and `notUsed` facts return `text: ""` (item 332b; "Memory", below) |
 | `POST /v1/admin/memory/remember` | `{ tenant, text }` | `Fact`: the owner's own fact, confirmed at once |
-| `POST /v1/admin/memory/confirm` | `{ tenant, id }` | `Fact`: "It's true" on a waiting fact |
-| `POST /v1/admin/memory/correct` | `{ tenant, id, text }` | `Fact`: the new words, confirmed |
-| `POST /v1/admin/memory/forget` | `{ tenant, id }` | `{ id }`: the fact is gone, and its words with it |
+| `POST /v1/admin/memory/confirm` | `{ tenant, id }` | `Fact`: "It's true" on a non-customer fact; 403 `customer_fact_owner_only` on customer-sourced facts (item 332b) |
+| `POST /v1/admin/memory/correct` | `{ tenant, id, text }` | `Fact`: the new words, confirmed, on a non-customer fact; 403 `customer_fact_owner_only` on customer-sourced facts (item 332b) |
+| `POST /v1/admin/memory/forget` | `{ tenant, id }` | `{ id }`: the non-customer fact is gone, and its words with it; 403 `customer_fact_owner_only` on customer-sourced facts (item 332b) |
 | `POST /v1/admin/workers/run` | `{ tenant, member, job }` | `WorkerRun`: how one member's job for the shop ended, with its draft ("Workers", below) |
-| `GET /v1/admin/workers/drafts` | `?tenant=&before=&limit=` | `WorkerJobsPage`: one page of the shop's worker jobs, newest first, drafts and handovers included ("Workers' drafts", below) |
+| `GET /v1/admin/workers/drafts` | `?tenant=&before=&limit=` | `WorkerJobsPage`: one page of the shop's worker jobs, newest first, handovers and draft metadata without `draft.text` (item 332b; "Workers' drafts", below) |
 | `GET /v1/admin/model/usage` | `?tenant=&month=` | A shop's model spend, cap, crossings of the cap and calls for one Bangkok month (`docs/model-gateway.md`, "Operator routes") |
 | `PUT /v1/admin/model/cap` | `{ tenant, capSatang }` | The shop's cap as it now stands; `capSatang: null` clears the override (`docs/model-gateway.md`) |
 | `GET /v1/admin/model/alerts` | none | This Bangkok month's shops at or near their caps, across all shops, from one read (`docs/model-gateway.md`, "Alerts near the cap") |
@@ -298,13 +298,18 @@ owner made in the app (`selfServe`, "Making a shop of your own", below) is marke
 operator sees where it came from; the Pilot gate page marks it the same way and says whether it is counted.
 
 The console never shows a customer's name or the text of a message (the owner, 5 Dec 2026: it matches the spec in
-`docs/design/redesign/flows/weblinks.md`, "The operator console"). It opens on the Shops page and has no page of messages, so
-it never reads `GET /v1/admin/pilot/messages` and never proposes a reply. Four reads it still makes answer with words beside
-the figures, and each takes only `tenant`, so the web side cannot ask for less: `GET /v1/admin/pilot/actions` (a reply's text),
-`GET /v1/admin/workers/drafts` (a draft's text), `GET /v1/admin/memory` (what a customer said, and the chat it was said in) and
-`GET /v1/admin/people` (a helper's note). The console drops those words as each answer arrives, in
-`apps/web/src/ops/console/redact.ts`, so no page ever holds them; they still travel until the API offers a read without them,
-which a backend item has to add.
+`docs/design/redesign/flows/weblinks.md`, "The operator console"), and since item 332b the API enforces that privacy on
+the wire too. It opens on the Shops page and has no Messages tab and no Export button: `GET /v1/admin/pilot/messages`
+returns 410 `operator_messages_retired` and `GET /v1/admin/pilot/export` returns 410 `operator_export_retired` (pointing
+to `/v1/tenant/export`), with both paths kept in `ADMIN_METHODS` so unauthenticated callers still receive 403 before 410.
+The remaining operator reads strip customer and private-looking text before responding: `GET /v1/admin/pilot/actions`
+omits `replyText` and `approvalUrl` and includes `expiresAt`; `GET /v1/admin/workers/drafts` omits `draft.text`;
+`GET /v1/admin/memory` empties `text` and `source.chat` on customer-sourced facts and empties `text` on `notUsed` facts;
+`POST /v1/admin/memory/{confirm,correct,forget}` refuses customer-sourced facts atomically inside the Durable Object with
+403 `customer_fact_owner_only`; `GET /v1/admin/people` emits `note: ""` on every `passedOn` entry; and
+`GET /v1/admin/questions` empties `answer.text` whenever `answer.notUsed` is set. The console keeps client-side stripping
+in `apps/web/src/ops/console/redact.ts` as defense in depth. Owner session routes (`/v1/tenant/export`,
+`/v1/web/tenant/export`, `/v1/memory`, `/v1/memory/*`, `/v1/people`) remain unchanged and return full data to the owner.
 
 Secrets (`channelSecret`, `channelAccessToken`) go straight into the encrypted credential vault and are never
 returned. `webhookUrl` is `${PUBLIC_API_ORIGIN}/v1/inbound/line/{connectionId}`; `approvalUrl` is
@@ -356,12 +361,11 @@ type ReplyAction = {
   taskId: string;
   actionId: string;
   messageId: string;
-  replyText: string;
   state: ApprovalView["state"];
   proposedAt: string;
+  expiresAt: string;        // when the owner's approval link expires (item 332b)
   decidedAt?: string;
   dispatchedAt?: string;
-  approvalUrl: string;      // re-minted on each read, same expiry
   ownerCard?: OwnerCard;    // the owner's card about it on LINE, once one was tried ("Owner messages on LINE")
 };
 
@@ -450,8 +454,11 @@ type DeletedShop = {
   routes do not answer CORS and need none: the pages and the API share one origin (below).
 - **Other answers.** 503 when storage is unavailable or configuration is missing, 413 for an oversized body,
   400 `tenant_required` without a valid tenant, 404 `shop_not_found` for a tenant that was never a pilot shop.
-- **Export and deletion.** At a shop's request an operator exports or deletes everything stored for it,
-  through the same tenant export and deletion a shop's own session would use. Deletion removes the task and
+- **Export and deletion.** Workspace data exports hold customer messages and files, so `GET /v1/admin/pilot/export` is
+  retired (410 `{ error: "operator_export_retired", ownerExport: "/v1/tenant/export" }`, item 332b). Only the owner
+  downloads a full workspace export through their own session (`GET /v1/tenant/export` or `GET /v1/web/tenant/export`,
+  from `Settings › Privacy & data` in Manut AI). At a shop's request an operator can still delete everything stored for
+  it, through the same tenant deletion a shop's own session uses. Deletion removes the task and
   every reply, the sealed LINE secrets and the webhook route, messages, order and subscription payments, consent,
   what the team knows about the shop, its people (helpers, invites and every helper session, so no helper can open it
   again), the owner's LINE link with its cards, briefs and live link code ("Owner messages on LINE", below), and last of
@@ -954,17 +961,22 @@ facts answers 503 `memory_unavailable`.
 
 **What each route does**
 
-- `GET /v1/admin/memory?tenant=` answers `Memory`. 400 `tenant_required` for a missing or invalid tenant.
+- `GET /v1/admin/memory?tenant=` answers `Memory`. 400 `tenant_required` for a missing or invalid tenant. For operator
+  wire privacy (item 332b), every customer-sourced fact returns `text: ""` and `source: { kind: "customer", chat: "" }`,
+  and every `notUsed` fact returns `text: ""`. The owner's `GET /v1/memory` is unchanged and returns full words and chat ids.
 - `POST /v1/admin/memory/remember` `{ tenant, text }` adds the owner's own fact, confirmed at once, with source
   `{ kind: "owner" }`. Words that match a waiting fact confirm that fact instead of adding a second. It also lifts an
   earlier Forget of the same words.
-- `POST /v1/admin/memory/confirm` `{ tenant, id }` is "It's true": a waiting fact becomes confirmed. Confirming a
-  confirmed fact changes nothing and answers the same fact.
-- `POST /v1/admin/memory/correct` `{ tenant, id, text }` gives the fact new words, confirmed, with `correctedAt` set.
-  The fact keeps its source and its `createdAt`. A correction to the words of a forgotten text lifts that Forget.
-- `POST /v1/admin/memory/forget` `{ tenant, id }` removes the fact and keeps only a fingerprint of its words (FNV-1a
-  64-bit of the compared form), so the team does not learn them again. The answer is `{ id }`: the words are not sent
-  back, and neither they nor the fingerprint reach the export, the audit log or any answer.
+- `POST /v1/admin/memory/confirm` `{ tenant, id }` confirms a non-customer fact (idempotent on a confirmed fact; operator
+  responses redact `text: ""` if `notUsed` is set). Customer-sourced facts are refused atomically inside the Durable
+  Object with 403 `customer_fact_owner_only` (item 332b).
+- `POST /v1/admin/memory/correct` `{ tenant, id, text }` gives a non-customer fact new words, confirmed, with `correctedAt`
+  set. The fact keeps its source and its `createdAt`. A correction to the words of a forgotten text lifts that Forget.
+  Customer-sourced facts are refused with 403 `customer_fact_owner_only` (item 332b).
+- `POST /v1/admin/memory/forget` `{ tenant, id }` removes a non-customer fact (including owner-sourced `notUsed` facts) and
+  keeps only a fingerprint of its words (FNV-1a 64-bit of the compared form), so the team does not learn them again. The
+  answer is `{ id }`: the words are not sent back, and neither they nor the fingerprint reach the export, the audit log or
+  any answer. Customer-sourced facts are refused with 403 `customer_fact_owner_only` (item 332b).
 
 Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), or the package's refusal as
 `{ "error": reason }`:
@@ -975,6 +987,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included, and since item 364b a password of several plain words after a colon, an equals sign or a link such as "is", as in "Wifi password: correct horse battery staple", and so are plain words there with no word of a sentence among them though they hold none, as in "Wifi password: guest network", while "Wifi password: ask the staff" is kept), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true" and Still true on a `waiting` or `stale` fact, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so ("It's true" on one already `confirmed` changes nothing and answers 200 with its `notUsed`); Correct and Forget still work on it, and it is not used in any state until the owner corrects it to words that do not look so (item 378, "Facts kept before item 364", above) |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
+| 403 | `customer_fact_owner_only` | An operator attempted `confirm`, `correct`, or `forget` on a fact with `source.kind === "customer"`, enforced atomically inside the Durable Object transaction (item 332b); only the owner's `/v1/memory/*` routes may act on customer facts |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
 | 400 | `tenant_required`, `invalid_json` | No valid tenant; a body that is not JSON |
 | 404 | `not_found` | The shop has no fact with that id |
@@ -1124,7 +1137,7 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
 
 - `member`: `nam`, `pim` or `ton`.
 - `job`, one of:
-  - `{ kind: "reply", messageId }`: a reply to a customer's message the shop holds (`GET /v1/admin/pilot/messages`).
+  - `{ kind: "reply", messageId }`: a reply to a customer's message the shop holds (`GET /v1/admin/pilot/messages` is retired since item 332b).
   - `{ kind: "post", topic }`: a post about the topic, 1 to 500 characters once trimmed.
   - `{ kind: "daily_summary" }`: yesterday's sales in Bangkok, from the order payments the shop has recorded
     (`POST /v1/admin/pilot/payments`), each counted as a LINE sale at the time it was confirmed.
@@ -1216,8 +1229,9 @@ flow's own.
 
 What the team did for a shop, newest first, a page at a time: the console's Drafts page reads it. Under the admin gate,
 as an exact `ADMIN_METHODS` entry. It only reads: it writes nothing, calls no model and sends nothing, so a draft stays a
-draft, and a reply reaches a customer only through `POST /v1/admin/pilot/replies` and the owner's approval. The answer
-holds the words of drafts, so it carries `cache-control: no-store`.
+draft, and a reply reaches a customer only through `POST /v1/admin/pilot/replies` and the owner's approval. Since item
+332b, `draft` omits `text` on the wire and carries metadata only (`at`, optional `about` and `send`), keeping
+`cache-control: no-store`.
 
 - `tenant` (required, else 400 `tenant_required`). A tenant that is no pilot shop answers 404 `shop_not_found`; a shop
   with no jobs answers an empty page.
@@ -1239,8 +1253,8 @@ type WorkerJobEntry = {
   job: "reply" | "post" | "daily_summary";
   at: string;                   // when the job started: when its first attempt was claimed
   ending: WorkerJobEnding;
-  draft: { text: string; at: string; about?: { messageId?: string; date?: string };
-           send?: { answer: "draft_only" | "ask"; kind: "reply" } } | null;   // the newest draft; not sent
+  draft: { at: string; about?: { messageId?: string; date?: string };
+           send?: { answer: "draft_only" | "ask"; kind: "reply" } } | null;   // newest draft metadata; text omitted on the wire (item 332b)
   costSatang?: number;          // what the job's model calls cost, in whole satang; absent when it called none
 };
 
@@ -2027,7 +2041,8 @@ type OwnerCard = {
   - In the console, the send is on One shop, under "Approvals waiting" (the owner's choice of 5 Dec 2026). Each reply
     still waiting is a row, oldest first, that says when it began to wait, when its approval link stops working and
     where its card stands, and nothing else: no customer's name, no message and no approval link. The link's end is
-    worked out as 24 hours after the reply was proposed, since the list does not answer `expiresAt`. A row offers "Send
+    worked out from `expiresAt` on `GET /v1/admin/pilot/actions` (falling back to 24 hours after `proposedAt` for older
+    fixtures). A row offers "Send
     the card again", or "Send the card" where none was sent, while the card may not have arrived: none was sent, or it
     is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why, except 409
     `card_sending`, which the API also answers after a push whose record lost its claim to a newer push, when LINE may
@@ -2041,10 +2056,10 @@ type OwnerCard = {
     for the old link is still recorded as sent if the owner links again before it settles. So such a read speaks for
     the row, unless the send was pressed on that very read with no other between, as a first send for a reply with no
     card is. The send pushes
-    the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
-    (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
-    (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no
-    approval link.
+    the owner's own card, to the owner: it approves nothing and sends nothing to a customer. Since item 332b,
+    `GET /v1/admin/pilot/actions` omits `replyText` and `approvalUrl` on the wire and returns `expiresAt` directly, while
+    the console keeps `heldReplies` in `redact.ts` as defense in depth (`docs/decisions/332b-console-api-privacy.md`).
+    The console still shows no reply's words, proposes none and copies no approval link.
 - **The morning brief.**
   - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
     every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
@@ -2783,7 +2798,7 @@ operator's Access identity.
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
-| `GET /v1/admin/people` | `?tenant=` | `People` |
+| `GET /v1/admin/people` | `?tenant=` | `People` (with `note: ""` on every `passedOn` entry on the operator wire; item 332b) |
 | `POST /v1/admin/people/invites` | `{ tenant, name, identity }` | `{ invite: InviteView, inviteUrl }` |
 | `POST /v1/admin/people/invites/revoke` | `{ tenant, inviteId }` | `{ invite: InviteView }`; 404 `unknown_invite`; 409 `not_pending` |
 | `POST /v1/admin/people/remove` | `{ tenant, helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
@@ -3489,12 +3504,13 @@ type Question = {
 };
 ```
 
-An answer is read back from what the team knows: `text` is the fact's words, null once the owner had the team forget it.
-`notUsed` is there only when the team keeps that fact but does not use it, because its words, kept before item 364, look
-like they hold one of these (item 378, "Facts kept before item 364" above): the kind, worked out from the words on the
-way out as on the memory routes, never stored. The console's First week tab then says the question is answered and the
-answer kept, not used, with the reason, and never shows the words: its loader drops them
-(`withoutNotUsedAnswerWords`). A new answer never has `notUsed`, since memory refuses such words.
+An answer is read back from what the team knows: `text` is the fact's words, null once the owner had the team forget it,
+or `""` on `GET /v1/admin/questions` whenever `notUsed` is set so private-looking text never travels on the operator wire
+(item 332b). `notUsed` is there only when the team keeps that fact but does not use it, because its words, kept before
+item 364, look like they hold one of these (item 378, "Facts kept before item 364" above): the kind, worked out from the
+words on the way out as on the memory routes, never stored. The console's First week tab then says the question is
+answered and the answer kept, not used, with the reason, and never shows the words, keeping `withoutNotUsedAnswerWords`
+as defense in depth. A new answer never has `notUsed`, since memory refuses such words.
 
 **`POST /v1/admin/questions/answer`** with `{ tenant, questionId, text }`: the owner's answer, relayed by the
 operator. It becomes the owner's own fact through memory's `remember` (confirmed at once, the owner its source), and the
@@ -3755,7 +3771,7 @@ keeps three reads there ("What a person's own sign-in reaches", below), and the 
 | --- | --- | --- |
 | `GET /v1/consent/cloud` | none | `{ cloudWork, updatedAt }`, or `{ cloudWork: false }` before the owner ever answered |
 | `PUT /v1/consent/cloud` | `{ enabled }`, true or false | `{ cloudWork, updatedAt }`; the log gets `consent.given` or `consent.withdrawn`, naming the account by its id |
-| `GET /v1/tenant/export` | none | `ShopExport`, the same export the operator's `GET /v1/admin/pilot/export` gives, with `cache-control: no-store` |
+| `GET /v1/tenant/export` | none | `ShopExport`: the owner-only full workspace export (`GET /v1/admin/pilot/export` is retired with 410 since item 332b), with `cache-control: no-store` |
 | `GET /v1/tasks` | none | `{ tasks, next }`: the shop's tasks, newest first, a page at a time, with `cache-control: no-store` ("The shop's tasks, a page at a time", below) |
 | `GET /v1/schedules` | none | `{ schedules }`: the shop's schedules, as the export carries them, the team's routine clocks among them |
 | `GET /v1/inbound/attention` | none | `{ items }`: the shop's attention items, newest first, as the export carries them, whatever the inbound switch |

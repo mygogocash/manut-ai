@@ -234,11 +234,17 @@ type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelpe
 /** The snapshot of the app as it is now. The restart tests hand it a store and sessions of their own, as the page hands it the app's. */
 export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessions = getSessions()): ResumeSnap {
   const list = ss.getState().list;
+  // Settings is a window over the app (item 326b), so restarting from inside it returns to the place behind the window
+  // using the same rule App.tsx uses to keep that place mounted behind the dialog.
+  const view =
+    st.ui.view === "settings"
+      ? (st.ui.under ?? (st.ui.back === "session" && !st.ui.session ? "chat" : st.ui.back))
+      : st.ui.view;
   const snap = buildResume(
     {
       bot: st.selectedBot,
       bots: st.bots.map((b) => b.name),
-      view: st.ui.view,
+      view,
       session: st.ui.session,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,

@@ -13,6 +13,7 @@ import {
 import { SUBSCRIPTION_PRICE_SATANG, type PilotGate } from "../src/pilot-gate";
 import type { PilotShopRecord, SubscriptionCheckout, SubscriptionPayment } from "../src/pilot-store";
 import type { CheckoutLink } from "../src/stripe-payments";
+import { tenantExport } from "../src/tenant-data";
 
 // Stripe payment links for the shop's ฿499 subscription (docs/pilot-api.md, "Stripe payment links";
 // docs/decisions/2026-12-02-stripe-subscription-payments.md): first the connector's three pure parts against Stripe's
@@ -336,9 +337,9 @@ type Exported = { subscriptionPayments: SubscriptionPayment[]; subscriptionCheck
   shop: PilotShopRecord };
 
 async function records(tenant: string): Promise<Exported> {
-  const exported = await admin<{ pilot: Exported }>("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(tenant)}`);
-  expect(exported.status).toBe(200);
-  return exported.body.pilot;
+  const exportedRes = await tenantExport(bindings, tenant);
+  expect(exportedRes.status).toBe(200);
+  return ((await exportedRes.json()) as { pilot: Exported }).pilot;
 }
 
 async function trail(tenant: string) {

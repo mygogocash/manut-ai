@@ -155,12 +155,16 @@ export type ReplyAction = {
   taskId: string;
   actionId: string;
   messageId: string;
-  replyText: string;
+  /// Omitted on the wire by `GET /v1/admin/pilot/actions` since item 332b; kept optional for practice fixtures.
+  replyText?: string;
   state: ApprovalState;
   proposedAt: string;
+  /// When the owner's approval link expires, sent directly by `GET /v1/admin/pilot/actions`.
+  expiresAt?: string;
   decidedAt?: string;
   dispatchedAt?: string;
-  approvalUrl: string;
+  /// Omitted on the wire by `GET /v1/admin/pilot/actions` since item 332b; kept optional for practice fixtures.
+  approvalUrl?: string;
   /// The card about this reply sent to the owner on LINE, once one was tried.
   ownerCard?: OwnerCard;
 };
@@ -896,11 +900,12 @@ export type WorkerJobEnding =
   | { state: "handed_over"; to: WorkerMember }
   | { state: "cancelled" };
 
-/// What a member wrote for the owner to read. It is a draft: it has not been sent to anyone. `about` names the message a
-/// reply answers or the day a summary covers. `send` says what sending a reply would take: `draft_only` while the shop's LINE
-/// connection is in practice mode, `ask` once it is over, when the owner's approval is needed.
+/// What a member wrote for the owner to read. It is a draft: it has not been sent to anyone. `text` is omitted on the
+/// wire by `GET /v1/admin/workers/drafts` since item 332b and kept optional for practice fixtures. `about` names the
+/// message a reply answers or the day a summary covers. `send` says what sending a reply would take: `draft_only` while
+/// the shop's LINE connection is in practice mode, `ask` once it is over, when the owner's approval is needed.
 export type WorkerDraft = {
-  text: string;
+  text?: string;
   at: string;
   about?: { messageId?: string; date?: string };
   send?: { answer: "draft_only" | "ask"; kind: string };

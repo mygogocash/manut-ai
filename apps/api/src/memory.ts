@@ -93,6 +93,23 @@ function shown(fact: unknown): unknown {
   return reason ? { ...fact, notUsed: reason } : fact;
 }
 
+/// Operator responses strip customer-sourced text and chat identifiers as well as the text of any `notUsed` fact
+/// (item 378), so customer words and private-looking strings never leave the server on console routes. Checking
+/// `notUsedReason` directly as well as `fact.notUsed` keeps callers safe even when passing a raw `Fact`.
+export function redactForOperator(fact: unknown): unknown {
+  if (!isRecord(fact)) return fact;
+  let redacted = fact;
+  if (isRecord(redacted.source) && redacted.source.kind === "customer") {
+    redacted = { ...redacted, text: "", source: { kind: "customer", chat: "" } };
+  }
+  const hasNotUsed = redacted.notUsed !== undefined
+    || (typeof redacted.text === "string" && notUsedReason({ text: redacted.text }) !== null);
+  if (hasNotUsed) {
+    redacted = { ...redacted, text: "" };
+  }
+  return redacted;
+}
+
 /// A change's answer as the routes give it: the fact it made or left (`shown`), or, for a pick, both sides, since the side the
 /// owner did not pick may be a fact kept before item 364. Forget's `{ id }` holds no fact and passes as it came.
 function shownAnswer(body: unknown): unknown {
@@ -126,7 +143,7 @@ export async function memoryRoute(
   if (url.pathname !== "/v1/admin/memory" && !url.pathname.startsWith("/v1/admin/memory/")) return null;
   if (request.method === "GET" && url.pathname === "/v1/admin/memory") {
     const tenant = url.searchParams.get("tenant") ?? "";
-    return isValidTenant(tenant) ? readMemory(env, tenant) : json({ error: "tenant_required" }, 400);
+    return isValidTenant(tenant) ? readMemory(env, tenant, { redact: true }) : json({ error: "tenant_required" }, 400);
   }
   const change = request.method === "POST" && url.pathname.startsWith("/v1/admin/memory/")
     ? changeAt(url.pathname.slice("/v1/admin/memory/".length)) : null;
@@ -135,8 +152,9 @@ export async function memoryRoute(
 
 /// Every fact the team holds for the shop, waiting ones included, oldest first, each saying whether the team does not use it
 /// for its words (`shown`, item 378), and how many texts it was told to forget. Never the fingerprints of those: the count is
-/// all the owner or an operator needs. An answer from the shop's object that holds no list of facts is the object failing.
-async function readMemory(env: MemoryEnv, tenant: string): Promise<Response> {
+/// all the owner or an operator needs. Operator reads pass `{ redact: true }` so customer words, customer chat ids, and
+/// `notUsed` words are emptied on the wire while owner reads remain untouched.
+async function readMemory(env: MemoryEnv, tenant: string, options: { redact?: boolean } = {}): Promise<Response> {
   try {
     const response = await tenantCall(env, tenant, `/memory?tenant=${encodeURIComponent(tenant)}`);
     if (!response.ok) {
@@ -145,7 +163,10 @@ async function readMemory(env: MemoryEnv, tenant: string): Promise<Response> {
     }
     const memory: unknown = await response.json();
     if (!isRecord(memory) || !Array.isArray(memory.facts)) return json({ error: "memory_unavailable" }, 503);
-    return json({ tenant, facts: memory.facts.map(shown), forgottenCount: memory.forgottenCount });
+    const facts = options.redact
+      ? memory.facts.map((fact) => redactForOperator(shown(fact)))
+      : memory.facts.map(shown);
+    return json({ tenant, facts, forgottenCount: memory.forgottenCount });
   } catch {
     return json({ error: "memory_unavailable" }, 503);
   }
@@ -226,7 +247,9 @@ async function writeMemory(env: MemoryEnv, tenant: string, change: Change, body:
       return json({ error: "memory_unavailable" }, 503);
     }
     const answer: unknown = await response.json();
-    return json(response.status === 200 ? shownAnswer(answer) : answer, response.status);
+    if (response.status !== 200) return json(answer, response.status);
+    const displayed = shownAnswer(answer);
+    return json(actor.kind === "operator" ? redactForOperator(displayed) : displayed, response.status);
   } catch {
     return json({ error: "memory_unavailable" }, 503);
   }

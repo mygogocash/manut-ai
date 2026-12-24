@@ -5,7 +5,7 @@ import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNEL_EVENT } from "./updateChannel";
-import { installUpdate, noteVersion, resetUpdates, UPDATED_FOR_MS, useUpdates, type UpdateView } from "./updateState";
+import { dismissFailedUpdate, installUpdate, noteVersion, resetUpdates, UPDATED_FOR_MS, useUpdates, type UpdateView } from "./updateState";
 import type { PendingUpdate, UpdateHost } from "./updater";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -204,6 +204,122 @@ describe("the shared state", () => {
       expect(view).toMatchObject({ checked: false, state: { kind: "ready", update: { version: "1.8.0" } } });
       await act(async () => answers[1].ok(null));
       expect(view).toMatchObject({ checked: true, state: { kind: "none" } });
+    });
+
+    it("clears a failed install error on channel switch so the old channel's error does not stay on the new feed", async () => {
+      const answers = held();
+      await mount();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("signature mismatch");
+      });
+      await act(async () => answers[0].ok(broken));
+      await act(async () => installUpdate(broken));
+      expect(view.state).toMatchObject({ kind: "failed", update: { version: "1.8.0" }, error: "signature mismatch" });
+      await change();
+      expect(view).toMatchObject({ checked: false, checkFailed: false, state: { kind: "none" } });
+      // When the new channel answers with no update, state stays none and checked becomes true.
+      await act(async () => answers[1].ok(null));
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
+    });
+  });
+
+  // Item 326b: a failed install or relaunch error stays visible until the person retries, dismisses it, switches channels,
+  // or a newer release arrives to supersede the failed version.
+  describe("sticky failed update state (item 326b)", () => {
+    const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+    const backgroundCheck = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
+      });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps a failed install visible across background checks returning the same version or null, and still marks checked", async () => {
+      vi.useFakeTimers();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("signature mismatch");
+      });
+      let next: PendingUpdate | null = broken;
+      withHost({ check: async () => next });
+      await mount();
+      await act(async () => installUpdate(broken));
+      expect(view.state).toMatchObject({ kind: "failed", update: { version: "1.8.0" }, error: "signature mismatch" });
+
+      // A periodic background check finding the same version leaves the error visible.
+      next = pending("1.8.0");
+      await backgroundCheck();
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "failed", update: { version: "1.8.0" }, error: "signature mismatch" } });
+
+      // A periodic background check returning null (withdrawn offer) also leaves the error visible until dismissed.
+      next = null;
+      await backgroundCheck();
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "failed", update: { version: "1.8.0" }, error: "signature mismatch" } });
+    });
+
+    it("replaces a failed state with ready when a background check finds a newer version", async () => {
+      vi.useFakeTimers();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("signature mismatch");
+      });
+      let next: PendingUpdate | null = broken;
+      withHost({ check: async () => next });
+      await mount();
+      await act(async () => installUpdate(broken));
+      expect(view.state).toMatchObject({ kind: "failed", update: { version: "1.8.0" } });
+
+      next = pending("1.9.0");
+      await backgroundCheck();
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "ready", update: { version: "1.9.0" } } });
+    });
+
+    it("keeps a failed relaunch error sticky across background checks until dismissed", async () => {
+      vi.useFakeTimers();
+      const offer = pending("1.8.0", async () => {});
+      withHost({
+        check: async () => offer,
+        relaunch: vi.fn(async () => {
+          throw new Error("relaunch blocked");
+        }),
+      });
+      await mount();
+      await act(async () => installUpdate(offer));
+      expect(view.state).toMatchObject({ kind: "failed", update: { version: "1.8.0" }, error: "relaunch blocked" });
+
+      await backgroundCheck();
+      expect(view.state).toMatchObject({ kind: "failed", update: { version: "1.8.0" }, error: "relaunch blocked" });
+
+      act(() => dismissFailedUpdate());
+      expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
+    });
+
+    it("dismissFailedUpdate() returns to ready when an offer still stands, or to none when the latest check returned null", async () => {
+      vi.useFakeTimers();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("download failed");
+      });
+      let next: PendingUpdate | null = broken;
+      withHost({ check: async () => next });
+      await mount();
+      await act(async () => installUpdate(broken));
+      expect(view.state.kind).toBe("failed");
+
+      // Dismissing while 1.8.0 is still offered returns to ready with that offer.
+      act(() => dismissFailedUpdate());
+      expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
+
+      // Calling dismiss when not failed is a no-op.
+      act(() => dismissFailedUpdate());
+      expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
+
+      // Fail again, let a background check withdraw the offer (null), then dismiss into none.
+      await act(async () => installUpdate(broken));
+      next = null;
+      await backgroundCheck();
+      expect(view.state.kind).toBe("failed");
+      act(() => dismissFailedUpdate());
+      expect(view.state).toEqual({ kind: "none" });
     });
   });
 

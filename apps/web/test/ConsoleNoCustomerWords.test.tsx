@@ -37,9 +37,11 @@ async function customerWords(api: PilotApi): Promise<CustomerWords> {
       names.add(message.lineUserId);
       texts.add(message.text);
     }
-    for (const action of await api.listActions(shop.tenant)) texts.add(action.replyText);
+    for (const action of await api.listActions(shop.tenant)) {
+      if (action.replyText) texts.add(action.replyText);
+    }
     for (const job of (await api.listWorkerJobs(shop.tenant, { limit: 25 })).jobs) {
-      if (job.draft) texts.add(job.draft.text);
+      if (job.draft?.text) texts.add(job.draft.text);
     }
     for (const fact of (await api.getMemory(shop.tenant)).facts) {
       if (fact.source.kind !== "customer") continue;
@@ -299,6 +301,7 @@ describe("the operator console draws no customer's name and no message text", ()
     // The walk really read: a test over nothing would pass for nothing.
     expect(seen.calls).toEqual(expect.arrayContaining(["listShops", "getMemory", "listWorkerJobs", "getPeople", "getRoutines"]));
     expect(seen.calls).not.toContain("listMessages");
+    expect(seen.calls).not.toContain("exportShop");
     expect(seen.calls).not.toContain("proposeReply");
     expect(seen.calls).not.toContain("retryOwnerCard");
   }, 30_000);
