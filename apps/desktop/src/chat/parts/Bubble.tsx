@@ -329,9 +329,18 @@ export const Bubble = memo(function Bubble({
       ) : (
         faceNode
       )}
-      {/* one column beside the face: the caption, then the files under it, both on the bubble's left edge; a reply that
-          was only a draft block shows its chip alone */}
+      {/* one column beside the face (or full width in open mode under the inline .msg-head): the caption, then the files under it */}
       <div className="msg-col">
+        {bot && face !== false && who && (
+          <div className="msg-head" aria-hidden="true">
+            {faceEl ? (
+              <span className="msg-head-face">{faceEl}</span>
+            ) : (
+              <Avatar bot={bot} size={22} className="msg-head-face" />
+            )}
+            <span className="msg-head-who">{who}</span>
+          </div>
+        )}
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
           <div className="b md">
             {/* a drawing only once the answer is finished: never while it is written */}

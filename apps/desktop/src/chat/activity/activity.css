@@ -5,19 +5,22 @@
   margin: 2px 0;
 }
 .act-h {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 26px;
+  min-height: 28px;
   max-width: 100%;
   align-self: flex-start;
-  padding: 0 4px 0 2px;
-  margin-left: -2px;
-  border-radius: var(--r-sm);
+  padding: 2px 10px 2px 8px;
+  margin-left: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad-pill);
+  background: var(--soft);
   color: var(--muted);
   font-size: var(--fs-12);
   text-align: left;
   min-width: 0;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
 }
 .act-h:not(:disabled) {
   cursor: pointer;
@@ -25,6 +28,10 @@
 .act-h:disabled {
   cursor: default;
   opacity: 1;
+}
+.act-h:not(:disabled):hover {
+  background: var(--hov);
+  border-color: var(--line);
 }
 .act-h:not(:disabled):hover .act-tick,
 .act-h:not(:disabled):hover .act-sum {
@@ -164,13 +171,13 @@
   transform: rotate(90deg);
 }
 
-/* details: one row per step */
+/* details: one row per step along a calm vertical rail */
 .act-det {
   display: grid;
-  gap: 3px;
-  margin: 3px 0 2px 5px;
-  padding: 2px 0 2px 14px;
-  border-left: 1px solid var(--line);
+  gap: 4px;
+  margin: 6px 0 4px 10px;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--line);
 }
 /* a folded group the find bar reads (Activity.slot.tsx) is drawn with `hidden`, which a rule that names a display would undo */
 .act-det[hidden] {

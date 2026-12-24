@@ -103,6 +103,7 @@ export interface RouteStatusViewProps {
 /** Pure presentational bar so tests can inspect every state, locale, theme and keyboard flow directly. */
 export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
   const ready = status.readiness === "ready";
+  const compact = ready && !status.detail;
   const inlineAction = ready && status.actions.length === 1 ? status.actions[0] : null;
   const rowActions = inlineAction ? [] : status.actions;
   // Announce readiness/responder transitions politely once per change without moving focus.
@@ -117,6 +118,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
         data-workspace-mode={status.workspaceMode}
         data-route={status.routeKind}
         data-readiness={status.readiness}
+        data-compact={compact ? "true" : undefined}
       >
         <div className="rs-top">
           <Tag
