@@ -92,10 +92,10 @@ describe("the reader for .coderabbit.yaml", () => {
 });
 
 describe(".coderabbit.yaml", () => {
-  it("pauses automatic reviews while turbo waves run", () => {
-    // Automatic reviews stay paused during turbo waves so pull requests land on green CI without hitting CodeRabbit's
-    // hourly ceiling, and can be re-enabled on owner request (docs/decisions/2026-12-22-turbo-pipeline.md).
-    assert.equal(config.reviews.auto_review.enabled, false);
+  it("turns automatic reviews on for pull requests into alpha and item branches", () => {
+    // Re-enabled on 24 Dec 2026 at the owner's request after the turbo waves paused automatic reviews on 22 Dec 2026
+    // (docs/decisions/2026-12-22-turbo-pipeline.md).
+    assert.equal(config.reviews.auto_review.enabled, true);
   });
 
   it("turns off the incremental review on each push", () => {
