@@ -243,6 +243,14 @@ describe("making, reading and changing routines", () => {
     expect(paused.body.routine).toMatchObject({ id: routine.id, paused: true, next: null });
     // Pausing a paused routine changes nothing, and logs nothing.
     expect((await change(s.tenant, "pause", routine.id)).body.routine).toMatchObject({ paused: true });
+    // A resume carrying a stale pauseRev (from before the repeated pause) fails closed 409 changed without reactivating.
+    const staleResume = await tenantCall(bindings, s.tenant, "/routines/resume", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant: s.tenant, routineId: routine.id, expectedPauseRev: 1, actor: { kind: "system" } }),
+    });
+    expect(staleResume.status).toBe(409);
+    expect(await staleResume.json()).toEqual({ error: "changed" });
     const resumed = await change(s.tenant, "resume", routine.id);
     expect(resumed.body.routine).toMatchObject({ paused: false, next: routine.next });
     expect((await change(s.tenant, "resume", routine.id)).body.routine).toMatchObject({ paused: false });

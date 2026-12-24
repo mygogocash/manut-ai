@@ -322,4 +322,52 @@ describe("promotional copy private acceptance vs separate public_post publicatio
     });
     expect(freshAfterExpired.status).toBe(200);
   });
+
+  it("rejects conflicting content at the same draftRevision on acceptDraft and revisePublish while allowing identical retries", async () => {
+    const { owner } = await owned();
+    expect((await send(owner, "/v1/made/draft/accept", {
+      id: "teaser-post:draft",
+      text: "Canonical copy v2",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    })).status).toBe(200);
+
+    // Identical replay at revision 2 stays idempotent 200.
+    expect((await send(owner, "/v1/made/draft/accept", {
+      id: "teaser-post:draft",
+      text: "Canonical copy v2",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    })).status).toBe(200);
+
+    // Conflicting text or image at revision 2 fails closed with 409 changed.
+    const conflictText = await send(owner, "/v1/made/draft/accept", {
+      id: "teaser-post:draft",
+      text: "Stale conflicting copy v2",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    });
+    expect(conflictText.status).toBe(409);
+    expect(conflictText.body).toEqual({ error: "changed", currentDraftRevision: 2 });
+
+    const opened = await send(owner, "/v1/made/publish/open", {
+      id: "teaser-post:draft",
+      text: "Canonical copy v2",
+      channel: "facebook_page",
+      audience: "public_followers",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    });
+    expect(opened.status).toBe(200);
+    const approvalId = opened.body.request.id as string;
+
+    const conflictRevise = await send(owner, "/v1/made/publish/revise", {
+      approval: approvalId,
+      text: "Different text at same rev 2",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    });
+    expect(conflictRevise.status).toBe(409);
+    expect(conflictRevise.body.error).toBe("changed");
+  });
 });
