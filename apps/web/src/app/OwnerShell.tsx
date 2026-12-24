@@ -846,6 +846,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     : null;
   const isOffline = Boolean(notes);
   const webHasReturning = Boolean(activeWaiting > 0 || brief !== null);
+  // ManutThread stays bound to companionShopOf(thread.shops), so only advertise chat actions on Home when the selected
+  // workspace matches that companion workspace; never open workspace A's conversation from workspace B's Home card.
+  // Standalone renders that omit `thread` fall back to the default owned workspace rule (`scopeFallsBackToGlobal`).
+  const activeIsCompanion = thread !== null ? companionId !== null && webShopId === companionId : scopeFallsBackToGlobal;
   const webLiveContext: MobileHomeContext | null =
     view === "today" && signedIn && home
       ? {
@@ -867,7 +871,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // Avoid repeating the oldest approval consequence already rendered by `phone-home-needs` above, and avoid
           // repeating the Morning Brief text already rendered by the dismissable deck card below.
           currentThread:
-            webHasReturning && !(activeWaiting > 0 && activeOldest !== null)
+            activeIsCompanion && webHasReturning && !(activeWaiting > 0 && activeOldest !== null)
               ? {
                   title: w.manut,
                   target: { shopId: webShopId, chatKey: "manut" },
@@ -875,7 +879,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 }
               : null,
           signedReply: null,
-          nextAction: webHasReturning ? { label: w.manut, onRun: () => go("chat") } : null,
+          nextAction: activeIsCompanion && webHasReturning ? { label: w.manut, onRun: () => go("chat") } : null,
           reviewRoute:
             activeWaiting > 0
               ? {
@@ -884,18 +888,19 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                   onOpen: () => go("needs"),
                 }
               : null,
-          starter: webHasReturning
-            ? null
-            : {
-                label: w.home,
-                text: w.askAnything,
-                onPick: () => go("chat"),
-              },
+          starter:
+            activeIsCompanion && !webHasReturning
+              ? {
+                  label: w.home,
+                  text: w.askAnything,
+                  onPick: () => go("chat"),
+                }
+              : null,
           destinations: {
             navLabel: `${webShopName} · ${w.home}`,
             onChat: () => go("today"),
             onJobs: () => go("needs"),
-            onResults: () => go("chat"),
+            onResults: () => go(activeIsCompanion ? "chat" : "today"),
             onCode: () => go("mac"),
             codeLabel: "Code",
           },

@@ -95,7 +95,7 @@ export const ko: OwnerStrings = {
   loadErrorTitle: "요청을 불러오지 못했습니다",
   loadErrorBody: "인터넷 연결을 확인하고 다시 시도해 주세요.",
   tryAgain: "다시 시도",
-  checkRecipient: "보내기 전에 받는 사람을 확인하세요",
+  checkRecipient: (customer, kind) => `보내기 전에 받는 사람을 확인하세요: ${customer} (${kind})`,
   twoStepConfirm: "2단계 확인",
   holdToConfirm: "길게 눌러 승인",
   holdingLabel: "계속 누르고 계세요…",

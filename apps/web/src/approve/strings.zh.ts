@@ -89,7 +89,7 @@ export const zh: OwnerStrings = {
   loadErrorTitle: "无法加载此请求",
   loadErrorBody: "请检查网络连接后重试。",
   tryAgain: "重试",
-  checkRecipient: "发送前请核对收件人",
+  checkRecipient: (customer, kind) => `发送前请核对收件人：${customer} (${kind})`,
   twoStepConfirm: "两步确认",
   holdToConfirm: "长按批准",
   holdingLabel: "请继续按住…",
