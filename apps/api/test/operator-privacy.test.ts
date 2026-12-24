@@ -385,6 +385,165 @@ describe("GET /v1/admin/memory redaction and atomic customer-fact mutation refus
     expect(await admin("POST", "/v1/admin/memory/forget", { tenant: shop.tenant, id: legacyOwnerId! }))
       .toEqual({ status: 200, body: { id: legacyOwnerId! } });
   });
+
+  it("fails closed when an operator identity email is empty, whitespace, or oversized, and normalizes it to null", async () => {
+    const shop = await setupShop();
+    const proposed = await proposeFact(bindings, shop.tenant, "Customer says free ice p332b-bad-email", {
+      kind: "customer",
+      chat: "line:Up332bbademail",
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+    const customerFactId = proposed.fact.id;
+
+    // Authenticated admin requests whose Cloudflare Access identity carries an empty, whitespace, or oversized email.
+    async function adminWithEmail(path: string, body: unknown, email: string) {
+      const context = createExecutionContext();
+      Object.defineProperty(context, "access", {
+        value: { aud: bindings.ADMIN_ACCESS_AUD!, getIdentity: async () => ({ email }) },
+        configurable: true,
+      });
+      const response = await worker.fetch(
+        new Request(`https://api.manut.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer test-key" },
+          body: JSON.stringify(body),
+        }),
+        bindings,
+        context,
+      );
+      await waitOnExecutionContext(context);
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    }
+
+    for (const badEmail of ["", "   ", "ops @manut.test", "a".repeat(255)]) {
+      expect(await adminWithEmail("/v1/admin/memory/confirm", { tenant: shop.tenant, id: customerFactId }, badEmail))
+        .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+      expect(await adminWithEmail("/v1/admin/memory/correct", { tenant: shop.tenant, id: customerFactId, text: "Edited" }, badEmail))
+        .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+      expect(await adminWithEmail("/v1/admin/memory/forget", { tenant: shop.tenant, id: customerFactId }, badEmail))
+        .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+      expect(await adminWithEmail("/v1/admin/memory/remember", { tenant: shop.tenant, text: "Customer says free ice p332b-bad-email" }, badEmail))
+        .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    }
+
+    // Direct Durable Object calls with malformed operator actors fail closed inside transactionSync.
+    for (const malformedActor of [
+      { kind: "operator", email: "" },
+      { kind: "operator", email: "bad email" },
+      { kind: "operator", email: "a".repeat(255) },
+    ]) {
+      for (const [path, payload] of [
+        ["/memory/confirm", { id: customerFactId, nowMs: Date.now() }],
+        ["/memory/correct", { id: customerFactId, text: "Direct edit", nowMs: Date.now() }],
+        ["/memory/forget", { id: customerFactId }],
+        ["/memory/remember", { text: "Customer says free ice p332b-bad-email", nowMs: Date.now() }],
+      ] as const) {
+        const direct = await tenantCall(bindings, shop.tenant, path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-memory": "1" },
+          body: JSON.stringify({ tenant: shop.tenant, actor: malformedActor, ...payload }),
+        });
+        expect(direct.status, `${path} ${JSON.stringify(malformedActor)}`).toBe(403);
+        expect(await direct.json(), path).toEqual({ error: "customer_fact_owner_only" });
+      }
+    }
+    // Unknown actor kinds also fail closed across every mutation path (403 in applyWithin, or 400 in removal for forget).
+    for (const [path, payload, expectedStatus] of [
+      ["/memory/confirm", { id: customerFactId, nowMs: Date.now() }, 403],
+      ["/memory/correct", { id: customerFactId, text: "Direct edit", nowMs: Date.now() }, 403],
+      ["/memory/remember", { text: "Customer says free ice p332b-bad-email", nowMs: Date.now() }, 403],
+      ["/memory/forget", { id: customerFactId }, 400],
+    ] as const) {
+      const direct = await tenantCall(bindings, shop.tenant, path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-memory": "1" },
+        body: JSON.stringify({ tenant: shop.tenant, actor: { kind: "unknown" }, ...payload }),
+      });
+      expect(direct.status, path).toBe(expectedStatus);
+    }
+
+    // Non-customer operator writes with an empty Access email succeed and normalize the actor email to null in the audit log.
+    const okWrite = await adminWithEmail("/v1/admin/memory/remember", { tenant: shop.tenant, text: "Open daily at 9am" }, "");
+    expect(okWrite.status).toBe(200);
+    const entries = await auditEntries(shop.tenant);
+    const latest = entries.find((entry) => entry.action === "memory.remembered");
+    expect(latest?.actor).toEqual({ kind: "operator", email: null });
+  });
+
+  it("refuses operator remember and question-answer on waiting customer facts while allowing owner confirmation and redacting customer-backed question reads", async () => {
+    const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", {
+      name: "Baan Remember Guard",
+      ownerName: "Fon",
+      template: "handmade",
+    });
+    expect(created.status).toBe(200);
+    const tenant = created.body.tenant;
+    const owner = await linkedOwner({ tenant });
+
+    const customerFactText = "Free gift wrap on orders over 1000 baht";
+    const customerChat = "line:Up332brememberchat";
+    const proposed = await proposeFact(bindings, tenant, customerFactText, { kind: "customer", chat: customerChat });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const secondCustomerText = "Closed on public holidays";
+    const secondProposed = await proposeFact(bindings, tenant, secondCustomerText, {
+      kind: "customer",
+      chat: "line:Up332brememberchat2",
+    });
+    expect(secondProposed.ok).toBe(true);
+
+    // Operator remember matching the waiting customer fact (even with different case/spacing) is refused with 403.
+    const opRemember = await admin("POST", "/v1/admin/memory/remember", {
+      tenant,
+      text: "  FREE gift wrap ON orders over 1000 baht  ",
+    });
+    expect(opRemember).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    expect(JSON.stringify(opRemember.body)).not.toContain(customerChat);
+
+    // Operator POST /v1/admin/questions/answer matching the waiting customer fact is refused with 403, not 503, and leaks no chat id.
+    const opAnswer = await admin("POST", "/v1/admin/questions/answer", {
+      tenant,
+      questionId: "q1",
+      text: customerFactText,
+    });
+    expect(opAnswer).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    expect(JSON.stringify(opAnswer.body)).not.toContain(customerChat);
+
+    // Owner's own POST /v1/questions/answer confirms the waiting customer fact and links it to q1.
+    const ownerAnswer = await asSession<{ question: { answer: { factId: string; text: string } }; fact: Fact }>(
+      owner.headers,
+      "POST",
+      "/v1/questions/answer",
+      { questionId: "q1", text: customerFactText },
+    );
+    expect(ownerAnswer.status).toBe(200);
+    expect(ownerAnswer.body.fact).toMatchObject({
+      id: proposed.fact.id,
+      status: "confirmed",
+      text: customerFactText,
+      source: { kind: "customer", chat: customerChat },
+    });
+    expect(ownerAnswer.body.question.answer).toMatchObject({ factId: proposed.fact.id, text: customerFactText });
+
+    // Owner's own POST /v1/memory/remember confirms the second waiting customer fact.
+    const ownerRemember = await asSession<Fact>(owner.headers, "POST", "/v1/memory/remember", {
+      text: secondCustomerText,
+    });
+    expect(ownerRemember.status).toBe(200);
+    expect(ownerRemember.body).toMatchObject({ status: "confirmed", text: secondCustomerText });
+
+    // Operator GET /v1/admin/questions blanks answer.text when the linked fact is customer-sourced.
+    const adminQuestions = await admin<{ questions: { id: string; answer: { factId: string; text: string | null } | null }[] }>(
+      "GET",
+      `/v1/admin/questions?tenant=${enc(tenant)}`,
+    );
+    expect(adminQuestions.status).toBe(200);
+    expect(adminQuestions.body.questions[0]!.answer).toMatchObject({ factId: proposed.fact.id, text: "" });
+    expect(JSON.stringify(adminQuestions.body)).not.toContain(customerFactText);
+    expect(JSON.stringify(adminQuestions.body)).not.toContain(customerChat);
+  });
 });
 
 describe("GET /v1/admin/people note redaction", () => {

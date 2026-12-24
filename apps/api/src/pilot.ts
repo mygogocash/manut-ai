@@ -1024,11 +1024,16 @@ function writeDeletion(env: PilotEnv, record: PilotDeletionRecord): Promise<Resp
 }
 
 /// The operator's Access identity. Access gives an email for a person and nothing for a service token.
-/// The model gateway's cap route records it the same way (model-gateway.ts).
+/// Empty, whitespace-containing, or oversized strings normalize to `null` so downstream audit-actor validation
+/// never drops an operator actor to `undefined`. The model gateway's cap route records it the same way
+/// (model-gateway.ts).
 export async function operatorIdentity(ctx: ExecutionContext): Promise<string | null> {
   try {
     const identity = (await ctx.access?.getIdentity()) as { email?: unknown } | undefined;
-    return typeof identity?.email === "string" ? identity.email : null;
+    if (typeof identity?.email !== "string") return null;
+    return identity.email.length > 0 && identity.email.length <= 254 && !/\s/.test(identity.email)
+      ? identity.email
+      : null;
   } catch {
     return null;
   }

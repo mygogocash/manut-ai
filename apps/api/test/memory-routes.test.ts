@@ -181,14 +181,15 @@ describe("remember", () => {
     expect((await read(tenant)).body.facts).toEqual([first]);
   });
 
-  it("confirms a waiting fact with the same text instead of adding it twice", async () => {
+  it("refuses operator remember when the same text matches a waiting customer-sourced fact", async () => {
     const tenant = freshTenant("waiting");
     const waiting = (await propose(tenant, "Ships in 2 days", CUSTOMER)).body as Fact;
     expect(waiting.status).toBe("waiting");
     const answer = await remember(tenant, "ships in 2 days");
-    expect(answer.status).toBe(200);
-    expect(answer.body).toMatchObject({ id: waiting.id, status: "confirmed" });
-    expect((await read(tenant)).body.facts).toHaveLength(1);
+    expect(answer).toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
+    expect((await read(tenant)).body.facts).toEqual([
+      { ...waiting, text: "", source: { kind: "customer", chat: "" } },
+    ]);
   });
 
   // Item 364: memory never keeps a password, a card number or a full ID number. The numbers are made up.
@@ -312,9 +313,6 @@ describe("correct", () => {
     expect(await correct(tenant, waiting.id, "Free shipping over 600"))
       .toEqual({ status: 403, body: { error: "customer_fact_owner_only" } });
 
-    const fromOrders = (await propose(tenant, "Free shipping over 500", { kind: "orders", days: 30 })).body as Fact;
-    // Proposing matching text from orders confirmed the waiting fact in-place? No, it had source customer, so pick a fresh text.
-    expect(fromOrders.status).toBe("confirmed");
     const own = (await propose(tenant, "Standard shipping is 40 baht", { kind: "orders", days: 30 })).body as Fact;
     const answer = await correct(tenant, own.id, " Standard shipping is 50 baht ");
     expect(answer.status).toBe(200);

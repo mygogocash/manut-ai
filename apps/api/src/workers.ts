@@ -933,7 +933,7 @@ function endingOf(attempt: AttemptJSON, handedTo: WorkerMember | null, nowS: num
 /// tasks: the jobs are the ones the runner made, which are the tasks named `worker-task-…`. A page reads up to `limit`
 /// jobs, going on past any task that is not one, so it can come back short or empty while `next` says there is more to
 /// read. A task that cannot be read fails the page (503 `drafts_unavailable`) rather than leave a job out of it. Nothing
-/// here writes or calls a model, and no cache may keep the answer, which holds the words of drafts.
+/// here writes or calls a model, and no cache may keep the answer, which holds per-shop job metadata.
 async function readJobs(url: URL, env: Pick<TenantDataEnv, "TENANT" | "TASK">): Promise<Response> {
   const answer = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "cache-control": "no-store" } });

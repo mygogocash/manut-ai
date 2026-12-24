@@ -1137,7 +1137,7 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
 
 - `member`: `nam`, `pim` or `ton`.
 - `job`, one of:
-  - `{ kind: "reply", messageId }`: a reply to a customer's message the shop holds (`GET /v1/admin/pilot/messages`).
+  - `{ kind: "reply", messageId }`: a reply to a customer's message the shop holds (`GET /v1/admin/pilot/messages` is retired since item 332b).
   - `{ kind: "post", topic }`: a post about the topic, 1 to 500 characters once trimmed.
   - `{ kind: "daily_summary" }`: yesterday's sales in Bangkok, from the order payments the shop has recorded
     (`POST /v1/admin/pilot/payments`), each counted as a LINE sale at the time it was confirmed.

@@ -94,14 +94,17 @@ function shown(fact: unknown): unknown {
 }
 
 /// Operator responses strip customer-sourced text and chat identifiers as well as the text of any `notUsed` fact
-/// (item 378), so customer words and private-looking strings never leave the server on console routes.
-function redactForOperator(fact: unknown): unknown {
+/// (item 378), so customer words and private-looking strings never leave the server on console routes. Checking
+/// `notUsedReason` directly as well as `fact.notUsed` keeps callers safe even when passing a raw `Fact`.
+export function redactForOperator(fact: unknown): unknown {
   if (!isRecord(fact)) return fact;
   let redacted = fact;
   if (isRecord(redacted.source) && redacted.source.kind === "customer") {
     redacted = { ...redacted, text: "", source: { kind: "customer", chat: "" } };
   }
-  if (redacted.notUsed !== undefined) {
+  const hasNotUsed = redacted.notUsed !== undefined
+    || (typeof redacted.text === "string" && notUsedReason({ text: redacted.text }) !== null);
+  if (hasNotUsed) {
     redacted = { ...redacted, text: "" };
   }
   return redacted;

@@ -265,10 +265,19 @@ function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, in
   { status: number; body: unknown } {
   const before = readState(kv, tenant);
   // Customer-sourced facts hold words and chat ids hidden from operators, so only the owner may confirm, correct, or
-  // forget them. Checking inside the transaction closes any read-then-write race against concurrent fact changes.
-  if (actor?.kind === "operator" && operation.needsId) {
+  // forget them, or implicitly confirm a waiting or stale one through remember. Checking inside the transaction closes
+  // any read-then-write race against concurrent fact changes, and treating an invalid actor as untrusted fails closed.
+  const operatorOrUnknown = actor === undefined || actor.kind === "operator";
+  if (operatorOrUnknown && operation.needsId) {
     const target = before.facts.find((fact) => fact.id === input.id);
     if (target?.source.kind === "customer") return { status: 403, body: { error: "customer_fact_owner_only" } };
+  }
+  if (operatorOrUnknown && operation.action === "memory.remembered" && typeof input.text === "string") {
+    const form = rules.compareForm(input.text);
+    const existing = before.facts.find((fact) => rules.compareForm(fact.text) === form);
+    if (existing?.source.kind === "customer" && (existing.status === "waiting" || existing.status === "stale")) {
+      return { status: 403, body: { error: "customer_fact_owner_only" } };
+    }
   }
   // Only the owner settles a doubt (item 237w). Decided here, inside the transaction, on the state the change would act on,
   // so a fact that fell into doubt after the page was read is still the owner's to settle. The actor is the one the Worker
@@ -297,11 +306,15 @@ function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, in
 /// to the fact in the same transaction, so an answer is never kept without its fact, or a fact without its question.
 /// Answers the fact, or the package's refusal with the status the routes give it.
 export function rememberWithin(kv: SyncKvStorage, tenant: string, text: unknown, nowMs: number, actor: AuditActor):
-  { ok: true; fact: rules.Fact } | { ok: false; status: number; error: Refusal } {
+  { ok: true; fact: rules.Fact } | { ok: false; status: number; error: Refusal | "owner_only" | "customer_fact_owner_only" } {
   const answer = applyWithin(kv, tenant, OPERATIONS["POST /memory/remember"]!, { id: "", text, source: undefined, nowMs },
     actor);
   if (answer.status === 200) return { ok: true, fact: answer.body as rules.Fact };
-  return { ok: false, status: answer.status, error: (answer.body as { error: Refusal }).error };
+  return {
+    ok: false,
+    status: answer.status,
+    error: (answer.body as { error: Refusal | "owner_only" | "customer_fact_owner_only" }).error,
+  };
 }
 
 /// Part of the TenantObject's tenant wipe: the shop's state, the fingerprints in it included.

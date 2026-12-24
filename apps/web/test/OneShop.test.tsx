@@ -552,6 +552,31 @@ describe("the approvals waiting, one row each", () => {
     ]);
   });
 
+  it("falls back to proposedAt + 24 hours without crashing when expiresAt is empty or malformed", async () => {
+    const emptyExpiry: ReplyAction = {
+      taskId: "k",
+      actionId: "a-empty-exp",
+      messageId: "m1",
+      state: "proposed",
+      proposedAt: OLDER,
+      expiresAt: "",
+    };
+    const invalidExpiry: ReplyAction = {
+      taskId: "k",
+      actionId: "a-bad-exp",
+      messageId: "m2",
+      state: "proposed",
+      proposedAt: NEWER,
+      expiresAt: "not-a-date",
+    };
+    show(reads({ listActions: vi.fn(async () => [emptyExpiry, invalidExpiry]) }), { shop: LINKED });
+    await settled();
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "No card was sent to Fon on LINE.", "Send the card"],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
+  });
+
   it("draws no customer's name, no words of a reply and no approval link, even when the API sends them beside each reply", async () => {
     const { container } = show(reads({
       listActions: vi.fn(async () => [leaky(waiting(OLDER, FAILED)), leaky(waiting(NEWER)), leaky(reply("confirmed", OLDER))]),

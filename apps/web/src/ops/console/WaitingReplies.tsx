@@ -199,8 +199,9 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
   }
 
   const since = formatStamp(reply.proposedAt, now);
-  // Prefer the API's authoritative expiry timestamp when present, falling back to proposedAt + 24 hours for fixtures.
-  const until = formatStamp(reply.expiresAt ?? linkEndsAt(reply.proposedAt), now);
+  // Prefer the API's authoritative expiry timestamp when valid, falling back to proposedAt + 24 hours when absent or malformed.
+  const validExpiry = reply.expiresAt && !Number.isNaN(Date.parse(reply.expiresAt)) ? reply.expiresAt : null;
+  const until = formatStamp(validExpiry ?? linkEndsAt(reply.proposedAt), now);
   return (
     <li>
       <span id={lineId}>{W.oneShop.waitingRow(since, until)}</span>

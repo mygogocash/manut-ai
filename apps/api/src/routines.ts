@@ -39,6 +39,7 @@ import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
 import { endRemovedAsks } from "./member-asks";
+import { redactForOperator } from "./memory";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
@@ -341,7 +342,7 @@ async function operatorRoute(route: string, request: Request, url: URL, env: Rou
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "tenant_required" }, 400);
     if (route === "GET /v1/admin/routines") return listRoutines(env, tenant);
-    if (route === "GET /v1/admin/questions") return listQuestions(env, tenant, { redactNotUsed: true });
+    if (route === "GET /v1/admin/questions") return listQuestions(env, tenant, { redactForOperator: true });
     return json({ error: "not_found" }, 404);
   }
   if (request.method !== "POST") return json({ error: "not_found" }, 404);
@@ -679,14 +680,16 @@ type QuestionView = {
   answer: { factId: string; text: string | null; answeredAt: string; notUsed?: NotUsedReason } | null;
 };
 
-function questionView(question: Question, facts: readonly Fact[], options: { redactNotUsed?: boolean } = {}): QuestionView {
+function questionView(question: Question, facts: readonly Fact[], options: { redactForOperator?: boolean } = {}): QuestionView {
   if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
   const fact = facts.find((candidate) => candidate.id === question.factId);
   // Worked out from the words each time, as memory.ts's `shown` does, so it never disagrees with what workers are handed
   // (`usable`). Words that are not text are left as they came and say nothing.
   const reason = typeof fact?.text === "string" ? notUsedReason({ text: fact.text }) : null;
-  // Operator reads empty the words of any private-looking `notUsed` answer so sensitive strings never travel on the wire.
-  const text = reason && options.redactNotUsed ? "" : (fact?.text ?? null);
+  // Operator reads empty the words of any private-looking `notUsed` answer or customer-sourced fact so sensitive
+  // strings never travel on the wire.
+  const redacted = options.redactForOperator && (reason !== null || fact?.source.kind === "customer");
+  const text = redacted ? "" : (fact?.text ?? null);
   return {
     id: question.id,
     text: question.text,
@@ -710,9 +713,9 @@ async function readFacts(env: RoutineEnv, tenant: string): Promise<Fact[] | null
 }
 
 /// `GET /v1/admin/questions?tenant=`: the template the shop was made from, and what Buddy asks its owner in the first
-/// week, each with its answer as the team now knows it. Operator reads pass `{ redactNotUsed: true }` so any `notUsed`
-/// answer text is emptied on the wire.
-async function listQuestions(env: RoutineEnv, tenant: string, options: { redactNotUsed?: boolean } = {}): Promise<Response> {
+/// week, each with its answer as the team now knows it. Operator reads pass `{ redactForOperator: true }` so any
+/// `notUsed` or customer-sourced answer text is emptied on the wire.
+async function listQuestions(env: RoutineEnv, tenant: string, options: { redactForOperator?: boolean } = {}): Promise<Response> {
   const [shop, state, facts] = await Promise.all([readShop(env, tenant), readRoutines(env, tenant), readFacts(env, tenant)]);
   if (shop === undefined || !state || !facts) return json({ error: "questions_unavailable" }, 503);
   return json({ tenant, template: shop?.template ?? null,
@@ -735,10 +738,14 @@ async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<stri
   const answer = (await response.json().catch(() => null)) as { question: Question; fact: Fact } | { error: string } | null;
   if (!answer) return json({ error: "questions_unavailable" }, 503);
   if ("error" in answer) {
-    return [400, 404, 409].includes(response.status) ? json({ error: answer.error }, response.status)
+    return [400, 403, 404, 409].includes(response.status) ? json({ error: answer.error }, response.status)
       : json({ error: "questions_unavailable" }, 503);
   }
-  return json({ question: questionView(answer.question, [answer.fact]), fact: answer.fact });
+  const isOperator = actor.kind === "operator";
+  return json({
+    question: questionView(answer.question, [answer.fact], { redactForOperator: isOperator }),
+    fact: isOperator ? redactForOperator(answer.fact) : answer.fact,
+  });
 }
 
 // ---------------------------------------------------------------------------
