@@ -219,6 +219,84 @@ describe("Settings › Updates", () => {
     });
   });
 
+  // Item 326b: Dismiss beside Retry clears the sticky failure into ready (when still offered) or current (when withdrawn),
+  // and keeps keyboard focus inside the page or Settings dialog instead of dropping it on document.body.
+  describe("Dismiss on failed update (item 326b)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("renders Dismiss beside Retry and returns to ready with focus on Restart when the offer still stands", async () => {
+      await failedOnce();
+      const dismiss = q<HTMLButtonElement>("update-dismiss", host);
+      expect(dismiss).not.toBeNull();
+      expect(dismiss?.textContent).toBe("Dismiss");
+      expect(dismiss?.closest(".st-pair")?.querySelector('[data-testid="update-retry"]')).not.toBeNull();
+      dismiss!.focus();
+      await click(dismiss);
+      expect(q("update-status", host)?.dataset.state).toBe("ready");
+      expect(q("update-dismiss", host)).toBeNull();
+      expect(text()).toContain("Version 1.8.0 is ready");
+      expect(document.activeElement).toBe(q("update-restart", host));
+    });
+
+    it("returns to up to date and hands focus back to the Settings dialog when the offer was withdrawn before dismissing", async () => {
+      vi.useFakeTimers();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("The signature did not match");
+      });
+      let next: PendingUpdate | null = broken;
+      withHost({ check: async () => next });
+      await act(async () => {
+        root.render(
+          <div role="dialog" tabIndex={-1} data-testid="settings-dialog-shell">
+            <UpdatesPage />
+          </div>,
+        );
+      });
+      await click(q("update-restart", host));
+      await click(q("update-go"));
+      expect(q("update-status", host)?.dataset.state).toBe("failed");
+
+      // A background check returns null; the failure stays visible until the person dismisses it.
+      next = null;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+      });
+      expect(q("update-status", host)?.dataset.state).toBe("failed");
+
+      const dismiss = q<HTMLButtonElement>("update-dismiss", host)!;
+      dismiss.focus();
+      await click(dismiss);
+      expect(q("update-status", host)?.dataset.state).toBe("current");
+      expect(text()).toContain("You’re up to date.");
+      expect(document.activeElement).toBe(q("settings-dialog-shell", host));
+    });
+
+    it("supersedes a failed state when a newer version arrives, closing an open Retry confirm and focusing Restart", async () => {
+      vi.useFakeTimers();
+      const broken = pending("1.8.0", async () => {
+        throw new Error("The signature did not match");
+      });
+      let next: PendingUpdate | null = broken;
+      withHost({ check: async () => next });
+      await open();
+      await click(q("update-restart", host));
+      await click(q("update-go"));
+      await click(q("update-retry", host));
+      expect(q("update-confirm")?.textContent).toContain("Update to 1.8.0?");
+
+      next = pending("1.9.0");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+      });
+      expect(q("update-confirm")).toBeNull();
+      expect(q("update-status", host)?.dataset.state).toBe("ready");
+      expect(text()).toContain("Version 1.9.0 is ready");
+      expect(document.activeElement).toBe(q("update-restart", host));
+    });
+  });
+
   describe("the question to restart belongs to the offer it was asked about, and goes with it (CodeRabbit on #478)", () => {
     /** The watcher asks again at once when the channel changes: the way to make a check in a test. */
     const recheck = () =>

@@ -17,7 +17,7 @@ import { getSessions } from "../sessions/sessions";
 import { sessionMode } from "../sessions/agents";
 import { runningLine, UpdateConfirm } from "../sidebar/UpdateConfirm";
 import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
-import { installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
+import { dismissFailedUpdate, installUpdate, UPDATED_FOR_MS, useUpdates, type UpdateView } from "../sidebar/updateState";
 import type { PendingUpdate } from "../sidebar/updater";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
@@ -59,8 +59,12 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
   const [later, setLater] = useState(false);
   /** The button that asked (Restart to update, or Retry): the keyboard goes back to it when the question is cancelled. */
   const asker = useRef<HTMLButtonElement>(null);
+  /** The status row container, used to keep keyboard focus inside the Settings dialog if dismissing leaves no button behind. */
+  const statusBox = useRef<HTMLDivElement>(null);
   /** Cancel and Esc give the keyboard back to the button once the confirm and its focus trap are gone. */
   const refocus = useRef(false);
+  /** Dismissing a failed update unmounts the Dismiss button and needs to hand focus to Restart or the Settings dialog. */
+  const dismissed = useRef(false);
   useEffect(() => {
     if (asking || !refocus.current) return;
     refocus.current = false;
@@ -74,6 +78,17 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
     setAskedFor(null);
     if (offered !== null) asker.current?.focus();
   }, [askedFor, offered]);
+  // Dismissing a failed state unmounts the Dismiss button: move focus to Restart when the release is still on offer,
+  // or back to the Settings dialog when nothing is offered, so the keyboard does not land on document.body outside the trap.
+  useEffect(() => {
+    if (!dismissed.current || state.kind === "failed") return;
+    dismissed.current = false;
+    if (asker.current) {
+      asker.current.focus();
+      return;
+    }
+    statusBox.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
+  }, [state.kind]);
 
   /** The confirm that stands before an install, for a ready version and for a failed try alike (the side menu's button asks both ways, so
    *  Retry is no way round it: CodeRabbit on #478). It names the sessions that are running and what becomes of them, and installs only on
@@ -97,7 +112,7 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
   };
   /** The one row, named by `kind` for the browser specs; a polite live region unless it is an alert, or a download (null). */
   const row = (kind: string, children: ReactNode, live: "status" | "alert" | null = "status") => (
-    <div role={live ?? undefined} data-testid="update-status" data-state={kind}>
+    <div ref={statusBox} role={live ?? undefined} data-testid="update-status" data-state={kind}>
       {children}
     </div>
   );
@@ -127,9 +142,23 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
       "failed",
       <>
         <Row title={t("upd.downloadFailed")} hint={state.error}>
-          <button ref={asker} type="button" className="st-btn" onClick={() => setAskedFor(update.version)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-retry">
-            {t("upd.retry")}
-          </button>
+          <span className="st-pair">
+            <button ref={asker} type="button" className="st-btn" onClick={() => setAskedFor(update.version)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-retry">
+              {t("upd.retry")}
+            </button>
+            <button
+              type="button"
+              className="st-btn"
+              onClick={() => {
+                dismissed.current = true;
+                setAskedFor(null);
+                dismissFailedUpdate();
+              }}
+              data-testid="update-dismiss"
+            >
+              {t("upd.dismiss")}
+            </button>
+          </span>
         </Row>
         {asking && confirm(update)}
       </>,
