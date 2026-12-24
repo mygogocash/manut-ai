@@ -93,7 +93,7 @@ export const ja: OwnerStrings = {
   loadErrorTitle: "リクエストを読み込めませんでした",
   loadErrorBody: "インターネット接続を確認して、もう一度お試しください。",
   tryAgain: "もう一度試す",
-  checkRecipient: "送信前に宛先を確認してください",
+  checkRecipient: (customer, kind) => `送信前に宛先を確認してください: ${customer} (${kind})`,
   twoStepConfirm: "2段階で確認",
   holdToConfirm: "長押しで承認",
   holdingLabel: "そのまま長押し…",

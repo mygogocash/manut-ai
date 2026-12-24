@@ -21,7 +21,7 @@ describe("ApprovePage accessible two-step and hold confirmation (#1152)", () => 
     expect(await screen.findByTestId("approve-check-recipient")).toBeTruthy();
     expect(screen.getByTestId("approve-check-recipient").textContent).toContain("ตรวจผู้รับก่อนส่ง");
     expect(screen.getByTestId("approve-two-step-summary").textContent).toContain("ยืนยันแบบสองขั้น");
-    expect(s.checkRecipient).toBe("ตรวจผู้รับก่อนส่ง");
+    expect(s.checkRecipient("คุณเมย์", s.kindLineReply)).toBe(`ตรวจผู้รับก่อนส่ง: คุณเมย์ (${s.kindLineReply})`);
     expect(s.twoStepConfirm).toBe("ยืนยันแบบสองขั้น");
 
     // Expand the accessible confirmation panel.
@@ -114,5 +114,61 @@ describe("ApprovePage accessible two-step and hold confirmation (#1152)", () => 
     expect(stages.textContent).toContain("สถานะการอ่าน: ไม่มีการรายงาน");
     expect(decide).not.toHaveBeenCalled();
     expect(getApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders status-check failures on the unknown card and keeps retry enabled", async () => {
+    let reads = 0;
+    const getApproval = vi.fn(() => {
+      if (reads++ === 0) return Promise.resolve(sampleView({ state: "unknown" }));
+      return Promise.reject(new Error("network down"));
+    });
+
+    renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />, stubApi({ getApproval }));
+
+    const checkBtn = await screen.findByTestId("approve-check-status");
+    fireEvent.click(checkBtn);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBeTruthy();
+    expect(screen.getByTestId("approve-check-status").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("discards stale status-check responses after a decision starts", async () => {
+    let resolveStale!: (view: ReturnType<typeof sampleView>) => void;
+    const decide = vi.fn(() => Promise.resolve(sampleView({ state: "dispatching" })));
+    let step = 0;
+    const apiGet = vi.fn(() => {
+      step += 1;
+      if (step === 1) return Promise.resolve(sampleView({ state: "proposed" }));
+      if (step === 2) return Promise.reject(new Error("network down"));
+      return new Promise<ReturnType<typeof sampleView>>((resolve) => {
+        resolveStale = resolve;
+      });
+    });
+    let decideCount = 0;
+    const apiDecide = vi.fn(() => {
+      decideCount += 1;
+      if (decideCount === 1) return Promise.reject(new Error("timeout"));
+      return decide();
+    });
+
+    renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />, stubApi({ getApproval: apiGet, decide: apiDecide }));
+    const approveBtn = await screen.findByRole("button", { name: ownerStrings("en").approve });
+    fireEvent.click(approveBtn);
+
+    const checkBtn = await screen.findByTestId("approve-check-status");
+    fireEvent.click(checkBtn);
+
+    // Approve again while the status check is still in flight; the later stale proposed snapshot must be ignored.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: ownerStrings("en").approve }));
+    });
+    expect(await screen.findByText(ownerStrings("en").sendingTag)).toBeTruthy();
+
+    await act(async () => {
+      resolveStale(sampleView({ state: "proposed" }));
+    });
+    expect(screen.getByText(ownerStrings("en").sendingTag)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: ownerStrings("en").approve })).toBeNull();
   });
 });

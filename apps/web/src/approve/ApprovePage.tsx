@@ -47,9 +47,14 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
   // The first press wins. State updates land after a render, so a second tap in the same moment would still
   // see enabled buttons; this ref closes that gap synchronously.
   const inFlight = useRef(false);
+  // Invalidates in-flight read-only status checks when a decision begins, the link token changes, or the page unmounts,
+  // so a late read can never replace a completed decision or a different request.
+  const statusGen = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    statusGen.current += 1;
+    setCheckingStatus(false);
     setPhase("loading");
     api.getApproval(token).then(
       (next) => {
@@ -63,6 +68,7 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
     );
     return () => {
       cancelled = true;
+      statusGen.current += 1;
     };
   }, [api, token, loadAttempt]);
 
@@ -145,22 +151,27 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
 
   async function checkStatus(): Promise<void> {
     if (checkingStatus || !online) return;
+    const gen = ++statusGen.current;
     setCheckingStatus(true);
     try {
       const next = await api.getApproval(token);
+      if (statusGen.current !== gen) return;
       setView(next);
       if (next.state !== "proposed") setError(null);
     } catch (err) {
+      if (statusGen.current !== gen) return;
       if (err instanceof ApiError && err.status === 410) setPhase("linkExpired");
       else if (err instanceof ApiError && err.status === 404) setPhase("invalid");
       else setError(s.decisionUnclear);
     } finally {
-      setCheckingStatus(false);
+      if (statusGen.current === gen) setCheckingStatus(false);
     }
   }
 
   async function answer(approve: boolean): Promise<void> {
     if (inFlight.current || !view) return;
+    statusGen.current += 1;
+    setCheckingStatus(false);
     if (approve && view.needsConsent) {
       setError(null);
       setStep("consent");
@@ -179,6 +190,8 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
 
   async function allowAndSend(): Promise<void> {
     if (inFlight.current || !view) return;
+    statusGen.current += 1;
+    setCheckingStatus(false);
     inFlight.current = true;
     setBusy("consent");
     setError(null);
@@ -514,6 +527,11 @@ function viewCard(
             <Asker s={s} view={view} face="stuck" />
             {reply}
             {byHelper}
+            {ask.error && (
+              <div className="banner err" role="alert">
+                <span className="grow">{ask.error}</span>
+              </div>
+            )}
             {onCheckStatus && (
               <LinkActions>
                 <a
@@ -567,7 +585,7 @@ function AskCard({
     <LinkCard title={s.consequence(view.customerName)} shop={view.shopName} tag={<span className="tag">{s.kindLineReply}</span>}>
       <Asker s={s} view={view} face="ask" />
       <p id={checkId} className="hint" style={{ margin: 0 }} data-testid="approve-check-recipient">
-        {`${s.checkRecipient}: ${view.customerName} (${s.kindLineReply})`}
+        {s.checkRecipient(view.customerName, s.kindLineReply)}
       </p>
       <CustomerQuote s={s} view={view} />
       <ReplyQuote label={s.replyLabel(view.memberName)} text={view.replyText} />
