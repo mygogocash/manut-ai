@@ -252,8 +252,9 @@ The API side is `apps/api/src/approvals.ts` (docs/pilot-api.md, "Approvals for a
 - **The message, apart from the action.** The card draws a reply or a message as words to a person (item 380b), from the ask's own fields:
   `copy_text` (or `words`, where the runtime can change them), never cut out of `command`. `how` says how the words go ("Send on LINE") over
   them, from the action's operation; an ask that carries none has its whole `command` there. `amount_satang` is the sum a payment's button
-  names: a whole number of satang above zero, up to `Number.MAX_SAFE_INTEGER`. Any other value is left out, and the button says Pay
-  alone. No runtime sends one: neither the API's records nor Practice's carry a sum of their own.
+  names: a whole number of satang above zero, up to `Number.MAX_SAFE_INTEGER`. Any other value is left out, and the button says
+  Approve, as it does for a refund and a changed order, which are `money` too and carry none. No runtime sends one: neither the API's
+  records nor Practice's carry a sum of their own.
 - **The revision the person saw.** An ask's id is `<requestId>@<revision>`. The store keeps one card per id, so a
   request revised since is a new card, and the old one closes with "It changed since you saw it. Answer the new
   version". An answer always names the revision in its card's id, never a later one the person has not seen.

@@ -76,12 +76,12 @@ describe("langOf", () => {
 });
 
 describe("actText", () => {
-  const SAYS: Record<Lang, { send: string; post: string; pay: string; paySum: string; approve: string }> = {
-    en: { send: "Send it", post: "Post it", pay: "Pay", paySum: "Pay ฿1,480.00", approve: "Approve" },
-    th: { send: "ส่งเลย", post: "โพสต์เลย", pay: "จ่ายเลย", paySum: "จ่าย ฿1,480.00", approve: "อนุมัติ" },
-    ja: { send: "送信する", post: "投稿する", pay: "支払う", paySum: "฿1,480.00 を支払う", approve: "承認" },
-    ko: { send: "보내기", post: "올리기", pay: "결제하기", paySum: "฿1,480.00 결제하기", approve: "승인" },
-    zh: { send: "发送", post: "发布", pay: "付款", paySum: "付款 ฿1,480.00", approve: "批准" },
+  const SAYS: Record<Lang, { send: string; post: string; paySum: string; approve: string }> = {
+    en: { send: "Send it", post: "Post it", paySum: "Pay ฿1,480.00", approve: "Approve" },
+    th: { send: "ส่งเลย", post: "โพสต์เลย", paySum: "จ่าย ฿1,480.00", approve: "อนุมัติ" },
+    ja: { send: "送信する", post: "投稿する", paySum: "฿1,480.00 を支払う", approve: "承認" },
+    ko: { send: "보내기", post: "올리기", paySum: "฿1,480.00 결제하기", approve: "승인" },
+    zh: { send: "发送", post: "发布", paySum: "付款 ฿1,480.00", approve: "批准" },
   };
 
   it.each(LANGS)("names what a yes does, by the ask's kind (%s)", (lang) => {
@@ -92,8 +92,9 @@ describe("actText", () => {
     // words with no kind are the words the member would send (lib/protocol.ts)
     expect(actText(ask({ words: "Yes.", revision: 1 }))).toBe(say.send);
     expect(actText(ask({ approvalKind: "public_post" }))).toBe(say.post);
-    expect(actText(ask({ approvalKind: "money" }))).toBe(say.pay);
     expect(actText(ask({ approvalKind: "money", amountSatang: 148_000 }))).toBe(say.paySum);
+    // without a sum nothing says that it pays: a refund and a changed order are money too (approval-core)
+    expect(actText(ask({ approvalKind: "money", command: "Refund ฿120 for order RP-118" }))).toBe(say.approve);
     expect(actText(ask({ approvalKind: "command" }))).toBe(say.approve);
     // it tells a customer that their payment arrived (approval-core), and pays nobody
     expect(actText(ask({ approvalKind: "payment_confirmation", amountSatang: 148_000 }))).toBe(say.approve);

@@ -44,11 +44,12 @@ export function shownMessage(words: string): ShownMessage {
   return { text, key: masked.unmasked || masked.text !== text, hidden: text !== words };
 }
 
-const ACT: Partial<Record<string, Key>> = { reply: "card.sendIt", message: "card.sendIt", public_post: "card.postIt", money: "card.pay" };
+const ACT: Partial<Record<string, Key>> = { reply: "card.sendIt", message: "card.sendIt", public_post: "card.postIt" };
 
-/** What the main button does, in words: Send it, Post it, Pay with the exact sum when the ask carries one. An ask with words and no kind
- *  sends them. A command keeps "Approve", and so does a payment confirmation, which tells a customer that their payment arrived
- *  (approval-core) and pays nobody. */
+/** What the main button does, in words: Send it, Post it, or Pay with the exact sum when the ask carries one. An ask with words and no
+ *  kind sends them. Where the ask does not say what its act is the button keeps "Approve", so it is never false: money without a sum can
+ *  be a refund or a changed order (approval-core's `money`), a payment confirmation tells a customer that their payment arrived and pays
+ *  nobody, and a command changes the workspace's own records. */
 export function actText(item: ApprovalItem): string {
   if (item.approvalKind === "money" && item.amountSatang !== undefined) return t("card.payAmount", { amount: formatMoney(item.amountSatang, { always: true }) });
   return t(item.approvalKind === undefined ? "card.sendIt" : (ACT[item.approvalKind] ?? "card.allowOnce"));

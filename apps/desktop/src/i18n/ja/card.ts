@@ -28,7 +28,6 @@ export const card: Record<keyof typeof en, string> = {
   // the card of an ask of Manut or a team member: what its main button does, the message, and its menu (item 380b)
   "card.sendIt": "送信する",
   "card.postIt": "投稿する",
-  "card.pay": "支払う",
   "card.payAmount": "{amount} を支払う",
   "card.readAll": "全文を読む",
   "card.readFirst": "先に全文を読んでください",

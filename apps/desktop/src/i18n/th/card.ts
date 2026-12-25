@@ -24,7 +24,6 @@ export const card: Record<keyof typeof en, string> = {
   "card.cmdHidden": "คำสั่งนี้มีอักขระซ่อนอยู่ โดยแสดงแต่ละตัวเป็นเครื่องหมาย เช่น ⟨U+202E⟩",
   "card.sendIt": "ส่งเลย",
   "card.postIt": "โพสต์เลย",
-  "card.pay": "จ่ายเลย",
   "card.payAmount": "จ่าย {amount}",
   "card.readAll": "อ่านทั้งหมด",
   "card.readFirst": "อ่านให้ครบก่อน",
