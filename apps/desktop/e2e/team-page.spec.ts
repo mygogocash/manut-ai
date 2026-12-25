@@ -1408,6 +1408,8 @@ test.describe("A member's own page and Add a member from the command menu (item 
   });
 
   test("the member's page fits a phone's width: nothing runs past its edge, and Message stays inside it (item 359)", async ({ page }) => {
+    // The page is measured, not the side menu: a menu of 196px leaves the page the 194px it was first checked at (item 381b).
+    await page.addInitScript(() => localStorage.setItem("manut.side.width", "196"));
     await page.setViewportSize({ width: 390, height: 844 });
     await withPim(page);
     await page.getByTestId("team-pim").click();
