@@ -564,8 +564,10 @@ export function needsYouRows(
 }
 
 /** The Working now rows: the listed members at work, each opening that member's chat, which is their page. `list` is the runtime's jobs
- *  and how the read of them stands (jobList.ts). */
-export function workingRows(s: AppState & Actions, nowMs: number, list?: Pick<JobList, "jobs" | "read">): WorkingRow[] {
+ *  and how the read of them stands (jobList.ts). `live` is false while the connection is gone or a kept copy is on show: who works at this
+ *  moment is not known then, so nobody is listed (item 381a). */
+export function workingRows(s: AppState & Actions, nowMs: number, list?: Pick<JobList, "jobs" | "read">, live = true): WorkingRow[] {
+  if (!live) return [];
   return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s), s.shops.current, list?.jobs, list?.read).map((w) => ({
     name: w.name,
     displayName: w.displayName,
@@ -805,7 +807,7 @@ export function HomePage() {
         rememberHomeFocus(currentShopId, "home-review-route");
         s.openPage("needs");
       }}
-      working={workingRows(s, now, jobList)}
+      working={workingRows(s, now, jobList, !offline && !conn.trouble)}
       onSeeTeam={() => s.openPage("team")}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}

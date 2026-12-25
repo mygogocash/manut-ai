@@ -16,7 +16,7 @@
 // menu.ts decides which row is lit. `SideMenu` draws whatever it is given, so tests can draw any state, and `Sidebar` feeds it
 // from the app's store.
 import { LaterWatcher } from "../chat/box/LaterRows";
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 // sidebar.css still styles what the menu's foot carries (the disk chip, the update control), the usage meters the Code
 // page shows, and .vh, and sessions.css styles the terminal view and the Code page's list.
 import "./sidebar.css";
@@ -227,15 +227,16 @@ export function SideMenu({
       </div>
       <div className="sb-links">{TOP_ROWS.map(row)}</div>
       <div className="sb-chats" data-testid="menu-chats">
-        {/* the code mode is about the lanes, so there they come first */}
-        {!showLanes && team}
+        {/* the code mode is about the lanes, so there they come first. The key keeps the team one list in both places: what the person
+            unfolded in it, and the keyboard, go with it */}
+        {!showLanes && <Fragment key="team">{team}</Fragment>}
         {!showLanes && !loading && recent.length === 0 && working.length === 0 && (
           <div className="sb-h" id="menu-recents-h">
             {t("menu.recents")}
           </div>
         )}
         {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
-        {showLanes && team}
+        {showLanes && <Fragment key="team">{team}</Fragment>}
         {machines}
       </div>
       <div className="sb-foot">

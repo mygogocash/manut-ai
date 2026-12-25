@@ -21,13 +21,13 @@ export type MemberStatus = "paused" | "needs" | "offline" | "checking" | "workin
  *
  *  Free says that nothing of theirs runs and nothing failed, so it waits for the jobs to say so (item 381a): `read` is how the read
  *  of them stands. While the first is on its way the member is Checking, and when it failed the status is `unread` ("Couldn't check").
- *  The jobs an earlier read left say how things stood then, so they are not heard. A caller that knows nothing of the jobs leaves
- *  both out and is told what the chat and the asks say. */
+ *  The jobs an earlier read left say how things stood then, so they are not heard, and neither are the ones Show older read (`older`).
+ *  A caller that knows nothing of the jobs leaves both out and is told what the chat and the asks say. */
 export function memberStatus(
   bot: Pick<Bot, "status" | "running" | "paused"> & Partial<Pick<Bot, "is_default">>,
   chat: Pick<Chat, "turn" | "lastTurn"> | undefined,
   asks: number,
-  jobs: readonly Pick<JobRow, "stage" | "at">[] = [],
+  jobs: readonly Pick<JobRow, "stage" | "at" | "older">[] = [],
   read: JobsRead = "ready",
 ): MemberStatus {
   if (bot.paused) return "paused";
@@ -35,13 +35,15 @@ export function memberStatus(
   if (bot.status === "offline") return "offline";
   if (bot.status === "starting") return "checking";
   const known = read === "ready" ? jobs : [];
-  if (bot.running || chat?.turn || (!bot.is_default && known.some((j) => j.stage === "working"))) return "working";
+  if (bot.running || chat?.turn || (!bot.is_default && runningJobOf(known))) return "working";
   if (chat?.lastTurn?.outcome === "error" || failedJobOf(known) !== null) return "stuck";
   return read === "loading" ? "checking" : read === "failed" ? "unread" : "idle";
 }
 
-/** The newest of a member's jobs that runs, whose title says what they do while their turn says nothing; undefined when none runs. */
-export const runningJobOf = <T extends Pick<JobRow, "stage" | "at">>(jobs: readonly T[]): T | undefined => jobs.filter((j) => j.stage === "working").sort((a, b) => b.at - a.at)[0];
+/** The newest of a member's jobs that runs, whose title says what they do while their turn says nothing; undefined when none runs. One that
+ *  Show older read ran when it was read, and may have ended since. */
+export const runningJobOf = <T extends Pick<JobRow, "stage" | "at" | "older">>(jobs: readonly T[]): T | undefined =>
+  jobs.filter((j) => j.stage === "working" && !j.older).sort((a, b) => b.at - a.at)[0];
 
 /** The member whose ask it is: the one it says is asking, as the live service raises every request in Manut's chat (item 381a), else the
  *  one whose main chat, thread or folder chat (`fold:<member>:<id>`) it waits in. */

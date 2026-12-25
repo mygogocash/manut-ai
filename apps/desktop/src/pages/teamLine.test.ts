@@ -22,6 +22,8 @@ describe("what a member is doing", () => {
     const running = job({ id: "j1", title: "Captions for the pre-order page", stage: "working", at: 3_000 });
     expect(teamLine({ ...base, status: "working", jobs: [job({ id: "j0", stage: "sent", at: 9_000 }), running] })).toEqual({ kind: "doing", text: "Captions for the pre-order page", since: null });
     expect(teamLine({ ...base, status: "working", turn: { status: "", startedAt: 7_000 } })).toEqual({ kind: "doing", text: "", since: 7_000 });
+    // a job Show older read is as it was then, so it does not name what they do now
+    expect(teamLine({ ...base, status: "working", jobs: [{ ...running, older: true }] })).toEqual({ kind: "doing", text: "", since: null });
   });
 });
 
@@ -40,9 +42,27 @@ describe("what waits for a member", () => {
     expect(line.text).not.toContain("\u202e");
     expect(line.text).toContain("Send on LI");
   });
+
+  // CodeRabbit on #1308: these rows are in the menu of every page, so what the card masks they mask too.
+  it("shows no password or key that the card would mask, in how the words go, in a title or in a question", () => {
+    const item = (over: object): Ask => ({ ...ask("d", 400, ""), item: { ...ask("d", 400, "").item, ...over } });
+    const text = (over: object) => (teamLine({ ...base, status: "needs", asks: [item(over)] }) as Extract<TeamLine, { kind: "asks" }>).text;
+    expect(text({ how: "Sign in with password=hunter2" })).toBe("Sign in with password=••••");
+    expect(text({ title: "Use password=hunter2 to sign in?" })).toBe("Use password=•••• to sign in?");
+    expect(text({ kind: "clarify", question: "Is password=hunter2 still right?" })).toBe("Is password=•••• still right?");
+  });
 });
 
 describe("why a member is not at work", () => {
+  it("shows no password or key in the reason, not even one the cut would leave half of (CodeRabbit on #1308)", () => {
+    const line = (error: string) => (teamLine({ ...base, status: "stuck", error }) as Extract<TeamLine, { kind: "stuck" }>).reason;
+    expect(line("Refused: password=hunter2")).toBe("Refused: password=••••");
+    // a password in an address is known by the @ after it, so one that was cut first would stand there half
+    const address = `${"x".repeat(116)} postgres://admin:hunter2@db.example/shop`;
+    expect(address.slice(0, 139)).toMatch(/admin:hunte$/);
+    expect(line(address)).toBe(`${"x".repeat(116)} postgres://admin:••••@…`);
+  });
+
   it("is when Pause everyone began, or only that they are paused when the runtime did not say", () => {
     expect(teamLine({ ...base, status: "paused", pausedSince: 4_000 })).toEqual({ kind: "paused", since: 4_000 });
     expect(teamLine({ ...base, status: "paused" })).toEqual({ kind: "paused", since: null });

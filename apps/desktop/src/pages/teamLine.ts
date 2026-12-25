@@ -5,7 +5,7 @@
 // say gives less to say, and the row then says less.
 import { t } from "../i18n";
 import type { JobRow, JobStage } from "../runtime/mission";
-import { revealHidden } from "../lib/secrets";
+import { maskSecrets, revealHidden } from "../lib/secrets";
 import { askText, WORKING, type Ask, type Turn } from "../state/store";
 import { elapsed } from "./home";
 import { whenText } from "./job";
@@ -32,10 +32,11 @@ const FINISHED: ReadonlySet<JobStage> = new Set<JobStage>(["sent", "checked", "f
 const REASON_MAX = 140;
 
 /** The first line of an error, trimmed and cut with an ellipsis when it is long. A member's page cuts a failed step's words the same way
- *  (memberWhy.ts), so its reason and its tile's are one length. */
+ *  (memberWhy.ts), so its reason and its tile's are one length. A password or a key in it is masked first: the cut could leave half of one,
+ *  which nothing would know for a key any more. */
 export function reasonOf(error: string | undefined): string {
   const first =
-    (error ?? "")
+    maskSecrets(error ?? "")
       .split("\n")
       .map((l) => l.trim())
       .find(Boolean) ?? "";
@@ -43,8 +44,9 @@ export function reasonOf(error: string | undefined): string {
 }
 
 /** What an ask is, in as few words as it has: how its words go out ("Send on LINE"), which is also the first line of its card, else the
- *  store's one-line words. The message itself is the card's to show, whole, where it is answered (item 381a). */
-export const askLine = (item: Ask["item"]): string => (item.kind === "approval" && item.how ? revealHidden(item.how) : askText(item));
+ *  store's one-line words. The message itself is the card's to show, whole, where it is answered (item 381a). The line is on every page, in
+ *  the side menu, so what the card masks is masked here too. */
+export const askLine = (item: Ask["item"]): string => (item.kind === "approval" && item.how ? revealHidden(maskSecrets(item.how)) : maskSecrets(askText(item)));
 
 /** What a member's row says under their name, or null when the status already says all there is (a member the runtime
  *  cannot reach, or whose status is not known yet or could not be read). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),

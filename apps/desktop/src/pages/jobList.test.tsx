@@ -115,6 +115,22 @@ describe("the jobs of the workspace shown", () => {
     expect(shown).toMatchObject({ jobs: [], read: "ready" });
   });
 
+  it("say that a try is on its way until it was answered, by it or by the read that took its place (CodeRabbit on #1308)", async () => {
+    await draw();
+    await reads()[0].fail("internal");
+    expect(shown).toMatchObject({ read: "failed", trying: false });
+    act(() => shown.reload());
+    expect(shown).toMatchObject({ read: "failed", trying: true });
+    await reads()[1].fail("internal");
+    expect(shown).toMatchObject({ read: "failed", trying: false });
+    act(() => shown.reload());
+    await membersChange();
+    await reads()[2].answer({ jobs: [job("late")] });
+    expect(shown).toMatchObject({ jobs: [], read: "failed", trying: true });
+    await reads()[3].answer({ jobs: [job("a1")] });
+    expect(shown).toMatchObject({ jobs: [job("a1")], read: "ready", trying: false });
+  });
+
   it("say a first read that failed has failed, with nothing listed", async () => {
     await draw();
     await reads()[0].fail("unavailable");

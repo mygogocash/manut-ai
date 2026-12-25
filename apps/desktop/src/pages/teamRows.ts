@@ -72,7 +72,7 @@ export function rowAt(i: {
   status: MemberStatus;
   line: TeamLine | null;
   asks: readonly Ask[];
-  jobs: readonly Pick<JobRow, "stage" | "at">[];
+  jobs: readonly Pick<JobRow, "stage" | "at" | "older">[];
   chat: Pick<Chat, "messages" | "lastTurn"> | undefined;
 }): number | null {
   switch (i.status) {

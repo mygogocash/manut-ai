@@ -47,6 +47,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.team.look": "確認が必要：{why}",
   "menu.team.now": "いま",
   "menu.team.more": "マイチームをさらに {n} 件表示",
+  "menu.team.jobsFailed": "チームの作業状況を確認できませんでした",
   // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
   "menu.wsLabel": "ワークスペース: {name}",
   "menu.wsNew": "新しいワークスペース…",

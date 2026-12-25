@@ -2,7 +2,7 @@
 // order and the fold, and which row is lit. The first two tests are the item's own: a member who asks shows the words and the amber dot,
 // and a read that failed says so and never "Free".
 import { afterEach, describe, expect, it } from "vitest";
-import { LANGS, setLang } from "../i18n";
+import { LANGS, setLang, t } from "../i18n";
 import type { MemberStatus } from "../pages/team";
 import type { TeamRow } from "../pages/teamRows";
 import { litRow, TEAM_ROWS, teamMenu, type TeamMenuInput, type TeamMenuRow } from "./teamMenu";
@@ -94,6 +94,14 @@ describe("a member's row", () => {
   it("claims nothing of this moment while the rows are only the last known", () => {
     const row = ton({ status: "working", line: { kind: "doing", text: "Sorting receipts", since: NOW }, at: null }, { live: false });
     expect(row).toMatchObject({ line: "Sorting receipts", time: null, dot: "work", moving: false, face: null });
+    // with no words for the work it says that they work, and never that they do now (CodeRabbit on #1308)
+    for (const lang of LANGS) {
+      setLang(lang);
+      const quiet = (live: boolean) => ton({ status: "working", line: { kind: "doing", text: "", since: null } }, { live }).line;
+      expect([quiet(true), quiet(false)], lang).toEqual([t("team.line.working"), t("team.s.working")]);
+    }
+    setLang("en");
+    expect(ton({ status: "working", line: { kind: "doing", text: "", since: null } }, { live: false })).toMatchObject({ line: "Working", label: "Ton, Invoices, Working" });
     // what waited then waits still, and its time is a time of the clock
     expect(ton({ status: "needs", line: { kind: "asks", text: "Send on LINE", more: 0 }, at: at(14, 2) }, { live: false })).toMatchObject({ time: "14:02", dot: "wait", face: "ask" });
   });

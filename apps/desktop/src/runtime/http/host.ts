@@ -104,7 +104,7 @@ import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, read
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import type { FetchedOperationStatus } from "../../chat/cards/reconcileOp";
-import { activityOf, jobOf, jobRows, newestJobs, operationStatusOf, redoRefusal, teamStateOf } from "./work";
+import { activityOf, jobOf, jobRows, jobsTold, operationStatusOf, redoRefusal, teamStateOf } from "./work";
 import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 import { decodeNext, JOBS_NEXT_PATH, nextBody, nextWords, type NextBody } from "./next";
@@ -330,11 +330,11 @@ const scheduleSig = (s: ShopSnapshot) => {
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
  *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
- *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). Each
- *  one's newest job is in it as well, since My team and the side menu say what came of it: a job that fails between two reads changes no
- *  one's work, and the member who needs a look must not read Free until something else moves (item 381a). */
+ *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). The
+ *  jobs of the newest read are in it as well, since My team and the side menu say from them who works, at what, and who needs a look
+ *  (item 381a). A job that fails, and an older one that stops while a newer one stands still, may change nobody's `running`. */
 const teamSig = (s: ShopSnapshot | null) =>
-  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]), s ? newestJobs(s) : []]);
+  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]), s ? jobsTold(s) : []]);
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
