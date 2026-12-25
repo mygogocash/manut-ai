@@ -106,7 +106,7 @@ test("a deep link to a developer page opens the hood with that page chosen: the 
   await expect(page.getByTestId("settings-nav-artifacts")).toHaveAttribute("aria-current", "page");
 });
 
-test("the text is on the scale, groups are grey bands in sentence case, and rows, buttons and fields keep the rhythm", async ({ page }) => {
+test("the text is on the scale, groups are quiet headings over bordered cards in sentence case, and rows, buttons and fields keep the rhythm", async ({ page }) => {
   await fresh(page);
   await settings(page);
   const view = page.getByTestId("settings-view");
@@ -123,11 +123,12 @@ test("the text is on the scale, groups are grey bands in sentence case, and rows
     const css = (sel: string) => getComputedStyle(root.querySelector(sel)!);
     const heights = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)].map((e) => Math.round(e.getBoundingClientRect().height));
     const band = css(".st-gh");
+    const grp = css(".st-grp");
     return {
       small,
       band: { transform: band.textTransform, spacing: band.letterSpacing, weight: band.fontWeight, size: band.fontSize, height: Math.round(root.querySelector(".st-gh")!.getBoundingClientRect().height) },
       bandBg: band.backgroundColor,
-      pageBg: getComputedStyle(root).backgroundColor,
+      grpBorderWidth: grp.borderTopWidth,
       rows: heights(".st-row"),
       buttons: heights(".st-btn"),
       fields: heights("input.dev-in"),
@@ -136,8 +137,9 @@ test("the text is on the scale, groups are grey bands in sentence case, and rows
     };
   });
   expect(look.small).toEqual([]);
-  expect(look.band).toEqual({ transform: "none", spacing: "normal", weight: "600", size: "13px", height: 32 });
-  expect(look.bandBg).not.toBe(look.pageBg);
+  expect(look.band).toEqual({ transform: "none", spacing: "normal", weight: "600", size: "12.5px", height: 24 });
+  expect(look.bandBg).toBe("rgba(0, 0, 0, 0)");
+  expect(look.grpBorderWidth).toBe("1px");
   expect(Math.min(...look.rows)).toBeGreaterThanOrEqual(44);
   expect(look.buttons.length).toBeGreaterThan(0);
   for (const h of look.buttons) expect(h).toBe(34);

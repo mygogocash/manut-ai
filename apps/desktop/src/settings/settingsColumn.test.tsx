@@ -258,11 +258,12 @@ describe("Settings' stylesheets", () => {
     }
   });
 
-  it("draws a group's name on a page as a grey band in sentence case, weight 600", () => {
-    expect(decl(".st-gh", "background")).toBe("var(--aui-subtle)");
+  it("draws a group's name on a page as a quiet borderless heading in sentence case, weight 600", () => {
+    expect(decl(".st-gh", "background")).toBe("transparent");
     expect(decl(".st-gh", "font-weight")).toBe("600");
-    expect(decl(".st-gh", "font-size")).toBe("var(--fs-13)");
-    expect(decl(".st-gh", "min-height")).toBe("32px");
+    expect(decl(".st-gh", "font-size")).toBe("var(--fs-12-5)");
+    expect(decl(".st-gh", "min-height")).toBe("24px");
+    expect(decl(".st-gh", "padding")).toBe("0 10px");
   });
 
   it("draws a group's name in the window's list as small quiet words, weight 600, with no band behind them (item 326)", () => {
@@ -273,7 +274,7 @@ describe("Settings' stylesheets", () => {
     expect(decl(".st-gl", "text-transform")).toBeUndefined();
   });
 
-  it("keeps the rhythm: rows 44, buttons 34, fields 40, text 696 at most, body 14, 24 between groups", () => {
+  it("keeps the rhythm: rows 44, buttons 34, fields 40, text 696 at most, body 14, 22 above each group", () => {
     expect(decl(".st-row", "min-height")).toBe("44px");
     expect(decl(".st-btn", "min-height")).toBe("34px");
     // the search field at the list's head (item 167i) is a field like the others
@@ -282,9 +283,9 @@ describe("Settings' stylesheets", () => {
     expect(decl(".st-page.st-wide", "max-width")).toBe("696px");
     expect(decl(".st", "font-size")).toBe("var(--fs-14)");
     expect(decl(".st-k b", "font-size")).toBe("var(--fs-14)");
-    expect(decl(".st-gh", "margin")).toBe("24px 0 8px");
-    // a group is held together by its band and space, not a box
-    expect(decl(".st-grp", "border")).toBeUndefined();
+    expect(decl(".st-gh", "margin")).toBe("22px 0 8px");
+    // each group sits in a bordered rounded surface card
+    expect(decl(".st-grp", "border")).toBe("1px solid var(--line)");
   });
 
   it("gives the Appearance preview's chip the colour that sits on the accent, so dark is not white on near-white", () => {

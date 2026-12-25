@@ -1176,6 +1176,7 @@
   border-color: var(--line-strong);
 }
 .composer:has(> textarea:focus-visible, .cm-field > textarea:focus-visible) {
+  border-color: var(--focus);
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

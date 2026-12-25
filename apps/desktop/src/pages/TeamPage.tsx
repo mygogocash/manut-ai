@@ -394,6 +394,7 @@ export function TeamView({
   onRetry,
   add: addIn,
   people,
+  characters,
 }: {
   members: TeamRow[];
   /** the member just added to the team: its face waves once, while it has nothing else to show (item 322) */
@@ -407,6 +408,8 @@ export function TeamView({
   add?: TeamAddProps;
   /** the People section under the tiles (TeamPeople.tsx); none for a person who only helps */
   people?: ReactNode;
+  /** custom characters roster rendered inside the centered page column */
+  characters?: ReactNode;
   /** how reading the team stands (teamTiles.ts `teamLoad`) */
   load?: TeamLoad;
   /** when the team was last read (ms), for the offline line */
@@ -480,6 +483,7 @@ export function TeamView({
           {notice}
           {states}
           {helped && <OwnersOnly shop={helped} screen="team" icon={<MenuIcon row="team" />} onNeeds={onNeeds} />}
+          {characters}
         </div>
         <TeamSay rows={members} />
       </MenuPageFrame>
@@ -504,6 +508,7 @@ export function TeamView({
           {states}
           {state && paused && loadState !== "error" && loadState !== "loading" && <PauseSide p={pause} state={state} />}
           {people}
+          {characters}
         </div>
       </div>
       <TeamSay rows={members} />
@@ -1098,6 +1103,62 @@ function ShopTeam({ shop }: { shop: string | null }) {
     }
   }, [studioReq, characters, helped]);
 
+  const charactersSection = (
+    <section className="tc-sec" data-testid="team-characters-section">
+      <div className="tc-head">
+        <h2 className="tc-h">{t("char.section")}</h2>
+        {!helped && (
+          <Button kind="secondary" onClick={() => setStudio({ open: true, editing: null })} testId="team-char-new">
+            {t("char.new")}
+          </Button>
+        )}
+      </div>
+      {characters.length === 0 ? (
+        <p className="tc-empty">{t("char.empty")}</p>
+      ) : (
+        <div className="tc-grid">
+          {characters.map((c) => {
+            const active = activeCharacter?.id === c.id;
+            return (
+              <div
+                key={c.id}
+                className={`tc-card${active ? " tc-card-active" : ""}`}
+                data-testid={`team-char-card-${c.id}`}
+              >
+                <div className="tc-card-top">
+                  <DrawnFace look={lookOf(c.look)} size={36} label={c.name} />
+                  <div className="tc-card-meta">
+                    <div className="tc-card-name">{c.name}</div>
+                    <div className="tc-card-role">{c.role}</div>
+                  </div>
+                </div>
+                <div className="tc-card-acts">
+                  <Button
+                    kind="secondary"
+                    onClick={() => setStudio({ open: true, editing: c })}
+                    testId={`team-char-edit-${c.id}`}
+                  >
+                    {helped ? t("char.view") : t("char.edit")}
+                  </Button>
+                  <Button
+                    kind={active ? "quiet" : "primary"}
+                    onClick={() => {
+                      setActiveCharacterId(charShop, c.id);
+                      s.openManut();
+                    }}
+                    testId={`team-char-chat-${c.id}`}
+                  >
+                    {t("char.chatWith", { name: c.name })}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <>
       {viewedMember ? (
@@ -1116,101 +1177,40 @@ function ShopTeam({ shop }: { shop: string | null }) {
           {...(viewedMember.name === BUDDY && !helped ? { onEditCharacter: () => setStudio({ open: true, editing: activeCharacter ?? null }) } : {})}
         />
       ) : (
-        <>
-          <TeamView
-            members={rows}
-            nowMs={now}
-            menu={menu}
-            onMenu={setMenu}
-            error={error}
-            helped={helped}
-            joined={joined}
-            saved={saved}
-            load={loadState}
-            asOf={lastLive.current}
-            skeleton={skeleton}
-            onRetry={() => {
-              void s.reloadBots();
-              setReads((n) => n + 1);
-            }}
-            onNeeds={() => s.openPage("needs")}
-            {...(roster ? { roster } : {})}
-            {...(add ? { add } : {})}
-            people={helped ? undefined : <TeamPeople />}
-            pause={{
-              state,
-              ui,
-              nowMs: Date.now(),
-              nameOf: (bot) => memberName(s.bots, bot),
-              // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
-              onAsk: askPause,
-              onKeep: () => dispatch({ type: "keep" }),
-              onPause: () => void run(false),
-              onResume: () => void run(true),
-              onOpenJob: (id) => s.openJob(id),
-            }}
-          />
-          <section className="pane" data-testid="team-characters-section" style={{ marginTop: 16, paddingBottom: 24 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
-              <h2 style={{ margin: 0, fontSize: "var(--fs-16)", fontWeight: 600 }}>{t("char.section")}</h2>
-              {!helped && (
-                <Button kind="secondary" onClick={() => setStudio({ open: true, editing: null })} testId="team-char-new">
-                  {t("char.new")}
-                </Button>
-              )}
-            </div>
-            {characters.length === 0 ? (
-              <p className="hint" style={{ margin: 0 }}>{t("char.empty")}</p>
-            ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
-                {characters.map((c) => {
-                  const active = activeCharacter?.id === c.id;
-                  return (
-                    <div
-                      key={c.id}
-                      data-testid={`team-char-card-${c.id}`}
-                      style={{
-                        display: "grid",
-                        gap: 8,
-                        padding: 12,
-                        borderRadius: 12,
-                        border: active ? "1px solid var(--ink)" : "1px solid var(--line-soft)",
-                        background: "var(--raise)",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <DrawnFace look={lookOf(c.look)} size={36} label={c.name} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, fontSize: "var(--fs-14)" }}>{c.name}</div>
-                          <div style={{ color: "var(--muted)", fontSize: "var(--fs-12)" }}>{c.role}</div>
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <Button
-                          kind="secondary"
-                          onClick={() => setStudio({ open: true, editing: c })}
-                          testId={`team-char-edit-${c.id}`}
-                        >
-                          {helped ? t("char.view") : t("char.edit")}
-                        </Button>
-                        <Button
-                          kind={active ? "quiet" : "primary"}
-                          onClick={() => {
-                            setActiveCharacterId(charShop, c.id);
-                            s.openManut();
-                          }}
-                          testId={`team-char-chat-${c.id}`}
-                        >
-                          {t("char.chatWith", { name: c.name })}
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </>
+        <TeamView
+          members={rows}
+          nowMs={now}
+          menu={menu}
+          onMenu={setMenu}
+          error={error}
+          helped={helped}
+          joined={joined}
+          saved={saved}
+          load={loadState}
+          asOf={lastLive.current}
+          skeleton={skeleton}
+          onRetry={() => {
+            void s.reloadBots();
+            setReads((n) => n + 1);
+          }}
+          onNeeds={() => s.openPage("needs")}
+          {...(roster ? { roster } : {})}
+          {...(add ? { add } : {})}
+          people={helped ? undefined : <TeamPeople />}
+          characters={charactersSection}
+          pause={{
+            state,
+            ui,
+            nowMs: Date.now(),
+            nameOf: (bot) => memberName(s.bots, bot),
+            // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
+            onAsk: askPause,
+            onKeep: () => dispatch({ type: "keep" }),
+            onPause: () => void run(false),
+            onResume: () => void run(true),
+            onOpenJob: (id) => s.openJob(id),
+          }}
+        />
       )}
       {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
       {studio.open && (
