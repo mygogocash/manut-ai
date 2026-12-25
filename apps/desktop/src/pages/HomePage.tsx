@@ -222,7 +222,7 @@ export function HomeView(p: HomeViewProps) {
           {p.notifyPrompt}
           {p.surface && (
             <div
-              className="hc-surface wide"
+              className="hc-surface"
               role="region"
               aria-label={t("hchat.region")}
               data-testid="home-chat-surface"
@@ -341,7 +341,7 @@ export function HomeView(p: HomeViewProps) {
           {p.surface &&
             (p.surface.kind === "returning" ? (
               <div className="hc-returning wide" data-testid="home-returning">
-                <div className="hc-returning-body">
+                <div className="hc-returning-head">
                   {p.surface.currentThread && (
                     <button
                       type="button"
@@ -353,39 +353,39 @@ export function HomeView(p: HomeViewProps) {
                       <span className="hc-thread-title">{p.surface.currentThread.title}</span>
                     </button>
                   )}
-                  {p.surface.signedReply && (
-                    <div className="hc-reply" data-testid="home-signed-reply">
-                      <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
-                      <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
-                    </div>
-                  )}
-                </div>
-                <div className="hc-acts">
-                  {p.surface.nextAction.kind !== "start" && (
-                    <button
-                      type="button"
-                      className="btn dark"
-                      onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
-                      data-testid="home-next-action"
-                    >
-                      {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
+                  <div className="hc-acts">
+                    {p.surface.nextAction.kind !== "start" && (
+                      <button
+                        type="button"
+                        className="btn dark hc-btn-primary"
+                        onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
+                        data-testid="home-next-action"
+                      >
+                        {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
+                      </button>
+                    )}
+                    <button type="button" className="btn hc-btn-quiet" onClick={p.onSeeAll} data-testid="home-review-route">
+                      {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
                     </button>
-                  )}
-                  <button type="button" className="btn" onClick={p.onSeeAll} data-testid="home-review-route">
-                    {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
-                  </button>
-                  {p.latestResult && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={p.latestResult.open}
-                      title={p.latestResult.title}
-                      data-testid="home-reopen-result"
-                    >
-                      {t("history.res.reopen")}
-                    </button>
-                  )}
+                    {p.latestResult && (
+                      <button
+                        type="button"
+                        className="btn hc-btn-quiet"
+                        onClick={p.latestResult.open}
+                        title={p.latestResult.title}
+                        data-testid="home-reopen-result"
+                      >
+                        {t("history.res.reopen")}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {p.surface.signedReply && (
+                  <div className="hc-reply" data-testid="home-signed-reply">
+                    <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
+                    <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
+                  </div>
+                )}
               </div>
             ) : (
               p.surface.primaryStarter && (

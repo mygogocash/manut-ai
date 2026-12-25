@@ -138,13 +138,13 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
           >
             {status.readinessLabel}
           </Tag>
-          <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind}>
+          <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind} title={status.usageLabel}>
             {status.usageLabel}
           </span>
           {inlineAction && (
             <>
               <span className="rs-spacer" aria-hidden="true" />
-              <Button kind="quiet" className="rs-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
+              <Button kind="quiet" className="rs-route-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
                 {inlineAction.label}
               </Button>
             </>
@@ -163,7 +163,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
                   <Button
                     key={`${a.kind}-${a.provider ?? ""}`}
                     kind={idx === 0 ? "primary" : "secondary"}
-                    className="rs-act"
+                    className="rs-route-act"
                     testId={actionTestId(a)}
                     onClick={() => onAction(a)}
                   >

@@ -8,16 +8,16 @@
 
 .hbox .rs-wrap {
   width: 100%;
-  margin: 0 0 8px;
+  margin: 0 0 6px;
 }
 
 .rs-bar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 7px 10px;
+  gap: 8px;
+  padding: 10px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--r);
+  border-radius: var(--rad-lg);
   background: var(--aui-surface, var(--surface));
   color: var(--ink);
   font-size: var(--fs-12-5);
@@ -80,30 +80,95 @@
   gap: 6px;
 }
 
-.rs-act.k-btn {
-  min-height: 24px;
+.rs-route-act.k-btn {
+  min-height: 28px;
   padding: 2px 10px;
   font-size: var(--fs-12-5);
   line-height: 1.3;
+  text-decoration: none;
 }
 
+/* Healthy compact bar: whisper-quiet single row above the composer, no boxed Tag pills or wrapping orphan button. */
 .rs-bar[data-compact="true"] {
-  gap: 2px;
-  padding: 2px 6px;
+  gap: 0;
+  padding: 0 6px;
   border-color: transparent;
   background: transparent;
   font-size: var(--fs-12);
 }
 
-.rs-bar[data-compact="true"] .rs-who {
-  font-weight: 500;
-  color: var(--muted);
+.rs-bar[data-compact="true"] .rs-top {
+  gap: 4px 8px;
+  align-items: center;
 }
 
-.rs-bar[data-compact="true"] .rs-act.k-btn {
-  min-height: 24px;
-  padding: 2px 8px;
+.rs-bar[data-compact="true"] .k-tag {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  gap: 5px;
+  background: transparent;
+  color: var(--aui-muted);
   font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rs-bar[data-compact="true"] .k-tag > i {
+  width: 6px;
+  height: 6px;
+  background: var(--aui-border-strong);
+}
+
+.rs-bar[data-compact="true"] .k-tag[data-tone="ok"] {
+  color: var(--aui-success);
+}
+
+.rs-bar[data-compact="true"] .k-tag[data-tone="ok"] > i {
+  background: var(--aui-success);
+}
+
+.rs-bar[data-compact="true"] .rs-who {
+  flex: none;
+  font-weight: 500;
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+
+.rs-bar[data-compact="true"] .rs-usage {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--aui-muted);
+}
+
+.rs-bar[data-compact="true"] .rs-route-act.k-btn {
+  flex: none;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--aui-muted);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .rs-bar[data-compact="true"] .rs-route-act.k-btn:hover {
+    background: var(--hov);
+    color: var(--aui-ink);
+  }
+}
+
+@media (min-width: 640px) {
+  .rs-bar[data-compact="true"] .rs-top {
+    flex-wrap: nowrap;
+  }
+  .rs-bar[data-compact="true"] .rs-usage {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .head-ws-mode {

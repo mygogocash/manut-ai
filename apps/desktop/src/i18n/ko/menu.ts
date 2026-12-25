@@ -37,6 +37,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.dotWorking": "팀원이 작업 중",
   "menu.dotWaits": "내 확인을 기다리는 중",
   "menu.chatsLoading": "채팅을 불러오는 중",
+  "menu.recents": "최근 채팅",
   "menu.noChats": "아직 채팅이 없습니다. 새 채팅으로 시작하세요.",
   "menu.moreChats": "다른 채팅",
   "menu.showMore": "{n}개 더 보기",

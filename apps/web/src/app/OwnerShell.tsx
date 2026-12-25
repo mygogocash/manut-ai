@@ -56,6 +56,7 @@ import {
   keepMobileHomeContext,
   mobileShopDisambiguator,
   resolveMobileHomeContext,
+  THAI_SURFACE_LABELS,
   type MobileHomeContext,
   type BriefSource,
   type BriefStorage,
@@ -960,6 +961,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
               : null,
           destinations: {
             navLabel: `${webShopName} · ${w.home}`,
+            labels:
+              s.locale === "th"
+                ? THAI_SURFACE_LABELS
+                : { chat: "Chat", jobs: "Jobs", results: "Results" },
             onChat: () => go("today"),
             onJobs: () => go("needs"),
             onResults: () => go(activeIsCompanion ? "chat" : "today"),

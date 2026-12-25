@@ -226,6 +226,11 @@ export function SideMenu({
       <div className="sb-links">{TOP_ROWS.map((r) => row(r as Exclude<SideRow, "more">))}</div>
       {characters}
       <div className="sb-chats" data-testid="menu-chats">
+        {!showLanes && !loading && recent.length === 0 && working.length === 0 && (
+          <div className="sb-h" id="menu-recents-h">
+            {t("menu.recents")}
+          </div>
+        )}
         {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
         {machines}
       </div>
