@@ -40,7 +40,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 243, 244 | Opus |
 | 382a | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | 381a | Opus |
 | 382b | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | 382a | Opus |
-| 382c | Needs you, then At work now, under Home's box: a row for each member at work, what they are doing this moment, and Watch. Size M | 382a | Sonnet |
+| 382c | Needs you, then At work now, under Home's box: a row for each member at work, what they are doing this moment, and Watch. Home's own Approve goes, so nobody approves a ... | 382a | Sonnet |
 | 382d | The quiet parts of the box: the connection line hidden while all is well, "Any AI" with no maker's mark, and the Ask setting in grey. Size S | 380c, 382b | Sonnet |
 | 383a | Team first, step 4 (`docs/design/team-first/README.md`): the contract by which Manut gives out work, an owner-only route that reads the owner's own words into a known ... | 381a | Opus |
 | 383b | Starting that job through `runWorker`, once for each press of Send, under the workspace's cap, the switches and every pause. Size M | 383a | Opus |

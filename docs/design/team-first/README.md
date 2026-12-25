@@ -191,7 +191,9 @@ message in code lettering, and a main button that says Approve.
   team has no Kit, Kit on this Mac with the coding agent the person chose (`MacKit`, `pages/home.ts:81`). Test:
   connected to a team without Kit, choosing Kit still starts work on this Mac.
 - **382c. Needs you, then At work now,** under the box: a row for each thing that waits and for each member at work,
-  with what they are doing this moment and Watch.
+  with what they are doing this moment and Watch. Home's own Approve goes: today it takes a yes while part of a long
+  reply is still out of sight, in a box that scrolls (`pages/HomePage.tsx:451`, `pages/home.css:353`). A row opens the
+  card, where all of it is shown first. Test: with a long reply waiting, nothing on Home sends it.
 - **382d. The quiet parts.** The connection line is hidden while all is well and unchanged when anything is wrong
   (`chat/RouteStatusBar.tsx:121`). It keeps announcing changes to screen readers. In Practice it also carries a cost
   note, which moves into the menu that picks the AI. That menu's button says "Any AI" and carries no maker's mark; Auto
