@@ -34,8 +34,8 @@ const light = block('[data-theme="light"]');
 
 describe("tokens.css against packages/ui-kit/tokens.json", () => {
   it("is written for the kit's current version", () => {
-    expect(KIT.version).toBe("0.4");
-    expect(CSS).toContain("tokens.json (version 0.4)");
+    expect(KIT.version).toBe("0.5");
+    expect(CSS).toContain("tokens.json (version 0.5)");
   });
 
   it("carries every colour for dark (the default) and for light", () => {

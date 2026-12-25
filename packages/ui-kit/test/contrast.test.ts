@@ -21,6 +21,7 @@ const ON_FILL: [string, string][] = [
   ["--aui-ink", "--errbg"],
   ["--aui-ink", "--warnbg"],
   ["--aui-on-primary", "--aui-primary"],
+  ["--aui-on-yes", "--aui-yes"],
   // a primary button that cannot be pressed (controls.css): readable, though WCAG does not ask it of a disabled control
   ["--aui-muted", "--aui-subtle"],
 ];
@@ -62,6 +63,19 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+describe("the colour that means yes (item 380c)", () => {
+  it("carries its words at the ratios the owner chose it for: 9.3 to 1 in light and 5.4 to 1 in dark", () => {
+    expect(contrast(of("--aui-on-yes", "light"), of("--aui-yes", "light"))).toBeCloseTo(9.3, 1);
+    expect(contrast(of("--aui-on-yes", "dark"), of("--aui-yes", "dark"))).toBeCloseTo(5.4, 1);
+  });
+
+  it("is told from the card it is on, and from the page behind it, at 3 to 1", () => {
+    for (const theme of ["light", "dark"] as const) {
+      for (const ground of ["--aui-surface", "--main"]) expect(contrast(of("--aui-yes", theme), of(ground, theme)), `${theme} on ${ground}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
 
 describe("the face tokens", () => {
   it("draw every member's figure at 4.5 to 1 on its ground and wear hue at 3 to 1 on both ground and figure", () => {
