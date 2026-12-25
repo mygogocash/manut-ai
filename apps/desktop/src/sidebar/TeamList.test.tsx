@@ -17,6 +17,8 @@ const app = vi.hoisted(() => ({
   store: null as unknown,
   jobs: [] as unknown[],
   jobsRead: "ready" as "loading" | "ready" | "failed",
+  trying: false,
+  reload: null as unknown as () => void,
   conn: null as unknown,
   cache: null as unknown,
   kind: "mock" as "mock" | "http",
@@ -32,7 +34,7 @@ vi.mock("../state/store", async (original) => ({
 }));
 vi.mock("../pages/jobList", async (original) => ({
   ...(await original<typeof import("../pages/jobList")>()),
-  useJobList: () => ({ jobs: app.jobs as JobRow[], older: undefined, read: app.jobsRead, reload: () => {} }),
+  useJobList: () => ({ jobs: app.jobs as JobRow[], older: undefined, read: app.jobsRead, trying: app.trying, reload: () => app.reload() }),
 }));
 vi.mock("../app/connection", async (original) => ({ ...(await original<typeof import("../app/connection")>()), useConnection: () => app.conn as Connection }));
 vi.mock("../runtime/link", async (original) => ({ ...(await original<typeof import("../runtime/link")>()), useCacheView: () => app.cache }));
@@ -94,6 +96,8 @@ beforeEach(async () => {
   vi.setSystemTime(NOW);
   app.jobs = [];
   app.jobsRead = "ready";
+  app.trying = false;
+  app.reload = () => {};
   app.conn = OPEN;
   app.cache = null;
   app.kind = "mock";
@@ -334,6 +338,49 @@ describe("while the team is read, and when it could not be", () => {
     expect(document.activeElement).toBe(at("menu-manut"));
   });
 
+  // CodeRabbit on #1308: the rows said Couldn't check, and nothing in the menu asked again.
+  it("says when what they are doing could not be checked, asks again once, and gives the keyboard to the first row when it was", async () => {
+    const reload = vi.fn();
+    app.reload = reload;
+    app.jobsRead = "failed";
+    await draw();
+    expect(ids()).toHaveLength(5);
+    expect(at("menu-jobs-failed")!.textContent).toBe("Couldn't check what your team is doingTry again");
+    const retry = () => at("menu-jobs-failed-retry")!;
+    act(() => retry().focus());
+    await press("menu-jobs-failed-retry");
+    expect(reload).toHaveBeenCalledTimes(1);
+    app.trying = true;
+    await draw();
+    expect(retry().textContent).toBe("Checking…");
+    await press("menu-jobs-failed-retry");
+    expect(reload).toHaveBeenCalledTimes(1);
+    // it failed again: the button still has the keyboard and takes a press
+    app.trying = false;
+    await draw();
+    expect([retry().textContent, document.activeElement]).toEqual(["Try again", retry()]);
+    app.jobsRead = "ready";
+    await draw();
+    expect(at("menu-jobs-failed")).toBeNull();
+    expect(document.activeElement).toBe(at("menu-manut"));
+  });
+
+  it("offers no check that could not be made: with no connection, or while the team itself is not read", async () => {
+    app.jobsRead = "failed";
+    app.conn = OFFLINE;
+    await draw();
+    expect(at("menu-jobs-failed")).toBeNull();
+    app.conn = OPEN;
+    await workspaces("a");
+    await switchTo("b");
+    await draw();
+    expect(at("menu-jobs-failed")).toBeNull();
+    // one note for one trouble
+    await dispatch({ type: "bots.failed" });
+    expect(at("menu-team-failed")).not.toBeNull();
+    expect(at("menu-jobs-failed")).toBeNull();
+  });
+
   it("does not go on checking when there is no connection to read it over", async () => {
     await workspaces("a");
     await draw();
@@ -394,6 +441,34 @@ describe("a big team", () => {
     expect(document.activeElement).toBe(host.querySelectorAll(".sb-mem")[8]);
   });
 
+  // CodeRabbit on #1308: who works comes before who is free, so a row can be folded away while the keyboard is on it.
+  it("gives the keyboard to Show more when the row that had it is folded away", async () => {
+    await grow();
+    await listAll();
+    await draw();
+    const eighth = ids()[7]!;
+    act(() => at(eighth)!.focus());
+    await dispatch({ type: "event", ev: { event: "turn.start", bot: "m5" }, now: NOW });
+    expect(at("menu-member-m5")).not.toBeNull();
+    expect(at(eighth)).toBeNull();
+    expect(document.activeElement).toBe(at("menu-team-more"));
+  });
+
+  it("moves no focus when a row goes that does not have it, or lost it to another place before", async () => {
+    await grow();
+    await listAll();
+    await draw();
+    const eighth = ids()[7]!;
+    act(() => {
+      at(eighth)!.focus();
+      at("menu-team")!.focus();
+      at("menu-team")!.blur();
+    });
+    await dispatch({ type: "event", ev: { event: "turn.start", bot: "m5" }, now: NOW });
+    expect(at(eighth)).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("moves no focus for a press that did not have it, and is folded again in another workspace", async () => {
     await workspaces("a");
     await grow();
@@ -405,6 +480,16 @@ describe("a big team", () => {
     await switchTo("b");
     await readTeam();
     expect(ids()).toHaveLength(8);
+  });
+});
+
+describe("a member who leaves the team", () => {
+  it("gives the keyboard their row had to My team's heading (CodeRabbit on #1308)", async () => {
+    await draw();
+    act(() => at("menu-member-ton")!.focus());
+    await readTeam(store().getState().bots.filter((b) => b.name !== "ton"));
+    expect(at("menu-member-ton")).toBeNull();
+    expect(document.activeElement).toBe(at("menu-team"));
   });
 });
 

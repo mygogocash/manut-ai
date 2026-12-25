@@ -62,10 +62,11 @@ const DOT: Partial<Record<MemberStatus, NonNullable<TeamMenuRow["dot"]>>> = { wo
 /** The line's words, without the marks My team sets a command in as code. */
 const plain = (words: string): string => words.replace(/`/g, "");
 
-/** A member's line: what they are doing at work, what waits or went wrong after the status that says so, and the status alone otherwise. */
-function lineOf(r: Pick<TeamRow, "status" | "line">, nowMs: number): string {
+/** A member's line: what they are doing at work, what waits or went wrong after the status that says so, and the status alone otherwise. A
+ *  member whose work has no words is "Working now", or only "Working" while the rows are the last known. */
+function lineOf(r: Pick<TeamRow, "status" | "line">, nowMs: number, live: boolean): string {
   const { status, line } = r;
-  if (status === "working" && line?.kind === "doing") return plain(lineWords(line, nowMs).words);
+  if (status === "working" && line?.kind === "doing" && (line.text || live)) return plain(lineWords(line, nowMs).words);
   if (status === "needs" && line?.kind === "asks" && line.text) return t("menu.team.waiting", { what: plain(line.text) });
   if (status === "stuck" && line?.kind === "stuck" && line.reason) return t("menu.team.look", { why: plain(line.reason) });
   return tileWord(status);
@@ -88,7 +89,7 @@ function memberRow(r: TeamRow, i: Pick<TeamMenuInput, "lead" | "nowMs" | "live">
   const lead = r.name === i.lead;
   const working = r.status === "working";
   const name = tileName(r, twice);
-  const line = lineOf(r, i.nowMs);
+  const line = lineOf(r, i.nowMs, i.live);
   const at = r.at ?? null;
   const time = working ? (i.live ? t("menu.team.now") : null) : at === null ? null : clockOrDay(at, i.nowMs);
   return {

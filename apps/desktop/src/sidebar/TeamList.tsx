@@ -12,7 +12,7 @@
 //
 // Nothing here is read out as it changes: My team's own live region and the notices do that, and a menu that said every change of every
 // member would never be quiet.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { lookOf } from "@manut/faces";
 import { useConnection } from "../app/connection";
 import { dayTime } from "../app/time";
@@ -91,7 +91,7 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
   const conn = useConnection();
   const cache = useCacheView();
   const pause = useSharedPause(shop);
-  const { jobs, read: jobsRead } = useJobList();
+  const { jobs, read: jobsRead, trying: tryingJobs, reload: reloadJobs } = useJobList();
   const { characters, failed: charactersFailed, reload: reloadCharacters } = useCharacterList(shop ?? "");
   const [all, setAll] = useState(false);
   const [trying, setTrying] = useState(false);
@@ -102,6 +102,9 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
   const live = conn.open && !lost;
   const read = s.botsRead === "pending" && lost ? "failed" : s.botsRead;
   const failed = read === "failed";
+  // The members were read and what they are doing was not. Without a connection that is what the line above the rows says already, and
+  // there is nothing to try.
+  const jobsFailed = read === "read" && jobsRead === "failed" && live;
 
   // Manut has a row whoever the list names: it is the way to the lead's chat.
   const listed = selectSidebarBots(s);
@@ -125,6 +128,7 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
 
   const list = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const buttons = () => [...(list.current?.querySelectorAll<HTMLElement>("button") ?? [])];
   // The first row Show more draws takes the focus when the button had it: the button goes as it is pressed, which would leave it nowhere.
   const growing = useRef(false);
@@ -133,8 +137,18 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
     growing.current = false;
     buttons()[TEAM_ROWS]?.focus();
   }, [all]);
+  // The row the keyboard is on can leave: a member who starts to work moves up, which may fold the last row away, and a member can leave
+  // the team. The keyboard goes on to Show more, which the row is behind now, or else to the heading, as Needs you does for its cards
+  // (pages/needsHooks.ts `useNeedsFocus`). React says nothing of a blur that its own drawing caused, so `held` still names the row then.
+  const held = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    if (document.activeElement === document.body && !heading.current?.closest("[inert]")) (more.current ?? heading.current)?.focus();
+  });
   // A note goes once its read worked, and Try again with it: the keyboard goes on to the first of what was read.
   useFocusBack(failed, () => buttons()[0] ?? null);
+  useFocusBack(jobsFailed, () => buttons()[0] ?? null);
   useFocusBack(charactersFailed, () => buttons()[rows.findIndex((r) => r.kind === "character")] ?? heading.current);
 
   /** The chat in the main column, by the key its asks are kept under. */
@@ -206,7 +220,18 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
           {t("team.tile.asOf", { time: dayTime(asOf, now) })}
         </p>
       )}
-      <ul ref={list} className="sb-team-list" aria-labelledby="menu-team-h" data-flip-list>
+      <ul
+        ref={list}
+        className="sb-team-list"
+        aria-labelledby="menu-team-h"
+        data-flip-list
+        onFocusCapture={(e) => {
+          held.current = e.target;
+        }}
+        onBlurCapture={() => {
+          held.current = null;
+        }}
+      >
         {rows.map((r) => (
           <Row key={r.row} row={r} lit={lit === r.row} onOpen={() => open(r)} />
         ))}
@@ -229,9 +254,11 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
           }}
         />
       )}
+      {jobsFailed && <Failed id="menu-jobs-failed" say={t("menu.team.jobsFailed")} trying={tryingJobs} onRetry={reloadJobs} />}
       {charactersFailed && <Failed id="menu-characters-failed" say={t("char.loadFailed")} onRetry={reloadCharacters} />}
       {folded > 0 && (
         <button
+          ref={more}
           type="button"
           className="sb-more-chats"
           aria-label={t("menu.team.more", { n: folded })}

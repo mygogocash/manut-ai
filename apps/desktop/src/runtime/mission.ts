@@ -47,6 +47,9 @@ export interface JobRow {
   /** the task document's revision, when the API gave one: it rises on every committed write, so History's search reads a job
    *  again after an edit that moved neither `at` nor `stage` */
   rev?: number;
+  /** Show older read it, so it is told as it stood then: only the newest read is read again. It is listed with the others, and no screen
+   *  says from it what is so now, who works or who needs a look (docs/runtime-adapter.md, "Older tasks"). Left out for every other job. */
+  older?: true;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */

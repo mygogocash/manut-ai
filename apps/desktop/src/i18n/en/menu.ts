@@ -45,6 +45,7 @@ export const menu = {
   "menu.team.look": "Needs a look: {why}",
   "menu.team.now": "Now",
   "menu.team.more": "Show {n} more of your team",
+  "menu.team.jobsFailed": "Couldn't check what your team is doing",
   // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
   "menu.wsLabel": "Workspace: {name}",
   "menu.wsNew": "New workspace…",

@@ -122,25 +122,26 @@ function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow
 }
 
 /** Every task as a job, newest moved first (`jobs.list`): the newest read and, once Show older has read them, the older tasks
- *  (older.ts). What is live (who is working, what runs now) is only ever the newest read's. */
+ *  (older.ts), each marked `older`. What is live (who is working, what runs now) is only ever the newest read's. */
 export function jobRows(s: ShopSnapshot): JobRow[] {
   const waiting = waitingTasks(s);
+  const older = new Set(s.older?.tasks);
   return shownTasks(s)
-    .map((task) => jobRowOf(task, s, waiting))
-    .map(({ id, title, bot, stage, at, rev }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}) }))
+    .map((task) => {
+      const { id, title, bot, stage, at, rev } = jobRowOf(task, s, waiting);
+      return { id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}), ...(older.has(task) ? { older: true as const } : {}) };
+    })
     .sort((a, b) => b.at - a.at);
 }
 
-/** Each member's newest job, as a read is compared with the one before it (host.ts `teamSig`): its id, its title, where it stands and when
- *  it last moved. A job the read gives no time of its own is said without one: it would carry the read's time (`lastMsOf`), which is another
- *  at every read, and a job that did not move would look as if it had. */
-export function newestJobs(s: ShopSnapshot): [member: string, id: string, title: string, stage: JobStage, at: number | null][] {
-  const seen = new Set<string>();
-  return jobRows(s).flatMap((j) => {
-    if (seen.has(j.bot)) return [];
-    seen.add(j.bot);
-    return [[j.bot, j.id, j.title, j.stage, j.at === sec(s.readAt) ? null : j.at] as [string, string, string, JobStage, number | null]];
-  });
+/** The jobs of the newest read, as a read is compared with the one before it (host.ts `teamSig`): whose each is, its id, its title, where it
+ *  stands and when it last moved. Every one of them, since the job that says what a member does is the one that runs, which need not be
+ *  their newest. What Show older read is left out, as nothing reads it again. A job the read gives no time of its own is said without one:
+ *  it would carry the read's time (`lastMsOf`), which is another at every read, and a job that did not move would look as if it had. */
+export function jobsTold(s: ShopSnapshot): [member: string, id: string, title: string, stage: JobStage, at: number | null][] {
+  return jobRows(s)
+    .filter((j) => !j.older)
+    .map((j) => [j.bot, j.id, j.title, j.stage, j.at === sec(s.readAt) ? null : j.at]);
 }
 
 /** One run as a step of the trace: the model it called, how it ended in plain words for failed, lapsed, and cancelled

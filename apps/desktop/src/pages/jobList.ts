@@ -36,19 +36,23 @@ export function jobsAfter(was: JobList, r: Load<{ jobs: JobRow[]; older?: OlderS
 }
 
 /** The runtime's jobs for the workspace shown, how the read of them stands, and a way to read them again (after Show older read a
- *  page: the jobs on show stay meanwhile). */
-export function useJobList(): JobList & { reload: () => void } {
+ *  page, or for Try again: the jobs on show stay meanwhile). `trying` is true from a press of that to the answer. */
+export function useJobList(): JobList & { trying: boolean; reload: () => void } {
   const s = useStore();
   const shop = s.shops.current;
   const [kept, setKept] = useState<{ shop: string | null; list: JobList }>({ shop, list: UNREAD });
   const [reads, setReads] = useState(0);
+  // how many of those presses have had an answer
+  const [answered, setAnswered] = useState(0);
   const reachable = s.conn === "open" && s.shops.switching === null;
   useEffect(() => {
     if (!reachable) return;
     let live = true;
     void load(() => getStore().actions.missionJobs()).then((r) => {
       // a later read, another workspace or an unmount has let this one go
-      if (live) setKept((was) => ({ shop, list: jobsAfter(was.shop === shop ? was.list : UNREAD, r) }));
+      if (!live) return;
+      setKept((was) => ({ shop, list: jobsAfter(was.shop === shop ? was.list : UNREAD, r) }));
+      setAnswered(reads);
     });
     return () => {
       live = false;
@@ -57,7 +61,7 @@ export function useJobList(): JobList & { reload: () => void } {
   const list = kept.shop === shop ? kept.list : UNREAD;
   const reload = useCallback(() => setReads((n) => n + 1), []);
   // With the connection gone nothing is on its way, so a first read that never landed is one that could not be made.
-  return { ...list, read: list.read === "loading" && s.conn === "closed" ? "failed" : list.read, reload };
+  return { ...list, read: list.read === "loading" && s.conn === "closed" ? "failed" : list.read, trying: answered !== reads, reload };
 }
 
 /** The runtime's jobs, newest first, for a page that only lists them. */

@@ -84,6 +84,14 @@ describe("a member's status", () => {
     expect(memberStatus(bot({ status: "offline" }), undefined, 0, [{ stage: "working", at: 10 }])).toBe("offline");
   });
 
+  // CodeRabbit on #1308: Show older reads a page of the tasks before the newest, once. A job in it may have ended since.
+  it("does not go by a job that Show older read, which is told as it stood then", () => {
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "working", at: 10, older: true }])).toBe("idle");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "failed", at: 10, older: true }])).toBe("idle");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "working", at: 10, older: true }, { stage: "failed", at: 5 }])).toBe("stuck");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "checked", at: 20 }, { stage: "working", at: 10 }])).toBe("working");
+  });
+
   // Free says that nothing of theirs runs and nothing of theirs failed, which only the jobs can say.
   it("is never Free before the jobs were read, nor when they could not be: Checking first, then that it could not be checked (item 381a)", () => {
     expect(memberStatus(bot(), undefined, 0, [], "loading")).toBe("checking");

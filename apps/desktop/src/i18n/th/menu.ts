@@ -38,6 +38,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.team.look": "ต้องดูหน่อย: {why}",
   "menu.team.now": "ตอนนี้",
   "menu.team.more": "แสดงเพิ่มอีก {n} ในทีมของคุณ",
+  "menu.team.jobsFailed": "ตรวจไม่ได้ว่าทีมของคุณกำลังทำอะไรอยู่",
   "menu.wsLabel": "พื้นที่ทำงาน: {name}",
   "menu.wsNew": "พื้นที่ทำงานใหม่…",
   "menu.account": "บัญชี",

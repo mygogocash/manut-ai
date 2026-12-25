@@ -9,9 +9,10 @@ import { load, type Load } from "./load";
 import { reasonOf } from "./teamLine";
 
 /** The job whose failure may say why the member needs a look: its newest job, when it failed or is unconfirmed. An older failure that a newer job
- *  has followed is not why the member needs a look now. `jobs` are the member's own, in any order. */
-export function failedJobOf<T extends Pick<JobRow, "stage" | "at">>(jobs: readonly T[]): T | null {
-  const newest = [...jobs].sort((a, b) => b.at - a.at)[0];
+ *  has followed is not why the member needs a look now, and nor is one that Show older read, which is told as it stood then. `jobs` are the
+ *  member's own, in any order. */
+export function failedJobOf<T extends Pick<JobRow, "stage" | "at" | "older">>(jobs: readonly T[]): T | null {
+  const newest = jobs.filter((j) => !j.older).sort((a, b) => b.at - a.at)[0];
   return newest?.stage === "failed" || newest?.stage === "unconfirmed" ? newest : null;
 }
 

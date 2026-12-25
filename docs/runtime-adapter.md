@@ -840,7 +840,8 @@ newest 50 tasks showed only those, and an owner could not reach older ones.
 - **What is live is only the newest read's.** An older task shows as it was when it was read. It is a job and has its events in the
   activity log, and `jobs.get` opens it. But it makes no member work, it is no job running now (`bots.list`, `team.state`), and it is no
   thread of Buddy's: `thread.list`, `thread.added` and `thread.removed` follow the newest 50 as before, and an ask's words still come
-  from the newest read's tasks.
+  from the newest read's tasks. `jobs.list` marks its job `older: true`, so the screens that say from the jobs who works and who needs a
+  look (My team, Home and the side menu) pass it over (item 381a).
 - **When a page cannot be read.** What is shown stays as it was, and the press fails with words that Try again follows: `offline` for
   no network ("Show older needs a connection."), and `unavailable` for a 5xx, an answer that is not JSON, and a 200 that is not a page
   (a `tasks` list and a `next` that is a cursor or null; it is never read as an empty page, or as the end of the list). Any answer that
@@ -1664,7 +1665,8 @@ To take only Show older out (December item 52): remove `jobs.older` from `Missio
 `activity.list` there, the host's `showOlder`, `readOlder`, `listOf`, `editOlder`, `keepingOlder`, `pressing` and the `more` and `older`
 that `atShops` copies, the mock host's `jobs.older` and the store's `missionOlder`; `src/runtime/http/older.ts`, `readTaskPage` and the
 `more` and `older` of `ShopWork` and `ShopSnapshot` (`decodeWork`, `readShop`, `workOf` in `shops.ts`) and the `next` of
-`TaskListRead`; `shownTasks` in `work.ts` (jobs and the log read `s.tasks` again); `src/pages/older.ts`, `ShowOlder.tsx`, the `older` of
+`TaskListRead`; `shownTasks` in `work.ts` (jobs and the log read `s.tasks` again); the `older` of `JobRow` with what `jobRows`,
+`jobsTold`, `runningJobOf` and `failedJobOf` read of it; `src/pages/older.ts`, `ShowOlder.tsx`, the `older` of
 `HistoryView` and `ActivityView`, `useJobList` (`useJobs` alone again) and the `.older` rules in `menuPages.css`; the `older.*` keys; and
 the tests `older.test.ts`, `older.host.test.ts`, `src/pages/older.test.tsx`, `e2e/show-older.spec.ts` and the cursor tests in
 `shop.test.ts`. The offline cache needs nothing: it never held any of it.
