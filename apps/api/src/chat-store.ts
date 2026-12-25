@@ -743,14 +743,16 @@ function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string, nowMs: nu
   if (current.titleCustom === true || current.titleGenerated === true) {
     return { status: 200, body: { ready: false, thread: threadView(current) } };
   }
+  // Check for a live in-flight claim before settling an older thread, so a retry arriving after a second exchange does
+  // not cancel title generation that is already running.
+  if (current.titleClaim && current.titleClaim.until > nowMs) {
+    return { status: 200, body: { ready: false, thread: threadView(current) } };
+  }
   if (current.count > 2) {
     const { titleClaim: _dropClaim, ...base } = current;
     const settled: ThreadRecord = { ...base, titleGenerated: true };
     kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
     return { status: 200, body: { ready: false, thread: threadView(settled) } };
-  }
-  if (current.titleClaim && current.titleClaim.until > nowMs) {
-    return { status: 200, body: { ready: false, thread: threadView(current) } };
   }
   const firstTwo = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), limit: 2 })].map(([, m]) => m);
   const owner = firstTwo.find((m) => m.from === "owner");

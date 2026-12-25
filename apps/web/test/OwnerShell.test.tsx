@@ -931,4 +931,47 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     expect(screen.queryByTestId("home-deck")).toBeNull();
     expect(document.body.textContent).not.toContain(OWNER_BRIEF);
   });
+
+  it("hides companion chat actions on Home when a non-companion owned workspace is selected", () => {
+    const pretend = practiceBackend();
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    const shopA = { ...PRACTICE_SHOPS[0]!, id: "shop_alpha", name: "Alpha Shop", role: "owner" as const, ready: true };
+    const shopB = { ...PRACTICE_SHOPS[0]!, id: "shop_beta", name: "Beta Shop", role: "owner" as const, ready: true };
+    const shops = [shopA, shopB];
+    const workspaceStore = {
+      get: () => shopB.id,
+      set: () => undefined,
+    };
+
+    render(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={1}
+        practice={null}
+        body={null}
+        home={{ name: "Fon", waiting: 1, oldest: null, read: true }}
+        asks={[]}
+        workspaceStore={workspaceStore}
+        workspaces={{ shops, api }}
+        thread={{
+          api,
+          shops,
+          needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null },
+          answered: new Map(),
+          busy: null,
+          live: true,
+          onAnswer: () => undefined,
+          onPassedOn: () => undefined,
+          onSessionEnded: () => undefined,
+        }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-shop-id")).toBe(shopB.id);
+    expect(screen.queryByTestId("mobile-next-action")).toBeNull();
+    expect(screen.queryByTestId("mobile-current-thread")).toBeNull();
+  });
 });

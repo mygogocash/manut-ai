@@ -2909,6 +2909,16 @@ describe("the fake's routines, kept as the API keeps them", () => {
       trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
     } as unknown as Parameters<typeof api.createRoutine>[0]);
     expect(weeklyReplay.id).toBe(weeklyFirst.id);
+
+    // Live routine createId remains deduplicated even after 33 later creations and removals.
+    const liveReq = { ...NEW, draft: true, createId: "web-live-keep" } as unknown as Parameters<typeof api.createRoutine>[0];
+    const kept = await api.createRoutine(liveReq);
+    for (let i = 0; i < 33; i += 1) {
+      const temp = await api.createRoutine({ ...NEW, draft: true, name: `Temp ${i}`, createId: `web-temp-${i}` } as unknown as Parameters<typeof api.createRoutine>[0]);
+      await api.removeRoutine({ tenant: NORTHLIGHT, routineId: temp.id });
+    }
+    const replayedKept = await api.createRoutine(liveReq);
+    expect(replayedKept.id).toBe(kept.id);
   });
 });
 

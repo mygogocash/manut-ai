@@ -388,6 +388,17 @@ describe("one-time auto-generated short title", () => {
     // Matching newClaim succeeds.
     const goodApply = await objectWrite(shop.tenant, "/chat/title/apply", { thread: id2, claim: newClaim, title: "Packaging Inventory" });
     expect(goodApply.body).toMatchObject({ generated: true, thread: expect.objectContaining({ title: "Packaging Inventory" }) });
+
+    // A live claim stays intact even when a second exchange pushes messageCount past 2 before retry arrives.
+    const id3 = (await message(owner.headers, { text: "Draft welcome email" })).body.thread.id;
+    const liveAdmit = await objectWrite(shop.tenant, "/chat/title/admit", { thread: id3, nowMs: t0 });
+    expect(liveAdmit.body.ready).toBe(true);
+    const liveClaim = String(liveAdmit.body.claim);
+    expect((await message(owner.headers, { thread: id3, text: "Make it shorter" })).status).toBe(200);
+    const retryDuringClaim = await objectWrite(shop.tenant, "/chat/title/admit", { thread: id3, nowMs: t0 + 5_000 });
+    expect(retryDuringClaim.body).toMatchObject({ ready: false, thread: expect.objectContaining({ messageCount: 4 }) });
+    const liveApply = await objectWrite(shop.tenant, "/chat/title/apply", { thread: id3, claim: liveClaim, title: "Welcome Email" });
+    expect(liveApply.body).toMatchObject({ generated: true, thread: expect.objectContaining({ title: "Welcome Email" }) });
   });
 
   it("never renames or bills an existing chat with count > 2 and drops titles cut off by max_tokens", async () => {

@@ -110,7 +110,7 @@ export type OwnerStrings = {
   loadErrorBody: string;
   tryAgain: string;
   /// Accessible confirmation and recipient verification cues (item #1152, UX B01).
-  checkRecipient: string;
+  checkRecipient: (customer: string, kind: string) => string;
   twoStepConfirm: string;
   holdToConfirm: string;
   holdingLabel: string;
@@ -222,7 +222,7 @@ export const en: OwnerStrings = {
   loadErrorTitle: "Could not load this request",
   loadErrorBody: "Check your internet connection and try again.",
   tryAgain: "Try again",
-  checkRecipient: "Check recipient before sending",
+  checkRecipient: (customer, kind) => `Check recipient before sending: ${customer} (${kind})`,
   twoStepConfirm: "Two-step confirm",
   holdToConfirm: "Hold to approve",
   holdingLabel: "Keep holding…",

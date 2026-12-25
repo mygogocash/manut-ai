@@ -551,6 +551,8 @@ describe("the sealed payload (RFC 8291)", () => {
       '{"v":1,"k":"workspace","n":1,"text":"Customer message"}',
       '{"v":1,"k":"workspace","n":1,"shop":"Northlight Studio"}',
       '{"v":1,"k":"workspace","n":1,"url":"/approve/secret-token"}',
+      '{"v":1,"k":"workspace","n":"private text","n":1}',
+      '{ "v": 1, "k": "workspace", "n": 1 }',
       '{"v":1,"k":"workspace","n":0}',
       '{"v":1,"k":"workspace","n":100}',
       '{"v":2,"k":"workspace","n":1}',

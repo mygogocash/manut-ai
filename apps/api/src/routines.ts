@@ -656,6 +656,7 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
     return json({ error: "member_off" }, 409);
   }
   const wasDraft = target.paused && target.pausedReason === "draft";
+  const expectedPauseRev = target.pauseRev ?? 0;
   const attemptToken = wasDraft ? crypto.randomUUID() : undefined;
   if (!(await ensureClocks(env, tenant, [target], attemptToken ? { ownerToken: attemptToken } : undefined))) {
     // `ensureClocks` returning false does not prove ScheduleObject persisted nothing before failing to rearm/ack.
@@ -663,7 +664,7 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
     if (attemptToken) await cleanupDraftClockIfStillDraft(env, tenant, target.id, attemptToken);
     return json({ error: "clock_unavailable" }, 503);
   }
-  const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor });
+  const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor, expectedPauseRev });
   // Never delete a clock when `answer` is null (reply lost after the store may have committed). On a confirmed store
   // error/refusal, delete conditionally by `ifOwnerToken` only after a fresh read confirms the routine is still a draft.
   if (answer !== null && !answer.ok && attemptToken) {

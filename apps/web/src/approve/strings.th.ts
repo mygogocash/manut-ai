@@ -93,7 +93,7 @@ export const th: OwnerStrings = {
   loadErrorTitle: "โหลดคำขอนี้ไม่ได้",
   loadErrorBody: "เช็กการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง",
   tryAgain: "ลองอีกครั้ง",
-  checkRecipient: "ตรวจผู้รับก่อนส่ง",
+  checkRecipient: (customer, kind) => `ตรวจผู้รับก่อนส่ง: ${customer} (${kind})`,
   twoStepConfirm: "ยืนยันแบบสองขั้น",
   holdToConfirm: "กดค้างเพื่อส่ง",
   holdingLabel: "กดค้างไว้ต่อ…",
