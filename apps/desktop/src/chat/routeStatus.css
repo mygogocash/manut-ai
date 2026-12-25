@@ -1,6 +1,7 @@
 /* Pre-send responder, readiness, usage source and explicit route recovery (UX G03, #1112).
    Uses shared surface, text and status tokens so light and dark themes keep clear contrast without overflow. */
 .rs-wrap {
+  container-type: inline-size;
   width: min(var(--thread-w, 728px), calc(100% - 56px));
   margin: 0 auto 8px;
   flex: none;
@@ -129,10 +130,11 @@
 }
 
 .rs-bar[data-compact="true"] .rs-who {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 500;
   color: var(--aui-muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .rs-bar[data-compact="true"] .rs-usage {
@@ -160,9 +162,14 @@
   }
 }
 
-@media (min-width: 640px) {
+@container (min-width: 620px) {
   .rs-bar[data-compact="true"] .rs-top {
     flex-wrap: nowrap;
+  }
+  .rs-bar[data-compact="true"] .rs-who {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rs-bar[data-compact="true"] .rs-usage {
     overflow: hidden;

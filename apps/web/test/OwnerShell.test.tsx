@@ -811,6 +811,26 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     );
     expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
     expect(screen.getByTestId("mobile-retained-age")).toBeTruthy();
+
+    // Switching language while offline updates destination labels without discarding retained workspace data.
+    rerender(
+      <OwnerShell
+        s={{ ...s, locale: "th" }}
+        view="today"
+        signedIn
+        waiting={0}
+        practice={null}
+        notes={<p data-testid="offline-note">Offline</p>}
+        body={null}
+        home={{ name: "มะลิ", waiting: 0, oldest: null, read: false }}
+        workspaces={{ shops, api }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
+    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
+    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
+    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
   });
 
   it("isolates helper workspace Home from another workspace's waiting count, LINE ask, and owner-only Morning Brief, and deduplicates owner Home cards", async () => {

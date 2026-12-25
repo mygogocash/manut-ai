@@ -321,6 +321,10 @@
   min-height: 52px;
   padding: 10px 14px;
 }
+.home .part .rowl:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 @media (hover: hover) {
   .home .part button.rowl:hover {
     background: var(--soft);
