@@ -29,10 +29,10 @@ One page lists every shortcut by group (Go to, Chat, Panels, Terminals, Help). I
   with Shift added also opens it (Shift goes back), so no other action can be given that chord.
 - Fixed, each listed with its reason (a Fixed tag): an approval card's 1, 2 and 3, so that nothing is allowed by a key the person
   did not mean; Command+W on a Mac, which is the menu's Close Window; and the terminal's own pane and text keys.
-- On every approval card that has the focus, 1 is Not now and 2 is the main answer, wherever the buttons stand. A coding agent's card
-  prints its keys, which follow its order. An ask of Manut or a team member draws the act first and does not print them (item 380b): there
-  2 only opens a long message while part of it is out of sight, a key held down is one press, and the keys in the card's open menu are the
-  menu's own.
+- On an approval card that has the focus, 1 is Not now and 2 is the main answer, as far as the card offers them and wherever the buttons
+  stand; the card that asks to read photos has buttons and no number keys. A coding agent's card prints its keys, which follow its order.
+  An ask of Manut or a team member draws the act first and does not print them (item 380b): there 2 only opens a long message while part of
+  it is out of sight, a key held down is one press, and the keys in the card's open menu are the menu's own.
 
 ## The lane switcher (167c)
 

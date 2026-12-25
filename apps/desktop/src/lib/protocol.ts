@@ -951,8 +951,9 @@ export type BridgeEvent =
       /** How the words go out, without the words ("Send on LINE", "Reply to Mali by email"): the card says it over the message, which it
        *  draws apart from `command` (item 380b). A runtime that leaves it out has its whole `command` said there instead. */
       how?: string;
-      /** The sum a yes would pay, as a whole number of satang from the ask's own record, never a float and never read out of a
-       *  sentence: the card's button then says "Pay ฿1,480.00" (item 380b). No runtime sends one yet, and a payment without it says "Pay". */
+      /** The sum a yes would pay, as a whole number of satang above zero from the ask's own record, never a float and never read out of a
+       *  sentence: the card's button then says "Pay ฿1,480.00" (item 380b). No runtime sends one yet. A payment without it, or with any other
+       *  value, says "Pay". */
       amount_satang?: number;
     })
   | (EventBase & {

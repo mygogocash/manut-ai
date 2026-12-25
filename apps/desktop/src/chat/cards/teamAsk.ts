@@ -54,7 +54,8 @@ export function actText(item: ApprovalItem): string {
   return t(item.approvalKind === undefined ? "card.sendIt" : (ACT[item.approvalKind] ?? "card.allowOnce"));
 }
 
-const THAI = /[\u0E00-\u0E7F]/;
+/** Thai script. It leaves out the baht sign, which stands in the same block: an English message that names a sum is still English. */
+const THAI = /\p{Script=Thai}/u;
 
 /** The language of a message a screen reader must be told of: Thai words in an app shown in another language. */
 export const langOf = (text: string): "th" | undefined => (THAI.test(text) ? "th" : undefined);

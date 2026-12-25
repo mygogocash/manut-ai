@@ -3,7 +3,7 @@ import { APPROVAL_KINDS } from "@manut/approval-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, type Lang } from "../../i18n";
 import type { ApprovalItem } from "../../state/store";
-import { actText, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
+import { actText, isTeamAsk, langOf, messageOf, shownMessage } from "./teamAsk";
 
 const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
   kind: "approval",
@@ -64,6 +64,14 @@ describe("shownMessage", () => {
 
   it("draws each character that does not show as a visible mark, and says so", () => {
     expect(shownMessage("Pay 100\u202e001 baht")).toEqual({ text: "Pay 100⟨U+202E⟩001 baht", key: false, hidden: true });
+  });
+});
+
+describe("langOf", () => {
+  it("is Thai for a message with Thai words in it, and nothing for an English one that names a sum in baht", () => {
+    expect(langOf("ขอบคุณที่รอค่ะ")).toBe("th");
+    expect(langOf("ยอดรวม ฿1,480.00")).toBe("th");
+    expect(langOf("Your total is ฿1,480.00.")).toBeUndefined();
   });
 });
 
