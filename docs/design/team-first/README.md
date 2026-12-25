@@ -129,8 +129,9 @@ word is needed in the app's five languages.
 
 ### 1. Go back to what is already approved (item 380)
 
-Being built since 25 Dec. Today's card has drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons,
-the message in code lettering, and a main button that says Approve.
+Built on 25 Dec, each part waiting for its merge: 380a in #1303, 380b in #1304, 380c in #1306, in that order. Today's card
+has drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons, the message in code lettering, and a
+main button that says Approve.
 
 - **380a. The words.** `hchat`, `card` and `member` join `EVERYDAY` (`apps/desktop/src/i18n/vocabulary.test.ts:10`), and
   the 24 strings that still said thread, agent or conversation are reworded: six each in English, Japanese, Korean and
@@ -143,12 +144,15 @@ the message in code lettering, and a main button that says Approve.
   Change, Not now; a menu keeps Review, and "Allow for the rest of this chat" where the runtime offers it (Practice
   does, the live service does not: `runtime/http/approvals.ts:156`). Coding agents' cards stay as they are. Tests: a
   reply is not in the command block (`CommandBlock`, `chat/cards/Cards.slot.tsx:212`), and the notes about a hidden
-  character or a key in it still show; an ask without a sum says Pay, with the sum left in the card's text; Review still
-  opens, from the keyboard too.
+  character or a key in it still show; an ask about money without a sum keeps Approve, since a refund and a changed
+  order are asks about money too and Pay would be false on them; Review still opens, from the keyboard too.
 - **380c. The colour that means yes.** A new token in `packages/ui-kit/tokens.json`, light and dark, used only by the
-  button that sends, posts or pays. The black button's own token cannot be recoloured for this: it is used 126 times in
-  35 files. Test: contrast in both looks, and no other rule uses the token.
+  button that sends, posts or pays: the card's act or, while its editor is open, Save and send. The black button's own
+  token cannot be recoloured for this: it is used 126 times in 35 files. Test: contrast in both looks, and no other rule
+  uses the token.
 - **380d. Needs you shows the whole card,** and answers in place. After 380b.
+- **380e, later. A waiting ask is worded again** when the app's language changes, all of its lines together. Today it
+  keeps the lines it arrived with.
 
 ### 2. Put the team in the side menu (item 381)
 
@@ -246,8 +250,8 @@ After step 3 and the owner's look at the desk. The rules are above.
 After steps 4 and 5, except 385a, which stands alone and can be built at any time. This is where OpenBot's work helps
 most.
 
-- **385a. The mailbox,** lifted as above, as a package with no service behind it. Tests: the lifted ones, two workspaces
-  that never see each other's messages, and the limit plus one.
+- **385a. The mailbox,** lifted as above, as a package with no service behind it (built on 25 Dec, #1307). Tests: the
+  lifted ones, two workspaces that never see each other's messages, and the limit plus one.
 - **385b. One member asks another** on the live service. The one who is asked answers under their own powers, so a
   member never gets something done that it may not do itself, and a member's message never counts as the owner's yes.
   Tests: a paused member is not asked; an approval is refused when it is answered by a member; a circle ends.
@@ -324,6 +328,6 @@ These are on the canvas to show how a yes would look. No step above adds them, a
 - **Today's app:** read in the code at the commit above, and looked at in Practice. The live service was not opened.
 - **The canvas:** every board was drawn and measured for cut text. Both prototypes were pressed through from start to
   finish, and every state they can reach was checked to show one line for each person and one page on the desk.
-- **OpenBot:** its copy was read, not run, and nothing from it is in this repository yet.
+- **OpenBot:** its copy was read, not run. The first lift from it is item 385a, in #1307.
 - **Not done:** nobody outside the project has tried the design, no Thai speaker has read its words, and it was not
   tested with a screen reader.
