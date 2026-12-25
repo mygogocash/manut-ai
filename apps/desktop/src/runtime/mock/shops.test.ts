@@ -110,7 +110,7 @@ describe("switching shops under the app's store", () => {
     for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(50);
     const shopAsks = () => selectAsks(store.getState()).filter((a) => (a.item as ApprovalItem).shop);
     expect(shopAsks()).toHaveLength(3);
-    // asked at their own times, so Needs you can put the newest first
+    // asked at their own times, so Needs you can put the oldest first
     expect(shopAsks().map((a) => a.ts)).toEqual([T0 - 40 * 60, T0 - 15 * 60, T0 - 5 * 60]);
     expect(store.getState().chats.nam).toBeDefined();
     await store.actions.switchShop(HELPED_SHOP);

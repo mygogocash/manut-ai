@@ -3,8 +3,8 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, BotStatus } from "../lib/protocol";
 import { blankState } from "../state/blank";
-import type { AppState } from "../state/store";
-import { NEEDS_GROUP_OVER, asksRead, groupByMember, isGrouped, keysAreTheirs, movedTo, stepOf } from "./needsStates";
+import type { AppState, ApprovalItem, ClarifyItem } from "../state/store";
+import { ENDED_KEPT, NEEDS_GROUP_OVER, arrange, askRowKey, asksRead, groupByMember, holdEnded, isGrouped, keysAreTheirs, movedFrom, movedTo, shownAsks, stepOf, type Held } from "./needsStates";
 
 const bot = (name: string, status: BotStatus = "online"): Bot => ({ name, display_name: name, is_default: false, model: "m", provider: "p", description: "", status, running: false });
 
@@ -105,6 +105,153 @@ describe("grouping the asks by member", () => {
     expect(groupByMember([])).toEqual([]);
     const names = groupByMember(Array.from({ length: 30 }, (_, i) => row(`m${i % 3}`, `k${i}`))).map((g) => g.who);
     expect(names).toHaveLength(3);
+  });
+
+  it("goes by who the member is, not by the name alone, so two members with one name are two groups", () => {
+    const groups = groupByMember([{ ...row("Ton", "a"), by: "m-1" }, { ...row("Ton", "b"), by: "m-2" }, { ...row("Ton", "c"), by: "m-1" }]);
+    expect(groups.map((g) => g.rows.map((r) => r.key))).toEqual([["a", "c"], ["b"]]);
+  });
+
+  it("keeps the order it is given, whatever the counts are now, with a member it does not name at the end", () => {
+    const rows = [row("Pim", "p1"), row("Mali", "m1"), row("Mali", "m2"), row("Nam", "n1")];
+    const [mali, nam] = [groupByMember([row("Mali", "x")])[0].key, groupByMember([row("Nam", "x")])[0].key];
+    expect(groupByMember(rows, [nam, mali]).map((g) => g.who)).toEqual(["Nam", "Mali", "Pim"]);
+  });
+});
+
+describe("the asks that ended while the page was open", () => {
+  const k = (...keys: string[]) => keys.map((key) => ({ key, bot: "nam", request: `r-${key}` }));
+  const from = (...keys: string[]): Held => holdEnded(null, "a", k(...keys));
+
+  it("holds none when the page opens, and one that stops waiting from then on", () => {
+    const first = from("x", "y", "z");
+    expect(first.ended).toEqual([]);
+    const second = holdEnded(first, "a", k("x", "z"));
+    expect(second.ended).toEqual(["y"]);
+    expect(holdEnded(second, "a", k("z")).ended).toEqual(["y", "x"]);
+  });
+
+  it("is the very same object while nothing changed, so the page that keeps it does not draw itself again for ever", () => {
+    const held = holdEnded(from("x", "y"), "a", k("y"));
+    expect(holdEnded(held, "a", k("y"))).toBe(held);
+    expect(holdEnded(held, "a", k("y", "new"))).not.toBe(held);
+  });
+
+  it("lets go of one that waits again: a question asked again is not over", () => {
+    const over = holdEnded(from("x", "y"), "a", k("y"));
+    expect(holdEnded(over, "a", k("x", "y")).ended).toEqual([]);
+  });
+
+  it("starts again in another workspace, whose page never showed them", () => {
+    const over = holdEnded(from("x", "y"), "a", k("y"));
+    expect(holdEnded(over, "b", k("y"))).toEqual({ workspace: "b", open: k("y"), ended: [] });
+  });
+
+  it("keeps the newest endings, and lets go of the oldest one past the limit", () => {
+    const keys = Array.from({ length: ENDED_KEPT + 1 }, (_, i) => `k${i}`);
+    let held = from(...keys);
+    for (let i = 0; i < ENDED_KEPT; i++) held = holdEnded(held, "a", k(...keys.slice(i + 1)));
+    expect(held.ended).toEqual(keys.slice(0, ENDED_KEPT));
+    held = holdEnded(held, "a", []);
+    expect(held.ended).toEqual(keys.slice(1));
+    // many at once, as when a turn is stopped with all of its asks
+    expect(holdEnded(from(...keys), "a", []).ended).toEqual(keys.slice(1));
+  });
+
+  it("never holds one the app's own setting answered, and such answers do not push out what the person answered", () => {
+    const own = new Set(["r-dial"]);
+    const byItself = (a: { request: string }) => own.has(a.request);
+    let held = holdEnded(from("mine", "dial"), "a", [], byItself);
+    expect(held.ended).toEqual(["mine"]);
+    for (let i = 0; i < ENDED_KEPT * 2; i++) {
+      own.add(`r-step${i}`);
+      held = holdEnded(held, "a", k(`step${i}`), byItself);
+      held = holdEnded(held, "a", [], byItself);
+    }
+    expect(held.ended).toEqual(["mine"]);
+  });
+});
+
+describe("the asks the page shows", () => {
+  const ask = (id: string, ts: number, over: Partial<ApprovalItem> = {}): ApprovalItem => ({ kind: "approval", id, ts, request_id: id, title: id, command: "", choices: ["once", "deny"], ...over });
+  const question = (id: string, ts: number, over: Partial<ClarifyItem> = {}): ClarifyItem => ({ kind: "clarify", id, ts, request_id: id, question: id, choices: null, ...over }) as ClarifyItem;
+  const chats = (map: Record<string, unknown[]>) => ({ ...blankState(), chats: Object.fromEntries(Object.entries(map).map(([k, items]) => [k, { items }])) }) as unknown as AppState;
+  const shown = (s: AppState, ended: string[] = []) => shownAsks(s, ended).map((r) => (r.ended ? `${r.ask.item.id} over` : r.ask.item.id));
+
+  it("are those that wait, the oldest first, and never one that ended before the page looked", () => {
+    const s = chats({ nam: [ask("b", 20), ask("old", 5, { resolved: "once" })], pim: [question("a", 10), ask("c", 30)] });
+    expect(shown(s)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keep one that ended in the place it had, among asks of the very same second too", () => {
+    const waiting = { nam: [ask("a", 10), ask("b", 10)], pim: [ask("c", 10), question("d", 10)] };
+    expect(shown(chats(waiting))).toEqual(["a", "b", "c", "d"]);
+    const over = chats({ nam: [ask("a", 10, { resolved: "deny" }), ask("b", 10)], pim: [ask("c", 10), question("d", 10, { answer: "Tuesday" })] });
+    expect(shown(over, [askRowKey({ bot: "nam", item: { id: "a" } }), askRowKey({ bot: "pim", item: { id: "d" } })])).toEqual(["a over", "b", "c", "d over"]);
+  });
+
+  it("leave out one that ended and is no longer in its chat, or whose chat is gone", () => {
+    const s = chats({ nam: [ask("b", 20)] });
+    expect(shown(s, ["nam:a", "pim:c"])).toEqual(["b"]);
+  });
+
+  it("take the same item id in two chats for two asks", () => {
+    const s = chats({ nam: [ask("a", 10, { resolved: "once" })], pim: [ask("a", 20)] });
+    expect(shownAsks(s, ["nam:a"]).map((r) => [r.ask.bot, r.ended])).toEqual([["nam", true], ["pim", false]]);
+  });
+});
+
+describe("how the asks are arranged", () => {
+  const rows = (n: number, who = "Mali", over = 0) => [
+    ...Array.from({ length: n }, () => ({ who })),
+    ...Array.from({ length: over }, () => ({ who, ended: true })),
+  ];
+  const mali = groupByMember([{ who: "Mali" }])[0].key;
+  const nam = groupByMember([{ who: "Nam" }])[0].key;
+
+  it("follows the number that wait while the start's reads are on their way, and is settled by the first list after them", () => {
+    let now = arrange(null, "a", rows(3), true);
+    expect(now).toMatchObject({ groups: null, fixed: false });
+    now = arrange(now, "a", rows(NEEDS_GROUP_OVER + 1), true);
+    expect(now).toMatchObject({ groups: [mali], fixed: false });
+    now = arrange(now, "a", rows(NEEDS_GROUP_OVER), false);
+    expect(now).toMatchObject({ groups: null, fixed: true });
+  });
+
+  it("stays a flat list when a twenty-first ask arrives, since a regroup would take away the words being written on a card", () => {
+    const flat = arrange(null, "a", rows(NEEDS_GROUP_OVER), false);
+    expect(arrange(flat, "a", rows(NEEDS_GROUP_OVER + 1), false)).toBe(flat);
+  });
+
+  it("stays grouped as the person answers down to twenty and to none, and keeps the members where they are", () => {
+    const many = [...rows(12), ...rows(9, "Nam")];
+    const grouped = arrange(null, "a", many, false);
+    expect(grouped.groups).toEqual([mali, nam]);
+    // Nam has the most now, and stays second
+    expect(arrange(grouped, "a", [...rows(1, "Mali", 11), ...rows(9, "Nam")], false)).toBe(grouped);
+    expect(arrange(grouped, "a", rows(0, "Mali", 12), false)).toBe(grouped);
+  });
+
+  it("adds a member who had nothing waiting after the ones already there", () => {
+    const grouped = arrange(null, "a", rows(NEEDS_GROUP_OVER + 1), false);
+    expect(arrange(grouped, "a", [...rows(NEEDS_GROUP_OVER + 1), ...rows(30, "Nam")], false).groups).toEqual([mali, nam]);
+  });
+
+  it("is worked out again once the page holds nothing, and in another workspace", () => {
+    const flat = arrange(null, "a", rows(2), false);
+    const none = arrange(flat, "a", [], false);
+    expect(none).toMatchObject({ groups: null, fixed: false });
+    expect(arrange(none, "a", rows(NEEDS_GROUP_OVER + 1), false).groups).toEqual([mali]);
+    expect(arrange(flat, "b", rows(NEEDS_GROUP_OVER + 1), false).groups).toEqual([mali]);
+  });
+
+  it("is the very same object while nothing changed", () => {
+    for (const reading of [true, false]) {
+      for (const list of [[], rows(2), rows(NEEDS_GROUP_OVER + 1)]) {
+        const now = arrange(null, "a", list, reading);
+        expect(arrange(now, "a", list, reading)).toBe(now);
+      }
+    }
   });
 });
 
@@ -212,5 +359,18 @@ describe("where a step lands", () => {
     expect(movedTo(5, 0, -1)).toBe(0);
     expect(movedTo(1, 0, 1)).toBe(0);
     expect(movedTo(1, 0, -1)).toBe(0);
+  });
+
+  it("from an ask that is over, which is no card to stop at, is the next card below it for J and above it for K", () => {
+    expect(movedFrom(3, 1, 1)).toBe(1);
+    expect(movedFrom(3, 1, -1)).toBe(0);
+    expect(movedFrom(3, 0, 1)).toBe(0);
+    expect(movedFrom(3, 3, -1)).toBe(2);
+  });
+
+  it("from an ask that is over, past the first or the last card, is nowhere", () => {
+    expect(movedFrom(3, 0, -1)).toBe(-1);
+    expect(movedFrom(3, 3, 1)).toBe(-1);
+    expect(movedFrom(0, 0, 1)).toBe(-1);
   });
 });

@@ -88,6 +88,7 @@ export function ChangeEditor({
   access,
   onAccessRevoked,
   onRetryAccess,
+  answering,
   onClose,
 }: {
   bot: string;
@@ -101,6 +102,8 @@ export function ChangeEditor({
   onAccessRevoked?: (reason: ActionDenialReason) => void;
   /** Optional retry callback when an access refresh failed while this editor is open. */
   onRetryAccess?: () => void;
+  /** Told that the person's answer is on its way from here (Save and send), or (`false`) that it was not taken (Needs you, item 380d). */
+  answering?: (on: boolean) => void;
   onClose: () => void;
 }) {
   const storeShops = useStore().shops;
@@ -193,13 +196,17 @@ export function ChangeEditor({
     // The buttons are disabled while the save is on its way, so the focus moves to the box first, which stays read-only and keeps it:
     // after a refusal the person is back in their words with the reason beside them.
     box.current?.focus();
+    answering?.(true);
     setBusy(true);
     setErr(null);
     try {
       const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card" });
       if (gen.current !== mine) return;
       // a taken answer settles the card, which then shows its line; anything else keeps the person's words in the box with why
-      if (settled.kind !== "accepted") setErr(settled.words);
+      if (settled.kind !== "accepted") {
+        answering?.(false);
+        setErr(settled.words);
+      }
     } finally {
       if (gen.current === mine) setBusy(false);
     }

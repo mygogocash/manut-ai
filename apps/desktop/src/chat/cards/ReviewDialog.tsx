@@ -18,6 +18,7 @@ import {
 import { useNow } from "../../elsewhere/useNow";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
+import { focusIfLost } from "../../lib/focusLost";
 import { composing } from "../../lib/ime";
 import { maskCommand, maskSecrets, revealHidden } from "../../lib/secrets";
 import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
@@ -127,12 +128,15 @@ function blockedTransition(reason: ActionDenialReason, snap: HelperAccessSnapsho
 export interface ReviewDialogProps {
   readonly bot: string;
   readonly item: ApprovalItem;
+  /** The access the card goes by, where the page that shows it reads one (Needs you, item 380d): a check that failed is known there only.
+   *  Left out, the dialog works it out from the store and the helper's kept place. */
+  readonly access?: HelperAccessSnapshot | null;
   /** Element to restore keyboard focus to when the dialog closes. */
   readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
 }
 
-export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialogProps) {
+export function ReviewDialog({ bot, item, access, returnFocusTo, onClose }: ReviewDialogProps) {
   const store = useStore();
   const titleId = useId();
   const summaryId = useId();
@@ -156,13 +160,15 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   // Tick for helper usual-hours boundaries AND while a photo-read review dialog is open so expiry updates live for owners too (#1161).
   const nowMs = useNow(cachedPlace?.hours != null || (photoAsk !== null && !isEndedPre), 5_000);
   const accessSnap =
-    shown.shop && store.shops
-      ? deriveStoreAccessSnapshot(store.shops, shown.shop.id, {
-          place: cachedPlace,
-          nowMs,
-          fallbackShop: { name: shown.shop.name, owner: shown.shop.owner, role: shown.shop.role },
-        })
-      : null;
+    access !== undefined
+      ? access
+      : shown.shop && store.shops
+        ? deriveStoreAccessSnapshot(store.shops, shown.shop.id, {
+            place: cachedPlace,
+            nowMs,
+            fallbackShop: { name: shown.shop.name, owner: shown.shop.owner, role: shown.shop.role },
+          })
+        : null;
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => shown.words ?? "");
@@ -210,6 +216,12 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   useEffect(() => {
     if (editing) editBoxRef.current?.focus();
   }, [editing]);
+
+  // The button with the focus can go while the dialog is open (the ask ended, the access could not be checked). The heading takes the focus
+  // then, so Escape and Tab still work: they are heard inside the dialog only.
+  useLayoutEffect(() => {
+    focusIfLost(headingRef.current);
+  });
 
   const closeAndRestoreFocus = useCallback(() => {
     if (busy !== null) return;
@@ -261,13 +273,15 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     canonical.choices.includes("once");
   const canDeclineNow = !isEnded && !wrongShop && !accessBlocked && !photoRoleBlocked && !editing && canonical !== null && canonical.choices.includes("deny");
 
-  // Dismiss inline edit if access is revoked or the request ends while editing.
+  // Dismiss inline edit if access is revoked or the request ends while editing. A check that only failed keeps the words, as Change's editor
+  // does (AskChange.tsx): they cannot be saved until a check works.
+  const accessLost = accessBlocked && accessDecision.reason !== "refresh_failed";
   useEffect(() => {
-    if (editing && (isEnded || wrongShop || accessBlocked)) {
+    if (editing && (isEnded || wrongShop || accessLost)) {
       setEditing(false);
       setDraft("");
     }
-  }, [editing, isEnded, wrongShop, accessBlocked]);
+  }, [editing, isEnded, wrongShop, accessLost]);
 
   const seenRevision = shown.revision ?? 1;
   const photoScopeKey = photoAsk ? `:${photoAsk.jobId}:${photoAsk.folderPath}:${photoAsk.expiresAt}` : "";
@@ -544,11 +558,12 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
               maxLength={ASK_WORDS_MAX}
               value={draft}
               disabled={busy !== null}
+              readOnly={!canEditNow}
               onChange={(e) => setDraft(e.target.value)}
               data-testid="review-edit-words"
             />
             <div className="rv-edit-acts">
-              <Button kind="primary" type="submit" disabled={busy !== null || !draft.trim()} busy={busy === "revise"} testId="review-edit-save">
+              <Button kind="primary" type="submit" disabled={busy !== null || !canEditNow || !draft.trim()} busy={busy === "revise"} testId="review-edit-save">
                 {t("card.review.saveEdit")}
               </Button>
               <Button kind="secondary" disabled={busy !== null} onClick={() => setEditing(false)} testId="review-edit-cancel">

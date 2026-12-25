@@ -175,11 +175,20 @@ export async function openThread(page: Page, title: string | RegExp): Promise<vo
   await page.getByTestId("history-row").filter({ hasText: title }).click();
 }
 
-/** Open an ask from the Needs you page, which replaced the sidebar's Needs strip: its row, like the strip's item,
- *  opens the chat with the card scrolled into view and focused. The page lists the newest ask first, where the strip
- *  listed the oldest first, so `nth` counts from the newest. */
+/** Needs you takes no press on a card in the moment after it came or moved (pages/needsHooks.ts `useStillCards`), so a test presses there as
+ *  a person does, once the cards have stopped. */
+export async function needsStill(page: Page): Promise<void> {
+  const needs = page.getByTestId("page-needs");
+  await expect(needs.locator("li[data-ask]").first()).toBeVisible();
+  await expect(needs.locator("li[data-moved]")).toHaveCount(0);
+}
+
+/** Open an ask's chat from the Needs you page, which replaced the sidebar's Needs strip: its card's Open the chat (item 380d), like the
+ *  strip's item, opens the chat with the card scrolled into view and focused. The page lists the oldest ask first, as the strip did, so
+ *  `nth` counts from the oldest. */
 export async function openNeed(page: Page, nth = 0): Promise<void> {
   await leaveSettings(page);
   await page.getByTestId("menu-needs").click();
-  await page.getByTestId("needs-row").nth(nth).click();
+  await needsStill(page);
+  await page.getByTestId("needs-open").nth(nth).click();
 }

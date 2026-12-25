@@ -302,9 +302,9 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(homeHtml).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
 
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
-    const needs = needRows(store.getSnapshot(), START);
-    expect(needs[0]).toMatchObject({ action: EN, whole: true });
-    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
+    const needsHtml = renderToString(<NeedsView rows={needRows(store.getSnapshot(), START)} />);
+    expect(needsHtml).toMatch(/data-choice="once"/);
+    expect(needsHtml).toContain(`<pre class="card-cmd whole">${escaped(EN)}</pre>`);
   }, 30_000);
 
   it("a request whose detail this build cannot read whole is shown with no Approve anywhere, and says to update the app", async () => {

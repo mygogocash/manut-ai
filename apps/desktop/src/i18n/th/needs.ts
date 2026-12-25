@@ -17,6 +17,8 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.loadError": "โหลดรายการที่รออยู่ไม่ได้",
   "needs.retrying": "กำลังลองอีกครั้ง…",
   "needs.waiting": "รออยู่ {n} รายการ",
+  "needs.waitingOldest": "รออยู่ {n} รายการ เรียงจากที่รอนานที่สุด",
+  "needs.openChat": "เปิดแชต",
   "needs.groupName": "{who}, รออยู่ {n} รายการ",
   "needs.deletedChat": "จากแชตที่ลบไปแล้ว",
   "needs.answeredToday": "วันนี้คุณตอบไปแล้ว {n} รายการ",

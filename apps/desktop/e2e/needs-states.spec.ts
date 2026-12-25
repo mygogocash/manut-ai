@@ -1,12 +1,13 @@
-// Needs you's states in Chromium (item 362; docs/design/redesign/flows/approvals.md, "Needs you"):
+// Needs you's states in Chromium (items 362 and 380d; docs/design/redesign/flows/approvals.md, "Needs you"):
 // loading skeleton (two cards, never "Nothing needs you" while loading), "Couldn't load what's waiting." with Try again
 // above already-held cards (with focus moving to the first card when Try again succeeds), 20 flat vs 21 grouped by
-// member with counts, J and K keyboard navigation, and "You answered N today" once the person settles an ask.
+// member with counts, settled as the page is opened, J and K keyboard navigation, and "You answered N today" once the
+// person settles an ask, on the page or in its chat.
 // Screenshots stay out of the repo (NEEDS_SHOTS dir, else Playwright's ignored test-results).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, startDone } from "./start";
+import { chatOpen, needsStill, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -114,7 +115,7 @@ test("load error: shows Couldn't load what's waiting above held cards, Try again
   await retry.click();
   await expect(banner).toHaveCount(0);
   await expect(page.getByTestId("needs-row")).toHaveCount(1);
-  await expect(page.getByTestId("needs-open").first()).toBeFocused();
+  await expect(page.getByTestId("needs-row").getByTestId("card-approval")).toBeFocused();
 });
 
 test("grouping past 20 asks and J/K keyboard navigation", async ({ page }) => {
@@ -139,14 +140,15 @@ test("grouping past 20 asks and J/K keyboard navigation", async ({ page }) => {
   await expect(page.getByTestId("needs-group")).toHaveCount(0);
 
   // J and K move between cards without wrapping.
+  const cards = page.getByTestId("needs-row").getByTestId("card-approval");
   await page.keyboard.press("j");
-  await expect(page.getByTestId("needs-open").nth(0)).toBeFocused();
+  await expect(cards.nth(0)).toBeFocused();
   await page.keyboard.press("j");
-  await expect(page.getByTestId("needs-open").nth(1)).toBeFocused();
+  await expect(cards.nth(1)).toBeFocused();
   await page.keyboard.press("k");
-  await expect(page.getByTestId("needs-open").nth(0)).toBeFocused();
+  await expect(cards.nth(0)).toBeFocused();
   await page.keyboard.press("k");
-  await expect(page.getByTestId("needs-open").nth(0)).toBeFocused();
+  await expect(cards.nth(0)).toBeFocused();
 
   // Opening Search (a dialog with an input) keeps J/K as typed text rather than moving cards.
   await page.getByTestId("menu-search").click();
@@ -157,17 +159,22 @@ test("grouping past 20 asks and J/K keyboard navigation", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("palette")).toHaveCount(0);
 
-  // A keyboard user's card survives the transition into its group.
-  const focused = page.getByTestId("needs-open").filter({ hasText: "echo f-5" });
+  // A twenty-first ask joins the list while the page is open, and the keyboard user stays on their card: a regroup would take
+  // every card away under them.
+  const focused = cards.filter({ hasText: "echo f-5" });
   await focused.focus();
   await emitAsks("default", 1, "h-extra");
+  await expect(page.getByTestId("needs-row")).toHaveCount(21);
+  await expect(page.getByTestId("needs-live")).toHaveText("21 waiting, oldest first");
   const groups = page.getByTestId("needs-group");
-  await expect(groups).toHaveCount(2);
+  await expect(groups).toHaveCount(0);
   await expect(focused).toBeFocused();
-  await expect(groups.first()).toHaveAttribute("aria-expanded", "true");
-  // Dispatch without moving focus to the button, as a WebKit click can do.
-  await groups.first().dispatchEvent("click");
-  await expect(groups.first()).toBeFocused();
+
+  // Opened again, the page has them under their members, the one with the most first, each with how many wait.
+  await page.getByTestId("menu-team").click();
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await page.getByTestId("menu-needs").click();
+  await expect(groups).toHaveCount(2);
   await expect(page.getByTestId("needs-row")).toHaveCount(0);
   await expect(groups.nth(0)).toHaveAttribute("aria-label", "Friren, 12 waiting");
   await expect(groups.nth(1)).toHaveAttribute("aria-label", "Hermes, 9 waiting");
@@ -179,24 +186,40 @@ test("grouping past 20 asks and J/K keyboard navigation", async ({ page }) => {
   await expect(page.getByTestId("needs-row")).toHaveCount(12);
   await groups.nth(0).focus();
   await page.keyboard.press("j");
-  await expect(page.getByTestId("needs-open").first()).toBeFocused();
+  await expect(cards.first()).toBeFocused();
+  // Closing it hides the card that has the focus, which goes to the heading. The click is dispatched without moving the focus to the
+  // button, as a WebKit click can do.
+  await groups.nth(0).dispatchEvent("click");
+  await expect(groups.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect(groups.nth(0)).toBeFocused();
+  await expect(page.getByTestId("needs-row")).toHaveCount(0);
 });
 
-test("answering an ask shows You answered N today on the all-clear page", async ({ page }) => {
+test("answering an ask, on the page or in its chat, shows You answered N today on the all-clear page", async ({ page }) => {
   await open(page, "dark");
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   await page.getByTestId("menu-needs").click();
-  await page.getByTestId("needs-open").first().click();
-  await chatOpen(page, "friren");
-
-  const card = page.getByTestId("timeline").getByTestId("card-approval");
-  await expect(card).toBeFocused();
+  await needsStill(page);
+  await page.keyboard.press("j");
+  await expect(page.getByTestId("needs-row").getByTestId("card-approval")).toBeFocused();
   await page.keyboard.press("2");
-  await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Approved/);
+  await expect(page.getByTestId("needs-ended").getByTestId("card-line")).toHaveText(/Approved · \d{2}:\d{2} · Friren · /);
+  await expect(page.getByTestId("needs-empty")).toBeVisible();
+  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today.");
+
+  await mock("mock.ask", { bot: "default", kind: "approval" });
+  await expect(page.getByTestId("needs-row")).toHaveCount(1);
+  await needsStill(page);
+  await page.getByTestId("needs-open").click();
+  await chatOpen(page, "default");
+  await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeFocused();
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("timeline").getByTestId("card-approval")).toHaveCount(0);
 
   await page.getByTestId("menu-needs").click();
   await expect(page.getByTestId("needs-empty")).toBeVisible();
-  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today.");
+  await expect(page.getByTestId("needs-ended")).toHaveCount(0);
+  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 2 today.");
   await shot(page, "needs-states-answered-dark.png");
 });
 
@@ -225,6 +248,7 @@ test("light theme: error banner, grouped list and answered-today state stay read
   failFriren = false;
   await page.getByTestId("needs-retry").click();
   await expect(page.getByTestId("needs-load-error")).toHaveCount(0);
+  await needsStill(page);
   await page.getByTestId("needs-open").first().click();
   await chatOpen(page, "kami");
   await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeFocused();
@@ -255,6 +279,10 @@ test("light theme: error banner, grouped list and answered-today state stay read
       })),
     ],
   });
+  await expect(page.getByTestId("needs-row")).toHaveCount(21);
+  await page.getByTestId("menu-team").click();
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await page.getByTestId("menu-needs").click();
   await expect(page.getByTestId("needs-group")).toHaveCount(2);
   await page.getByTestId("needs-group").first().click();
   await expect(page.getByTestId("needs-row")).toHaveCount(12);

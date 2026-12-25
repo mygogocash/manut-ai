@@ -143,17 +143,32 @@ describe("when the read failed", () => {
 });
 
 describe("when nothing waits", () => {
-  it("says 'Nothing needs you' to a screen reader from a region that was there before: it is announced when the list empties", async () => {
-    await draw(<NeedsView rows={[row("a")]} read="ready" />);
+  it("says how many wait, and 'Nothing needs you' when none does, from one region that was there before its words", async () => {
+    await draw(<NeedsView rows={[]} read="loading" />);
     const live = q("needs-live")!;
     expect(live.getAttribute("role")).toBe("status");
     expect(text(live)).toBe("");
-    await draw(<NeedsView rows={[]} read="ready" />);
-    // the same element, now with words: a region that arrives with its words is not always read
-    expect(q("needs-live")).toBe(live);
-    expect(text(live)).toBe("Nothing needs you");
-    await draw(<NeedsView rows={[row("b")]} read="ready" />);
-    expect(text(q("needs-live"))).toBe("");
+    // the same element each time, with other words: a region that arrives with its words is not always read
+    const said = async (rows: NeedRow[]) => {
+      await draw(<NeedsView rows={rows} read="ready" />);
+      expect(q("needs-live")).toBe(live);
+      return [text(live), live.className];
+    };
+    expect(await said([row("a"), row("b")])).toEqual(["2 waiting, oldest first", "needs-count"]);
+    expect(await said([row("a")])).toEqual(["1 waiting", "needs-count"]);
+    // shown to everyone while asks wait; the empty state below says the same in larger words, so then it is only heard
+    expect(await said([])).toEqual(["Nothing needs you", "vh"]);
+  });
+
+  it("does not count an ask that is over, which may be all that is left on the page", async () => {
+    const over = row("z", "Nam", { ended: true });
+    await draw(<NeedsView rows={[over, row("a")]} read="ready" />);
+    expect(text(q("needs-live"))).toBe("1 waiting");
+    expect(host.querySelector("ul.needs")!.getAttribute("aria-label")).toBe("Waiting for your answer");
+    await draw(<NeedsView rows={[over]} read="ready" />);
+    expect(text(q("needs-live"))).toBe("Nothing needs you");
+    expect(q("needs-empty")).not.toBeNull();
+    expect(host.querySelector("ul.needs")!.hasAttribute("aria-label")).toBe(false);
   });
 
   it("says how many the person answered today, as its own line under the empty state's words", async () => {
@@ -165,11 +180,20 @@ describe("when nothing waits", () => {
     expect(text(q("needs-answered"))).toBe("You answered 1 today.");
   });
 
-  it("says nothing of answers when there were none today, when asks are waiting, or when the read has not ended well", async () => {
+  it("says it under the cards while asks still wait", async () => {
+    await draw(<NeedsView rows={[row("a")]} read="ready" answered={5} />);
+    expect(text(q("needs-answered"))).toBe("You answered 5 today.");
+    expect(q("needs-answered")).toBe(q("needs-col")!.lastElementChild);
+    expect(q("needs-empty")).toBeNull();
+  });
+
+  it("says nothing of answers when there were none today, or when the read has not ended well", async () => {
     await draw(<NeedsView rows={[]} read="ready" answered={0} />);
     expect(q("needs-answered")).toBeNull();
     expect(q("needs-empty")).not.toBeNull();
-    await draw(<NeedsView rows={[row("a")]} read="ready" answered={5} />);
+    await draw(<NeedsView rows={[row("a")]} read="ready" answered={0} />);
+    expect(q("needs-answered")).toBeNull();
+    await draw(<NeedsView rows={[row("a")]} read="failed" answered={5} />);
     expect(q("needs-answered")).toBeNull();
     await draw(<NeedsView rows={[]} read="failed" answered={5} />);
     expect(q("needs-answered")).toBeNull();
@@ -187,6 +211,28 @@ describe("many waiting: grouped by member past twenty", () => {
     await draw(<NeedsView rows={[...many(12, "Mali"), ...many(9, "Nam")]} />);
     expect(all("needs-group")).toHaveLength(2);
     expect(all("needs-row")).toHaveLength(0);
+  });
+
+  it("goes by the order the page holds where it is given one, whatever waits now, and by none for one flat list", async () => {
+    const rows = [...many(2, "Nam"), ...many(3, "Mali")];
+    const [mali, nam] = groupByMember(rows);
+    await draw(<NeedsView rows={rows} groups={[nam.key, mali.key]} />);
+    expect(all("needs-group").map((h) => text(h))).toEqual(["Nam2 waiting", "Mali3 waiting"]);
+    // grouped, each group says its own oldest first, so the line over them says only how many
+    expect(text(q("needs-live"))).toBe("5 waiting");
+    await draw(<NeedsView rows={[...many(12, "Mali"), ...many(9, "Nam")]} groups={null} />);
+    expect(all("needs-group")).toHaveLength(0);
+    expect(all("needs-row")).toHaveLength(21);
+    expect(text(q("needs-live"))).toBe("21 waiting, oldest first");
+  });
+
+  it("counts in a group only what still waits", async () => {
+    const rows = [row("over", "Nam", { ended: true }), ...many(2, "Nam")];
+    const [nam] = groupByMember(rows);
+    await draw(<NeedsView rows={rows} groups={[nam.key]} open={new Set([nam.key])} />);
+    expect(q("needs-group")!.getAttribute("aria-label")).toBe("Nam, 2 waiting");
+    expect(text(q("needs-group"))).toBe("Nam2 waiting");
+    expect(all("needs-row")).toHaveLength(3);
   });
 
   it("names each member and how many wait, the one with most first, and names the count in the button's name", async () => {

@@ -1,30 +1,74 @@
-/* Needs you (NeedsPage.tsx), as the design canvas's Approvals board draws it: one card a decision, 12px apart. A card is
-   the kit's .box (packages/ui-kit/app.css) with 16px inside and 10px between its parts: a head row of the face, who asks
-   in the kit's second line and the kind as a tag pushed to the right; what is asked as the kit's .big (17px); the exact
-   action in the kit's quiet panel, whole; then the buttons. The tag is amber, the canvas's colour for waiting for a
-   person (BrandColour), so it reads as the card's mark and never as a button: the only buttons are the kit's 34px .btn.
-   menuPages.css gives the page's frame, tags and empty state under .mpage. */
+/* Needs you (NeedsPage.tsx), as the team-first canvas draws it (item 380d): how many wait, then one card a decision, 16px apart. An ask is
+   its chat's own card (chat/cards/cards.css), as wide as the column, with 20px inside and 14px between its parts. What this page can only
+   open (a terminal's prompt, a workflow's step, a request to read photos) is a row in the same box: a head of the face, who asks in the
+   kit's second line and the kind as a tag pushed to the right; what is asked as the kit's .big (17px); the exact action in the kit's quiet
+   panel, whole; then the button. The tag is amber, the canvas's colour for waiting for a person (BrandColour), so it reads as the row's
+   mark and never as a button. menuPages.css gives the page's frame, tags and empty state under .mpage. */
+.mpage .needs-count,
+.mpage .needs-foot {
+  margin: 0;
+  color: var(--aui-muted);
+}
+.mpage .needs-foot {
+  font-size: var(--fs-13);
+}
 .mpage .needs {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.mpage .need-ask {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mpage .need-ask > .card {
+  width: auto;
+  max-width: none;
+  gap: 14px;
+  padding: 20px;
+}
+/* The line of an ask that is over is what the page has left to say of it, so it is not cut after one line as a chat's is: it wraps, and past
+   three lines it ends in "…". A message can be 2,000 characters, and its chat still has it whole. */
+.mpage .need-ask > .card-line {
+  height: auto;
+  min-height: 24px;
+  align-items: baseline;
+  border-radius: var(--rad);
+  font-size: var(--fs-13);
+}
+.mpage .need-ask > .card-line .line-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mpage .need-ask > .card-line:focus {
+  outline: 0;
+}
+.mpage .need-ask > .card-line:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .mpage .need {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: 14px;
+  padding: 20px;
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
 }
-/* The desktop's own: the card opens its ask, as the row did. Its button holds the head, the line and the action, and
-   reaches over the whole card, so a press anywhere on it opens the chat; Look first sits above it. The edge darkens
-   under the pointer (the Hover fade), and the focus ring goes round the card. */
+/* The desktop's own: a row opens its place. Its button holds the head, the line and the action, and reaches over the whole row, so a press
+   anywhere on it opens it; Look first sits above it. The edge darkens under the pointer (the Hover fade), and the focus ring goes round
+   the row. */
 @media (hover: hover) {
   .mpage .need:hover {
     border-color: var(--line-strong);
@@ -141,10 +185,10 @@
   outline: 0;
 }
 
-/* Loading: two cards' shapes in the card's own box, three lines each (who asks, what is asked, the action), 12px apart like the cards.
+/* Loading: two cards' shapes in the card's own box, three lines each (who asks, what is asked, the action), 16px apart like the cards.
    The kit's Skeleton draws them after 0.2s and gives them the Loading move; here only their sizes. */
 .mpage .needs-skel .k-skel-shapes {
-  gap: 12px;
+  gap: 16px;
 }
 @media (hover: hover) {
   .mpage .need-skel:hover {
@@ -172,7 +216,7 @@
 .mpage .need-group {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 .mpage .need-group-h {
   display: flex;
@@ -227,6 +271,7 @@
 @media (forced-colors: active) {
   .mpage .need:has(.need-open:focus-visible),
   .mpage .need-group-h:focus-visible,
+  .mpage .need-ask > .card-line:focus-visible,
   .mpage .need-acts .btn:focus-visible {
     outline: 2px solid Highlight;
   }

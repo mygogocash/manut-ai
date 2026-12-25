@@ -1,10 +1,11 @@
 // Needs you: approvals and questions from bots you are not looking at. The side menu's Needs you row counts them,
-// Team marks who waits, and the Needs you page (the sidebar's old strip made a page) lists them and jumps to the card;
+// Team marks who waits, and the Needs you page (the sidebar's old strip made a page) shows each one's card and opens its
+// chat at it (answering on the page itself is needs-answer.spec.ts);
 // 1/2/3 on a focused approval card only, a 3-question interview answered with one clarify.respond, and a timeout
 // clears the count. The bot rows' amber dot, preview and menu left with the sidebar.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { chatOpen, openChat, startDone } from "./start";
+import { chatOpen, needsStill, openChat, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -52,7 +53,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("asks on bots you are not looking at: the menu counts them, Needs you lists them, a row jumps and focuses the card", async ({ page }) => {
+test("asks on bots you are not looking at: the menu counts them, Needs you shows their cards, Open the chat jumps and focuses the card", async ({ page }) => {
   await open(page);
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   await mock("mock.ask", { bot: "default", kind: "clarify" });
@@ -64,22 +65,22 @@ test("asks on bots you are not looking at: the menu counts them, Needs you lists
   await expect(page.getByTestId("team-default")).toContainText("Waiting for you");
   await expect(page.getByTestId("team-kami")).not.toContainText("Waiting for you");
 
-  // the page lists each ask with who asks and which kind; asks of the same second keep no fixed order, so the rows
-  // are found by who asks
+  // the page shows each ask's whole card with who asks and since when; the cards are found by who asks, since asks of the
+  // same second keep no fixed order
   await page.getByTestId("menu-needs").click();
   const items = page.getByTestId("needs-row");
   await expect(items).toHaveCount(2);
   const friren = items.filter({ hasText: "Friren" });
   const hermes = items.filter({ hasText: "Hermes" });
-  // the ask in its card's words, with the exact action under it set as code, not with raw backticks
-  await expect(friren.locator(".l1")).toHaveText("Run shell command");
-  await expect(friren.locator("code.act")).toHaveText("rm -rf build/");
-  // the tag names what waits, a noun, since item 85i: "Approval", where the button beside it says "Approve"
-  await expect(friren.locator(".tag")).toHaveText("Approval");
-  await expect(hermes.locator(".l1")).toHaveText("Which environment should I deploy to?");
-  await expect(hermes.locator(".tag")).toHaveText("Question");
+  // the card its chat draws, in its plain words, with the exact action under them, set as code and not with raw backticks
+  await expect(friren.locator(".card-title")).toHaveText("Run a command on this Mac?");
+  await expect(friren.locator("pre.card-cmd")).toHaveText("rm -rf build/");
+  await expect(friren.getByTestId("card-since")).toHaveText(/^Friren · Waiting since \d{2}:\d{2}$/);
+  await expect(hermes.locator(".card-title")).toHaveText("Which environment should I deploy to?");
+  await expect(hermes.getByRole("button", { name: "staging" })).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "T12-needs-dark.png"), animations: "disabled" });
 
+  await needsStill(page);
   await friren.getByTestId("needs-open").click();
   await chatOpen(page, "friren");
   const card = page.getByTestId("timeline").getByTestId("card-approval");
@@ -163,8 +164,10 @@ test("interview: three questions in one card, answers go back in one clarify.res
   await mock("mock.ask", { bot: "friren", kind: "interview" });
   await page.getByTestId("menu-needs").click();
   const row = page.getByTestId("needs-row");
-  await expect(row.locator(".l1")).toHaveText(/^3 questions: Who is the release note for\?/);
-  await row.click();
+  // every question of it is there to answer, and its chat is one press away
+  await expect(row.getByTestId("iv-question")).toHaveCount(3);
+  await needsStill(page);
+  await row.getByTestId("needs-open").click();
 
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card).toBeFocused();
@@ -308,7 +311,8 @@ test("light theme: the Needs you page and the interview stay readable", async ({
   await expect(page.getByTestId("menu-needs-count")).toHaveText("2");
   await page.getByTestId("menu-needs").click();
   await page.screenshot({ path: join(SHOTS, "T12-needs-light.png"), animations: "disabled" });
-  await page.getByTestId("needs-row").filter({ hasText: "Friren" }).click();
+  await needsStill(page);
+  await page.getByTestId("needs-row").filter({ hasText: "Friren" }).getByTestId("needs-open").click();
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card).toBeFocused();
   await card.getByRole("radio", { name: "Developers" }).click();

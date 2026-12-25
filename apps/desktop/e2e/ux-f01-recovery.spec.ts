@@ -3,6 +3,7 @@
 // (disable a changed surface, return to the previous view, reopen pending work without creating another action),
 // plus verifies the stale-lane status fix (G-23) that explains the M0 baseline parallel-path setup difference.
 import { expect, test, type Page } from "@playwright/test";
+import { needsStill } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOT_LIGHT = process.env.UX_F01_SHOT_LIGHT || "";
@@ -59,8 +60,10 @@ test("AC 3 recovery: disabling changed views and reopening pending work creates 
   const initialCount = await page.getByTestId("needs-open").count();
   expect(initialCount).toBeGreaterThan(0);
 
-  if ((await page.getByTestId("needs-review").count()) > 0) {
-    await page.getByTestId("needs-review").first().click();
+  await needsStill(page);
+  if ((await page.getByTestId("card-more").count()) > 0) {
+    await page.getByTestId("card-more").first().click();
+    await page.getByTestId("card-review").click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);

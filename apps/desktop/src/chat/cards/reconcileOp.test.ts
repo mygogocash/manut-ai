@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
-// Operation reconciliation, delivery stage separation, Check status refresh, and NeedsPage uncertain-row unit tests (item #1153, UX B02).
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+// Operation reconciliation, delivery stage separation, and Check status refresh unit tests (item #1153, UX B02). Needs you's card for one is in
+// pages/NeedsPage.answer.test.tsx.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../../app/draftScope";
 import { setLang } from "../../i18n";
-import { NeedsView, needRows } from "../../pages/NeedsPage";
 import { deliveryStageOf } from "../../runtime/http/answer";
 import type { ShopSnapshot } from "../../runtime/http/shop";
 import { operationStatusOf } from "../../runtime/http/work";
-import { blankState } from "../../state/blank";
 import type { Actions, ApprovalItem, AppState } from "../../state/store";
 import { checkApprovalStatus, reconcileStatusText, settleApprovalOutcome } from "./respond";
 import {
@@ -241,45 +238,6 @@ describe("reconcileOp (#1153 UX B02)", () => {
     expect(reconcileStatusText({ stage: "read" })).toBe("Confirmed on check · Sent once");
     // Unknown stays honest.
     expect(reconcileStatusText({ stage: "unknown" })).toBe("Still unconfirmed. Nothing was sent again.");
-  });
-
-  it("NeedsPage renders actionable Check status on uncertain rows while blocking Review and not hiding under needs-restricted", () => {
-    const item: ApprovalItem = {
-      kind: "approval",
-      id: "approval-op-uncertain",
-      ts: 1_000,
-      request_id: "op-uncertain",
-      revision: 2,
-      title: "Send reply to คุณเมย์",
-      command: "",
-      choices: ["once", "deny"],
-      words: "รับของได้เวลา 17.30 น.",
-    };
-    recordOperation({ operationId: "op-uncertain", requestId: "op-uncertain", revision: 2, bot: "kami", stage: "unknown" });
-    const base = blankState();
-    const state = {
-      ...base,
-      botsRead: "read" as const,
-      chats: { kami: { items: [item], loaded: true, openError: null } },
-    } as unknown as AppState & Actions;
-    const onReview = vi.fn();
-    const onCheckStatus = vi.fn();
-    const rows = needRows(state, 1_500_000, null, onReview, onCheckStatus);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].restricted).toBeUndefined();
-    expect(rows[0].uncertain).toBe("Outcome unconfirmed · Check status before trying again");
-    expect(rows[0].review).toBeUndefined();
-    expect(rows[0].checkStatus).toBeDefined();
-
-    const html = renderToStaticMarkup(createElement(NeedsView, { rows }));
-    expect(html).toContain('data-testid="needs-check-status"');
-    expect(html).toContain('data-testid="needs-uncertain-note"');
-    expect(html).not.toContain('data-testid="needs-restricted"');
-    expect(html).not.toContain('data-testid="needs-review"');
-
-    rows[0].checkStatus!();
-    expect(onCheckStatus).toHaveBeenCalledWith("kami", item);
-    expect(onReview).not.toHaveBeenCalled();
   });
 
   it("extracts deliveryStageOf from decide answers and operationStatusOf across raw, askId, and shopAskId scopes", () => {

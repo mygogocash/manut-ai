@@ -45,7 +45,7 @@ vi.mock("../state/store", async (original) => {
   return {
     ...actual,
     useStore: () => useSyncExternalStore(storeBox.subscribe, () => storeBox.snapshot) as never,
-    getStore: () => ({ getState: () => storeBox.state, actions: storeBox.actions, resumed: storeBox.resumed }) as never,
+    getStore: () => ({ getState: () => storeBox.state, subscribe: storeBox.subscribe, actions: storeBox.actions, resumed: storeBox.resumed }) as never,
   };
 });
 vi.mock("../sessions/sessions", async (original) => ({ ...(await original<typeof import("../sessions/sessions")>()), useSessions: () => ({ list: [], agents: null }) as never }));
