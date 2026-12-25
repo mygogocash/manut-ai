@@ -71,6 +71,7 @@ export const char: Record<keyof typeof en, string> = {
   "char.readOnly": "เฉพาะเจ้าของเท่านั้นที่แก้ไขตัวละครในพื้นที่นี้ได้",
   "char.count": "{used} / {max}",
   "char.empty": "ยังไม่มีตัวละครที่สร้างเอง ลองสร้างตัวแรกให้ตรงงานของคุณได้เลย",
+  "char.loadFailed": "โหลดตัวละครของคุณไม่ได้",
   "char.selector": "ตัวละคร",
   "char.selectorDefault": "Manut (ค่าเริ่มต้น)",
   "char.inspectorTitle": "ตัวละครที่ใช้อยู่",

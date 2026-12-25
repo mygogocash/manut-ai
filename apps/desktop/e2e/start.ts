@@ -17,12 +17,12 @@ export function chatResume(bot = "kami"): string {
   return JSON.stringify({ v: 1, at: Date.now(), bot, view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {}, sessions: [] });
 }
 
-/** `bot`'s main chat fills the main column. The menu marks My team (Manut, for the lead's own chat, since item 323) only
- *  once the member list has answered and a member's main chat (not a thread) is open, and the chat's header names the
- *  member. Together they say what the bot row's aria-current="true" said before the menu replaced the rows. `name` is the
- *  member's name as the header shows it, for a spec that renamed it. */
+/** `bot`'s main chat fills the main column. The menu marks the member's row (Manut's, for the lead's own chat; My team's
+ *  heading, for a member the menu does not list; item 381a) only once the member list has answered and a member's main chat
+ *  (not a thread) is open, and the chat's header names the member. `name` is the member's name as the header shows it, for a
+ *  spec that renamed it. */
 export async function chatOpen(page: Page, bot = "kami", name = MEMBERS[bot] ?? bot): Promise<void> {
-  await expect(page.locator('[data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]')).toHaveCount(1);
+  await expect(page.locator(`[data-testid="menu-member-${bot}"][aria-current="page"], [data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]`)).toHaveCount(1);
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText(name);
 }
 

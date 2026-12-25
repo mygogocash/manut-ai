@@ -1,12 +1,14 @@
 // The side menu's rules, kept apart from its markup so they can be tested without a page. The menu is the chat-first
 // redesign's sidebar (item 323, docs/design/redesign: the SidebarRow component and screens P3 and P13): the workspace's
-// name, which opens the switcher; New chat, Manut, Search, Needs you and My team; the chats, grouped by day; and at the
-// foot More (Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account
-// menu. History is no longer a row: ⌘K's Search finds every chat and lists History among the pages, where it still opens.
+// name, which opens the switcher; New chat, Search and Needs you; the team, each member a row under My team's heading
+// (item 381a, docs/design/team-first: teamMenu.ts says what a row says); the chats, grouped by day; and at the foot More
+// (Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account menu.
+// History is no longer a row: ⌘K's Search finds every chat and lists History among the pages, where it still opens.
 //
 // Which row is lit: Home marks New chat, the lead's own chat marks Manut (it is Manut's place: its first-week questions and
-// its updates arrive there), any other member's main chat and the Team page mark My team, the Code page and its places
-// mark Code, and More's five pages mark More. A thread, a job, History and Settings mark none.
+// its updates arrive there) or the character Manut talks as there, any other member's main chat and their page on My team
+// mark that member, My team itself marks its heading, the Code page and its places mark Code, and More's five pages mark
+// More. A thread, a job, History and Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
@@ -24,11 +26,17 @@ export function rowPage(row: MenuRow): MenuPage {
   return row === "new" ? "home" : row;
 }
 
-/** A row the sidebar draws and can light. Search opens ⌘K, More opens its menu, and Manut opens the lead's own chat. */
-export type SideRow = "new" | "manut" | "search" | "needs" | "team" | "more" | "code";
+/** Someone's own row under My team's heading: Manut's, which opens the lead's chat; a member's; or a character's. */
+export type TeamSideRow = "manut" | `member:${string}` | `character:${string}`;
 
-/** The five links at the top, in the redesign's order. */
-export const TOP_ROWS: readonly SideRow[] = ["new", "manut", "search", "needs", "team"];
+/** A row the sidebar draws and can light. Search opens ⌘K, More opens its menu, and "team" is My team's heading. */
+export type SideRow = "new" | "search" | "needs" | "team" | "more" | "code" | TeamSideRow;
+
+/** The three links at the top. Manut and My team, which stood among them, are the first row and the heading of the team below. */
+export const TOP_ROWS = ["new", "search", "needs"] as const satisfies readonly SideRow[];
+
+/** Whether a row is someone's own, which may be folded away or not listed (teamMenu.ts `litRow`). */
+export const isTeamRow = (row: SideRow): row is TeamSideRow => row === "manut" || row.startsWith("member:") || row.startsWith("character:");
 
 /** What More's menu offers, in its order (flows/more.md, "Open More"). */
 export type MoreEntry = "artifacts" | "customize" | "activity" | "automations" | "machines";
@@ -41,9 +49,18 @@ export function moreEntries(helper: boolean): MoreEntry[] {
   return MORE_ENTRIES.filter((e) => !helper || (e !== "activity" && e !== "automations"));
 }
 
+/** Whose row a member's is: Manut's for the lead, else their own. */
+const rowOf = (member: string, lead: string | null): TeamSideRow => (member === lead ? "manut" : `member:${member}`);
+
 /** The row lit (`aria-current="page"`) for what the main column shows, or null when none is. `lead` is the member Manut's row
- *  opens (`homeBot`), so the lead's main chat lights Manut and every other member's lights My team. */
-export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string | null, lead: string | null = null): SideRow | null {
+ *  opens (`homeBot`). `open` is what the view alone does not say: the member whose page My team has open (pages/memberShown.ts), and the
+ *  character Manut talks as in the lead's chat. */
+export function currentRow(
+  ui: Pick<Ui, "view" | "thread">,
+  selectedBot: string | null,
+  lead: string | null = null,
+  open: { member?: string | null; character?: string | null } = {},
+): SideRow | null {
   switch (ui.view) {
     case "home":
       return "new";
@@ -52,9 +69,10 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
       // and it starts on Home.
       if (ui.thread) return null;
       if (selectedBot === null) return "new";
-      return selectedBot === lead ? "manut" : "team";
-    case "needs":
+      return selectedBot === lead && open.character ? `character:${open.character}` : rowOf(selectedBot, lead);
     case "team":
+      return open.member ? rowOf(open.member, lead) : "team";
+    case "needs":
     case "code":
       return ui.view;
     // Manut's update feed is part of the Manut page (item 333a), so it lights Manut's row.

@@ -63,8 +63,8 @@ function groups(m: RowMarks = marks): LaneGroup[] {
 const props = (over: Partial<MenuLanesProps> = {}): MenuLanesProps => ({ groups: groups(), open: "s3", onOpen: vi.fn(), marks, ...over });
 const recent: RecentItem[] = [{ key: "kami:t1", title: "Late parcels", open: vi.fn(), rowKey: "thread:kami:t1" }];
 
-function menu(current: SideRow | null, lanes: MenuLanesProps | undefined = props(), working: RecentItem[] = []) {
-  return renderToString(<SideMenu current={current} needs={1} recent={recent} working={working} settings={false} onRow={vi.fn()} onSearch={vi.fn()} onAccount={vi.fn()} lanes={lanes} />);
+function menu(current: SideRow | null, lanes: MenuLanesProps | undefined = props(), working: RecentItem[] = [], team?: ReactNode) {
+  return renderToString(<SideMenu current={current} needs={1} recent={recent} working={working} settings={false} onRow={vi.fn()} onSearch={vi.fn()} onAccount={vi.fn()} lanes={lanes} team={team} />);
 }
 
 /** One lane's `<li>` in the drawn menu. */
@@ -88,6 +88,15 @@ describe("lanes in the side menu", () => {
     const html = menu("code", props({ groups: [] }));
     expect(html).toContain('data-testid="menu-recent"');
     expect(html).not.toContain('data-testid="menu-lanes"');
+  });
+
+  it("come before the team in the code mode, while the chats come after it everywhere else (item 381a)", () => {
+    const team = <section data-testid="the-team" />;
+    const order = (html: string) => [...html.matchAll(/data-testid="(the-team|menu-lanes|menu-recent)"/g)].map((m) => m[1]);
+    // two projects, so two groups of lanes
+    expect(order(menu("code", props(), [], team))).toEqual(["menu-lanes", "menu-lanes", "the-team"]);
+    expect(order(menu("code", props({ groups: [] }), [], team))).toEqual(["the-team", "menu-recent"]);
+    for (const row of ["new", "manut", "needs", "team", "more", null] as const) expect(order(menu(row, props(), [], team)), String(row)).toEqual(["the-team", "menu-recent"]);
   });
 
   it("are grouped by project under the project's name, in the order given, each list named for a screen reader", () => {

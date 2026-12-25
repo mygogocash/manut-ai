@@ -31,7 +31,7 @@ test.describe("the Settings window gives the keyboard back to the person's name"
         await page.addInitScript((chosen) => localStorage.setItem("manut.theme", chosen), theme);
         await page.goto("/");
         // the start is done when the menu marks the open chat (e2e/start.ts, chatOpen)
-        await expect(page.locator('[data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]')).toHaveCount(1);
+        await expect(page.locator('[data-testid^="menu-member-"][aria-current="page"], [data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]')).toHaveCount(1);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         // the person's name opens the account menu, whose first item is Settings (e2e/start.ts, settingsFromMenu)
         await page.getByTestId("nav-settings").click();

@@ -2,7 +2,7 @@
 // toLocaleDateString across every supported language and switch immediately when setLang changes.
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, lang, locale, setLang } from "../i18n";
-import { MAX_TIME_FORMATTERS, dayLabel, dayText, dayTime, longDay, monthDay, shortTime, weekdayName } from "./time";
+import { MAX_TIME_FORMATTERS, clockOrDay, dayLabel, dayText, dayTime, longDay, monthDay, shortTime, weekdayName } from "./time";
 
 const NOW = new Date(2026, 10, 22, 14, 30, 0).getTime();
 
@@ -71,6 +71,19 @@ describe("cached locale date formatters", () => {
     expect(dayLabel(Math.floor(threeDaysAgo.getTime() / 1000), NOW)).toBe(weekdayName(threeDaysAgo, true));
     expect(dayLabel(Math.floor(oldDate.getTime() / 1000), NOW)).toBe(monthDay(oldDate));
     expect(dayTime(oldDate.getTime(), NOW)).toContain("08:05");
+  });
+
+  it("says a time of today by the clock from its first minute, which shortTime alone calls now, and an older one by its day", () => {
+    setLang("en");
+    const sec = (d: Date) => Math.floor(d.getTime() / 1000);
+    expect(clockOrDay(NOW / 1000 - 10, NOW)).toBe("14:29");
+    expect(clockOrDay(sec(new Date(2026, 10, 22, 0, 0, 0)), NOW)).toBe("00:00");
+    expect(clockOrDay(sec(new Date(2026, 10, 21, 23, 59, 0)), NOW)).toBe("Sat");
+    expect(clockOrDay(sec(new Date(2026, 10, 16, 0, 0, 0)), NOW)).toBe("Mon");
+    // the seventh day back would be this day's own name again
+    expect(clockOrDay(sec(new Date(2026, 10, 15, 23, 59, 0)), NOW)).toBe("Nov 15");
+    // a time ahead of the clock (another computer's) is one of today
+    expect(clockOrDay(NOW / 1000 + 3600, NOW)).toBe("15:30");
   });
 
   it("follows live local calendar fields rather than freezing a cached system timezone", () => {

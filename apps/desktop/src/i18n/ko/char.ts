@@ -71,6 +71,7 @@ export const char: Record<keyof typeof en, string> = {
   "char.readOnly": "이 작업 공간의 캐릭터는 소유자만 수정할 수 있습니다.",
   "char.count": "{used} / {max}",
   "char.empty": "아직 만든 캐릭터가 없습니다. 내 일에 맞게 하나 만들어 보세요.",
+  "char.loadFailed": "캐릭터를 불러오지 못했어요",
   "char.selector": "캐릭터",
   "char.selectorDefault": "Manut (기본)",
   "char.inspectorTitle": "사용 중인 캐릭터",

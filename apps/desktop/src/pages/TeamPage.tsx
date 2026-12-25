@@ -24,7 +24,7 @@
 // names: loading (tile-shaped skeletons), error (Couldn't load the team, with Try again), offline (the last known tiles with
 // their time), empty (Manut alone, and three roles to start with) and the helper's, which has the tiles and no Add, Pause or
 // permissions.
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Banner } from "@manut/ui-kit";
 import { usePlace } from "../palette/places";
 import { memberName } from "../lib/lead";
@@ -49,6 +49,7 @@ import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, removeBusyWords, routinesLine, type PauseUi } from "./pause";
+import { showMember, useMemberShown } from "./memberShown";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobList } from "./jobList";
 import { tryAction, type MemberStatus } from "./team";
@@ -75,10 +76,9 @@ import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
 import { CharacterStudio } from "./CharacterStudio";
 import {
   consumeStudioRequest,
-  listCharacters,
   setActiveCharacterId,
   useActiveCharacter,
-  useCharacters,
+  useCharacterList,
   useStudioRequest,
   type CharacterProfile,
 } from "../runtime/characters";
@@ -512,7 +512,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const [adding, setAdding] = useState<{ template: string | null } | null>(null);
   // The member whose own page is open (item 237l): a tile opens it, Back returns to the grid with the focus on that tile.
   // When opened from a signed specialist reply (UX C03, #1157), Back returns to the source thread, exact message, scroll, and draft.
-  const [viewing, setViewing] = useState<string | null>(null);
+  // Kept outside the page (memberShown.ts, item 381a), since the side menu marks that member's row and its heading goes back to the grid.
+  const viewing = useMemberShown(shop);
+  const setViewing = useCallback((member: string | null) => showMember(shop, member), [shop]);
+  useEffect(() => () => showMember(shop, null), [shop]);
   const viewed = useRef<string | null>(null);
   const lastViewedRow = useRef<{ name: string; displayName: string; role: string; status: MemberStatus } | null>(null);
   if (viewing) viewed.current = viewing;
@@ -827,7 +830,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const askRef = useRef(askPause);
   askRef.current = askPause;
   // The question lives in the grid: from a member's page the palette's Pause goes back to the grid first, so it is seen (CodeRabbit on #849)
-  const pausePlace = useMemo(() => (offersPause ? { ask: () => (setViewing(null), askRef.current()) } : null), [offersPause]);
+  const pausePlace = useMemo(() => (offersPause ? { ask: () => (setViewing(null), askRef.current()) } : null), [offersPause, setViewing]);
   usePlace("pause", pausePlace);
   // Pause everyone asked for from Settings › Security (item 359) is this same question, opened through this same place: Security has no way
   // to pause of its own and the pause is still pressed here. The ask is read once, at the first moment the page can say what it offers (a read
@@ -1016,13 +1019,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
     : null;
 
   const charShop = shop ?? "";
-  const characters = useCharacters(charShop);
+  const { characters, failed: charactersFailed, reload: reloadCharacters } = useCharacterList(charShop);
   const activeCharacter = useActiveCharacter(charShop);
   const studioReq = useStudioRequest();
   const [studio, setStudio] = useState<{ open: boolean; editing: CharacterProfile | null }>({ open: false, editing: null });
-  useEffect(() => {
-    if (charShop) void listCharacters(charShop);
-  }, [charShop]);
   useEffect(() => {
     if (!studioReq) return;
     const req = consumeStudioRequest();
@@ -1045,8 +1045,17 @@ function ShopTeam({ shop }: { shop: string | null }) {
           </Button>
         )}
       </div>
+      {/* a file that could not be opened is not a workspace with no characters: the ones read before stay under the note */}
+      {charactersFailed && (
+        <p className="tc-empty tc-failed" data-testid="team-char-failed">
+          {t("char.loadFailed")}{" "}
+          <Button kind="quiet" onClick={reloadCharacters} testId="team-char-retry">
+            {t("team.load.retry")}
+          </Button>
+        </p>
+      )}
       {characters.length === 0 ? (
-        <p className="tc-empty">{t("char.empty")}</p>
+        !charactersFailed && <p className="tc-empty">{t("char.empty")}</p>
       ) : (
         <div className="tc-grid">
           {characters.map((c) => {

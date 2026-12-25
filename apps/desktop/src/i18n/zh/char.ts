@@ -71,6 +71,7 @@ export const char: Record<keyof typeof en, string> = {
   "char.readOnly": "只有所有者可以编辑此工作区的角色。",
   "char.count": "{used} / {max}",
   "char.empty": "还没有自定义角色，创建一个贴合你工作的吧。",
+  "char.loadFailed": "无法加载你的角色",
   "char.selector": "角色",
   "char.selectorDefault": "Manut（默认）",
   "char.inspectorTitle": "当前角色",

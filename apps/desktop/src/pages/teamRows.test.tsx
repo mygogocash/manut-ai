@@ -123,9 +123,24 @@ describe("the rows built from the store", () => {
     // what the ask does, as its card's first line says it; the message itself is the card's to show (item 381a)
     expect(nam.line).toEqual({ kind: "asks", text: APPROVAL_SEED.how, more: 0 });
     expect(nam.at).toBe(ask.ts);
+    // the chat it waits in, so a row knows when that chat is the one on screen
+    expect(nam.lookIn).toBe("nam");
     store.actions.openPage("team");
     nam.look!();
     expect(store.getState().ui).toMatchObject({ view: "chat", focusAsk: { bot: "nam", id: ask.item.id } });
+    // pressed from inside another chat of the same member, it goes to the main chat the ask is in, and does not stay where it is not
+    store.dispatch({ type: "ui.thread", bot: "nam", thread: "t1" });
+    nam.look!();
+    expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, focusAsk: { bot: "nam", id: ask.item.id } });
+  });
+
+  it("are for the members listed, or for the ones given: the side menu draws Manut in any list", async () => {
+    const store = await demoStore();
+    const s = store.getSnapshot();
+    const names = (rows: { name: string }[]) => rows.map((r) => r.name);
+    expect(names(teamRows(s, { canRestart: false }))).toEqual(["buddy", "nam", "pim", "ton", "kit"]);
+    expect(names(teamRows(s, { canRestart: false, members: s.bots.filter((b) => b.name === "kit" || b.name === "buddy") }))).toEqual(["buddy", "kit"]);
+    expect(teamRows(s, { canRestart: false, members: [] })).toEqual([]);
   });
 
   it("say since when Pause everyone holds a paused member", async () => {

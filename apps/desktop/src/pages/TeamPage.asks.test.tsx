@@ -119,8 +119,17 @@ vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
 vi.mock("./jobList", async (original) => ({ ...(await original<typeof import("./jobList")>()), useJobList: () => ({ jobs: [], older: undefined, read: fixture.st.jobsRead, reload: fixture.reloadJobs }), useJobs: () => [] }));
 vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
+// what the desktop shell answers for the characters it keeps; only the tests that name themselves its tests run in the shell
+const shell = vi.hoisted(() => ({ characters: null as unknown as () => Promise<unknown[]> }));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: (op: string) => (op === "characters_list" ? shell.characters() : Promise.resolve(undefined)),
+}));
+
 const { TeamPage } = await import("./TeamPage");
 const { sharedPause } = await import("./pauseShared");
+const { shownMember, showMember } = await import("./memberShown");
+const { clearCharactersCache } = await import("../runtime/characters");
 
 const teamOf = (over: Partial<TeamState> = {}): TeamState => ({ paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team", ...over });
 
@@ -368,6 +377,74 @@ describe("My team reading the asks other places make of it (item 359)", () => {
       expect(word("nam")).toBe("Free");
       expect(at("team-load-error")).toBeNull();
       expect(said()).toBe("");
+    });
+  });
+
+  describe("the member whose page is open, which the side menu marks (item 381a)", () => {
+    const page = () => at("member-page")?.getAttribute("data-member") ?? null;
+    const open = async (member: string) => {
+      await draw();
+      await vi.waitFor(() => expect(at(`team-${member}`)).not.toBeNull());
+      act(() => at(`team-${member}`)!.click());
+      expect(page()).toBe(member);
+    };
+
+    it("is told to the side menu, and My team's heading there goes back to the team", async () => {
+      await open("nam");
+      expect(shownMember("pilot:a")).toBe("nam");
+      act(() => showMember("pilot:a", null));
+      expect(page()).toBeNull();
+      // the keyboard was on nothing that is still there, so it goes to the member's tile, as Back leaves it
+      expect(document.activeElement).toBe(at("team-nam"));
+      act(() => at("team-pim")!.click());
+      act(() => at("member-back")!.click());
+      expect(shownMember("pilot:a")).toBeNull();
+    });
+
+    it("is nobody once My team is left, so no row stays marked", async () => {
+      await open("nam");
+      act(() => root.unmount());
+      expect(shownMember("pilot:a")).toBeNull();
+      root = createRoot(host);
+      await draw();
+      expect(page()).toBeNull();
+    });
+
+    it("is closed by a switch of workspaces: the other one shows its team, and coming back shows the team too", async () => {
+      await open("nam");
+      const show = (shop: string) =>
+        act(async () => {
+          fixture.st.shops.current = shop;
+          fixture.emit();
+        });
+      await show("pilot:b");
+      expect(page()).toBeNull();
+      expect(shownMember("pilot:b")).toBeNull();
+      await show("pilot:a");
+      expect(page()).toBeNull();
+    });
+  });
+
+  describe("the characters this computer keeps", () => {
+    beforeEach(() => void Object.assign(window, { __TAURI_INTERNALS__: {} }));
+    afterEach(() => {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      clearCharactersCache();
+    });
+
+    it("are not told as none when they could not be read: it says so, and Try again reads them", async () => {
+      const { draftFromPreset, validateCharacter } = await import("../runtime/characters");
+      const checked = validateCharacter({ ...draftFromPreset("bookkeeper"), name: "Mook" });
+      if (!checked.ok) throw new Error(checked.reason);
+      shell.characters = async () => Promise.reject(new Error("could not read characters"));
+      await draw();
+      await vi.waitFor(() => expect(at("team-char-failed")).not.toBeNull());
+      expect(at("team-char-failed")!.textContent).toContain("Couldn't load your characters");
+      expect(at("team-characters-section")!.textContent).not.toContain("No custom characters yet");
+      shell.characters = async () => [checked.character];
+      await act(async () => at("team-char-retry")!.click());
+      await vi.waitFor(() => expect(at(`team-char-card-${checked.character.id}`)).not.toBeNull());
+      expect(at("team-char-failed")).toBeNull();
     });
   });
 

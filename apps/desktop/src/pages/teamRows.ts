@@ -2,6 +2,7 @@
 // the store holds and what the runtime says of its jobs, so that the two places never say different things of one member. Which status a
 // member has is team.ts's to say and what its line says is teamLine.ts's; this file puts them beside the member's name, with what the
 // member's menu offers and when what the line says came to be.
+import type { Bot } from "../lib/protocol";
 import { can } from "../runtime";
 import type { JobRow } from "../runtime/mission";
 import { getRestarts } from "../sidebar/restart";
@@ -31,6 +32,8 @@ export interface TeamRow {
   at?: number | null;
   /** Look first, for a member whose ask waits: opens their chat on that ask */
   look?: () => void;
+  /** the chat that ask waits in, so a row whose chat is on screen already can lead somewhere else (the side menu's) */
+  lookIn?: string;
   /** Persistent sign-in prompt when a connection-backed member has no working sign-in ("line" for Nam, "other" for others). */
   needsSignIn?: "line" | "other";
   /** Opens Customize > Connections from the tile's Connect button. */
@@ -42,6 +45,8 @@ export interface TeamRow {
 /** What the rows need from outside the store: the jobs and how the read of them stands, the holds, and whether the runtime can restart an
  *  agent, and how. */
 export interface TeamRowOptions {
+  /** whom the rows are for, in order: the listed members when not given */
+  members?: readonly Bot[];
   /** the runtime's own `restart` capability when not given */
   canRestart?: boolean;
   /** restarts the agent that serves a member: the restart every other place that offers one uses when not given */
@@ -89,13 +94,14 @@ export function rowAt(i: {
   }
 }
 
-/** The rows for the listed members, each opening that member's chat, with the menu of what else can be done with them. */
+/** The rows for the listed members (or for `opts.members`), each opening that member's chat, with the menu of what else can be done with
+ *  them. */
 export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): TeamRow[] {
   const asks = selectAsks(s);
   const canRestart = opts.canRestart ?? can("restart");
   const restart = opts.restart ?? ((bot: string) => void getRestarts().press(bot));
   const read = opts.jobsRead ?? "ready";
-  return selectSidebarBots(s).map((b) => {
+  return (opts.members ?? selectSidebarBots(s)).map((b) => {
     const pinned = s.ui.pinned.includes(b.name);
     // Edit look, Pause and Remove are the page's to add (TeamPage.tsx): the look editor is the page's, pausing one member is
     // drawn and not built, and removing is offered where the runtime lets the owner choose the team.
@@ -121,7 +127,7 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
       open: () => void s.selectBot(b.name),
       line,
       at: rowAt({ status, line, asks: mine, jobs: theirs, chat }),
-      ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id) } : {}),
+      ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id), lookIn: newest.bot } : {}),
       ...(pinned ? { pinned } : {}),
       ...(b.is_default ? { lead: true } : {}),
       menu: memberActions({ pinned, offline: b.status === "offline", remote: !!b.host, canRestart }).map((action) => ({ action, run: run[action] })),

@@ -1,11 +1,12 @@
 // The side menu as the chat-first redesign draws it (item 323), drawn with react-dom/server: the workspace's name on top, the
-// five links in order, the one lit row, the Needs-you count, the chats by day with their dots, and at the foot More, Code and
-// the person's name, each of the last a menu button. The store tests draw the connected menu on the app's own store, where
-// menu.ts decides the lit row.
+// three links in order, the team above the chats (item 381a; TeamList.test.tsx has the team's own), the one lit row, the
+// Needs-you count, the chats by day with their dots, and at the foot More, Code and the person's name, each of the last a menu
+// button. The store tests draw the connected menu on the app's own store, where menu.ts decides the lit row.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
+import { showMember } from "../pages/memberShown";
 import { getStore, selectSidebarBots } from "../state/store";
 import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
 import type { SideRow } from "./menu";
@@ -36,12 +37,12 @@ function menu(over: Partial<SideMenuProps> & { current?: SideRow | null; budget?
 const currentOf = (html: string) => [...html.matchAll(/aria-current="page"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the side menu", () => {
-  it("has the redesign's order: the workspace, New chat, Manut, Search, Needs you, My team, the chats, then More, Code and the person", () => {
-    const html = menu();
+  it("has the approved order: the workspace, New chat, Search, Needs you, the team, the chats, then More, Code and the person", () => {
+    const html = menu({ team: <p>The team</p> });
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your workspace New chat Manut Search Needs you My team .*More Code Y You $/);
-    // Manut's row has Manut's own mark, unchanged, at 16px
-    expect(html).toMatch(/data-testid="menu-manut"[^>]*><svg class="sb-mark" width="16" height="16"/);
+    expect(words(html)).toMatch(/Your workspace New chat Search Needs you The team Recents No chats yet\..* More Code Y You $/);
+    // the team and the chats scroll as one list, under the links that stay
+    expect(html.slice(html.indexOf('data-testid="menu-chats"'))).toContain("The team");
     // the old brand button, and the rows that moved into More, are not rows any more
     for (const gone of ["menu-home", "menu-artifacts", "menu-customize", "menu-history"]) expect(html, gone).not.toContain(`data-testid="${gone}"`);
   });
@@ -57,7 +58,7 @@ describe("the side menu", () => {
   });
 
   it("lights exactly the row of the place open, or none", () => {
-    for (const row of ["new", "manut", "needs", "team", "code", "more"] as const) expect(currentOf(menu({ current: row })), row).toEqual([`menu-${row}`]);
+    for (const row of ["new", "needs", "code", "more"] as const) expect(currentOf(menu({ current: row })), row).toEqual([`menu-${row}`]);
     expect(currentOf(menu({ current: null }))).toEqual([]);
     // the person's name is lit while Settings is open
     expect(currentOf(menu({ current: null, settings: true }))).toEqual(["nav-settings"]);
@@ -187,7 +188,7 @@ describe("the side menu", () => {
 });
 
 describe("the menu on the app's store", () => {
-  it("lights New chat on Home, Manut on the lead's chat, My team on another member's, More on its pages, and nothing in Settings", async () => {
+  it("lights New chat on Home, Manut on the lead's chat, a member on their own, My team on its page, More on its pages, and nothing in Settings", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
@@ -201,6 +202,13 @@ describe("the menu on the app's store", () => {
     store.actions.openPage("home");
     expect(lit()).toEqual(["menu-new"]);
     await store.actions.selectBot("ton");
+    expect(lit()).toEqual(["menu-member-ton"]);
+    store.actions.openPage("team");
+    expect(lit()).toEqual(["menu-team"]);
+    // a member's own page is a view inside My team, and it is the member's row that says where the person is
+    showMember(store.getState().shops.current, "ton");
+    expect(lit()).toEqual(["menu-member-ton"]);
+    showMember(store.getState().shops.current, null);
     expect(lit()).toEqual(["menu-team"]);
     // History is ⌘K's now, and lights no row
     store.actions.openPage("history");
@@ -214,8 +222,8 @@ describe("the menu on the app's store", () => {
     store.actions.openSettings();
     const html = renderToString(<Sidebar />);
     expect(currentOf(html)).toEqual(["nav-settings"]);
-    // the five links, More and Code
-    expect(count(html, 'class="nav"')).toBe(7);
+    // the three links, More and Code
+    expect(count(html, 'class="nav"')).toBe(5);
   });
 
   it("shows the workspace the first run kept at the top as soon as the name's Continue keeps it, and the account row says You, which the setup no longer asks for", async () => {

@@ -17,7 +17,7 @@ export const menu = {
   "menu.working": "Working",
   // the lanes listed in Recent's place while the code mode is open (item 167a): each project's list, for a screen reader
   "menu.lanesIn": "Lanes in {project}",
-  // the chat-first sidebar (item 323): the five links, More and its entries (more.md "Open More"; Machines is named as
+  // the chat-first sidebar (item 323): the links, More and its entries (more.md "Open More"; Machines is named as
   // Settings names its page, which keeps the word in English in every language)
   "menu.newChat": "New chat",
   "menu.manut": "Manut",
@@ -39,6 +39,12 @@ export const menu = {
   "menu.noChats": "No chats yet. New chat starts one.",
   "menu.moreChats": "More chats",
   "menu.showMore": "Show {n} more",
+  // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is
+  // the time of a member at work; and Show more as a screen reader names it, beside the chats' own
+  "menu.team.waiting": "Waiting for you: {what}",
+  "menu.team.look": "Needs a look: {why}",
+  "menu.team.now": "Now",
+  "menu.team.more": "Show {n} more of your team",
   // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
   "menu.wsLabel": "Workspace: {name}",
   "menu.wsNew": "New workspace…",
