@@ -2585,7 +2585,7 @@ const OPS = {
     ev(b.name, "turn.start");
     // "held": the ask gives up only when the test says so (`mock.expire`)
     const timeout = p.timeout_ms === "held" ? "held" : Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
-    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "reply" ? raiseReply(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
+    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "reply" ? raiseReply(b.name, timeout, typeof p.words === "string" ? p.words : undefined) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
   },
   // A reply ask's words changed by someone else with no event to the page (item 237n): the page still shows the old revision, so a
@@ -3050,9 +3050,10 @@ function expireLater(bot, request_id, timeout) {
 // Practice runtime does this through approval-core (runtime/mock/host.ts); this stand-in keeps the same rules in a few lines.
 const REPLY_FIRST_WORDS = "Your order ships tomorrow.";
 const ASK_WORDS_MAX = 2000; // src/lib/askWords.ts
-const replyCommand = (words) => `Reply to Mali by email: "${words}"`;
+const REPLY_HOW = "Reply to Mali by email"; // said over the words, which the card draws as a message (item 380b)
+const replyCommand = (words) => `${REPLY_HOW}: "${words}"`;
 function replyEvent(request_id, { words, revision }) {
-  return { request_id, title: "Send a reply to a client", command: replyCommand(words), choices: ["once", "session", "always", "deny"], words, revision, ask_again: true };
+  return { request_id, title: "Send a reply to a client", command: replyCommand(words), choices: ["once", "session", "always", "deny"], words, how: REPLY_HOW, revision, ask_again: true };
 }
 function raiseReply(bot, timeout, words = REPLY_FIRST_WORDS) {
   const request_id = nextId("reply");

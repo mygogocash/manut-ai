@@ -100,12 +100,14 @@ test("two independent browser contexts race stale rev 1 vs edited rev 2 (17.30 �
     await expect(desktopCard).toBeVisible();
     await expect(mobileCard).toBeVisible();
 
-    // Both independent contexts open ReviewDialog at revision 1.
+    // Both independent contexts open ReviewDialog at revision 1, from the card's menu (item 380b).
+    await desktopCard.getByTestId("card-more").click();
     await desktopCard.getByTestId("card-review").click();
     await expect(desktopPage.getByTestId("review-dialog")).toBeVisible();
     await expect(desktopPage.getByTestId("review-revision")).toHaveText("v1");
 
     // Mobile edits the reply through the real ReviewDialog UI (17.00 -> 17.30 น. for คุณเมย์, rev 1 -> 2).
+    await mobileCard.getByTestId("card-more").click();
     await mobileCard.getByTestId("card-review").click();
     const mobileDialog = mobilePage.getByTestId("review-dialog");
     await expect(mobileDialog).toBeVisible();

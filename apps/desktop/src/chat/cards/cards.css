@@ -30,6 +30,10 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+/* An ask of Manut or a team member is said to the person, so its title takes the face the app says things in (item 380b). */
+.card.team .card-title {
+  font-family: var(--font-read);
+}
 /* Who asks (a subagent or team member), the recipient, and whose shop it is: the kit's second line (.mut, 13px). */
 .card-who,
 .card-shop,
@@ -106,6 +110,48 @@
 }
 .card-cmd::-webkit-scrollbar {
   width: 6px;
+}
+/* The message of an ask of Manut or a team member (item 380b): the exact words a yes would send, in the reading face on the quiet
+   ground, under a line that says how they go. Words to a person are never drawn as a command. */
+.card-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+}
+.card-msg-how {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.card-msg-words {
+  color: var(--ink);
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* A long one is held to six lines (MESSAGE_LINES), and while any of it is out of sight the card's main button only opens it
+   (useWholeMessage). The panel itself fades with the words, so the cut shows even where the sixth line is an empty one. */
+.card-msg-words.clip {
+  max-height: calc(var(--msg-lines) * 1.55 * var(--fs-15));
+  overflow: hidden;
+}
+.card-msg.cut {
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 calc(4 * 1.55 * var(--fs-15)));
+  mask-image: linear-gradient(to top, transparent, #000 calc(4 * 1.55 * var(--fs-15)));
+}
+/* The words take the focus when they open, which is where a keyboard reads on from. */
+.card-msg-words:focus {
+  outline: 0;
+}
+.card-msg-words:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: 4px;
+  border-radius: var(--rad-sm);
 }
 /* Every file a reworded step names (item 309): the command's quiet panel, one whole name to a line, scrolling inside
    when long, always above the buttons. */
@@ -259,9 +305,27 @@
 .card-btn[aria-busy="true"] {
   cursor: wait;
 }
+/* An ask of Manut or a team member (item 380b): the act, Change, then Not now with no border of its own, and the menu for the rest at the
+   card's right. What a line says about them (offline, not sent, still sending) takes a line of its own, so the three stay together. */
+.card-btn.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--aui-muted);
+}
+.card-btn.quiet:not(:disabled):not([aria-disabled="true"]):hover {
+  color: var(--ink);
+}
+.card-acts.team > .k-menu-wrap {
+  margin-left: auto;
+}
+.card-acts.team > .card-note,
+.card-acts.team > .card-err {
+  flex-basis: 100%;
+}
 /* The main choice the board names is the one black button (.btn.dark): Allow once on an approval (a terminal's Resume
    and send is its Allow once), Send to the owner in a note being passed on, Submit and Answer on a question, Send there
-   on a thread's card. Not now, Allow for the rest of this chat and Always allow stay quiet, and Not now still comes first. */
+   on a thread's card. Not now, Allow for the rest of this chat and Always allow stay quiet. On a coding agent's ask Not now still
+   comes first; on one of Manut or a team member the act does (item 380b). */
 .card-btn.once,
 .card-btn.primary {
   border-color: var(--aui-primary);

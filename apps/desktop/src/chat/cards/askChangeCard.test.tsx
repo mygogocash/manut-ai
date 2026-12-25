@@ -16,12 +16,15 @@ afterEach(() => {
 });
 
 describe("Change", () => {
-  it("is offered after the answers on an ask whose runtime can change its words", () => {
+  it("is offered between the act and Not now on an ask whose runtime can change its words", () => {
     setLang("en");
     const html = renderToString(<Cards bot="nam" item={reply} />);
     expect(html).toMatch(/data-testid="card-change"[^>]*>Change</);
-    // after every answer, so Not now stays the card's first stop of Tab
-    expect(html.indexOf('data-testid="card-change"')).toBeGreaterThan(html.indexOf('data-choice="session"'));
+    // the act, Change, Not now, then the menu that holds the rest (item 380b), in the order drawn, which is that of Tab
+    const places = ['data-choice="once"', 'data-testid="card-change"', 'data-choice="deny"', 'data-testid="card-more"'].map((s) => html.indexOf(s));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(html).not.toContain('data-choice="session"');
     expect(html).not.toContain("card-ask-again");
   });
 

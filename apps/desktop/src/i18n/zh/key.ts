@@ -62,7 +62,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.fixed": "固定",
   "key.fixed.terminal": "在终端里使用，终端里的程序也会读取按键，所以这些保持原样。",
   "key.fixed.window": "这个键由应用自己的菜单使用，所以保持原样。",
-  "key.fixed.card": "审批的按键保持在卡片上写明的位置，这样就不会因为一个你没想按的键而放行任何操作。",
+  "key.fixed.card": "审批的按键不能更改，这样就不会因为一个你没想按的键而放行任何操作。",
   "key.set": "设置按键",
   "key.add": "添加按键",
   "key.remove": "移除 {keys}",

@@ -62,7 +62,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.fixed": "고정",
   "key.fixed.terminal": "터미널 안에서 쓰는 키입니다. 터미널 안의 프로그램도 키를 읽기 때문에 그대로 둡니다.",
   "key.fixed.window": "창의 메뉴가 쓰는 키라서 그대로 둡니다.",
-  "key.fixed.card": "승인 키는 카드에 적힌 자리 그대로 둡니다. 뜻하지 않은 키로 무언가가 허용되는 일이 없도록 하기 위해서입니다.",
+  "key.fixed.card": "승인 키는 바꿀 수 없습니다. 뜻하지 않은 키로 무언가가 허용되는 일이 없도록 하기 위해서입니다.",
   "key.set": "키 설정",
   "key.add": "키 추가",
   "key.remove": "{keys} 빼기",

@@ -12,7 +12,7 @@
 // Two actions stand for nine keys each, a family: opening team member 1 to 9 (⌘1 to ⌘9) and running saved terminal script 1 to 9
 // (⌃1 to ⌃9). Their one chord names the modifiers and carries the digit 1 (`Digit1`), and the other eight digits go with it, so
 // the person sets the modifiers and the numbers stay the numbers. Fixed, and never set here: an approval card's 1, 2 and 3 (an
-// approval's keys stay where its card says they are), and the terminal's own text and pane keys (keyList.ts says why each is).
+// approval's keys mean the same on every card), and the terminal's own text and pane keys (keyList.ts says why each is).
 // Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has. On macOS no
 // action is given ⌥ with no ⌘ or ⌃ and a key that types, since that types a character there (`typesCharacter`): a family's ⌥3 is £, and
 // Details on ⌥E would stop é being typed in every field (item 99c for the families, 99d for the rest).

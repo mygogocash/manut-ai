@@ -1,0 +1,98 @@
+// What an ask of Manut or a team member is, which words a yes would send, and what the card's main button says (item 380b), as data only.
+import { APPROVAL_KINDS } from "@manut/approval-core";
+import { afterEach, describe, expect, it } from "vitest";
+import { LANGS, setLang, type Lang } from "../../i18n";
+import type { ApprovalItem } from "../../state/store";
+import { actText, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
+
+const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
+  kind: "approval",
+  id: "approval-r1",
+  ts: 1_795_396_200,
+  request_id: "r1",
+  title: "Reply to a customer",
+  command: "Send on LINE: “Yes, we do.”",
+  choices: ["once", "deny"],
+  ...over,
+});
+
+afterEach(() => setLang("en"));
+
+describe("isTeamAsk", () => {
+  it("is every kind approval-core names, and an ask that carries the words it would send", () => {
+    for (const approvalKind of APPROVAL_KINDS) expect(isTeamAsk(ask({ approvalKind })), approvalKind).toBe(true);
+    expect(isTeamAsk(ask({ words: "Yes, we do.", revision: 1 }))).toBe(true);
+  });
+
+  it("is not a coding agent's ask, one that starts on a plan, one of a kind this build does not know, or one that names nothing", () => {
+    expect(isTeamAsk(ask({ command: "git status" }))).toBe(false);
+    expect(isTeamAsk(ask({ approvalKind: "refund_partial" }))).toBe(false);
+    expect(isTeamAsk(ask({ approvalKind: "command", tool: { kind: "command", line: "git status" } }))).toBe(false);
+    expect(isTeamAsk(ask({ words: "Yes", tool: { kind: "other", name: "Send" } }))).toBe(false);
+    expect(isTeamAsk(ask({ approvalKind: "command", plan: "1. Tidy the folder" }))).toBe(false);
+  });
+});
+
+describe("messageOf", () => {
+  it("is the ask's own words, or the text its runtime gave for a reply or a message, exactly as they stand", () => {
+    expect(messageOf(ask({ words: "  First.\n\n Second. ", revision: 1 }))).toBe("  First.\n\n Second. ");
+    expect(messageOf(ask({ approvalKind: "reply", copyText: "Yes, we do." }))).toBe("Yes, we do.");
+    expect(messageOf(ask({ approvalKind: "message", copyText: "Your parcel left." }))).toBe("Your parcel left.");
+    // the words that can be changed win over the text copied from the first draft
+    expect(messageOf(ask({ approvalKind: "reply", words: "New.", revision: 2, copyText: "Old." }))).toBe("New.");
+  });
+
+  it("is never taken from the sentence, and is none for an ask read whole, for blank words, or for a kind that sends no message", () => {
+    expect(messageOf(ask({ approvalKind: "reply" }))).toBeNull();
+    // a browser write's text is its whole sentence: the page, the form and every value, not a message
+    expect(messageOf(ask({ approvalKind: "reply", whole: true, copyText: "On the page, type “Yes”." }))).toBeNull();
+    expect(messageOf(ask({ words: "  \n ", revision: 1 }))).toBeNull();
+    expect(messageOf(ask({ approvalKind: "reply", copyText: "" }))).toBeNull();
+    for (const approvalKind of ["money", "command", "payment_confirmation", "public_post"]) expect(messageOf(ask({ approvalKind, copyText: "A title" })), approvalKind).toBeNull();
+  });
+});
+
+describe("shownMessage", () => {
+  it("shows plain words as they are, with nothing to say about them", () => {
+    expect(shownMessage("Yes, we do.\nIt takes 2 days.")).toEqual({ text: "Yes, we do.\nIt takes 2 days.", key: false, hidden: false });
+  });
+
+  it("never masks a key, because the key would be sent: it says that one may be there", () => {
+    const words = "Here it is: API_KEY=made-up-4f9a2c7b1d";
+    expect(shownMessage(words)).toEqual({ text: words, key: true, hidden: false });
+  });
+
+  it("draws each character that does not show as a visible mark, and says so", () => {
+    expect(shownMessage("Pay 100\u202e001 baht")).toEqual({ text: "Pay 100⟨U+202E⟩001 baht", key: false, hidden: true });
+  });
+});
+
+describe("actText", () => {
+  const SAYS: Record<Lang, { send: string; post: string; pay: string; paySum: string; approve: string }> = {
+    en: { send: "Send it", post: "Post it", pay: "Pay", paySum: "Pay ฿1,480.00", approve: "Approve" },
+    th: { send: "ส่งเลย", post: "โพสต์เลย", pay: "จ่ายเลย", paySum: "จ่าย ฿1,480.00", approve: "อนุมัติ" },
+    ja: { send: "送信する", post: "投稿する", pay: "支払う", paySum: "฿1,480.00 を支払う", approve: "承認" },
+    ko: { send: "보내기", post: "올리기", pay: "결제하기", paySum: "฿1,480.00 결제하기", approve: "승인" },
+    zh: { send: "发送", post: "发布", pay: "付款", paySum: "付款 ฿1,480.00", approve: "批准" },
+  };
+
+  it.each(LANGS)("names what a yes does, by the ask's kind (%s)", (lang) => {
+    setLang(lang);
+    const say = SAYS[lang];
+    expect(actText(ask({ approvalKind: "reply" }))).toBe(say.send);
+    expect(actText(ask({ approvalKind: "message" }))).toBe(say.send);
+    // words with no kind are the words the member would send (lib/protocol.ts)
+    expect(actText(ask({ words: "Yes.", revision: 1 }))).toBe(say.send);
+    expect(actText(ask({ approvalKind: "public_post" }))).toBe(say.post);
+    expect(actText(ask({ approvalKind: "money" }))).toBe(say.pay);
+    expect(actText(ask({ approvalKind: "money", amountSatang: 148_000 }))).toBe(say.paySum);
+    expect(actText(ask({ approvalKind: "command" }))).toBe(say.approve);
+    // it tells a customer that their payment arrived (approval-core), and pays nobody
+    expect(actText(ask({ approvalKind: "payment_confirmation", amountSatang: 148_000 }))).toBe(say.approve);
+  });
+
+  it("says the exact sum, with its satang and its thousands", () => {
+    expect(actText(ask({ approvalKind: "money", amountSatang: 50 }))).toBe("Pay ฿0.50");
+    expect(actText(ask({ approvalKind: "money", amountSatang: 123_456_705 }))).toBe("Pay ฿1,234,567.05");
+  });
+});

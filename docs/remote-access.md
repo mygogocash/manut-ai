@@ -258,7 +258,9 @@ GitHub's delivery log shows.
   replaced by a visible mark such as `⟨U+202E⟩` in the command form and its twin, and in every text of an ask (its title,
   folder, plan, question and choices) on the card, the phone, Home, Needs you and a notification (`revealHidden`), so a
   command reads in the order it runs (item 121). The card and the phone (`hidden`) say the command holds hidden
-  characters, a masked value stops at one, and Home offers no Approve beside such a command. A token-shaped word is
+  characters, a masked value stops at one, and Home offers no Approve beside such a command. The desktop's card draws the
+  message of a reply apart from the command (item 380b), exactly as it would be sent: a key in it is shown, not masked, and
+  the card says that the message may hold a key or a password. A token-shaped word is
   masked only when it is a whole word with a key's shape, so a command's own operand (`rm -rf sk-releases-backup`) is
   shown; since item 121 one that holds a `/` or touches one is part of a path that names a program or a file
   (`./whsec_…/deploy.sh`, `rm -rf ./npm_…`) and is shown too. The shell sends the card the whole command with its line breaks (it used to fold it to one line and cut it at

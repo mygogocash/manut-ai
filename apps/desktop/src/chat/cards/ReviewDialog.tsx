@@ -37,8 +37,7 @@ import { Icon } from "../../ui/icons";
 import { canChange } from "./AskChange";
 import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome } from "./respond";
 import { useStillSending } from "./stillSending";
-
-const THAI_RE = /[\u0E00-\u0E7F]/;
+import { langOf } from "./teamAsk";
 
 const REVIEWABLE_KINDS: ReadonlySet<string> = new Set([
   "reply",
@@ -57,10 +56,6 @@ export function canOpenReviewDialog(item: ApprovalItem): boolean {
   if (item.approvalKind && REVIEWABLE_KINDS.has(item.approvalKind)) return true;
   if (item.shop && item.approvalKind !== "command" && !item.tool) return true;
   return false;
-}
-
-function langOf(text: string): "th" | undefined {
-  return THAI_RE.test(text) ? "th" : undefined;
 }
 
 function sourceLabel(item: ApprovalItem): string {
