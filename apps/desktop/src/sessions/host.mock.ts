@@ -1352,22 +1352,27 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
 
   // ---- Buddy's chat: the same stand-in agent, on a list of its own, as the shell keeps Buddy's chats apart --------
   private buddies = new Map<number, MockChat>();
-  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string) {
+  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string, disallowedMcp?: readonly string[]) {
     // as the shell refuses it (buddy_chat::may_answer), and only once the agent is there
     if (agent !== "claude") throw new Error(`${agent} cannot answer as Manut`);
     if (!(this.g.__manutMockAgents ?? ["claude", "codex", "omh"]).includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     // as `buddy_chat::bypass_at_start` (item 356): Ask, or Bypass from the main window, which a test can stand in for losing
     if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") throw new Error(`Manut's chat starts in Ask or Bypass, not ${mode}`);
     if (mode === "bypassPermissions" && this.g.__manutMockNotMain) throw new Error("Bypass is turned on only from this chat's own approval menu in the main window");
+    const denied = disallowedMcp && disallowedMcp.length > 0 ? [...disallowedMcp] : undefined;
+    for (const s of denied ?? []) {
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(s)) throw new Error(`invalid MCP server name: ${s}`);
+    }
     const id = ++this.next;
-    this.log({ op: "buddy.start", id, agent, prompt, ...(mode ? { mode } : {}) });
+    this.log({ op: "buddy.start", id, agent, prompt, ...(mode ? { mode } : {}), ...(denied ? { disallowedMcp: denied } : {}) });
     // the person's own MCP servers as Claude Code reports them, with Manut's computer use, which a Bypass start is not handed
+    const deniedSet = new Set(denied ?? []);
     const mcp = [
       { name: "github", status: "connected" },
       { name: "notion", status: "connected" },
       { name: "slack", status: "needs_auth" },
       ...(mode === "bypassPermissions" ? [] : [{ name: "manut-computer", status: "connected" }]),
-    ];
+    ].filter((s) => !deniedSet.has(s.name));
     const c = new MockChat(agent, onEvent, undefined, "/home/you/.manut/buddy/chat", { signedOut: !!this.g.__manutMockBuddySignedOut, mode: mode ?? "default", mcp });
     this.buddies.set(id, c);
     c.boot();

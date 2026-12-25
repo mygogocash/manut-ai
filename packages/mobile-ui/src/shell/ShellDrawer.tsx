@@ -21,7 +21,20 @@ export interface DrawerRow {
   onClick: () => void;
 }
 
-export function ShellDrawer({ words, brand, rows, modal, open, close, id }: {
+export function ShellDrawer({
+  words,
+  brand,
+  rows,
+  modal,
+  open,
+  close,
+  id,
+  onCollapse,
+  collapseLabel,
+  headerExtra,
+  sectionExtra,
+  footerExtra,
+}: {
   words: { menu: string; closeMenu: string };
   brand: string;
   rows: readonly DrawerRow[];
@@ -30,6 +43,11 @@ export function ShellDrawer({ words, brand, rows, modal, open, close, id }: {
   open: boolean;
   close: () => void;
   id: string;
+  onCollapse?: () => void;
+  collapseLabel?: string;
+  headerExtra?: ReactNode;
+  sectionExtra?: ReactNode;
+  footerExtra?: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const swipe = useSwipe((way) => {
@@ -43,12 +61,17 @@ export function ShellDrawer({ words, brand, rows, modal, open, close, id }: {
       <div className="pf-dhead">
         <BrandMark />
         <span className="pf-dname">{brand}</span>
-        {modal && (
+        {modal ? (
           <Button kind="icon" label={words.closeMenu} onClick={close} testId="shell-drawer-close">
             <CloseIcon />
           </Button>
-        )}
+        ) : onCollapse ? (
+          <Button kind="icon" label={collapseLabel ?? words.closeMenu} onClick={onCollapse} testId="shell-drawer-collapse">
+            <CloseIcon />
+          </Button>
+        ) : null}
       </div>
+      {headerExtra}
       <ul className="pf-rows">
         {rows.map((row) => (
           <li key={row.id}>
@@ -70,6 +93,8 @@ export function ShellDrawer({ words, brand, rows, modal, open, close, id }: {
           </li>
         ))}
       </ul>
+      {sectionExtra}
+      {footerExtra && <div className="pf-rows-end">{footerExtra}</div>}
     </nav>
   );
   if (!modal) {

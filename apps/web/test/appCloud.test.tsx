@@ -11,6 +11,10 @@ import { OwnerApp } from "../src/app/OwnerApp";
 import { OWNED } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
+vi.hoisted(() => {
+  window.history.replaceState(null, "", "/app/?shell=0");
+});
+
 const ORIGIN = "https://app.manut.test";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 

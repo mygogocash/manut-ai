@@ -6,8 +6,9 @@
 // The handler table is typed against the protocol's own op map, so an op added to the protocol does not compile
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
-import { buddyPrompt } from "@manut/agent-prompts";
+import { BUDDY_PROMPT_CHARS, buddyPrompt, characterPromptLines } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
+import { disallowedMcpServersFor, getActiveCharacter } from "../characters";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, mayDecide, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type Role, type StandingAllowance } from "@manut/approval-core";
 import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
@@ -1568,13 +1569,18 @@ export class MockHost {
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
   private buddyInstructions(shop: string): string {
     const answerStyle = this.answerStyle.forPrompt(shop);
-    return buddyPrompt({
+    const base = buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
       team: BOT_SEED.filter((b) => !b.is_default).map((b) => ({ name: this.bots[b.name]?.display_name || b.display_name, role: b.description.toLowerCase() })),
       practice: true,
       ...(answerStyle ? { answerStyle, mask: maskSecrets } : {}),
     });
+    const activeChar = getActiveCharacter(shop);
+    if (!activeChar) return base;
+    const extra = characterPromptLines(activeChar, maskSecrets).join("\n");
+    const combined = `${base}\n${extra}`;
+    return combined.length <= BUDDY_PROMPT_CHARS ? combined : combined.slice(0, BUDDY_PROMPT_CHARS);
   }
 
   /** Buddy's message `text` in chat `key` goes to the agent, and what the agent does comes back as this turn's. Anything
@@ -1617,7 +1623,22 @@ export class MockHost {
     };
     const [name, sessionId] = splitKey(key);
     const scope = routeScope(shop, sessionId === undefined ? name : threadKey(name, sessionId));
-    this.mind.send({ key, text, routeScope: scope, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
+    const activeChar = getActiveCharacter(shop);
+    const characterKey = activeChar ? `${activeChar.id}:${activeChar.updatedAt}` : "";
+    const knownMcp = this.mind.knownMcpServers?.() ?? [];
+    const disallowedMcp = disallowedMcpServersFor(activeChar, knownMcp);
+    this.mind.send(
+      {
+        key,
+        text,
+        routeScope: scope,
+        before: this.before(key, text),
+        prompt: this.buddyInstructions(shop),
+        ...(characterKey ? { characterKey } : {}),
+        ...(disallowedMcp.length > 0 ? { disallowedMcp } : {}),
+      },
+      out,
+    );
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */

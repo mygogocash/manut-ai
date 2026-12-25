@@ -74,6 +74,16 @@ describe("the first step: pick a role", () => {
     expect(html).toContain('data-testid="addm-scratch-why"');
   });
 
+  it("unlocks Start from scratch when onStartFromScratch is provided", async () => {
+    await store();
+    const html = renderToString(
+      <AddMemberCard offer={offer()} first={null} onClose={() => {}} onAdded={() => {}} onStartFromScratch={() => {}} />,
+    );
+    expect(html).toContain('data-testid="addm-scratch"');
+    expect(html).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*data-testid="addm-scratch"/);
+    expect(words(html)).toContain("Design a character with your own name, role, style, skills, and connected tools.");
+  });
+
   it("has Cancel and no Add yet: a role is picked before anything can be added", async () => {
     await store();
     const html = draw(offer());

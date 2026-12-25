@@ -1,4 +1,5 @@
 import { encodeDecision, encodeRequest, grantAllowance, InMemoryApprovalStore, revokeAllowance, type ApprovalOption, type StandingAllowance } from "@manut/approval-core";
+import { draftFromPreset, isCharacterId, MAX_CHARACTERS_PER_WORKSPACE, validateCharacter, type CharacterProfile } from "@manut/character-agents";
 import { textRefusal, type Fact } from "@manut/shop-memory";
 import { practiceSites } from "./practiceSites";
 import type { WebAnswer, WebShop, WebShopCall } from "./types";
@@ -69,6 +70,7 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
   const ownerShop = shops.find((s) => s.role === "owner");
   const routines = new Map<string, Routine[]>();
   const facts = new Map<string, Fact[]>();
+  const characters = new Map<string, CharacterProfile[]>();
   const forgotten = new Map<string, number>();
   const store = new InMemoryApprovalStore({ now });
   const sites = practiceSites(now);
@@ -83,8 +85,15 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
   let remembered = 0;
   let allowed = 0;
   if (ownerShop) {
-    routines.set(ownerShop.id, seedRoutines(now()));
-    facts.set(ownerShop.id, seedFacts(now()));
+    const at = now();
+    routines.set(ownerShop.id, seedRoutines(at));
+    facts.set(ownerShop.id, seedFacts(at));
+    const seeded: CharacterProfile[] = [];
+    for (const presetId of ["sales_closer", "content_creator"] as const) {
+      const checked = validateCharacter({ ...draftFromPreset(presetId), id: `ch-preset-${presetId}` }, at);
+      if (checked.ok) seeded.push(checked.character);
+    }
+    characters.set(ownerShop.id, seeded);
   }
 
   const view = (r: Routine) => {
@@ -257,6 +266,34 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
       }
       case "GET /v1/web/budget":
         return { status: 200, body: { month: "2026-12", capSatang: 50_000, spentSatang: 18_725, heldSatang: 1_200, remainingSatang: 30_075 } };
+      case "GET /v1/web/team/characters":
+        return { status: 200, body: { characters: [...(characters.get(shop.id) ?? [])] } };
+      case "POST /v1/web/team/characters": {
+        const checked = validateCharacter(fields.character, now());
+        if (!checked.ok) return refusal(400, checked.reason);
+        const current = characters.get(shop.id) ?? [];
+        const index = current.findIndex((c) => c.id === checked.character.id);
+        let next: CharacterProfile[];
+        if (index === -1) {
+          if (current.length >= MAX_CHARACTERS_PER_WORKSPACE) {
+            return { status: 409, body: { error: "character_limit", limit: MAX_CHARACTERS_PER_WORKSPACE } };
+          }
+          next = [...current, checked.character];
+        } else {
+          next = current.map((c, i) => (i === index ? checked.character : c));
+        }
+        characters.set(shop.id, next);
+        return { status: 200, body: { character: checked.character, characters: next } };
+      }
+      case "POST /v1/web/team/characters/delete": {
+        const id = fields.id;
+        if (!isCharacterId(id)) return refusal(400, "invalid_id");
+        const current = characters.get(shop.id) ?? [];
+        if (!current.some((c) => c.id === id)) return refusal(404, "not_found");
+        const next = current.filter((c) => c.id !== id);
+        characters.set(shop.id, next);
+        return { status: 200, body: { characters: next } };
+      }
       // Sites and Data controls (item 344b), for the owner's workspace only.
       default:
         return shop.id === ownerShop?.id ? sites({ ...shop, you: shop.you }, call) : refusal(404, "not_found");

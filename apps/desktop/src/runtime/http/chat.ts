@@ -48,6 +48,7 @@ import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/typ
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
+import { getActiveCharacterId } from "../characters";
 import { OpError } from "../opError";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
@@ -766,7 +767,13 @@ export class BuddyChat {
     Promise<{ input_id: string }> {
     const api = target.main ? target.main.api : target.conv.api;
     const asked = this.link.now();
-    const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, { ...(api === null ? {} : { thread: api }), text, ...lines });
+    const characterId = getActiveCharacterId(shop.id);
+    const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, {
+      ...(api === null ? {} : { thread: api }),
+      text,
+      ...(characterId ? { characterId } : {}),
+      ...lines,
+    });
     if (answer.kind !== "ok") {
       // a conversation removed elsewhere: the next message to the main chat starts a new one
       if (answer.kind === "refused" && answer.code === "thread_not_found" && target.main) target.main.api = null;

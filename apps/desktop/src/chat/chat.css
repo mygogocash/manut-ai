@@ -251,14 +251,15 @@
 .tl-jump {
   pointer-events: auto;
   position: absolute;
-  /* centred without a transform: the arrive animation owns transform */
   left: 0;
   right: 0;
+  /* centred without a transform: the arrive animation owns transform */
   bottom: 32px;
   width: max-content;
   margin: 0 auto;
   padding: 5px 12px;
   border-radius: var(--r);
+  border: 0;
   /* filled with the accent, not the bubbles' grey or the raised surface: it has to read over a bot bubble in both
      themes (dark: the pale accent with the page's dark ink) */
   background: var(--accent);
@@ -536,6 +537,11 @@
   color: var(--muted);
   white-space: nowrap;
   margin-bottom: 2px;
+  opacity: 0.7;
+  transition: opacity var(--tr-hover);
+}
+.msg.u:hover .msg-read {
+  opacity: 1;
 }
 /* muted, but its text keeps 4.5:1 in both themes (measured in e2e/steer-queue.spec.ts shots) */
 .msg.u.held .b {
@@ -1150,8 +1156,8 @@
    The surface, a hairline at the kit's border, the light card shadow and the rad-xl corners; 10px 12px inside and 8px between
    the text and the bar under it. The edge darkens while the box has the focus. */
 .composer {
-  min-height: 46px;
-  border-radius: var(--rad-xl);
+  min-height: 48px;
+  border-radius: 20px;
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
@@ -1385,37 +1391,35 @@
   font-size: var(--fs-12);
   color: var(--muted);
 }
-/* the person's message, faded: their bubble colour at low strength, one line, smaller; it recedes behind the answer */
+/* quoted earlier message: clean left-accented citation chip above the answer */
 .msg-quote {
   max-width: 100%;
   overflow: hidden;
-  padding: 5px 11px;
+  padding: 4px 10px;
   border: 0;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bub-me) 40%, transparent);
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--soft);
   color: var(--muted);
-  opacity: 0.75;
   font: inherit;
   font-size: var(--fs-12);
-  line-height: 1.4;
+  line-height: 1.45;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
   word-break: keep-all;
   cursor: pointer;
+  transition: background-color var(--tr-hover), color var(--tr-hover);
 }
 .msg-quote:hover {
-  opacity: 1;
+  background: var(--hov);
+  color: var(--body);
 }
-/* the last one tucks under the answer: the answer's bubble overlaps its bottom, as Instagram draws a reply */
 .msg-quote:last-child {
-  margin-bottom: -18px;
-  padding-bottom: 23px;
+  margin-bottom: 0;
 }
 .msg-quotes + .msg.a .b {
   position: relative;
-  /* a ring in the page colour, so the answer's edge reads over the faded quote in both themes */
-  box-shadow: 0 0 0 2px var(--bg);
 }
 /* the message a quote pointed at: a ring settles on it (the board's Settle) and Timeline.tsx takes the class away a
    moment later, so the ring fades out quicker than it came (Hover's fade) */
@@ -1662,4 +1666,74 @@
 .chat-add-suggest-dismiss:hover {
   background: var(--hov);
   color: var(--ink);
+}
+
+/* Active character badge & inspector popover in chat header (Wave 8). */
+.head-char-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.head-char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--raise);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+.head-char-pill:hover {
+  border-color: var(--line);
+}
+.head-char-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 264px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: var(--aui-shadow-card);
+  display: grid;
+  gap: 8px;
+}
+.head-char-pop-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head-char-pop-n {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.head-char-pop-r {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.head-char-pop-sec {
+  display: grid;
+  gap: 2px;
+}
+.head-char-pop-k {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+.head-char-pop-v {
+  font-size: var(--fs-12);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.head-char-pop-acts {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
 }

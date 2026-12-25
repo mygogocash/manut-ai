@@ -81,11 +81,13 @@ export interface MemberPageProps {
   onRetry: () => void;
   /** Optional connected specialist path, history state, unanswered-question attribution, and helper access controls (UX C03, #1157). */
   specialist?: MemberSpecialistPanel | null;
+  /** Optional action opening Character Studio when viewing an editable custom character. */
+  onEditCharacter?: () => void;
 }
 
 const standingWord = (p: PowerRow) => t(p.standing === "allowed" ? "addm.allowed" : "addm.ask");
 
-export function MemberPageView({ member, line = null, why = null, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry, specialist = null }: MemberPageProps) {
+export function MemberPageView({ member, line = null, why = null, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry, specialist = null, onEditCharacter }: MemberPageProps) {
   const name = member.displayName;
   // The tile's own words for the line, so the page says what the tile says. A reason read from a job's steps is added for a member that needs
   // a look, once it is read, and when it is not the words the line already says: a read still on its way, one that was refused and a job
@@ -158,6 +160,11 @@ export function MemberPageView({ member, line = null, why = null, powers, jobs, 
                 )}
               </div>
             </div>
+            {onEditCharacter && showPowers && (
+              <Button kind="secondary" onClick={onEditCharacter} testId="member-edit-char">
+                {t("char.inspectorEdit")}
+              </Button>
+            )}
             {canMessageMember ? (
               <Button kind="primary" onClick={onMessage} testId="member-message">
                 {t("member.message", { name })}

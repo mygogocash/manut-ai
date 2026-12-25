@@ -230,17 +230,63 @@ pub fn bypass_at_start(from_main: bool, mode: Option<&str>) -> Result<bool, Stri
 /// `bypass` (item 356, [`bypass_at_start`]): `--permission-mode bypassPermissions` in place of `default`, the flag that lets
 /// the process take it (`agent_chat::CLAUDE_BYPASS_ALLOW`), and Claude Code's deny list naming [`BYPASS_DENIED`]. No other
 /// start carries either.
+/// Maximum number of MCP server names allowed in a single Buddy start deny list.
+pub const MAX_DISALLOWED_MCP_SERVERS: usize = 64;
+
+/// Returns whether `server` is a safe MCP server identifier (`[a-zA-Z0-9_-]`, 1..=64 chars).
+pub fn valid_mcp_server_name(server: &str) -> bool {
+    !server.is_empty()
+        && server.len() <= 64
+        && server
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+#[cfg(test)]
 pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path, bypass: bool) -> Result<Vec<OsString>, String> {
+    claude_argv_with_denied(launch, prompt_file, bypass, &[])
+}
+
+/// Same as [`claude_argv`], plus optional validated MCP server names denied for this chat via
+/// `--disallowedTools mcp__<server> mcp__<server>__*`. Any invalid server name is refused.
+pub fn claude_argv_with_denied(
+    launch: Vec<OsString>,
+    prompt_file: &Path,
+    bypass: bool,
+    disallowed_mcp_servers: &[String],
+) -> Result<Vec<OsString>, String> {
+    if disallowed_mcp_servers.len() > MAX_DISALLOWED_MCP_SERVERS {
+        return Err("too many disallowed MCP servers".into());
+    }
+    let mut denied: Vec<String> = Vec::new();
+    if bypass {
+        denied.extend(BYPASS_DENIED.iter().map(|s| (*s).to_string()));
+    }
+    for server in disallowed_mcp_servers {
+        if !valid_mcp_server_name(server) {
+            return Err(format!("invalid MCP server name: {server}"));
+        }
+        let exact = format!("mcp__{server}");
+        let wild = format!("mcp__{server}__*");
+        if !denied.contains(&exact) {
+            denied.push(exact);
+        }
+        if !denied.contains(&wild) {
+            denied.push(wild);
+        }
+    }
     let mut argv = launch;
     let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
     argv.extend(CLAUDE_CHAT_ARGS.iter().map(OsString::from));
     if bypass {
         argv.extend(["--permission-mode", BUDDY_BYPASS, crate::agent_chat::CLAUDE_BYPASS_ALLOW].map(OsString::from));
         argv.extend(BUDDY_CLAUDE_ARGS.iter().skip(2).map(OsString::from));
-        argv.push("--disallowedTools".into());
-        argv.extend(BYPASS_DENIED.iter().map(OsString::from));
     } else {
         argv.extend(BUDDY_CLAUDE_ARGS.iter().map(OsString::from));
+    }
+    if !denied.is_empty() {
+        argv.push("--disallowedTools".into());
+        argv.extend(denied.into_iter().map(OsString::from));
     }
     argv.push("--append-system-prompt-file".into());
     if through_cmd {
@@ -254,18 +300,46 @@ pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path, bypass: bool) -> R
 /// Starts Buddy's chat through `agent` with `prompt`, as the account `account_env` names (the one picked for new
 /// sessions, else the CLI's own). The instructions file is removed when the chat ends. `bypass`: started in Bypass
 /// ([`bypass_at_start`], item 356).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, mut sink: F) -> Result<u32, String>
+pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
+where
+    F: FnMut(ChatOut) + Send + 'static,
+{
+    start_with_denied(chats, home, agent, prompt, account_env, bypass, &[], sink)
+}
+
+/// Same as [`start`], plus validated MCP server names denied for this chat via `--disallowedTools`.
+/// Every server name is validated fail-closed before creating any directory or prompt file on disk.
+#[allow(clippy::too_many_arguments)]
+pub fn start_with_denied<F>(
+    chats: &ChatSessions,
+    home: &Path,
+    agent: &str,
+    prompt: &str,
+    account_env: &[(String, String)],
+    bypass: bool,
+    disallowed_mcp: &[String],
+    mut sink: F,
+) -> Result<u32, String>
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
     if !may_answer(agent) {
         return Err(format!("{agent} cannot answer as Manut"));
     }
+    if disallowed_mcp.len() > MAX_DISALLOWED_MCP_SERVERS {
+        return Err("too many disallowed MCP servers".into());
+    }
+    for server in disallowed_mcp {
+        if !valid_mcp_server_name(server) {
+            return Err(format!("invalid MCP server name: {server}"));
+        }
+    }
     let cwd = chat_dir(home)?;
     let file = write_prompt(home, prompt)?;
     let gone = file.clone();
-    let started = chats.start_buddy(&cwd, &file, account_env, bypass, move |out| {
+    let started = chats.start_buddy_with_denied(&cwd, &file, account_env, bypass, disallowed_mcp, move |out| {
         if matches!(out, ChatOut::Exit(..)) {
             let _ = std::fs::remove_file(&gone);
         }
@@ -478,6 +552,52 @@ mod tests {
             assert!(save_file(&h2, "a.txt", b"x").unwrap_err().contains("is a link"));
             let _ = std::fs::remove_dir_all(h2);
         }
+        let _ = std::fs::remove_dir_all(h);
+    }
+
+    #[test]
+    fn mcp_deny_list_is_validated_and_merged() {
+        let file = Path::new("/Users/me/.manut/buddy/prompts/1.md");
+        let denied = vec!["slack-tools".to_string(), "docs_ro".to_string()];
+        let argv = claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &denied).unwrap();
+        let pos = argv.iter().position(|a| a == "--disallowedTools").unwrap();
+        assert_eq!(
+            &argv[pos..pos + 5],
+            [
+                OsString::from("--disallowedTools"),
+                OsString::from("mcp__slack-tools"),
+                OsString::from("mcp__slack-tools__*"),
+                OsString::from("mcp__docs_ro"),
+                OsString::from("mcp__docs_ro__*"),
+            ]
+        );
+
+        let merged = claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, true, &["crm".into()]).unwrap();
+        assert!(merged.iter().any(|a| a == "mcp__manut-computer"));
+        assert!(merged.iter().any(|a| a == "mcp__crm"));
+        assert!(merged.iter().any(|a| a == "mcp__crm__*"));
+
+        for bad in ["", "bad name", "foo*", "foo;rm", "foo/bar", "a.b"] {
+            assert!(
+                claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &[bad.into()]).is_err(),
+                "{bad}"
+            );
+        }
+
+        let c = ChatSessions::default();
+        let h = home("bad-mcp");
+        let err = start_with_denied(&c, &h, "claude", "You are Manut.", &[], false, &["bad name".into()], |_| {}).unwrap_err();
+        assert!(err.contains("invalid MCP server name"), "{err}");
+        assert!(!buddy_dir(&h).exists(), "refused before creating buddy dir or prompt file");
+
+        let too_many: Vec<String> = (0..=MAX_DISALLOWED_MCP_SERVERS).map(|i| format!("srv-{i}")).collect();
+        assert!(claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &too_many)
+            .unwrap_err()
+            .contains("too many disallowed MCP servers"));
+        assert!(start_with_denied(&c, &h, "claude", "You are Manut.", &[], false, &too_many, |_| {})
+            .unwrap_err()
+            .contains("too many disallowed MCP servers"));
+        assert!(!buddy_dir(&h).exists(), "refused over-limit deny list before creating buddy dir");
         let _ = std::fs::remove_dir_all(h);
     }
 }

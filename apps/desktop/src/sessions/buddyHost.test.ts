@@ -125,4 +125,23 @@ describe("Manut's chat in a plain browser", () => {
     await wait(100);
     expect(events.find((e) => e.event === "turn.end")).toMatchObject({ outcome: "error", error: expect.stringContaining("is not signed in") });
   });
+
+  it("forwards disallowedMcp only when non-empty and filters denied MCP servers in MockHost", async () => {
+    const tauri = new Host();
+    await tauri.buddyStart("claude", "You are Manut.", () => {}, undefined, ["slack", "notion"]);
+    expect(tauri.calls[0][1]).toMatchObject({ agent: "claude", prompt: "You are Manut.", disallowedMcp: ["slack", "notion"] });
+    await tauri.buddyStart("claude", "You are Manut.", () => {}, undefined, []);
+    expect(Object.keys(tauri.calls[1][1] ?? {}).sort()).toEqual(["agent", "onEvent", "prompt"]);
+
+    const events: ChatEvent[] = [];
+    const mock = new MockHost({});
+    await mock.buddyStart("claude", "You are Manut.", (ev) => events.push(ev), undefined, ["slack", "notion"]);
+    await wait(50);
+    const info = events.find((e) => e.event === "session.info") as { mcp?: { name: string }[] } | undefined;
+    expect(info?.mcp?.map((s) => s.name)).toContain("github");
+    expect(info?.mcp?.map((s) => s.name)).not.toContain("slack");
+    expect(info?.mcp?.map((s) => s.name)).not.toContain("notion");
+    await expect(mock.buddyStart("claude", "You are Manut.", () => {}, undefined, ["bad name"])).rejects.toThrow("invalid MCP server name");
+    await mock.buddyCloseAll();
+  });
 });

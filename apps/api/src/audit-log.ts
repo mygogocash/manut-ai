@@ -83,6 +83,9 @@ export const AUDIT_ACTIONS = [
   // The owner pausing one member, or resuming it (the redesign's "Pause or remove one member"), by the member's roster id.
   "team.member_paused",
   "team.member_resumed",
+  // The owner saving or removing a custom AI character (routine-store.ts): names the character by its id only.
+  "team.character_saved",
+  "team.character_removed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and

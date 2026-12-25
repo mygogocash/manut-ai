@@ -143,6 +143,9 @@ export const CLOUD_SHOP_ROUTES = [
   "POST /v1/web/chat/threads/removal",
   "POST /v1/web/chat/threads/removal/decision",
   "POST /v1/web/chat/threads/remove",
+  "GET /v1/web/team/characters",
+  "POST /v1/web/team/characters",
+  "POST /v1/web/team/characters/delete",
 ] as const;
 
 export type CloudShopRoute = (typeof CLOUD_SHOP_ROUTES)[number];
@@ -216,8 +219,8 @@ export interface CloudClient {
   thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
   companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
-  /** `POST /v1/web/chat/messages` with `{ shop, thread: "companion", text }` and an optional text `file` (owner only), as `approvals`. */
-  companionSend(workspace: string, text: string, file?: { name: string; text: string }): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with `{ shop, thread: "companion", text }`, optional text `file`, and optional `characterId` (owner only), as `approvals`. */
+  companionSend(workspace: string, text: string, file?: { name: string; text: string }, characterId?: string): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/messages` with exactly `{ shop, thread, text }` (owner only), the reply to a task chat (item 341g), as `approvals`. */
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
@@ -594,8 +597,18 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     companion: (workspace) => answer({ method: "GET", path: "/v1/web/chat/companion", query: { shop: workspace } }),
 
-    companionSend: (workspace, text, file) =>
-      answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text, ...(file ? { file } : {}) } }),
+    companionSend: (workspace, text, file, characterId) =>
+      answer({
+        method: "POST",
+        path: "/v1/web/chat/messages",
+        body: {
+          shop: workspace,
+          thread: "companion",
+          text,
+          ...(file ? { file } : {}),
+          ...(characterId ? { characterId } : {}),
+        },
+      }),
 
     chatSend: (workspace, thread, text) => answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread, text } }),
 

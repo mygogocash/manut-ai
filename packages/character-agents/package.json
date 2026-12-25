@@ -1,0 +1,22 @@
+{
+  "name": "@manut/character-agents",
+  "private": true,
+  "type": "module",
+  "description": "Shared schema, validation, secret-scrubbing, and presets for user-defined AI characters across Desktop, Web, Phone, and API.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@manut/agent-prompts": "workspace:*",
+    "@manut/faces": "workspace:*",
+    "@manut/mask-secrets": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

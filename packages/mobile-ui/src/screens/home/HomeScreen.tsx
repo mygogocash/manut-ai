@@ -13,7 +13,7 @@
 import { Tag } from "@manut/ui-kit";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
-import { CloseIcon, NewChatIcon } from "../../frame/icons";
+import { CloseIcon, NewChatIcon, SendIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
 import { useMic } from "../../voiceui/useVoice";
 import { MicButton } from "../../voiceui/VoiceUi";
@@ -183,7 +183,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     onClick={props.workspaceContext.destinations.onChat}
                     data-testid="mobile-dest-chat"
                   >
-                    {THAI_SURFACE_LABELS.chat}
+                    {props.workspaceContext.destinations.labels?.chat ?? THAI_SURFACE_LABELS.chat}
                   </button>
                   <button
                     type="button"
@@ -191,7 +191,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     onClick={props.workspaceContext.destinations.onJobs}
                     data-testid="mobile-dest-jobs"
                   >
-                    <span>{THAI_SURFACE_LABELS.jobs}</span>
+                    <span>{props.workspaceContext.destinations.labels?.jobs ?? THAI_SURFACE_LABELS.jobs}</span>
                     {props.workspaceContext.counts.waitingJobs > 0 && (
                       <span className="hs-ws-count" data-testid="mobile-dest-jobs-count">
                         {props.workspaceContext.counts.waitingJobs}
@@ -204,7 +204,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     onClick={props.workspaceContext.destinations.onResults}
                     data-testid="mobile-dest-results"
                   >
-                    <span>{THAI_SURFACE_LABELS.results}</span>
+                    <span>{props.workspaceContext.destinations.labels?.results ?? THAI_SURFACE_LABELS.results}</span>
                     {props.workspaceContext.counts.unreadResults > 0 && (
                       <span className="hs-ws-count" data-testid="mobile-dest-results-count">
                         {props.workspaceContext.counts.unreadResults}
@@ -350,22 +350,34 @@ export function HomeScreen(props: HomeScreenProps) {
 
 /** The composer pill, above the tab bar (the shell's `pill` slot): "Ask anything", which starts a new chat where the person
  *  may start one now. Where they may not (the phone's watch-and-answer cap until item 342), there is no pill and one plain line
- *  says why. The `+` is not drawn: attachments are item 343.
- *
- *  With `mic` (item 346b: the host has a voice engine and the person may start a chat), a microphone sits beside the pill. The
- *  pill is a button, not a field, so the words heard appear in it as they are heard and go into New chat's first message when
- *  the pill is pressed: nothing is sent by itself, and the microphone stops when the pill is pressed. */
-export function HomeComposer({ words, state, onStart, mic = false }: { words: ComposerWords; state: ComposerState; onStart: (message?: string) => void; mic?: boolean }) {
+ *  says why. When `onSend` is provided, the pill upgrades into an elevated live composer so typing starts a chat directly. */
+export function HomeComposer({
+  words,
+  state,
+  onStart,
+  onSend,
+  sendLabel = "Send",
+  mic = false,
+}: {
+  words: ComposerWords;
+  state: ComposerState;
+  onStart: (message?: string) => void;
+  onSend?: (message: string) => void;
+  sendLabel?: string;
+  mic?: boolean;
+}) {
   const [said, setSaid] = useState("");
   const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false, max: MESSAGE_MAX });
-  // The pill is replaced by the reason line when starting stops being possible (the connection dropped). If the pill held focus
-  // when it went, the line takes it, so a keyboard person is not sent back to the top of the page (CodeRabbit on #889). The ref
-  // callback sees the pill leave while it is still the active element, which is the one moment that can be known.
   const pillNode = useRef<HTMLButtonElement | null>(null);
+  const inputNode = useRef<HTMLInputElement | null>(null);
   const lostFocus = useRef(false);
   const holdPill = useCallback((el: HTMLButtonElement | null) => {
     if (el === null && pillNode.current && document.activeElement === pillNode.current) lostFocus.current = true;
     pillNode.current = el;
+  }, []);
+  const holdInput = useCallback((el: HTMLInputElement | null) => {
+    if (el === null && inputNode.current && document.activeElement === inputNode.current) lostFocus.current = true;
+    inputNode.current = el;
   }, []);
   const reasonLine = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -380,7 +392,42 @@ export function HomeComposer({ words, state, onStart, mic = false }: { words: Co
       </p>
     );
   }
-  const pill = (
+  const canSubmit = said.trim() !== "";
+  const control = onSend ? (
+    <form
+      className="hs-composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!canSubmit) {
+          onStart();
+          return;
+        }
+        voice.cancel();
+        const msg = said.trim();
+        setSaid("");
+        onSend(msg);
+      }}
+    >
+      <input
+        ref={holdInput}
+        type="text"
+        className="hs-composer-in"
+        value={said}
+        maxLength={MESSAGE_MAX}
+        placeholder={words["phone.askAnything"]}
+        aria-label={words["phone.askAnything"]}
+        data-testid="home-composer"
+        onChange={(e) => {
+          voice.cancel();
+          setSaid(e.target.value);
+        }}
+      />
+      {mic && voice.available && <MicButton on={voice.on} onPress={voice.press} testId="home-mic" />}
+      <button type="submit" className="hs-composer-send" aria-label={sendLabel} disabled={!canSubmit} data-testid="home-send">
+        <SendIcon />
+      </button>
+    </form>
+  ) : (
     <button
       ref={holdPill}
       type="button"
@@ -395,13 +442,22 @@ export function HomeComposer({ words, state, onStart, mic = false }: { words: Co
       <span>{said.trim() === "" ? words["phone.askAnything"] : said}</span>
     </button>
   );
-  if (!mic) return pill;
+  if (!mic || onSend) {
+    if (!mic) return control;
+    return (
+      <div className="vu-home">
+        {voice.card}
+        {voice.line}
+        {control}
+      </div>
+    );
+  }
   return (
     <div className="vu-home">
       {voice.card}
       {voice.line}
       <div className="vu-home-row">
-        {pill}
+        {control}
         {voice.available && <MicButton on={voice.on} onPress={voice.press} testId="home-mic" />}
       </div>
     </div>

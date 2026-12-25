@@ -6,8 +6,7 @@
    otherwise lend the menu; each such line says so. The canvas's short token names map onto the desktop's (src/theme/tokens.css):
    --mut is --aui-muted. Lines that are the desktop's own rather than the canvas's say so.
 
-   The menu's width stays the window grid's 196px (--side-w, which the person can drag wider): the redesign draws 220px, and
-   every panel's measure is taken against the grid's column, so that change is the layout's to make, not the menu's. */
+   The menu's width tracks the window grid's --side-w (default 196px, draggable 176px to 360px). */
 
 .sb {
   /* The canvas's root type (.r): the desktop's body text is 13px, and the canvas's screens are 14px. */
@@ -21,7 +20,7 @@
   gap: 2px;
   padding: 10px 8px;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line-soft);
   /* The desktop's own: only the chats scroll, and a window too short for the links and the foot scrolls the whole menu
      instead of cutting off the account row. */
   overflow-y: auto;
@@ -163,6 +162,9 @@
 .sb .nav[aria-current="page"] {
   font-weight: 500;
 }
+.sb .nav[data-testid="menu-new"] {
+  font-weight: 500;
+}
 .sb .nav-t {
   min-width: 0;
   overflow: hidden;
@@ -207,8 +209,10 @@
 /* A group's heading (Today, Yesterday, This week, Earlier; Pinned, Working, Done for now): quiet 12px. */
 .sb .sb-h {
   flex: none;
-  padding: 12px 10px 4px;
+  padding: 14px 10px 4px;
   font-size: var(--fs-12);
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--aui-muted);
 }
 .sb .sb-recent {
@@ -335,7 +339,8 @@
   flex-direction: column;
   gap: 2px;
   flex: none;
-  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
 }
 /* Which runtime the app runs on (ModeLine.tsx): quiet, small and muted, so it reads as a fact, not a control. */
 .sb .sb-mode {
@@ -711,4 +716,56 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* Compact custom characters roster in the sidebar (Wave 8). */
+.sb .sb-chars {
+  margin: 8px 0 6px;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sb .sb-chars-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 4px;
+}
+.sb .sb-chars-h {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+.sb .sb-chars-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sb .sb-char-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+.sb .sb-char-row:hover {
+  background: var(--hov);
+}
+.sb .sb-char-row[aria-current="true"] {
+  background: var(--hov);
+  font-weight: 600;
+}
+.sb .sb-char-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

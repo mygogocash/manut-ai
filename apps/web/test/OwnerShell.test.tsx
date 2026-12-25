@@ -24,8 +24,8 @@ function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") 
 const current = () => screen.getByTestId("shell-tabs").querySelector("[aria-current=page]")?.getAttribute("data-tab");
 
 describe("the switch", () => {
-  it("is off unless the build turns it on", () => {
-    expect(MOBILE_SHELL).toBe(false);
+  it("is on by default unless opted out", () => {
+    expect(MOBILE_SHELL).toBe(true);
   });
 
   it("leaves the app's own tabs as they were, and adds More only to the shell's", () => {

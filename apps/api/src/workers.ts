@@ -31,8 +31,9 @@
 ///    calls no model.
 /// 5. The draft on the task, then the attempt's end.
 
-import { buildRequest, type Job as PromptJob } from "@manut/agent-prompts";
+import { buildRequest, characterPromptLines, type Job as PromptJob } from "@manut/agent-prompts";
 import { dailySummary, type DailySummary, type Flag } from "@manut/books";
+import type { CharacterProfile } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
 import { decide, newConnection, type Connection } from "@manut/member-grants";
 import { emptyState } from "@manut/shop-memory";
@@ -409,6 +410,32 @@ async function work(
   if (!spent.ok) return fail(spent.error, spent);
   if (job.kind === "page" || job.kind === "price_sheet") return keepWhatWasMade(port, job, answered.value, { fail, keep });
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });
+}
+
+export type WorkerCharacterContext =
+  | { readonly ok: true; readonly promptLines: string[]; readonly character: CharacterProfile }
+  | { readonly ok: false; readonly reason: "not_found" | "connector_not_allowed" };
+
+/// Builds fenced prompt lines for a workspace character and checks any requested connector ID against the
+/// character's allowlist fail-closed. Empty character connector lists leave existing workspace gating unchanged.
+export function characterContextForWorker(
+  team: { readonly characters?: readonly CharacterProfile[] },
+  characterId: string,
+  requestedConnector?: { readonly kind: string; readonly id: string },
+): WorkerCharacterContext {
+  const character = team.characters?.find((c) => c.id === characterId);
+  if (!character) return { ok: false, reason: "not_found" };
+  if (requestedConnector && character.connectors.length > 0) {
+    const allowed = character.connectors.some(
+      (c) => c.kind === requestedConnector.kind && c.id === requestedConnector.id,
+    );
+    if (!allowed) return { ok: false, reason: "connector_not_allowed" };
+  }
+  return {
+    ok: true,
+    character,
+    promptLines: characterPromptLines(character, maskSecrets),
+  };
 }
 
 /// Pim's page or Ton's price list, kept privately in the workspace's Artifacts through the port, once per attempt

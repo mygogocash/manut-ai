@@ -1,0 +1,326 @@
+/* Character picker & responsive editor sheet (Wave 8). Strictly flat CSS using @manut/ui-kit tokens only. */
+.cp-wrap {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cp-title {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--mut);
+  line-height: 1.45;
+}
+.cp-add {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.cp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cp-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.cp-item[aria-current="true"] {
+  background: var(--band);
+  border-color: var(--line);
+  font-weight: 600;
+}
+.cp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--band);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.cp-pill[aria-pressed="true"] {
+  background: var(--bg);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+.cp-edit {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.cp-item-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cp-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-mob-back {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 16px calc(16px + var(--pf-kb, 0px));
+  background: var(--glass-scrim);
+}
+.cs-mob-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+.cs-mob-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.cs-mob-title {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.cs-mob-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+.cs-mob-sec {
+  display: grid;
+  gap: 8px;
+}
+.cs-mob-label {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.cs-mob-hint {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--mut);
+}
+.cs-mob-warn {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--erri);
+  background: var(--band);
+  color: var(--erri);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.cs-mob-in {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+.cs-mob-ta {
+  width: 100%;
+  min-height: 88px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+.cs-mob-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cs-mob-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--band);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.cs-mob-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--bg);
+  font-weight: 600;
+}
+.cs-mob-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.cs-mob-btn {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--band);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.cs-mob-btn-primary {
+  background: var(--pri);
+  color: var(--onpri);
+  border-color: var(--pri);
+}
+.cs-mob-btn-danger {
+  color: var(--erri);
+  border-color: var(--erri);
+  background: var(--bg);
+}
+.cs-mob-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.cs-mob-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--band);
+}
+.cs-mob-preview-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cs-mob-preview-name {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-mob-preview-role {
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-mob-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cs-mob-row > .cs-mob-in {
+  flex: 1 1 160px;
+}
+.cs-mob-sel {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-14);
+  line-height: 1.45;
+}
+.cs-mob-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--ink);
+  cursor: pointer;
+}
+.cs-mob-checkbox {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--pri);
+}

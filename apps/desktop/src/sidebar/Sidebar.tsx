@@ -59,6 +59,9 @@ import { ChatList, type RecentItem } from "./ChatList";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
+import { lookOf } from "@manut/faces";
+import { DrawnFace } from "../ui";
+import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
 import { spentKey, useBudget } from "./budget";
 
 export type { RecentItem } from "./ChatList";
@@ -112,6 +115,8 @@ export interface SideMenuProps {
   shops?: { list: readonly ShopRow[]; current: string | null; onSwitch: (id: string) => void };
   /** that the person's place in a shop ended, said above the account row until dismissed */
   notice?: { text: string; dismiss: () => void } | null;
+  /** optional compact custom characters roster rendered above chats */
+  characters?: ReactNode;
   onRow: (row: PlaceRow) => void;
   onMore?: (entry: MoreEntry) => void;
   onSearch: () => void;
@@ -176,6 +181,7 @@ export function SideMenu({
   budget = null,
   lanes,
   machines,
+  characters,
 }: SideMenuProps) {
   const showLanes = current === "code" && !!lanes && lanes.groups.length > 0;
   // the person's keys for the buttons that have one, in their tooltips (item 167d)
@@ -218,6 +224,7 @@ export function SideMenu({
         )}
       </div>
       <div className="sb-links">{TOP_ROWS.map((r) => row(r as Exclude<SideRow, "more">))}</div>
+      {characters}
       <div className="sb-chats" data-testid="menu-chats">
         {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
         {machines}
@@ -340,6 +347,54 @@ export function Sidebar() {
     [namedShops, s.shops.current],
   );
   useWorkspaceSwitchPlace(workspaceSwitchPlace);
+  const currentShopId = s.shops.current ?? "";
+  const customChars = useCharacters(currentShopId);
+  const activeChar = useActiveCharacter(currentShopId);
+  const isHelper = !!helpedShop(s.shops);
+  const charactersSection =
+    customChars.length > 0 || !isHelper ? (
+      <section className="sb-chars" aria-label={t("char.section")} data-testid="sidebar-characters">
+        <div className="sb-chars-head">
+          <span className="sb-chars-h">{t("char.section")}</span>
+          {!isHelper && (
+            <button
+              type="button"
+              className="ib"
+              aria-label={t("char.new")}
+              title={t("char.new")}
+              onClick={() => {
+                requestOpenStudio(null);
+                s.openPage("team");
+              }}
+              data-testid="sidebar-char-add"
+            >
+              <Icon name="plus" />
+            </button>
+          )}
+        </div>
+        {customChars.length > 0 && (
+          <ul className="sb-chars-list">
+            {customChars.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className="sb-char-row"
+                  aria-current={activeChar?.id === c.id ? "true" : undefined}
+                  onClick={() => {
+                    setActiveCharacterId(currentShopId, c.id);
+                    s.openManut();
+                  }}
+                  data-testid={`sidebar-char-${c.id}`}
+                >
+                  <DrawnFace look={lookOf(c.look)} size={18} label="" />
+                  <span className="sb-char-name">{c.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    ) : null;
   return (
     <>
       <RowsWatcher />
@@ -356,9 +411,10 @@ export function Sidebar() {
         settings={s.ui.view === "settings"}
         account={accountLabel({ person: s.ui.shop.person, shop: "" })}
         workspace={viewedShopName(s)}
-        helping={!!helpedShop(s.shops)}
+        helping={isHelper}
         shops={{ list: namedShops, current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
         notice={shopNotice(s.shops, s.dismissShopNotice)}
+        characters={charactersSection}
         onRow={go}
         onMore={(entry) => openMore(s, entry)}
         onSearch={() => togglePalette()}

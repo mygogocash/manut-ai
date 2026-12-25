@@ -15,6 +15,10 @@ import { appEn as s } from "@manut/mobile-ui";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
+vi.hoisted(() => {
+  window.history.replaceState(null, "", "/app/?shell=0");
+});
+
 const GREETING = /^Good (morning|afternoon|evening), Fon$/;
 const REPLY = "ขออภัยที่ส่งงานล่าช้านะคะ ไฟล์พร้อมแล้วค่ะ";
 const BOOKS = "Append the books for 2026-10 to the Google Sheet \"Manut AI books: Northlight Studio\", tab \"Books\": a header row, then 47 rows.";

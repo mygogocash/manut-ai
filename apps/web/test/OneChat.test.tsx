@@ -11,6 +11,10 @@ import { appPath, openPath } from "../src/open/chatLink";
 import { approvalJson, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
+vi.hoisted(() => {
+  window.history.replaceState(null, "", "/app/?shell=0");
+});
+
 // One chat in the owner's web app (item 331b, src/app/OneChat.tsx), the page a chat link opens in the browser: read only
 // through the link's own route, which the API checks as any chat read; one card for a chat that is not there and one the
 // person may not see; a signed-out visitor comes back to the same chat after signing in; Back and Copy link.

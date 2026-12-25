@@ -26,6 +26,7 @@ import { buddy } from "./ko/buddy";
 import { canvas } from "./ko/canvas";
 import { card } from "./ko/card";
 import { carry } from "./ko/carry";
+import { char } from "./ko/char";
 import { chat } from "./ko/chat";
 import { clink } from "./ko/clink";
 import { cmp } from "./ko/cmp";
@@ -238,6 +239,7 @@ export const ko: Record<Key, string> = {
   ...canvas,
   ...card,
   ...carry,
+  ...char,
   ...chat,
   ...clink,
   ...cmp,

@@ -73,6 +73,19 @@ import {
 import { loadErrorBanner, suggestedRoles, teamActs, teamGrid, teamNotice, TeamSkeleton } from "./teamParts";
 import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
+import { CharacterStudio } from "./CharacterStudio";
+import {
+  consumeStudioRequest,
+  listCharacters,
+  setActiveCharacterId,
+  useActiveCharacter,
+  useCharacters,
+  useStudioRequest,
+  type CharacterProfile,
+} from "../runtime/characters";
+import { DrawnFace } from "../ui";
+import { lookOf } from "@manut/faces";
+import { Button } from "@manut/ui-kit";
 import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
 import { MemberPage, type MemberSpecialistPanel } from "./MemberPage";
@@ -1065,6 +1078,26 @@ function ShopTeam({ shop }: { shop: string | null }) {
       })()
     : null;
 
+  const charShop = shop ?? "";
+  const characters = useCharacters(charShop);
+  const activeCharacter = useActiveCharacter(charShop);
+  const studioReq = useStudioRequest();
+  const [studio, setStudio] = useState<{ open: boolean; editing: CharacterProfile | null }>({ open: false, editing: null });
+  useEffect(() => {
+    if (charShop) void listCharacters(charShop);
+  }, [charShop]);
+  useEffect(() => {
+    if (!studioReq) return;
+    const req = consumeStudioRequest();
+    if (!req) return;
+    if (req.id) {
+      const found = characters.find((c) => c.id === req.id) ?? null;
+      setStudio({ open: true, editing: found });
+    } else if (!helped) {
+      setStudio({ open: true, editing: null });
+    }
+  }, [studioReq, characters, helped]);
+
   return (
     <>
       {viewedMember ? (
@@ -1080,48 +1113,131 @@ function ShopTeam({ shop }: { shop: string | null }) {
             void s.selectBot?.(viewedMember.name);
           }}
           specialist={specialistPanel}
+          {...(viewedMember.name === BUDDY && !helped ? { onEditCharacter: () => setStudio({ open: true, editing: activeCharacter ?? null }) } : {})}
         />
       ) : (
-      <TeamView
-        members={rows}
-        nowMs={now}
-        menu={menu}
-        onMenu={setMenu}
-        error={error}
-        helped={helped}
-        joined={joined}
-        saved={saved}
-        load={loadState}
-        asOf={lastLive.current}
-        skeleton={skeleton}
-        onRetry={() => {
-          void s.reloadBots();
-          setReads((n) => n + 1);
-        }}
-        onNeeds={() => s.openPage("needs")}
-        {...(roster ? { roster } : {})}
-        {...(add ? { add } : {})}
-        people={helped ? undefined : <TeamPeople />}
-        pause={{
-          state,
-          ui,
-          nowMs: Date.now(),
-          nameOf: (bot) => memberName(s.bots, bot),
-          // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
-          onAsk: askPause,
-          onKeep: () => dispatch({ type: "keep" }),
-          onPause: () => void run(false),
-          onResume: () => void run(true),
-          onOpenJob: (id) => s.openJob(id),
-        }}
-      />
+        <>
+          <TeamView
+            members={rows}
+            nowMs={now}
+            menu={menu}
+            onMenu={setMenu}
+            error={error}
+            helped={helped}
+            joined={joined}
+            saved={saved}
+            load={loadState}
+            asOf={lastLive.current}
+            skeleton={skeleton}
+            onRetry={() => {
+              void s.reloadBots();
+              setReads((n) => n + 1);
+            }}
+            onNeeds={() => s.openPage("needs")}
+            {...(roster ? { roster } : {})}
+            {...(add ? { add } : {})}
+            people={helped ? undefined : <TeamPeople />}
+            pause={{
+              state,
+              ui,
+              nowMs: Date.now(),
+              nameOf: (bot) => memberName(s.bots, bot),
+              // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
+              onAsk: askPause,
+              onKeep: () => dispatch({ type: "keep" }),
+              onPause: () => void run(false),
+              onResume: () => void run(true),
+              onOpenJob: (id) => s.openJob(id),
+            }}
+          />
+          <section className="pane" data-testid="team-characters-section" style={{ marginTop: 16, paddingBottom: 24 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
+              <h2 style={{ margin: 0, fontSize: "var(--fs-16)", fontWeight: 600 }}>{t("char.section")}</h2>
+              {!helped && (
+                <Button kind="secondary" onClick={() => setStudio({ open: true, editing: null })} testId="team-char-new">
+                  {t("char.new")}
+                </Button>
+              )}
+            </div>
+            {characters.length === 0 ? (
+              <p className="hint" style={{ margin: 0 }}>{t("char.empty")}</p>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
+                {characters.map((c) => {
+                  const active = activeCharacter?.id === c.id;
+                  return (
+                    <div
+                      key={c.id}
+                      data-testid={`team-char-card-${c.id}`}
+                      style={{
+                        display: "grid",
+                        gap: 8,
+                        padding: 12,
+                        borderRadius: 12,
+                        border: active ? "1px solid var(--ink)" : "1px solid var(--line-soft)",
+                        background: "var(--raise)",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <DrawnFace look={lookOf(c.look)} size={36} label={c.name} />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, fontSize: "var(--fs-14)" }}>{c.name}</div>
+                          <div style={{ color: "var(--muted)", fontSize: "var(--fs-12)" }}>{c.role}</div>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <Button
+                          kind="secondary"
+                          onClick={() => setStudio({ open: true, editing: c })}
+                          testId={`team-char-edit-${c.id}`}
+                        >
+                          {helped ? t("char.view") : t("char.edit")}
+                        </Button>
+                        <Button
+                          kind={active ? "quiet" : "primary"}
+                          onClick={() => {
+                            setActiveCharacterId(charShop, c.id);
+                            s.openManut();
+                          }}
+                          testId={`team-char-chat-${c.id}`}
+                        >
+                          {t("char.chatWith", { name: c.name })}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
       )}
       {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
+      {studio.open && (
+        <CharacterStudio
+          shopId={charShop}
+          initial={studio.editing}
+          editable={!helped}
+          onClose={() => setStudio({ open: false, editing: null })}
+          onSaved={(savedChar) => {
+            setActiveCharacterId(charShop, savedChar.id);
+            setStudio({ open: false, editing: null });
+            s.openManut();
+          }}
+          onDeleted={() => {
+            setStudio({ open: false, editing: null });
+          }}
+        />
+      )}
       {adding && (
         <AddMember
           offer={offer}
           first={adding.template}
           onClose={() => setAdding(null)}
+          onStartFromScratch={helped ? undefined : () => {
+            setAdding(null);
+            setStudio({ open: true, editing: null });
+          }}
           // The team as the runtime has it the moment the member is on it, which is before the rename that may follow: a Pause or Resume
           // that answers while the rename is awaited then stands, and this older team does not put it back (CodeRabbit, 5 Dec 2026).
           onTeam={settled}

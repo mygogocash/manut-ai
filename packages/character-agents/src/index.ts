@@ -1,0 +1,31 @@
+export {
+  CHARACTER_CONNECTOR_KINDS,
+  CHARACTER_ID_RE,
+  CHARACTER_POWER_MODES,
+  CONNECTOR_REF_ID_RE,
+  DEFAULT_CHARACTER_POWERS,
+  MAX_CHARACTER_BOUNDARIES_CHARS,
+  MAX_CHARACTER_CONNECTORS,
+  MAX_CHARACTER_MODEL_CHARS,
+  MAX_CHARACTER_NAME_CHARS,
+  MAX_CHARACTER_ROLE_CHARS,
+  MAX_CHARACTER_SKILLS,
+  MAX_CHARACTER_SKILL_CHARS,
+  MAX_CHARACTER_SOUL_CHARS,
+  MAX_CHARACTER_STARTER_CHARS,
+  MAX_CHARACTER_STARTER_PROMPTS,
+  MAX_CHARACTERS_PER_WORKSPACE,
+  MAX_CONNECTOR_LABEL_CHARS,
+  type CharacterConnectorKind,
+  type CharacterConnectorRef,
+  type CharacterDraftInput,
+  type CharacterPowerMode,
+  type CharacterPowers,
+  type CharacterProfile,
+  type CharacterRefusal,
+  type CharacterSoul,
+  type CharacterValidation,
+} from "./schema";
+
+export { isCharacterId, makeCharacterId, sanitizeCharacter, validateCharacter } from "./validate";
+export { CHARACTER_PRESETS, draftFromPreset, type CharacterPreset } from "./presets";

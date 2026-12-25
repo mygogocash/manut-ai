@@ -83,6 +83,7 @@
 .pf-reply.pc-bubbled {
   display: flex;
 }
+/* Base bubble retained for summary cards and legacy assertions; companion replies render as open full-width prose below. */
 .pc-bubble {
   max-width: 85%;
   min-width: 0;
@@ -90,6 +91,128 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-xl);
   background: var(--soft);
+}
+.pf-reply.pc-bubbled {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.pf-reply.pc-bubbled > .pc-bubble {
+  max-width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pf-reply.pc-bubbled.pc-brief > .pc-bubble {
+  max-width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+}
+.pc-msg-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-top: -2px;
+}
+.pc-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--rad-pill);
+  background: transparent;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  transition: color var(--tr-hover), background-color var(--tr-hover);
+}
+.pc-copy-btn.done {
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .pc-copy-btn:hover {
+    background: var(--hov);
+    color: var(--ink);
+  }
+}
+.pc-copy-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.pc-day-sep {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+.pc-day-pill {
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--soft);
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.pc-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 2px;
+}
+.pc-thinking-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mut);
+  animation: var(--anim-pulse);
+}
+/* Reserve clearance for the floating 44px .pc-jump (top: -52px) so it never overlaps message text before ResizeObserver runs. */
+.pf-thread {
+  padding-bottom: 60px;
+}
+.pf-foot {
+  position: relative;
+}
+.pf-foot > .pc-jump,
+.pc-jump {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  /* 44px button height + 8px gap above .pf-foot (which already shifts with --pf-kb). */
+  top: -52px;
+  bottom: auto;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  max-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--sh);
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .pc-jump:hover {
+    background: var(--hov);
+  }
+}
+.pc-jump:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
 }
 /* A message the person sent from here, with its receipt under it on their own side. */
 .pc-out {
@@ -113,7 +236,7 @@
   min-height: 44px;
 }
 
-/* ---- the composer: the shell's pill, 48 points, its send button at 48 ------------------------------------------------- */
+/* ---- the composer: the shell's elevated pill, 48 points, its send button at 48 -------------------------------------- */
 .pc-composer {
   display: flex;
   align-items: flex-end;
@@ -122,7 +245,8 @@
   padding: 0 0 0 16px;
   border: 1px solid var(--line);
   border-radius: 24px;
-  background: var(--soft);
+  background: var(--bg);
+  box-shadow: var(--sh);
 }
 .pc-composer:focus-within {
   border-color: var(--aui-focus);

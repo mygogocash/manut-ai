@@ -104,6 +104,31 @@ describe("a message to Manut", () => {
     expect(turn(events).map((e) => e.event)).toEqual(["turn.start", "message", "turn.end"]);
   });
 
+  it("includes characterId when an active character is selected for the shop and omits it otherwise", async () => {
+    const { clearCharactersCache, saveCharacter, setActiveCharacterId } = await import("../characters");
+    clearCharactersCache();
+    try {
+      const { api, req } = await opened();
+      const saved = await saveCharacter(SHOP_A.id, {
+        name: "Mali",
+        role: "Sales closer",
+        look: { colour: "sky", accessory: "glasses" },
+        soul: { persona: "Warm and crisp.", tone: "friendly", length: "short", boundaries: "", starterPrompts: [] },
+        skills: ["sales"],
+        connectors: [],
+        powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+      });
+      expect(saved.ok).toBe(true);
+      if (!saved.ok) return;
+      setActiveCharacterId(SHOP_A.id, saved.character.id);
+      await req("chat.open", { bot: "buddy" });
+      await req("chat.send", { bot: "buddy", text: "Help close this lead" });
+      expect(posts(api)[0]).toEqual([OWNER_A, { text: "Help close this lead", characterId: saved.character.id }]);
+    } finally {
+      clearCharactersCache();
+    }
+  });
+
   it("says its turn began when the message went, so the line counts the time Manut took and not the moment the answer came", async () => {
     // the API takes six seconds over the answer
     const slow = (path: string) => (path === CHAT_MESSAGES_PATH ? new Promise<void>((done) => setTimeout(done, 6_000)) : null);
