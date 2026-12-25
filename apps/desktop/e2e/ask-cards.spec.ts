@@ -156,7 +156,7 @@ const APPROVALS: { name: string; main: string | null; fill?: Fill; ev: Record<st
   { name: "reply", main: "Send it", fill: "yes", ev: reply("Thank you for waiting. Your logo files are ready, and I have checked each one against your brief.") },
   { name: "reply-long", main: "Read it all", ev: reply(Array.from({ length: 12 }, (_, i) => `${i + 1}. One line of a long reply.`).join("\n")) },
   { name: "payment", main: "Pay ฿1,480.00", fill: "yes", ev: { title: "Pay the printer for October", command: "Pay Northlight Print ฿1,480.00 for invoice 118", choices: ["once", "deny"], kind: "money", amount_satang: 148_000, member: "Ton" } },
-  { name: "payment-no-sum", main: "Pay", fill: "yes", ev: { title: "Pay the printer for October", command: "Pay Northlight Print for invoice 118", choices: ["once", "deny"], kind: "money", member: "Ton" } },
+  { name: "refund", main: "Approve", fill: "yes", ev: { title: "Refund an order", command: "Refund ฿120.00 for order RP-118", choices: ["once", "deny"], kind: "money", member: "Ton" } },
   { name: "public-post", main: "Post it", fill: "yes", ev: { title: "Post to the studio's page", command: "Post on Facebook: “We open at nine tomorrow.”", choices: ["once", "deny"], kind: "public_post", member: "Ploy" } },
   { name: "member-command", main: "Approve", ev: { title: "Mark the order as packed", command: "Mark order NL-204 as packed", choices: ["once", "deny"], kind: "command", member: "Arm" } },
 ];

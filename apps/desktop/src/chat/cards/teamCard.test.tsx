@@ -310,7 +310,7 @@ describe("the buttons", () => {
 
   it.each([
     ["public_post", {}, "Post it"],
-    ["money", {}, "Pay"],
+    ["money", {}, "Approve"],
     ["money", { amount_satang: 148_000 }, "Pay ฿1,480.00"],
     ["command", {}, "Approve"],
     ["payment_confirmation", { amount_satang: 148_000 }, "Approve"],

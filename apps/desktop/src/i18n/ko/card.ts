@@ -28,7 +28,6 @@ export const card: Record<keyof typeof en, string> = {
   // the card of an ask of Manut or a team member: what its main button does, the message, and its menu (item 380b)
   "card.sendIt": "보내기",
   "card.postIt": "올리기",
-  "card.pay": "결제하기",
   "card.payAmount": "{amount} 결제하기",
   "card.readAll": "전체 읽기",
   "card.readFirst": "먼저 전체를 읽어 주세요",

@@ -28,7 +28,6 @@ export const card: Record<keyof typeof en, string> = {
   // the card of an ask of Manut or a team member: what its main button does, the message, and its menu (item 380b)
   "card.sendIt": "发送",
   "card.postIt": "发布",
-  "card.pay": "付款",
   "card.payAmount": "付款 {amount}",
   "card.readAll": "阅读全文",
   "card.readFirst": "请先阅读全文",

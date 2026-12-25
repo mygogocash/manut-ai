@@ -26,7 +26,6 @@ export const card = {
   // the card of an ask of Manut or a team member: what its main button does, the message, and its menu (item 380b)
   "card.sendIt": "Send it",
   "card.postIt": "Post it",
-  "card.pay": "Pay",
   "card.payAmount": "Pay {amount}",
   "card.readAll": "Read it all",
   "card.readFirst": "Read it all first",
