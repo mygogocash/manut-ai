@@ -38,10 +38,8 @@ import { leftOpen, RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can, createRuntime, runtimeKind } from "../runtime";
 import type { VaultSignIn } from "../runtime/connections";
-import type { JobRow } from "../runtime/mission";
-import { getStore, selectAsks, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
+import { getStore, selectAsks, useStore } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
-import { getRestarts } from "../sidebar/restart";
 import { sayToast, withdrawToast } from "../ui/toasts";
 import { BUDDY } from "../ui/face";
 import { useTeamReread } from "./useTeamReread";
@@ -52,9 +50,9 @@ import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, removeBusyWords, routinesLine, type PauseUi } from "./pause";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
-import { useJobs } from "./RecentWork";
-import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
-import { teamLine, type TeamLine } from "./teamLine";
+import { useJobList } from "./jobList";
+import { tryAction, type MemberStatus } from "./team";
+import { teamRows, type TeamRow } from "./teamRows";
 import {
   keepTileCount,
   lastTileCount,
@@ -65,6 +63,7 @@ import {
   removable,
   saidChanges,
   sameNames,
+  statusChanges,
   teamLoad,
   tileName,
   tileWord,
@@ -108,84 +107,12 @@ import {
   useSpecialistOrigin,
 } from "./specialistPath";
 
+// The rows are teamRows.ts's, which the side menu draws from too; they are exported from here as well, where the page's parts and tests
+// have always found them.
+export { teamRows, type TeamRow, type TeamRowOptions } from "./teamRows";
+
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
 const JOINED_MS = 30_000;
-
-/** One member as its tile shows it. */
-export interface TeamRow {
-  name: string;
-  displayName: string;
-  /** what the member does ("Customer messages"), as the runtime describes it */
-  description: string;
-  status: MemberStatus;
-  open: () => void;
-  /** pinned to the top of the list */
-  pinned?: boolean;
-  /** the lead (Manut): it stays at the top of a big team, and can be neither paused alone nor removed */
-  lead?: boolean;
-  /** what the member's menu offers, in order; a tile without one has no More button */
-  menu?: MemberMenuItem[];
-  /** what the member is doing, what waits for them or why they are not at work (teamLine.ts); none for a tile that has nothing to add */
-  line?: TeamLine | null;
-  /** Look first, for a member whose ask waits: opens their chat on that ask */
-  look?: () => void;
-  /** Persistent sign-in prompt when a connection-backed member has no working sign-in ("line" for Nam, "other" for others). */
-  needsSignIn?: "line" | "other";
-  /** Opens Customize > Connections from the tile's Connect button. */
-  onConnect?: () => void;
-  /** When this member was last seen live (ms), shown on the tile while offline. */
-  asOf?: number | null;
-}
-
-/** What the rows need from outside the store: whether the runtime can restart an agent, and how. */
-export interface TeamRowOptions {
-  /** the runtime's own `restart` capability when not given */
-  canRestart?: boolean;
-  /** restarts the agent that serves a member: the restart every other place that offers one uses when not given */
-  restart?: (bot: string) => void;
-  /** the runtime's jobs, which say what a working member runs and when an idle member's last job was; none when it has none to give */
-  jobs?: readonly JobRow[];
-  /** when Pause everyone began (seconds), while it holds */
-  pausedSince?: number | null;
-  /** each member the owner paused alone, with when it began (seconds) */
-  pausedMembers?: Readonly<Record<string, number>>;
-}
-
-/** The rows for the listed members, each opening that member's chat, with the menu of what else can be done with them. */
-export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): TeamRow[] {
-  const asks = selectAsks(s);
-  const canRestart = opts.canRestart ?? can("restart");
-  const restart = opts.restart ?? ((bot: string) => void getRestarts().press(bot));
-  return selectSidebarBots(s).map((b) => {
-    const pinned = s.ui.pinned.includes(b.name);
-    // Edit look, Pause and Remove are the page's to add (TeamPage, below): the look editor is the page's, pausing one member is
-    // drawn and not built, and removing is offered where the runtime lets the owner choose the team.
-    const run: Record<Exclude<MemberAction, "look" | "pause" | "resume" | "remove">, () => void | Promise<unknown>> = {
-      new: () => s.newThread(b.name),
-      pin: () => s.pinBot(b.name, true),
-      unpin: () => s.pinBot(b.name, false),
-      restart: () => restart(b.name),
-      start: () => restart(b.name),
-    };
-    const chat = s.chats[b.name];
-    const mine = asksOf(asks, b.name);
-    const memberJobs = (opts.jobs ?? []).filter((j) => j.bot === b.name);
-    const status = memberStatus(b, chat, mine.length, memberJobs);
-    const newest = [...mine].sort((x, y) => y.ts - x.ts)[0];
-    return {
-      name: b.name,
-      displayName: b.display_name,
-      description: b.description,
-      status,
-      open: () => void s.selectBot(b.name),
-      line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: memberJobs, error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null }),
-      ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id) } : {}),
-      ...(pinned ? { pinned } : {}),
-      ...(b.is_default ? { lead: true } : {}),
-      menu: memberActions({ pinned, offline: b.status === "offline", remote: !!b.host, canRestart }).map((action) => ({ action, run: run[action] })),
-    };
-  });
-}
 
 /** What Pause everyone needs of the page that draws it: the runtime's word on the team, what the page itself holds (the
  *  question and a request on its way) and what each button does. */
@@ -354,20 +281,21 @@ function RemoveQuestion({ r, jobs, holds }: { r: TeamRosterProps; jobs: readonly
 }
 
 
-/** Tells the person, politely and once, when a member's status changes: "Mali: Working". Nothing is said as the page opens, and
- *  a member that appears or goes is the toast's to say. The words go into one live region that is already on the page. */
-function TeamSay({ rows }: { rows: readonly { name: string; displayName: string; description: string; status: MemberStatus }[] }) {
+/** Tells the person, politely and once, when a member's status changes: "Mali: Working". Nothing is said as the page opens, which lasts
+ *  until the jobs were first read (`reading`): before that nobody's status is known, and learning it is not a change. A member that
+ *  appears or goes is the toast's to say, and a check that failed is not said for each member (teamTiles.ts `statusChanges`). The words go
+ *  into one live region that is already on the page. */
+function TeamSay({ rows, reading }: { rows: readonly { name: string; displayName: string; description: string; status: MemberStatus }[]; reading: boolean }) {
   const seen = useRef<Map<string, MemberStatus> | null>(null);
   // Each announcement is a new element of the region: a region whose text does not change says nothing, so one that repeats the one
   // before (the same words twice) would not be heard the second time (CodeRabbit, 5 Dec 2026).
   const [said, setSaid] = useState<{ n: number; text: string }>({ n: 0, text: "" });
   useEffect(() => {
-    const before = seen.current;
-    seen.current = new Map(rows.map((r) => [r.name, r.status]));
-    if (!before) return;
-    const changed = rows.filter((r) => before.has(r.name) && before.get(r.name) !== r.status);
+    if (reading) return;
+    const { seen: now, changed } = statusChanges(seen.current, rows);
+    seen.current = now;
     if (changed.length) setSaid((s) => ({ n: s.n + 1, text: saidChanges(changed.map((r) => ({ ...r, status: tileWord(r.status) })), sameNames(rows)) }));
-  }, [rows]);
+  }, [rows, reading]);
   return (
     <div role="status" aria-live="polite" className="vh" data-testid="team-say">
       {said.n > 0 && <span key={said.n}>{said.text}</span>}
@@ -388,6 +316,7 @@ export function TeamView({
   roster,
   joined = null,
   saved = false,
+  reading = false,
   load: loadState = "ready",
   asOf = null,
   skeleton = 3,
@@ -401,6 +330,8 @@ export function TeamView({
   joined?: string | null;
   /** a look was just saved: the flow's toast, Saved */
   saved?: boolean;
+  /** the first read of the jobs is on its way, so no member's status is known yet and none is said aloud as a change */
+  reading?: boolean;
   pause?: TeamPauseProps;
   /** removing a member, where the runtime lets the owner choose the team */
   roster?: TeamRosterProps;
@@ -485,7 +416,7 @@ export function TeamView({
           {helped && <OwnersOnly shop={helped} screen="team" icon={<MenuIcon row="team" />} onNeeds={onNeeds} />}
           {characters}
         </div>
-        <TeamSay rows={members} />
+        <TeamSay rows={members} reading={reading} />
       </MenuPageFrame>
     );
   return (
@@ -511,7 +442,7 @@ export function TeamView({
           {characters}
         </div>
       </div>
-      <TeamSay rows={members} />
+      <TeamSay rows={members} reading={reading} />
     </MenuPageFrame>
   );
 }
@@ -558,7 +489,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   };
   // The runtime's jobs tell what a working member runs and when an idle member last finished one; the clock moves a running
   // turn's time on while a member works.
-  const jobs = useJobs();
+  const { jobs, read: jobsRead, reload: reloadJobs } = useJobList();
   const now = useNow(s.bots.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
   const pausedSince = state.kind === "ready" && state.value.paused ? state.value.since : null;
   // Choosing the team (item 237e), where the runtime offers it: the members' templates not on the team yet, offered by Add, and
@@ -745,7 +676,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const listed = state.kind === "ready" ? state.value.members : [];
   // Who the owner paused alone: absent where the runtime cannot pause one member, and then each Pause is drawn with that reason.
   const pausedMembers = state.kind === "ready" ? state.value.pausedMembers : undefined;
-  const drawnRows = teamRows(s, { jobs, pausedSince, pausedMembers });
+  const drawnRows = teamRows(s, { jobs, jobsRead, pausedSince, pausedMembers });
   // The names the tiles use: the removal's question, and the toast and Undo after it, call a member as its tile does, so of two members
   // called Nok the question names "Nok · Books" and not a Nok that could be either. The approval still names the member by its id
   // (CodeRabbit, 5 Dec 2026).
@@ -882,7 +813,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
 
   // The team's own read, refused on an open connection in a way that asking again may mend, is Try again's too: the tiles stay, since the
   // members are the store's and are still working (CodeRabbit, 5 Dec 2026). A runtime with no team ops says the same on every try.
-  const retry = state.kind === "unavailable" && mendsByRetry(state.code);
+  // The jobs' read is part of the team's: when it failed the tiles say Couldn't check, and Try again asks for them again (item 381a).
+  const retry = (state.kind === "unavailable" && mendsByRetry(state.code)) || jobsRead === "failed";
   const loadState = teamLoad({ conn: s.conn, read: s.hello !== null, members: s.bots.length, retry });
   // What the skeleton keeps of this team for next time.
   const count = rows.length;
@@ -1048,7 +980,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
         const questions = resolveUnansweredQuestions({
           asks: selectAsks(s),
           memberId: viewedMember.name,
-          memberDisplayName: viewedRow?.displayName ?? viewedMember.displayName,
+          shop,
           access: accessSnapshot,
           ownerName: accessSnapshot?.owner || helped?.owner,
         });
@@ -1186,12 +1118,14 @@ function ShopTeam({ shop }: { shop: string | null }) {
           helped={helped}
           joined={joined}
           saved={saved}
+          reading={jobsRead === "loading"}
           load={loadState}
           asOf={lastLive.current}
           skeleton={skeleton}
           onRetry={() => {
             void s.reloadBots();
             setReads((n) => n + 1);
+            reloadJobs();
           }}
           onNeeds={() => s.openPage("needs")}
           {...(roster ? { roster } : {})}

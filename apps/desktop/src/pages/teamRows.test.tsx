@@ -9,8 +9,11 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import type { JobRow } from "../runtime/mission";
-import { createStore, selectAsks } from "../state/store";
+import { createStore, selectAsks, type Ask, type Chat } from "../state/store";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
+import { rowAt } from "./teamRows";
+import type { MemberStatus } from "./team";
+import type { TeamLine } from "./teamLine";
 import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
@@ -117,7 +120,9 @@ describe("the rows built from the store", () => {
     const [ask] = selectAsks(store.getState());
     const nam = teamRows(store.getSnapshot(), { canRestart: false }).find((r) => r.name === "nam")!;
     expect(nam.status).toBe("needs");
-    expect(nam.line).toEqual({ kind: "asks", text: `Allow \`${APPROVAL_SEED.command}\`?`, more: 0 });
+    // what the ask does, as its card's first line says it; the message itself is the card's to show (item 381a)
+    expect(nam.line).toEqual({ kind: "asks", text: APPROVAL_SEED.how, more: 0 });
+    expect(nam.at).toBe(ask.ts);
     store.actions.openPage("team");
     nam.look!();
     expect(store.getState().ui).toMatchObject({ view: "chat", focusAsk: { bot: "nam", id: ask.item.id } });
@@ -148,5 +153,82 @@ describe("the rows built from the store", () => {
     expect(rows.find((r) => r.name === "nam")).toMatchObject({ status: "stuck", line: { kind: "stuck", reason: "" } });
     expect(rows.find((r) => r.name === "ton")).toMatchObject({ status: "stuck", line: { kind: "stuck", reason: "" } });
     expect(rows.find((r) => r.name === "pim")).toMatchObject({ status: "idle", line: { kind: "idle", last: at(9, 0) } });
+  });
+});
+
+describe("the rows while the jobs are read, and when they could not be", () => {
+  const free = job({ id: "a", bot: "nam", at: at(9, 20) });
+
+  it("say Checking… before the first read has answered, and nobody is called Free", async () => {
+    const store = await demoStore();
+    const rows = teamRows(store.getSnapshot(), { canRestart: false, jobs: [], jobsRead: "loading" });
+    expect(rows.length).toBeGreaterThan(1);
+    expect(new Set(rows.map((r) => r.status))).toEqual(new Set(["checking"]));
+    expect(rows.every((r) => r.line === null && r.at === null)).toBe(true);
+  });
+
+  it("say the check failed once it has, with no line and no time from the list read before it", async () => {
+    const store = await demoStore();
+    const nam = (jobsRead: "ready" | "failed") => teamRows(store.getSnapshot(), { canRestart: false, jobs: [free], jobsRead }).find((r) => r.name === "nam")!;
+    expect(nam("ready")).toMatchObject({ status: "idle", line: { kind: "idle", last: at(9, 20) } });
+    expect(nam("failed")).toMatchObject({ status: "unread", line: null, at: null });
+  });
+
+  it("still say what is known without the jobs: an ask that waits, and a turn that runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = await demoStore();
+      await store.actions.selectBot("nam");
+      const sent = store.actions.send("/approve");
+      await vi.advanceTimersByTimeAsync(2_000);
+      await sent;
+      const stale = job({ id: "old", bot: "pim", stage: "working", title: "Captions", at: at(8, 0) });
+      const s = store.getSnapshot();
+      const rows = teamRows({ ...s, bots: s.bots.map((b) => (b.name === "pim" ? { ...b, running: true } : b)) }, { canRestart: false, jobs: [stale], jobsRead: "failed" });
+      expect(rows.find((r) => r.name === "nam")).toMatchObject({ status: "needs" });
+      // at work by the runtime's own word, and not by a job read before the read that failed
+      expect(rows.find((r) => r.name === "pim")).toMatchObject({ status: "working", line: { kind: "doing", text: "" } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("when what a row says came to be", () => {
+  const chat = (over: Partial<Chat> = {}) => ({ messages: [], lastTurn: null, ...over }) as Pick<Chat, "messages" | "lastTurn">;
+  const said = (ts: number) => ({ id: String(ts), role: "assistant" as const, text: "Done.", ts });
+  const ask = (ts: number) => ({ bot: "nam", ts, item: {} }) as unknown as Ask;
+  const when = (status: MemberStatus, over: { line?: TeamLine | null; asks?: Ask[]; jobs?: JobRow[]; chat?: Pick<Chat, "messages" | "lastTurn"> } = {}) =>
+    rowAt({ status, line: over.line ?? null, asks: over.asks ?? [], jobs: over.jobs ?? [], chat: over.chat });
+
+  it("is when the newest ask was raised", () => {
+    expect(when("needs", { asks: [ask(at(9, 0)), ask(at(10, 5)), ask(at(8, 0))] })).toBe(at(10, 5));
+  });
+
+  it("is when the pause began, and none when the runtime does not say", () => {
+    expect(when("paused", { line: { kind: "paused", since: at(10, 30) } })).toBe(at(10, 30));
+    expect(when("paused", { line: { kind: "paused", since: null } })).toBeNull();
+  });
+
+  it("is when the turn stopped or the job failed, whichever was later", () => {
+    const lastTurn = { outcome: "error", endedAt: at(9, 0) * 1000 } as Chat["lastTurn"];
+    const failed = job({ id: "f", stage: "failed", at: at(9, 40) });
+    expect(when("stuck", { chat: chat({ lastTurn }) })).toBe(at(9, 0));
+    expect(when("stuck", { jobs: [failed] })).toBe(at(9, 40));
+    expect(when("stuck", { chat: chat({ lastTurn }), jobs: [failed] })).toBe(at(9, 40));
+    // a turn that ended well after the job failed is not why the member needs a look
+    expect(when("stuck", { chat: chat({ lastTurn: { outcome: "ok", endedAt: at(11, 0) * 1000 } as unknown as Chat["lastTurn"] }), jobs: [failed] })).toBe(at(9, 40));
+  });
+
+  it("is the last thing that happened with a member who is free: a finished job, or the last message of their chat", () => {
+    const last: TeamLine = { kind: "idle", last: at(9, 20) };
+    expect(when("idle", { line: last })).toBe(at(9, 20));
+    expect(when("idle", { line: last, chat: chat({ messages: [said(at(8, 0)), said(at(10, 0))] }) })).toBe(at(10, 0));
+    expect(when("idle", { line: { kind: "idle", last: null }, chat: chat() })).toBeNull();
+  });
+
+  it("is none for a member at work, one who cannot be reached, and one whose status is not known", () => {
+    const busy = { asks: [ask(at(9, 0))], jobs: [job({ id: "a" })], chat: chat({ messages: [said(at(9, 0))] }) };
+    for (const status of ["working", "offline", "checking", "unread"] as const) expect(when(status, busy), status).toBeNull();
   });
 });

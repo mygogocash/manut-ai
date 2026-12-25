@@ -31,6 +31,15 @@ describe("what waits for a member", () => {
     expect(teamLine({ ...base, status: "needs", asks })).toEqual({ kind: "asks", text: "Allow `pnpm test`?", more: 2 });
     expect(teamLine({ ...base, status: "needs", asks: [asks[0]] })).toEqual({ kind: "asks", text: "Allow `git push`?", more: 0 });
   });
+
+  // Item 381a: the whole message is on the card; a row says what it does with it, as the card's own first line does.
+  it("is how the words go when the ask says so, every hidden character marked, never the message itself (item 381a)", () => {
+    const sent = (how: string) => ({ ...ask("d", 400, "Send on LINE: \u201cYour order ships tomorrow.\u201d"), item: { ...ask("d", 400, "").item, command: "Send on LINE: \u201cYour order ships tomorrow.\u201d", how } }) as unknown as Ask;
+    expect(teamLine({ ...base, status: "needs", asks: [sent("Send on LINE")] })).toEqual({ kind: "asks", text: "Send on LINE", more: 0 });
+    const line = teamLine({ ...base, status: "needs", asks: [sent("Send on LI\u202eNE")] }) as Extract<TeamLine, { kind: "asks" }>;
+    expect(line.text).not.toContain("\u202e");
+    expect(line.text).toContain("Send on LI");
+  });
 });
 
 describe("why a member is not at work", () => {
@@ -67,6 +76,10 @@ describe("why a member is not at work", () => {
     expect(teamLine({ ...base, status: "checking" })).toBeNull();
     // even with a turn, asks and jobs in the store, which belong to an earlier run of the agent
     expect(teamLine({ ...base, status: "checking", turn: { status: "Drafting", startedAt: 1_000 }, error: "old failure" })).toBeNull();
+  });
+
+  it("is nothing for a member whose jobs could not be read: the word says that, and an older read is no reason (item 381a)", () => {
+    expect(teamLine({ ...base, status: "unread", jobs: [job({ id: "a", stage: "sent", at: 2_000 })] })).toBeNull();
   });
 });
 

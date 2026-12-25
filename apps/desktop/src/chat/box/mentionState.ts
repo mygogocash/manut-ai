@@ -13,6 +13,8 @@ const WORD: Record<MemberStatus, Key> = {
   // a member still starting up, as the Team page words it (item 483)
   checking: "team.s.checking",
   idle: "thread.st.idle",
+  // the list is not given how the jobs' read stands, so it never says this; the table is whole all the same
+  unread: "team.s.unread",
 };
 
 /** The word for a member's state. */

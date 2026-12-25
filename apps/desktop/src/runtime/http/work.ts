@@ -131,6 +131,18 @@ export function jobRows(s: ShopSnapshot): JobRow[] {
     .sort((a, b) => b.at - a.at);
 }
 
+/** Each member's newest job, as a read is compared with the one before it (host.ts `teamSig`): its id, its title, where it stands and when
+ *  it last moved. A job the read gives no time of its own is said without one: it would carry the read's time (`lastMsOf`), which is another
+ *  at every read, and a job that did not move would look as if it had. */
+export function newestJobs(s: ShopSnapshot): [member: string, id: string, title: string, stage: JobStage, at: number | null][] {
+  const seen = new Set<string>();
+  return jobRows(s).flatMap((j) => {
+    if (seen.has(j.bot)) return [];
+    seen.add(j.bot);
+    return [[j.bot, j.id, j.title, j.stage, j.at === sec(s.readAt) ? null : j.at] as [string, string, string, JobStage, number | null]];
+  });
+}
+
 /** One run as a step of the trace: the model it called, how it ended in plain words for failed, lapsed, and cancelled
  *  runs (item 359b, `formatStepOutcome`) or whom it passed the job to, how long it ran, and what its spend reports said
  *  it used and cost. */

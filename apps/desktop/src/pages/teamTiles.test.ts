@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberAsOfLine, memberMenu, mendsByRetry, nameKey, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberAsOfLine, memberMenu, mendsByRetry, nameKey, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, statusChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -22,6 +22,7 @@ describe("a tile's status", () => {
       offline: "Not connected",
       checking: "Checking…",
       idle: "Free",
+      unread: "Couldn't check",
     };
     for (const [status, word] of Object.entries(words)) expect(tileWord(status as MemberStatus), status).toBe(word);
   });
@@ -29,7 +30,7 @@ describe("a tile's status", () => {
   it("is never told by colour alone: every status has a word, and only work, waiting and failing have a colour", () => {
     const tones = Object.fromEntries(Object.entries(TILE_TONE).filter(([, tone]) => tone !== "idle"));
     expect(tones).toEqual({ working: "work", needs: "wait", stuck: "bad" });
-    expect(Object.keys(TILE_TONE).sort()).toEqual(["checking", "idle", "needs", "offline", "paused", "stuck", "working"]);
+    expect(Object.keys(TILE_TONE).sort()).toEqual(["checking", "idle", "needs", "offline", "paused", "stuck", "unread", "working"]);
   });
 });
 
@@ -390,5 +391,29 @@ describe("what a screen reader is told when statuses change (CodeRabbit, 5 Dec 2
       { displayName: "Arm", description: "Orders", status: "Free" },
     ];
     expect(saidChanges(rows, sameNames(rows))).toBe("Mali: Paused. Arm: Free");
+  });
+});
+
+describe("which changes of status are said aloud", () => {
+  const row = (name: string, status: MemberStatus) => ({ name, status });
+
+  it("says nothing the first time it sees the team, nor for a member it has not seen", () => {
+    const first = statusChanges(null, [row("nam", "idle")]);
+    expect(first.changed).toEqual([]);
+    expect(statusChanges(first.seen, [row("nam", "idle"), row("pim", "working")]).changed).toEqual([]);
+  });
+
+  it("says each member whose status is another one than the last", () => {
+    const { seen } = statusChanges(null, [row("nam", "idle"), row("pim", "working")]);
+    expect(statusChanges(seen, [row("nam", "needs"), row("pim", "working")]).changed).toEqual([row("nam", "needs")]);
+  });
+
+  it("says nothing of a check that failed, and then only what really changed across it", () => {
+    let { seen } = statusChanges(null, [row("nam", "idle"), row("pim", "working")]);
+    const failed = statusChanges(seen, [row("nam", "unread"), row("pim", "unread")]);
+    expect(failed.changed).toEqual([]);
+    seen = failed.seen;
+    // Nam was free before the check failed and is free after it, which is no news; Pim has finished meanwhile, which is
+    expect(statusChanges(seen, [row("nam", "idle"), row("pim", "idle")]).changed).toEqual([row("pim", "idle")]);
   });
 });

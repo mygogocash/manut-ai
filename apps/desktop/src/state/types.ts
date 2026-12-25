@@ -279,6 +279,8 @@ export type ApprovalItem = {
   shop?: AskShop;
   /** The team member asking (display name) and the recipient or target shown on Connected cards (item 363). */
   member?: string;
+  /** That member as the team lists them, when it is not the member whose chat the ask is in (item 381a): whose ask it is (`asksOf`). */
+  memberId?: string;
   recipient?: string;
   /** Unsent text carried for Copy the text if a send fails after approval (item 363). */
   copyText?: string;
@@ -308,6 +310,8 @@ export type ClarifyItem = {
   choices?: string[];
   /** Several picks allowed (single question). */
   multi?: boolean;
+  /** The workspace it is about, when the runtime names one (item 381a). */
+  shopId?: string;
   /** An interview: every question of the ask (2-5), answered in one card. */
   questions?: ClarifyQuestion[];
   ask_gen?: number;

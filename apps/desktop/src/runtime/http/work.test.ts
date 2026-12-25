@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
-import { jobOf, redoRefusal, stageOf, teamStateOf } from "./work";
+import { jobOf, newestJobs, redoRefusal, stageOf, teamStateOf } from "./work";
 
 const T = Date.UTC(2026, 10, 24, 3, 0, 0);
 
@@ -52,6 +52,25 @@ describe("a task's member", () => {
     expect(taskRunning(task({ attempts: [{ ...live, deadline: T - 1 }] }), T)).toBe(false);
     expect(taskRunning(task({ attempts: [{ ...live, leaseUntil: T - 1 }] }), T)).toBe(false);
     expect(taskRunning(task({ attempts: [], state: "running" }), T)).toBe(true);
+  });
+});
+
+describe("each member's newest job, by which a read that moved one is told from a read that did not", () => {
+  const by = (id: string, executor: string, finishedAt: number, over: Partial<ShopAttempt> = {}) => task({ id, title: id, updatedAt: finishedAt, attempts: [attempt({ id: `run-${id}`, executor, claimedAt: finishedAt - 4_000, finishedAt, ...over })] });
+
+  it("is one for each member who has any, the last to move, with where it stands and when", () => {
+    const got = newestJobs(snap([by("old", "nam", T - 9_000), by("new", "nam", T - 2_000, { outcome: "failed" }), by("post", "pim", T - 5_000)]));
+    expect(got).toEqual([
+      ["nam", "new", "new", "failed", (T - 2_000) / 1000],
+      ["pim", "post", "post", "checked", (T - 5_000) / 1000],
+    ]);
+    expect(newestJobs(snap([]))).toEqual([]);
+  });
+
+  it("gives no time to a job the read has none for, so the read's own time does not make it a new one at every read", () => {
+    const untimed = task({ id: "bare", createdAt: null, updatedAt: null, attempts: [attempt({ claimedAt: null, finishedAt: null })] });
+    expect(newestJobs(snap([untimed]))).toEqual([["nam", "bare", "A reply to a customer", "checked", null]]);
+    expect(newestJobs(snap([untimed], { readAt: T + 60_000 }))).toEqual(newestJobs(snap([untimed])));
   });
 });
 

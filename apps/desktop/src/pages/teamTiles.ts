@@ -19,6 +19,7 @@ export const TILE_TONE: Record<MemberStatus, TagTone> = {
   offline: "idle",
   checking: "idle",
   idle: "idle",
+  unread: "idle",
 };
 
 /** Each status in the flow's word. Status is always a word, never only a colour. */
@@ -30,6 +31,7 @@ const TILE_WORD: Record<MemberStatus, Key> = {
   offline: "team.s.offline",
   checking: "team.s.checking",
   idle: "team.s.free",
+  unread: "team.s.unread",
 };
 
 export const tileWord = (status: MemberStatus): string => t(TILE_WORD[status]);
@@ -238,6 +240,21 @@ export function sameNames(rows: readonly { displayName: string }[]): Set<string>
     (seen.has(key) ? twice : seen).add(key);
   }
   return twice;
+}
+
+/** Which members' change of status is said aloud, and what is then remembered of the team. Nothing is said of a member not seen before.
+ *  Couldn't check is about the read and not about the member, so it is neither said nor remembered: what a member was before a read
+ *  failed is what the next good read is compared with, and only a real change across it is said. */
+export function statusChanges<T extends { name: string; status: MemberStatus }>(seen: ReadonlyMap<string, MemberStatus> | null, rows: readonly T[]): { seen: Map<string, MemberStatus>; changed: T[] } {
+  const now = new Map<string, MemberStatus>();
+  const changed: T[] = [];
+  for (const r of rows) {
+    const was = seen?.get(r.name);
+    const is = r.status === "unread" ? was : r.status;
+    if (is !== undefined) now.set(r.name, is);
+    if (was !== undefined && is !== was) changed.push(r);
+  }
+  return { seen: now, changed };
 }
 
 /** The sentence a screen reader hears when members' statuses change, in the names the tiles use: two members called Nok are told apart

@@ -5,17 +5,18 @@
 // say gives less to say, and the row then says less.
 import { t } from "../i18n";
 import type { JobRow, JobStage } from "../runtime/mission";
+import { revealHidden } from "../lib/secrets";
 import { askText, WORKING, type Ask, type Turn } from "../state/store";
 import { elapsed } from "./home";
 import { whenText } from "./job";
 import { sinceText } from "./pause";
-import type { MemberStatus } from "./team";
+import { runningJobOf, type MemberStatus } from "./team";
 
 /** What a member's line says. The words come from `lineWords`, so that they can follow the clock and the language. */
 export type TeamLine =
   /** at work: what the turn says it is doing (or the title of the running job, or nothing), and when the turn began (ms) */
   | { kind: "doing"; text: string; since: number | null }
-  /** waiting on the person: the newest ask in the store's one-line words, and how many more wait behind it */
+  /** waiting on the person: the newest ask in one line (`askLine`), and how many more wait behind it */
   | { kind: "asks"; text: string; more: number }
   /** held by Pause everyone, or by the owner pausing this member alone (`alone`), since then (seconds), when the runtime says */
   | { kind: "paused"; since: number | null; alone?: boolean }
@@ -41,8 +42,12 @@ export function reasonOf(error: string | undefined): string {
   return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1).trimEnd()}…` : first;
 }
 
+/** What an ask is, in as few words as it has: how its words go out ("Send on LINE"), which is also the first line of its card, else the
+ *  store's one-line words. The message itself is the card's to show, whole, where it is answered (item 381a). */
+export const askLine = (item: Ask["item"]): string => (item.kind === "approval" && item.how ? revealHidden(item.how) : askText(item));
+
 /** What a member's row says under their name, or null when the status already says all there is (a member the runtime
- *  cannot reach, or whose status is not known yet). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),
+ *  cannot reach, or whose status is not known yet or could not be read). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),
  *  `jobs` are the runtime's jobs of this member, `error` is why the last turn stopped and `pausedSince` is when Pause
  *  everyone began, in seconds. */
 export function teamLine(i: {
@@ -57,18 +62,19 @@ export function teamLine(i: {
 }): TeamLine | null {
   switch (i.status) {
     case "offline":
-    // A member whose agent is still starting has no line either: its status is not known, and a line would guess one.
+    // A member whose agent is still starting has no line either: its status is not known, and a line would guess one. Nor has one
+    // whose jobs could not be read.
     case "checking":
+    case "unread":
       return null;
     case "working": {
       // The placeholder a turn found running on open carries is not words about the work.
       const said = i.turn?.status && i.turn.status !== WORKING ? i.turn.status : "";
-      const running = i.jobs.filter((j) => j.stage === "working").sort((a, b) => b.at - a.at)[0];
-      return { kind: "doing", text: said || running?.title || "", since: i.turn?.startedAt ?? null };
+      return { kind: "doing", text: said || runningJobOf(i.jobs)?.title || "", since: i.turn?.startedAt ?? null };
     }
     case "needs": {
       const newest = [...i.asks].sort((a, b) => b.ts - a.ts);
-      return newest.length ? { kind: "asks", text: askText(newest[0].item), more: newest.length - 1 } : null;
+      return newest.length ? { kind: "asks", text: askLine(newest[0].item), more: newest.length - 1 } : null;
     }
     case "paused":
       // Pause everyone says the wider pause; a member paused alone says it was the owner who paused it (the flow's "the status

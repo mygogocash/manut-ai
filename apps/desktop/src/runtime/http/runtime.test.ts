@@ -317,6 +317,20 @@ describe("staying current", () => {
     expect(events).toHaveLength(5);
   });
 
+  it("tells the app when a member's newest job moved and nobody began or stopped working, and says nothing when no job did (item 381a)", async () => {
+    const { api, rt, events } = setup();
+    const run = (over: Record<string, unknown>) => ({ id: "run-1", executorId: "nam", status: "done", outcome: "done", finishedAt: T0 / 1000 + 60, deadline: T0 / 1000 + 900, leaseUntil: T0 / 1000 + 300, ...over });
+    const shop = (over: Record<string, unknown>) => serveShop(api, { tasks: [taskJson({ task: { id: "worker-task-1", state: "running" }, actions: [], attempts: [run(over)] })] });
+    shop({});
+    await rt.connect();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(events).toEqual([]);
+    // the same run, now read as failed: no one's work began or ended, and My team and the side menu have a new line to show
+    shop({ outcome: "failed", reason: "budget" });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(events).toEqual([{ event: "bots.update", bot: "buddy" }]);
+  });
+
   it("takes an action that expired out of Needs you as timed out, and a task that went away out of the list", async () => {
     const { api, rt, events } = setup();
     serveShop(api, { tasks: [taskJson(), taskJson({ task: { id: "task-2" }, actions: [] })] });
@@ -327,6 +341,8 @@ describe("staying current", () => {
     // the changes the read itself shows; the shop lists none, so it closes as its action says
     expect(events).toEqual([
       { event: "thread.removed", bot: "buddy", thread: "task-2" },
+      // the job the action was for is over, which Manut's row on My team and in the side menu goes by (item 381a)
+      { event: "bots.update", bot: "buddy" },
       { event: "prompt.expired", bot: "buddy", request_id: "action-1@1", reason: "timeout" },
     ]);
   });
@@ -349,6 +365,7 @@ describe("staying current", () => {
     // the shop's recent requests do not list it, so it closes as cancelled, after the changes the read itself shows
     expect(events).toEqual([
       { event: "thread.removed", bot: "buddy", thread: "task-1" },
+      { event: "bots.update", bot: "buddy" },
       { event: "prompt.expired", bot: "buddy", request_id: "action-1@1", reason: "cancelled" },
     ]);
   });

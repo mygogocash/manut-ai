@@ -30,6 +30,8 @@ const STATE_OF: Record<MemberStatus, FaceState | null> = {
   offline: null,
   // Its state is not known yet, so the face shows none and the word beside it says Checking…
   checking: null,
+  // nor is this one's: the read that would say so failed, and the word beside it says that
+  unread: null,
 };
 
 export function faceState(status: MemberStatus): FaceState | null {
@@ -144,17 +146,18 @@ export function personFace(id: string | null): FaceLook {
   return id === null ? OWNER_LOOK : personLook(SWATCH_IDS[hashOf(id) % SWATCH_IDS.length]);
 }
 
-let stateMemo: { bots: AppState["bots"]; chats: AppState["chats"]; out: Map<string, FaceState | null> } | null = null;
+let stateMemo: { bots: AppState["bots"]; chats: AppState["chats"]; shop: string | null; out: Map<string, FaceState | null> } | null = null;
 
 /** The state a member's face shows, by the Team page's own rule (team.ts `memberStatus`) from what the store holds: the
- *  member as the runtime lists it, its main chat and the asks waiting on the person. Null for a member the runtime does not
+ *  member as the runtime lists it, its main chat and the asks waiting on the person in the workspace shown. Null for a member the runtime does not
  *  list, and for Not connected. Worked out once per store change for each member, however many faces show them. */
-export function faceStateIn(state: Pick<AppState, "bots" | "chats">, member: string): FaceState | null {
-  if (!stateMemo || stateMemo.bots !== state.bots || stateMemo.chats !== state.chats) stateMemo = { bots: state.bots, chats: state.chats, out: new Map() };
+export function faceStateIn(state: Pick<AppState, "bots" | "chats" | "shops">, member: string): FaceState | null {
+  const shop = state.shops.current;
+  if (!stateMemo || stateMemo.bots !== state.bots || stateMemo.chats !== state.chats || stateMemo.shop !== shop) stateMemo = { bots: state.bots, chats: state.chats, shop, out: new Map() };
   const memo = stateMemo.out;
   if (memo.has(member)) return memo.get(member)!;
   const bot = state.bots.find((b) => b.name === member);
-  const st = bot ? faceState(memberStatus(bot, state.chats[member], asksOf(selectAsks(state as AppState), member).length)) : null;
+  const st = bot ? faceState(memberStatus(bot, state.chats[member], asksOf(selectAsks(state as AppState), member, shop).length)) : null;
   memo.set(member, st);
   return st;
 }

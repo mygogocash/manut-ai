@@ -57,6 +57,7 @@ export function pendingQuestions(snapshot: ShopSnapshot): EventOf<"clarify.reque
       bot: TEAM,
       request_id: questionRef(part.shop.id, q.id),
       question: parts.length > 1 ? t("rt.question.forShop", { shop: part.shop.name, question: q.text }) : q.text,
+      shop_id: part.shop.id,
     })),
   );
 }

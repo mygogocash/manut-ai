@@ -28,6 +28,8 @@ const fixture = vi.hoisted(() => {
       ],
     },
     bots: [bot("buddy", "Manut", "Lead"), bot("nam", "Nam", "Replies"), bot("pim", "Pim", "Content")],
+    /** how the read of the jobs stands: the page's own hook, answered by the test */
+    jobsRead: "ready" as "loading" | "ready" | "failed",
     chats: {} as Record<string, unknown>,
     ui: {
       addMemberDraft: null,
@@ -43,6 +45,7 @@ const fixture = vi.hoisted(() => {
     listeners,
     emit,
     team: null as unknown as TeamState,
+    reloadJobs: vi.fn(),
     // what the page's own read of the team answers; a test holds it to keep the read on its way
     read: null as unknown as () => Promise<TeamState>,
     // The store's own: the ask is gone, and the page that reads the store draws again.
@@ -113,7 +116,7 @@ vi.mock("../runtime", async (original) => ({
 }));
 vi.mock("../ui", async (original) => ({ ...(await original<typeof import("../ui")>()), Avatar: () => null }));
 vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
-vi.mock("./RecentWork", async (original) => ({ ...(await original<typeof import("./RecentWork")>()), useJobs: () => [] }));
+vi.mock("./jobList", async (original) => ({ ...(await original<typeof import("./jobList")>()), useJobList: () => ({ jobs: [], older: undefined, read: fixture.st.jobsRead, reload: fixture.reloadJobs }), useJobs: () => [] }));
 vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
 const { TeamPage } = await import("./TeamPage");
@@ -146,6 +149,8 @@ describe("My team reading the asks other places make of it (item 359)", () => {
     fixture.st.shops.list[0].role = "owner";
     fixture.st.ui.pauseAsk = null;
     fixture.st.ui.memberOpen = null;
+    fixture.st.jobsRead = "ready";
+    fixture.reloadJobs.mockClear();
     fixture.clearPauseAsk.mockClear();
     fixture.clearMemberOpen.mockClear();
     fixture.team = teamOf();
@@ -319,6 +324,51 @@ describe("My team reading the asks other places make of it (item 359)", () => {
     });
     await vi.waitFor(() => expect(at("pause-dialog")).not.toBeNull());
     expect(at("member-page")).toBeNull();
+  });
+
+  describe("the jobs a member's status goes by (item 381a)", () => {
+    const word = (member: string) => at(`team-status-${member}`)?.textContent ?? null;
+    const said = () => at("team-say")?.textContent ?? "";
+    const jobsRead = (read: "loading" | "ready" | "failed") =>
+      act(async () => {
+        fixture.st.jobsRead = read;
+        fixture.emit();
+      });
+
+    it("says nothing aloud as they are first read, which changes nobody's status, and says a change after that", async () => {
+      fixture.st.jobsRead = "loading";
+      await draw();
+      expect(word("nam")).toBe("Checking…");
+      await jobsRead("ready");
+      expect(word("nam")).toBe("Free");
+      expect(said()).toBe("");
+      const bots = fixture.st.bots;
+      try {
+        await act(async () => {
+          fixture.st.bots = bots.map((b) => (b.name === "nam" ? { ...b, running: true } : b));
+          fixture.emit();
+        });
+        expect(said()).toBe("Nam: Working");
+      } finally {
+        fixture.st.bots = bots;
+      }
+    });
+
+    it("says on the tiles that a check failed, never Free, and offers Try again, which asks for the jobs again", async () => {
+      await draw();
+      expect(at("team-load-error")).toBeNull();
+      await jobsRead("failed");
+      expect(word("nam")).toBe("Couldn't check");
+      expect(word("pim")).toBe("Couldn't check");
+      // the banner says it once; the live region does not say it again for each member
+      expect(said()).toBe("");
+      act(() => at("team-retry")!.click());
+      expect(fixture.reloadJobs).toHaveBeenCalledTimes(1);
+      await jobsRead("ready");
+      expect(word("nam")).toBe("Free");
+      expect(at("team-load-error")).toBeNull();
+      expect(said()).toBe("");
+    });
   });
 
   describe("the command menu's ask for a member's page", () => {

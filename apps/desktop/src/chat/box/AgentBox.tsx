@@ -38,7 +38,7 @@ export const teammates = (bots: readonly Bot[], self: string, state?: (b: Bot) =
  *  could not finish, idle. */
 export const stateOf = (s: AppState): ((b: Bot) => MemberStatus) => {
   const asks = selectAsks(s);
-  return (b) => memberStatus(b, s.chats[b.name], asksOf(asks, b.name).length);
+  return (b) => memberStatus(b, s.chats[b.name], asksOf(asks, b.name, s.shops.current).length);
 };
 
 /** Resume everyone, for the `@` list's offer on a paused member: the Team page's own call, so it is the same step with the same result.

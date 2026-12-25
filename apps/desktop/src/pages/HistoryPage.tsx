@@ -32,7 +32,7 @@ import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { historyEntries, historyResultLinks, threadLane, type HistoryLane } from "./history";
 import { useShowOlder, type OlderView } from "./older";
-import { useJobList } from "./RecentWork";
+import { useJobList } from "./jobList";
 import { ShowOlder } from "./ShowOlder";
 import { MoreButton, settledWhy, useRowMenu, type RenameLine } from "../sidebar/RowMenu";
 import { isRenameKey } from "../sidebar/ChatList";

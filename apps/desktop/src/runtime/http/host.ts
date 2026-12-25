@@ -104,7 +104,7 @@ import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, read
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import type { FetchedOperationStatus } from "../../chat/cards/reconcileOp";
-import { activityOf, jobOf, jobRows, operationStatusOf, redoRefusal, teamStateOf } from "./work";
+import { activityOf, jobOf, jobRows, newestJobs, operationStatusOf, redoRefusal, teamStateOf } from "./work";
 import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 import { decodeNext, JOBS_NEXT_PATH, nextBody, nextWords, type NextBody } from "./next";
@@ -245,9 +245,9 @@ const shopsSig = (s: ShopSnapshot | null) => JSON.stringify([s?.shops?.map((p) =
 const APPROVED_ACTIONS_MAX = 128;
 
 /** What an ask from one of several shops shows beyond its id, so a read that changed it (a note passed on since, a role
- *  that moved, or a renamed member) sends the ask again and its card follows. */
-const askSig = (a: { choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown; member?: unknown; recipient?: unknown }) =>
-  JSON.stringify([a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null, a.member ?? null, a.recipient ?? null]);
+ *  that moved, a renamed member, or one who left the team) sends the ask again and its card follows. */
+const askSig = (a: { choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown; member?: unknown; member_id?: unknown; recipient?: unknown }) =>
+  JSON.stringify([a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null, a.member ?? null, a.member_id ?? null, a.recipient ?? null]);
 
 /** What the two reads alone say of an ask that left the open approvals: how its card closes, and, when the request itself is no longer
  *  asked, which shop's recent requests may say more of how, with the request and the revision the card showed. A request asked again
@@ -330,9 +330,11 @@ const scheduleSig = (s: ShopSnapshot) => {
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
  *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
- *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). */
+ *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). Each
+ *  one's newest job is in it as well, since My team and the side menu say what came of it: a job that fails between two reads changes no
+ *  one's work, and the member who needs a look must not read Free until something else moves (item 381a). */
 const teamSig = (s: ShopSnapshot | null) =>
-  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false])]);
+  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]), s ? newestJobs(s) : []]);
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
