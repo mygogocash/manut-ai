@@ -16,7 +16,7 @@
   flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--main);
   color: var(--ink);
   box-shadow: var(--aui-shadow-card);
   overflow: hidden;
@@ -86,7 +86,7 @@
 }
 .cs-presets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .cs-preset {
@@ -94,18 +94,26 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid var(--line-soft);
-  background: var(--raise);
+  padding: 10px 12px;
+  border-radius: var(--rad-lg);
+  border: 1px solid var(--line);
+  background: var(--aui-surface);
   color: var(--ink);
   font-size: var(--fs-13);
   text-align: left;
   cursor: pointer;
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .cs-preset:not([aria-pressed="true"]):hover {
+    border-color: var(--line-strong);
+    background: var(--soft);
+  }
 }
 .cs-preset[aria-pressed="true"] {
-  border-color: var(--ink);
-  background: var(--bg);
+  border-color: var(--line-strong);
+  background: var(--hov);
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 .cs-identity {
   display: grid;
@@ -129,14 +137,22 @@
 .cs-select {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad);
   padding: 8px 10px;
-  background: var(--bg);
+  background: var(--aui-surface);
   color: var(--ink);
   font-family: inherit;
   font-size: var(--fs-14);
   line-height: 1.45;
+  transition: border-color var(--tr-hover);
+}
+.cs-input:focus-visible,
+.cs-textarea:focus-visible,
+.cs-select:focus-visible {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+  outline-offset: 0;
 }
 .cs-input::placeholder,
 .cs-textarea::placeholder {
@@ -173,17 +189,24 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line-soft);
-  background: var(--raise);
+  padding: 6px 12px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--line);
+  background: var(--aui-surface);
   color: var(--ink);
   font-size: var(--fs-12);
   cursor: pointer;
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .cs-chip-btn:not([aria-pressed="true"]):hover {
+    background: var(--soft);
+  }
 }
 .cs-chip-btn[aria-pressed="true"] {
-  border-color: var(--ink);
-  background: var(--bg);
+  border-color: var(--line-strong);
+  background: var(--hov);
+  box-shadow: inset 0 0 0 1px var(--ink);
   font-weight: 600;
 }
 .cs-chips {
@@ -251,8 +274,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 14px 20px;
-  border-top: 1px solid var(--line-soft);
-  background: var(--bg);
+  border-top: 1px solid var(--line);
+  background: var(--aui-surface);
 }
 .cs-foot-end {
   display: flex;
@@ -265,5 +288,10 @@
   }
   .cs-conn-row {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 560px) {
+  .cs-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

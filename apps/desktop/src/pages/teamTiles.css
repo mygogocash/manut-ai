@@ -233,7 +233,8 @@
   justify-content: space-between;
   gap: 4px 8px;
   margin: 0 14px 12px;
-  padding: 6px 8px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--aui-warning) 24%, transparent);
   border-radius: var(--rad);
   background: var(--warnbg);
   color: var(--ink);
@@ -245,10 +246,18 @@
   font-weight: 500;
 }
 .mpage .tt-signin-act {
-  min-height: 28px;
-  padding: 2px 4px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: var(--rad-sm);
   font-size: var(--fs-12);
-  font-weight: 600;
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .mpage .tt-signin-act:hover {
+    background: color-mix(in srgb, var(--aui-warning) 14%, transparent);
+  }
 }
 
 /* The More button sits in the tile's corner, quiet until the tile is hovered or the button has the focus (it is always there for the
@@ -975,4 +984,82 @@
 .mpage[data-testid="page-team"] .tgrid,
 .mpage[data-testid="page-team"] .teamp .tp-paused {
   max-width: 100%;
+}
+
+/* Custom characters section inside My team's centered column (Wave 2: removes `.hint` popover collision and inline styles). */
+.mpage .tc-sec {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mpage .tc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mpage .tc-h {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--ink);
+}
+.mpage .tc-empty {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.mpage .tc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.mpage .tc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  transition: border-color var(--tr-hover);
+}
+.mpage .tc-card-active {
+  border-color: var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.mpage .tc-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mpage .tc-card-meta {
+  min-width: 0;
+}
+.mpage .tc-card-name {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mpage .tc-card-role {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mpage .tc-card-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

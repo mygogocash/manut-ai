@@ -138,7 +138,7 @@
 }
 
 .rs-bar[data-compact="true"] .rs-usage {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
   color: var(--aui-muted);
 }
