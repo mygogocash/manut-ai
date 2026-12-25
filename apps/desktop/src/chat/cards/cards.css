@@ -4,8 +4,8 @@
    own sheet (packages/ui-kit/app.css): the kit's .box with 16px inside and 10px between its parts, what it asks as the
    kit's .big (17px), the exact action in the kit's quiet panel (.codeb), and a row of the kit's 34px buttons (.btn) in
    which the main choice the board names (Allow once, Submit, Send there) is the one black button (.btn.dark) and every
-   other choice is quiet. No button is tinted: colour keeps its four meanings only, so red is for what cannot be undone
-   or did not go, and a settled Allow's tick is the green of done.
+   other choice is quiet. One button has a colour, the act that sends, posts or pays (.card-btn.yes, item 380c). No other is
+   tinted: red is for what cannot be undone or did not go, and a settled Allow's tick is the green of done.
    The order of the choices, what each does and the keys stay the card's own (Cards.slot.tsx): this sheet only draws
    them. A card appears and stays still; only its settled line Settles (chat.css .line.landed). */
 .card {
@@ -335,6 +335,18 @@
 .card-btn.once:not(:disabled):not([aria-disabled="true"]):hover,
 .card-btn.primary:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--aui-primary);
+  opacity: 0.88;
+}
+/* The colour that means yes (item 380c; the owner, 25 Dec 2026): the act of an ask of Manut or a team member that sends, posts or pays
+   (teamAsk.ts `goesOut`), in the place of the black, so a press that reaches someone else looks like no other. Its words say what it
+   does, so the colour is never the only sign. This is the one rule that may use the two tokens (theme/yesRule.test.ts). */
+.card-btn.yes,
+.card-btn.yes:not(:disabled):not([aria-disabled="true"]):hover {
+  border-color: var(--aui-yes);
+  background: var(--aui-yes);
+  color: var(--aui-on-yes);
+}
+.card-btn.yes:not(:disabled):not([aria-disabled="true"]):hover {
   opacity: 0.88;
 }
 .card-ask {

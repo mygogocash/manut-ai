@@ -443,6 +443,69 @@ describe("the menu", () => {
   });
 });
 
+describe("the colour that means yes (item 380c)", () => {
+  /** The words of each button drawn in it. */
+  const coloured = () => [...host.querySelectorAll(".card-btn.yes")].map((b) => b.textContent);
+  const filled = () => [...host.querySelectorAll(".card-btn.once, .card-btn.primary")].map((b) => b.textContent);
+
+  it.each([
+    ["reply", {}, "Send it"],
+    ["message", {}, "Send it"],
+    [undefined, {}, "Send it"],
+    ["public_post", { words: undefined, revision: undefined }, "Post it"],
+    ["money", { words: undefined, revision: undefined, amount_satang: 148_000 }, "Pay ฿1,480.00"],
+    ["payment_confirmation", { words: undefined, revision: undefined }, "Approve"],
+  ])("is on the one button that sends, posts or pays, and on no other (%s)", async (kind, over, says) => {
+    show(reply({ kind, choices: ["once", "session", "deny"], ...over }));
+    await openMenu();
+    expect(coloured()).toEqual([says]);
+    // it takes the place of the black, so a card never has two filled buttons
+    expect(filled()).toEqual([]);
+  });
+
+  it("is not on a command, which reaches nobody: its button is the black one", () => {
+    show({ title: "Restart the printer", command: "Restart the printer in the back room", choices: ["once", "deny"], kind: "command" });
+    expect(coloured()).toEqual([]);
+    expect(filled()).toEqual(["Approve"]);
+  });
+
+  it("is not on Read it all, which sends nothing, and comes with the act once all of it is shown", async () => {
+    whole = 400;
+    show(reply());
+    expect(coloured()).toEqual([]);
+    expect(filled()).toEqual(["Read it all"]);
+    await press(button("once"));
+    expect(coloured()).toEqual(["Send it"]);
+    expect(filled()).toEqual([]);
+  });
+
+  it("stays while the answer is on its way, and while the app is offline", async () => {
+    let answer!: (r: { ok: true }) => void;
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(() => new Promise((res) => (answer = res)));
+    // an id of its own: while it is on its way no other answer is taken for it (respond.ts), in this test or the next
+    show(reply(), "on-its-way");
+    await press(button("once"));
+    expect(button("once")!.getAttribute("aria-busy")).toBe("true");
+    expect(button("once")!.className).toContain("yes");
+    await act(async () => answer({ ok: true }));
+    link.offline = true;
+    show(reply(), "offline");
+    expect(coloured()).toEqual(["Send it"]);
+    expect(button("once")!.disabled).toBe(true);
+  });
+
+  it("is on no other main button of the card: not Change's Save and send, not Send to the owner", async () => {
+    show(reply());
+    await press(byId("card-change"));
+    expect(coloured()).toEqual([]);
+    expect(filled()).toEqual(["Save and send"]);
+    show({ title: "Refund an order", command: "Refund ฿120 for order RP-118", choices: [], kind: "money", shop: { id: "s1", name: "Ran Pa Noi", owner: "Noi", role: "helper" }, pass_on: true }, "r2");
+    await press(byId("card-ask-owner"));
+    expect(coloured()).toEqual([]);
+    expect(filled()).toEqual(["Send to Noi"]);
+  });
+});
+
 describe("where Esc on a waiting turn lands", () => {
   const esc = (id: string) => act(() => store().dispatch({ type: "ui.focusAsk", bot: BOT, id: itemOf(id)!.id, button: true }));
 
@@ -469,6 +532,9 @@ describe("a coding agent's card", () => {
     expect(byId("card-risk")).not.toBeNull();
     expect(find(".card-keys")!.textContent).toBe("1 · 2 · 3");
     expect(byId("card-more")).toBeNull();
+    // Approve stays the black button: the colour that means yes is the act of Manut's and a team member's cards (item 380c)
+    expect(button("once")!.className).toBe("card-btn soft once");
+    expect(find(".yes")).toBeNull();
     await key("2");
     expect(answers).toEqual([["r1", "once"]]);
   });

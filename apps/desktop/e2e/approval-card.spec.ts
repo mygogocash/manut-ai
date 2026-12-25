@@ -1,13 +1,15 @@
 // The card of an ask of Manut or a team member, in a real layout (item 380b; docs/design/redesign/flows/approvals.md, "An approval
 // appears" and "Say yes, change it, or not now"): the message in the reading face, six lines and a fade, a main button that only opens what
 // is out of sight, the order of Tab, one menu for the rest, and Esc on a waiting turn. src/chat/cards/teamCard.test.tsx checks each rule
-// with heights it gives; here the heights, the focus and the keys are the browser's own.
+// with heights it gives; here the heights, the focus and the keys are the browser's own. The act has the colour that means yes (item 380c),
+// which only a page shows at rest, under the pointer and in a person's own theme.
 //
 // CARDS_SHOTS=<dir> keeps a picture of each state.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { chatOpen } from "./start";
 import { MOCK_PORT } from "./mockPort";
+import { tokenColor } from "./tokens";
 
 const SHOTS = process.env.CARDS_SHOTS || "test-results";
 const FIRST = "Your order ships tomorrow.";
@@ -117,6 +119,58 @@ test("a double click on Read it all sends nothing", async ({ page }) => {
   await expect(yes).toHaveAttribute("data-clicks", "2");
   await expect(yes).not.toHaveAttribute("aria-disabled", "true");
   expect(await answers()).toEqual([]);
+});
+
+/** A button as it is drawn: its ground, its words and its edge. */
+const drawn = (button: Locator) =>
+  button.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { ground: cs.backgroundColor, words: cs.color, edge: cs.borderTopColor };
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`${theme}: the act has the colour that means yes, under the pointer too, and Read it all has not`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
+    const { card, yes } = await asked(page, LONG);
+    const of = async (ground: string, words: string) => ({ ground: await tokenColor(page, ground), words: await tokenColor(page, words), edge: await tokenColor(page, ground) });
+    const black = await of("--aui-primary", "--aui-on-primary");
+    const coloured = await of("--aui-yes", "--aui-on-yes");
+    expect(coloured).toEqual({ ground: theme === "light" ? "rgb(122, 42, 72)" : "rgb(168, 74, 110)", words: "rgb(255, 255, 255)", edge: theme === "light" ? "rgb(122, 42, 72)" : "rgb(168, 74, 110)" });
+
+    await expect(yes).toHaveText("Read it all");
+    await expect.poll(() => drawn(yes)).toEqual(black);
+    await yes.click();
+    await expect(yes).toHaveText("Send it");
+    await expect(yes).not.toHaveAttribute("aria-disabled", "true");
+    await page.mouse.move(2, 2);
+    await expect.poll(() => drawn(yes)).toEqual(coloured);
+    await yes.hover();
+    // the hover's fade, and only then what it left
+    await expect.poll(() => yes.evaluate((el) => getComputedStyle(el).opacity)).toBe("0.88");
+    expect(await drawn(yes)).toEqual(coloured);
+    // no other button of the card has it
+    for (const b of await card.locator("button").all()) if ((await b.textContent()) !== "Send it") expect((await drawn(b)).ground).not.toBe(coloured.ground);
+  });
+}
+
+test("in a person's own theme the act keeps the colour, raised to read on that theme's card, whatever the theme says it is", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("manut.theme", "dark");
+    localStorage.setItem("manut.themes", JSON.stringify({ v: 1, themes: [{ id: "mine-greyday1", name: "Grey day", from: "own", dark: { "--main": "#3c3c3c", "--aui-ink": "#ffffff", "--aui-yes": "#00ff00", "--aui-on-yes": "#00ff00" } }] }));
+    localStorage.setItem("manut.look", JSON.stringify({ palette: "mine-greyday1" }));
+  });
+  const { card, yes } = await asked(page);
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "mine-greyday1");
+  await expect.poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgb(31, 31, 29)");
+  await page.mouse.move(2, 2);
+  const now = await drawn(yes);
+  // neither the brand's own dark value nor the green the theme names: that value moved toward the theme's white text, still a red
+  expect(now).toEqual({ ground: await tokenColor(page, "--aui-yes"), words: "rgb(0, 0, 0)", edge: await tokenColor(page, "--aui-yes") });
+  const [r, g, b] = now.ground.match(/\d+/g)!.map(Number);
+  expect([r > 168, g > 74, b > 110]).toEqual([true, true, true]);
+  expect(r).toBeGreaterThan(b);
+  expect(b).toBeGreaterThan(g);
+  await page.screenshot({ path: join(SHOTS, "approval-card-own-theme.png") });
 });
 
 test("Tab walks the act, Change, Not now and More choices, and an arriving card takes no focus", async ({ page }) => {
