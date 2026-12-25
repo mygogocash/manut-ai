@@ -150,13 +150,14 @@ main button that says Approve.
   button that sends, posts or pays: the card's act or, while its editor is open, Save and send. The black button's own
   token cannot be recoloured for this: it is used 126 times in 35 files. Test: contrast in both looks, and no other rule
   uses the token.
-- **380d. Needs you shows the whole card,** and answers in place. After 380b.
+- **380d. Needs you shows the whole card,** and answers in place. After 380b, and after 381a, which puts the member who
+  asks on the ask.
 - **380e, later. A waiting ask is worded again** when the app's language changes, all of its lines together. Today it
   keeps the lines it arrived with.
 
 ### 2. Put the team in the side menu (item 381)
 
-381a was built on 26 Dec in #1308, which waits for its merge after #1306.
+381a was built on 26 Dec in #1308 and 381b in #1309. They wait for their merge after #1306, in that order.
 
 - **381a. Team rows.** Manut and each member as a row with a face, a name, a time and a live line, in place of the Manut
   and My team links (`sidebar/menu.ts:31`). The line is the one the My team page already works out
@@ -172,7 +173,10 @@ main button that says Approve.
   its result need side by side. At 1280 px the right panel's widest goes from 724 px to 660 px (`app/panelWidth.ts`).
   Someone who keeps a wider side menu, 300 px say, has 600 px left at that window, so there the result opens over the
   chat, as it already does when room is short (`canvasOver`, `canvas/width.ts:17`). Tests: at 900 px a result opens
-  beside the chat with the default width, and over it with 300 px.
+  beside the chat with the default width, and over it with 300 px. The pane beside a chat with Kit gives the same 64 px:
+  it moves under the chat in windows narrower than 1080 px, and folds its list of files in windows narrower than 1368 px.
+- **381c, later. Library as the canvas draws it:** a card with a picture for each item in place of the rows, and one box,
+  "Find something", over all of it.
 
 ### 3. Open with the team sentence (item 382)
 
