@@ -203,7 +203,7 @@ test("answering an ask, on the page or in its chat, shows You answered N today o
   await page.keyboard.press("j");
   await expect(page.getByTestId("needs-row").getByTestId("card-approval")).toBeFocused();
   await page.keyboard.press("2");
-  await expect(page.getByTestId("needs-ended").getByTestId("card-line")).toHaveText(/Approved · \d{2}:\d{2} · Friren · /);
+  await expect(page.getByTestId("needs-ended").getByTestId("card-line")).toHaveText(/Approved · (?:[^·]+ )?\d{2}:\d{2} · Friren · /);
   await expect(page.getByTestId("needs-empty")).toBeVisible();
   await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today.");
 

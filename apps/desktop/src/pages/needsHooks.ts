@@ -103,13 +103,20 @@ export function useEnded(workspace: string, asks: readonly Ask[]): readonly stri
   return now.ended;
 }
 
-/** The order of the groups the page shows its cards in, or null for one flat list, held while the page is open (needsStates.ts `arrange`). */
-export function useArrangement(workspace: string, rows: readonly (Asker & { readonly ended?: boolean })[], read: AsksRead): readonly string[] | null {
+/** The order of the groups the page shows its cards in, or null for one flat list, held while the page is open (needsStates.ts `arrange`). `step`
+ *  goes on the list: the person's first step into a card, by the keyboard or the pointer, holds it from then on, also while the start's reads
+ *  are still on their way, since a regroup would take the words they begin to write there. */
+export function useArrangement(workspace: string, rows: readonly (Asker & { readonly ended?: boolean })[], read: AsksRead) {
   const reading = read === "loading";
   const [held, setHeld] = useState<Arrangement>(() => arrange(null, workspace, rows, reading));
   const now = arrange(held, workspace, rows, reading);
   if (now !== held) setHeld(now);
-  return now.groups;
+  const into = (e: React.SyntheticEvent) => {
+    if (now.fixed || !(e.target instanceof Element && e.target.closest(CARD))) return;
+    setHeld((was) => (was.workspace === workspace ? { ...was, fixed: true } : was));
+  };
+  // a button pressed by the pointer takes no focus in WebKit, so a press is a step of its own
+  return { groups: now.groups, step: { onFocus: into, onClick: into } };
 }
 
 /** The groups the person opened, kept for one workspace: a switch of workspace starts them all closed again (rule 5). */
@@ -146,23 +153,25 @@ const placeIn = (list: HTMLElement, card: HTMLElement): number => card.getBoundi
  *  closes its card to one line and the next card comes up into its place, so the second press of a double click, or a press that was on its way
  *  as an earlier answer landed, would say yes to an ask nobody had read. For as long as a long message is held after it opens
  *  (`OPENED_HOLD_MS`) such a press does nothing: every card is held when an ask ends, since a page scrolled to its end moves the cards above it
- *  too, and otherwise the ones that moved or changed (`data-ask-turn`, NeedsPage.tsx `turnOf`).
+ *  too, and otherwise the ones that moved or ask something else now (needsStates.ts `askTurn`).
  *
  *  Only a press that aims at a place is held: a pointer's, and a number key, which answers whichever card has the focus. Enter and Space
  *  press the one button the person put the focus on, wherever it has gone since. A key held down is one press, as on the card itself, so what
  *  it repeats never reaches the next card. Text being typed, an open menu and a dialog keep their keys.
  *
- *  `waiting` is the key of each row that still waits. The mark is on the element, not in the page's state, so nothing is drawn again for it. */
-export function useStillCards(root: RefObject<HTMLElement | null>, waiting: readonly string[]) {
+ *  `waiting` is what each row that still waits asks, by the row's key. The mark is on the element, not in the page's state, so nothing is drawn
+ *  again for it. */
+export function useStillCards(root: RefObject<HTMLElement | null>, waiting: ReadonlyMap<string, string>) {
   const seenAs = useRef(new WeakMap<HTMLElement, { readonly place: number; readonly turn: string | undefined }>());
   const timers = useRef(new Map<HTMLElement, ReturnType<typeof setTimeout>>());
+  const asks = useRef(waiting);
   const look = useCallback(
     (every = false) => {
       const list = root.current;
       if (!list) return;
       for (const li of list.querySelectorAll<HTMLElement>(CARD)) {
         const place = placeIn(list, li);
-        const turn = li.dataset.askTurn;
+        const turn = asks.current.get(li.dataset.ask ?? "");
         const was = seenAs.current.get(li);
         if (!every && was && was.turn === turn && Math.abs(place - was.place) <= SAME_PLACE) continue;
         seenAs.current.set(li, { place, turn });
@@ -179,11 +188,9 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: read
     },
     [root],
   );
-  const before = useRef(waiting);
   useLayoutEffect(() => {
-    const now = new Set(waiting);
-    const ended = before.current.some((key) => !now.has(key));
-    before.current = waiting;
+    const ended = [...asks.current.keys()].some((key) => !waiting.has(key));
+    asks.current = waiting;
     look(ended);
   });
   useEffect(() => {

@@ -319,7 +319,7 @@ for (const theme of THEMES) {
     await expect(approval.locator("pre.card-cmd")).toHaveText("rm -rf build/");
     // the face of who asks beside what is asked, and one time under it: since when it waits, and no "how long ago"
     await expect(approval.locator(".card-head .ui-av")).toBeVisible();
-    await expect(approval.getByTestId("card-since")).toHaveText(/^Friren · Waiting since \d{2}:\d{2}$/);
+    await expect(approval.getByTestId("card-since")).toHaveText(/^Friren · Waiting since (?:Yesterday )?\d{2}:\d{2}$/);
     // the card's own answers, one of them filled, and Open the chat is quiet: a coding agent's approval in its order, a reply in the
     // team's, with the colour that means yes on what sends it
     const [approve, send, submit] = [await looks(approval), await looks(reply), await looks(interview)];

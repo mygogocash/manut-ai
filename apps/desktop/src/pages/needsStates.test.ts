@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Bot, BotStatus } from "../lib/protocol";
 import { blankState } from "../state/blank";
 import type { AppState, ApprovalItem, ClarifyItem } from "../state/store";
-import { ENDED_KEPT, NEEDS_GROUP_OVER, arrange, askRowKey, asksRead, groupByMember, holdEnded, isGrouped, keysAreTheirs, movedFrom, movedTo, shownAsks, stepOf, type Held } from "./needsStates";
+import { ENDED_KEPT, NEEDS_GROUP_OVER, arrange, askRowKey, askTurn, asksRead, groupByMember, holdEnded, isGrouped, keysAreTheirs, movedFrom, movedTo, shownAsks, stepOf, type Held } from "./needsStates";
 
 const bot = (name: string, status: BotStatus = "online"): Bot => ({ name, display_name: name, is_default: false, model: "m", provider: "p", description: "", status, running: false });
 
@@ -201,6 +201,41 @@ describe("the asks the page shows", () => {
   });
 });
 
+describe("what an ask's card asks, to tell when it asks something else", () => {
+  const bill: ApprovalItem = { kind: "approval", id: "approval-a", ts: 1, request_id: "a", ask_gen: 1, title: "Pay the printer", command: "Pay ฿450 to Print Shop", choices: ["once", "deny"], recipient: "Print Shop", amountSatang: 45_000, member: "Nam", how: "Bank transfer" };
+  const which: ClarifyItem = { kind: "clarify", id: "clarify-b", ts: 1, request_id: "b", ask_gen: 1, question: "Which day?", choices: ["Friday", "Monday"] };
+
+  it("is another text once any of it is another: which asking it is, its words, what a yes does, to whom, for how much, or what may be chosen", () => {
+    const changed: Partial<ApprovalItem>[] = [
+      { ask_gen: 2 },
+      { revision: 2 },
+      { title: "Pay the baker" },
+      { command: "Pay ฿45,000 to Print Shop" },
+      { words: "Other words." },
+      { how: "PromptPay" },
+      { recipient: "Another Shop" },
+      { amountSatang: 4_500_000 },
+      { member: "Pim" },
+      { shop: { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" } },
+      { choices: ["deny"] },
+      { passOn: true },
+      { passedOn: { name: "Mint", note: "Is this right?", at: 1 } },
+      { outdated: true },
+      // another kind is another act on the button, and the text to copy is the message of an ask with no words of its own
+      { approvalKind: "public_post" },
+      { copyText: "Other words." },
+    ];
+    for (const over of changed) expect(askTurn({ ...bill, ...over }), JSON.stringify(over)).not.toBe(askTurn(bill));
+    const asked: Partial<ClarifyItem>[] = [{ ask_gen: 2 }, { question: "Which week?" }, { choices: ["Friday"] }, { questions: [{ qid: "x", question: "Which day?" }] }];
+    for (const over of asked) expect(askTurn({ ...which, ...over }), JSON.stringify(over)).not.toBe(askTurn(which));
+  });
+
+  it("is the same text when the same ask is told again", () => {
+    expect(askTurn(structuredClone(bill))).toBe(askTurn(bill));
+    expect(askTurn(structuredClone(which))).toBe(askTurn(which));
+  });
+});
+
 describe("how the asks are arranged", () => {
   const rows = (n: number, who = "Mali", over = 0) => [
     ...Array.from({ length: n }, () => ({ who })),
@@ -221,6 +256,14 @@ describe("how the asks are arranged", () => {
   it("stays a flat list when a twenty-first ask arrives, since a regroup would take away the words being written on a card", () => {
     const flat = arrange(null, "a", rows(NEEDS_GROUP_OVER), false);
     expect(arrange(flat, "a", rows(NEEDS_GROUP_OVER + 1), false)).toBe(flat);
+  });
+
+  it("stays as it is once the person has stepped into a card, though the reads are still on their way, and in that workspace only", () => {
+    const stepped = { ...arrange(null, "a", rows(NEEDS_GROUP_OVER), true), fixed: true };
+    expect(arrange(stepped, "a", rows(NEEDS_GROUP_OVER + 1), true)).toBe(stepped);
+    expect(arrange(stepped, "b", rows(NEEDS_GROUP_OVER + 1), true)).toMatchObject({ groups: [mali], fixed: false });
+    // with nothing left on the page there is no card they are in
+    expect(arrange(stepped, "a", [], true)).toMatchObject({ groups: null, fixed: false });
   });
 
   it("stays grouped as the person answers down to twenty and to none, and keeps the members where they are", () => {

@@ -465,16 +465,18 @@ describe("grouping, per workspace", () => {
     expect(document.activeElement).toBe(fifth);
   });
 
-  it("opens the group of the card that had the focus when the first read after a loading start groups the list", async () => {
-    startPending();
-    setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } });
+  it("opens the group of the card that had the focus when its workspace takes another name, which makes the group another one", async () => {
+    const at = (name: string, items: ApprovalItem[]) => chat(items.map((i) => ({ ...i, shop: { id: "shop-a", name, owner: "Fon", role: "owner" as const } })));
+    const named = (name: string) => ({ Mali: at(name, asks("Mali", 12)), Nam: at(name, asks("Nam", 9)) });
+    setState({ chats: named("Northlight") });
     await mount();
-    for (let i = 0; i < 5; i++) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+    act(() => all("needs-group")[0].click());
+    act(() => stops()[5].focus());
     const before = text(document.activeElement);
-    // while the start still reads, the page follows how many there are
-    await act(async () => setState({ chats: twentyOne().chats }));
+    expect(before).toContain("Mali · Northlight · ");
+    await act(async () => setState({ chats: named("Northlight Studio") }));
     expect(all("needs-group").filter((g) => g.getAttribute("aria-expanded") === "true")).toHaveLength(1);
-    expect(document.activeElement).toBe(stops().find((card) => text(card) === before));
+    expect(text(document.activeElement)).toBe(before.replace("Northlight", "Northlight Studio"));
     expect(document.activeElement!.getAttribute("data-testid")).toBe("card-approval");
   });
 

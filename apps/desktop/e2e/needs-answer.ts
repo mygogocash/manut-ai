@@ -6,22 +6,29 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { chatOpen, needsStill, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
+/** How long the bridge has to take a request and answer it. It runs beside the browser and answers at once, so past this it is gone. */
+const MOCK_MS = 5_000;
+
 export async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK_PORT}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "na1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "na1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
+  let late: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const reply = await new Promise<any>((res, rej) => {
+      late = setTimeout(() => rej(new Error(`the mock bridge did not answer ${op} in ${MOCK_MS} ms`)), MOCK_MS);
+      ws.onerror = () => rej(new Error(`the mock bridge could not be asked ${op}`));
+      ws.onclose = () => rej(new Error(`the mock bridge closed before it answered ${op}`));
+      ws.onopen = () => ws.send(JSON.stringify({ id: "na1", op, ...params }));
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(String(m.data));
+        if (msg.id === "na1") res(msg);
+      };
+    });
+    expect(reply.ok, JSON.stringify(reply)).toBe(true);
+    return reply.result;
+  } finally {
+    clearTimeout(late);
+    ws.close();
+  }
 }
 
 /** What the bridge was asked to settle, in order: who asked, and the answer. */

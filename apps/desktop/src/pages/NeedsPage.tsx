@@ -23,7 +23,6 @@ import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
 import { askFrom, askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
 import Cards from "../chat/cards/Cards.slot";
-import { parsePhotoReadAsk } from "../computer/photoReadGrant";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
@@ -40,10 +39,10 @@ import { memberLook } from "../ui/face";
 import { Icon } from "../ui/icons";
 import { AccessChangedNotice, type AccessChangedNoticeProps } from "./AccessChangedNotice";
 import {
+  accessFor,
+  barredWords,
   cachedHelperPlace,
-  canActOnApproval,
   createNoticeTracker,
-  denialMessage,
   deriveStoreAccessSnapshot,
   detectAccessTransition,
   forgetHelperPlace,
@@ -53,11 +52,11 @@ import {
   type AccessTransition,
   type HelperAccessSnapshot,
 } from "./helperAccess";
-import { actClass, askLines } from "./home";
+import { actClass, askLines, isPhotoReadApproval } from "./home";
 import { whenText } from "./job";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { useAnsweredToday, useArrangement, useAsksRead, useEnded, useNeedsFocus, useNeedsKeys, useOpenGroups, useRetry, useStillCards } from "./needsHooks";
-import { askRowKey, groupByMember, isGrouped, memberKey, shownAsks, type AsksRead } from "./needsStates";
+import { askRowKey, askTurn, groupByMember, isGrouped, memberKey, shownAsks, type AsksRead } from "./needsStates";
 import { askerOf } from "./team";
 import "./needs.css";
 
@@ -118,26 +117,21 @@ function askerFace(s: AppState, a: Ask, size: number): ReactNode {
 }
 
 /** The rows for the asks in the store, the oldest first: those that wait and, of `ended` (needsHooks.ts `useEnded`), those that were over
- *  before the person left the page. When `access` is provided for a helper workspace (or failed access refresh), what may be answered is
- *  worked out again fail-closed (#1134). */
-export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAccessSnapshot | null, ended: readonly string[] = []): NeedRow[] {
+ *  before the person left the page. `viewed` is the person's access to the workspace in view as the page read it, given where they help there or
+ *  it could not be checked (#1134). An ask of another workspace goes by what is kept of the person's access to that one. */
+export function needRows(s: AppState & Actions, nowMs: number, viewed?: HelperAccessSnapshot | null, ended: readonly string[] = []): NeedRow[] {
+  const inView = viewed?.shop ?? s.shops.current;
   return shownAsks(s, ended).map(({ ask: a, ended: over }) => {
     const asker = askerOf(a);
     const member = a.item.kind === "approval" ? a.item.member : undefined;
-    let restricted: string | undefined;
-    if (
-      access &&
-      !over &&
-      a.item.kind === "approval" &&
-      (access.role !== "owner" || access.refreshFailed) &&
-      (!a.item.shop || a.item.shop.id === access.shop)
-    ) {
-      const decision = canActOnApproval(access, a.item);
-      // what only the owner may decide says so on its own card, which offers to ask them: that is the ask's own way, not a change of access
-      if (!decision.allowed && !(a.item.passOn && decision.reason === "role_not_permitted")) restricted = denialMessage(decision.reason, access);
+    let access: HelperAccessSnapshot | null = null;
+    let restricted: string | null = null;
+    if (!over && a.item.kind === "approval") {
+      access = (a.item.shop && a.item.shop.id !== inView ? accessFor(s.shops, a.item, nowMs) : viewed) ?? null;
+      restricted = barredWords(access, a.item);
     }
     // a request to read photos has a card of its own kind (computer/PhotoReadCard.tsx), which stays in its chat until it is over
-    const card = over || !(a.item.kind === "approval" && parsePhotoReadAsk(a.item));
+    const card = over || !(a.item.kind === "approval" && isPhotoReadApproval(a.item));
     return {
       key: askRowKey(a),
       at: a.ts * 1000,
@@ -154,7 +148,7 @@ export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAc
         ? { ask: { bot: a.bot, item: a.item, face: askerFace(s, a, CARD_FACE) } }
         : { ...askLines(a.item), role: s.bots.find((b) => b.name === asker)?.description }),
       ...(over ? { ended: true } : {}),
-      ...(restricted && access ? { restricted, access } : {}),
+      ...(restricted !== null && access ? { restricted, access } : {}),
     };
   });
 }
@@ -200,10 +194,6 @@ function waited(r: NeedRow): string {
   return r.asked ? t("needs.since", { when: r.asked }) : r.age;
 }
 
-/** Which asking of an ask a card shows. An ask can be opened again, or its words changed, in the same card in the same place, and a press meant
- *  for what the card said before is not for this (needsHooks.ts `useStillCards`). */
-const turnOf = (item: Ask["item"]): string => `${item.ask_gen ?? ""}:${item.kind === "approval" ? (item.revision ?? "") : ""}`;
-
 /** The two skeleton cards of the loading state, in the shape of a card: a head line, the ask, the action's panel. The widths are the flow's
  *  ("Loading: Skeleton cards in the same shape"). They are the kit's own blocks, so they share its timing: nothing for the first 0.2s, so
  *  a fast read shows no skeleton, then the blocks, and a screen reader hears what is loading once it has taken a second. */
@@ -233,13 +223,15 @@ export interface NeedsViewProps {
   listRef?: Ref<HTMLDivElement>;
   /** Holds off a press on a card that has only just moved (needsHooks.ts). */
   still?: ReturnType<typeof useStillCards>;
+  /** Told when the person steps into a card, after which the cards are not arranged another way (needsHooks.ts). */
+  step?: ReturnType<typeof useArrangement>["step"];
   /** Helper access-change or honest refresh-failure notice (item #1134); omitted for unchanged owner views. */
   access?: AccessChangedNoticeProps;
 }
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, groups: order, open = NONE, onToggle, listRef, still, access }: NeedsViewProps) {
+export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, groups: order, open = NONE, onToggle, listRef, still, step, access }: NeedsViewProps) {
   // The cards are drawn by plain functions, not components, so this view stays a function of its props that a test can call and read.
   const place = new Map(rows.map((r, i) => [r, i] as const));
   const card = (r: NeedRow) => {
@@ -247,7 +239,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
     if (r.ask) {
       const line = [r.who, r.shop, r.ended ? "" : waited(r)].filter(Boolean).join(" · ");
       return (
-        <li key={r.key} data-ask={r.key} data-ask-turn={turnOf(r.ask.item)} data-member={memberKey(r)}>
+        <li key={r.key} data-ask={r.key} data-member={memberKey(r)}>
           <div className="need-ask" data-testid={r.ended ? "needs-ended" : "needs-row"}>
             <Cards bot={r.ask.bot} item={r.ask.item} place={{ face: r.ask.face, who: r.who, line, open: r.open, barred: r.restricted, access: r.access }} />
           </div>
@@ -310,7 +302,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
   const counted = read === "ready" && waiting > 0;
   return (
     <MenuPageFrame page="needs" title={t("menu.needs")}>
-      <div className="col needs-col" ref={listRef} {...focus} {...still} tabIndex={-1} data-ask-list data-testid="needs-col">
+      <div className="col needs-col" ref={listRef} {...focus} {...still} {...step} tabIndex={-1} data-ask-list data-testid="needs-col">
         {/* One polite region, there before anything is said in it, so each answer says how many are left and the last one "Nothing needs you".
             It is the line under the page's name that everyone reads, and hidden only where the page already says the same. */}
         <p className={counted ? "needs-count" : "vh"} role="status" data-testid="needs-live">
@@ -591,16 +583,13 @@ export function NeedsPage() {
     ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)),
     ...needRows(s, now, helperAccess, ended),
   ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-  const groups = useArrangement(workspace, rows, read);
+  const { groups, step } = useArrangement(workspace, rows, read);
   const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
   useNeedsKeys(col);
   const focus = useNeedsFocus(col, rows, read, toggle);
-  const still = useStillCards(
-    col,
-    rows.filter((r) => !r.ended).map((r) => r.key),
-  );
+  const still = useStillCards(col, new Map(rows.flatMap((r) => (r.ended ? [] : [[r.key, r.ask ? askTurn(r.ask.item) : ""] as const]))));
 
   const otherShop = s.shops.list.find((r) => r.id !== workspace) ?? null;
   const accessProps: AccessChangedNoticeProps | undefined =
@@ -631,6 +620,6 @@ export function NeedsPage() {
         : undefined;
 
   return (
-    <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} groups={groups} open={open} onToggle={toggle} listRef={col} focus={focus} still={still} access={accessProps} />
+    <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} groups={groups} open={open} onToggle={toggle} listRef={col} focus={focus} still={still} step={step} access={accessProps} />
   );
 }

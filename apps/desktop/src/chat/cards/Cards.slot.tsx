@@ -34,7 +34,7 @@ import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { helpedShop, shopAskLines } from "../../lib/shops";
-import { cachedHelperPlace, deriveStoreAccessSnapshot, type HelperAccessSnapshot } from "../../pages/helperAccess";
+import { accessFor, barredWords, cachedHelperPlace, deriveStoreAccessSnapshot, type HelperAccessSnapshot } from "../../pages/helperAccess";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -476,12 +476,21 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   // never has two sets (item 163e; the settlement entry refuses a press from here too, respond.ts). One the person may not answer now
   // loses them the same way (`barred`), and keeps an editor that is open with the words in it.
   const elsewhere = useAskDisplay(bot) === "elsewhere" || barred !== undefined;
+  // The page reads the clock every few seconds, and a helper's hours can end in between, so on Needs you each answer asks again as it goes:
+  // what the page last said, else what the store says at this moment. A chat's card asks nothing here, and the service judges (item 1134).
+  const lastBarred = useRef(barred);
+  useLayoutEffect(() => {
+    lastBarred.current = barred;
+  }, [barred]);
+  const barredNow = onPage ? (live: ApprovalItem) => lastBarred.current ?? barredWords(accessFor(getStore().getState().shops, live, Date.now()), live) : undefined;
   // An ask this version cannot answer (a kind or a state it does not know) offers no answer at all, connected or not:
   // the runtime sends nothing for it, and the card says to update the app.
   const outdated = !!item.outdated;
   const [busy, setBusy] = useState<{ choice: ApprovalChoice; keep: boolean } | null>(null);
   const stillSending = useStillSending(busy !== null);
   const [err, setErr] = useState<string | null>(null);
+  // An answer that was refused says why until the person's access changes. From then on the card says why they may not, or offers the answers.
+  useEffect(() => setErr(null), [barred]);
   // Attempt generation fences late async responses after unmount so nothing calls setState on a removed card.
   const pickGen = useRef(0);
   useEffect(() => {
@@ -662,6 +671,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
       bot={bot}
       item={item}
       access={place?.access}
+      barredNow={barredNow}
       returnFocusTo={reviewOpener.current}
       onClose={() => {
         setReviewing(false);
@@ -826,7 +836,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     try {
       // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
       // approval is answered.
-      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card" });
+      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
       const rule = keep && !e ? kit?.always : null;
@@ -857,6 +867,8 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
     if (passing || kept || barred !== undefined || note === null || !note.trim()) return;
+    const why = barredNow?.(item) ?? null;
+    if (why !== null) return setErr(why);
     setPassing(true);
     setErr(null);
     const e = await passOn(getStore(), bot, item, note);
@@ -1064,6 +1076,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
           draft={draft}
           setDraft={setDraft}
           access={place?.access}
+          barredNow={barredNow}
           answering={onPage ? answering : undefined}
           onClose={closeChange}
         />
@@ -1350,11 +1363,29 @@ function QuestionInput({
 /** Several questions at once (Hermes' clarify with 2-5 questions): numbered, all answered with one Submit.
  *  Questions left blank go back as skipped. When another window holds this lane's interactive asks (item 265b),
  *  the controls are hidden here until the window gives the lane back. */
-function Interview({ bot, item, cardRef, elsewhere, place, held }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null>; elsewhere: boolean; place?: AskPlace; held: HeldFocus }) {
+function Interview({
+  bot,
+  item,
+  cardRef,
+  elsewhere,
+  place,
+  held,
+  busy,
+  setBusy,
+}: {
+  bot: string;
+  item: ClarifyItem;
+  cardRef: RefObject<HTMLFormElement | null>;
+  elsewhere: boolean;
+  place?: AskPlace;
+  held: HeldFocus;
+  /** The person's answer is on its way. `Clarify` keeps it, since it draws an ask that ended meanwhile as over only once that is known. */
+  busy: boolean;
+  setBusy: (on: boolean) => void;
+}) {
   const ids = useHeadIds();
   const qs = item.questions ?? [];
   const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const answers = (): ClarifyAnswers =>
     Object.fromEntries(qs.map((q) => [q.qid, answerOf(picks[q.qid] ?? EMPTY, !!q.multi_select && !!q.choices?.length)]));
@@ -1518,7 +1549,7 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
   if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={landed} ok lineRef={lineRef} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" lineRef={lineRef} />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={lineRef} />;
-  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} place={place} held={held} />;
+  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} place={place} held={held} busy={busy} setBusy={setBusy} />;
 
   const answer = async (a: string) => {
     if (!a.trim() || busy || elsewhere) return;

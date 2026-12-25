@@ -198,6 +198,40 @@ describe("what is judged before anything is sent", () => {
     expect(t.calls).toHaveLength(1);
   });
 
+  it("refuses an answer the person may not give at that moment, with why, and asks it again when a waiting answer's turn comes", async () => {
+    const t = standIn();
+    let why: string | null = "Outside your usual hours.";
+    const barred = vi.fn(() => why);
+    expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once", undefined, { from: "card", barred })).toEqual({ kind: "refused", why: "not_allowed", words: "Outside your usual hours." });
+    // judged from the store's own item, never the caller's copy of it
+    expect(barred).toHaveBeenCalledWith(expect.objectContaining({ id: "approval-r1", request_id: "r1" }));
+    expect(t.calls).toEqual([]);
+
+    why = null;
+    const first = settleApprovalOutcome(t.store, "buddy", t.item, "once", undefined, { from: "window" });
+    const second = settleApprovalOutcome(t.store, "buddy", t.item, "deny", undefined, { from: "card", barred });
+    why = "Outside your usual hours.";
+    t.answer({ ok: false, code: "consent_required" });
+    await first;
+    expect(await second).toEqual({ kind: "refused", why: "not_allowed", words: "Outside your usual hours." });
+    expect(t.calls).toHaveLength(1);
+
+    why = null;
+    const taken = settleApprovalOutcome(t.store, "buddy", t.item, "deny", undefined, { from: "card", barred });
+    t.answer();
+    expect(await taken).toEqual({ kind: "accepted", choice: "deny" });
+  });
+
+  it("says what the ask itself is before who may answer it: over, out of date, or not offered", async () => {
+    const barred = () => "Outside your usual hours.";
+    const timed = standIn({ expired: "timeout" });
+    expect(await settleApprovalOutcome(timed.store, "buddy", timed.item, "once", undefined, { barred })).toMatchObject({ kind: "elsewhere", how: "ended" });
+    const old = standIn({ choices: [], outdated: true });
+    expect(await settleApprovalOutcome(old.store, "buddy", old.item, "once", undefined, { barred })).toMatchObject({ kind: "refused", why: "outdated" });
+    const owner = standIn({ choices: [], approvalKind: "money", shop: { id: "shop-a", name: "Northlight Studio", owner: "Noi", role: "helper" } });
+    expect(await settleApprovalOutcome(owner.store, "buddy", owner.item, "once", undefined, { barred })).toMatchObject({ kind: "refused", why: "not_offered" });
+  });
+
   it("refuses the card, Home and a notification for a lane whose asks another window holds, and still takes the phone, Kit's dial and the window", async () => {
     const t = standIn();
     const release = holdAsks("buddy");

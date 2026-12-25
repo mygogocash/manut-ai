@@ -29,7 +29,7 @@ import {
   type HelperAccessSnapshot,
 } from "../../pages/helperAccess";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
-import { askAgainOutcome, changeAndSettle } from "./respond";
+import { askAgainOutcome, changeAndSettle, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
 import { goesOut } from "./teamAsk";
 
@@ -88,6 +88,7 @@ export function ChangeEditor({
   access,
   onAccessRevoked,
   onRetryAccess,
+  barredNow,
   answering,
   onClose,
 }: {
@@ -102,6 +103,8 @@ export function ChangeEditor({
   onAccessRevoked?: (reason: ActionDenialReason) => void;
   /** Optional retry callback when an access refresh failed while this editor is open. */
   onRetryAccess?: () => void;
+  /** Read again between the new words and their answer: why the person may not answer at that moment (Needs you, item 380d). */
+  barredNow?: SettleOptions["barred"];
   /** Told that the person's answer is on its way from here (Save and send), or (`false`) that it was not taken (Needs you, item 380d). */
   answering?: (on: boolean) => void;
   onClose: () => void;
@@ -200,7 +203,7 @@ export function ChangeEditor({
     setBusy(true);
     setErr(null);
     try {
-      const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card" });
+      const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card", barred: barredNow });
       if (gen.current !== mine) return;
       // a taken answer settles the card, which then shows its line; anything else keeps the person's words in the box with why
       if (settled.kind !== "accepted") {

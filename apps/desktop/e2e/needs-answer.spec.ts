@@ -32,7 +32,7 @@ test("a reply is sent from the page, once, and its card closes there to a line t
   await expect(card).toContainText("Your order ships tomorrow.");
   await card.locator('[data-choice="once"]').click();
 
-  await expect(line(page)).toHaveText(/Approved · \d{2}:\d{2} · Kami · Reply to Mali by email: "Your order ships tomorrow\."$/);
+  await expect(line(page)).toHaveText(/Approved · (?:[^·]+ )?\d{2}:\d{2} · Kami · Reply to Mali by email: "Your order ships tomorrow\."$/);
   await expect(waiting(page)).toHaveCount(1);
   await expect(page.getByTestId("needs-live")).toHaveText("1 waiting");
   await expect(page.getByTestId("menu-needs-count")).toHaveText("1");

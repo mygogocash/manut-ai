@@ -35,6 +35,16 @@ export function asksRead(s: AppState, started: boolean): AsksRead {
 /** An ask's place on the page: its chat and its item there, since one chat can hold several asks and two chats an item of one id. */
 export const askRowKey = (a: { readonly bot: string; readonly item: { readonly id: string } }): string => `${a.bot}:${a.item.id}`;
 
+/** Everything an ask's card asks the person to answer, as one text to compare: which asking it is, its words, what a yes does, for how much and to
+ *  whom, and what may be chosen. An open card takes each of these in place, some with no new stamp (state/reducer.ts), and a press meant for what
+ *  it said before is not for what it says now (needsHooks.ts `useStillCards`). The same ask told again gives the same text. It holds what
+ *  people wrote, so it is kept in memory only. */
+export function askTurn(item: Ask["item"]): string {
+  if (item.kind === "clarify") return JSON.stringify([item.ask_gen, item.question, item.choices, item.questions]);
+  const { ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop, choices, passOn, passedOn, outdated } = item;
+  return JSON.stringify([ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop?.id, choices, passOn, passedOn, outdated]);
+}
+
 /** How many asks that ended while the page was open it keeps showing. Past it the one that ended first goes. */
 export const ENDED_KEPT = 20;
 
@@ -128,7 +138,7 @@ export function groupByMember<R extends Asker>(rows: readonly R[], order?: reado
 /** How the page has its asks: one flat list (`groups` null), or under their members in this order. */
 export interface Arrangement {
   readonly workspace: string;
-  /** set once the first list after the start's reads was shown */
+  /** set once the first list after the start's reads was shown, or the person stepped into a card before that (needsHooks.ts) */
   readonly fixed: boolean;
   readonly groups: readonly string[] | null;
 }
@@ -136,13 +146,15 @@ export interface Arrangement {
 const sameList = (a: readonly string[] | null, b: readonly string[] | null): boolean => a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
 
 /** How the page arranges `rows`. While the start's reads are on their way (`reading`) it follows how many wait; the first list after them
- *  settles it, and it stays until the page is left, holds nothing, or shows another workspace. A regroup would take every card away and draw
- *  it again, with the words a person was writing on one, so a twenty-first ask joins the flat list, and answering down to twenty leaves the
- *  groups, each in its place. A member who had nothing here comes last. The same object while nothing changed. */
+ *  settles it, or the person's first step into a card if that comes sooner, and it stays until the page is left, holds nothing, or shows
+ *  another workspace. A regroup would take every card away and draw it again, with the words a person was writing on one, so a twenty-first ask
+ *  joins the flat list, and answering down to twenty leaves the groups, each in its place. A member who had nothing here comes last. The same
+ *  object while nothing changed. */
 export function arrange(was: Arrangement | null, workspace: string, rows: readonly (Asker & { readonly ended?: boolean })[], reading: boolean): Arrangement {
   const waiting = rows.filter((r) => !r.ended);
-  const settled = !reading && rows.length > 0;
-  if (was && was.workspace === workspace && was.fixed && settled) {
+  const kept = was !== null && was.workspace === workspace && was.fixed;
+  const settled = rows.length > 0 && (!reading || kept);
+  if (kept && settled) {
     if (!was.groups) return was;
     const known = new Set(was.groups);
     const more = groupByMember(waiting).map((g) => g.key).filter((key) => !known.has(key));

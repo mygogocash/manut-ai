@@ -75,7 +75,7 @@ test("asks on bots you are not looking at: the menu counts them, Needs you shows
   // the card its chat draws, in its plain words, with the exact action under them, set as code and not with raw backticks
   await expect(friren.locator(".card-title")).toHaveText("Run a command on this Mac?");
   await expect(friren.locator("pre.card-cmd")).toHaveText("rm -rf build/");
-  await expect(friren.getByTestId("card-since")).toHaveText(/^Friren · Waiting since \d{2}:\d{2}$/);
+  await expect(friren.getByTestId("card-since")).toHaveText(/^Friren · Waiting since (?:Yesterday )?\d{2}:\d{2}$/);
   await expect(hermes.locator(".card-title")).toHaveText("Which environment should I deploy to?");
   await expect(hermes.getByRole("button", { name: "staging" })).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "T12-needs-dark.png"), animations: "disabled" });

@@ -6,11 +6,12 @@
 // place on the screen. The rules as plain functions are in needsStates.test.ts, the page's reads in NeedsPage.live.test.tsx.
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { reloadAnswers } from "../app/answers";
 import Cards from "../chat/cards/Cards.slot";
 import { OPENED_HOLD_MS } from "../chat/cards/MessageBox";
 import { clearOperationLedger, recordOperation } from "../chat/cards/reconcileOp";
+import { settleApproval } from "../chat/cards/respond";
 import { setLang } from "../i18n";
 import type { ApprovalChoice, AskShop, Bot } from "../lib/protocol";
 import { pinComputerZone } from "../lib/zone";
@@ -40,6 +41,7 @@ const AT = Date.UTC(2026, 11, 11, 7, 0, 0); // 14:00 on 11 December in Bangkok
 const TEAM = ["buddy", "nam", "pim", "ton", "kit"];
 const named = (name: string): Bot => ({ name, display_name: name[0].toUpperCase() + name.slice(1), is_default: name === "buddy", model: "m", provider: "p", description: "", status: "online", running: false });
 const HELPED: AskShop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+const OWNED: AskShop = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
 type Over = Record<string, unknown>;
 const memory = new Map<string, string>();
@@ -82,7 +84,7 @@ const type = (field: HTMLInputElement | HTMLTextAreaElement, words: string) =>
 const point = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true })));
 /** A press the keyboard makes on the control that has the focus: the browser sends it as a click no pointer made. */
 const enter = async (el: HTMLElement) => {
-  el.focus();
+  act(() => el.focus());
   await act(async () => el.click());
 };
 const key = async (k: string, at: Element, more: KeyboardEventInit = {}) => {
@@ -96,6 +98,16 @@ const pass = (ms: number) =>
   });
 /** Until presses are taken: every card has been where it is for the moment they are held. */
 const settle = () => pass(OPENED_HOLD_MS);
+
+// the times on the page are the computer's own, so the tests give it the zone that a helper's hours are kept in
+const zoneBefore = process.env.TZ;
+beforeAll(() => {
+  process.env.TZ = "Asia/Bangkok";
+});
+afterAll(() => {
+  if (zoneBefore === undefined) delete process.env.TZ;
+  else process.env.TZ = zoneBefore;
+});
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -209,6 +221,19 @@ describe("what waits", () => {
     expect(row.querySelector("[data-choice]")).toBeNull();
     await enter(q("needs-look", row)!);
     expect(jump).toHaveBeenCalledExactlyOnceWith("nam", itemOf("nam", "photos").id);
+  });
+
+  it("asks nothing for one it cannot read either, and never draws it as an approval that a press would say yes to", async () => {
+    const photos = (id: string, min: number, over: Over) => ask("nam", id, min, { words: undefined, revision: undefined, how: undefined, title: "Read photos", ...over });
+    // a folder that is not a whole path, another operation, a request that is no request, and one that only says what it is
+    photos("a", 9, { kind: "photo_read", command: `photo_read:${JSON.stringify({ jobId: "j", folderPath: "Pictures/Menu" })}` });
+    photos("b", 7, { kind: "photo_read", command: `photo_read:${JSON.stringify({ jobId: "j", folderPath: "/Users/fon/Pictures/Menu", operation: "photo_write" })}` });
+    photos("c", 5, { kind: undefined, command: "photo_read:{" });
+    photos("d", 3, { kind: "photo_read", command: "" });
+    await open();
+    expect(order()).toEqual(["a", "b", "c", "d"]);
+    expect(host.querySelectorAll(".card, [data-choice]")).toHaveLength(0);
+    expect(all("needs-look")).toHaveLength(4);
   });
 
   it("does not have each card say that it came, as a card in a chat does: the line over them says how many wait", async () => {
@@ -534,6 +559,51 @@ describe("where the focus goes", () => {
     expect(seen).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
   });
 
+  it("waits for what became of the answers to several questions that ended meanwhile, in a chat too", async () => {
+    const several = { questions: [{ qid: "x", question: "How many?" }, { qid: "y", question: "Who packs?" }] };
+    let finish!: () => void;
+    vi.mocked(store().actions.respondClarify).mockImplementation(() => new Promise<void>((done) => (finish = done)));
+    const taken = (bot: string, id: string) => store().dispatch({ type: "clarify.resolved", bot, request_id: id, answer: "Two, Nam" });
+    question("nam", "a", 9, several);
+    question("pim", "b", 5, several);
+    ask("ton", "c", 1);
+    await open();
+    const seen = vi.fn();
+    for (const [bot, id] of [["pim", "b"], ["ton", "c"]]) card(bot, id).scrollIntoView = seen;
+
+    // the first is not taken: it closes as the ask that ended by itself, and the page stays where the person reads
+    await enter(li("nam", "a").querySelector<HTMLElement>(".card-btn.primary")!);
+    end("nam", "a", "timeout");
+    expect(q("card-interview", li("nam", "a"))).not.toBeNull();
+    expect(q("card-line", li("nam", "a"))).toBeNull();
+    await act(async () => finish());
+    expect(text(q("card-line", li("nam", "a")))).toContain("Timed out");
+    expect(document.activeElement).toBe(card("pim", "b"));
+    expect(seen).not.toHaveBeenCalled();
+
+    // the second is: it closes as the person's own answer, and the next card comes into view
+    await enter(li("pim", "b").querySelector<HTMLElement>(".card-btn.primary")!);
+    end("pim", "b", "timeout");
+    await act(async () => {
+      taken("pim", "b");
+      finish();
+    });
+    expect(text(q("card-line", li("pim", "b")))).toContain("Answered: Two, Nam");
+    expect(document.activeElement).toBe(card("ton", "c"));
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+
+    question("kit", "d", 0, several);
+    const chat = () => act(async () => root.render(<Cards bot="kit" item={store().getState().chats.kit.items.at(-1) as ClarifyItem} />));
+    await chat();
+    await enter(host.querySelector<HTMLElement>(".card-btn.primary")!);
+    end("kit", "d", "timeout");
+    await chat();
+    expect(q("card-interview")).not.toBeNull();
+    await act(async () => finish());
+    expect(q("card-interview")).toBeNull();
+    expect(text(q("card-line"))).toContain("Timed out");
+  });
+
   it("is left alone when a question is answered in its chat, as it was before", async () => {
     question("nam", "a", 9);
     question("pim", "b", 5);
@@ -611,6 +681,7 @@ describe("where the focus goes", () => {
   });
 
   it("is the card's again at once when a control in it goes by itself, not when the page is next drawn", async () => {
+    dispatch({ type: "shops", list: [HELPED], current: HELPED.id, left: [] });
     ask("buddy", "a", 9, { shop: HELPED, choices: [], pass_on: true, kind: "money", words: undefined, revision: undefined, how: undefined });
     await open();
     await enter(q("card-ask-owner")!);
@@ -710,6 +781,47 @@ describe("a press that lands as the cards move", () => {
     await settle();
     await point(li("pim", "b").querySelector(".iv-chip")!);
     expect(answers).toEqual([["c", "deny"], ["a", "once"], ["b", "One"]]);
+
+    // one opened again word for word is another asking too, which nothing on the page shows
+    question("kit", "d", 3, { ask_gen: 1 });
+    await settle();
+    question("kit", "d", 3, { ask_gen: 2 });
+    await key("1", card("kit", "d"));
+    expect(answers).toHaveLength(3);
+    await settle();
+    await key("1", card("kit", "d"));
+    expect(answers).toHaveLength(4);
+  });
+
+  it("is not taken on a card whose sum, or who it goes to, or question changed with nothing to say it did, and is when the same was told again", async () => {
+    const bill = (over: Over) => ask("nam", "a", 9, { kind: "money", words: undefined, revision: undefined, how: undefined, command: "Pay the printer", amount_satang: 45_000, recipient: "Print Shop", ...over });
+    bill({});
+    question("pim", "b", 5);
+    await open();
+    await settle();
+    const pressed = async () => {
+      await point(button("nam", "a", "once"));
+      const were = answers.length;
+      await settle();
+      return were;
+    };
+    bill({ amount_satang: 4_500_000 });
+    expect(text(button("nam", "a", "once"))).toBe("Pay ฿45,000.00");
+    expect(await pressed()).toBe(0);
+    bill({ amount_satang: 4_500_000, recipient: "Another Shop" });
+    expect(await pressed()).toBe(0);
+    question("pim", "b", 5, { question: "Another question?" });
+    await point(li("pim", "b").querySelector(".iv-chip")!);
+    expect(answers).toEqual([]);
+    await settle();
+
+    // the same ask told again, as after a reconnect, changes nothing of what the person has read
+    bill({ amount_satang: 4_500_000, recipient: "Another Shop" });
+    question("pim", "b", 5, { question: "Another question?" });
+    await point(li("pim", "b").querySelector(".iv-chip")!);
+    await settle();
+    expect(await pressed()).toBe(2);
+    expect(answers).toEqual([["b", "One"], ["a", "once"]]);
   });
 
   it("is taken as soon as the page has come in, although a card's offset is then counted from another ancestor", async () => {
@@ -916,18 +1028,186 @@ describe("a helper whose access changed", () => {
     expect([note.value, note.disabled]).toEqual(["Is this refund right?", true]);
     await act(async () => note.form!.requestSubmit());
     expect(passed).not.toHaveBeenCalled();
+    expect(refused()).toEqual([]);
     await drawn(snapshot());
     await act(async () => note.form!.requestSubmit());
     expect(passed).toHaveBeenCalledExactlyOnceWith("a", "Is this refund right?", "buddy");
   });
 
-  it("loses the answers of their own workspace's asks only", async () => {
+  /** Two minutes on, when the hours set to 14:02 are over and the page, which looks at the clock every five seconds, has not looked since. */
+  const hoursEnd = () => void vi.setSystemTime(AT + 2 * 60_000);
+  const untilTwoPastTwo = () => rememberHelperPlace({ shop: HELPED.id, hours: { from: "09:00", to: "14:02" }, mayHours: true });
+  const OVER = "Your access changed. Outside your usual hours (09:00 to 14:02), this workspace is read-only.";
+  const refused = (at: ParentNode = host) => [...at.querySelectorAll(".card-err")].map(text);
+  /** An answer from the ask's own window that is on its way, and is not taken when `finish` is called. */
+  const elsewhereFirst = () => {
+    let finish!: () => void;
+    vi.mocked(store().actions.respondApproval).mockImplementationOnce(() => new Promise((done) => (finish = () => done({ ok: false, code: "consent_required" }))));
+    const first = settleApproval(store(), "buddy", itemOf("buddy", "a"), "once", undefined, { from: "window" });
+    return () =>
+      act(async () => {
+        finish();
+        await first;
+      });
+  };
+
+  it("sends no answer once their hours are over, though the page has not looked at the clock since, and says why", async () => {
+    untilTwoPastTwo();
     ask("buddy", "a", 9, { shop: HELPED });
-    ask("buddy", "b", 5, { shop: { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" } });
+    await open();
+    await settle();
+    hoursEnd();
+    expect(button("buddy", "a", "once")).not.toBeNull();
+    await point(button("buddy", "a", "once"));
+    expect(refused()).toEqual([`Not sent · ${OVER}`]);
+    await key("1", card("buddy", "a"));
+    expect(refused()).toEqual([`Not sent · ${OVER}`]);
+    expect(answers).toEqual([]);
+    // the page looks: the card has no answers now, and gives the reason once
+    await pass(5_000);
+    expect(card("buddy", "a").querySelectorAll("button")).toHaveLength(0);
+    expect(text(q("needs-restricted"))).toBe(OVER);
+    expect(refused()).toEqual([]);
+  });
+
+  it("sends no note to the owner then either, and keeps it", async () => {
+    untilTwoPastTwo();
+    const passed = vi.spyOn(store().actions, "passOnApproval").mockResolvedValue();
+    ask("buddy", "a", 9, { shop: HELPED, choices: [], pass_on: true, kind: "money", words: undefined, revision: undefined, how: undefined });
+    await open();
+    await enter(q("card-ask-owner")!);
+    const note = q<HTMLTextAreaElement>("card-pass-note")!;
+    await type(note, "Is this refund right?");
+    hoursEnd();
+    await act(async () => note.form!.requestSubmit());
+    expect(passed).not.toHaveBeenCalled();
+    expect(refused()).toEqual([`Not sent · ${OVER}`]);
+    expect(q<HTMLTextAreaElement>("card-pass-note")!.value).toBe("Is this refund right?");
+  });
+
+  it("has an answer that waited for another one judged again when its turn comes, by the clock and by what the page has learned", async () => {
+    untilTwoPastTwo();
+    ask("buddy", "a", 9, { shop: HELPED });
+    await open();
+    let finish = elsewhereFirst();
+    await enter(button("buddy", "a", "deny"));
+    hoursEnd();
+    await finish();
+    expect(refused()).toEqual([`Not sent · ${OVER}`]);
+
+    // a check that failed is known to the page only: the store and the clock would still say yes
+    clearHelperPlaceCache();
+    await drawn(snapshot());
+    finish = elsewhereFirst();
+    await enter(button("buddy", "a", "deny"));
     await drawn(snapshot({ refreshFailed: true }));
-    expect(q("needs-restricted", li("buddy", "a"))).not.toBeNull();
-    expect(q("needs-restricted", li("buddy", "b"))).toBeNull();
-    expect(button("buddy", "b", "once")).not.toBeNull();
+    await finish();
+    expect(refused()).toEqual(["Not sent · Confirm your access before acting."]);
+    expect(store().actions.respondApproval).toHaveBeenCalledTimes(2);
+    // once a check works the answers are back, and nothing says to confirm what is confirmed
+    await drawn(snapshot());
+    expect(button("buddy", "a", "deny")).not.toBeNull();
+    expect(refused()).toEqual([]);
+    expect(answers).toEqual([]);
+  });
+
+  it("does not have their new words answered when their hours end as the words are taken", async () => {
+    untilTwoPastTwo();
+    vi.spyOn(store().actions, "reviseApproval").mockImplementation(async (id, words, revision, bot) => {
+      store().dispatch({ type: "approval.revised", bot: bot!, request_id: id, revision: revision + 1, words, command: `Send on LINE: “${words}”` });
+      hoursEnd();
+      return { ok: true, revision: revision + 1 };
+    });
+    ask("buddy", "a", 9, { shop: HELPED });
+    await open();
+    await enter(q("card-change")!);
+    await type(q<HTMLTextAreaElement>("card-change-words")!, "Better words.");
+    await act(async () => q<HTMLFormElement>("card-change-form")!.requestSubmit());
+    expect(itemOf("buddy", "a").words).toBe("Better words.");
+    expect(answers).toEqual([]);
+    // the page was drawn again for the new words, so the editor says it in its own way, and the card holds the words as they are now
+    expect(text(q("card-change-revoked"))).toContain(OVER);
+    await enter(q("card-change-revoked")!.querySelector("button")!);
+    expect(text(q("card-message-words"))).toBe("Better words.");
+    expect(card("buddy", "a").querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("has what they press in an open Review judged again when its turn comes too", async () => {
+    const inReview = <T extends HTMLElement = HTMLElement>(id: string) => q<T>(`review-${id}`, document.body);
+    const revised = vi.spyOn(store().actions, "reviseApproval").mockResolvedValue({ ok: false, code: "changed" });
+    ask("buddy", "a", 9, { shop: HELPED });
+    for (const press of [
+      () => enter(inReview("decline")!),
+      async () => {
+        await enter(inReview("edit")!);
+        await type(inReview<HTMLTextAreaElement>("edit-words")!, "Better words.");
+        await enter(inReview("edit-save")!);
+      },
+    ]) {
+      vi.setSystemTime(AT);
+      untilTwoPastTwo();
+      await open();
+      await enter(q("card-more")!);
+      await enter(q("card-review")!);
+      const finish = elsewhereFirst();
+      await press();
+      hoursEnd();
+      await finish();
+      expect(text(inReview("dialog"))).toContain(OVER);
+      await act(async () => root.render(null));
+    }
+    expect(answers).toEqual([]);
+    expect(revised).not.toHaveBeenCalled();
+  });
+
+  it("goes by the hours they keep in the ask's own workspace, while they are at another one", async () => {
+    dispatch({ type: "shops", list: [OWNED, HELPED], current: OWNED.id, left: [] });
+    untilTwoPastTwo();
+    ask("buddy", "a", 9, { shop: HELPED });
+    ask("buddy", "b", 5, { shop: OWNED });
+    await open();
+    expect(q("needs-restricted")).toBeNull();
+    await settle();
+    hoursEnd();
+    await point(button("buddy", "a", "once"));
+    expect(refused(li("buddy", "a"))).toEqual([`Not sent · ${OVER}`]);
+    await pass(5_000);
+    expect(text(q("needs-restricted", li("buddy", "a")))).toBe(OVER);
+    expect(card("buddy", "a").querySelectorAll("button")).toHaveLength(0);
+    // their own workspace has no such hours, and its ask is answered as before
+    await point(button("buddy", "b", "once"));
+    expect(answers).toEqual([["b", "once"]]);
+  });
+
+  it("offers the answers where their hours in that workspace were never read, and its service judges", async () => {
+    dispatch({ type: "shops", list: [OWNED, HELPED], current: OWNED.id, left: [] });
+    vi.setSystemTime(AT + 12 * 3_600_000);
+    ask("buddy", "a", 9, { shop: HELPED });
+    await open();
+    expect(q("needs-restricted")).toBeNull();
+    await enter(button("buddy", "a", "once"));
+    expect(answers).toEqual([["a", "once"]]);
+  });
+
+  it("leaves an answer given in the ask's chat to the service to judge, as before", async () => {
+    untilTwoPastTwo();
+    hoursEnd();
+    ask("buddy", "a", 9, { shop: HELPED });
+    await act(async () => root.render(<Cards bot="buddy" item={itemOf("buddy", "a")} />));
+    await enter(host.querySelector<HTMLElement>('[data-choice="once"]')!);
+    expect(answers).toEqual([["a", "once"]]);
+  });
+
+  it("loses the answers of the asks of the workspace the access was read for only, also while the store is at another one already", async () => {
+    ask("buddy", "a", 9, { shop: HELPED });
+    ask("buddy", "b", 5, { shop: OWNED });
+    for (const current of [HELPED.id, OWNED.id]) {
+      dispatch({ type: "shops", list: [HELPED, OWNED], current, left: [] });
+      await drawn(snapshot({ refreshFailed: true }));
+      expect(text(q("needs-restricted", li("buddy", "a")))).toBe("Confirm your access before acting.");
+      expect(q("needs-restricted", li("buddy", "b"))).toBeNull();
+      expect(button("buddy", "b", "once")).not.toBeNull();
+    }
   });
 });
 
@@ -950,6 +1230,53 @@ describe("the list keeps still while the page is open", () => {
     await act(async () => root.render(null));
     await open();
     expect(all("needs-group").map((g) => g.getAttribute("aria-label"))).toEqual(["Nam, 20 waiting", "Pim, 1 waiting"]);
+  });
+
+  it("lets it join while the start's reads are still on their way too, once the person has stepped into a card", async () => {
+    box.read = "loading";
+    fill("nam", 20);
+    await open();
+    await enter(q("card-change", li("nam", "nam3"))!);
+    const words = q<HTMLTextAreaElement>("card-change-words")!;
+    await type(words, "Better words.");
+    fill("pim", 1, 150);
+    expect(all("needs-group")).toHaveLength(0);
+    expect(order()).toHaveLength(21);
+    expect(q("card-change-words")).toBe(words);
+    expect(words.value).toBe("Better words.");
+    // and the end of the reads is no reason to arrange them another way
+    box.read = "ready";
+    await open();
+    expect(all("needs-group")).toHaveLength(0);
+    expect(q("card-change-words")).toBe(words);
+  });
+
+  it("follows how many wait until then, and to open a group is not to step into a card", async () => {
+    box.read = "loading";
+    fill("nam", 21);
+    await open();
+    expect(all("needs-group")).toHaveLength(1);
+    await enter(all("needs-group")[0]);
+    end("nam", "nam0", "timeout");
+    expect(all("needs-group")).toHaveLength(0);
+  });
+
+  it("takes the focus in a card for a step, and a press of the pointer, which may give none, for one too", async () => {
+    vi.spyOn(store().actions, "jumpToAsk").mockResolvedValue();
+    box.read = "loading";
+    const steps = [() => act(async () => card("nam", "nam3").focus()), () => point(q("needs-open", li("nam", "nam3"))!)];
+    for (const step of [undefined, ...steps]) {
+      fill("nam", 20);
+      await open();
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+      await step?.();
+      fill("pim", 1, 150);
+      expect(all("needs-group")).toHaveLength(step ? 0 : 2);
+      await act(async () => root.render(null));
+      for (const bot of ["nam", "pim"]) dispatch({ type: "chat.forget", bot });
+    }
+    expect(store().actions.jumpToAsk).toHaveBeenCalledOnce();
   });
 
   it("stays grouped as the person answers it down, each group in its place with how many still wait", async () => {

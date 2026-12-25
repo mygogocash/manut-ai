@@ -36,7 +36,7 @@ import {
 import { getStore, shopName, useStore, type ApprovalItem } from "../../state/store";
 import { Icon } from "../../ui/icons";
 import { canChange } from "./AskChange";
-import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome } from "./respond";
+import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
 import { langOf } from "./teamAsk";
 
@@ -131,12 +131,14 @@ export interface ReviewDialogProps {
   /** The access the card goes by, where the page that shows it reads one (Needs you, item 380d): a check that failed is known there only.
    *  Left out, the dialog works it out from the store and the helper's kept place. */
   readonly access?: HelperAccessSnapshot | null;
+  /** Read again as an answer goes, also after it waited for another one: why the person may not answer at that moment (Needs you, item 380d). */
+  readonly barredNow?: SettleOptions["barred"];
   /** Element to restore keyboard focus to when the dialog closes. */
   readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
 }
 
-export function ReviewDialog({ bot, item, access, returnFocusTo, onClose }: ReviewDialogProps) {
+export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onClose }: ReviewDialogProps) {
   const store = useStore();
   const titleId = useId();
   const summaryId = useId();
@@ -325,7 +327,7 @@ export function ReviewDialog({ bot, item, access, returnFocusTo, onClose }: Revi
         bot,
         { id: liveItem.id, request_id: liveItem.request_id, ask_gen: liveItem.ask_gen, revision: liveItem.revision ?? 1, shop: liveItem.shop },
         draft,
-        { from: "card", ...(openedShop !== null ? { shop: openedShop } : {}) },
+        { from: "card", ...(openedShop !== null ? { shop: openedShop } : {}), barred: barredNow },
       );
       if (genRef.current !== mine) return;
       if (outcome.kind === "revised") {
@@ -394,6 +396,7 @@ export function ReviewDialog({ bot, item, access, returnFocusTo, onClose }: Revi
       const settled = await settleApprovalOutcome(getStore(), bot, liveItem, choice, undefined, {
         from: "card",
         ...(openedShop !== null ? { shop: openedShop } : {}),
+        barred: barredNow,
         seen: (live) => {
           if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
           if (expectedWords !== undefined && live.words !== expectedWords) return "changed";

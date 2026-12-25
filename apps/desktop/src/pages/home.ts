@@ -184,13 +184,9 @@ export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
   return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", approval: keep.approval ?? box.approvals[0] ?? "" };
 }
 
-/** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more
- *  than Home does: one that offers Allow once (the choice Approve sends) and names its exact action (the command), with
- *  no plan to read, no folder it runs in, no risk warning, no subagent asking, and a command its card shows with no note
- *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
- *  settled on its card, after Look first.
- *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
-function isPhotoReadApproval(item: ApprovalItem): boolean {
+/** Whether an approval asks to read photos (computer/photoReadGrant.ts): by what it says it is, so also one whose folder or time cannot be read
+ *  and has no card to give a yes on. */
+export function isPhotoReadApproval(item: ApprovalItem): boolean {
   return (
     item.approvalKind === PHOTO_READ_OPERATION ||
     item.command.startsWith(`${PHOTO_READ_OPERATION}:`) ||
@@ -199,6 +195,12 @@ function isPhotoReadApproval(item: ApprovalItem): boolean {
   );
 }
 
+/** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more
+ *  than Home does: one that offers Allow once (the choice Approve sends) and names its exact action (the command), with
+ *  no plan to read, no folder it runs in, no risk warning, no subagent asking, and a command its card shows with no note
+ *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
+ *  settled on its card, after Look first.
+ *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
 export function canApproveHere(item: ApprovalItem | ClarifyItem): item is ApprovalItem {
   return (
     item.kind === "approval" &&
