@@ -31,6 +31,7 @@ import {
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle } from "./respond";
 import { useStillSending } from "./stillSending";
+import { goesOut } from "./teamAsk";
 
 function revokedTransition(reason: ActionDenialReason, snapshot: HelperAccessSnapshot | null): AccessTransition {
   const shop = snapshot?.shop ?? "";
@@ -262,7 +263,8 @@ export function ChangeEditor({
         data-testid="card-change-words"
       />
       <div className="card-acts">
-        <button type="submit" className="card-btn soft once" disabled={busy || ended || !accessDecision.allowed || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
+        {/* it sends, so it has the colour the card's own act has, whose place it takes (item 380c) */}
+        <button type="submit" className={`card-btn soft ${goesOut(item) ? "yes" : "once"}`} disabled={busy || ended || !accessDecision.allowed || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
           {busy ? (
             <>
               <Spinner size={12} tone="current" />

@@ -494,11 +494,16 @@ describe("the colour that means yes (item 380c)", () => {
     expect(button("once")!.disabled).toBe(true);
   });
 
-  it("is on no other main button of the card: not Change's Save and send, not Send to the owner", async () => {
+  it("is on Save and send too, which sends the changed words and takes the act's place", async () => {
     show(reply());
     await press(byId("card-change"));
-    expect(coloured()).toEqual([]);
-    expect(filled()).toEqual(["Save and send"]);
+    expect(coloured()).toEqual(["Save and send"]);
+    expect(filled()).toEqual([]);
+    await press(byId("card-change-cancel"));
+    expect(coloured()).toEqual(["Send it"]);
+  });
+
+  it("is not on Send to the owner, which reaches nobody outside the workspace", async () => {
     show({ title: "Refund an order", command: "Refund ฿120 for order RP-118", choices: [], kind: "money", shop: { id: "s1", name: "Ran Pa Noi", owner: "Noi", role: "helper" }, pass_on: true }, "r2");
     await press(byId("card-ask-owner"));
     expect(coloured()).toEqual([]);
