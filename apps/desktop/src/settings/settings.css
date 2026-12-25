@@ -48,7 +48,7 @@
 .st-nav button.on {
   font-weight: 500;
 }
-/* a group's name on a page: a grey band in sentence case (the canvas's .band), never capitals, with 24px above it between groups */
+/* a group's name on a page: quiet borderless heading in sentence case above a rounded surface card, aligned to the 10px text edge */
 .st-gh {
   display: flex;
   align-items: center;
@@ -56,7 +56,7 @@
   gap: 10px;
   min-height: 24px;
   margin: 22px 0 8px;
-  padding: 0 4px;
+  padding: 0 10px;
   border-radius: 0;
   background: transparent;
   color: var(--aui-muted);

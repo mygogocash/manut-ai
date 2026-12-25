@@ -1,11 +1,11 @@
 /* Settings › Accounts. Quiet rows like the rest of Settings; selection and pills stay gray.
-   Two text edges only: page lines (the band's words, the lead, "Not on this computer") start where Settings' rows and
-   bands start their words, 10px in (item 85h); everything that belongs to one CLI (its heading's name, its rows'
-   names, the lines under its rows) starts on the rows' name column (--acc-text: the 10px in + the 26px mark column +
+   Two text edges only: page lines (the heading's words, the lead, "Not on this computer") start where Settings' headings
+   start their words, 10px in (item 85h); everything that belongs to one CLI (its heading's name, its rows'
+   names, the lines under its rows) starts on the rows' name column (--acc-text: the 1px card border + 10px in + the 26px mark column +
    a 10px gap). The heading's mark sits in the rows' mark column (--acc-in). */
 .acc {
-  --acc-in: 10px;
-  --acc-text: 46px;
+  --acc-in: 11px;
+  --acc-text: 47px;
   --usage-amber: #e3a54a;
   --usage-red: #f08a8a;
 }

@@ -99,7 +99,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 .rl-compare {
   padding-top: 8px;
