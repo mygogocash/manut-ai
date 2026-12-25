@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
-import { LANGS, setLang } from "../i18n";
+import { LANGS, setLang, t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import type { Ask } from "../state/store";
@@ -382,9 +382,21 @@ describe("HomeView Thai-first chat surface rendering", () => {
       expect(html).toContain('data-testid="home-current-shop"');
       expect(html).toContain("ร้านบ้านมะลิ");
       expect(html).toContain('data-testid="home-shop-disambiguator"');
-      expect(html).toContain("แชต");
-      expect(html).toContain("งาน");
-      expect(html).toContain("ผลงาน");
+      expect(html).toContain(t("hchat.dest.chat"));
+      expect(html).toContain(t("hchat.dest.jobs"));
+      expect(html).toContain(t("hchat.dest.results"));
+      if (lang === "th") {
+        expect(html).toContain("แชต");
+        expect(html).toContain("งาน");
+        expect(html).toContain("ผลงาน");
+      } else if (lang === "en") {
+        expect(html).toContain(">Chat<");
+        expect(html).toContain(">Jobs<");
+        expect(html).toContain(">Results<");
+        expect(html).not.toContain(">แชต<");
+        expect(html).not.toContain(">งาน<");
+        expect(html).not.toContain(">ผลงาน<");
+      }
       expect(html).toContain('data-testid="dest-code"');
       expect(html).toContain('data-testid="home-returning"');
       expect(html).toContain('data-testid="home-current-thread"');

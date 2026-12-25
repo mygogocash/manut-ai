@@ -776,11 +776,12 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     expect(surface.getAttribute("data-surface-kind")).toBe("returning");
     expect(screen.getByTestId("mobile-current-shop").textContent).toContain("ร้านบ้านมะลิ");
     expect(screen.getByTestId("mobile-shop-disambiguator").textContent).toBe("#1");
-    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
-    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
+    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("Chat");
+    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("Jobs");
     expect(screen.getByTestId("mobile-dest-jobs-count").textContent).toBe("2");
-    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
+    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("Results");
     expect(screen.getByTestId("mobile-dest-code").textContent).toBe("Code");
+    expect(screen.getByTestId("mobile-destinations").textContent).not.toMatch(/แชต|งาน|ผลงาน/);
     // The oldest approval consequence appears once in phone-home-needs without duplicating inside mobile-current-thread,
     // and the returning action row pairs distinct Manut + Needs you actions rather than two identical Needs you buttons.
     expect(screen.getAllByText("ตอบลูกค้า LINE")).toHaveLength(1);
@@ -810,6 +811,26 @@ describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
     );
     expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
     expect(screen.getByTestId("mobile-retained-age")).toBeTruthy();
+
+    // Switching language while offline updates destination labels without discarding retained workspace data.
+    rerender(
+      <OwnerShell
+        s={{ ...s, locale: "th" }}
+        view="today"
+        signedIn
+        waiting={0}
+        practice={null}
+        notes={<p data-testid="offline-note">Offline</p>}
+        body={null}
+        home={{ name: "มะลิ", waiting: 0, oldest: null, read: false }}
+        workspaces={{ shops, api }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
+    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
+    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
+    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
   });
 
   it("isolates helper workspace Home from another workspace's waiting count, LINE ask, and owner-only Morning Brief, and deduplicates owner Home cards", async () => {

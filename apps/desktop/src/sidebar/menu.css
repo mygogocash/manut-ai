@@ -312,8 +312,9 @@
 /* No chat yet: one quiet line where the list would be. */
 .sb .sb-none {
   margin: 0;
-  padding: 12px 10px;
-  font-size: var(--fs-13);
+  padding: 4px 10px 12px;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
   color: var(--aui-muted);
 }
 /* More chats: a quiet button at the list's end, which the list also presses when its end scrolls into view. */
@@ -720,20 +721,25 @@
 
 /* Compact custom characters roster in the sidebar (Wave 8). */
 .sb .sb-chars {
-  margin: 8px 0 6px;
-  padding: 6px 2px 8px;
-  border-bottom: 1px solid var(--line-soft);
+  margin: 10px 0 0;
+  padding: 0;
 }
 .sb .sb-chars-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px 4px;
+  min-height: 28px;
+  padding: 4px 10px;
+}
+.sb .sb-chars-head .ib {
+  width: 24px;
+  height: 24px;
 }
 .sb .sb-chars-h {
   font-size: var(--fs-12);
-  font-weight: 600;
-  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--aui-muted);
 }
 .sb .sb-chars-list {
   display: grid;

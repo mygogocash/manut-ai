@@ -56,6 +56,7 @@ import {
   keepMobileHomeContext,
   mobileShopDisambiguator,
   resolveMobileHomeContext,
+  THAI_SURFACE_LABELS,
   type MobileHomeContext,
   type BriefSource,
   type BriefStorage,
@@ -912,6 +913,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // workspace matches that companion workspace; never open workspace A's conversation from workspace B's Home card.
   // Standalone renders that omit `thread` fall back to the default owned workspace rule (`scopeFallsBackToGlobal`).
   const activeIsCompanion = thread !== null ? companionId !== null && webShopId === companionId : scopeFallsBackToGlobal;
+  const webDestLabels =
+    s.locale === "th"
+      ? THAI_SURFACE_LABELS
+      : { chat: "Chat", jobs: "Jobs", results: "Results" };
   const webLiveContext: MobileHomeContext | null =
     view === "today" && signedIn && home
       ? {
@@ -960,6 +965,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
               : null,
           destinations: {
             navLabel: `${webShopName} · ${w.home}`,
+            labels: webDestLabels,
             onChat: () => go("today"),
             onJobs: () => go("needs"),
             onResults: () => go(activeIsCompanion ? "chat" : "today"),
@@ -969,7 +975,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           retainedNotice: isOffline ? `${w.home} · ${whenText(s, new Date(briefNow).toISOString())}` : null,
         }
       : null;
-  const webHomeContext =
+  const resolvedWebHome =
     webLiveContext === null
       ? null
       : resolveMobileHomeContext({
@@ -982,6 +988,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           retainedAt: briefNow,
           persist: false,
         });
+  // Keep destination labels in the current language even when showing a retained offline context.
+  const webHomeContext: MobileHomeContext | null =
+    resolvedWebHome?.destinations
+      ? {
+          ...resolvedWebHome,
+          destinations: {
+            ...resolvedWebHome.destinations,
+            navLabel: `${webShopName} · ${w.home}`,
+            labels: webDestLabels,
+          },
+        }
+      : resolvedWebHome;
   const latestWebHome = useRef<MobileHomeContext | null>(null);
   latestWebHome.current = webLiveContext;
   // Persist live returning workspace context in an effect (pure render) and clear on sign-out.

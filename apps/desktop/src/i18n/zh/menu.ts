@@ -37,6 +37,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.dotWorking": "有团队成员正在处理",
   "menu.dotWaits": "等你处理",
   "menu.chatsLoading": "正在加载聊天",
+  "menu.recents": "最近聊天",
   "menu.noChats": "还没有聊天。用“新聊天”开始一个。",
   "menu.moreChats": "更多聊天",
   "menu.showMore": "再显示 {n} 个",

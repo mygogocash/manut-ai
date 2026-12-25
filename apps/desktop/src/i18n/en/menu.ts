@@ -35,6 +35,7 @@ export const menu = {
   "menu.dotWorking": "a team member is working in it",
   "menu.dotWaits": "waiting for you",
   "menu.chatsLoading": "Loading your chats",
+  "menu.recents": "Recents",
   "menu.noChats": "No chats yet. New chat starts one.",
   "menu.moreChats": "More chats",
   "menu.showMore": "Show {n} more",
