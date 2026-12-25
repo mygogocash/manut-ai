@@ -25,6 +25,8 @@ export interface MenuItem {
   why?: string | undefined;
   icon?: ReactNode;
   testId?: string | undefined;
+  /** Its own data attributes, for a host that finds the control by one wherever it is drawn (`data-choice` on an approval). */
+  data?: Readonly<Record<`data-${string}`, string>> | undefined;
 }
 
 export interface MenuProps {
@@ -144,6 +146,7 @@ export function Menu(p: MenuProps) {
               n === lineAt && n > 0 ? <hr key="line" className="k-menu-line" /> : null,
               <button
                 key={`${n}:${i.label}`}
+                {...i.data}
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
