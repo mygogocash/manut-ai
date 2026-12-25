@@ -527,20 +527,27 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Sites and Data controls (item 344b), the owner's too, and only in a workspace they own. The account's deletion names every
   // workspace the person owns, so it is given the whole list.
   const sites = useMemo(() => (owns && api && activeId ? sitesApi(api, activeId) : null), [owns, api, activeId]);
+  // ManutThread stays bound to companionShopOf(thread.shops), so gate characters strictly on the companion workspace
+  // to avoid sending workspace B's characterId into workspace A's conversation.
+  const charCompanionId = thread !== null ? (companionShopOf(thread.shops)?.id ?? null) : null;
+  const charMatchesCompanion = thread !== null ? charCompanionId !== null && activeId === charCompanionId : true;
   const [characters, setCharacters] = useState<CharacterProfile[]>([]);
   const [activeCharId, setActiveCharId] = useState<string | null>(null);
   const [charSheet, setCharSheet] = useState<{ open: true; editing: CharacterProfile | null } | null>(null);
+  const charGenRef = useRef(0);
   useEffect(() => {
+    charGenRef.current += 1;
     setCharacters([]);
     setActiveCharId(null);
     setCharSheet(null);
-    if (!signedIn || !owns || !api || !activeId) return;
+    if (!signedIn || !owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
     let live = true;
     // Wrap call in Promise.resolve so test stubs whose webShop rejects synchronously never trigger unhandled rejections.
     void Promise.resolve()
       .then(() => api.webShop({ shop: activeId, route: "GET /v1/web/team/characters" }))
       .then((res) => {
-        if (!live || res.status !== 200) return;
+        if (!live || charGenRef.current !== gen || res.status !== 200) return;
         const body = res.body as { characters?: unknown } | null;
         if (body && Array.isArray(body.characters)) setCharacters(body.characters as CharacterProfile[]);
       })
@@ -548,10 +555,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     return () => {
       live = false;
     };
-  }, [signedIn, owns, api, activeId]);
+  }, [signedIn, owns, charMatchesCompanion, api, activeId]);
   const saveWebCharacter = useCallback(async (character: CharacterProfile) => {
-    if (!owns || !api || !activeId) return;
+    if (!owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
     const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters", fields: { character } });
+    if (charGenRef.current !== gen) return;
     if (res.status !== 200 || !res.body || typeof res.body !== "object") {
       throw new Error("character_request_failed");
     }
@@ -560,10 +569,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (body.character) setActiveCharId(body.character.id);
     setCharSheet(null);
     go("chat");
-  }, [owns, api, activeId]);
+  }, [owns, charMatchesCompanion, api, activeId]);
   const deleteWebCharacter = useCallback(async (id: string) => {
-    if (!owns || !api || !activeId) return;
+    if (!owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
     const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters/delete", fields: { id } });
+    if (charGenRef.current !== gen) return;
     if (res.status !== 200 || !res.body || typeof res.body !== "object") {
       throw new Error("character_request_failed");
     }
@@ -571,7 +582,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (Array.isArray(body.characters)) setCharacters(body.characters);
     setActiveCharId((cur) => (cur === id ? null : cur));
     setCharSheet(null);
-  }, [owns, api, activeId]);
+  }, [owns, charMatchesCompanion, api, activeId]);
   const deleted = useRef(onAccountDeleted);
   deleted.current = onAccountDeleted;
   // A stopped account deletion has already removed the workspaces, so after signing in again there may be none owned. The retry
@@ -1058,10 +1069,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     window.matchMedia("(pointer: fine)").matches;
 
   const charWords = s.locale === "th" ? CHARACTER_WORDS_TH : CHARACTER_WORDS_EN;
-  const activeChar = characters.find((c) => c.id === activeCharId) ?? null;
+  const canShowCharacters = signedIn && owns && activeIsCompanion;
+  const activeChar = canShowCharacters ? (characters.find((c) => c.id === activeCharId) ?? null) : null;
 
-  const characterPicker =
-    signedIn && owns ? (
+  const characterPicker = canShowCharacters ? (
       <CharacterPicker
         variant="drawer"
         words={charWords}
@@ -1193,7 +1204,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} enterToSend={finePointer} characterId={activeCharId} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} enterToSend={finePointer} characterId={canShowCharacters ? activeCharId : null} />
           </div>
         )}
         {homeView ??

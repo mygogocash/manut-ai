@@ -74,7 +74,7 @@ export const CHARACTER_WORDS_EN: CharacterWords = {
   skillPlaceholder: "Add skill",
   add: "Add",
   connectorsLabel: "Connectors",
-  connectorsHint: "Reference tool IDs only — never enter passwords, API keys, or tokens.",
+  connectorsHint: "Reference tool IDs only; never enter passwords, API keys, or tokens.",
   connectorKinds: {
     mcp: "MCP",
     vault: "Vault",

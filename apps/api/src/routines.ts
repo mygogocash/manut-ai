@@ -484,11 +484,20 @@ async function handleCharactersRoute(
     }
   }
   if (request.method === "DELETE") {
+    if (url.searchParams.has("expectedShop")) {
+      const expected = url.searchParams.get("expectedShop");
+      if (!isValidTenant(expected)) return json({ error: "invalid_request" }, 400);
+      if (expected !== tenant) return json({ error: "shop_mismatch" }, 409);
+    }
     let id = url.searchParams.get("id");
     if (!id) {
       const read = await bodyOf(request, MAX_BODY_BYTES);
       if (read instanceof Response) return read;
       if ("tenant" in read) return json({ error: "invalid_request" }, 400);
+      if ("expectedShop" in read) {
+        if (!isValidTenant(read.expectedShop)) return json({ error: "invalid_request" }, 400);
+        if (read.expectedShop !== tenant) return json({ error: "shop_mismatch" }, 409);
+      }
       id = typeof read.id === "string" ? read.id : null;
     }
     if (!id || !isCharacterId(id)) return json({ error: "invalid_id" }, 400);
@@ -501,6 +510,9 @@ async function handleCharactersRoute(
     return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
   }
   if (!body) return json({ error: "invalid_request" }, 400);
+  if ("expectedUpdatedAt" in body && (typeof body.expectedUpdatedAt !== "number" || !Number.isFinite(body.expectedUpdatedAt))) {
+    return json({ error: "invalid_request" }, 400);
+  }
   const candidate = isRecord(body.character) ? body.character : body;
   const requireExisting = request.method === "PATCH";
   if (requireExisting && !isCharacterId(candidate.id)) {
@@ -509,6 +521,7 @@ async function handleCharactersRoute(
   const response = await routineWrite(env, tenant, "/routines/team/characters/save", {
     character: candidate,
     requireExisting,
+    ...("expectedUpdatedAt" in body ? { expectedUpdatedAt: body.expectedUpdatedAt } : {}),
     nowMs: Date.now(),
     actor,
   });

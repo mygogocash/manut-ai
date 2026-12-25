@@ -273,8 +273,13 @@ function isBlockStart(line: string): boolean {
   );
 }
 
+const MAX_BLOCK_DEPTH = 8;
+
 /** Parses Markdown text into a flat, safe block AST suitable for streaming and completed replies. */
-export function parseMarkdown(source: string): readonly BlockNode[] {
+export function parseMarkdown(source: string, depth = 0): readonly BlockNode[] {
+  if (depth > MAX_BLOCK_DEPTH) {
+    return [{ kind: "paragraph", children: parseInline(source) }];
+  }
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: BlockNode[] = [];
   let i = 0;
@@ -336,7 +341,7 @@ export function parseMarkdown(source: string): readonly BlockNode[] {
         inner.push(q[1] ?? "");
         i += 1;
       }
-      blocks.push({ kind: "blockquote", blocks: parseMarkdown(inner.join("\n")) });
+      blocks.push({ kind: "blockquote", blocks: parseMarkdown(inner.join("\n"), depth + 1) });
       continue;
     }
 

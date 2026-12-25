@@ -12,8 +12,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+static CHARACTERS_LOCK: Mutex<()> = Mutex::new(());
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub const MAX_CHARACTERS_PER_WORKSPACE: usize = 20;
+const MAX_CHARACTERS_FILE_BYTES: u64 = 512 * 1024;
 const MAX_NAME_CHARS: usize = 48;
 const MAX_ROLE_CHARS: usize = 96;
 const MAX_SOUL_CHARS: usize = 1200;
@@ -155,11 +161,13 @@ fn clean_text(raw: &str, single_line: bool) -> String {
         .chars()
         .filter(|c| !matches!(*c, '\u{0000}'..='\u{0009}' | '\u{000B}'..='\u{001F}' | '\u{007F}'..='\u{009F}' | '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'))
         .collect();
-    if single_line {
+    // Re-mask after stripping zero-width/control characters so a separator inside a key cannot reconstruct it unmasked.
+    let normalized = if single_line {
         filtered.split_whitespace().collect::<Vec<_>>().join(" ")
     } else {
         filtered.trim().to_string()
-    }
+    };
+    crate::mask::mask_secrets(&normalized)
 }
 
 fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, String> {
@@ -275,16 +283,18 @@ fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, Str
 
 fn write_atomic(path: &Path, items: &[CharacterProfile]) -> Result<(), String> {
     let dir = path.parent().ok_or_else(|| "invalid_path".to_string())?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(
-        ".{}.{}.tmp",
+        ".{}.{}.{}.tmp",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("characters"),
-        std::process::id()
+        std::process::id(),
+        seq
     ));
     let body = serde_json::to_vec_pretty(items).map_err(|e| format!("could not encode characters: {e}"))?;
     {
         use std::io::Write;
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -315,20 +325,42 @@ pub fn list(home: &Path, shop: &str) -> Result<Vec<CharacterProfile>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let raw = std::fs::read_to_string(&path).map_err(|e| format!("could not read characters: {e}"))?;
+    use std::io::Read;
+    let file = std::fs::File::open(&path).map_err(|e| format!("could not read characters: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CHARACTERS_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("could not read characters: {e}"))?;
+    if bytes.len() as u64 > MAX_CHARACTERS_FILE_BYTES {
+        return Err("characters file is too large".into());
+    }
+    let raw = String::from_utf8(bytes).map_err(|e| format!("could not decode characters: {e}"))?;
     let items: Vec<CharacterProfile> =
         serde_json::from_str(&raw).map_err(|e| format!("could not parse characters: {e}"))?;
-    Ok(items)
+    if items.len() > MAX_CHARACTERS_PER_WORKSPACE {
+        return Err("character_limit_reached".into());
+    }
+    let mut seen = HashSet::with_capacity(items.len());
+    let mut validated = Vec::with_capacity(items.len());
+    for item in items {
+        let clean = sanitize_profile(item)?;
+        if !seen.insert(clean.id.clone()) {
+            return Err("duplicate_character_id".into());
+        }
+        validated.push(clean);
+    }
+    Ok(validated)
 }
 
 pub fn save(home: &Path, shop: &str, profile: CharacterProfile) -> Result<Vec<CharacterProfile>, String> {
     let clean = sanitize_profile(profile)?;
+    let _guard = CHARACTERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     ensure_safe_dir(home)?;
     let path = shop_file(home, shop)?;
     if path.is_symlink() {
         return Err("characters file is a link".into());
     }
-    let mut items = list(home, shop).unwrap_or_default();
+    let mut items = list(home, shop)?;
     if let Some(pos) = items.iter().position(|c| c.id == clean.id) {
         items[pos] = clean;
     } else {
@@ -345,12 +377,13 @@ pub fn delete(home: &Path, shop: &str, id: &str) -> Result<Vec<CharacterProfile>
     if !valid_character_id(id) {
         return Err("invalid_id".into());
     }
+    let _guard = CHARACTERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     ensure_safe_dir(home)?;
     let path = shop_file(home, shop)?;
     if path.is_symlink() {
         return Err("characters file is a link".into());
     }
-    let mut items = list(home, shop).unwrap_or_default();
+    let mut items = list(home, shop)?;
     items.retain(|c| c.id != id);
     write_atomic(&path, &items)?;
     Ok(items)
@@ -452,5 +485,55 @@ mod tests {
             "token": "ghp_secret"
         });
         assert!(serde_json::from_value::<CharacterConnectorRef>(json).is_err());
+    }
+
+    #[test]
+    fn corrupt_json_fails_closed_without_overwriting() {
+        let home = temp_home("corrupt");
+        ensure_safe_dir(&home).unwrap();
+        let path = shop_file(&home, "shop-corrupt").unwrap();
+        let corrupt = "{not valid json";
+        std::fs::write(&path, corrupt).unwrap();
+
+        assert!(save(&home, "shop-corrupt", sample("ch-new-1")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+        assert!(delete(&home, "shop-corrupt", "ch-new-1").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn masks_secret_split_with_zero_width_space() {
+        let home = temp_home("zwsp");
+        let mut p = sample("ch-zwsp-1");
+        let split_key = "sk-ant-api03-abcdef\u{200b}ghijklmnopqrstuvwxyz0123456789";
+        p.soul.persona = format!("Key {split_key}");
+        let saved = save(&home, "shop-zwsp", p).unwrap();
+        assert!(!saved[0].soul.persona.contains("abcdefghijklmnopqrstuvwxyz0123456789"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn list_rejects_oversized_and_invalid_disk_files_without_rewriting() {
+        let home = temp_home("bounds");
+        ensure_safe_dir(&home).unwrap();
+
+        let big_path = shop_file(&home, "shop-big").unwrap();
+        let big = vec![b' '; (MAX_CHARACTERS_FILE_BYTES + 1) as usize];
+        std::fs::write(&big_path, &big).unwrap();
+        assert_eq!(list(&home, "shop-big").unwrap_err(), "characters file is too large");
+        assert_eq!(std::fs::metadata(&big_path).unwrap().len(), MAX_CHARACTERS_FILE_BYTES + 1);
+
+        let bad_path = shop_file(&home, "shop-bad").unwrap();
+        let mut bad = sample("ch-bad-disk");
+        bad.powers.external_writes = "auto".into();
+        let bad_json = serde_json::to_string(&vec![bad]).unwrap();
+        std::fs::write(&bad_path, &bad_json).unwrap();
+        assert_eq!(list(&home, "shop-bad").unwrap_err(), "invalid_power");
+        assert_eq!(std::fs::read_to_string(&bad_path).unwrap(), bad_json);
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -432,8 +432,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const wasPracticeRef = useRef(practice);
   const endedRef = useRef(ended);
   endedRef.current = ended;
+  const charGenRef = useRef(0);
   const signedIn = phaseName === "in";
   useEffect(() => {
+    charGenRef.current += 1;
     if (practice) {
       if (!wasPracticeRef.current) {
         wasPracticeRef.current = true;
@@ -448,14 +450,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setActiveCharId(null);
     setCharSheet(null);
     if (!showReads || !signedIn || !reads.owner || !sessionClient || workspaceId === null || sessionOver) return;
+    const gen = charGenRef.current;
     let live = true;
     void Promise.resolve()
       .then(() => {
-        if (!live) return undefined;
+        if (!live || charGenRef.current !== gen) return undefined;
         return sessionClient.webShop({ workspace: workspaceId, route: "GET /v1/web/team/characters" });
       })
       .then((res) => {
-        if (!live || !res) return;
+        if (!live || charGenRef.current !== gen || !res) return;
         if (res.ok && endsSession(res.value)) {
           void endedRef.current(res.value.status === 401 ? "signed_out" : "session_ended");
           return;
@@ -1272,11 +1275,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     if (!showReads || !reads.owner || !sessionClient || workspaceId === null) return;
+    const gen = charGenRef.current;
     const res = await sessionClient.webShop({
       workspace: workspaceId,
       route: "POST /v1/web/team/characters",
       fields: { character },
     });
+    if (charGenRef.current !== gen) return;
     if (!res.ok) throw new Error("character_save_failed");
     if (endsSession(res.value)) {
       void ended(res.value.status === 401 ? "signed_out" : "session_ended");
@@ -1299,11 +1304,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     if (!showReads || !reads.owner || !sessionClient || workspaceId === null) return;
+    const gen = charGenRef.current;
     const res = await sessionClient.webShop({
       workspace: workspaceId,
       route: "POST /v1/web/team/characters/delete",
       fields: { id },
     });
+    if (charGenRef.current !== gen) return;
     if (!res.ok) throw new Error("character_delete_failed");
     if (endsSession(res.value)) {
       void ended(res.value.status === 401 ? "signed_out" : "session_ended");

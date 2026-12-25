@@ -47,4 +47,19 @@ describe("parseMarkdown", () => {
     const nodes = parseInline("*안녕하세요*");
     expect(nodes).toEqual([{ kind: "em", children: [{ kind: "text", text: "안녕하세요" }], hangul: true }]);
   });
+
+  it("caps nested blockquote recursion depth without overflowing the stack", () => {
+    const deep = `${"> ".repeat(500)}deep note`;
+    const blocks = parseMarkdown(deep);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.kind).toBe("blockquote");
+    let cur = blocks[0];
+    let depth = 0;
+    while (cur?.kind === "blockquote") {
+      depth += 1;
+      cur = cur.blocks[0];
+    }
+    expect(depth).toBe(9);
+    expect(cur?.kind).toBe("paragraph");
+  });
 });

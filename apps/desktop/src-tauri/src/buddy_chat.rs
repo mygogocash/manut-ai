@@ -230,6 +230,9 @@ pub fn bypass_at_start(from_main: bool, mode: Option<&str>) -> Result<bool, Stri
 /// `bypass` (item 356, [`bypass_at_start`]): `--permission-mode bypassPermissions` in place of `default`, the flag that lets
 /// the process take it (`agent_chat::CLAUDE_BYPASS_ALLOW`), and Claude Code's deny list naming [`BYPASS_DENIED`]. No other
 /// start carries either.
+/// Maximum number of MCP server names allowed in a single Buddy start deny list.
+pub const MAX_DISALLOWED_MCP_SERVERS: usize = 64;
+
 /// Returns whether `server` is a safe MCP server identifier (`[a-zA-Z0-9_-]`, 1..=64 chars).
 pub fn valid_mcp_server_name(server: &str) -> bool {
     !server.is_empty()
@@ -252,6 +255,9 @@ pub fn claude_argv_with_denied(
     bypass: bool,
     disallowed_mcp_servers: &[String],
 ) -> Result<Vec<OsString>, String> {
+    if disallowed_mcp_servers.len() > MAX_DISALLOWED_MCP_SERVERS {
+        return Err("too many disallowed MCP servers".into());
+    }
     let mut denied: Vec<String> = Vec::new();
     if bypass {
         denied.extend(BYPASS_DENIED.iter().map(|s| (*s).to_string()));
@@ -321,6 +327,9 @@ where
 {
     if !may_answer(agent) {
         return Err(format!("{agent} cannot answer as Manut"));
+    }
+    if disallowed_mcp.len() > MAX_DISALLOWED_MCP_SERVERS {
+        return Err("too many disallowed MCP servers".into());
     }
     for server in disallowed_mcp {
         if !valid_mcp_server_name(server) {
@@ -580,6 +589,15 @@ mod tests {
         let err = start_with_denied(&c, &h, "claude", "You are Manut.", &[], false, &["bad name".into()], |_| {}).unwrap_err();
         assert!(err.contains("invalid MCP server name"), "{err}");
         assert!(!buddy_dir(&h).exists(), "refused before creating buddy dir or prompt file");
+
+        let too_many: Vec<String> = (0..=MAX_DISALLOWED_MCP_SERVERS).map(|i| format!("srv-{i}")).collect();
+        assert!(claude_argv_with_denied(vec!["/opt/bin/claude".into()], file, false, &too_many)
+            .unwrap_err()
+            .contains("too many disallowed MCP servers"));
+        assert!(start_with_denied(&c, &h, "claude", "You are Manut.", &[], false, &too_many, |_| {})
+            .unwrap_err()
+            .contains("too many disallowed MCP servers"));
+        assert!(!buddy_dir(&h).exists(), "refused over-limit deny list before creating buddy dir");
         let _ = std::fs::remove_dir_all(h);
     }
 }

@@ -64,9 +64,38 @@ describe("custom AI characters API", () => {
         ...created.body.character,
         role: "Senior sales closer",
       },
+      expectedUpdatedAt: created.body.character.updatedAt,
     });
     expect(patched.status).toBe(200);
     expect(patched.body.character.role).toBe("Senior sales closer");
+    expect(patched.body.character.updatedAt).toBeGreaterThan(created.body.character.updatedAt);
+
+    // Stale expectedUpdatedAt is refused 409 changed without mutating the profile or audit log.
+    const stalePatch = await asSession<{ error: string }>(owner, "PATCH", "/v1/team/characters", {
+      character: {
+        ...created.body.character,
+        role: "Stale overwrite",
+      },
+      expectedUpdatedAt: created.body.character.updatedAt,
+    });
+    expect(stalePatch.status).toBe(409);
+    expect(stalePatch.body.error).toBe("changed");
+
+    // DELETE validates expectedShop for both query-string and JSON-body forms.
+    const badQueryDelete = await asSession<{ error: string }>(
+      owner,
+      "DELETE",
+      `/v1/team/characters?id=${encodeURIComponent(charId)}&expectedShop=other-shop-1234`,
+    );
+    expect(badQueryDelete.status).toBe(409);
+    expect(badQueryDelete.body.error).toBe("shop_mismatch");
+
+    const badBodyDelete = await asSession<{ error: string }>(owner, "DELETE", "/v1/team/characters", {
+      id: charId,
+      expectedShop: "other-shop-1234",
+    });
+    expect(badBodyDelete.status).toBe(409);
+    expect(badBodyDelete.body.error).toBe("shop_mismatch");
 
     // Patching an unknown id returns 404.
     const missingPatch = await asSession(owner, "PATCH", "/v1/team/characters", {

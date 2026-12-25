@@ -1008,7 +1008,7 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ team: state.team });
   }),
 
-  /// `{ character, requireExisting?, nowMs }`: validates, masks, and saves one custom AI character on `team.characters`.
+  /// `{ character, requireExisting?, expectedUpdatedAt?, nowMs }`: validates, masks, and saves one custom AI character on `team.characters`.
   /// Enforces MAX_CHARACTERS_PER_WORKSPACE for new entries and records only the character's ID in the audit log.
   "POST /routines/team/characters/save": (kv, tenant, body, actor) => {
     const nowMs = isTime(body.nowMs) ? body.nowMs : Date.now();
@@ -1018,18 +1018,25 @@ const WRITES: Readonly<Record<string, Write>> = {
     const list = state.team.characters ? [...state.team.characters] : [];
     const index = list.findIndex((c) => c.id === checked.character.id);
     if (body.requireExisting === true && index === -1) return refuse(404, "not_found");
+    let saved = checked.character;
     if (index === -1) {
       if (list.length >= MAX_CHARACTERS_PER_WORKSPACE) {
         return { status: 409, body: { error: "character_limit", limit: MAX_CHARACTERS_PER_WORKSPACE } };
       }
-      list.push(checked.character);
+      list.push(saved);
     } else {
-      list[index] = checked.character;
+      const current = list[index]!;
+      if (typeof body.expectedUpdatedAt === "number" && current.updatedAt !== body.expectedUpdatedAt) {
+        return refuse(409, "changed");
+      }
+      // Advance updatedAt monotonically on replacements so sequential edits always invalidate stale writers.
+      saved = { ...saved, updatedAt: Math.max(saved.updatedAt, current.updatedAt + 1) };
+      list[index] = saved;
     }
     state.team = { ...state.team, characters: list };
     kv.put(keys.state(tenant), state);
-    audit(kv, tenant, actor, { action: "team.character_saved", subject: { memberId: checked.character.id }, outcome: "ok" });
-    return ok({ character: checked.character, characters: list });
+    audit(kv, tenant, actor, { action: "team.character_saved", subject: { memberId: saved.id }, outcome: "ok" });
+    return ok({ character: saved, characters: list });
   },
 
   /// `{ id }`: removes one custom AI character by ID from `team.characters` and records its ID in the audit log.
