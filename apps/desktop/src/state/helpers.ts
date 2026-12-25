@@ -22,11 +22,21 @@ export const emptyChat = (): Chat => ({
   turnSeq: 0,
 });
 
+/** What an ask's event says its yes does, beside the words: how they go out and the sum it pays (item 380b). A sum that is not a whole
+ *  number of satang above zero is left out, so a button never names an amount its runtime did not. */
+export function askActFields(ev: Pick<EventOf<"approval.request">, "how" | "amount_satang">): Pick<ApprovalItem, "how" | "amountSatang"> {
+  const sum = ev.amount_satang;
+  return {
+    ...(ev.how ? { how: ev.how } : {}),
+    ...(typeof sum === "number" && Number.isSafeInteger(sum) && sum > 0 ? { amountSatang: sum } : {}),
+  };
+}
+
 /** An ask card with how an ask of one of several shops shows: its shop, and what the person's role there lets them do (its
  *  choices, passing it on) with any note passed on. An ask with no shop is left as it is. */
 export function shopAskFields(item: ApprovalItem, ev: EventOf<"approval.request">): ApprovalItem {
   if (!ev.shop) return item;
-  const { passOn: _p, passedOn: _n, outdated: _o, member: _m, recipient: _r, copyText: _c, ...rest } = item;
+  const { passOn: _p, passedOn: _n, outdated: _o, member: _m, recipient: _r, copyText: _c, how: _h, amountSatang: _a, ...rest } = item;
   return {
     ...rest,
     choices: ev.choices,
@@ -36,6 +46,7 @@ export function shopAskFields(item: ApprovalItem, ev: EventOf<"approval.request"
     ...(ev.member ? { member: ev.member } : {}),
     ...(ev.recipient ? { recipient: ev.recipient } : {}),
     ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
+    ...askActFields(ev),
     ...(ev.outdated ? { outdated: true } : {}),
     ...(ev.pass_on ? { passOn: true } : {}),
     ...(ev.passed_on ? { passedOn: ev.passed_on } : {}),

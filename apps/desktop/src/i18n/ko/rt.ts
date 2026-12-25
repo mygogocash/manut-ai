@@ -91,6 +91,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.act.failed": "실패함",
   "rt.act.unknown": "보내졌는지 알 수 없음",
   "rt.op.linePush": "LINE으로 보내기: “{text}”",
+  "rt.op.linePushHow": "LINE으로 보내기",
   "rt.op.linearIssue": "Linear 이슈 만들기: “{title}”",
   "rt.op.other": "{target}에 {op}",
   "rt.att.create": "Linear 이슈가 만들어졌어요 ({issue}).",

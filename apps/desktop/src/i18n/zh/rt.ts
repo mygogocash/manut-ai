@@ -91,6 +91,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.act.failed": "失败",
   "rt.act.unknown": "不确定是否已送达",
   "rt.op.linePush": "通过 LINE 发送：“{text}”",
+  "rt.op.linePushHow": "通过 LINE 发送",
   "rt.op.linearIssue": "创建 Linear 问题：“{title}”",
   "rt.op.other": "在 {target} 上执行 {op}",
   "rt.att.create": "有一个 Linear 问题被创建了（{issue}）。",

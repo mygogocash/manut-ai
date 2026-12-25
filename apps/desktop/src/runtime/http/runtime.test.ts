@@ -196,6 +196,7 @@ describe("reading", () => {
         member: "Manut",
         recipient: "U-customer",
         copy_text: "Your order ships tomorrow morning.",
+        how: "Send on LINE",
       },
     ]);
   });

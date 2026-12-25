@@ -90,6 +90,7 @@ export const rt = {
   "rt.act.failed": "failed",
   "rt.act.unknown": "not known whether it went through",
   "rt.op.linePush": "Send on LINE: “{text}”",
+  "rt.op.linePushHow": "Send on LINE",
   "rt.op.linearIssue": "Create a Linear issue: “{title}”",
   "rt.op.other": "{op} on {target}",
   "rt.att.create": "A Linear issue was created ({issue}).",

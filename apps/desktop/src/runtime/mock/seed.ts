@@ -78,14 +78,17 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
   { name: "shops", description: "Requests from both of your workspaces wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
-/** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
+/** How the scripted reply goes out, which the card says over the words (item 380b). */
+const HOW = "Reply to Mali by email";
 /** The reply's words, which Change may edit (item 237n); the command is always written from the words the ask holds now. */
-const replyTo = (words: string): string => `Reply to Mali by email: "${words}"`;
+const replyTo = (words: string): string => `${HOW}: "${words}"`;
 const FIRST_WORDS = "Your logo files will arrive tomorrow morning.";
 
+/** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
 export const APPROVAL_SEED = {
   title: "Send a reply to a client",
   words: FIRST_WORDS,
+  how: HOW,
   command: replyTo(FIRST_WORDS),
   commandOf: replyTo,
   status: "Preparing the reply…",

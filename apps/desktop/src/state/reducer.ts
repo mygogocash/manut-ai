@@ -58,6 +58,7 @@ import { hasReachBlock } from "../jobs/reachBlocks";
 import { hasShareBlock, type ShareGone } from "../jobs/shareBlocks";
 import {
   emptyChat,
+  askActFields,
   shopAskFields,
   withItems,
   rewind,
@@ -563,11 +564,14 @@ function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undef
 
 /** An open ask in its new words, when `next` is a later revision than the card shows. A settled or ended card keeps what it said, and
  *  an older or repeated revision (a replay, or an event that arrives after the reply that already applied it) changes nothing. */
-function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }): ApprovalItem {
+function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }, act?: ReturnType<typeof askActFields>): ApprovalItem {
   if (item.resolved || item.expired || item.revision === undefined || next.revision <= item.revision) return item;
+  // The ask's own event says how the new words go and what they pay, so those it no longer names go too (item 380b); the reply to a
+  // Change carries only the words, and leaves them as they were.
+  const { how: _how, amountSatang: _amount, ...rest } = item;
   // Keep copyText aligned with revised words so a refused send after Change copies the edited text, not the initial draft.
   return {
-    ...item,
+    ...(act ? { ...rest, ...act } : item),
     revision: next.revision,
     words: next.words,
     command: next.command,
@@ -587,7 +591,7 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
     const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
     // The same ask at a higher revision is the same ask in new words (item 237n): its card takes them in place, still waiting.
     const rev = revisionOf(ev);
-    if (known && !reopened && rev !== undefined) return withItems(c, c.items.map((i) => (i === known ? revisedAsk(known, { revision: rev, words: ev.words as string, command: ev.command }) : i)));
+    if (known && !reopened && rev !== undefined) return withItems(c, c.items.map((i) => (i === known ? revisedAsk(known, { revision: rev, words: ev.words as string, command: ev.command }, askActFields(ev)) : i)));
     if (known && !reopened) {
       if (ev.shop && !known.resolved && !known.expired) {
         return withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i)));
@@ -595,15 +599,18 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       const nextMember = ev.member || undefined;
       const nextRecipient = ev.recipient || undefined;
       const nextCopyText = ev.copy_text;
-      if (!known.resolved && !known.expired && (nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+      const nextAct = askActFields(ev);
+      const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
+      if (!known.resolved && !known.expired && (actChanged || nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
         return withItems(
           c,
           c.items.map((i) => {
             if (i !== known) return i;
             // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
-            const { member: _member, recipient: _recipient, copyText: _copyText, ...baseKnown } = known;
+            const { member: _member, recipient: _recipient, copyText: _copyText, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
+              ...nextAct,
               ...(nextMember ? { member: nextMember } : {}),
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
               ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
@@ -630,6 +637,7 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         ...(ev.member ? { member: ev.member } : {}),
         ...(ev.recipient ? { recipient: ev.recipient } : {}),
         ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
+        ...askActFields(ev),
         ...(ev.cwd ? { cwd: ev.cwd } : {}),
         ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
         // kept as it came, a broken one too: the dial reads an ask by its words only when it named nothing
