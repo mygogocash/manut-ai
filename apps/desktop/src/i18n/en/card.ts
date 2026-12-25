@@ -53,7 +53,7 @@ export const card = {
   "card.notAnswered": "Not answered",
   "card.notTaken": "it was not taken",
   // item 216: an answer the core decided whose delivery to the agent failed; it is never sent again
-  "card.notDelivered": "Decided, but it did not reach the agent. Stop the turn to go on",
+  "card.notDelivered": "Decided, but the answer did not arrive. Stop the turn to go on",
   "card.answeredWith": "Answered: {answer}",
   // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner (the People board)
   "card.passedBy": "Passed on by {name}",
@@ -80,7 +80,7 @@ export const card = {
   "card.plain.fetch": "Open a page on the web?",
   "card.plain.tool": "Use the tool {tool}?",
   "card.details": "Details",
-  "card.askedAs": "In the agent's words: {title}",
+  "card.askedAs": "In the AI's own words: {title}",
   "card.files": "Files",
   // item 237n: Change on a waiting ask (its words edited, then sent), and Ask again on one that timed out
   "card.change": "Change",

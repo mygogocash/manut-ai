@@ -456,7 +456,7 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
 
     const text = words(html);
     expect(text).toContain("Reassigned: Nok · Customer replies signed this reply; Pim now handles this job.");
-    expect(text).toContain("Main conversation: Manut");
+    expect(text).toContain("Main chat: Manut");
     expect(text).toContain("Only Fon can answer this question.");
     // Restricted helper outside hours sees NO owner powers, NO direct Message button, NO Open linked job, and NO clickable job button
     expect(html).not.toContain('data-testid="member-powers"');

@@ -19,7 +19,7 @@ export const card: Record<keyof typeof en, string> = {
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)
   "card.deny": "暂不",
   "card.allowOnce": "批准",
-  "card.allowSession": "在本次对话中一直允许",
+  "card.allowSession": "在本次聊天中一直允许",
   "card.approvalNeeded": "需要批准",
   "card.inCwd": "位于 {cwd}",
   "card.command": "完整的命令",
@@ -47,14 +47,14 @@ export const card: Record<keyof typeof en, string> = {
 
   // resolved cards, errors, run prefills, link chip words (i18n 0.2.5)
   "card.allowedOnce": "已批准",
-  "card.allowedSession": "已在本次对话中允许",
+  "card.allowedSession": "已在本次聊天中允许",
   "card.allowedAlways": "已始终允许",
   "card.denied": "未批准",
   "card.timedOut": "已超时",
   "card.answeredElsewhere": "已在其他地方回答",
   "card.notAnswered": "未回答",
   "card.notTaken": "未被接收",
-  "card.notDelivered": "已决定，但没有送达代理。请停止本轮以继续",
+  "card.notDelivered": "已决定，但回答没有送达。请停止本轮以继续",
   "card.answeredWith": "已回答：{answer}",
   // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner
   "card.passedBy": "由 {name} 转交",
@@ -80,7 +80,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.plain.fetch": "打开一个网页？",
   "card.plain.tool": "使用工具 {tool}？",
   "card.details": "详情",
-  "card.askedAs": "代理的原话：{title}",
+  "card.askedAs": "AI 的原话：{title}",
   "card.files": "文件",
   // item 237n: Change on a waiting ask (its words edited, then sent), and Ask again on one that timed out
   "card.change": "修改",

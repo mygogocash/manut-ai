@@ -54,7 +54,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.answeredElsewhere": "다른 곳에서 답함",
   "card.notAnswered": "답하지 않음",
   "card.notTaken": "받아들여지지 않았어요",
-  "card.notDelivered": "결정했지만 에이전트에게 전달되지 않았어요. 계속하려면 턴을 멈추세요",
+  "card.notDelivered": "결정했지만 답이 전달되지 않았어요. 계속하려면 턴을 멈추세요",
   "card.answeredWith": "답함: {answer}",
   // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner
   "card.passedBy": "{name} 님이 넘겼어요",
@@ -80,7 +80,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.plain.fetch": "웹 페이지를 열까요?",
   "card.plain.tool": "{tool} 도구를 사용할까요?",
   "card.details": "자세히",
-  "card.askedAs": "에이전트의 말: {title}",
+  "card.askedAs": "AI의 말: {title}",
   "card.files": "파일",
   // item 237n: Change on a waiting ask (its words edited, then sent), and Ask again on one that timed out
   "card.change": "수정",
