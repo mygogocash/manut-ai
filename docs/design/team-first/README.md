@@ -129,9 +129,9 @@ word is needed in the app's five languages.
 
 ### 1. Go back to what is already approved (item 380)
 
-Built on 25 Dec, each part waiting for its merge: 380a in #1303, 380b in #1304, 380c in #1306, in that order. Today's card
-has drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons, the message in code lettering, and a
-main button that says Approve.
+Built on 25 and 26 Dec, each part waiting for its merge: 380a in #1303, 380b in #1304, 380c in #1306, in that order, and
+380d in #1310, after 381a. Today's card has drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons, the
+message in code lettering, and a main button that says Approve.
 
 - **380a. The words.** `hchat`, `card` and `member` join `EVERYDAY` (`apps/desktop/src/i18n/vocabulary.test.ts:10`), and
   the 24 strings that still said thread, agent or conversation are reworded: six each in English, Japanese, Korean and
@@ -151,7 +151,10 @@ main button that says Approve.
   token cannot be recoloured for this: it is used 126 times in 35 files. Test: contrast in both looks, and no other rule
   uses the token.
 - **380d. Needs you shows the whole card,** and answers in place. After 380b, and after 381a, which puts the member who
-  asks on the ask.
+  asks on the ask. The oldest comes first, and what is over stays as one line until the page is left. For 0.7 seconds a
+  press on a card that only just came, moved or changed does nothing, so a double click never answers the next one
+  unread. Left out of the drawing: "See them all", a post's picture and a bill's facts, which an ask does not carry
+  (`docs/decisions/380d-answer-in-place.md`).
 - **380e, later. A waiting ask is worded again** when the app's language changes, all of its lines together. Today it
   keeps the lines it arrived with.
 
