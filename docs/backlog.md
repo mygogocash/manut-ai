@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 1, waiting on another item 25, waiting on the owner 24, later 16, parked 3.
+In flight 5, ready to build 0, waiting on another item 25, waiting on the owner 24, later 16, parked 3.
 
-## In flight (4)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,15 +17,15 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 380a | `feat/380a-plain-words` | Team first, step 1 (`docs/design/team-first/README.md`; the owner, 25 Dec, `docs/decisions/2026-12-25-team-first.md`): plain words on the approval card, Home and a ... | Opus |
 | 380b | `feat/380b-approval-card` | The approval card as approved on 4 Dec: the message in the reading face, three buttons with the act named (Send it, Post it, Pay ฿1,480.00), a menu for the rest, and ... | Opus |
 | 380c | `feat/380c-yes-colour` | The colour that means yes: a Mangosteen token, light and dark, used only by the button that sends, posts or pays. Size S | Opus |
+| 381a | `feat/381a-team-rows` | Team first, step 2 (`docs/design/team-first/README.md`): Manut and each member as rows in the side menu, with a face, a name, a time and the live line My team already ... | Opus |
 | 385a | `feat/385a-team-mail` | Team first, step 6 (`docs/design/team-first/README.md`, "OpenBot"): messages between members, lifted with their tests from OpenBot's last Apache-2.0 copy ... | Opus |
 
-## Ready to build (1)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 381a | Team first, step 2 (`docs/design/team-first/README.md`): Manut and each member as rows in the side menu, with a face, a name, a time and the live line My team already ... | Opus |
 
 ## Waiting on another item (25)
 

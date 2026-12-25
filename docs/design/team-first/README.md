@@ -156,12 +156,16 @@ main button that says Approve.
 
 ### 2. Put the team in the side menu (item 381)
 
+381a was built on 26 Dec in #1308, which waits for its merge after #1306.
+
 - **381a. Team rows.** Manut and each member as a row with a face, a name, a time and a live line, in place of the Manut
   and My team links (`sidebar/menu.ts:31`). The line is the one the My team page already works out
   (`pages/teamLine.ts:48`, `:88`), so the two say the same. Characters (`sidebar/Sidebar.tsx:361`) joins the list, and
   the My team page opens from its heading. Nothing is removed, and a helper still sees only what a helper may
   (`moreEntries` in `sidebar/menu.ts`). Test: a member that asks shows the words and the amber dot, and a read that
-  failed says so and never "Free".
+  failed says so and never "Free". One thing is not as the canvas draws it: the row of a member with nothing waiting
+  opens their page on My team, and not their chat, because on the live service a member's own chat takes no message yet
+  (`chat.send` in `runtime/http/host.ts`).
 - **381b. Library and width.** Artifacts moves up from More and is called Library, with a filter for each person. The
   default width goes from 196 px to 260 px (`sidebar/sideState.ts:8`); a width someone dragged is kept. It is 260 and no
   more because the smallest window is 900 px wide, which then leaves 640 px, exactly the two 320 px columns a chat and
