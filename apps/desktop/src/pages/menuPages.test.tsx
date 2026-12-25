@@ -188,7 +188,7 @@ describe("Artifacts", () => {
   it("says publishing public links is off until it is turned on in Settings, and offers nothing else", () => {
     const html = draw(<ArtifactsPage />);
     expect(html).toContain('data-testid="page-artifacts"');
-    expect(words(html)).toContain("Publishing public links is off on this Mac. Turn it on in Settings › Artifacts.");
+    expect(words(html)).toContain("Publishing public links is off on this Mac. Turn it on in Settings › Library.");
     expect(html).not.toContain('data-testid="art-links"');
   });
 });

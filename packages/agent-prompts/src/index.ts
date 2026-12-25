@@ -83,7 +83,7 @@ export interface Turn {
 export type Job =
   | { readonly member: "nam"; readonly conversation: readonly Turn[]; readonly newest: string }
   | { readonly member: "pim"; readonly topic: string }
-  /// A page Pim writes about a topic the person gave, kept in the workspace's Artifacts (item 237q3). It is written in
+  /// A page Pim writes about a topic the person gave, kept in the workspace's Library (item 237q3). It is written in
   /// Markdown, so the app never has to draw a member's HTML.
   | { readonly member: "pim"; readonly page: string }
   | { readonly member: "ton"; readonly numbers: readonly { readonly label: string; readonly value: string }[] }
@@ -188,7 +188,7 @@ export const PAGE_FORMAT =
 export const PRICE_SHEET_FORMAT =
   "Answer with only a JSON array of rows and no other words: each row is an array of text cells, and the first row is the column names. Put in only prices that are in the facts below or in what the owner asked, and leave a price cell empty when you do not know it.";
 
-/// Who the member is for this job: a job that makes something for Artifacts names its own work.
+/// Who the member is for this job: a job that makes something for the Library names its own work.
 function whoFor(job: Job): { name: string; role: string; job: string } {
   if (job.member === "pim" && "page" in job) return { ...WHO.pim, job: "write a page about the owner's work" };
   if (job.member === "ton" && "priceList" in job) return { ...WHO.ton, job: "write the owner a price list as a sheet" };

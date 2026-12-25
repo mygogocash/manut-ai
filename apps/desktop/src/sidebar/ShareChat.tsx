@@ -32,7 +32,7 @@ export const shareFlow = new ShareChatFlow({
 });
 
 /** What Share… in a chat's menu does for `ref`: opens the dialog, or is drawn unavailable with why. Only a conversation with Manut the
- *  API keeps can be shared (`ref`), only while Settings › Artifacts › Allow sharing chats by link is on, and only with a connection. */
+ *  API keeps can be shared (`ref`), only while Settings › Library › Allow sharing chats by link is on, and only with a connection. */
 export function shareLine(ref: ConversationRef | undefined, offline: boolean): { open?: () => void; why?: string } {
   if (!ref) return { why: t("row.soon") };
   if (!artifactSettings().chats) return { why: t("shr.menuOff") };

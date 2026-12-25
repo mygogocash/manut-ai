@@ -68,19 +68,19 @@ describe("the workspace switcher", () => {
 });
 
 describe("More", () => {
-  it("offers Artifacts, Customize, Activity, Automations and Machines, in that order", () => {
+  it("offers Customize, Activity, Automations and Machines, in that order", () => {
     setLang("en");
     const html = renderToString(<MoreMenu helper={false} lit current={null} onOpen={noop} startOpen />);
     expect(html).toMatch(/aria-current="page" data-testid="menu-more"/);
     expect(html).toMatch(/role="menu" aria-label="More" data-testid="more-menu"/);
-    expect(items(html)).toEqual(["menu-artifacts", "menu-customize", "menu-activity", "menu-automations", "menu-machines"]);
-    expect(words(html)).toMatch(/More Artifacts Customize Activity Automations Machines$/);
+    expect(items(html)).toEqual(["menu-customize", "menu-activity", "menu-automations", "menu-machines"]);
+    expect(words(html)).toMatch(/More Customize Activity Automations Machines$/);
   });
 
   it("leaves out of a helper's menu the pages that are the owner's alone", () => {
     setLang("en");
     const html = renderToString(<MoreMenu helper lit={false} current={null} onOpen={noop} startOpen />);
-    expect(items(html)).toEqual(["menu-artifacts", "menu-customize", "menu-machines"]);
+    expect(items(html)).toEqual(["menu-customize", "menu-machines"]);
   });
 
   it("marks the entry whose page is open", () => {
@@ -96,7 +96,7 @@ describe("More", () => {
   it("has words in every language, Machines kept as Settings names it", () => {
     setLang("ja");
     const html = renderToString(<MoreMenu helper={false} lit={false} current={null} onOpen={noop} startOpen />);
-    expect(words(html)).toBe("その他 成果物 カスタマイズ アクティビティ 自動化 Machines");
+    expect(words(html)).toBe("その他 カスタマイズ アクティビティ 自動化 Machines");
   });
 });
 

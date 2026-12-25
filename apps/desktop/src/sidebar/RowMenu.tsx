@@ -13,7 +13,7 @@
 // last, in red, after another divider, through the one removal question (threads/RemoveConversation.tsx). Rename is drawn as the
 // design has it but cannot be pressed yet: the runtime has no way to rename a chat, so it says so and waits for an item of its own
 // (docs/decisions/323-redesign-sidebar.md). Share… opens the share dialog for a conversation with Manut the API keeps, while
-// Settings › Artifacts › Allow sharing chats by link is on and the API can be reached, and is drawn unavailable with why otherwise
+// Settings › Library › Allow sharing chats by link is on and the API can be reached, and is drawn unavailable with why otherwise
 // (gap-share-chat, ShareChat.tsx).
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
@@ -251,7 +251,7 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
                 {t("row.share")}
               </button>
             ) : c === "rename" || c === "share" ? (
-              // unavailable with why (e.g. offline, task row, or sharing turned off in Settings › Artifacts)
+              // unavailable with why (e.g. offline, task row, or sharing turned off in Settings › Library)
               <button key={c} type="button" role="menuitem" className="row-mi soon" aria-disabled="true" title={(c === "rename" ? rename?.why : share?.why) || t("row.soon")} aria-description={(c === "rename" ? rename?.why : share?.why) || t("row.soon")} data-testid={`row-${c}`}>
                 <MenuIcon name={c === "rename" ? "pencil" : "link"} />
                 {t(c === "rename" ? "row.rename" : "row.share")}

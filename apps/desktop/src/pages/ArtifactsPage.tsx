@@ -1,20 +1,21 @@
 import { RemovalIntent } from "../runtime/removalIntent";
 import { MadeChanges, type ChangeNote, type ChangeState } from "./madeChanges";
 import { saveText } from "./saveFile";
-// Artifacts (item 83): the shop's pages shared by a link anyone with it can open. "Share a file as a link" takes an HTML or Markdown
-// file from this Mac; the person's links are listed newest first, each with Open, Copy link and Remove.
+// Library, which was called Artifacts until item 381b and still is in the code (item 83): the shop's pages shared by a link anyone
+// with it can open. "Share a file as a link" takes an HTML or Markdown file from this Mac; the person's links are listed newest
+// first, each with Open, Copy link and Remove.
 //
 // A link is public, so every publish is asked first, and so is every removal, which cannot be undone (src/runtime/artifactAsks.ts):
 // the ask shows exactly what will be published (the title, the kind, the size, and that anyone with the link can open it), is
 // settled once through approval-core, and only a yes reaches the runtime, which then publishes that ask's own page and nothing else.
-// While Settings › Artifacts is off, in Practice, with nobody signed in, or while the API says publishing is off, Share says why in
+// While Settings › Library is off, in Practice, with nobody signed in, or while the API says publishing is off, Share says why in
 // plain words and nothing is sent. `ArtifactsView` draws a given state so a test can draw each one; `ArtifactsPage` reads and acts.
 //
 // Share skills as a link (item 84) publishes a bundle of the person's own skills. They pick one or several from the skills Settings ›
 // MCP and Skills lists; the shell reads each folder (src-tauri/src/skill_links.rs); a file that is a link, binary, or holds a key
 // stops the publish and is named (a key never shown). Otherwise the ask shows every file with its size and each script marked, and
 // its Yes is held back until every file was opened or "I have looked at every file" is ticked (runtime/fileReview.ts). While Settings
-// › Artifacts › Allow sharing skills by link is off, or the API does not publish skills, the picker says why and reads nothing.
+// › Library › Allow sharing skills by link is off, or the API does not publish skills, the picker says why and reads nothing.
 //
 // What the team made (item 237q, MadeList.tsx) is listed above the links: every post, page, sheet and file of the workspace shown,
 // opened in a canvas beside the list. Its Share… opens the same publish ask with the item's own text, never a link by itself; in
@@ -55,7 +56,7 @@ import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
 import { SkillFiles } from "./SkillFiles";
-import { getStore, useStore, viewedShopName } from "../state/store";
+import { getStore, selectSidebarBots, useStore, viewedShopName } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { intentAfterFailure, reloadThenReport } from "../settings/SharingPage";
 import { blockedReason, kindText, madeText, ownSkillKey, ownSkills, planFromFile, planFromReads, sizeText, type ArtifactsState, type OwnSkill } from "./artifacts";
@@ -471,6 +472,8 @@ export function ArtifactsPage() {
   // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
   const [made, setMade] = useState<MadeState>({ kind: "reading" });
   const [chip, setChip] = useState<MadeChip>("all");
+  // whose work the list shows (item 381b); the workspace's, like the kind above, so both start afresh with another one
+  const [who, setWho] = useState<string | null>(null);
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [madeCopied, setMadeCopied] = useState(false);
   const [madeNote, setMadeNote] = useState<string | null>(null);
@@ -526,6 +529,7 @@ export function ArtifactsPage() {
     const l = loader.current;
     if (!l) return;
     setChip("all");
+    setWho(null);
     setOpenItem(null);
     setMadeNote(null);
     setMadeCopied(false);
@@ -1353,6 +1357,8 @@ export function ArtifactsPage() {
           <MadeView
             state={made}
             chip={chip}
+            who={who}
+            team={selectSidebarBots(storeState).map((b) => b.name)}
             open={openItem}
             nowMs={Date.now()}
             copied={madeCopied}
@@ -1362,6 +1368,15 @@ export function ArtifactsPage() {
             onChip={(c) => {
               copyGen.current += 1;
               setChip(c);
+            }}
+            onWho={(w) => {
+              copyGen.current += 1;
+              setWho(w);
+            }}
+            onShowAll={() => {
+              copyGen.current += 1;
+              setChip("all");
+              setWho(null);
             }}
             onOpen={(id) => {
               copyGen.current += 1;

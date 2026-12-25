@@ -339,6 +339,8 @@ describe("PromoPublishReview accessible UI and canvas heading guardrail (#1154)"
     const props: MadeViewProps = {
       state: { kind: "ready", shop: "shop-1", items: [POST_ITEM], next: null, missing: [], older: false, more: "idle", capped: false },
       chip: "all",
+      who: null,
+      team: [],
       open: POST_ITEM.id,
       nowMs: 1_700_000_100_000,
       copied: false,
@@ -346,6 +348,8 @@ describe("PromoPublishReview accessible UI and canvas heading guardrail (#1154)"
       canShare: true,
       nameOf: (b) => b,
       onChip: () => {},
+      onWho: () => {},
+      onShowAll: () => {},
       onOpen: () => {},
       onRetry: () => {},
       onMore: () => {},
@@ -434,6 +438,8 @@ describe("PromoPublishReview accessible UI and canvas heading guardrail (#1154)"
         <MadeView
           state={{ kind: "ready", shop: "shop-1", items: [POST_ITEM, postB], next: null, missing: [], older: false, more: "idle", capped: false }}
           chip="all"
+          who={null}
+          team={[]}
           open={openId}
           nowMs={1_700_000_100_000}
           copied={false}
@@ -441,6 +447,8 @@ describe("PromoPublishReview accessible UI and canvas heading guardrail (#1154)"
           canShare={true}
           nameOf={(b) => b}
           onChip={() => {}}
+          onWho={() => {}}
+          onShowAll={() => {}}
           onOpen={() => {}}
           onRetry={() => {}}
           onMore={() => {}}

@@ -51,7 +51,7 @@ describe("the app on its default runtime", () => {
     expect(html).toContain('data-testid="sidebar"');
     // The menu, top to bottom: the three links (item 323), then the team, Manut first (item 381a). Home is open, and New chat marks it.
     expect(text).toMatch(/New chat Search Needs you My team Manut .*Nam .*Pim .*Ton .*Kit /);
-    expect(text).toContain("More Code");
+    expect(text).toContain("Library More Code");
     expect(html).toMatch(/class="nav" aria-current="page"[^>]*data-testid="menu-new"/);
     expect(html.split('aria-current="page"').length - 1).toBe(1);
     // Nothing waits on the person yet, so Needs you has no count, and the new chat shows no Needs you or Working now (item 324).

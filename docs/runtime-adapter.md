@@ -1204,14 +1204,14 @@ a page of Settings, under Shop after People (`src/pages/ConsentPane.tsx`, `src/p
 - **Practice** answers the same two ops (`src/runtime/mock/consent.ts`): its own shop gave the consent nine days before Practice
   started. On the loopback bridge the Playwright suite uses, Settings has no Permission.
 
-## Artifacts: pages shared by a link
+## Library: pages shared by a link
 
 An HTML or Markdown page the shop's owner publishes as a link anyone with it can open (item 83; the routes are
-`docs/pilot-api.md`, "Artifact links"). The Artifacts page in the side menu (`src/pages/ArtifactsPage.tsx`, `artifacts.ts`) and
-Settings › Artifacts (`src/settings/ArtifactLinksPage.tsx`), with three ops (`src/runtime/artifacts.ts`) and the asks before each
-change (`src/runtime/artifactAsks.ts`).
+`docs/pilot-api.md`, "Artifact links"). Library in the side menu (`src/pages/ArtifactsPage.tsx`, `artifacts.ts`; the page was
+called Artifacts until item 381b, and the code keeps that name) and Settings › Library (`src/settings/ArtifactLinksPage.tsx`),
+with three ops (`src/runtime/artifacts.ts`) and the asks before each change (`src/runtime/artifactAsks.ts`).
 
-- **The switch.** Settings › Artifacts › Allow publishing public artifact links is off by default, saved on this computer
+- **The switch.** Settings › Library › Allow publishing public links is off by default, saved on this computer
   (`src/lib/artifactLinks.ts`). While it is off the page offers nothing and every op is refused `switched_off` before anything
   is sent, a read included. Links made before stay open until removed, which needs the switch on again. The API has its own
   switch and its own web address for links (`docs/turning-on.md`); the page says which one is missing.
@@ -1263,9 +1263,10 @@ change (`src/runtime/artifactAsks.ts`).
 ## What the team made
 
 Items 237q and 237q2 (the designs are at the top of `docs/decisions/237q-artifacts-all.md` and in
-`docs/decisions/237q2-artifacts-rest.md`). Above the links, the Artifacts page lists every post, page, sheet and file the team
+`docs/decisions/237q2-artifacts-rest.md`). Above the links, the Library page lists every post, page, sheet and file the team
 made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE` (50) at a time newest first, with a
 cursor the page passes back as it is; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
+Its two filters, who made it (item 381b) and its kind, choose among the items the page has read; the runtime is not asked again.
 Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the sample workspace). The connected runtime
 merges two sources (`runtime/http/made.ts`): the drafts its read of the workspace already holds (a post draft is a post, the daily
 summary a file; a reply's draft is not listed, nor the short draft a page or a price list job leaves naming what it kept) and the
@@ -1282,7 +1283,7 @@ draws that line (`shareSourceText`) before the owner confirms, ending item 1132a
 Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
 failed read is said, never shown as an empty list.
 
-For workspace owners, the Artifacts page reads up to `MAX_ARTIFACTS` (50) live links (`artifacts.list`) and marks each
+For workspace owners, the Library page reads up to `MAX_ARTIFACTS` (50) live links (`artifacts.list`) and marks each
 matching made item (`source.made === item.id`, `src/pages/madeLinks.ts`) with `"Shared · Anyone with the link"` (plus the
 link count when more than one, and `"Last known"` offline) inside the row's accessible name (item 1132b). Opening a shared
 item shows a Shared section listing each matching link's shared time and size, audience (`shr.anyone`), `"Until you stop it"`
@@ -1306,12 +1307,12 @@ ask no.
 
 ## Skills shared by a link
 
-Item 84 (the routes are `docs/pilot-api.md`, "Skill links"). Behind Settings › Artifacts › Allow sharing skills by link, off by
+Item 84 (the routes are `docs/pilot-api.md`, "Skill links"). Behind Settings › Library › Allow sharing skills by link, off by
 default and apart from the pages' switch (`src/lib/artifactLinks.ts`): while it is off no skill is read, published or fetched.
 The rules a bundle keeps are in three places that say the same thing: `apps/api/src/artifact-store.ts`,
 `src/runtime/skillBundle.ts` and `src-tauri/src/skill_links.rs`.
 
-- **Sharing.** The Artifacts page's Share skills as a link offers the person's own skills from Settings › MCP and Skills' list
+- **Sharing.** The Library page's Share skills as a link offers the person's own skills from Settings › MCP and Skills' list
   (`from: home`, by folder name). The shell reads each folder (`skill_bundle_read`) following no link: a link, a binary, an
   over-large or special file is named and stops the publish, and dot-files are left out and named. A file in which the key masker
   (`packages/mask-secrets`, through `src/lib/secrets.ts`) finds a key stops it too, named, never shown, and so does a skill an agent would act on by itself

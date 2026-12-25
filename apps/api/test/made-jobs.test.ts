@@ -18,10 +18,11 @@ import type { ChatRequest, ModelProvider } from "../src/model-provider";
 import type { DraftJSON } from "../src/task-object";
 import { tenantCall } from "../src/tenant-data";
 import { jobToRedo, runWorker, type WorkerJob, type WorkerMember } from "../src/workers";
+import { trustedTaskPut } from "./authenticated-fixtures";
 import { asSession, bindings, joinHelper, linkedOwner, setupShop, type Shop } from "./people-fixtures";
 
 // Item 237q3: the first member jobs that make a page or a sheet (made-jobs.ts, workers.ts, job-flow.ts `keepMade`;
-// docs/decisions/237q3-made-by-members.md). Pim's page and Ton's price list, each kept privately in the workspace's Artifacts
+// docs/decisions/237q3-made-by-members.md). Pim's page and Ton's price list, each kept privately in the workspace's Library
 // once per attempt, end to end in real workerd with a model provider that answers what each test says; every limit plus one;
 // a handler run twice keeping one item; two workspaces apart; and nothing private in a log. The global fetch answers 599, so
 // anything that tried to leave the Worker would fail the test that made it.
@@ -130,7 +131,7 @@ describe("the answer turned into what is kept, each limit plus one", () => {
   });
 });
 
-describe("Pim's page and Ton's price list, kept in Artifacts", () => {
+describe("Pim's page and Ton's price list, kept in the Library", () => {
   it("Pim's page is kept privately once, listed for the owner, with a short draft on the task naming it", async () => {
     const { shop, owner } = await workspace();
     const model = answering("# Opening hours\n\nEvery day, 10:00 to 20:00.");
@@ -143,7 +144,7 @@ describe("Pim's page and Ton's price list, kept in Artifacts", () => {
       body: { format: "markdown", text: "# Opening hours\n\nEvery day, 10:00 to 20:00." } });
     const draft = (result as { draft: DraftJSON }).draft;
     expect(draft).toMatchObject({ member: "pim", job: "page", about: { madeId: items[0]!.id },
-      text: "The page \"our opening hours\" is kept privately in Artifacts. Nothing was published or sent." });
+      text: "The page \"our opening hours\" is kept privately in the Library. Nothing was published or sent." });
     expect(draft.send).toBeUndefined();
     expect(model.requests[0]!.messages).toEqual([{ role: "user", content: "Write a page about: our opening hours" }]);
   });
@@ -222,6 +223,20 @@ describe("Pim's page and Ton's price list, kept in Artifacts", () => {
       const redo = await jobToRedo(flowEnv, shop.tenant, (ran as { taskId: string }).taskId, Date.now());
       expect(redo?.job).toEqual(job);
       expect(redo?.entry.job).toBe(job.kind);
+    }
+  });
+
+  it("does one again that was made while the Library was called Artifacts (item 381b), whose sentence still says so", async () => {
+    const { shop } = await workspace();
+    for (const [job, title, objective] of [
+      [{ kind: "page", topic: "hours, and booking" }, "A page", "Write a page about hours, and booking, kept privately in Artifacts."],
+      [{ kind: "price_sheet", topic: "candles" }, "A price list", "Make a price list of candles, kept privately in Artifacts."],
+    ] as const) {
+      const ran = await run(shop, job.kind === "page" ? "pim" : "ton", job, answering(job.kind === "page" ? "# Hours" : PRICES).provider);
+      const taskId = (ran as { taskId: string }).taskId;
+      expect((await trustedTaskPut(taskId, { id: taskId, title, objective, state: "draft", location: "cloud",
+        funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), tenantId: shop.tenant }, shop.tenant)).ok).toBe(true);
+      expect((await jobToRedo(flowEnv, shop.tenant, taskId, Date.now()))?.job).toEqual(job);
     }
   });
 });

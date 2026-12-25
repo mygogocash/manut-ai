@@ -6,7 +6,7 @@
 // `hooks`, a command run as it loads, any setting not on the harmless list), is named with its file and setting and cannot be
 // chosen; the shell refuses it again at the ask and before writing.
 //
-// Behind Settings › Artifacts › Allow sharing skills by link: while it is off nothing is read, fetched or written. The link must be
+// Behind Settings › Library › Allow sharing skills by link: while it is off nothing is read, fetched or written. The link must be
 // on the artifact origin the API names (read with the shop's links, `artifacts.list`), checked here and again by the shell before
 // anything is fetched. The shell keeps the bundle it fetched and writes only that, on a Yes settled through approval-core
 // (runtime/skillInstallAsks.ts), never over a skill the agent has, with no executable bit, running nothing.

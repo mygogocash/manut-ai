@@ -126,7 +126,7 @@ describe("Settings › Sharing", () => {
 
   it("says where to turn sharing on while both switches are off, and reads nothing", () => {
     const html = draw({ off: true, rows: null });
-    expect(words(html)).toContain("Sharing chats and artifacts by link is off. Turn it on in Settings › Artifacts.");
+    expect(words(html)).toContain("Sharing chats and files by link is off. Turn it on in Settings › Library.");
     expect(html).not.toContain('data-testid="sharing-list"');
   });
 

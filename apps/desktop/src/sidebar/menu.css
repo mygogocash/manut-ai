@@ -6,7 +6,7 @@
    otherwise lend the menu; each such line says so. The canvas's short token names map onto the desktop's (src/theme/tokens.css):
    --mut is --aui-muted. Lines that are the desktop's own rather than the canvas's say so.
 
-   The menu's width tracks the window grid's --side-w (default 196px, draggable 176px to 360px). */
+   The menu's width tracks the window grid's --side-w (default 260px, draggable 176px to 360px). */
 
 .sb {
   /* The canvas's root type (.r): the desktop's body text is 13px, and the canvas's screens are 14px. */

@@ -4,7 +4,7 @@
 // Delete… opens the removal ask naming the item with focus on Keep, Esc keeps it, and Delete takes only the sample off the list.
 // Nothing reaches an API path. What Connected sends is tested in src/runtime/http/madeKept.test.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { openMore } from "./start";
+import { openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -33,7 +33,7 @@ test.beforeEach(async ({ page }) => {
 /** The Artifacts page with the sample sheet open beside the list, by keyboard. */
 async function openSheet(page: Page) {
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   await expect(page.getByTestId("made-list")).toBeVisible();
   await page.locator('[data-testid="made-item"][data-kind="sheet"]').focus();
   await page.keyboard.press("Enter");

@@ -32,22 +32,22 @@ describe("the side menu's rows", () => {
 });
 
 describe("More's entries", () => {
-  it("are Artifacts, Customize, Activity, Automations and Machines", () => {
-    expect(MORE_ENTRIES).toEqual(["artifacts", "customize", "activity", "automations", "machines"]);
+  it("are Customize, Activity, Automations and Machines; what the team made has a row of its own, Library (item 381b)", () => {
+    expect(MORE_ENTRIES).toEqual(["customize", "activity", "automations", "machines"]);
     expect(moreEntries(false)).toEqual(MORE_ENTRIES);
   });
 
   it("leave out of a helper's menu Activity and Automations, which are the owner's pages alone", () => {
-    expect(moreEntries(true)).toEqual(["artifacts", "customize", "machines"]);
+    expect(moreEntries(true)).toEqual(["customize", "machines"]);
   });
 
   it("mark the entry whose page is open: Plugins is Customize's, and Machines is Settings' page", () => {
     const more = (view: Ui["view"], settingsPage = "general") => currentMore({ view, settingsPage });
-    for (const e of ["artifacts", "customize", "activity", "automations"] as const) expect(more(e), e).toBe(e);
+    for (const e of ["customize", "activity", "automations"] as const) expect(more(e), e).toBe(e);
     expect(more("plugins")).toBe("customize");
     expect(more("settings", "machines")).toBe("machines");
     expect(more("settings", "general")).toBeNull();
-    for (const v of ["home", "chat", "needs", "team", "code", "history"] as const) expect(more(v), v).toBeNull();
+    for (const v of ["home", "chat", "needs", "team", "code", "artifacts", "history"] as const) expect(more(v), v).toBeNull();
   });
 });
 
@@ -96,16 +96,16 @@ describe("the lit row", () => {
     expect(at("chat", "kit", "t2")).toBeNull();
   });
 
-  it("is the page's own row on Needs you and My team", () => {
-    for (const page of ["needs", "team"] as const) expect(at(page), page).toBe(page);
+  it("is the page's own row on Needs you, My team and Library", () => {
+    for (const page of ["needs", "team", "artifacts"] as const) expect(at(page), page).toBe(page);
   });
 
   it("is Code on the Code page, in a terminal session and on Tasks", () => {
     for (const view of ["code", "session", "tasks"] as const) expect(at(view), view).toBe("code");
   });
 
-  it("is More on Artifacts, Customize, Activity, Automations and Plugins, the pages its menu opens", () => {
-    for (const view of ["artifacts", "customize", "activity", "automations", "plugins"] as const) expect(at(view), view).toBe("more");
+  it("is More on Customize, Activity, Automations and Plugins, the pages its menu opens", () => {
+    for (const view of ["customize", "activity", "automations", "plugins"] as const) expect(at(view), view).toBe("more");
   });
 
   it("is none on History, which ⌘K's Search opens, and none in Settings", () => {

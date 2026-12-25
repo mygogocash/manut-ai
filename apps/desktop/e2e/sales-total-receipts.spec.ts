@@ -9,7 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { homeOpen, openMore } from "./start";
+import { homeOpen, openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOT_LIGHT = process.env.MANUT_UX1160_SHOT_LIGHT || "";
@@ -59,7 +59,7 @@ test.describe("UX D03 (#1160): Explain the sales total from the underlying recei
     await openPractice(page, { theme: "light", lang: "en" });
 
     // Open Artifacts -> open Ton's daily summary file ("Yesterday's invoice summary").
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await expect(page.getByTestId("made-list")).toBeVisible();
     await page.locator('[data-testid="made-item"][data-kind="file"]').first().click();
 
@@ -143,7 +143,7 @@ test.describe("UX D03 (#1160): Explain the sales total from the underlying recei
     await openPractice(page, { theme: "dark", lang: "ja" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await page.locator('[data-testid="made-item"][data-kind="file"]').first().click();
 
     // Collapse sidebar at 390px narrow phone width if open so the content column gets the full mobile width.

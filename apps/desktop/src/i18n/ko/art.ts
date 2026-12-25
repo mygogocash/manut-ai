@@ -55,7 +55,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.unreadable": "링크가 이 버전에서 읽을 수 없는 형식으로 왔어요.",
   "art.err.practice": "Manut AI가 워크스페이스에 연결되어야 공개 링크를 만들 수 있어요.",
   "art.err.askRefused": "그 요청은 더 이상 열려 있지 않아요. 파일을 다시 고르세요.",
-  // Settings › Artifacts: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
+  // Settings › Library: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
   "art.set.intro": "HTML과 Markdown 파일을 팀과 공유하고 공개 링크를 관리하세요.",
   "art.set.publish": "공개 결과물 링크 게시 허용",
   "art.set.publishHint": "HTML과 Markdown 파일을 URL만 있으면 누구나 열 수 있는 링크로 게시해요. 하나하나 먼저 물어봐요. 꺼져 있는 동안에는 아무것도 게시하거나 보내지 않으며, 이미 만든 링크는 삭제할 때까지 열려 있어요.",

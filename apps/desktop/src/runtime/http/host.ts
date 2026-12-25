@@ -2606,10 +2606,10 @@ export class HttpHost {
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
       ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
-      // at all while Settings › Artifacts is off (artifacts.ts).
+      // at all while Settings › Library is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),
       // A chat shared as a read-only link (gap-share-chat): only Buddy's conversations the API keeps, each link only after its ask
-      // settled with a yes, and nothing at all while Settings › Artifacts › Allow sharing chats by link is off (chatLinks.ts).
+      // settled with a yes, and nothing at all while Settings › Library › Allow sharing chats by link is off (chatLinks.ts).
       ...chatLinkHandlers(this.ownerLink(), (bot, thread) => (bot === TEAM ? this.chat.shareTarget(thread) : null)),
       // Manut's update feed (updates.ts, item 333a): the posts of the shop the switcher shows, with its own session.
       ...updateHandlers(this.ownerLink()),

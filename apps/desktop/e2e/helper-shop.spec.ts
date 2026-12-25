@@ -198,8 +198,9 @@ test("at Noi's, neither More nor Search offers Activity or Automations, Noi's pa
   await close();
 
   await helpAtNoi(page);
-  await page.getByTestId("menu-more").click();
   await expect(page.getByTestId("menu-artifacts")).toBeVisible();
+  await page.getByTestId("menu-more").click();
+  await expect(page.getByTestId("menu-customize")).toBeVisible();
   await expect(page.getByTestId("menu-activity")).toHaveCount(0);
   await expect(page.getByTestId("menu-automations")).toHaveCount(0);
   await page.keyboard.press("Escape");

@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { MADE_HELD_MAX, MADE_PAGE, type MadeItem, type MadeOps } from "../runtime/made";
-import { filterMade, latestEvent, MadeLoader, type MadeState } from "./made";
+import { filterMade, latestEvent, MadeLoader, makersOf, type MadeState } from "./made";
 
 type Answer = MadeOps["made.list"]["result"];
 
@@ -186,6 +186,38 @@ describe("the filter chips", () => {
     expect(filterMade(items, "all")).toHaveLength(3);
     expect(filterMade(items, "post").map((i) => i.id)).toEqual(["i1", "i3"]);
     expect(filterMade(items, "file")).toEqual([]);
+  });
+
+  it("show one person's work, and one kind of it (item 381b)", () => {
+    const items = [item(1, "post"), { ...item(2, "sheet"), who: "ton" }, item(3, "sheet"), { ...item(4, "post"), who: "ton" }];
+    expect(filterMade(items, "all", "ton").map((i) => i.id)).toEqual(["i2", "i4"]);
+    expect(filterMade(items, "sheet", "ton").map((i) => i.id)).toEqual(["i2"]);
+    // null is everyone, as it is when no one is named
+    expect(filterMade(items, "sheet", null).map((i) => i.id)).toEqual(["i2", "i3"]);
+    expect(filterMade(items, "all", "nam")).toEqual([]);
+  });
+});
+
+describe("who made what is listed (item 381b)", () => {
+  const by = (...who: string[]) => who.map((w, n) => ({ ...item(n + 1), who: w }));
+
+  it("names each maker once, in My team's order and not the list's", () => {
+    expect(makersOf(by("ton", "pim", "ton", "pim"), ["buddy", "pim", "nam", "ton"], null)).toEqual(["pim", "ton"]);
+  });
+
+  it("names someone who is off the team after the ones on it, newest work first, since what they made is still listed", () => {
+    expect(makersOf(by("gone", "pim", "left", "gone"), ["pim", "ton"], null)).toEqual(["pim", "gone", "left"]);
+  });
+
+  it("offers nobody while one person made all of it, or nothing is made: there is nothing to choose between", () => {
+    expect(makersOf(by("pim", "pim"), ["pim", "ton"], null)).toEqual([]);
+    expect(makersOf([], ["pim", "ton"], null)).toEqual([]);
+  });
+
+  it("keeps the person who is chosen, so the choice stays in view and can be undone once their last item is gone", () => {
+    expect(makersOf(by("pim", "pim"), ["pim", "ton"], "ton")).toEqual(["pim", "ton"]);
+    expect(makersOf(by("pim", "pim"), ["pim", "ton"], "pim")).toEqual(["pim"]);
+    expect(makersOf(by("pim", "ton"), ["pim", "ton"], "gone")).toEqual(["pim", "ton", "gone"]);
   });
 });
 

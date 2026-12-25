@@ -56,7 +56,10 @@ const harness = {
   openSettings: vi.fn<(page?: string) => void>(),
 };
 
+// the makers' faces read the whole store, which this one is not
+vi.mock("../ui", async (importOriginal) => ({ ...(await importOriginal<typeof import("../ui")>()), Avatar: () => null }));
 vi.mock("../state/store", () => ({
+  selectSidebarBots: () => harness.bots,
   useStore: () => ({
     shops: { current: harness.shop },
     bots: harness.bots,

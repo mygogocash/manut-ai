@@ -62,9 +62,9 @@ describe("the share card", () => {
   it("collapses to one line once settled, taken back, or out of time", () => {
     const line = (props: Partial<Parameters<typeof ShareCardView>[0]>) => text(draw(createElement(ShareCardView, { ask: ASK, ...props })));
     expect(line({ done: "yes", url: "https://links.example/a/x" })).toBe("✓Published “Menu”: https://links.example/a/x");
-    expect(line({ done: "yes", url: null })).toBe("✓Published “Menu” as a public link. It is on the Artifacts page.");
+    expect(line({ done: "yes", url: null })).toBe("✓Published “Menu” as a public link. It is on the Library page.");
     expect(line({ done: "yes", failed: "This shop has 50 links, the most it can hold. Remove one first." })).toBe("!Not published: This shop has 50 links, the most it can hold. Remove one first.");
-    expect(line({ done: "unknown" })).toBe("!Publishing outcome unknown. Check the Artifacts page before trying again.");
+    expect(line({ done: "unknown" })).toBe("!Publishing outcome unknown. Check the Library page before trying again.");
     expect(line({ done: "no" })).toBe("–Not published: you said no to “Menu”.");
     expect(line({ done: "gone", why: "expired" })).toBe("–Not published: nobody answered in time.");
     expect(line({ done: "gone", why: "moved_on" })).toBe("–Not published: the chat moved on before it was answered.");

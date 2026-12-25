@@ -121,7 +121,7 @@ const MENU_ICON: Record<MenuRow, IconName> = {
   needs: "inbox",
   team: "users",
   code: "code",
-  artifacts: "panels",
+  artifacts: "folder",
   customize: "sliders",
   history: "clock",
 };
@@ -137,10 +137,13 @@ const MENU_WORDS: Record<MenuRow, Key> = {
   history: "menu.history",
 };
 
+/** What finds Library besides its name (item 381b): the name it had until then, which other AI apps use too, and its page's title. */
+const libraryWords = (): string[] => ["Artifacts", t("made.title")];
+
 /** "Go to": every page of the side menu and of its More, then every Settings page, by the names the app already shows. History,
  *  which the sidebar no longer lists (item 323), is one of them. */
 export function goRows(c: PaletteCtx): Row[] {
-  const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
+  const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), ...(row === "artifacts" ? { keywords: libraryWords() } : {}), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
   // More's two pages that are not menu pages, named as More names them and found by their pages' own titles too
   const more: Row[] = [
     ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "clock" as const, run: () => c.openActivity!() }] : []),

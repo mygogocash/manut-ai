@@ -268,9 +268,9 @@ describe("Mission Control", () => {
   it("logs a page Pim kept as a post and a price list Ton kept as money (item 237q3)", async () => {
     const { req } = await opened({ tasks: [
       workerTaskJson({ id: "worker-task-page", member: "pim", job: "page", title: "A page", claimedAt: T0 + 60_000,
-        draft: "The page \"hours\" is kept privately in Artifacts. Nothing was published or sent." }),
+        draft: "The page \"hours\" is kept privately in the Library. Nothing was published or sent." }),
       workerTaskJson({ id: "worker-task-prices", member: "ton", job: "price_sheet", title: "A price list", claimedAt: T0 + 70_000,
-        draft: "The price list \"candles\" is kept privately in Artifacts. Nothing was published or sent." }),
+        draft: "The price list \"candles\" is kept privately in the Library. Nothing was published or sent." }),
     ] });
     const { events } = await req("activity.list", {});
     expect(events.map((e: { id: string; kind: string; text: { private: boolean } }) => [e.id, e.kind, e.text.private])).toEqual([

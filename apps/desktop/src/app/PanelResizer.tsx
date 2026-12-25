@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { SIDE_DEFAULT } from "../sidebar/sideState";
 import { clampPanel, panelKind, readPanelWidths, savePanelWidth, shownPanelWidth, widthToKeep, type PanelKind } from "./panelWidth";
 import { t } from "../i18n";
 
@@ -17,7 +18,7 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
   // `asked`: the width the pointer's travel has asked for since the press, before the limits (null until it moves)
   const start = useRef<{ x: number; w: number; kind: PanelKind; asked: number | null } | null>(null);
   const kind = panelKind(tab);
-  const sideW = () => el("sidebar")?.getBoundingClientRect().width ?? 196;
+  const sideW = () => el("sidebar")?.getBoundingClientRect().width ?? SIDE_DEFAULT;
   const fit = (w: number) => clampPanel(w, window.innerWidth, sideW());
   const saved = widths[kind];
   // maximised: everything right of the sidebar, and no handle; restoring goes back to the tab's own width

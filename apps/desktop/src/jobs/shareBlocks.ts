@@ -188,11 +188,11 @@ export function heardText(h: ShareHeard): string {
   const file = h.path ? `"${h.path}"` : "the file";
   switch (h.kind) {
     case "published":
-      return `${SHARE_ANSWER} The owner said yes: ${file} is published as a public link${h.url ? `: ${h.url}` : " (it has no web address yet; the owner sees it on the Artifacts page)"}. Anyone with the link can open it until the owner removes it on the Artifacts page. Tell the owner the link if it helps.`;
+      return `${SHARE_ANSWER} The owner said yes: ${file} is published as a public link${h.url ? `: ${h.url}` : " (it has no web address yet; the owner sees it on the Library page)"}. Anyone with the link can open it until the owner removes it on the Library page. Tell the owner the link if it helps.`;
     case "failed":
       return `${SHARE_ANSWER} The owner said yes to sharing ${file}, but publishing failed (${h.why}). Nothing was published. Tell the owner; do not ask again unless they ask you to.`;
     case "unknown":
-      return `${SHARE_ANSWER} The owner said yes to sharing ${file}, but the publishing outcome is unknown. Tell the owner to check the Artifacts page before asking again.`;
+      return `${SHARE_ANSWER} The owner said yes to sharing ${file}, but the publishing outcome is unknown. Tell the owner to check the Library page before asking again.`;
     case "no":
       return `${SHARE_ANSWER} The owner said no to sharing ${file}. Nothing was published. Do not ask again unless the owner asks you to.`;
     case "expired":

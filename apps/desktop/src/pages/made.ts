@@ -146,7 +146,20 @@ function held(items: readonly MadeItem[], r: Answer): { items: MadeItem[]; next:
 /** The filter chips: all, or one kind. */
 export type MadeChip = "all" | MadeKind;
 
-export const filterMade = (items: readonly MadeItem[], chip: MadeChip): MadeItem[] => (chip === "all" ? [...items] : items.filter((i) => i.kind === chip));
+/** The items of one kind, or of every kind, that one person made, or everyone (`who` null, item 381b). */
+export const filterMade = (items: readonly MadeItem[], chip: MadeChip, who: string | null = null): MadeItem[] =>
+  items.filter((i) => (chip === "all" || i.kind === chip) && (who === null || i.who === who));
+
+/** The people the filter offers (item 381b): whoever made something in the list as far as it is read, each once, in My team's order, then
+ *  those who are no longer on the team, newest work first, since what they made is still listed. Nobody while one person made all of it:
+ *  there is nothing to choose between. Whoever is chosen is always among them, or the choice would be out of view, with no way back, once
+ *  their last item is gone. */
+export function makersOf(items: readonly MadeItem[], team: readonly string[], chosen: string | null): string[] {
+  const made = new Set(items.map((i) => i.who));
+  if (chosen !== null) made.add(chosen);
+  if (made.size < 2 && chosen === null) return [];
+  return [...new Set([...team.filter((bot) => made.has(bot)), ...made])];
+}
 
 /** What the list's one live region says: each event is a line of text or null, listed in the order that settles a tie (a failed read
  *  before a copy's outcome). The event that changed most recently is said, so a Copy that fails or works after a Show more that failed

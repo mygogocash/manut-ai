@@ -18,7 +18,7 @@ export const history: Record<keyof typeof en, string> = {
   "history.res.band": "聊天产生的结果",
   "history.res.cardLabel": "结果链接：{title}",
   "history.res.kind.draft": "草稿",
-  "history.res.kind.artifact": "产物",
+  "history.res.kind.artifact": "成果",
   "history.res.kind.build": "构建",
   "history.res.kind.outcome": "结果",
   "history.res.owner": "负责人：{owner}",
