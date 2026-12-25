@@ -547,7 +547,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
 
 /// What a failed write step's report means for the form, in place of the general words. The API settles a write from the code
 /// (`NOTHING_SUBMITTED` in apps/api/src/browser-writes.ts). Older outposts could report `submit_refused` after pressing,
-/// so its general words describe only the refusal. `not_run` and `navigation_refused` also keep their general words.
+/// so a write's entry treats it as unknown; its general words stay unchanged for other contexts. `not_run` and `navigation_refused` also keep their general words.
 /// Since the outpost tells the page's frames from the page, `origin_not_allowed` on a write means the page or a frame went elsewhere once it was
 /// pressed (before it, the outpost says `navigation_refused`).
 const WRITE_REPORT_REASONS: Readonly<Record<string, string>> = {
@@ -558,6 +558,7 @@ const WRITE_REPORT_REASONS: Readonly<Record<string, string>> = {
   origin_not_allowed: "The page or one of its frames went off the page's site. It is not known whether the site took the form.",
   timed_out: "The step took too long. It is not known whether the site took the form.",
   browser_error: "The browser stopped part way. It is not known whether the site took the form.",
+  submit_refused: "The site refused the form, or an older outpost reported it after pressing. It is not known whether the site took the form.",
   submit_refused_after_press: "The site kept the form with an error after it was pressed. It is not known whether the site took the form.",
 };
 

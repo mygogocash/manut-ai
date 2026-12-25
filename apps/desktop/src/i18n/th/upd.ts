@@ -3,6 +3,7 @@ import type { upd as en } from "../en/upd";
 export const upd: Record<keyof typeof en, string> = {
   "upd.tip": "ติดตั้ง Manut AI {version} แล้วรีสตาร์ต",
   "upd.retry": "ลองอัปเดตอีกครั้ง",
+  "upd.dismiss": "ปิด",
   "upd.to": "อัปเดตเป็น {version}",
   "upd.failed": "อัปเดตไม่สำเร็จ",
   "upd.restarting": "กำลังรีสตาร์ต…",

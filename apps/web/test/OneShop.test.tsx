@@ -534,6 +534,49 @@ describe("the approvals waiting, one row each", () => {
     ]);
   });
 
+  it("prefers expiresAt from the API when present and handles actions without replyText or approvalUrl", async () => {
+    // Wire-level privacy (item 332b): GET /v1/admin/pilot/actions omits replyText and approvalUrl and sends expiresAt directly.
+    const wireAction: ReplyAction = {
+      taskId: "k",
+      actionId: "a-wire",
+      messageId: "m",
+      state: "proposed",
+      proposedAt: OLDER,
+      expiresAt: "2026-12-05T08:30:00.000Z",
+      ownerCard: SENT,
+    };
+    show(reads({ listActions: vi.fn(async () => [wireAction]) }), { shop: LINKED });
+    await settled();
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 15:30", "Card sent to Fon on LINE at 13:55."],
+    ]);
+  });
+
+  it("falls back to proposedAt + 24 hours without crashing when expiresAt is empty or malformed", async () => {
+    const emptyExpiry: ReplyAction = {
+      taskId: "k",
+      actionId: "a-empty-exp",
+      messageId: "m1",
+      state: "proposed",
+      proposedAt: OLDER,
+      expiresAt: "",
+    };
+    const invalidExpiry: ReplyAction = {
+      taskId: "k",
+      actionId: "a-bad-exp",
+      messageId: "m2",
+      state: "proposed",
+      proposedAt: NEWER,
+      expiresAt: "not-a-date",
+    };
+    show(reads({ listActions: vi.fn(async () => [emptyExpiry, invalidExpiry]) }), { shop: LINKED });
+    await settled();
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "No card was sent to Fon on LINE.", "Send the card"],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
+  });
+
   it("draws no customer's name, no words of a reply and no approval link, even when the API sends them beside each reply", async () => {
     const { container } = show(reads({
       listActions: vi.fn(async () => [leaky(waiting(OLDER, FAILED)), leaky(waiting(NEWER)), leaky(reply("confirmed", OLDER))]),

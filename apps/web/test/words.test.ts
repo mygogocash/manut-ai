@@ -1298,8 +1298,8 @@ describe("the audit log's words for a browser write, from the ask to how it sett
     const report = (outcome: string, reason: string) => entry({ actor: outpost, action: "browser_step.reported",
       subject: { ...write, stepId: "st1", outpostId: "o1" }, outcome, reason });
     const read = (reason: string) => auditReasonText(reason, report("failed", reason));
-    // Older reports can use submit_refused even after a press, so the words leave that open.
-    expect(read("submit_refused")).toBe("The site would not take the form as it was typed.");
+    // Older reports can use submit_refused even after a press, so a write's words leave acceptance unknown.
+    expect(read("submit_refused")).toBe("The site refused the form, or an older outpost reported it after pressing. It is not known whether the site took the form.");
     expect(read("not_run")).toBe("The outpost did not run the step, so nothing was submitted.");
     expect(read("navigation_refused")).toBe(auditReasonText("navigation_refused"));
     expect(read("navigation_refused")).toMatch(/nothing was submitted\.$/);

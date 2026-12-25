@@ -251,8 +251,9 @@ function practiceFlags(): FeatureFlags {
     stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
-type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
+type FakeAction = Omit<ReplyAction, "approvalUrl" | "replyText"> & {
   tenant: string;
+  replyText: string;
   token: string;
   expiresAt: string;
   outcome: Outcome;
@@ -1361,6 +1362,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
             replyText: a.replyText,
             state: a.state,
             proposedAt: a.proposedAt,
+            expiresAt: a.expiresAt,
             approvalUrl: linkOf(a),
           };
           if (a.decidedAt) action.decidedAt = a.decidedAt;
@@ -1978,7 +1980,13 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         };
         state.routines.push(routine);
         if (createId !== undefined) {
-          state.createIds = [...(state.createIds ?? []), { id: createId, routineId: routine.id, fingerprint }].slice(-32);
+          // Retain create-ID mappings for all live routines so an older live routine cannot be duplicated after 32
+          // later creations and removals; bound only the history kept for removed routines.
+          const liveIds = new Set(state.routines.map((candidate) => candidate.id));
+          const nextIds = [...(state.createIds ?? []), { id: createId, routineId: routine.id, fingerprint }];
+          const liveEntries = nextIds.filter((entry) => liveIds.has(entry.routineId));
+          const removedEntries = nextIds.filter((entry) => !liveIds.has(entry.routineId)).slice(-32);
+          state.createIds = [...liveEntries, ...removedEntries];
         }
         audit(tenant, PRACTICE_OPERATOR, "routine.created", { routineId: routine.id });
         return routineView(routine, state.team, null, nowMs);

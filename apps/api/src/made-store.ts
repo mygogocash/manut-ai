@@ -575,7 +575,8 @@ function acceptDraft(kv: SyncKvStorage, tenant: string, body: Record<string, unk
   }
   const existing = kv.get<StoredPromoDraft>(keys.draft(tenant, id));
   const revNum = Number(draftRevision);
-  if (existing && revNum < existing.draftRevision) {
+  if (existing && (revNum < existing.draftRevision ||
+      (revNum === existing.draftRevision && (existing.text !== text || existing.imageVersion !== imageVersion)))) {
     return { status: 409, body: { error: "changed", currentDraftRevision: existing.draftRevision } };
   }
   const changed = !existing || existing.text !== text || existing.imageVersion !== imageVersion || existing.draftRevision !== revNum;
@@ -655,7 +656,14 @@ function revisePublish(kv: SyncKvStorage, tenant: string, owner: string, body: R
     return { status: 410, body: { error: "approval_expired" } };
   }
   const revNum = Number(draftRevision);
-  if (revNum < detail.draftRevision) {
+  if (revNum < detail.draftRevision ||
+      (revNum === detail.draftRevision && (detail.text !== text || detail.imageVersion !== imageVersion))) {
+    return { status: 409, body: { error: "changed", currentRevision: stored.record.request.revision } };
+  }
+  // Reject stale or conflicting edits against the latest accepted private draft before revising approvals or overwriting it.
+  const existingDraft = kv.get<StoredPromoDraft>(keys.draft(tenant, detail.madeId));
+  if (existingDraft && (revNum < existingDraft.draftRevision ||
+      (revNum === existingDraft.draftRevision && (existingDraft.text !== text || existingDraft.imageVersion !== imageVersion)))) {
     return { status: 409, body: { error: "changed", currentRevision: stored.record.request.revision } };
   }
   const nextDetail: PublishAskDetail = { ...detail, text, imageVersion, draftRevision: revNum };

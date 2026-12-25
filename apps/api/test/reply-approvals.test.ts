@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
 import type { ApprovalView } from "../src/pilot";
 import type { ActionProposalJSON } from "../src/task-object";
+import { tenantCall } from "../src/tenant-data";
 import { adminFetch, trustedTaskPut } from "./authenticated-fixtures";
 
 // The pilot's replies on approval-core (docs/pilot-api.md, "Security rules"), through the real Worker and objects:
@@ -102,9 +103,11 @@ async function customerWrites(shop: Shop, text: string): Promise<string> {
   const delivered = await call(`/v1/inbound/line/${shop.connectionId}`, { method: "POST",
     headers: { "content-type": "application/json", "x-line-signature": await lineSign(raw) }, body: raw });
   expect(delivered.status).toBe(200);
-  const listed = await admin<{ messages: { id: string; text: string }[] }>("GET",
-    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
-  return listed.body.messages.find((message) => message.text === text)!.id;
+  const listedRes = await tenantCall(bindings, shop.tenant,
+    `/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+  expect(listedRes.status).toBe(200);
+  const listed = (await listedRes.json()) as { messages: { id: string; text: string }[] };
+  return listed.messages.find((message) => message.text === text)!.id;
 }
 
 type Reply = { taskId: string; actionId: string; approvalUrl: string; expiresAt: string; token: string };

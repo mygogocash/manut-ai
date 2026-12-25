@@ -38,8 +38,8 @@ export function healthOf(view: RoutinesView | null): Health {
 /// What telling whether a reply waits needs of it: its state and when it was proposed.
 type Waits = Pick<ReplyAction, "state" | "proposedAt">;
 
-/// When a reply's approval link stops working: 24 hours after the reply was proposed (`APPROVAL_LINK_TTL_MS`), as an ISO time. The
-/// API sets its own time a moment before it records the reply as proposed, so this can be that moment late, never early.
+/// Fallback expiry when an older API answer or fixture omits `expiresAt`: 24 hours after the reply was proposed
+/// (`APPROVAL_LINK_TTL_MS`), as an ISO time. Live answers carry `expiresAt` directly and `WaitingReplies` prefers it.
 export function linkEndsAt(proposedAt: string): string {
   return new Date(Date.parse(proposedAt) + APPROVAL_LINK_TTL_MS).toISOString();
 }

@@ -202,9 +202,11 @@ async function customerWrites(shop: Shop, text: string): Promise<string> {
   const delivered = await call(`/v1/inbound/line/${shop.connectionId}`, { method: "POST",
     headers: { "content-type": "application/json", "x-line-signature": await lineSign(raw) }, body: raw });
   expect(delivered.status).toBe(200);
-  const listed = await admin<{ messages: { id: string; text: string }[] }>("GET",
-    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
-  return listed.body.messages.find((message) => message.text === text)!.id;
+  const listedRes = await tenantCall(bindings, shop.tenant,
+    `/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+  expect(listedRes.status).toBe(200);
+  const listed = (await listedRes.json()) as { messages: { id: string; text: string }[] };
+  return listed.messages.find((message) => message.text === text)!.id;
 }
 
 export type Reply = { taskId: string; actionId: string; token: string };

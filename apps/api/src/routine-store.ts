@@ -119,6 +119,9 @@ export type StoredRoutine = {
   pausedReason?: RoutinePausedReason;
   /// Optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126).
   createId?: string;
+  /// Monotonic counter incremented on every pause (including repeated pauses) so an in-flight resume waiting on clock
+  /// setup cannot reactivate a routine after a later pause completed. Absent reads as 0.
+  pauseRev?: number;
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
@@ -539,27 +542,6 @@ function changed(kv: SyncKvStorage, tenant: string, state: RoutineState, routine
   return ok({ routine, team: state.team, lastRun: recentRuns[0] ?? null, recentRuns });
 }
 
-/// A change to one routine: the routine named by `routineId`, changed by `change`, which answers the new routine, a
-/// refusal when the change cannot happen (for example resuming a routine whose member is off the team), or the same
-/// object when nothing changed (then nothing is written and nothing is logged).
-function changeRoutine(action: "routine.paused" | "routine.resumed",
-  change: (routine: StoredRoutine, state: RoutineState) => StoredRoutine | Answer): Write {
-  return (kv, tenant, body, actor) => {
-    if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
-    const state = readState(kv, tenant);
-    const index = state.routines.findIndex((routine) => routine.id === body.routineId);
-    const before = state.routines[index];
-    if (!before) return refuse(404, "not_found");
-    const after = change(before, state);
-    if ("status" in after) return after;
-    if (after === before) return changed(kv, tenant, state, before);
-    state.routines[index] = after;
-    kv.put(keys.state(tenant), state);
-    audit(kv, tenant, actor, { action, subject: { routineId: after.id }, outcome: "ok" });
-    return changed(kv, tenant, state, after);
-  };
-}
-
 /// A removal step for the owner the Worker named: the shop's own owner session, or a linked owner whose session still works,
 /// checked inside the same transaction as the approval or the removal, so a session ended in between cannot slip through
 /// (as memory-store.ts and artifact-store.ts check theirs).
@@ -693,18 +675,44 @@ const WRITES: Readonly<Record<string, Write>> = {
     return changed(kv, tenant, state, routine);
   },
 
-  "POST /routines/pause": changeRoutine("routine.paused", (routine) => {
-    if (routine.paused) return routine;
-    const { pausedReason: _cleared, ...rest } = routine;
-    return { ...rest, paused: true };
-  }),
-  "POST /routines/resume": changeRoutine("routine.resumed", (routine, state) => {
+  "POST /routines/pause": (kv, tenant, body, actor) => {
+    if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === body.routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    const wasPaused = before.paused;
+    const { pausedReason: _cleared, ...rest } = before;
+    // Always advance `pauseRev` so even a pause on an already-paused routine invalidates any in-flight resume.
+    const after: StoredRoutine = { ...rest, paused: true, pauseRev: (before.pauseRev ?? 0) + 1 };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    if (!wasPaused) audit(kv, tenant, actor, { action: "routine.paused", subject: { routineId: after.id }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
+  "POST /routines/resume": (kv, tenant, body, actor) => {
+    if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
+    if (body.expectedPauseRev !== undefined &&
+        (typeof body.expectedPauseRev !== "number" || !Number.isSafeInteger(body.expectedPauseRev) || body.expectedPauseRev < 0)) {
+      return refuse(400, "invalid_request");
+    }
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === body.routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
     // A routine whose member is not on the team stays off until that member is added back (item 365).
-    if (!memberOn(state.team, routine.member)) return refuse(409, "member_off");
-    if (!routine.paused) return routine;
-    const { pausedReason: _cleared, ...rest } = routine;
-    return { ...rest, paused: false };
-  }),
+    if (!memberOn(state.team, before.member)) return refuse(409, "member_off");
+    if (body.expectedPauseRev !== undefined && (before.pauseRev ?? 0) !== body.expectedPauseRev) {
+      return refuse(409, "changed");
+    }
+    if (!before.paused) return changed(kv, tenant, state, before);
+    const { pausedReason: _cleared, ...rest } = before;
+    const after: StoredRoutine = { ...rest, paused: false };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "routine.resumed", subject: { routineId: after.id }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
 
   /// `{ routineId, role, grantedBy, nowMs }`: the owner turns on night order-status replies without asking on one reply
   /// routine (item 237j). approval-core's `grantAllowance` decides it, so a helper (`role`), a routine that does not reply

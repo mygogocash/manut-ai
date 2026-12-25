@@ -82,9 +82,12 @@ test("Settings lists the chats other programs may reach, off until it is turned 
   await call(page, "tm-2", "list_chats");
   await expect.poll(async () => (await replies(page)).length).toBe(2);
   expect((await replies(page))[1].text.split("\n")[0]).toMatch(/^1\. Print the receipt in Thai \(Codex, (working|idle|waiting on the person)\)$/);
-  // the list is kept on this Mac: a reload reads it back (the stand-in shell's switch is not kept, as the shell's file is)
+  // The list is kept on this Mac: a reload reads it back (the stand-in shell's switch is not kept, as the shell's file is).
+  // Reloading from Settings restores the Codex lane that stood behind the window instead of falling back to member chat (item 326b).
   await page.reload();
-  await chatOpen(page);
+  await startDone(page);
+  await expect(page.getByTestId("session-chat")).toBeVisible();
+  await expect(page.getByTestId("nav-settings")).toBeVisible();
   await settingsFromMenu(page);
   await page.getByTestId("settings-nav-mcp").click();
   await page.getByTestId("tm-switch").getByRole("radio", { name: "On" }).click();

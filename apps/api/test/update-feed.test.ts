@@ -4,7 +4,7 @@ import type { Env } from "../src/index";
 import { standInProvider } from "../src/model-provider";
 import { PAUSED_REMINDER_MS, routineStateKey } from "../src/routine-store";
 import { nightOf, nightReplyKey, type RoutineView } from "../src/routines";
-import { tenantCall, tenantStub } from "../src/tenant-data";
+import { tenantCall, tenantExport, tenantStub } from "../src/tenant-data";
 import { dayCounts, MAX_POSTS, type UpdateDraft, type UpdatePost } from "../src/update-store";
 import { runWorker } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
@@ -275,9 +275,10 @@ describe("the store", () => {
   it("goes out with the shop's export and is gone after its wipe", async () => {
     const { shop } = await ownedShop();
     await post(shop.tenant, jobDone(Date.now(), "worker-task-x"));
-    const whole = await admin<{ updates: UpdatePost[] }>("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
-    expect(whole.status).toBe(200);
-    expect(whole.body.updates).toEqual([expect.objectContaining({ kind: "job.done", params: { taskId: "worker-task-x" } })]);
+    const wholeRes = await tenantExport(bindings, shop.tenant);
+    expect(wholeRes.status).toBe(200);
+    const whole = (await wholeRes.json()) as { updates: UpdatePost[] };
+    expect(whole.updates).toEqual([expect.objectContaining({ kind: "job.done", params: { taskId: "worker-task-x" } })]);
     const wiped = await tenantCall(bindings, shop.tenant, "/tenant-wipe", { method: "POST",
       headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) });
     expect(wiped.status).toBe(200);

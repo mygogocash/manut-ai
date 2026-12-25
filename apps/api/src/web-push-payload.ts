@@ -34,29 +34,40 @@ const MAX_WORKSPACE_PUSH_COUNT = 99;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
-/// Checks that `plaintext` is either an empty relay nudge or the exact count-only workspace payload
-/// `{"v":1,"k":"workspace","n":<1..99>}` with no extra properties or free-form text (RT-11, UX X03 #1127).
-export function isMinimalPushPayload(plaintext: Uint8Array): boolean {
-  if (plaintext.byteLength === 0) return true;
-  if (plaintext.byteLength > MAX_MINIMAL_PAYLOAD_BYTES) return false;
+/// Validates `plaintext` and returns the canonical bytes to seal: empty bytes for a relay nudge, or canonical
+/// `{"v":1,"k":"workspace","n":<1..99>}` bytes reconstructed from the validated fields so duplicate JSON keys such as
+/// `{"v":1,"k":"workspace","n":"private text","n":1}` can never slip private text past `JSON.parse` (RT-11, UX X03 #1127).
+function canonicalMinimalPushPayload(plaintext: Uint8Array): Uint8Array | null {
+  if (plaintext.byteLength === 0) return plaintext;
+  if (plaintext.byteLength > MAX_MINIMAL_PAYLOAD_BYTES) return null;
   let text: string;
   try {
     text = decoder.decode(plaintext);
   } catch {
-    return false;
+    return null;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return false;
+    return null;
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  if (keys.join(",") !== "k,n,v" || record.v !== 1 || record.k !== "workspace") return false;
+  if (keys.join(",") !== "k,n,v" || record.v !== 1 || record.k !== "workspace") return null;
   const count = record.n;
-  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_WORKSPACE_PUSH_COUNT;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_WORKSPACE_PUSH_COUNT) return null;
+  const canonical = JSON.stringify({ v: 1, k: "workspace", n: count });
+  // Reject non-canonical encodings (including duplicate properties that JSON.parse silently overwrites).
+  if (text !== canonical) return null;
+  return encoder.encode(canonical);
+}
+
+/// Checks that `plaintext` is either an empty relay nudge or the exact canonical count-only workspace payload
+/// `{"v":1,"k":"workspace","n":<1..99>}` with no extra properties, duplicate keys, or free-form text (RT-11, UX X03 #1127).
+export function isMinimalPushPayload(plaintext: Uint8Array): boolean {
+  return canonicalMinimalPushPayload(plaintext) !== null;
 }
 
 /// Builds the canonical minimal UTF-8 workspace push payload carrying only the schema version, marker, and clamped count.
@@ -128,7 +139,9 @@ export async function contentKeys(sharedSecret: Uint8Array, auth: Uint8Array, ua
 /// `plaintext` sealed for the browser whose keys are `keys`, as the body of one `aes128gcm` push, or null when the keys
 /// cannot be used, the plaintext is not a minimal count-only nudge, or it is too long for one record.
 export async function encryptPayload(keys: PushKeys, plaintext: Uint8Array): Promise<Uint8Array | null> {
-  if (!pushKeysOk(keys) || plaintext.byteLength > MAX_PLAINTEXT || !isMinimalPushPayload(plaintext)) return null;
+  if (!pushKeysOk(keys) || plaintext.byteLength > MAX_PLAINTEXT) return null;
+  const canonical = canonicalMinimalPushPayload(plaintext);
+  if (canonical === null) return null;
   try {
     const uaPublic = base64UrlDecode(keys.p256dh);
     const auth = base64UrlDecode(keys.auth);
@@ -140,7 +153,7 @@ export async function encryptPayload(keys: PushKeys, plaintext: Uint8Array): Pro
     const { cek, nonce } = await contentKeys(shared, auth, uaPublic, asPublic, salt);
     const key = await crypto.subtle.importKey("raw", bytes(cek), "AES-GCM", false, ["encrypt"]);
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: bytes(nonce) }, key,
-      bytes(concat(plaintext, new Uint8Array([2])))));
+      bytes(concat(canonical, new Uint8Array([2])))));
     const header = new Uint8Array(21);
     header.set(salt, 0);
     new DataView(header.buffer).setUint32(16, RECORD_SIZE);

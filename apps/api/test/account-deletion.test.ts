@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountHash, MAX_TRIES, REVOKE, type AccountDeletionRecord } from "../src/account-store";
 import worker from "../src/index";
 import type { PilotDeletionRecord } from "../src/pilot-store";
+import { tenantExport } from "../src/tenant-data";
 import {
   admin,
   appleIdentity,
@@ -293,11 +294,12 @@ async function shopConfirmation(tenant: string): Promise<Confirmation | null> {
 /// The shop is whole: on the console's list, and its export answers with its record and its LINE connection.
 async function expectWhole(shop: Shop): Promise<void> {
   expect(await listedShops()).toContain(shop.tenant);
-  const exported = await admin<{ pilot: { shop: { name: string; lineConnectionId?: string } | null };
-    connections: unknown[] }>("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`);
-  expect(exported.status).toBe(200);
-  expect(exported.body.pilot.shop).toMatchObject({ name: shop.name, lineConnectionId: shop.connectionId });
-  expect(exported.body.connections).toHaveLength(1);
+  const exportedRes = await tenantExport(bindings, shop.tenant);
+  expect(exportedRes.status).toBe(200);
+  const exported = (await exportedRes.json()) as { pilot: { shop: { name: string; lineConnectionId?: string } | null };
+    connections: unknown[] };
+  expect(exported.pilot.shop).toMatchObject({ name: shop.name, lineConnectionId: shop.connectionId });
+  expect(exported.connections).toHaveLength(1);
 }
 
 function unlink(tenant: string) {
@@ -364,9 +366,9 @@ describe("an owner", () => {
 
     // The shop is gone as the operator's deletion leaves it: off the list, its data deleted, its export says when.
     expect(await listedShops()).not.toContain(shop.tenant);
-    const exported = await admin("GET", `/v1/admin/pilot/export?tenant=${encodeURIComponent(shop.tenant)}`);
-    expect(exported.status).toBe(404);
-    expect(exported.body.error).toBe("tenant_deleted");
+    const exportedRes = await tenantExport(bindings, shop.tenant);
+    expect(exportedRes.status).toBe(404);
+    expect((await exportedRes.json()) as { error: string }).toMatchObject({ error: "tenant_deleted" });
     // Its deletion record says the owner asked, by their linked account's id, and the confirmation is the owner's yes.
     const record = await shopDeletion(shop.tenant);
     expect(record).toMatchObject({ tenant: shop.tenant, name: shop.name, deletedBy: null, askedBy: owner.accountId });

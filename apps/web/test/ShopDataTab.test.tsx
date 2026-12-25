@@ -4,7 +4,7 @@ import { ApiError, isAwaitingOwner, type DeletedShop, type PilotApi } from "../s
 import { createFakeApi } from "../src/api/fake";
 import { OpsConsole } from "../src/ops/OpsConsole";
 import { readOperatorKey } from "../src/ops/operatorKey";
-import { captureDownloads, deferred, renderWithApi } from "./helpers";
+import { deferred, renderWithApi } from "./helpers";
 
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 /// The time part depends on whether the test runs on the shop's 23 November, so both forms are accepted. Willow Tutoring
@@ -42,43 +42,17 @@ function typeNameAndSend(form: HTMLElement, shop = "Northlight Studio"): void {
   fireEvent.click(within(form).getByRole("button", { name: last }));
 }
 
-describe("exporting a workspace's data", () => {
-  it("downloads the fake's export as one JSON file named after the workspace and the date", async () => {
+describe("exporting a workspace's data is retired from the operator console", () => {
+  it("shows no export button, never calls exportShop, and directs the owner to Settings › Privacy & data", async () => {
     const api = fakeApi();
     const exportShop = vi.spyOn(api, "exportShop");
-    const { blobs, downloads } = captureDownloads();
     const panel = await openShopData(api);
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Export workspace data" }));
-
-    expect((await within(panel).findByRole("status")).textContent).toBe(
-      "Exported as northlight-studio-export-2026-11-23.json. It holds customer messages, so give it only to Fon.",
-    );
-    expect(exportShop).toHaveBeenCalledWith("shop_northlight");
-    expect(downloads).toEqual([
-      { name: "northlight-studio-export-2026-11-23.json", href: "blob:https://web.test/download-1", attached: true },
-    ]);
-    expect(blobs).toHaveLength(1);
-    expect(blobs[0]!.type).toBe("application/json");
-    // Saved whole and as the API sent it: the same JSON, neither reshaped nor re-indented.
-    const text = await blobs[0]!.text();
-    const answer = await api.exportShop("shop_northlight");
-    expect(text).toBe(JSON.stringify(answer));
-    expect(JSON.parse(text)).toEqual(answer);
-  });
-
-  it("says so when the export fails, and downloads nothing", async () => {
-    const api = fakeApi();
-    vi.spyOn(api, "exportShop").mockRejectedValueOnce(new ApiError(0, "network"));
-    const { downloads } = captureDownloads();
-    const panel = await openShopData(api);
-
-    fireEvent.click(within(panel).getByRole("button", { name: "Export workspace data" }));
-
-    expect((await within(panel).findByRole("alert")).textContent).toBe(
-      "Could not reach the API. Check the connection and try again.",
-    );
-    expect(downloads).toEqual([]);
+    expect(within(panel).queryByRole("button", { name: /export/i })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Delete this workspace" })).toBeTruthy();
+    expect(panel.textContent).toContain("Settings › Privacy & data");
+    expect(panel.textContent).toContain("customer messages and files");
+    expect(exportShop).not.toHaveBeenCalled();
   });
 });
 

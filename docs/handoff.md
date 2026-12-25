@@ -4,6 +4,18 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (24 Dec 2026): Phase 3 product, privacy (`332b`) and settings (`326b`) calls complete
+
+Newer than every section below; where they differ, this one holds.
+
+- **CodeRabbit automatic PR reviews re-enabled (`reviews.auto_review.enabled: true`)** on 24 Dec 2026 at the owner's request (`docs/decisions/2026-12-22-turbo-pipeline.md`); consolidated local CLI audits of `pre-turbo-wave-1...origin/alpha` run with free included slots only.
+
+- **Owner-approved Phase 3 calls recorded in `docs/decisions/2026-12-24-owner-answers.md`**, both code PRs cross-reviewed by Gemini safety/UX reviewers, CI-green, merged into `alpha` (`212cbaf14`), and worktrees/branches removed:
+  - **#1293 (`326b`, `#1004`, merge `c4a56bfe3`, CI `51588556830`):** Restart from Settings restores the session or Home behind the window (`resumeBoot.ts`, matching `App.tsx:135`); failed update installs/relaunches stay sticky until retried, dismissed (`upd.dismiss` across all 5 locales), channel-switched, or superseded by a newer release; `UpdateButton` binds its confirm dialog to the offered version; confirmed `#478` `putTheme`/`setLook`/`setTheme` storage-refusal contract (`docs/decisions/326b-settings-window-calls.md`).
+  - **#1294 (`332b`, `#1008`, merge `212cbaf14`, CI `51591345006`):** Retired `GET /v1/admin/pilot/messages` and `GET /v1/admin/pilot/export` (`410` behind `adminGate`'s `403`); stripped `replyText`/`approvalUrl` (added real `expiresAt`) on `GET /v1/admin/pilot/actions`, omitted `draft.text` on `GET /v1/admin/workers/drafts`, redacted customer and `notUsed` facts on `GET /v1/admin/memory` and operator write echoes, blanked `passedOn[].note` on `GET /v1/admin/people`, blanked `notUsed`/customer answers on `GET /v1/admin/questions` and `POST /v1/admin/questions/answer`, enforced atomic fail-closed `403 customer_fact_owner_only` on operator customer-fact mutations and matching `remember`, guarded `WaitingReplies.tsx` `expiresAt` parsing, and removed the export button from `/ops` `ShopDataTab.tsx` (`docs/decisions/332b-console-api-privacy.md`).
+  - **Policy calls closed without code changes:** `304e` (`#1002`, Option A keep Connected Buddy chat on `/v1/chat/messages`), `258c` (`#998`, keep Remove from list list-only), `239b` (`#997`, keep strict approval expiries while paused), `205e` (`#988`, decline timed terminal key reveal), `237p2` (`#993`, keep opt-in posture without unsolicited nightly LINE cards).
+- **Still owner/hardware/credential-gated:** `305d` (cap agreed at 2,000 satang, waits on launch date and prod vars), `331e` (default-off "Include details" agreed, waits on prod `chatLinks`/`WEB_ORIGIN`, legal text, download URL, Apple universal links), `181`/`198` (release/nightly signing keys), `243` (Apple Developer / APNs), `183`/`184`/`191`/`193`/`283` to `288`/`290` to `292`/`237y`/`237z`/`260c`.
+
 ## Now (23 Dec 2026, late): `211b`, `233b`, Full Thai (`65`/`334` + `350` Thai/Morning Brief), and Rust Session Core (`218`/`219`) complete
 
 Newer than every section below; where they differ, this one holds.

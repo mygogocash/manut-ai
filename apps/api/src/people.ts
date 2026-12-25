@@ -339,8 +339,15 @@ function awayView(state: PeopleState, names: Record<string, string>, nowMs: numb
 /// pending one with its link to copy), the cover, the notes helpers passed on, and the helpers who were removed, by
 /// name, so what they did can still be read with their name. The owner's account is shown by its link's id, never by
 /// the subject it signs in as. On the owner's own route (`authority` present), `owner.identity` carries the owner's
-/// verified email when known so the invite form can warn live against self-invites (item 359b); admin views omit it.
-async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleView, authority?: OwnerAuthority) {
+/// verified email when known so the invite form can warn live against self-invites (item 359b); admin views omit it and
+/// pass `{ redactNotes: true }` so helper pass-on notes never leave the server to the console.
+async function peopleList(
+  env: PeopleEnv,
+  shop: PilotShopRecord,
+  view: PeopleView,
+  authority?: OwnerAuthority,
+  options: { redactNotes?: boolean } = {},
+) {
   const { state, names, devices, ownerAccount } = view;
   const nowMs = Date.now();
   const invites = await Promise.all(state.invites.map(async (invite) => {
@@ -376,8 +383,15 @@ async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleVie
     }),
     invites,
     away: awayView(state, names, nowMs),
-    passedOn: state.passedOn.map((passed) => ({ requestId: passed.requestId, kind: passed.kind, by: passed.by,
-      name: names[passed.by] ?? "", note: passed.note, at: iso(passed.at) })),
+    passedOn: state.passedOn.map((passed) => ({
+      requestId: passed.requestId,
+      kind: passed.kind,
+      by: passed.by,
+      name: names[passed.by] ?? "",
+      // Operator views blank helper pass-on notes because those notes frequently quote customer requests.
+      note: options.redactNotes ? "" : passed.note,
+      at: iso(passed.at),
+    })),
     removed: state.removed.map((id) => ({ id, name: names[id] ?? "" })),
   };
 }
@@ -713,7 +727,7 @@ async function operatorRoute(request: Request, url: URL, env: PeopleEnv, ctx: Ex
       const shop = await readShop(env, tenant);
       if (!shop) return json({ error: "shop_not_found" }, 404);
       const view = await readPeople(env, tenant);
-      return view ? json(await peopleList(env, shop, view)) : json({ error: "people_unavailable" }, 503);
+      return view ? json(await peopleList(env, shop, view, undefined, { redactNotes: true })) : json({ error: "people_unavailable" }, 503);
     }
     const change = request.method === "POST" && url.pathname.startsWith("/v1/admin/people/")
       ? changeAt(url.pathname.slice("/v1/admin/people/".length)) : null;
