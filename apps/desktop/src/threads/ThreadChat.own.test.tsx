@@ -136,7 +136,8 @@ describe("a file with a message in a chat of its own (item 383c4a)", () => {
     await vi.waitFor(() => expect(sent("chat.send")).toHaveLength(1));
     expect(sent("chat.attach")).toEqual([expect.objectContaining({ bot: "buddy", kind: "file", name: "prices.csv" })]);
     expect(sent("chat.send")).toEqual([{ bot: "buddy", session: CHAT, text: "What is rice today?", files: ["file-1"] }]);
-    expect(at("attach-chips")).toBeNull();
+    // its chip goes once the message is taken, a moment after it was asked for
+    await vi.waitFor(() => expect(at("attach-chips")).toBeNull());
   });
 
   it("is offered in any member's chat in Practice, before it is known what answers there", async () => {
