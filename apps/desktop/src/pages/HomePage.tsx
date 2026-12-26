@@ -2,14 +2,13 @@
 // docs/design/redesign/flows/chat.md, "Start a new chat"): the page the menu's New chat row and ⌘N open, and the place the app
 // starts. One column: a greeting by the part of the day and the person's name (the page's h1), which runs on into one or two
 // sentences of what the team is doing and what needs the person (HomeNews.tsx, item 382a), one box, whose first chip says who
-// gets it (item 382b), and a few starters. Under them, only while there is something to show: the drafts kept for later, the asks
-// waiting on the person with Approve where Home may settle one, who is working now, and recent work. Its rules are in home.ts; this
-// file draws them.
+// gets it (item 382b), and a few starters. Under them, only while there is something to show: the drafts kept for later, what waits
+// for the person and who is at work now (HomeLists.tsx, item 382c), and recent work. Its rules are in home.ts; this file draws them.
 //
 // Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
 // names the model as a chat's does. The side menu has the ways to the other pages and the workspace's name; a person who helps
 // still reads whose shop they are in, under the greeting.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Banner, EmptyState } from "@manut/ui-kit";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
@@ -24,84 +23,23 @@ import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { memberName } from "../lib/lead";
-import { askFrom, getStore, isSessionChat, selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type Actions, type AppState, type Ask } from "../state/store";
-import { ALLOW_LABEL, settleApproval } from "../chat/cards/respond";
-import { askDisplay, type Display } from "../windows/askDisplay";
-import { useAskDisplays } from "../windows/useAskDisplay";
+import { getStore, selectSidebarBots, useStore, viewedShopName } from "../state/store";
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
 import { rememberHomeFocus } from "./homeFocus";
+import { HomeLists, useRecentWork } from "./HomeLists";
 import { HomeNews } from "./HomeNews";
-import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
-import { SessionFace } from "../sessions/SessionFace";
 import { can } from "../runtime";
 import { setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
-import { Avatar } from "../ui";
 import { useMacKit } from "./macKit";
-import { useJobList, type JobList } from "./jobList";
+import { useJobList } from "./jobList";
 import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
-import {
-  askLines,
-  canApproveHere,
-  elapsed,
-  actClass,
-  HOME_BOX,
-  homeAsks,
-  recipientOf,
-  recipients,
-  settledAsks,
-  startedHere,
-  startersOf,
-  type Started,
-  workingMembers,
-  type DoneHere,
-  type RecipientKey,
-} from "./home";
+import { HOME_BOX, recipientOf, recipients, startedHere, startersOf, type RecipientKey, type Started } from "./home";
 import { Icon } from "../ui/icons";
-
-/** One ask as its Needs you row shows it. */
-export interface HomeAskRow {
-  key: string;
-  /** the ask in its card's words: an approval's title, or the question */
-  title: string;
-  /** the exact action an approval names (its command), as its card shows it; null for a question */
-  action: string | null;
-  /** the action is shown whole, as its card shows it: a browser write's sentence, never cut or scrolled away */
-  whole?: boolean;
-  /** who asks: the member's name, or a terminal session's folder and agent */
-  who: string;
-  /** the shop the ask comes from, when the runtime shows several */
-  shop?: string;
-  /** how long it has waited ("now", "3m") */
-  age: string;
-  face: ReactNode;
-  /** approved from Home: the settled line's words ("Allowed once"); null while it waits */
-  settled: string | null;
-  /** offered only where Home may settle the ask itself (home.ts `canApproveHere`) */
-  approve?: () => void;
-  /** opens the ask's chat with its card in view and focused, as the Needs you page does */
-  look: () => void;
-  /** an Approve is on its way */
-  busy?: boolean;
-  /** why the last Approve was not taken */
-  error?: string | null;
-}
-
-/** One member at work as its Working now row shows it. */
-export interface WorkingRow {
-  name: string;
-  displayName: string;
-  description: string;
-  /** what the running turn says it is doing, or the title of the job that runs; "" when neither says anything */
-  status: string;
-  /** how long that turn has run ("38s"), when the member's main chat has one */
-  elapsed: string | null;
-  open: () => void;
-}
 
 export interface HomeViewProps {
   /** The page's h1: the part of the day and the person's name (greeting.ts), worked out when the screen opens, so it does
@@ -135,23 +73,13 @@ export interface HomeViewProps {
   onStarter: (words: string) => void;
   /** The drafts kept for later (HomeDrafts.tsx), under the starters; it draws nothing while there are none. */
   drafts?: ReactNode;
-  asks: HomeAskRow[];
-  /** every open ask, as the menu counts them */
-  waiting: number;
-  onSeeAll: () => void;
-  working: WorkingRow[];
-  onSeeTeam: () => void;
-  /** the newest jobs the runtime has, each opening its page; the part is not drawn without any */
+  /** What waits for the person and who is at work now (HomeLists.tsx), under the drafts; each is there only while it has something to show. */
+  lists?: ReactNode;
+  /** the newest jobs that the lists over it do not have, each opening its page; the part is not drawn without any */
   recent?: RecentRow[];
   onSeeHistory?: () => void;
-  /** The shop shown, when the person only helps there: one quiet line under the greeting says whose shop it is, and who is
-   *  working is left out (the team is the owner's, and a helper's session is not told). */
+  /** The shop shown, when the person only helps there: one quiet line under the greeting says whose shop it is. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
-}
-
-/** The canvas's settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
-function TickGlyph() {
-  return <Icon name="check" />;
 }
 
 export function HomeView(p: HomeViewProps) {
@@ -181,7 +109,7 @@ export function HomeView(p: HomeViewProps) {
             {/* The greeting is the heading and the news a paragraph, drawn as one running text. The news comes and goes, so its room is kept
                 (home.css) and the box under it stays where the hand is. */}
             <div className="nc-say" data-room={p.news !== undefined && !p.helped ? "true" : undefined}>
-              <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
+              <h1 id="page-home-title" className="nc-hi" tabIndex={-1} data-testid="nc-greeting">
                 {p.greeting}
               </h1>
               {p.news}
@@ -227,101 +155,7 @@ export function HomeView(p: HomeViewProps) {
             )}
           </div>
           {p.drafts}
-
-          {/* The asks waiting on the person, only while one does, with Approve where Home may settle it (item 95). */}
-          {p.asks.length > 0 && (
-            <section className="part" aria-labelledby="home-needs-h" data-testid="home-needs">
-            <div className="band">
-              <h2 id="home-needs-h">{t("menu.needs")}</h2>
-              {p.waiting > 0 ? (
-                <button type="button" className="lk" onClick={p.onSeeAll} data-testid="home-see-all">
-                  {t("home.seeAll", { n: p.waiting })}
-                </button>
-              ) : (
-                <span>{t("home.nothingWaiting")}</span>
-              )}
-            </div>
-            <ul className="rows">
-              {p.asks.map((r, i) =>
-                r.settled !== null ? (
-                  <li key={r.key} className="rowl" data-ask data-testid="home-settled">
-                    <span className="tag ok">
-                      <TickGlyph />
-                      {r.settled}
-                    </span>
-                    <span className="grow">
-                      {r.action ? (
-                        <code className={actClass(r.action, r.whole)}>{r.action}</code>
-                      ) : (
-                        <span className="l2">
-                          <AskLine text={r.title} />
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                ) : (
-                  <li key={r.key} className="rowl" data-ask data-testid="home-need">
-                    {r.face}
-                    <span className="grow">
-                      <span className="l1" id={`home-need-${i}`}>
-                        <AskLine text={r.title} />
-                      </span>
-                      {r.action && <code className={actClass(r.action, r.whole)}>{r.action}</code>}
-                      <span className="l2">{[r.who, r.shop, r.age].filter(Boolean).join(" · ")}</span>
-                    </span>
-                    {/* Approve sends the card's Allow once through the card's own path (respond.ts), and only where
-                        the card would show nothing more than this row does. */}
-                    {r.approve && (
-                      <button type="button" className="btn dark" aria-describedby={`home-need-${i}`} disabled={r.busy} onClick={r.approve} data-testid="home-approve">
-                        {t("home.approve")}
-                      </button>
-                    )}
-                    <button type="button" className="btn" aria-describedby={`home-need-${i}`} onClick={r.look} data-testid="home-look">
-                      {t("home.look")}
-                    </button>
-                    {r.error && (
-                      <span className="err" role="alert">
-                        {t("card.notSent", { error: r.error })}
-                      </span>
-                    )}
-                  </li>
-                ),
-              )}
-            </ul>
-          </section>
-          )}
-
-          {/* Who is working now, only while someone is, and never for a helper (the team is the owner's). */}
-          {!p.helped && p.working.length > 0 && (
-            <section className="part" aria-labelledby="home-working-h" data-testid="home-working">
-              <div className="band">
-                <h2 id="home-working-h">{t("home.working")}</h2>
-                <button type="button" className="lk" onClick={p.onSeeTeam} data-testid="home-see-team">
-                  {t("home.seeTeam")}
-                </button>
-              </div>
-              <ul className="rows">
-                {p.working.map((w) => (
-                  <li key={w.name}>
-                    <button type="button" className="rowl" onClick={w.open} data-testid="home-worker">
-                      <Avatar bot={w.name} size={32} state="work" />
-                      <span className="grow">
-                        <span className="l1">{w.displayName}</span>
-                        {w.description && <span className="l2">{w.description}</span>}
-                      </span>
-                      {/* The turn's own words, not the canvas's rolling working words: those are made up, these are
-                          what the member is doing. */}
-                      <span className="think">
-                        <span className="dotst run" aria-hidden="true" />
-                        <span>{w.status || t("thread.st.running")}</span>
-                        {w.elapsed && <span className="when">{w.elapsed}</span>}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          {p.lists}
 
           {/* The flow's Empty: a new workspace has no Recent work row. */}
           {p.recent && p.recent.length > 0 && (
@@ -343,68 +177,8 @@ export function HomeView(p: HomeViewProps) {
   );
 }
 
-/** An Approve on its way, or why the last one was not taken, by row key. */
-export interface RowState {
-  busy: boolean;
-  error: string | null;
-}
-
-const askKey = (a: Pick<Ask, "bot" | "item">) => `${a.bot}:${a.item.id}`;
-
-/** The Needs you rows for the store's open asks and the ones approved here (`done`), each with Look first, and with
- *  Approve where Home may settle the ask itself; Approve hands the ask to `onApprove`. A lane shown in a window of its own has
- *  its ask's buttons there (`display`, windows/askDisplay.ts): its row stays, as the one summary of the ask, with Look first and
- *  no Approve. */
-export function needsYouRows(
-  s: AppState & Actions,
-  done: readonly DoneHere[],
-  rows: Readonly<Record<string, RowState>>,
-  nowMs: number,
-  onApprove: (a: Ask) => void,
-  display: (chat: string) => Display = askDisplay,
-): HomeAskRow[] {
-  return homeAsks(selectAsks(s), settledAsks(s.chats, done)).map((a) => {
-    const key = askKey(a);
-    const { title, action, whole } = askLines(a.item);
-    const state = rows[key];
-    const resolved = a.item.kind === "approval" ? a.item.resolved : undefined;
-    return {
-      key,
-      title,
-      action,
-      ...(whole ? { whole: true } : {}),
-      who: askFrom(s, a.bot),
-      ...(a.item.kind === "approval" && a.item.shop ? { shop: shopName(s, a.item.shop) } : {}),
-      age: age(a.ts, nowMs),
-      face: isSessionChat(a.bot) ? <SessionFace chatKey={a.bot} size={32} /> : <Avatar bot={a.bot} size={32} live />,
-      settled: a.settled && resolved ? t(ALLOW_LABEL[resolved]) : null,
-      ...(!a.settled && display(a.bot) === "main" && canApproveHere(a.item) ? { approve: () => onApprove(a) } : {}),
-      look: () => void s.jumpToAsk(a.bot, a.item.id),
-      busy: state?.busy ?? false,
-      error: state?.error ?? null,
-    };
-  });
-}
-
-/** The Working now rows: the listed members at work, each opening that member's chat, which is their page. `list` is the runtime's jobs
- *  and how the read of them stands (jobList.ts). `live` is false while the connection is gone or a kept copy is on show: who works at this
- *  moment is not known then, so nobody is listed (item 381a). */
-export function workingRows(s: AppState & Actions, nowMs: number, list?: Pick<JobList, "jobs" | "read">, live = true): WorkingRow[] {
-  if (!live) return [];
-  return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s), s.shops.current, list?.jobs, list?.read).map((w) => ({
-    name: w.name,
-    displayName: w.displayName,
-    description: w.description,
-    status: w.status,
-    elapsed: w.since === null ? null : elapsed(w.since, nowMs),
-    open: () => void s.selectBot(w.name),
-  }));
-}
-
 export function HomePage() {
   const s = useStore();
-  // an ask whose lane moved to another window loses Approve here, and gets it back when the lane returns
-  useAskDisplays();
   const listed = selectSidebarBots(s);
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
@@ -435,15 +209,11 @@ export function HomePage() {
     if (started && !startedShown) setStarted(null);
   }, [started, startedShown]);
   const after = useAfterSend();
-  const [done, setDone] = useState<DoneHere[]>([]);
-  const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
-  const inFlight = useRef(new Set<string>());
-  const asks = selectAsks(s);
-  // Ages and working times move on while something waits or works.
-  const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
+  // The drafts' ages move on while the page is open.
+  const now = useNow(true, 60_000);
   const jobList = useJobList();
-  const jobs = jobList.jobs;
   const helped = helpedShop(s.shops);
+  const recent = useRecentWork({ lead: home, list: jobList, helping: !!helped });
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
   // The name is read as it stands, so a name the first-run setup takes shows at once.
   const [hour] = useState(() => new Date().getHours());
@@ -462,19 +232,6 @@ export function HomePage() {
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
-
-  const approve = async (a: Ask) => {
-    const key = askKey(a);
-    // One answer per ask: a second press while the first is on its way does nothing, as on the card.
-    if (inFlight.current.has(key)) return;
-    inFlight.current.add(key);
-    setRowStates((cur) => ({ ...cur, [key]: { busy: true, error: null } }));
-    // The card's own Allow once, through the card's own path: there is one way an approval is settled.
-    const error = await settleApproval(getStore(), a.bot, a.item, "once", undefined, { from: "home" });
-    inFlight.current.delete(key);
-    setRowStates((cur) => ({ ...cur, [key]: { busy: false, error } }));
-    if (!error) setDone((cur) => [...cur, { bot: a.bot, id: a.item.id }]);
-  };
 
   return (
     <HomeView
@@ -519,16 +276,9 @@ export function HomePage() {
       starters={startersOf(to, { hello: hello ? helloStarters(s.ui.shop) : null, character: homeActiveChar?.soul.starterPrompts ?? [] })}
       // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
-      asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}
-      waiting={asks.length}
-      onSeeAll={() => {
-        rememberHomeFocus(currentShopId, "home-see-all");
-        s.openPage("needs");
-      }}
-      working={workingRows(s, now, jobList, !offline && !conn.trouble)}
-      onSeeTeam={() => s.openPage("team")}
+      lists={s.shops.switching === null && <HomeLists lead={home} list={jobList} helping={!!helped} />}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
-      recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
+      recent={recentRows(recent, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => {
         rememberHomeFocus(currentShopId, "home-see-history");
         s.openPage("history");

@@ -51,9 +51,8 @@ describe("at Noi Photography, where the person helps Noi", () => {
     expect(words(menu)).toContain("Noi Photography");
     const home = renderToString(<HomePage />);
     expect(words(home)).toContain("Helping Noi at Noi Photography");
-    // the new chat (item 324) has no Working now for a helper: the team is Noi's, and the part is not drawn at all
+    // Home has no At work now for a helper: the team is Noi's, and the part is not drawn at all
     expect(has(home, "home-working")).toBe(false);
-    expect(has(home, "home-idle")).toBe(false);
     // no count of routines the helper may not see
     expect(has(home, "home-automations")).toBe(false);
   });

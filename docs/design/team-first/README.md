@@ -194,10 +194,13 @@ message in code lettering, and a main button that says Approve.
   chose (`MacKit`). Test: connected to a team without Kit, choosing Kit still starts work on this Mac. Two things are not
   as the canvas draws them. Manut's line says "Ask anything", and the starters carry no faces, because Manut does not hand
   work out yet; both change with 383c (`docs/decisions/382b-one-box.md`).
-- **382c. Needs you, then At work now,** under the box: a row for each thing that waits and for each member at work,
-  with what they are doing this moment and Watch. Home's own Approve goes: today it takes a yes while part of a long
-  reply is still out of sight, in a box that scrolls (`pages/HomePage.tsx:451`, `pages/home.css:353`). A row opens the
-  card, where all of it is shown first. Test: with a long reply waiting, nothing on Home sends it.
+- **382c. Needs you, then At work now,** under the box. Built on 26 Dec (`pages/HomeLists.tsx`): a row for each of the
+  three things that have waited longest, and for each member at work, with what they are doing this moment and Watch.
+  Home's own Approve is gone: it took a yes while part of a long reply was still out of sight, in a box that scrolled. A
+  row opens the card, where all of it is shown first. Test: with a long reply waiting, nothing on Home sends it. Two
+  things are not as the canvas draws them. Recent work stays under the lists, as the last thing on the page, with only
+  what neither list has. And Watch opens the job, or the chat the work goes on in, until there is a desk to open (384a)
+  (`docs/decisions/382c-needs-and-now.md`).
 - **382d. The quiet parts.** The connection line is hidden while all is well and unchanged when anything is wrong
   (`chat/RouteStatusBar.tsx:121`). It keeps announcing changes to screen readers. In Practice it also carries a cost
   note, which moves into the menu that picks the AI. That menu's button says "Any AI" and carries no maker's mark; Auto

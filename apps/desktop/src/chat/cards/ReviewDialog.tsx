@@ -38,7 +38,7 @@ import { Icon } from "../../ui/icons";
 import { canChange } from "./AskChange";
 import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
-import { langOf } from "./teamAsk";
+import { kindText, langOf } from "./teamAsk";
 
 const REVIEWABLE_KINDS: ReadonlySet<string> = new Set([
   "reply",
@@ -57,21 +57,6 @@ export function canOpenReviewDialog(item: ApprovalItem): boolean {
   if (item.approvalKind && REVIEWABLE_KINDS.has(item.approvalKind)) return true;
   if (item.shop && item.approvalKind !== "command" && !item.tool) return true;
   return false;
-}
-
-function sourceLabel(item: ApprovalItem): string {
-  switch (item.approvalKind) {
-    case "reply":
-    case "message":
-      return t("card.review.sourceReply");
-    case "money":
-    case "payment_confirmation":
-      return t("card.review.sourceMoney");
-    case "public_post":
-      return t("card.review.sourcePost");
-    default:
-      return item.words !== undefined ? t("card.review.sourceReply") : t("card.review.sourceAction");
-  }
 }
 
 function effectLabel(item: ApprovalItem): string {
@@ -508,7 +493,7 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
           )}
           <div className="rv-row">
             <dt>{t("card.review.source")}</dt>
-            <dd data-testid="review-source">{sourceLabel(shown)}</dd>
+            <dd data-testid="review-source">{kindText(shown) ?? t("card.review.sourceAction")}</dd>
           </div>
           <div className="rv-row">
             <dt>{t("card.review.effect")}</dt>

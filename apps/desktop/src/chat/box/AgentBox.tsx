@@ -6,8 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentBox, Bot } from "../../lib/protocol";
 import { getSessions, useSessions } from "../../sessions/sessions";
 import type { Member } from "./context";
-import { folderKey, selectAsks, useStore, type Actions, type AppState, type BoxChange } from "../../state/store";
-import { asksOf, memberStatus, type MemberStatus } from "../../pages/team";
+import { folderKey, useStore, type Actions, type AppState, type BoxChange } from "../../state/store";
+import { statusIn, type MemberStatus } from "../../pages/team";
 import { pauseStep } from "../../pages/pause";
 import { listText, t, type Key } from "../../i18n";
 import { modeLabel, skipsEveryAsk } from "../../sessions/controls";
@@ -34,12 +34,9 @@ export function useAgentBox(bot: string | null, thread?: string | null): AgentBo
 export const teammates = (bots: readonly Bot[], self: string, state?: (b: Bot) => MemberStatus): Member[] =>
   bots.filter((b) => b.name !== self).map((b) => ({ name: b.name, label: b.display_name, ...(state ? { state: state(b) } : {}) }));
 
-/** Each member's status as the Team page reads it (pages/team.ts `memberStatus`): paused first, then needs you, not connected, working,
+/** Each member's status as the Team page reads it (pages/team.ts `statusIn`): paused first, then needs you, not connected, working,
  *  could not finish, idle. */
-export const stateOf = (s: AppState): ((b: Bot) => MemberStatus) => {
-  const asks = selectAsks(s);
-  return (b) => memberStatus(b, s.chats[b.name], asksOf(asks, b.name, s.shops.current).length);
-};
+export const stateOf = (s: AppState): ((b: Bot) => MemberStatus) => (b) => statusIn(s, b);
 
 /** Resume everyone, for the `@` list's offer on a paused member: the Team page's own call, so it is the same step with the same result.
  *  Null once it is taken; else the words for why it was not. The person chose it by pressing it, and it sends, posts, pays and deletes

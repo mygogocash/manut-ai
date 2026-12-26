@@ -780,12 +780,12 @@ describe("asks a person answered that the dial was never given (item 212)", () =
 
   it("counts an answer from any surface, the phone's included", async () => {
     const s = await session();
-    for (const [n, from] of (["card", "home", "notification", "phone", "window"] as const).entries()) {
+    for (const [n, from] of (["card", "notification", "phone", "window"] as const).entries()) {
       await replayed(s, `f${n}`, "pnpm test");
       s.emit({ event: "session.live" });
       expect(await settleApproval(s.store, s.key, { id: `approval-f${n}`, request_id: `f${n}` }, "once", from === "phone" ? "device-1" : undefined, { from })).toBeNull();
     }
-    expect(counted).toEqual(["allow", "allow", "allow", "allow", "allow"]);
+    expect(counted).toEqual(["allow", "allow", "allow", "allow"]);
   });
 
   it("counts nothing for an ask the dial was given, whoever answers it: a live ask is read as it arrives", async () => {

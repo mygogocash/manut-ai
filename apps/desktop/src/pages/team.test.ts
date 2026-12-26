@@ -1,7 +1,9 @@
 // The Team page's status word for each member, decided from what the store already holds.
 import { describe, expect, it } from "vitest";
-import { asksOf, memberActions, memberStatus } from "./team";
-import type { Ask, Chat } from "../state/store";
+import { asksOf, memberActions, memberStatus, statusIn, turnOf } from "./team";
+import type { Bot } from "../lib/protocol";
+import type { AppState, Ask, Chat } from "../state/store";
+import type { ThreadRow } from "../threads/types";
 
 const bot = (over: { status?: "online" | "offline" | "starting"; running?: boolean; paused?: boolean } = {}) => ({
   status: over.status ?? "online",
@@ -114,6 +116,57 @@ describe("a member's status", () => {
     expect(memberStatus(bot(), undefined, 0)).toBe("idle");
     expect(memberStatus(bot(), chat({ outcome: "done" }), 0)).toBe("idle");
     expect(memberStatus(bot(), chat({ outcome: "interrupted" }), 0)).toBe("idle");
+  });
+});
+
+// Item 382c: since item 382b a thing asked of a member from Home has a chat of its own, and the runtime's word on a member is about their main
+// chat alone, so who worked in such a chat was called free.
+describe("the turn a member is at (item 382c)", () => {
+  const running = (startedAt: number, over: Partial<Chat> = {}) => ({ items: [], turn: { id: `t${startedAt}`, startedAt, status: "" }, lastTurn: null, ...over }) as unknown as Chat;
+  const still = { items: [], turn: null, lastTurn: null, loaded: true } as unknown as Chat;
+  const row = (thread: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ thread, title: "", cwd: "", started_at: 1, running: true, needs: false, message_count: 1, ...over });
+  const at = (chats: AppState["chats"], threads?: AppState["threads"], member = "nam") => turnOf({ chats, ...(threads ? { threads } : {}) }, member)?.chat ?? null;
+
+  it("is the one of their main chat, or of a chat they were asked one thing in, and the one that started last when several run", () => {
+    expect(at({ nam: running(5) })).toBe("nam");
+    expect(at({ nam: still, "fold:nam:t1": running(5) })).toBe("fold:nam:t1");
+    expect(at({ nam: running(5), "fold:nam:t1": running(9), "fold:nam:t2": running(7) })).toBe("fold:nam:t1");
+    expect(at({ nam: running(10), "fold:nam:t1": running(9) })).toBe("nam");
+    expect(turnOf({ chats: { "fold:nam:t1": running(5) } }, "nam")?.turn).toMatchObject({ startedAt: 5 });
+    expect(at({ nam: still, "fold:nam:t1": still })).toBeNull();
+  });
+
+  it("is never somebody else's, not even of one whose id starts the same", () => {
+    expect(at({ pim: running(5), "fold:pim:t1": running(5), "fold:namo:t1": running(5), "agent:nam": running(5) })).toBeNull();
+  });
+
+  it("goes by the runtime's list for a chat that was not read yet, which says that it runs and no more", () => {
+    expect(turnOf({ chats: {}, threads: { nam: [row("t0", { running: false }), row("t1")] } }, "nam")).toEqual({ chat: "fold:nam:t1", turn: null });
+    // a chat that was read says it itself, and a turn that is known comes before one that is only listed
+    expect(at({ "fold:nam:t1": still }, { nam: [row("t1")] })).toBeNull();
+    // one that could not be read says nothing of it, though the store holds it
+    expect(at({ "fold:nam:t1": { ...still, openError: "The computer did not answer" } }, { nam: [row("t1")] })).toBe("fold:nam:t1");
+    expect(at({ nam: running(5) }, { nam: [row("t1")] })).toBe("nam");
+    expect(at({}, { pim: [row("t1")] })).toBeNull();
+  });
+
+  it("is not a task of the live service, which lists every member's under Manut", () => {
+    expect(at({}, { buddy: [row("t1", { kind: "task" })] }, "buddy")).toBeNull();
+    expect(at({}, { buddy: [row("t1", { kind: "task" }), row("t2", { kind: "chat" })] }, "buddy")).toBe("fold:buddy:t2");
+  });
+
+  it("makes them Working, unless what comes before that holds", () => {
+    const nam = { name: "nam", ...bot() } as Bot;
+    const shops = { current: null } as AppState["shops"];
+    const chats = { nam: still, "fold:nam:t1": running(5) };
+    expect(statusIn({ chats, shops }, nam, [], "ready")).toBe("working");
+    expect(statusIn({ chats: { nam: still }, threads: { nam: [row("t1")] }, shops }, nam, [], "ready")).toBe("working");
+    // whatever is not known of their jobs, a turn that runs is known
+    expect(statusIn({ chats, shops }, nam, [], "failed")).toBe("working");
+    expect(statusIn({ chats, shops }, { ...nam, paused: true })).toBe("paused");
+    const asks = { "fold:nam:t1": running(5, { items: [{ kind: "approval", id: "a1", ts: 1 }] as unknown as Chat["items"] }) };
+    expect(statusIn({ chats: asks, shops }, nam)).toBe("needs");
+    expect(statusIn({ chats: { nam: still, "fold:nam:t1": still }, shops }, nam)).toBe("idle");
   });
 });
 

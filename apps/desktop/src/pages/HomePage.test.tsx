@@ -1,5 +1,5 @@
-// Home, drawn with react-dom/server as smoke.test.tsx draws the first screen. The view is drawn from the data it is
-// given; the last tests build its rows from the app's own store on the demo runtime, approve from Home and look first.
+// Home, drawn with react-dom/server as smoke.test.tsx draws the first screen. The view is drawn from the data it is given. What waits for the
+// person and who is at work now, its two lists, are tested over the demo team in HomeLists.test.tsx.
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,12 +7,8 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { clearDrafts, setDraft } from "../app/drafts";
 import type { AgentBox, Bot } from "../lib/protocol";
-import { createStore, getStore, selectAsks, type ApprovalItem } from "../state/store";
-import { MockHost, MockRuntime } from "../runtime/mock";
-import { APPROVAL_SEED, CLARIFY_SEED } from "../runtime/mock/seed";
-import { settleApproval } from "../chat/cards/respond";
-import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
-import { HomeView, needsYouRows, workingRows, type HomeAskRow, type HomeViewProps, type WorkingRow } from "./HomePage";
+import { getStore } from "../state/store";
+import { HomeView, type HomeViewProps } from "./HomePage";
 import { HomeBox, type HomeBoxProps } from "./HomeBox";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 import { HOME_BOX, type Recipient } from "./home";
@@ -28,27 +24,6 @@ const words = (html: string) =>
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
-const need = (over: Partial<HomeAskRow> = {}): HomeAskRow => ({
-  key: "nam:a1",
-  title: "Send a reply to a customer",
-  action: 'Reply to Khun Mali on LINE: "Your order ships tomorrow morning."',
-  who: "Nam",
-  age: "3m",
-  face: null,
-  settled: null,
-  look: noop,
-  ...over,
-});
-const worker = (over: Partial<WorkingRow> = {}): WorkingRow => ({
-  name: "pim",
-  displayName: "Pim",
-  description: "Content",
-  status: "Drafting the post",
-  elapsed: "38s",
-  open: noop,
-  ...over,
-});
-
 const STARTERS = ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post"];
 
 function draw(over: Partial<HomeViewProps> = {}) {
@@ -59,11 +34,6 @@ function draw(over: Partial<HomeViewProps> = {}) {
       box={<div data-testid="the-box" />}
       starters={STARTERS}
       onStarter={noop}
-      asks={[]}
-      waiting={0}
-      onSeeAll={noop}
-      working={[]}
-      onSeeTeam={noop}
       {...over}
     />,
   );
@@ -74,7 +44,7 @@ describe("the new-chat screen (item 324)", () => {
     const html = draw();
     expect(html).toContain('data-testid="page-home"');
     expect(html).toMatch(/<section class="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">/);
-    expect(html).toMatch(/<h1 id="page-home-title" class="nc-hi" data-testid="nc-greeting">Afternoon, Fronk\.<\/h1>/);
+    expect(html).toMatch(/<h1 id="page-home-title" class="nc-hi" tabindex="-1" data-testid="nc-greeting">Afternoon, Fronk\.<\/h1>/);
     // the order of the page, which is the Tab order too: the box, then the starters. Nothing stands between the words and the box: who gets
     // it is said in the box's own bar (item 382b), where a strip and a row of characters stood over it
     const at = (needle: string) => html.indexOf(needle);
@@ -99,7 +69,7 @@ describe("the new-chat screen (item 324)", () => {
   });
 
   it("repeats none of the side menu's ways: no mark, no tabs, no workspace's name (item 382a)", () => {
-    const html = draw({ news: <p />, asks: [need()], waiting: 1, working: [worker()], recent: [] });
+    const html = draw({ news: <p />, lists: <div />, recent: [] });
     for (const gone of ["nc-mark", "hc-surface", "home-destinations", "dest-chat", "home-current-shop", "home-returning", "home-empty-starter"]) expect(html, gone).not.toContain(gone);
   });
 
@@ -151,10 +121,9 @@ describe("the new-chat screen (item 324)", () => {
     expect(words(draw({ chatOff: { owner: "" } }))).toContain("Ask the owner to let you chat with the team.");
   });
 
-  it("tells a helper whose shop it is, under the greeting, and never who is working (the team is the owner's)", () => {
-    const html = draw({ helped: { name: "Ran Pa Noi", owner: "Noi" }, working: [worker()] });
+  it("tells a helper whose shop it is, under the greeting", () => {
+    const html = draw({ helped: { name: "Ran Pa Noi", owner: "Noi" } });
     expect(html).toMatch(/<p class="nc-for" data-testid="home-shop">Helping Noi at Ran Pa Noi<\/p>/);
-    expect(html).not.toContain('data-testid="home-working"');
     expect(draw()).not.toContain('data-testid="home-shop"');
   });
 
@@ -176,9 +145,16 @@ describe("the new-chat screen (item 324)", () => {
     expect(words(html)).not.toContain("Sent to");
   });
 
-  it("is the flow's Empty for a new workspace: the starters, and no Needs you, Working now or Recent work", () => {
-    const html = draw();
-    for (const gone of ["home-needs", "home-working", "home-recent", "home-idle", "home-needs-empty"]) expect(html, gone).not.toContain(gone);
+  it("has what waits and who is at work under the starters and the drafts, and what was done lately last (item 382c)", () => {
+    const html = draw({ drafts: <div data-testid="the-drafts" />, lists: <div data-testid="the-lists" />, recent: [{ key: "j1", title: "Reply to Mali", who: "Nam", word: "Done", cls: "ok", when: "09:20", open: noop }] });
+    const order = ["nc-starters", "the-drafts", "the-lists", "home-recent"].map((id) => html.indexOf(`data-testid="${id}"`));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("is the flow's Empty for a new workspace: the starters, and no Recent work", () => {
+    expect(draw({ recent: [] })).not.toContain("home-recent");
+    expect(draw()).not.toContain("home-recent");
   });
 
   it("leaves out what the runtime has no data or setting for: the budget, the quick links, Updates and Careful", () => {
@@ -389,193 +365,6 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(read("./HomeBox.tsx")).toMatch(/import \{ Composer \} from "\.\.\/chat\/parts\/Composer"/);
     expect(read("./HomeBox.tsx")).toContain("<Composer");
     for (const file of ["./HomeBox.tsx", "./HomePage.tsx"]) expect(read(file), file).not.toMatch(/<(input|textarea)\b/);
-  });
-});
-
-describe("Home's Needs you", () => {
-  it("lists each ask in its card's words, with who asks and how long ago, Look first on each and Approve only where offered", () => {
-    const html = draw({
-      waiting: 4,
-      asks: [
-        need({ key: "nam:a1", approve: noop }),
-        need({ key: "pim:c1", title: "Which page should the post go on?", action: null, who: "Pim", age: "now" }),
-      ],
-    });
-    const text = words(html);
-    expect(count(html, 'data-testid="home-need"')).toBe(2);
-    expect(text).toContain("Send a reply to a customer");
-    // the exact action, as the card shows it
-    expect(html).toContain('<code class="act quote">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
-    expect(text).toContain("Which page should the post go on?");
-    expect(text).toMatch(/Nam · 3m/);
-    expect(text).toMatch(/Pim · now/);
-    expect(count(html, 'data-testid="home-approve"')).toBe(1);
-    expect(count(html, 'data-testid="home-look"')).toBe(2);
-    expect(text).toContain("Approve");
-    expect(text).toContain("Look first");
-    // the count of every open ask, and the way to them all
-    expect(html).toMatch(/data-testid="home-see-all"[^>]*>See all 4</);
-    expect(text).not.toContain("Nothing needs you yet");
-  });
-
-  it("turns an ask approved here into its settled line, in its place", () => {
-    const html = draw({ waiting: 1, asks: [need({ key: "nam:a1", settled: "Allowed once" }), need({ key: "pim:a2", title: "Post the weekend sale" })] });
-    const text = words(html);
-    expect(count(html, 'data-testid="home-settled"')).toBe(1);
-    expect(html).toMatch(/data-testid="home-settled"[^>]*>.*Allowed once/);
-    expect(text.indexOf("Allowed once")).toBeLessThan(text.indexOf("Post the weekend sale"));
-    expect(count(html, 'data-testid="home-need"')).toBe(1);
-  });
-
-  it("says why an approval was not taken, on its row", () => {
-    expect(words(draw({ waiting: 1, asks: [need({ approve: noop, error: "offline" })] }))).toContain("Not sent · offline");
-  });
-
-  it("holds the row's buttons while its approval is on its way", () => {
-    expect(draw({ waiting: 1, asks: [need({ approve: noop, busy: true })] })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="home-approve"/);
-  });
-
-  it("is not drawn while no ask is open: the menu's Needs you row says so, and the new-chat screen stays a new chat (item 324)", () => {
-    const html = draw();
-    expect(html).not.toContain('data-testid="home-needs"');
-    expect(html).not.toContain('data-testid="home-see-all"');
-    expect(words(html)).not.toContain("Nothing needs you yet");
-  });
-
-  it("keeps an ask settled here in view, with its settled line, even once nothing else waits", () => {
-    const html = draw({ waiting: 0, asks: [need({ key: "nam:a1", settled: "Allowed once" })] });
-    expect(words(html)).toContain("Needs you Nothing waiting");
-    expect(count(html, 'data-testid="home-settled"')).toBe(1);
-  });
-});
-
-describe("Home's Working now", () => {
-  it("lists each member at work with what the turn says and for how long, and leads to the team", () => {
-    const html = draw({ working: [worker(), worker({ name: "nam", displayName: "Nam", description: "Customer messages", status: "", elapsed: null })] });
-    const text = words(html);
-    expect(count(html, 'data-testid="home-worker"')).toBe(2);
-    expect(text).toMatch(/Pim Content Drafting the post 38s/);
-    // a turn that says nothing yet reads as Working
-    expect(text).toMatch(/Nam Customer messages Working/);
-    expect(html).toMatch(/data-testid="home-see-team"[^>]*>See the team</);
-    expect(count(html, 'class="ui-av"')).toBe(2);
-  });
-
-  it("is not drawn while nobody works: the menu's rows carry the working dot", () => {
-    const html = draw();
-    expect(html).not.toContain('data-testid="home-working"');
-    expect(words(html)).not.toContain("Nothing is running right now.");
-  });
-});
-
-/** A store of its own on a fresh demo runtime, listing the whole team as the app does. */
-async function demoStore() {
-  const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
-  await store.actions.init();
-  return store;
-}
-
-describe("Home on the demo runtime", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("lists Nam's real ask with its exact action, offers Approve beside Look first, and Look first opens Nam's chat on it", async () => {
-    vi.useFakeTimers();
-    setLang("en");
-    const store = await demoStore();
-    await store.actions.selectBot("nam");
-    const sent = store.actions.send("/approve");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await sent;
-    const [ask] = selectAsks(store.getState());
-    const approved: string[] = [];
-    const rows = needsYouRows(store.getSnapshot(), [], {}, Date.now(), (a) => approved.push(a.item.id));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ title: APPROVAL_SEED.title, action: APPROVAL_SEED.command, who: "Nam", settled: null });
-    // Approve hands the ask to the page, which settles it through the card's own path
-    rows[0].approve!();
-    expect(approved).toEqual([ask.item.id]);
-    store.actions.openPage("home");
-    rows[0].look();
-    await vi.advanceTimersByTimeAsync(10);
-    expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, focusAsk: { bot: "nam", id: ask.item.id } });
-    expect(store.getState().selectedBot).toBe("nam");
-  });
-
-  it("offers no Approve for an ask whose lane another window holds, keeps its one row with Look first, and the press that still arrives settles nothing", async () => {
-    vi.useFakeTimers();
-    setLang("en");
-    const store = await demoStore();
-    await store.actions.selectBot("nam");
-    const sent = store.actions.send("/approve");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await sent;
-    const [ask] = selectAsks(store.getState());
-    const reached = vi.spyOn(store.actions, "respondApproval");
-    const release = holdAsks("nam");
-    try {
-      // by the app's own display state, and by a display a test names
-      for (const rows of [needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop), needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop, () => "elsewhere")]) {
-        expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({ title: APPROVAL_SEED.title, who: "Nam" });
-        expect(rows[0].approve).toBeUndefined();
-        expect(typeof rows[0].look).toBe("function");
-      }
-      // a press made from a row drawn before the lane moved is refused at the settlement entry, which sends nothing
-      expect(await settleApproval(store, "nam", ask.item as ApprovalItem, "once", undefined, { from: "home" })).toBe("Answer this in the other window");
-      expect(reached).not.toHaveBeenCalled();
-    } finally {
-      release();
-    }
-    // the lane came back: the row offers Approve again
-    expect(needsYouRows(store.getSnapshot(), [], {}, Date.now(), noop)[0].approve).toBeTypeOf("function");
-    resetAskDisplay();
-  });
-
-  it("shows an approval settled here as its settled line, and a question with Look first only", async () => {
-    vi.useFakeTimers();
-    setLang("en");
-    const store = await demoStore();
-    await store.actions.selectBot("nam");
-    const a = store.actions.send("/approve");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await a;
-    await store.actions.selectBot("pim");
-    const q = store.actions.send("/clarify");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await q;
-    const approval = selectAsks(store.getState()).find((x) => x.bot === "nam")!;
-    expect(await settleApproval(store, "nam", approval.item as ApprovalItem, "once")).toBeNull();
-    const rows = needsYouRows(store.getSnapshot(), [{ bot: "nam", id: approval.item.id }], {}, Date.now(), noop);
-    expect(rows.map((r) => [r.who, r.settled, !!r.approve])).toEqual([
-      ["Pim", null, false],
-      ["Nam", "Approved", false],
-    ]);
-    expect(rows[0].title).toBe(CLARIFY_SEED.question);
-    const html = draw({ asks: rows, waiting: selectAsks(store.getState()).length });
-    expect(words(html)).toMatch(/Approved/);
-    expect(html).toMatch(/data-testid="home-see-all"[^>]*>See all 1</);
-  });
-
-  it("lists a member whose turn runs under Working now, with what the turn says, and the row opens their chat", async () => {
-    vi.useFakeTimers();
-    setLang("en");
-    const store = await demoStore();
-    await store.actions.selectBot("pim");
-    const sent = store.actions.send("Draft the weekend post");
-    await vi.advanceTimersByTimeAsync(100);
-    await sent;
-    const rows = workingRows(store.getSnapshot(), Date.now());
-    expect(rows.map((r) => [r.displayName, r.description, r.status])).toEqual([["Pim", "Content", "Looking into it…"]]);
-    expect(rows[0].elapsed).toBe("0s");
-    store.actions.openPage("home");
-    rows[0].open();
-    expect(store.getState().ui.view).toBe("chat");
-    expect(store.getState().selectedBot).toBe("pim");
-    // once the turn ends, nobody is working
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(workingRows(store.getSnapshot(), Date.now())).toEqual([]);
   });
 });
 

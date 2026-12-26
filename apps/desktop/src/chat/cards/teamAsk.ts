@@ -55,6 +55,23 @@ export function actText(item: ApprovalItem): string {
   return t(item.approvalKind === undefined ? "card.sendIt" : (ACT[item.approvalKind] ?? "card.allowOnce"));
 }
 
+/** What kind of act an ask is, in a word or two ("Customer reply"), as its review names it and as Home's list does for one with no title of its
+ *  own (item 382c). Null where the ask does not say. */
+export function kindText(item: Pick<ApprovalItem, "approvalKind" | "words">): string | null {
+  switch (item.approvalKind) {
+    case "reply":
+    case "message":
+      return t("card.review.sourceReply");
+    case "money":
+    case "payment_confirmation":
+      return t("card.review.sourceMoney");
+    case "public_post":
+      return t("card.review.sourcePost");
+    default:
+      return item.words !== undefined ? t("card.review.sourceReply") : null;
+  }
+}
+
 /** Whether a yes to this ask reaches someone else: it sends, posts or pays, or tells a customer that their payment arrived. The button that
  *  does it, the card's act or Save and send in its editor, then has the one colour that means yes (item 380c, cards.css
  *  `.card-btn.yes`). Every kind approval-core names does but a command, which changes the workspace's own records. */
