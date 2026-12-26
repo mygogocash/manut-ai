@@ -71,7 +71,6 @@ export const char = {
   "char.empty": "No custom characters yet. Create one tailored to your work.",
   "char.loadFailed": "Couldn't load your characters",
   "char.selector": "Character",
-  "char.selectorDefault": "Manut (default)",
   "char.inspectorTitle": "Active character",
   "char.inspectorEdit": "Edit in studio",
   "char.inspectorSkills": "Skills",

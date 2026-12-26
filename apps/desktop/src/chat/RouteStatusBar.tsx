@@ -187,7 +187,7 @@ export interface RouteStatusBarProps {
   chatKey: string;
   /** Target bot for this chat, or null while unresolved on Home. */
   bot: Bot | null;
-  /** On Home, the resolved AskRoute (Chat vs Make with Kit vs local Mac lane). */
+  /** On Home, where the ask goes (home.ts `AskRoute`): Manut's main chat, a new chat with a member, or a lane on this Mac. */
   homeRoute?: AskRoute | null;
   /** Optional probe host override for focused tests. */
   host?: RouteProbeHost;

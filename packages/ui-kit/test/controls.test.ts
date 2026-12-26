@@ -92,6 +92,14 @@ describe("controls.css", () => {
     }
   });
 
+  // Item 382b: an item with a line says there why it cannot be picked now, so the line keeps its strength while the rest is greyed.
+  it("greys an item that cannot be picked, but not the line that says why", () => {
+    expect(selectorsSetting("opacity", "1").join(",")).toContain('.k-mi[aria-disabled="true"]:has(> .k-mi-two)');
+    const grey = selectorsSetting("opacity", "0.45").join(",");
+    expect(grey).toContain('.k-mi[aria-disabled="true"]:has(> .k-mi-two) > :not(.k-mi-two)');
+    expect(grey).toContain('.k-mi[aria-disabled="true"] > .k-mi-two > :first-child');
+  });
+
   // A switch held for a reason (the Code room's view switch while New project's GitHub step is under way, item 328) keeps its options
   // focusable and marks them aria-disabled, as the kit's other controls that say why do. The segmented control must then draw them
   // held as it draws a disabled one: faded, the arrow cursor, the base rule's darker words under the pointer left out, and none

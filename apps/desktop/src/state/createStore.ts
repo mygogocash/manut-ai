@@ -322,7 +322,7 @@ export interface Actions {
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
-  /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
+  /** Open `bot`'s main chat and send `text` there (what Home sends to Manut, the pages' "say it in words" box, Run now): to `bot`
    *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
    *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. */
   sendTo(bot: string, text: string, files?: OutFile[], shop?: string): Promise<void>;
@@ -2483,7 +2483,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
       scope.look();
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
-      // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
+      // it loads, and the words were meant for this one (what Home sends to Manut, a page's box, Run now).
       await (files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false));
     },
     async automationDo(bot, job, action, approval) {

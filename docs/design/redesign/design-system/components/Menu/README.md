@@ -6,3 +6,5 @@ The "···" menu on a row, and the account menu.
 - Items are verbs. Anything that leaves the app or needs a choice ends in "…".
 - Delete is last, in `aui-danger`, after a divider, and always asks before it deletes.
 - Shortcuts sit right-aligned in the mono face.
+- A menu that picks one of several ticks the one picked and opens on it. Its rows may carry a second, quieter line.
+- A row that cannot be picked now keeps its place, greyed, with the reason in that line. The reason is never greyed.

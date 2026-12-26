@@ -167,8 +167,8 @@ test.describe("lists arrive once", () => {
     await still(page);
     const home = page.getByTestId("page-home");
     await page.getByTestId("home-box").getByTestId("composer").fill("hello");
-    // a starter card under the box (item 324, Home's suggestions) fills the box again, which draws Home again; what is measured
-    // is that Home does not rise again
+    // a starter under the box (item 324, Home's suggestions) fills the box again, which draws Home again; what is measured is that
+    // Home does not rise again
     await page.getByTestId("nc-starter").first().click();
     await expect(page.getByTestId("home-box").getByTestId("composer")).not.toHaveValue("hello");
     await expect(home.locator(".mo-rise")).toHaveCount(0);

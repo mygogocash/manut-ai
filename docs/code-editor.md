@@ -4816,10 +4816,10 @@ Nothing in the app tells an owner from a developer. What it knows instead:
   `:573-576`; `helpedShop`, `src/lib/shops.ts:30`), and approval-core has those two roles and no other
   (`packages/approval-core/src/types.ts:25`; `mayDecide`, `roles.ts:16`). They say who decides a shop's messages, replies, money,
   posts, payments and records.
-- **Kit is in no shop.** The API has no job for Kit (`apps/api/src/routine-setup.ts:294`), so Connected's team lists no Kit and Home
-  offers no Make mode there (`offeredModes`, `src/pages/home.ts:63-67`); Practice's team lists Kit as a scripted member. A lane runs
-  on this Mac, in the person's own folder, on their own coding agent's sign-in (`startLane`, `src/sessions/sessions.ts:392`;
-  `src-tauri/src/lane.rs`), and no shop sees it. The People page leaves "Use Code" out for that reason: Code runs on the person's own
+- **Kit is in no shop.** The API has no job for Kit (`apps/api/src/routine-setup.ts:294`), so Connected's team lists no Kit, and Home's
+  box offers Kit there only as a lane on this Mac (251f below; `recipients`, `src/pages/home.ts`); Practice's team lists Kit as a
+  scripted member. A lane runs on this Mac, in the person's own folder, on their own coding agent's sign-in (`startLane`,
+  `src/sessions/sessions.ts:392`; `src-tauri/src/lane.rs`), and no shop sees it. The People page leaves "Use Code" out for that reason: Code runs on the person's own
   computer whatever their role (`docs/people.md:262-264`).
 - **Every ask a lane makes is the person's.** Each ask this Mac settles for itself is decided as approval-core's `owner`: a pull
   request or a merge (`src/code/reviewAsk.ts:8-9`, `:46`, a `public_post` decided by `this-mac`), a kept lane's agent's asks
@@ -4999,7 +4999,8 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 3. **Asking Kit from Home on Connected.** Connected's team has no Kit, so Home's Make mode ("Ask Manut to make something", which
    starts a thread with Kit) is not offered there. Should it start a lane on this Mac instead, in the project and with the agent
    chosen on Code's first visit, on the person's own coding plan and never the shop's AI budget? Recommended: yes, offered only while
-   that project and a signed-in agent are there (251f).
+   that project and a signed-in agent are there (251f). Answered yes on 3 Dec and built in 251f (`docs/decisions/251f-make-connected.md`).
+   Home has no modes since item 382b: Kit on this Mac is one of the names in the box's own menu (`docs/decisions/382b-one-box.md`).
 
 ### Rows
 

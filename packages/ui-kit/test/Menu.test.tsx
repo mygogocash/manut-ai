@@ -1,5 +1,5 @@
 // The menu: the menu button's keys, Delete last after a line and saying it asks first, an unavailable item reachable
-// but not picked, and the focus given back to the trigger when the menu closes on a pick or Escape.
+// but not picked, the focus given back to the trigger when the menu closes on a pick or Escape, and a menu that picks one of several.
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Menu, type MenuItem } from "../src/Menu";
@@ -136,6 +136,93 @@ describe("Menu", () => {
     const item = screen.getByTestId("mi-allow");
     expect(item.getAttribute("data-choice")).toBe("session");
     expect(item.getAttribute("role")).toBe("menuitem");
+  });
+
+  describe("a menu that picks one of several", () => {
+    const people = (picked: string, on: (name: string) => void = () => {}): MenuItem[] =>
+      [
+        { name: "Manut", line: "Ask anything" },
+        { name: "Nam", line: "Customer messages" },
+        { name: "Ton", line: "Not connected", why: "Not connected" },
+      ].map((p) => ({ label: p.name, line: p.line, why: p.why, checked: p.name === picked, onSelect: () => on(p.name) }));
+    const open = (picked: string, on?: (name: string) => void) => {
+      render(
+        <Menu label="Who gets this" words triggerClass="bx-to" hint="Who gets this" items={people(picked, on)} testId="who">
+          To {picked}
+        </Menu>,
+      );
+      const trigger = screen.getByTestId("who");
+      fireEvent.click(trigger);
+      return trigger;
+    };
+
+    it("reads its items as one choice: each by its name, described by its line, and only the picked one checked and ticked", () => {
+      open("Nam");
+      const rows = screen.getAllByRole("menuitemradio");
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+      expect(rows.map((r) => r.querySelectorAll(".k-mi-tick svg").length)).toEqual([0, 1, 0]);
+      const nam = screen.getByRole("menuitemradio", { name: "Nam" });
+      expect(document.getElementById(nam.getAttribute("aria-describedby")!)?.textContent).toBe("Customer messages");
+      // a verb is still a verb beside them
+      expect(screen.queryAllByRole("menuitem")).toEqual([]);
+    });
+
+    it("opens on the picked item, moves through all of them with the arrows, and finds one by its first letter", () => {
+      open("Nam");
+      const menu = screen.getByRole("menu", { name: "Who gets this" });
+      const focused = () => document.activeElement?.querySelector(".k-mi-two > span")?.textContent;
+      expect(focused()).toBe("Nam");
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(focused()).toBe("Ton");
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(focused()).toBe("Manut");
+      fireEvent.keyDown(menu, { key: "n" });
+      expect(focused()).toBe("Nam");
+    });
+
+    it("opens on its last item with Up all the same", () => {
+      render(
+        <Menu label="Who gets this" words items={people("Manut")} testId="who">
+          To Manut
+        </Menu>,
+      );
+      fireEvent.keyDown(screen.getByTestId("who"), { key: "ArrowUp" });
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "Ton" }));
+    });
+
+    it("picks one, and leaves one that says why it cannot be picked where it is", () => {
+      const on = vi.fn();
+      const trigger = open("Manut", on);
+      const ton = screen.getByRole("menuitemradio", { name: "Ton" });
+      expect(ton.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(ton);
+      expect(on).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Nam" }));
+      expect(on.mock.calls).toEqual([["Nam"]]);
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("lets what was picked move the focus on from the trigger, which has it by then", () => {
+      render(
+        <>
+          <textarea aria-label="Message" />
+          <Menu label="Who gets this" words items={people("Manut", () => screen.getByLabelText("Message").focus())} testId="who">
+            To Manut
+          </Menu>
+        </>,
+      );
+      fireEvent.click(screen.getByTestId("who"));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Nam" }));
+      expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+    });
+
+    it("wears the host's own dress and tip on a trigger with words", () => {
+      const trigger = open("Manut");
+      expect(trigger.className).toBe("bx-to");
+      expect(trigger.title).toBe("Who gets this");
+      // its words are its name, so what is seen is what is said
+      expect(screen.getByRole("button", { name: "To Manut" })).toBe(trigger);
+    });
   });
 
   it("draws a trigger with words as a quiet button", () => {

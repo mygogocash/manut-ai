@@ -107,7 +107,7 @@ export interface RouteProbeInput {
   saved: RuntimeSetting;
   /** Target bot id ("buddy", "nam", "kit", etc.) or null when no bot is ready yet. */
   bot: string | null;
-  /** True for Home's Make with Kit local Mac lane on Connected. */
+  /** True on Home while Kit on this Mac is picked, whose work is a lane here. */
   isLane?: boolean;
   laneAgent?: string | null;
   /** Choice from Settings › Manut's AI. */
