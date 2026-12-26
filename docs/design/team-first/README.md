@@ -240,7 +240,8 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   whether it came, never that it did not go (383c3b), which a message that can start work needs first. What a person types
   to Manut in the window, on Home or in a chat, is then read as a request before it is answered (383c3c): the line comes
   under their words when a member has the work, the words go on to Manut when they ask for none, and they stay with the
-  reason when nobody could start.
+  reason when nobody could start. Before each request opens in a chat of its own, such a chat gets what Manut's main chat
+  has: a file with a message, the menu that picks the AI, and the character he talks as (383c4a).
 - **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a
