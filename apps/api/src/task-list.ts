@@ -17,14 +17,15 @@
 ///   rather than leave it out: a task missing from the list would read as gone.
 /// - A member's job that no run has started yet is passed over too, as the operator's jobs list passes it over (workers.ts,
 ///   `jobOf`): its start is a moment away, or was refused once its task was made (a pause that landed in between). Listed, it
-///   would read as a job somebody is working on, and a refused one for ever.
+///   would read as a job somebody is working on, and a refused one for ever. The log says which jobs those are (`neverStarted`), so
+///   one whose runs the retention sweep has deleted is still listed, with none.
 /// - With a state named, a page holds only the tasks in that state among the ones it looked at, so it can come back short
 ///   or empty while `next` says there is more to look at. Reads stay bounded by `limit` all the same.
 /// - A helper the owner let see the team's work reads a job the owner asked for in the chat with an empty goal: the goal is what
 ///   the owner wrote to Manut (workers.ts, `asked`), and that chat is the owner's alone (chat.ts).
 
 import { KNOWN_STATES } from "./task-object";
-import type { ListedTask } from "./task-listing";
+import { neverStarted, type ListedTask } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { JOB_TASK, readIndex } from "./workers";
 
@@ -57,8 +58,9 @@ function pageQuery(url: URL): { limit: number; cursor: string | null; state: str
 }
 
 /// One task's listing, read with only `tenant`: null when the task is not one of the tenant's (another's, planted in the
-/// index) or never came to exist, and undefined when it cannot be read.
-async function readListing(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string):
+/// index) or never came to exist, and undefined when it cannot be read. The chat's route finds the job of a press with it
+/// (chat-jobs.ts).
+export async function readListing(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string):
   Promise<ListedTask | null | undefined> {
   try {
     const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/listing",
@@ -125,7 +127,7 @@ export async function listTasks(env: Pick<TenantDataEnv, "TASK" | "TENANT">, ten
   const read = await Promise.all(looked.map((taskId) => readListing(env, tenant, taskId)));
   if (read.includes(undefined)) return json({ error: "tasks_unavailable" }, 503);
   const tasks = read.filter((listed): listed is ListedTask => !!listed &&
-    !(JOB_TASK.test(listed.task.id) && listed.attempts.length === 0) &&
+    !(JOB_TASK.test(listed.task.id) && neverStarted(listed)) &&
     (page.state === null || listed.task.state === page.state))
     .map((listed) => (listed.task.asked && reader !== "owner" ? { ...listed, task: { ...listed.task, objective: "" } } : listed));
   const next = start + looked.length < newestFirst.length ? (looked.at(-1) ?? null) : null;

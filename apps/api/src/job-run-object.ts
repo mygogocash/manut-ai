@@ -5,6 +5,10 @@ import type { ModelProvider } from "./model-provider";
 import { runFlags, type RoutineEnv } from "./routines";
 import { runWorker, type WorkerRunInput } from "./workers";
 
+/// The switches of the chat's own that a job asked for there needs, besides the team's cloud work, which every run looks at itself
+/// (job-flow.ts, `workGate`).
+export const CHAT_SWITCHES = ["buddyChat", "chatJobs"] as const;
+
 /// One run of one member's job, in an object of its own named by the job's task (item 383b): what the owner asks for in the chat
 /// is started here (chat-jobs.ts), so the answer need not wait for the work, and the app can be closed while it goes on.
 ///
@@ -44,6 +48,10 @@ export class JobRunObject extends DurableObject<RoutineEnv> {
     this.waiting = null;
     if (!waiting) return;
     try {
+      // The operator may have turned the chat's jobs off since the route looked, and then nothing is made for this one.
+      const flags = await runFlags(this.env);
+      const off = CHAT_SWITCHES.find((feature) => !flags[feature]);
+      if (off) return waiting.answer({ ok: false, status: 403, error: "feature_disabled", feature: off });
       const run = await runWorker(this.env, waiting.run, { flags: () => runFlags(this.env),
         ...(this.provider ? { provider: this.provider } : {}), started: () => waiting.answer({ ok: true }) });
       if (!run.ok) waiting.answer(run);

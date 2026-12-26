@@ -3,7 +3,7 @@ import { expect, vi } from "vitest";
 import { CHAT_JOBS_PATH, chatJobsRoute, jobTaskId, type ChatJobsFlags, type ChatJobsOptions } from "../src/chat-jobs";
 import type { JobRunObject } from "../src/job-run-object";
 import { ProviderError, type ChatRequest, type ChatResult, type ModelProvider } from "../src/model-provider";
-import type { AttemptJSON, DraftJSON, TaskDocJSON } from "../src/task-object";
+import type { AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "../src/task-object";
 import { tenantCall } from "../src/tenant-data";
 import { admin, bindings, linkedOwner, setFlags, setupShop, shopConsents, stubLine, taskStub, type Shop } from "./people-fixtures";
 import { waitUntil } from "./wait";
@@ -127,7 +127,8 @@ export async function runsWith(sent: Press, provider: ModelProvider): Promise<st
   return taskId;
 }
 
-export type JobRead = { task: TaskDocJSON; attempts: AttemptJSON[]; drafts: DraftJSON[]; actions: unknown[]; requests: unknown[] };
+export type JobRead = { task: TaskDocJSON; events: TaskEventJSON[]; attempts: AttemptJSON[]; drafts: DraftJSON[]; actions: unknown[];
+  requests: unknown[] };
 
 /// A job's task as the workspace's export carries it, or null when there is none.
 export async function jobRead(tenant: string, taskId: string): Promise<JobRead | null> {
@@ -137,11 +138,12 @@ export async function jobRead(tenant: string, taskId: string): Promise<JobRead |
   return (await response.json()) as JobRead;
 }
 
-/// The job once it has started and every attempt at it has ended.
+/// The job once it has started and every attempt at it has ended. Its log says that it started, as the retention sweep may have
+/// deleted the attempts.
 export async function ended(tenant: string, taskId: string): Promise<JobRead> {
   return waitUntil(async () => {
     const read = await jobRead(tenant, taskId);
-    expect(read?.attempts.map((attempt) => attempt.status)).toEqual(expect.arrayContaining(["done"]));
+    expect(read?.events.map((event) => event.via)).toContainEqual(expect.stringMatching(/^attempt:claim:/));
     expect(read!.attempts.some((attempt) => attempt.status === "active")).toBe(false);
     return read!;
   }, { timeout: 5_000 });

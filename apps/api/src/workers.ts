@@ -687,7 +687,7 @@ function topicOf(objective: string, head: string, tail: string): string {
 const REPLY_GOAL = "Draft a reply to a customer's message for the owner to read.";
 const REPLY_ID_HEAD = " Message id: ";
 
-function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
+export function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
   if (title === TITLE_PAGE) return "page";
@@ -810,9 +810,8 @@ type TaskExport = { task?: TaskDocJSON; events?: TaskEventJSON[]; attempts?: Att
 
 /// One job read from its task, null when the task is not a job the runner made (there is no such task, or none of this
 /// shop's, since the task object answers another tenant's task as missing; it has no attempt, which a refused start can
-/// leave; or it names an executor or a title the runner never gives), and undefined when it cannot be read. The chat's route
-/// reads it too, to say what a press it already took came to (chat-jobs.ts).
-export async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
+/// leave; or it names an executor or a title the runner never gives), and undefined when it cannot be read.
+async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
   Promise<WorkerJobEntry | null | undefined> {
   try {
     const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/export",

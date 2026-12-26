@@ -32,15 +32,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/// Whether this entry of a task's log is a run's claim, which is written with the run itself (task-object.ts, `claimAttempt`).
+const isClaim = (event: TaskEventJSON): boolean => (event.via ?? "").startsWith("attempt:claim:");
+
 /// Whether the lists read this entry of a task's log: the entry that made the task (its time is when the task began),
 /// each run's claim (the only order runs have, and when each began), and what a run reported that the lists show, a
 /// handoff note (whom it passed the job to) and a spend report (its model, tokens and cost). The desktop and the
 /// operator's jobs list (workers.ts `jobOf`) read these and nothing else of the log.
 function listsRead(event: TaskEventJSON): boolean {
-  if (event.kind === "created" || (event.via ?? "").startsWith("attempt:claim:")) return true;
+  if (event.kind === "created" || isClaim(event)) return true;
   return event.kind === "agent" && isRecord(event.event) &&
     (event.event.type === "handoffNote" || event.event.type === "spend");
 }
+
+/// Whether no run has ever started this task, as its log proves. That it has no run does not prove it: the retention sweep deletes
+/// each finished one after thirty days, the last one too (retention.ts), and leaves the log. The log drops its oldest entries
+/// first, so it is whole while it holds the one that made the task. One that is not proves nothing, and the task then counts as one
+/// that was started.
+export const neverStarted = ({ attempts, events }: Pick<ListedTask, "attempts" | "events">): boolean =>
+  attempts.length === 0 && events.some((event) => event.kind === "created") && !events.some(isClaim);
 
 /// A task as the list gives it, from what its object holds: `actions` already read for the asking tenant, `drafts` oldest
 /// first as the object keeps them, and `attempts` in the order the object listed them, of which the first

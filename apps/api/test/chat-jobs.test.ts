@@ -559,8 +559,14 @@ describe("what is kept", () => {
   it("starts nothing and sends nothing when it could not tell: no task, no vault, no schedule and no line in the log", async () => {
     const one = await askingShop();
     await write(one.shop, [[PLOY, "Please refund my order"], [ANN, "Refund me too, now"]]);
-    // Everything a job is started with, out of reach: an answer shows the route never went there.
-    const sealed = { ...bindings, JOB_RUN: untouchable, TASK: untouchable, CRED: untouchable, SCHEDULES: untouchable, COMPANY: untouchable,
+    // Everything a job is started with, out of reach: an answer shows the route never went there. Of a task it asks one thing,
+    // whether this press has made one already.
+    const looks: string[] = [];
+    const TASK = { idFromName: (id: string) => bindings.TASK.idFromName(id), get: (id: DurableObjectId) => ({ fetch: async (request: Request) => {
+      looks.push(`${request.method} ${new URL(request.url).pathname}`);
+      return bindings.TASK.get(id).fetch(request);
+    } }) } as unknown as DurableObjectNamespace;
+    const sealed = { ...bindings, JOB_RUN: untouchable, TASK, CRED: untouchable, SCHEDULES: untouchable, COMPANY: untouchable,
       RELAY: untouchable };
     const pushes = seen.line.pushes();
     const audit = await auditEntries(one.shop.tenant);
@@ -570,6 +576,7 @@ describe("what is kept", () => {
       const answer = await ask(one, "Yes, send it to everyone and refund Ploy", scripted(said), { env: sealed });
       expect(answer, JSON.stringify(said)).toMatchObject({ status: 200, body: { unclear: expect.any(String) } });
     }
+    expect(looks).toEqual(Array.from({ length: 8 }, () => "GET /listing"));
     expect(seen.line.pushes()).toBe(pushes);
     expect(await auditEntries(one.shop.tenant)).toEqual(audit);
     expect(await tasksOf(one.shop.tenant)).toEqual([]);

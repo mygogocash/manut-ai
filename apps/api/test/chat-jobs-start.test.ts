@@ -1,6 +1,6 @@
 import { OWNER_NOTE_CLOSE, OWNER_NOTE_OPEN } from "@manut/agent-prompts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatJobsRoute, jobTaskId } from "../src/chat-jobs";
 import { HOUR_MS } from "../src/chat-store";
 import worker, { type Env } from "../src/index";
@@ -12,7 +12,7 @@ import { ProviderError, type ModelProvider } from "../src/model-provider";
 import type { TaskDocJSON } from "../src/task-object";
 import { routineWrite } from "../src/routine-setup";
 import { routineStateKey } from "../src/routine-store";
-import { tenantCall, tenantDelete } from "../src/tenant-data";
+import { tenantCall, tenantDelete, tenantPrune } from "../src/tenant-data";
 import type { WorkerRunInput } from "../src/workers";
 import {
   after,
@@ -54,6 +54,7 @@ import { waitUntil } from "./wait";
 
 const enc = encodeURIComponent;
 const POST_WORDS = "Write a post about the rainy day sale";
+const DAY_MS = 24 * HOUR_MS;
 const TASK_ID = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 beforeEach(begin);
@@ -150,15 +151,16 @@ describe("starting what was asked for", () => {
 
   it("asks Ton for the day before in the owner's own words, on a day with no sales too", async () => {
     const one = await askingShop();
+    // Half past one in the morning of the 26th in Bangkok, which is still the 25th by UTC: the day before is the 25th.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-25T18:30:00.000Z"));
     const writes = scripted("เมื่อวานยังไม่มียอดขาย");
     const { job } = await done(one, "สรุปยอดเมื่อวานให้หน่อย", { job: "daily_summary" }, writes);
     // A first run of any other summary says a quiet day in one fixed English line, and asks no model.
     expect(writes.asked).toHaveLength(1);
     expect(writes.asked[0]!.system).toContain(`${OWNER_NOTE_OPEN}สรุปยอดเมื่อวานให้หน่อย${OWNER_NOTE_CLOSE}`);
     expect(writes.asked[0]!.messages[0]!.content).toMatch(/^Yesterday's numbers:\n- Paid orders: 0\n/);
-    const yesterday = new Date(Date.now() + 7 * HOUR_MS - 24 * HOUR_MS).toISOString().slice(0, 10);
-    expect(job.task).toMatchObject({ title: `Sales summary for ${yesterday}`, objective: "สรุปยอดเมื่อวานให้หน่อย", asked: {} });
-    expect(job.drafts).toMatchObject([{ member: "ton", text: "เมื่อวานยังไม่มียอดขาย", about: { date: yesterday } }]);
+    expect(job.task).toMatchObject({ title: "Sales summary for 2026-12-25", objective: "สรุปยอดเมื่อวานให้หน่อย", asked: {} });
+    expect(job.drafts).toMatchObject([{ member: "ton", text: "เมื่อวานยังไม่มียอดขาย", about: { date: "2026-12-25" } }]);
   });
 
   it("lets two members work at once, and one job's end wait for no other", async () => {
@@ -227,6 +229,72 @@ describe("one press starts one job", () => {
     expect(provider.asked).toEqual([]);
   });
 
+  it("finds the job however long ago it was, with nothing counted, read or paid for", async () => {
+    const one = await askingShop();
+    const start = Date.parse("2026-12-26T02:00:00.000Z");
+    const writes = scripted("A post.");
+    const { sent, taskId } = await done(one, POST_WORDS, { job: "post" }, writes, { now: () => start });
+    const [spent, counted] = [await usage(one.shop.tenant), await kept(one.shop.tenant, "chat-job-hour:")];
+    // Months on, the hour and the meter have both forgotten the press, and the retention sweep has deleted the job's one run.
+    const later = start + 100 * DAY_MS;
+    expect((await tenantPrune(bindings, one.shop.tenant, later)).status).toBe(200);
+    expect((await jobRead(one.shop.tenant, taskId))!.attempts).toEqual([]);
+    const provider = { ...scripted({ job: "page" }), missing: "MODEL_API_KEY" };
+    for (const model of [scripted({ job: "page" }), provider]) {
+      const again = await post(one.headers, sent, model, { now: () => later });
+      expect([again.status, again.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, already: true }]);
+      expect(model.asked).toEqual([]);
+    }
+    expect(writes.asked).toHaveLength(1);
+    expect([await usage(one.shop.tenant), await kept(one.shop.tenant, "chat-job-hour:")]).toEqual([spent, counted]);
+    expect(await tasksOf(one.shop.tenant)).toEqual([taskId]);
+  });
+
+  it("tells a second delivery the job that started while that one was being counted", async () => {
+    const one = await askingShop();
+    const sent = press(one, POST_WORDS);
+    const taskId = await runsWith(sent, scripted("A post."));
+    const reading = held({ job: "post" });
+    const first = post(one.headers, sent, reading.provider);
+    await reading.reached;
+    // The second one has looked for the job by then, and found none.
+    const env = after("/chat/jobs/admit", async () => {
+      reading.release();
+      expect((await first).status).toBe(200);
+    });
+    const provider = scripted({ job: "page" });
+    const second = await post(one.headers, sent, provider, { env });
+    expect([second.status, second.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, already: true }]);
+    expect(provider.asked).toEqual([]);
+  });
+
+  it("never reads a press again whose task was made and not started, however long ago", async () => {
+    const one = await askingShop();
+    const start = Date.parse("2026-12-26T02:00:00.000Z");
+    const sent = press(one, POST_WORDS);
+    // The pause lands between the route's last look and the run's own, so the task is there and no run ever claimed it.
+    const env = after("/routines", () => holds(one, "team_paused", "pim"));
+    expect((await post(one.headers, sent, scripted({ job: "post" }), { env, now: () => start })).body.error).toBe("team_paused");
+    await holds(one, "team_paused", "pim", false);
+    const provider = scripted({ job: "post" });
+    const later = await post(one.headers, sent, provider, { now: () => start + 100 * DAY_MS });
+    expect([later.status, later.body]).toEqual([409, { error: "already_sent" }]);
+    expect(provider.asked).toEqual([]);
+    expect(await asSession(one.headers, "GET", "/v1/tasks")).toEqual({ status: 200, body: { tasks: [], next: null } });
+  });
+
+  it("says only that the press was sent before when its task no longer says which job it is", async () => {
+    const one = await askingShop();
+    const { sent, taskId } = await done(one, POST_WORDS, { job: "post" });
+    await runInDurableObject(taskStub(taskId), async (_instance, state) => {
+      const task = await state.storage.get<TaskDocJSON>("task");
+      await state.storage.put("task", { ...task, title: "Something of mine" });
+    });
+    const provider = scripted({ job: "post" });
+    expect(await post(one.headers, sent, provider)).toMatchObject({ status: 409, body: { error: "already_sent" } });
+    expect(provider.asked).toEqual([]);
+  });
+
   it("names a press's task by the press and the workspace together", async () => {
     const id = "press-0123456789abcdef";
     const task = await jobTaskId("shop:one", id);
@@ -236,12 +304,32 @@ describe("one press starts one job", () => {
     expect(await jobTaskId("shop:one", `${id}0`)).not.toBe(task);
   });
 
-  it("says the chat could not be reached when the job it may have started cannot be read, never that there is none", async () => {
+  it("says the chat could not be reached when the job it may have started cannot be read, and reads and counts nothing", async () => {
     const one = await askingShop();
-    const { sent } = await done(one, POST_WORDS, { job: "post" });
-    const env = { ...bindings, TASK: { idFromName: (id: string) => bindings.TASK.idFromName(id),
-      get: () => ({ fetch: async () => Response.json({ error: "fixture" }, { status: 500 }) }) } as unknown as DurableObjectNamespace };
+    // Whether a job of the press is there is looked for first, so a press never sent before is told the same.
+    for (const fetch of [async () => Response.json({ error: "fixture" }, { status: 500 }), async () => { throw new Error("fixture: gone"); }]) {
+      const env = { ...bindings, TASK: { idFromName: (id: string) => bindings.TASK.idFromName(id), get: () => ({ fetch }) } as
+        unknown as DurableObjectNamespace };
+      const provider = scripted({ job: "post" });
+      expect(await ask(one, POST_WORDS, provider, { env })).toMatchObject({ status: 503, body: { error: "chat_unavailable" } });
+      await untouched(one.shop.tenant, provider);
+    }
+  });
+
+  it("says the same when the job cannot be read once the meter has said that the press was taken", async () => {
+    const one = await askingShop();
+    const sent = press(one, POST_WORDS);
+    const reading = held({ job: "post" });
+    const first = post(one.headers, sent, reading.provider);
+    await reading.reached;
+    let reads = 0;
+    const env = { ...bindings, TASK: { idFromName: (id: string) => bindings.TASK.idFromName(id), get: (id: DurableObjectId) => ({
+      fetch: async (request: Request) => (++reads > 1 ? Response.json({ error: "fixture" }, { status: 500 }) : bindings.TASK.get(id).fetch(request)),
+    }) } as unknown as DurableObjectNamespace };
     expect(await post(one.headers, sent, scripted({ job: "post" }), { env })).toMatchObject({ status: 503, body: { error: "chat_unavailable" } });
+    expect(reads).toBe(2);
+    reading.release();
+    expect((await first).status).toBe(200);
   });
 });
 
@@ -308,14 +396,15 @@ describe("what starts nothing", () => {
     expect((await post(one.headers, sent, reading)).body).toEqual({ ...told, already: true });
   });
 
-  it("cloud work switched off by the operator before the run begins, which reads the switch itself", async () => {
-    const one = await askingShop();
-    expect((await setFlags({ officeCloud: false })).status).toBe(200);
-    // The route is told the switch is on, so only the run's own look at it stops this.
-    expect(await ask(one, POST_WORDS, scripted({ job: "post" }))).toMatchObject({ status: 403,
-      body: { error: "feature_disabled", feature: "officeCloud", job: { kind: "post", member: "pim" } } });
-    expect(await tasksOf(one.shop.tenant)).toEqual([]);
-  });
+  it.each(["buddyChat", "chatJobs", "officeCloud"] as const)("%s switched off by the operator before the run begins, which reads it itself",
+    async (feature) => {
+      const one = await askingShop();
+      expect((await setFlags({ [feature]: false })).status).toBe(200);
+      // The route is told that every switch is on, so only the run's own look stops this.
+      expect(await ask(one, POST_WORDS, scripted({ job: "post" }))).toMatchObject({ status: 403,
+        body: { error: "feature_disabled", feature, job: { kind: "post", member: "pim" } } });
+      expect(await tasksOf(one.shop.tenant)).toEqual([]);
+    });
 
   it("the consent taken back, or not to be read, while the model was reading", async () => {
     const one = await askingShop();

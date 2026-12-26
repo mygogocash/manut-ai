@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttemptJSON, DraftJSON, TaskEventJSON } from "../src/task-object";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantPrune } from "../src/tenant-data";
 import { tenantSession, trustedTaskPut } from "./authenticated-fixtures";
 import {
   admin,
@@ -277,6 +277,44 @@ describe("the shop's tasks, from the owner's session", () => {
     expect((await page(owner.headers, "limit=1")).body).toEqual({ tasks: [], next: job });
     await plantRuns(job);
     expect((await page(owner.headers)).body.tasks.map((one) => one.task.id)).toEqual([job, other]);
+  });
+
+  it("still lists a job whose runs the retention sweep has deleted, as the log says that one was started", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const job = await taskIn(shop.tenant, "draft", "A post", `worker-task-${crypto.randomUUID()}`);
+    const refused = await taskIn(shop.tenant, "draft", "A post", `worker-task-${crypto.randomUUID()}`);
+    await plantRuns(job);
+    await runInDurableObject(taskStub(job), async (_instance, state) => {
+      const run = (await state.storage.get<AttemptJSON>("attempt:run-ton"))!;
+      await state.storage.put("attempt:run-ton", { ...run, status: "done", outcome: "done", finishedAt: Date.now() / 1000 });
+    });
+    const swept = await tenantPrune(bindings, shop.tenant, Date.now() + 31 * 24 * 3600 * 1000);
+    expect(await swept.json()).toMatchObject({ attemptsPruned: 2 });
+    const { body } = await page(owner.headers);
+    expect(body.tasks.map((one) => [one.task.id, one.attempts])).toEqual([[job, []]]);
+    expect(body.tasks[0]!.drafts[0]!.text).toBe("Ton's reply, newer.");
+
+    // A log that has dropped its oldest entries can no longer say that nothing was ever started, so the job is listed.
+    for (const taskId of [job, refused]) {
+      await runInDurableObject(taskStub(taskId), async (_instance, state) => {
+        const events = (await state.storage.get<TaskEventJSON[]>("events"))!;
+        await state.storage.put("events", [{ ...events[0]!, kind: "updated", via: "legacy" }]);
+      });
+    }
+    expect((await page(owner.headers)).body.tasks.map((one) => one.task.id)).toEqual([refused, job]);
+  });
+
+  it("lists a job by its run alone when the log has no claim of it, as one from before the two were written together may have none", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const job = await taskIn(shop.tenant, "draft", "A post", `worker-task-${crypto.randomUUID()}`);
+    await plantRuns(job);
+    await runInDurableObject(taskStub(job), async (_instance, state) => {
+      const events = (await state.storage.get<TaskEventJSON[]>("events"))!;
+      await state.storage.put("events", events.filter((event) => !event.via?.startsWith("attempt:claim:")));
+    });
+    expect((await page(owner.headers)).body.tasks.map((one) => [one.task.id, one.attempts.length])).toEqual([[job, 2]]);
   });
 
   it("leaves out for a helper only the goals that are the owner's own words to Manut", async () => {

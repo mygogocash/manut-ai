@@ -41,9 +41,10 @@ export function pageFromAnswer(text: string, cut: boolean): MadeBody | null {
 const MAX_TITLE_LINE = 4 * MAX_MADE_NAME;
 
 /// A page's own title as an item's name: its first line when that is a Markdown heading, as Pim is asked to start a page with one
-/// (@manut/agent-prompts), without the marks. Null for any other first line, or a heading with nothing in it.
+/// (@manut/agent-prompts), without the marks. Null for any other first line, or a heading with nothing in it, which one that holds
+/// only its closing marks has not either (`# ###`): the space before those may be the one after the opening marks, so it is read too.
 export function titleOfPage(text: string): string | null {
-  const heading = /^#{1,6}[ \t]+(.*)$/.exec(text.slice(0, MAX_TITLE_LINE).split(/\r?\n/, 1)[0]!);
+  const heading = /^#{1,6}([ \t].*)$/.exec(text.slice(0, MAX_TITLE_LINE).split(/\r?\n/, 1)[0]!);
   return heading ? madeNameOf(heading[1]!.replace(/[ \t]#+[ \t]*$/, "")) : null;
 }
 

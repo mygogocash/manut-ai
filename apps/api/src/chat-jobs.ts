@@ -23,11 +23,11 @@
 /// (`heldFor`); and the run looks at the same itself before its first step, as every run does (workers.ts). A press that is held
 /// is not kept for later: the person is told why, and presses again.
 ///
-/// One press starts one job at most, however often it is delivered. The meter claims the `requestId` with the hold
-/// (model-meter.ts, `already_sent`) for the rest of that Bangkok month and a day at least, and a failed call keeps its claim, so a
-/// second delivery never pays or reads twice. The job's task is named by the press (`jobTaskId`) and made only once, so it could
-/// not make another even after that. The second delivery is told what the first one came to: the job from its task, or, for the
-/// hour the press is counted in, why none was started (chat-store.ts, `JobEnd`). Trying again is a new press.
+/// One press starts one job at most, however often it is delivered. The job's task is named by the press (`jobTaskId`), made only
+/// once, and looked for before anything is counted or read, so for as long as it is kept a second delivery is told that job and
+/// costs nothing. A press that made no task is remembered for less: the hour it is counted in keeps why it started none
+/// (chat-store.ts, `JobEnd`), and the meter claims its `requestId` with the hold (model-meter.ts, `already_sent`) for the rest of
+/// that Bangkok month and a day at least, a failed call's too. Past that it is read as a new one. Trying again is a new press.
 ///
 /// A month of the books (`books_sheet`) is left out: the first time, that job makes a spreadsheet in the owner's Drive before
 /// anything is asked, and the owner has not said whether Manut may (docs/design/team-first/README.md, section 4).
@@ -37,7 +37,7 @@ import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_MODEL, chatWrite, expectedShopRefusal, gatewayRefusal, shopConsented, shopOf, type ChatEnv, type ChatOptions } from "./chat";
 import type { JobEnd } from "./chat-store";
-import { startRun, within } from "./job-run-object";
+import { CHAT_SWITCHES, startRun, within } from "./job-run-object";
 import { madeNameOf } from "./made-jobs";
 import { callModelNamed } from "./model-gateway";
 import { isRequestKey } from "./model-meter";
@@ -46,12 +46,14 @@ import type { InboundMessage } from "./pilot-store";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
 import { foldQuery } from "./search-match";
+import { readListing } from "./task-list";
+import { neverStarted } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
-import { MAX_TOPIC, memberFor, readJob, type WorkerJob } from "./workers";
+import { kindOfTitle, MAX_TOPIC, memberFor, type WorkerJob } from "./workers";
 
 export type ChatJobsEnv = ChatEnv & Pick<TenantDataEnv, "TASK"> & { JOB_RUN: DurableObjectNamespace };
 /// The switches this needs: the chat's, its own, and the team's cloud work.
-const SWITCHES = ["buddyChat", "chatJobs", "officeCloud"] as const;
+const SWITCHES = [...CHAT_SWITCHES, "officeCloud"] as const;
 export type ChatJobsFlags = () => Promise<Record<(typeof SWITCHES)[number], boolean>>;
 /// `waitUntil` is the request's own, so a press goes on when the person's app has closed. The two limits are for tests.
 export type ChatJobsOptions = ChatOptions & { waitUntil?: (work: Promise<unknown>) => void; readMs?: number; startMs?: number };
@@ -262,19 +264,29 @@ function toldOf(end: JobEnd): Record<string, unknown> {
 const statusOf = (end: JobEnd): number => ("unclear" in end ? 200 : end.status);
 
 /// Keeps how a press ended that started no job. When that cannot be written, a second delivery is only told that the press was sent
-/// before (`cameTo`), and the first answer is the same either way.
+/// before (`sentBefore`), and the first answer is the same either way.
 async function keepEnd(env: ChatEnv, tenant: string, requestId: string, end: JobEnd): Promise<void> {
   const response = await chatWrite(env, tenant, "/chat/jobs/end", { requestId, end }).catch(() => null);
   await response?.body?.cancel();
 }
 
-/// What a press the meter had already taken came to: the job it started, read from its task, or 409 `already_sent` when it has none.
-/// That one is still being read or started, or it started none and the hour has let go of why.
-async function cameTo(env: ChatJobsEnv, tenant: string, taskId: string): Promise<Response> {
-  const found = await readJob(env, tenant, taskId, Date.now());
-  if (found === undefined) return json({ error: "chat_unavailable" }, 503);
-  if (found === null) return json({ error: "already_sent" }, 409);
-  return json({ job: { kind: found.job, member: memberFor(found.job) }, taskId, already: true });
+/// What the task of a press says of it: `job`, once a run has started it, however long ago that was; `job: null` for a task no run has
+/// started, which one is about to or was refused, or one that no longer says which job it is. Null when there is no such task, and
+/// undefined when that cannot be read, which is never the same.
+async function madeBy(env: ChatJobsEnv, tenant: string, taskId: string): Promise<{ job: WorkerJob["kind"] | null } | null | undefined> {
+  const listed = await readListing(env, tenant, taskId);
+  return listed ? { job: neverStarted(listed) ? null : kindOfTitle(listed.task.title) } : listed;
+}
+
+const startedBefore = (kind: WorkerJob["kind"], taskId: string): Response =>
+  json({ job: { kind, member: memberFor(kind) }, taskId, already: true });
+
+/// What a press that was taken before is told when nothing says how it ended: its job, which may have started by now, or 409
+/// `already_sent`. That one is still being read or started, or it started none and the hour has let go of why.
+async function sentBefore(env: ChatJobsEnv, tenant: string, taskId: string): Promise<Response> {
+  const made = await madeBy(env, tenant, taskId);
+  if (made === undefined) return json({ error: "chat_unavailable" }, 503);
+  return made?.job ? startedBefore(made.job, taskId) : json({ error: "already_sent" }, 409);
 }
 
 /// The route, or null for any other path.
@@ -289,8 +301,8 @@ export async function chatJobsRoute(request: Request, url: URL, env: ChatJobsEnv
 
 /// The order is the chat's (chat.ts, `chatRoute`): the door's limit (429, in the Worker's gate, before this runs), who is asking
 /// (401 or 503), the role (403 `owner_only`), the method (405), the query and the body (400, 409 or 413), the switches (403
-/// `feature_disabled`), the workspace's record (404) and its consent, and then the hour (429), so nothing is counted, read or
-/// sent for a request any of those refuse.
+/// `feature_disabled`), the workspace's record (404) and its consent, then whether the press has its job already, and then the hour
+/// (429), so nothing is counted, read or sent for a request any of those refuse or answer.
 async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: ChatJobsFlags, options: ChatJobsOptions): Promise<Response> {
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
@@ -308,6 +320,10 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   if (!shop) return json({ error: "not_found" }, 404);
   const refused = await consentRefusal(env, tenant);
   if (refused) return refused;
+  const taskId = await jobTaskId(tenant, press.requestId);
+  const made = await madeBy(env, tenant, taskId);
+  if (made === undefined) return json({ error: "chat_unavailable" }, 503);
+  if (made?.job) return startedBefore(made.job, taskId);
 
   const now = options.now ?? Date.now;
   const admitted = await chatWrite(env, tenant, "/chat/jobs/admit", { requestId: press.requestId, nowMs: now() }).catch(() => null);
@@ -318,6 +334,8 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   if (admitted.status === 429) return json(await admitted.json(), 429, { "retry-after": admitted.headers.get("retry-after") ?? "1" });
   const { end } = await admitted.json<{ end?: JobEnd }>();
   if (end) return json({ ...toldOf(end), already: true }, statusOf(end));
+  // Its words were read once, or it would have no task, and that task can be made only once: another reading would be paid for nothing.
+  if (made) return sentBefore(env, tenant, taskId);
   // The owner may have taken the consent back while the press was counted, and the next step sends their words to a model.
   const withdrawn = await consentRefusal(env, tenant);
   if (withdrawn) return withdrawn;
@@ -339,9 +357,8 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     await keep({ error: "provider_error", status: 503 });
     return json({ error: "provider_error", retryable: true }, 503);
   }
-  const taskId = await jobTaskId(tenant, press.requestId);
   if (!answered.ok) {
-    if (answered.status === 409) return cameTo(env, tenant, taskId);
+    if (answered.status === 409) return sentBefore(env, tenant, taskId);
     // The gateway's other refusals claim nothing, so the same press may still be read once they are put right.
     if (answered.error === "provider_error") await keep({ error: answered.error, status: answered.status });
     return gatewayRefusal(answered);

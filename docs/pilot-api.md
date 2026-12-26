@@ -3858,6 +3858,8 @@ type ListedTask = {
   tenant, so a task of another planted in the index answers 404 and is passed over, as the export passes it over, and so
   is an id the create route indexed for a task that never came to exist. A member's job (`worker-task-<uuid>`) that no run has started is
   passed over too, unlike in the export: its start is a moment away, or was refused after its task was made, and nobody is working on it.
+  The task's log says whether one ever did, so a job whose finished runs the operator's prune has deleted (`POST /v1/admin/prune`, from
+  thirty days after each ended) is still listed, with `attempts` empty.
   A helper the owner lets see customer chats and orders reads the same list, but a job the owner asked for in the chat (`asked`) has an
   empty `objective` in it, since that holds what the owner wrote to Manut.
 - **Refusals, in order.** Who is asking (401 `unauthorized`, `unlinked` or `removed`; 503 `people_unavailable` when a shop
@@ -5247,8 +5249,8 @@ helper too, so what these jobs make is not named by the words: a page is named b
 list, `A page` or `A price list`. What a member writes can still repeat what the owner said, as a draft of any job can.
 
 **What starts nothing.** The model can take a while, so once it has answered, the route looks again, at once, at the owner's session, the
-three switches, the consent, the team and, for a reply, the messages. The run then looks at the switches, the consent and the team
-itself before its first step, as every run does. A request that is held is not kept for later: after Resume, the owner sends it again.
+three switches, the consent, the team and, for a reply, the messages. The run then looks at the same three switches, the consent and the
+team itself, before it makes anything. A request that is held is not kept for later: after Resume, the owner sends it again.
 The team is looked at only after the reading, so that talk which asks for no job still goes on while everyone is paused. When the
 month's cap has room for the reading and none for the job, the job starts and ends `budget`, as any job does.
 
@@ -5269,20 +5271,23 @@ owner's own 401 has neither.
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop has had 60 presses read in the last hour |
 | 402, 403, 502, 503 | the gateway's, as for a message | `budget_exceeded`, `not_counted_in`, `not_configured`, `meter_unavailable`, `provider_error`. A model that has not answered in 15 seconds is `provider_error` with `retryable: true` and no `callId`; its late answer starts nothing |
 | 409 | `team_paused`, `member_paused`, `member_off` | Pause everyone; the member paused alone; the member is not on the team |
-| 503 | `team_unavailable`, `chat_unavailable` | The team, or the shop's object, could not be read or written. The second carries the call's `callId` when the customers' messages could not be read after the call |
+| 503 | `team_unavailable`, `chat_unavailable` | The team; or the shop's object, or the press's own task, could not be read or written. The second carries the call's `callId` when the customers' messages could not be read after the call |
 | 503 | `start_unconfirmed` with `job` and `taskId` | The job was handed over and did not say within 10 seconds that it had started. It may have: the same press, sent again, says |
 | 404, 409, 503 | the run's own | What `runWorker` refuses a run with before its first step, such as `message_not_found`, `task_unavailable` or `meter_unavailable` |
 | 409 | `already_sent` | This press was sent before, and no job of it is known (below) |
 
-**One press starts one job at most.** The meter claims the `requestId` with the hold, for the rest of that Bangkok month and a day at
-least, and while it does the same press is not read again. The job's task is named by the press and the workspace and is made only once,
-so even after that a press has no second one. The same press sent again, after a lost answer say, is told what it came to, with nothing
-charged:
+**One press starts one job at most.** The job's task is named by the press and the workspace and is made only once. It is looked for
+as soon as the consent is known, before anything is counted or read, and the look needs neither the meter nor a model. The same press
+sent again, after a lost answer say, is told what it came to, with nothing charged:
 
 - the job it started, `{ job: { kind, member }, taskId, already: true }`, for as long as its task is kept;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the
   press is counted in. Trying again is then a new `requestId`, after a failed call too;
-- else 409 `already_sent`: it is still being read or started, or it started none and why is no longer known.
+- else 409 `already_sent`: it is still being read or started; or it started none and why is no longer known; or its task no longer says
+  which job it is.
+
+A press that made no task is known by the hour, and then by the meter, which claims the `requestId` with the hold for the rest of that
+Bangkok month and a day at least. Once both have let go of it, the same press is read, and paid for, as a new one.
 
 A refusal for the cap, for a shop not counted in or for a missing key claims nothing, and the same press may go again. The hour is
 counted apart from the chat's 60 messages and before the model is asked, each press once, so a press the gateway then refuses has
