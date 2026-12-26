@@ -41,8 +41,8 @@ describe("the runtime this computer chose", () => {
 
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
     // and it renames a member, since the API keeps a name (item 238h); a message goes to Manut alone (http/chat.test.ts holds it to that),
-    // who may give what a person asks for to a member of the team (item 383c3c)
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true, memberChats: false, chatJobs: true });
+    // who may give what a person asks for to a member of the team (item 383c3c); a message in any chat with him may carry a file (item 383c4a)
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true, memberChats: false, chatJobs: true, threadFiles: true });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {
@@ -156,12 +156,14 @@ describe("createRuntime", () => {
   });
 
   it("hides the feature groups the in-process runtime does not have, and shows them for a full runtime", () => {
-    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true, rename: true, memberChats: true });
+    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true, rename: true, memberChats: true, threadFiles: true });
     for (const f of ["elsewhere", "automations", "plugins", "restart", "accounts"] as const) expect(can(f), f).toBe(false);
     // the demo names models for its members, so its chat box has the model menu, and it renames them
     expect(can("models")).toBe(true);
     expect(can("rename")).toBe(true);
     expect(can("memberChats")).toBe(true);
+    // a file goes with a message of any of its chats, since what the message carries is a line about the file (item 383c4a)
+    expect(can("threadFiles")).toBe(true);
     // the demo starts no work from what is typed to it, and neither does a gateway: only the connected API has that (item 383c3c)
     expect(can("chatJobs")).toBe(false);
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:1/?token=x" };
@@ -169,6 +171,8 @@ describe("createRuntime", () => {
     expect(can("plugins")).toBe(true);
     expect(can("memberChats")).toBe(true);
     expect(can("chatJobs")).toBe(false);
+    // a gateway's `chat.attach` names no chat: a file picked in a chat of its own would go with the main chat's next message (item 383c4a)
+    expect(can("threadFiles")).toBe(false);
   });
 
   it("takes a message for any member in Practice, as it says it does, so Home's box may name one", async () => {

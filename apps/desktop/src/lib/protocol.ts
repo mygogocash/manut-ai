@@ -611,7 +611,9 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
   /** A file the bot named in a `MEDIA:` line of its own answers (read-only). `info` skips the bytes. */
   "media.read": { params: { bot: string; path: string; info?: boolean }; result: MediaFile };
-  /** Stage one file the person picked for the next `chat.send`, in the bot's main chat only. */
+  /** One file the person picked, for the next `chat.send`. It names no chat. A gateway stages it for the bot's main chat, so the message of
+   *  a chat of its own takes none there. Practice answers a line about the file for the message to carry, and Connected an id for it to
+   *  name in `files`, so with those it goes with whichever chat's message says it (`threadFiles`, runtime/adapter.ts, item 383c4a). */
   "chat.attach": { params: { bot: string; kind: AttachKind; name: string; data_base64: string }; result: AttachResult };
   /** Runs tab, read-only: the bot's agent runs (OMH dag runs today) and one run with its handoffs. */
   "runs.list": { params: { bot: string }; result: { runs: AgentRunSummary[] } };

@@ -187,7 +187,8 @@ The route (238j3, in real workerd):
 
 The desktop (238j4): `chat.attach` takes the four types and refuses the rest in words with nothing sent; the line about
 masking under a held picture or PDF in four dictionaries; the held bytes dropped after an answer, a refusal, sign-out and
-a team switch; the chat box's spec.
+a team switch; the chat box's spec. Since item 383c4a a chat of Manut's own takes a file too, with the same limits, line and
+refusals (`src/threads/ThreadChat.own.test.tsx`, `e2e/connected-chat.spec.ts`).
 
 ## Rows
 
