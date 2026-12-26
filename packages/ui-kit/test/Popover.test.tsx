@@ -47,8 +47,71 @@ describe("Popover", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.mouseDown(screen.getByTestId("outside"));
     expect(onClose).toHaveBeenLastCalledWith("outside");
-    fireEvent.keyDown(document, { key: "Escape" });
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(esc);
     expect(onClose).toHaveBeenLastCalledWith("escape");
+    // closing consumes Escape so outer window shortcuts (such as Stop) do not also act on it
+    expect(esc.defaultPrevented).toBe(true);
+  });
+
+  it("leaves an Escape alone once something inside already handled it", () => {
+    const onClose = vi.fn();
+    render(
+      <Popover open onClose={onClose} label="Menu">
+        <button type="button">Pick</button>
+      </Popover>,
+    );
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    esc.preventDefault();
+    document.dispatchEvent(esc);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes only the newest open popover on Escape when two popovers are open", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const view = render(
+      <div>
+        <Popover open onClose={() => first()} label="First">
+          <button type="button">One</button>
+        </Popover>
+        <Popover open={false} onClose={() => second()} label="Second">
+          <button type="button">Two</button>
+        </Popover>
+      </div>,
+    );
+    // Open the second popover after the first, with fresh inline onClose callbacks on re-render.
+    view.rerender(
+      <div>
+        <Popover open onClose={() => first()} label="First">
+          <button type="button">One</button>
+        </Popover>
+        <Popover open onClose={() => second()} label="Second">
+          <button type="button">Two</button>
+        </Popover>
+      </div>,
+    );
+    const esc1 = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(esc1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+    expect(esc1.defaultPrevented).toBe(true);
+
+    // Once the second popover closes, the next Escape closes the first.
+    view.rerender(
+      <div>
+        <Popover open onClose={() => first()} label="First">
+          <button type="button">One</button>
+        </Popover>
+        <Popover open={false} onClose={() => second()} label="Second">
+          <button type="button">Two</button>
+        </Popover>
+      </div>,
+    );
+    const esc2 = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(esc2);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(esc2.defaultPrevented).toBe(true);
   });
 
   it("stays drawn, inert and hidden, for the Leave move once closed, then goes", () => {

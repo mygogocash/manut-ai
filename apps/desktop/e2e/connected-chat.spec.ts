@@ -1009,3 +1009,27 @@ test("a picture of a type the API does not take is refused in words and nothing 
   await shot(page, "attach-refused");
   expect((await calls(page)).filter((c) => c.path === "/v1/chat/messages")).toEqual([]);
 });
+
+test("when a message with a file is refused by the service, Try again brings both the words and the file back (item 383c4a)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  // `./chat` opens a chat of Manut's own; "again" makes the stub return a confirmed 429 refusal.
+  await page.getByTestId("composer").fill("./chat ");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-empty")).toBeVisible();
+
+  await pick(page, [{ name: "prices.csv", mimeType: "text/csv", buffer: Buffer.from("rice,48\n") }]);
+  await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "prices.csv");
+  await page.getByTestId("composer").fill("Check prices again");
+  await page.getByTestId("send").click();
+
+  const refused = page.getByTestId("bubble-user").filter({ hasText: "Check prices again" });
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send");
+  await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+
+  await refused.getByTestId("bubble-retry").click();
+  await expect(page.getByTestId("composer")).toHaveValue("Check prices again");
+  await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "prices.csv");
+});

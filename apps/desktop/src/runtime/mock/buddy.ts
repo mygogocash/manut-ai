@@ -10,8 +10,9 @@
 // the agent. Nothing here answers an ask.
 //
 // One agent process per conversation (Buddy's main chat, or one of its threads), kept for that conversation's next
-// message, and at most `LIVE` at once: a new one closes the idle one used longest ago. A conversation whose process was
-// closed starts a new one, which is handed what was said before so it can go on.
+// message. Once `LIVE` processes are open, a new start closes the idle one used longest ago; a process that is answering
+// is never closed for another (`spare()`), so more than `LIVE` can run concurrently while they answer. A conversation
+// whose process was closed starts a new one, which is handed what was said before so it can go on.
 //
 // The chat box's choices (item 80): each conversation keeps its own model, effort and approval level (`box`, `set`). A thread
 // starts with the model and the effort picked in Buddy's main chat, and always asks first (`begin`, item 383c4b).

@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts } from "../app/drafts";
 import { resetDraftShop, setDraftShop } from "../app/draftScope";
+import { onShortcutKey } from "../app/shortcuts";
 import { askModelMenu } from "../chat/box/askModel";
 import { Header } from "../chat/parts/Header";
 import { setLang } from "../i18n";
@@ -95,6 +96,7 @@ beforeEach(() => {
     if (what === "chat.set_model") return { model: params.model, provider: params.provider, reasoning: "" };
     if (what === "chat.attach") return { kind: params.kind, name: params.name, text: params.name, ref_text: "", id: "file-1" };
     if (what === "chat.send") return { input_id: "cht-1/msg-1" };
+    if (what === "chat.interrupt") return { ok: true };
     throw new Error(`not asked for here: ${what}`);
   }) as never);
   host = document.body.appendChild(document.createElement("div"));
@@ -230,6 +232,37 @@ describe("the character Manut talks as, in the header of each of his chats (item
     await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(at("head-char-badge")?.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(at("head-char-badge"));
+  });
+
+  it("consumes Escape while the card is open so a running answer is not stopped, and lets a second Escape stop it", async () => {
+    await open();
+    await talksAs("Fah");
+    // Open Manut's main chat with an active running turn and the global shortcut listener attached.
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    store.dispatch({ type: "select", bot: "buddy" });
+    store.dispatch({ type: "chat.opened", bot: "buddy", res: { session_id: "main", messages: [], running: true, model: "", provider: "", reasoning: "" }, now: 1 });
+    await act(async () => root.render(<Header bot={MANUT} />));
+    expect(store.getState().ui.view).toBe("chat");
+    expect(store.getState().chats.buddy?.turn).not.toBeNull();
+    window.addEventListener("keydown", onShortcutKey);
+    try {
+      // Focus stays on the pill badge (outside the popover dialog), as after keyboard or mouse click.
+      await press("head-char-badge");
+      expect(at("head-char-badge")?.getAttribute("aria-expanded")).toBe("true");
+      await act(async () => {
+        at("head-char-badge")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(at("head-char-badge")?.getAttribute("aria-expanded")).toBe("false");
+      expect(sent("chat.interrupt")).toEqual([]);
+      // A second Escape, with the card closed, stops the running answer.
+      await act(async () => {
+        at("head-char-badge")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(sent("chat.interrupt")).toEqual([{ bot: "buddy" }]);
+    } finally {
+      window.removeEventListener("keydown", onShortcutKey);
+      store.dispatch({ type: "chat.forget", bot: "buddy" });
+    }
   });
 
   it("closes the card at a press elsewhere, which moves the focus nowhere, and when he talks as somebody else", async () => {

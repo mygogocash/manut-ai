@@ -170,6 +170,42 @@ test("Esc stops a running answer, but not while the search field has focus", asy
   await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.interrupt").length).toBe(1);
 });
 
+test("Esc closes an open character card while an answer runs without stopping it, and a second Esc stops the answer (item 383c4a)", async ({ page }) => {
+  await mock("mock.shops", { shops: [{ id: "shop-a", name: "Shop A", owner: "Fon", role: "owner" }], current: "shop-a" });
+  await open(page);
+  await openChat(page, "default");
+  // Save and activate a character for the default member so the header shows the character pill.
+  await page.evaluate(async () => {
+    const mod = (await import(/* @vite-ignore */ "/src/runtime/characters.ts" as string)) as {
+      draftFromPreset(p: string): object;
+      saveCharacter(shop: string, d: object): Promise<{ ok: boolean; character?: { id: string } }>;
+      setActiveCharacterId(shop: string, id: string): void;
+    };
+    const saved = await mod.saveCharacter("shop-a", { ...mod.draftFromPreset("sales_closer"), name: "Fah" });
+    if (!saved.ok || !saved.character) throw new Error("saveCharacter failed");
+    mod.setActiveCharacterId("shop-a", saved.character.id);
+  });
+  const badge = page.getByTestId("header").getByTestId("head-char-badge");
+  await expect(badge).toHaveText("Fah");
+  await mock("mock.manual", { bot: "default" });
+  await send(page, "check sales");
+  await expect(page.getByTestId("stop")).toBeVisible();
+
+  const interrupts = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.interrupt").length;
+  // Open the character card by click (focus stays outside the dialog), then press Escape: only the card closes.
+  await badge.click();
+  await expect(page.getByTestId("char-inspector")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("char-inspector")).toHaveCount(0);
+  await expect(badge).toBeFocused();
+  await expect(page.getByTestId("stop")).toBeVisible();
+  expect(await interrupts()).toBe(0);
+
+  // A second Escape stops the running answer.
+  await page.keyboard.press("Escape");
+  await expect.poll(interrupts).toBe(1);
+});
+
 test("Esc leaves a turn alone while it waits on an ask: the ask stays open with focus on its first button, and Stop ends the turn (item 357)", async ({ page }) => {
   await open(page);
   await send(page, "/approve clean the build");

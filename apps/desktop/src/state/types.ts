@@ -231,6 +231,8 @@ export interface OutFile extends SentFile {
   /** When the file was last changed (ms), where the box knows it. Set aside keeps it with the saved copy, so the file comes back from
    *  Drafts as the same file (`fileSig`) and not as one made at the moment it was read back. */
   modified?: number;
+  /** The local File handle the chip was made from, when known: kept in memory only on a confirmed send refusal so Try again can restore it. */
+  file?: File;
 }
 export type ActivityItem = { kind: "activity"; id: string; ts: number; turn: Turn };
 /** Why an ask stopped waiting without an answer from manut: the gateway timed it out, withdrew it, or it was
