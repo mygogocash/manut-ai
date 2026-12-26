@@ -648,8 +648,9 @@ describe("what the box holds when who gets it changes", () => {
     expect(level()).toBe("plan");
   });
 
-  it("gives another workspace's Manut no level picked in this one, and finds it on coming back", async () => {
-    agents();
+  it("gives another workspace's Manut no level picked in this one, keeps each workspace's pick apart, and lets go only of the one sent", async () => {
+    const approvals = ["default", "plan", "auto"];
+    agents({ first: { ...BOX, approvals } });
     await draw(MANUT_OWN);
     await settle();
     const own = store().getState().shops.current!;
@@ -658,11 +659,46 @@ describe("what the box holds when who gets it changes", () => {
       await rt.request("shops.make", { name: "Second studio", ownerName: "Mali", template: null });
     });
     await settle();
-    expect(store().getState().shops.current).toBe(`${MADE_SHOP}1`);
+    const second = store().getState().shops.current!;
+    expect(second).toBe(`${MADE_SHOP}1`);
     expect(level()).toBe("default");
+    // Picking a level in the second workspace must not overwrite the first workspace's pending pick.
+    await pickLevel("auto");
     await act(async () => store().actions.switchShop(own));
     await settle();
     expect(level()).toBe("plan");
+    // Sending in the first workspace uses only the first workspace's pick and leaves the second workspace's intact.
+    await type("What sold best this week?");
+    await enter();
+    await settle();
+    expect(level()).toBe("default");
+    await act(async () => store().actions.switchShop(second));
+    await settle();
+    expect(level()).toBe("auto");
+    // Two members in the same workspace keep separate pending picks, and sending to one leaves the other's pick intact.
+    await draw(NAM);
+    await settle();
+    await pickLevel("plan");
+    await draw(TON);
+    await settle();
+    expect(level()).toBe("default");
+    await pickLevel("auto");
+    await draw(NAM);
+    await settle();
+    expect(level()).toBe("plan");
+    // Sending to Ton consumes Ton's pick without clearing Nam's or Manut's.
+    await draw(TON);
+    await settle();
+    await type("Check today's sales");
+    await enter();
+    await settle();
+    expect(level()).toBe("default");
+    await draw(NAM);
+    await settle();
+    expect(level()).toBe("plan");
+    await draw(MANUT_OWN);
+    await settle();
+    expect(level()).toBe("auto");
   });
 
   it("offers no Bypass for a chat not made yet, which is confirmed for one chat at a time", async () => {

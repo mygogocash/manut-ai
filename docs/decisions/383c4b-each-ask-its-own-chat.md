@@ -15,7 +15,7 @@ The second part of item 383c4 (`docs/design/team-first/README.md`, section 4), a
 What it costs:
 
 - What was said in one chat is not known in the next. Manut answers from the chat he is asked in, and on Connected from what the team knows as well. "And yesterday?" typed on Home is a new question.
-- In Practice each new chat starts the person's agent anew, at most two at once (`LIVE` in `runtime/mock/buddy.ts`), so the first answer in a chat waits for that start.
+- In Practice each new chat starts the person's agent anew; once `LIVE` (two) are open, a new start closes the idle process used longest ago, except while every open process is answering, when `spare()` returns without closing one and more than two run for a while (`runtime/mock/buddy.ts`), so the first answer in a chat waits for that start.
 - On Connected a model names each chat once, after Manut's first answer in words (`POST /v1/chat/threads/title`). That is a small paid call for each thing asked, where the one chat that held them all had one.
 - On Connected a workspace keeps at most 500 chats ([383c1](383c1-kept-in-its-chat.md)). At twenty a day that is 25 days. What is asked next is then refused: the words stay in the chat that opened, with the reason, which says to remove a chat, and Try again. More than 500 needs an item of its own: the list read in pages, and each chat a record of its own.
 
