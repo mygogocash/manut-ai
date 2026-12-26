@@ -332,13 +332,22 @@ describe("a send that stayed on Home and was not taken", () => {
   it("says so of Manut's own chat too, and a send that goes says it went", async () => {
     const ask = rt.request.bind(rt);
     let refuses = true;
-    vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => (op === "chat.send" && refuses ? Promise.reject(new Error("This Mac is signed out")) : ask(op, p))));
+    let why: unknown = new Error("This Mac is signed out");
+    vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => (op === "chat.send" && refuses ? Promise.reject(why) : ask(op, p))));
     await draw();
     await type("What sold best this week?");
     await enter(true);
     await settle();
     expect(at("home-started")!.textContent).toMatch(/^Didn't send · This Mac is signed out · What sold best this week\?/);
     expect(said("buddy")).toEqual([["What sold best this week?", "This Mac is signed out"]]);
+    expect(field().value).toBe("");
+    // one whose answer was lost is said as not known (item 383c3b)
+    why = { code: "unconfirmed", message: "No answer came back." };
+    await type("And this month?");
+    await enter(true);
+    await settle();
+    expect(at("home-started")!.getAttribute("role")).toBe("alert");
+    expect(at("home-started")!.textContent).toMatch(/^No answer came back\. · And this month\?/);
     expect(field().value).toBe("");
     refuses = false;
     await type("And last week?");

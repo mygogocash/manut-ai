@@ -67,6 +67,8 @@ export interface ReachCardViewProps {
   done?: ReachAskItem["done"];
   /** after a yes: what went wrong doing it */
   failed?: string;
+  /** with `failed`: it may have gone through all the same, so its words stand alone (item 383c3b) */
+  unsure?: boolean;
   /** a press is on its way */
   busy?: boolean;
   /** why the last press was not taken */
@@ -99,7 +101,7 @@ function BuddyCardBody({ ask }: { ask: BuddyAsk }) {
 }
 
 /** The card from props alone: open with what it would do and its two buttons, or settled into one line. */
-export function ReachCardView({ ask, done, failed, busy, error, onYes, onNo, onOpenLane }: ReachCardViewProps) {
+export function ReachCardView({ ask, done, failed, unsure, busy, error, onYes, onNo, onOpenLane }: ReachCardViewProps) {
   const title = reachTitle(ask);
   const buddy = isBuddyAsk(ask);
   if (done) {
@@ -108,7 +110,7 @@ export function ReachCardView({ ask, done, failed, busy, error, onYes, onNo, onO
       <div className={`line card-line${ok ? " ok" : ""}`} data-testid="reach-line" data-done={done} data-kind={ask.kind}>
         <span className="line-ic">{ok ? "✓" : done === "yes" ? "!" : "–"}</span>
         <span className="line-t">
-          {failed ? t("reach.failed", { error: failed }) : doneWords(ask, done)}
+          {failed ? (unsure ? failed : t("reach.failed", { error: failed })) : doneWords(ask, done)}
           {ok && ask.kind === "open" && onOpenLane && (
             <>
               {" "}
@@ -205,6 +207,7 @@ export function ReachAskCard({ item }: { item: ReachAskItem }) {
       ask={item.ask}
       done={item.done}
       failed={item.error}
+      unsure={item.unsure}
       busy={busy}
       error={error}
       onYes={() => void press(true)}

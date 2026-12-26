@@ -175,7 +175,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.noShop": "Manut 的聊天属于工作区：请先打开你的工作区，或创建一个。",
   "rt.chat.taskThread": "This is the team's work, kept as Manut's notes. To talk with Manut, start a new conversation.",
   "rt.chat.unavailable": "Manut could not answer just now, so nothing was kept. Try again in a moment.",
-  "rt.chat.noReply": "No reply from the API, so it is not known whether Manut got this. It was not sent again: open the conversation to see.",
+  "rt.chat.noReply": "没有收到回复，所以不确定 Manut 是否收到了这条消息。没有再次发送。",
   "rt.chat.refused": "The API did not take this message, so Manut did not answer.",
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the conversation again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",

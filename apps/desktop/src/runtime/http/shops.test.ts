@@ -104,6 +104,30 @@ describe("a shop's own session", () => {
     expect(api.to("GET", "/v1/approvals").map((r) => r.bearer)).toEqual([shopToken(SHOP_A.id, "owner", 1), shopToken(SHOP_A.id, "owner", 2)]);
   });
 
+  it("says that a request never went when its workspace could not be opened for it, and never when its own answer was lost (item 383c3b)", async () => {
+    const path = "/v1/chat/messages";
+    for (const [answer, said] of [
+      ["offline", { kind: "offline", unsent: true }],
+      ["unsent", { kind: "offline", unsent: true }],
+      [{ status: 503, json: { error: "shops_unavailable" } }, { kind: "unavailable", status: 503, code: "shops_unavailable", unsent: true }],
+    ] as const) {
+      // before the first request
+      const first = setup();
+      first.api.on("POST", "/v1/shops/session", answer).on("POST", path, { status: 200, json: {} });
+      expect(await first.shops.write(SHOP_A.id, path, { text: "hi" }), JSON.stringify(answer)).toEqual(said);
+      expect(first.api.to("POST", path)).toEqual([]);
+      // and after the workspace's own session was refused with a 401, which the API answers before it reads what was sent
+      const again = setup();
+      await again.shops.read(SHOP_A.id, "/v1/approvals?state=open");
+      again.api.on("POST", path, { status: 401, json: { error: "unauthorized" } }).on("POST", "/v1/shops/session", answer);
+      expect(await again.shops.write(SHOP_A.id, path, { text: "hi" }), `401, ${JSON.stringify(answer)}`).toEqual(said);
+      expect(again.api.to("POST", path)).toHaveLength(1);
+    }
+    const lost = setup();
+    lost.api.on("POST", path, "offline");
+    expect(await lost.shops.write(SHOP_A.id, path, { text: "hi" })).toEqual({ kind: "offline" });
+  });
+
   it("opens the shop again once on a 401, and sends the same request once more; a second 401 is not opened again", async () => {
     const { api, shops, served } = setup();
     await shops.read(SHOP_A.id, "/v1/approvals?state=open");
@@ -173,7 +197,7 @@ describe("a shop's own session", () => {
     expect(await out.shops.read(SHOP_A.id, "/v1/approvals?state=open")).toEqual({ kind: "signed_out" });
     const offline = setup();
     offline.api.on("POST", "/v1/shops/session", "offline");
-    expect(await offline.shops.read(SHOP_A.id, "/v1/approvals?state=open")).toEqual({ kind: "offline" });
+    expect(await offline.shops.read(SHOP_A.id, "/v1/approvals?state=open")).toEqual({ kind: "offline", unsent: true });
   });
 
   it("drops a shop's session here without asking the API", async () => {

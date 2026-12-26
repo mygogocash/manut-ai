@@ -84,8 +84,9 @@ export interface Recorded {
   body: unknown;
 }
 
-/** One answer: a status with a JSON body (or raw text), or no answer at all. */
-export type FakeAnswer = { status: number; json?: unknown; text?: string } | "offline" | "failed";
+/** One answer: a status with a JSON body (or raw text), or no answer at all: `unsent`, the API was never reached (a request that never got
+ *  there is kept in `calls` all the same, as what was tried); `offline`, the request may have arrived; `failed`, the shell could not make it. */
+export type FakeAnswer = { status: number; json?: unknown; text?: string } | "unsent" | "offline" | "failed";
 
 export interface FakeApi {
   fetch: FetchLike;
@@ -135,7 +136,7 @@ export function fakeApi(): FakeApi {
       if (!queue?.length) return { status: 404, text: async () => JSON.stringify({ error: "not_found" }) };
       const next = queue.length > 1 ? queue.shift()! : queue[0];
       const answer = typeof next === "function" ? next(req) : next;
-      if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
+      if (typeof answer === "string") throw answer === "unsent" ? new LinkDown("offline", true) : new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
       const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
       if (held >= 0) await holds.splice(held, 1)[0].gate;

@@ -56,7 +56,7 @@ export const Bubble = memo(function Bubble({
   cost,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -227,10 +227,11 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {/* the flow's "Didn't send · Try again" (item 324), with what went wrong between: the words stay in the bubble, and
-            Try again puts them back in the box, so they go again only through the box's own send */}
+            Try again puts them back in the box, so they go again only through the box's own send. One nobody knows of (`unsure`)
+            is never said not to have gone: what is known stands alone. */}
         {item.error && (
           <div className="msg-err" data-testid="bubble-error">
-            <span>{t("ans.didntSend")} · {item.error}</span>
+            <span>{item.unsure ? item.error : `${t("ans.didntSend")} · ${item.error}`}</span>
             {onRetry && (
               <button type="button" className="msg-retry" onClick={onRetry} title={t("ans.tryTip")} data-testid="bubble-retry">
                 {t("ans.tryAgain")}

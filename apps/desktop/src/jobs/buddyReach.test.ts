@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import { createStore, selectAsks, type ReachAskItem } from "../state/store";
 import { appReader } from "../chat/box/contextReader";
-import { setCarryStorage, type Scope } from "../chat/box/carry";
+import { setCarryStorage, throughOf, type Scope } from "../chat/box/carry";
 import { HISTORY_KEY, learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ContextReader } from "../chat/box/threadContext";
 import { threadKey } from "../threads/types";
@@ -308,6 +308,39 @@ describe("a message sent on (R10 on Connected)", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(r.api.to("POST", CHAT_MESSAGES_PATH)).toHaveLength(tries + 1);
     expect(r.cards()[1]).toMatchObject({ done: "yes", error: expect.stringContaining("Manut takes at most 60 messages an hour") });
+    expect(r.cards()[1]).not.toHaveProperty("unsure");
+  });
+
+  it("a post whose answer was lost is said as not known, for each kind of card, and is never sent again (item 383c3b)", async () => {
+    for (const [kind, body] of [["send", { chat: "1", message: "Please check the March prices." }], ["read", { chat: "1" }], ["open", { brief: "Check the March prices." }]] as const) {
+      resetReachAsks();
+      const r = await rig();
+      const prices = await r.conversation("Price list for March");
+      r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
+      r.buddy.next = block(kind, body);
+      await r.say("Ask the price list");
+      const tries = r.api.to("POST", CHAT_MESSAGES_PATH).length;
+      r.shops.chatRefusal = "offline";
+      expect(await r.reach.answer("buddy", r.cards()[0].id, true), kind).toEqual({ ok: true });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(r.api.to("POST", CHAT_MESSAGES_PATH), kind).toHaveLength(tries + 1);
+      expect(r.cards()[0], kind).toMatchObject({ done: "yes", error: t("rt.chat.noReply"), unsure: true });
+    }
+  });
+
+  it("a read whose answer was lost may have reached the asking chat, so that chat counts as holding the other's words; a refused one does not (item 383c3b)", async () => {
+    for (const [refusal, holds] of [["offline", [SHOP_A.id]], [{ status: 429, json: { error: "rate_limited", retryAfter: 600, perHour: 60 } }, []]] as const) {
+      resetReachAsks();
+      setCarryStorage({ getItem: () => null, setItem: () => undefined });
+      const r = await rig();
+      const prices = await r.conversation("Price list for March");
+      r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
+      r.buddy.next = block("read", { chat: "1" });
+      await r.say("Which prices changed?");
+      r.shops.chatRefusal = refusal;
+      expect(await r.reach.answer("buddy", r.cards()[0].id, true)).toEqual({ ok: true });
+      expect(throughOf("buddy"), JSON.stringify(refusal)).toEqual(holds);
+    }
   });
 
   it("names the asking chat on the wire as the bubble's mark names it, masked, on one line and with no quote, however the chat was titled", async () => {

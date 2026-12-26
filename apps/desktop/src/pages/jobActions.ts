@@ -181,9 +181,9 @@ export const REPLAY_START: ReplayUi = { busy: false, made: null, error: null };
 export async function tellStep(actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">, job: Pick<Job, "bot" | "title">, words: string, lastError: () => string): Promise<WrongAction> {
   const sent = await sendAsk(actions, { to: "thread", bot: job.bot }, correctionText(job.title, words), true);
   if (!sent) return { type: "failed", message: lastError() || t("card.notTaken") };
-  // Making the thread is not delivery: a message the runtime did not take means the member got nothing, and the owner keeps their words to
-  // try again.
-  return sent.to === "thread" && sent.refused !== undefined ? { type: "failed", message: sent.refused } : { type: "sent" };
+  // Making the thread is not delivery: a message the runtime did not take means the member got nothing, and one whose answer was lost may
+  // not have reached them. Either way the panel says which, in the runtime's own words, and the owner keeps theirs to try again.
+  return sent.to === "thread" && sent.refused !== undefined ? { type: "failed", message: sent.refused.error } : { type: "sent" };
 }
 
 /** The owner pressed Remember: the words they chose become something the team knows, through `memory.remember` (which applies

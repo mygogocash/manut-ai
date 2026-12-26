@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { helperRows } from "./helperAsks";
 import type { BuddyAsk, ReachAsk } from "./reachAsks";
-import { ReachCardView, reachRefusedWords, reachTitle } from "./ReachCards";
+import { ReachAskCard, ReachCardView, reachRefusedWords, reachTitle } from "./ReachCards";
 import { MayReachView } from "./MayReach";
 import { addEntry, fromChatText, type ReachEntry } from "./reachList";
 import { Bubble } from "../chat/parts/Bubble";
@@ -72,6 +72,9 @@ describe("the cards", () => {
     expect(line(SEND, "gone")).toContain("No longer open, so nothing was sent.");
     expect(line(OPEN, "no")).toContain("Not now: no lane started.");
     expect(line(OPEN, "yes", "the lane did not start")).toContain("It did not go through: the lane did not start");
+    // one whose answer was lost may have gone through: what is known stands alone, and it is no tick either (item 383c3b)
+    const lost = draw(createElement(ReachAskCard, { item: { kind: "reachAsk", id: "r1", ts: 1, ask: SEND, done: "yes", error: "No answer came back.", unsure: true } }));
+    expect(text(lost)).toBe("!No answer came back.");
     const opened = draw(createElement(ReachCardView, { ask: OPEN, done: "yes", onOpenLane: () => {} }));
     expect(text(opened)).toContain("Lane started: Thai date on the receipt.");
     expect(opened).toContain('data-testid="reach-open-lane"');

@@ -9,6 +9,7 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
+import { UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -44,6 +45,7 @@ import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, pro
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
 import { firstRunAskFact } from "../pages/firstHello";
+import { isBridgeError } from "../lib/protocol";
 import type {
   LinkPlaces,
   ApprovalChoice,
@@ -131,10 +133,11 @@ export type FirstRunAskResult =
 /** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
 export type BoxChange = { model?: string; effort?: string; approval?: string };
 
-/** What became of a message handed to the runtime: null when it went, or waits its turn in its chat, else what went wrong, in the runtime's own
- *  words. The words stand in that chat either way, and a message that did not go has its own way to go again there (chat/parts/Bubble.tsx), so
- *  whoever sent it must not keep them to be sent a second time. */
-export type Refusal = string | null;
+/** What became of a message handed to the runtime: null when it went, or waits its turn in its chat, else what went wrong (`error`), in the
+ *  runtime's own words. `unsure`: its answer was lost or could not be read, so it may have been taken all the same (item 383c3b); `error` says
+ *  that whole, and nobody says before it that the message did not go. The words stand in that chat either way, with their own way to go again
+ *  there (chat/parts/Bubble.tsx), so whoever sent it must not keep them to be sent a second time. */
+export type Refusal = { readonly error: string; readonly unsure?: true } | null;
 
 export interface Actions {
   init(): Promise<void>;
@@ -1010,6 +1013,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (id && !flushing.has(bot) && !(p && shopLeft(p.shop))) void sendHeld(bot, id);
     }
   };
+  /** What went wrong with a send that failed with `e`, as its row and whoever sent it are told. */
+  const wrongWith = (e: unknown): NonNullable<Refusal> => ({ error: errText(e), ...(isBridgeError(e) && e.code === UNCONFIRMED ? { unsure: true as const } : {}) });
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
     const mine = { handed: false };
@@ -1078,7 +1083,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // sends it again by itself (CodeRabbit on #1180). One that failed after a switch is the same (item 375): no failure is said, or listed in
         // Report a problem, of a row the workspace shown now never had.
         if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
-        else dispatch({ type: "send.failed", bot, id, error: errText(e) });
+        else dispatch({ type: "send.failed", bot, id, ...wrongWith(e) });
       }
     } finally {
       // only its own: a sign-out may have retired this drain's reservation, and the next person's drain may hold the chat now
@@ -1139,9 +1144,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "send.ok", bot: key, id, now: now() });
       return null;
     } catch (e) {
-      const error = errText(e);
-      dispatch({ type: "send.failed", bot: key, id, error });
-      return error;
+      const wrong = wrongWith(e);
+      dispatch({ type: "send.failed", bot: key, id, ...wrong });
+      return wrong;
     }
   };
   /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).

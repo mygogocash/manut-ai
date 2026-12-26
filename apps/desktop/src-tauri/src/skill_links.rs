@@ -549,7 +549,7 @@ pub fn json_url(link: &str, origin: &str) -> Result<String, &'static str> {
 /// `rate_limited`, `offline`, `unavailable`, `unreadable`, or `bad_bundle:<reason>`.
 pub fn read_link(link: &str, origin: &str, fetch: &dyn Fn(&str) -> Result<ApiAnswer, LinkError>) -> Result<Bundle, String> {
     let url = json_url(link, origin)?;
-    let answer = fetch(&url).map_err(|e| if e == LinkError::Offline { "offline" } else { "unavailable" })?;
+    let answer = fetch(&url).map_err(|e| if matches!(e, LinkError::Unsent | LinkError::Offline) { "offline" } else { "unavailable" })?;
     match answer.status {
         200 => {}
         404 => return Err("not_found".into()),
@@ -1047,6 +1047,11 @@ mod tests {
         }
         let gone = |_: &str| -> Result<ApiAnswer, LinkError> { Ok(ApiAnswer { status: 404, body: "Not found".into() }) };
         assert_eq!(read_link(&format!("{origin}/a/{KEY}"), &origin, &gone), Err("not_found".into()));
+        // a host that was never reached and one that did not answer are both offline to the person who opened the link
+        for (ended, word) in [(LinkError::Unsent, "offline"), (LinkError::Offline, "offline"), (LinkError::Failed("curl"), "unavailable")] {
+            let down = |_: &str| -> Result<ApiAnswer, LinkError> { Err(ended) };
+            assert_eq!(read_link(&format!("{origin}/a/{KEY}"), &origin, &down), Err(word.to_string()));
+        }
     }
 
     fn bundle() -> Bundle {

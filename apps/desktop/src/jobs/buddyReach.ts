@@ -216,27 +216,24 @@ export function createBuddyReach(deps: BuddyReachDeps) {
   /** What a yes does, once its card is settled: the only place anything moves between Buddy's conversations. Each is one post. The bubble
    *  shows a message sent on with the mark in front, as on this Mac (`fromChatText`); the wire carries the words and, as `sentOnFrom`,
    *  the title the mark names (`markTitle`: masked, one line, cut and free of a quote, exactly as the bubble's mark has it). */
-  const act = async (ask: BuddyAsk, scope: Scope | undefined): Promise<{ thread?: string; error?: string }> => {
+  const act = async (ask: BuddyAsk, scope: Scope | undefined): Promise<{ thread?: string; error?: string; unsure?: true }> => {
     const actions = deps.store().actions;
     const from = titleOf(ask.asker);
     if (ask.kind === "read") {
-      const error = await actions.postFromCard(ask.asker, ask.text, { text: ask.text });
-      if (error !== null) return { error };
-      // the asking chat now holds that conversation's content: its chips carry that shop on (item 121)
-      tookIn(ask.asker, [passed(scope ?? ask.target.scope)]);
-      return {};
+      const wrong = await actions.postFromCard(ask.asker, ask.text, { text: ask.text });
+      // the asking chat now holds that conversation's content, or may (its answer was lost): its chips carry that shop on (item 121)
+      if (wrong === null || wrong.unsure) tookIn(ask.asker, [passed(scope ?? ask.target.scope)]);
+      return { ...wrong };
     }
     if (ask.kind === "send") {
       // the words alone as the message and the asking chat's name beside them, for the API to give the model as the mark: in front in the
       // bubble, as on this Mac
-      const error = await actions.postFromCard(ask.target.key, fromChatText(from, ask.message), { text: ask.message, sentOnFrom: markTitle(from) });
-      return error === null ? {} : { error };
+      return { ...(await actions.postFromCard(ask.target.key, fromChatText(from, ask.message), { text: ask.message, sentOnFrom: markTitle(from) })) };
     }
     // a conversation is made by its first message (102l-2): prepared here, with nothing sent, then posted once
     const thread = await actions.newThread(TEAM, true);
     if (!thread) return { error: t("reach.buddy.notStarted") };
-    const error = await actions.postFromCard(threadKey(TEAM, thread), fromChatText(from, ask.brief), { text: ask.brief, sentOnFrom: markTitle(from) });
-    return error === null ? { thread } : { thread, error };
+    return { thread, ...(await actions.postFromCard(threadKey(TEAM, thread), fromChatText(from, ask.brief), { text: ask.brief, sentOnFrom: markTitle(from) })) };
   };
 
   return {

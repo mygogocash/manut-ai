@@ -13,7 +13,7 @@ import type { ThreadRow } from "../../threads/types";
 import { RemoveAsk } from "../../threads/removeAsk";
 import { createStore } from "../../state/store";
 import { ShopCache } from "./cache";
-import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
+import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, CHAT_RENAME_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
 import { HttpHost } from "./host";
@@ -314,9 +314,14 @@ describe("a refused message", () => {
     [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("provider_error", { retryable: true, callId: "call-1" }) }, "provider_error", () => t("rt.chat.unavailable")],
     [{ status: 503, json: OF("meter_unavailable") }, "meter_unavailable", () => t("rt.chat.unavailable")],
-    [{ status: 502, text: "<html>bad gateway</html>" }, "unavailable", () => t("rt.chat.noReply")],
-    ["failed", "unavailable", () => t("rt.chat.noReply")],
-    ["offline", "offline", () => t("rt.offline")],
+    // the request may have arrived: never said as offline, or as a message that did not go (item 383c3b)
+    [{ status: 502, text: "<html>bad gateway</html>" }, "unconfirmed", () => t("rt.chat.noReply")],
+    ["failed", "unconfirmed", () => t("rt.chat.noReply")],
+    ["offline", "unconfirmed", () => t("rt.chat.noReply")],
+    [{ status: 200, text: "<html>a page</html>" }, "unconfirmed", () => t("rt.chat.noReply")],
+    [{ status: 200, json: { thread: "of another version" } }, "unconfirmed", () => t("rt.chat.unreadable")],
+    // it never left this computer
+    ["unsent", "offline", () => t("rt.offline")],
   ];
 
   it("is said in the person's words, posted once, never retried, and no turn starts", async () => {
@@ -335,10 +340,27 @@ describe("a refused message", () => {
     }
   });
 
+  it("is known not to have gone when the workspace could not be opened for it, whatever became of that request (item 383c3b)", async () => {
+    for (const [answer, code, words] of [
+      ["offline", "offline", () => t("rt.offline")],
+      ["failed", "unavailable", () => t("rt.unavailable")],
+      [{ status: 502, text: "<html>bad gateway</html>" }, "unavailable", () => t("rt.unavailable")],
+      [{ status: 503, json: OF("shops_unavailable") }, "shops_unavailable", () => t("rt.chat.unavailable")],
+    ] as const) {
+      const { api, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      // the workspace's own session has ended, and it cannot be opened again
+      api.on("POST", CHAT_MESSAGES_PATH, { status: 401, json: { error: "unauthorized" } }).on("POST", "/v1/shops/session", answer);
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Hello" })), JSON.stringify(answer)).toEqual({ code, message: words() });
+      expect(posts(api), JSON.stringify(answer)).toHaveLength(1);
+    }
+  });
+
   it("says the words the brief names, in English", () => {
     expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this workspace yet.");
     expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
     expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
+    expect(t("rt.chat.noReply")).toBe("No answer came back, so it is not known whether Manut got this. It was not sent again.");
   });
 
   it("is refused here, with nothing sent, when it is blank or over 8,000 characters once trimmed, counted by character", async () => {
@@ -604,6 +626,48 @@ describe("an answer that comes late (item 383c3b)", () => {
     expect(posts(api)).toHaveLength(1);
     expect(told(events)).toEqual([]);
     expect(await refusal(host.handle("chat.send", { bot: "buddy", session: chatId(1), text: "Hello" }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("is dropped too when the sign-out comes while the name the person gave the chat first is being kept", async () => {
+    const { api, host, req, events } = await opened();
+    const row = await req("thread.create", { bot: "buddy", key: "named" });
+    await req("thread.rename", { bot: "buddy", thread: row.thread, title: "Somchai's prices" });
+    // the answer has come, and the chat's own name is on its way to the conversation the message made
+    const held = api.hold("POST", CHAT_RENAME_PATH);
+    const sent = refusal(req("chat.send", { bot: "buddy", session: row.thread, text: "Our supplier Somchai" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    expect(api.to("POST", CHAT_RENAME_PATH)).toHaveLength(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    events.length = 0;
+    held.release();
+    expect(await sent).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(told(events)).toEqual([]);
+  });
+
+  it("does not take the message behind it along once the connection is lost, or the workspace is no longer theirs", async () => {
+    const lost: [string, (api: FakeApi) => void, { code: string; message: string }][] = [
+      ["offline", (api) => api.on("GET", "/v1/shops", "offline"), { code: "offline", message: t("rt.offline") }],
+      ["gone", (api) => api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_B, SHOP_C] } }), { code: "not_found", message: t("rt.notFound") }],
+    ];
+    for (const [what, happens, said] of lost) {
+      const { api, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      const held = api.hold("POST", CHAT_MESSAGES_PATH);
+      const first = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+      const second = refusal(req("chat.send", { bot: "buddy", text: "And yesterday?" }));
+      await vi.advanceTimersByTimeAsync(0);
+      happens(api);
+      // the next read of the workspaces is a minute away
+      await vi.advanceTimersByTimeAsync(61_000);
+      held.release();
+      expect(await first, what).toEqual({ input_id: `${chatId(1)}/m1` });
+      expect(await second, what).toEqual(said);
+      expect(posts(api), what).toEqual([[OWNER_A, { text: "How were sales today?" }]]);
+    }
   });
 
   it("under the app's own store: asked in one workspace, answered in another, and nothing of it is on the other's screen", async () => {

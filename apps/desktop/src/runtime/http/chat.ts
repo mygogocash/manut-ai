@@ -13,10 +13,11 @@
 // - What the API would refuse for a message is refused here first, with nothing sent: a blank message, one of more than 8,000
 //   characters once trimmed, counted by character as the API counts them (Thai as any other), a note that is not a whole note, and a
 //   title for the conversation the words were sent on from that the API would not keep.
-// - A message is posted once. A refusal, and a request that got no answer, mark the message not sent with the reason, in the
-//   person's words; nothing is queued, retried or sent again from here (the store keeps the row with its reason, as for any send that
-//   failed). The messages of one chat go one at a time, in the order they were sent, so a second message to a conversation the first
-//   is still making goes to the conversation the API made, never to a second new one.
+// - A message is posted once. A refusal marks the message not sent with the reason, in the person's words; nothing is queued, retried or
+//   sent again from here (the store keeps the row with its reason, as for any send that failed). A message whose answer was lost, or
+//   cannot be read, may have been taken: it is refused with a code of its own (`UNCONFIRMED`), which the store never says as not sent
+//   (item 383c3b). The messages of one chat go one at a time, in the order they were sent, so a second message to a conversation the
+//   first is still making goes to the conversation the API made, never to a second new one.
 // - Buddy's answer is shown as one turn of the chat (`turn.start`, its `message`, `turn.end`), and only once the API answered. A turn
 //   that started before the API let the message through would end Failed for a refusal (a Failed line, a sound, a notification),
 //   where a refused message is a message not sent.
@@ -53,7 +54,7 @@ import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE }
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
 import { getActiveCharacterId } from "../characters";
-import { OpError } from "../opError";
+import { OpError, UNCONFIRMED } from "../opError";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -835,7 +836,7 @@ export class BuddyChat {
       throw this.refusal(answer, shop, "send");
     }
     const exchange = decodeExchange(answer.json);
-    if (!exchange) throw new OpError("unavailable", t("rt.chat.unreadable"));
+    if (!exchange) throw new OpError(UNCONFIRMED, t("rt.chat.unreadable"));
     const customTitleBefore = target.conv?.api === null && target.conv.titleCustom ? target.conv.title : null;
     const conv = this.remember(shop.id, exchange.thread, target.conv?.id);
     let renameSyncError: string | null = null;
@@ -947,7 +948,10 @@ export class BuddyChat {
   private refusal(answer: Refused, shop: ShopRow, what: "send" | "read" | "remove" | "rename"): OpError {
     if (answer.kind === "left") return this.link.departed(shop.id, answer.departure);
     if (answer.kind === "signed_out") return new OpError("signed_out", t("rt.signedOut"));
-    if (answer.kind === "offline") return new OpError("offline", t("rt.offline"));
+    if (answer.kind === "offline") {
+      // A message that never left this computer did not go. One that left and got no answer may have been taken (item 383c3b).
+      return what === "send" && !answer.unsent ? new OpError(UNCONFIRMED, t("rt.chat.noReply")) : new OpError("offline", t("rt.offline"));
+    }
     if (answer.kind === "unavailable") {
       // The API's own 5xx answers (`not_configured`, `meter_unavailable`, `provider_error`, `chat_unavailable`) come before anything is
       // kept. Any other, and a request that got no answer, may have come after: it is said as no answer, and nothing is sent again.
@@ -958,7 +962,7 @@ export class BuddyChat {
       if (what === "remove") return new OpError("unavailable", t("rt.chat.removeUnavailable"));
       if (answer.code === "not_configured" && what === "send") return new OpError("not_configured", t("rt.chat.notConfigured"));
       if (answer.code) return new OpError(answer.code, t("rt.chat.unavailable"));
-      return new OpError("unavailable", t("rt.chat.noReply"));
+      return answer.unsent ? new OpError("unavailable", t("rt.unavailable")) : new OpError(UNCONFIRMED, t("rt.chat.noReply"));
     }
     const json = isObj(answer.json) ? answer.json : {};
     if (what === "rename") {
