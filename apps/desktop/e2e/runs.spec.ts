@@ -505,6 +505,8 @@ test("a run that has not started: 'Starts in 0:..' with Start now / Edit as text
 // ---- the boxes ----
 
 test("a node is its title, one mark with what ran it, and a status icon with a word, in the app's font: a thin neutral outline, one 2px state line, no fill", async ({ page }) => {
+  // the panel at its full 560px, which a box needs to say every fact below in a font as wide as Linux's
+  await page.setViewportSize({ width: 1300, height: 820 });
   await openRuns(page);
   const box = panel(page);
   await settled(page);
@@ -588,8 +590,8 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
   await expect(nodes).toHaveCount(6);
   expect(await cut()).toEqual([]);
   expect(await nodes.evaluateAll((els) => els.map((e) => (e as HTMLElement).scrollHeight <= (e as HTMLElement).clientHeight))).toEqual(Array(6).fill(true)); // nor is a box too short for its lines
-  await page.setViewportSize({ width: 1280, height: 820 });
-  await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0)).toBe(540); // beside the 260px side menu
+  await page.setViewportSize({ width: 1300, height: 820 });
+  await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0)).toBe(560); // beside the 260px side menu
   await expect(box.getByTestId("run-canvas")).not.toContainText("Start node");
   // every box: one width, a thin outline, the panel's own surface behind it, nothing else painted at rest
   const surface = await page.getByTestId("details").evaluate((e) => getComputedStyle(e).backgroundColor);
