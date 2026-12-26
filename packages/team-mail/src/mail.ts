@@ -197,8 +197,8 @@ export class TeamMail {
     });
   }
 
-  /// Puts what waits for a member in another order. It takes every waiting copy exactly once, so an order read before
-  /// something was sent, started or cancelled is refused instead of guessed at.
+  /// Puts what waits for a member in another order. It takes every waiting copy exactly once (`Queue.waiting`), so an order
+  /// read before something was sent, started or cancelled is refused instead of guessed at.
   reorder(memberId: string, deliveryIds: readonly string[]): ChangeResult {
     return this.#storage.transaction((kv): ChangeResult => {
       const mail = readMail(kv, this.#workspaceId);
@@ -227,18 +227,21 @@ export class TeamMail {
     });
   }
 
-  /// What a member is on now and what waits for it, the first MAX_LISTED of them.
+  /// What a member is on now and what waits for it, the first MAX_LISTED of them with their words, and the ids of all that
+  /// waits, of which there are never more than the mail holds.
   queue(memberId: string): Queue {
     return this.#storage.transaction((kv) => {
       const mail = readMail(kv, this.#workspaceId);
       const active = copiesTo(mail, memberId).filter(({ delivery }) => isActive(delivery.status));
-      const copies = [...active, ...waitingFor(mail, memberId)];
+      const waiting = waitingFor(mail, memberId);
+      const copies = [...active, ...waiting];
       const places = positions(mail);
       return {
         memberId,
         paused: mail.paused.includes(memberId),
         total: copies.length,
         deliveries: copies.slice(0, MAX_LISTED).map((copy) => this.#view(kv, mail, copy, places)),
+        waiting: waiting.map(({ delivery }) => delivery.id),
       };
     });
   }
@@ -326,9 +329,10 @@ export class TeamMail {
 
   /// What happens when a member is done with a message, however that came about.
   ///
-  /// While it still waits for others the work is not over, so nothing goes back: their answers will start it again. Then the
-  /// answer goes to the member that asked, once, with how the work ended. A member that did not ask gets nothing, and an
-  /// answer is itself never answered, so this always comes to an end.
+  /// While it still waits for others the work is not over, so nothing goes back: their answers will start it again. Nor is it
+  /// over while the member is on the question itself, when a person takes an answer it was to read out of its queue: the end
+  /// of that turn is what goes back. Then the answer goes to the member that asked, once, with how the work ended. A member
+  /// that did not ask gets nothing, and an answer is itself never answered, so this always comes to an end.
   #close(
     kv: MailKv,
     mail: StoredMail,
@@ -341,6 +345,7 @@ export class TeamMail {
     if (waitsFor.length > 0) return { waitsFor, answer: null };
     const question = mail.messages.find((message) => message.id === line);
     if (question?.from.kind !== "member" || question.outcome !== null) return { waitsFor, answer: null };
+    if (question.deliveries.some(({ to, status }) => to === memberId && isActive(status))) return { waitsFor, answer: null };
     const letters = [...end.text];
     const cut = letters.length > MAX_TEXT_CHARS;
     const answer = this.#add(kv, mail, [question.from.memberId], cut ? letters.slice(0, MAX_TEXT_CHARS).join("") : end.text, {
