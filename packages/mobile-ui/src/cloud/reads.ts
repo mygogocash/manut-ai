@@ -32,7 +32,7 @@ export function companionApi(client: CloudClient): CompanionApi {
     companion: (shop) => of(client.companion(shop)),
     thread: (shop, id, page) => of(client.thread(shop, id, page)),
     send: async (input) => {
-      const read = await client.companionSend(input.shop, input.text, input.file);
+      const read = await client.companionSend(input.shop, input.text, input.file, input.characterId);
       if (read.ok) return read.value;
       // Once a send left the device, either a lost connection ("offline") or an unreadable body ("failed", such as a
       // gateway error page after the server committed) is unconfirmed, never a definite server refusal.

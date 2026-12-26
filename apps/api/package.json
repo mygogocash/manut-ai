@@ -26,6 +26,7 @@
     "@manut/agent-prompts": "workspace:*",
     "@manut/approval-core": "workspace:*",
     "@manut/books": "workspace:*",
+    "@manut/character-agents": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
     "@manut/member-grants": "workspace:*",

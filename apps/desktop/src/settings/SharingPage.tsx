@@ -2,7 +2,7 @@
 // the artifacts' (item 83) and the chats', each with its title, who can open it, the time it has left and how often it was opened,
 // and Stop sharing named with its title. Empty, it says "Nothing is shared."; offline, Stop sharing is disabled with why.
 //
-// Each kind is read only while its own switch in Settings › Artifacts is on, as everywhere else: while a switch is off nothing of that
+// Each kind is read only while its own switch in Settings › Library is on, as everywhere else: while a switch is off nothing of that
 // kind is read or sent. Stopping a chat link only takes it down, so it happens at the press, and the link says "This link was
 // switched off" from then on. Stopping an artifact link deletes its page, which cannot be undone, so it asks first, through the same
 // exact removal approval the Artifacts page opens (src/runtime/removalIntent.ts): one press opens the question, its own Stop sharing

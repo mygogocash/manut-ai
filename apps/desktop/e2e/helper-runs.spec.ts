@@ -134,7 +134,7 @@ test("a round of three on an 8 GB Mac: two run in their Ask mode and one waits, 
 
   // the Needs you page lists it by that name
   await page.getByTestId("menu-needs").click();
-  await expect(page.getByTestId("needs-row").locator(".need-who")).toHaveText([/^Helper 2 of .+ \(Claude Code\) · /]);
+  await expect(page.getByTestId("needs-row").getByTestId("card-since")).toHaveText([/^Helper 2 of .+ \(Claude Code\) · /]);
 
   // the Lanes band: each helper lane indented under its lead, saying whose helper it is
   await openCode(page);

@@ -117,6 +117,41 @@ describe("CloudClient pass-on and companion text file support", () => {
       { method: "POST", path: "/v1/web/chat/messages", body: { shop: "t_a", thread: "companion", text: "With csv", file: { name: "prices.csv", text: "a,1" } } },
     ]);
   });
+
+  it("allowlists character routes and forwards characterId in companionSend only when set", async () => {
+    const { CLOUD_SHOP_ROUTES, sendToCompanion } = await import("../src");
+    expect(CLOUD_SHOP_ROUTES).toContain("GET /v1/web/team/characters");
+    expect(CLOUD_SHOP_ROUTES).toContain("POST /v1/web/team/characters");
+    expect(CLOUD_SHOP_ROUTES).toContain("POST /v1/web/team/characters/delete");
+
+    const { client, sent } = makeClient(async () => ({ status: 200, body: {} }));
+    await client.companionSend("t_a", "Default", undefined);
+    await client.companionSend("t_a", "As Mali", undefined, "ch-mali-1234");
+    expect(sent).toEqual([
+      { method: "POST", path: "/v1/web/chat/messages", body: { shop: "t_a", thread: "companion", text: "Default" } },
+      { method: "POST", path: "/v1/web/chat/messages", body: { shop: "t_a", thread: "companion", text: "As Mali", characterId: "ch-mali-1234" } },
+    ]);
+
+    const seen: unknown[] = [];
+    const api = {
+      companion: async () => ({ status: 200, body: { current: null, earlier: [] } }),
+      thread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      send: async (input: unknown) => {
+        seen.push(input);
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+            message: { id: "m1", from: "owner", text: "Hi", at: "2026-01-01T00:00:00.000Z" },
+            answer: { id: "m2", from: "buddy", text: "Hello", at: "2026-01-01T00:00:01.000Z" },
+          },
+        };
+      },
+    };
+    const emptyPager = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
+    await sendToCompanion(api, "t_a", "Hi", emptyPager, undefined, "ch-mali-1234");
+    expect(seen).toEqual([{ shop: "t_a", text: "Hi", characterId: "ch-mali-1234" }]);
+  });
 });
 
 describe("useCloudNeeds safety and race invariants", () => {

@@ -25,7 +25,9 @@ export interface CardButton {
  *  answer is the safe one, and no answer is ever the card's default: Enter on the card does nothing, and a number key
  *  answers only while the card has focus. The design canvas draws Allow once as the card's one black button and the
  *  others quiet (cards.css); that is the look only, the order and the keys are these. `key` is its number while the card
- *  has focus. A lane's own window offers the same buttons as the card (item 265, `cardButtons`). */
+ *  has focus. A lane's own window offers the same buttons as the card (item 265, `cardButtons`). An ask of Manut or a team
+ *  member keeps these keys by choice, and its card draws them in an order of its own: the act, Change, Not now (item 380b,
+ *  Cards.slot.tsx). */
 export const ANSWER_BUTTONS: CardButton[] = [
   { choice: "deny", label: "card.deny", key: "1" },
   { choice: "once", label: "card.allowOnce", key: "2" },

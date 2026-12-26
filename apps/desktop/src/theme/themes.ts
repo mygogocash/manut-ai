@@ -18,6 +18,8 @@
 //   raised to contrast.css's promises (7 to 1, 3 to 1, 4.5 to 1) from the theme's colours (`raised`), so a theme cannot
 //   undo what the system asked for, and contrast.css's values, tuned for the brand's backgrounds, are not laid over a
 //   theme they were never measured on.
+// - The colour that means yes (item 380c) is no part of a theme. It is the brand's in every look, since it says what one
+//   button does, and the app raises it from the theme's own card where the brand's value would not read (`yesColours`).
 import { contrast, isLight, mix, OPAQUE_HEX } from "./colour";
 import { TERM_CUSTOM_KEYS, type TermCustomKey } from "../sessions/term/settings";
 
@@ -213,6 +215,20 @@ export function shortfall(full: FullColors): Shortfall | null {
   return null;
 }
 
+/** The colour that means yes, tokens.css's own (themes.test.ts holds the two together): the act button of an approval card that sends,
+ *  posts or pays (chat/cards/cards.css `.card-btn.yes`). It is not among THEME_TOKENS, so no theme states it, edits it or imports it. */
+export const YES: Record<Kind, string> = { dark: "#a84a6e", light: "#7a2a48" };
+/** What tells a filled button's ground from what is around it, the board's rule for an edge that is pressed. */
+const FILL_MIN = 3;
+
+/** That colour on a theme: the brand's own where it reads at 3 to 1 on the theme's card, which the button is on, and on the page behind
+ *  it; else moved toward the theme's text just as far as that takes. The text reads at 4.5 to 1 on both (`shortfall`), so it always gets
+ *  there. The words on it are white, and black once white would fall under 4.5 to 1. */
+export function yesColours(full: FullColors): { "--aui-yes": string; "--aui-on-yes": string } {
+  const fill = raise(YES[isLight(full["--aui-surface"]) ? "light" : "dark"], full["--aui-ink"], [full["--aui-surface"], full["--main"]], FILL_MIN);
+  return { "--aui-yes": fill, "--aui-on-yes": contrast("#ffffff", fill) >= TEXT_MIN ? "#ffffff" : "#000000" };
+}
+
 export const kindsOf = (t: Pick<UserTheme, "dark" | "light">): Kind[] => KINDS.filter((k) => !!t[k]);
 
 /** The kind the editor changes: the one in force when the theme has it, else the one it has. */
@@ -264,9 +280,12 @@ export function raised(full: FullColors): Partial<FullColors> {
   };
 }
 
+/** What the stylesheet may set: a theme's own tokens, and the two of the colour that means yes, which the app works out for it. */
+const SHEET_TOKENS = [...THEME_TOKENS, "--aui-yes", "--aui-on-yes"] as const;
+
 /** One rule's declarations: only listed tokens, only `#rrggbb` values. */
-const decls = (values: Partial<FullColors>): string =>
-  THEME_TOKENS.filter((tk) => typeof values[tk] === "string" && OPAQUE_HEX.test(values[tk]))
+const decls = (values: Partial<Record<(typeof SHEET_TOKENS)[number], string>>): string =>
+  SHEET_TOKENS.filter((tk) => typeof values[tk] === "string" && OPAQUE_HEX.test(values[tk]))
     .map((tk) => `  ${tk}: ${values[tk]};`)
     .join("\n");
 
@@ -279,7 +298,7 @@ export function themeCss(t: UserTheme | null): string {
   for (const kind of kindsOf(t)) {
     const full = fullColors(kind, t[kind]!);
     const sel = `:root[data-theme="${kind}"]`;
-    out.push(`${sel} {\n${decls(full)}\n}`);
+    out.push(`${sel} {\n${decls({ ...full, ...yesColours(full) })}\n}`);
     out.push(`@media (prefers-contrast: more) {\n${sel} {\n${decls(raised(full))}\n}\n}`);
   }
   return out.join("\n");

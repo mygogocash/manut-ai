@@ -196,6 +196,7 @@ describe("reading", () => {
         member: "Manut",
         recipient: "U-customer",
         copy_text: "Your order ships tomorrow morning.",
+        how: "Send on LINE",
       },
     ]);
   });
@@ -316,6 +317,38 @@ describe("staying current", () => {
     expect(events).toHaveLength(5);
   });
 
+  it("tells the app when a member's job moved and nobody began or stopped working, and says nothing when no job did (item 381a)", async () => {
+    const { api, rt, events } = setup();
+    const run = (over: Record<string, unknown>) => ({ id: "run-1", executorId: "nam", status: "done", outcome: "done", finishedAt: T0 / 1000 + 60, deadline: T0 / 1000 + 900, leaseUntil: T0 / 1000 + 300, ...over });
+    const shop = (over: Record<string, unknown>) => serveShop(api, { tasks: [taskJson({ task: { id: "worker-task-1", state: "running" }, actions: [], attempts: [run(over)] })] });
+    shop({});
+    await rt.connect();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(events).toEqual([]);
+    // the same run, now read as failed: no one's work began or ended, and My team and the side menu have a new line to show
+    shop({ outcome: "failed", reason: "budget" });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(events).toEqual([{ event: "bots.update", bot: "buddy" }]);
+  });
+
+  // CodeRabbit on #1308: the job that names what a member does need not be the last of theirs to move.
+  it("tells the app when a member's older job stops, though their newest one stands still and they are at work all the while (item 381a)", async () => {
+    const { api, rt, events } = setup();
+    const run = (over: Record<string, unknown>) => ({ executorId: "nam", status: "done", outcome: "done", finishedAt: T0 / 1000 + 300, deadline: T0 / 1000 + 9_000, leaseUntil: T0 / 1000 + 9_000, ...over });
+    const newest = taskJson({ task: { id: "worker-task-2", state: "running" }, actions: [], attempts: [run({ id: "run-2" })] });
+    const shop = (over: Record<string, unknown>) => serveShop(api, { tasks: [newest, taskJson({ task: { id: "worker-task-1", title: "Answer Khun Mali", state: "running" }, actions: [], attempts: [run({ id: "run-1", ...over })] })] });
+    const older = async () => ((await rt.request("jobs.list", {})) as { jobs: { id: string; bot: string; stage: string }[] }).jobs.map((j) => [j.id, j.bot, j.stage]);
+    shop({ status: "active", outcome: "", finishedAt: null });
+    await rt.connect();
+    expect(await older()).toEqual([["worker-task-2", "nam", "checked"], ["worker-task-1", "nam", "working"]]);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(events).toEqual([]);
+    shop({ outcome: "failed", reason: "budget", finishedAt: T0 / 1000 + 200 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(await older()).toEqual([["worker-task-2", "nam", "checked"], ["worker-task-1", "nam", "failed"]]);
+    expect(events).toEqual([{ event: "bots.update", bot: "buddy" }]);
+  });
+
   it("takes an action that expired out of Needs you as timed out, and a task that went away out of the list", async () => {
     const { api, rt, events } = setup();
     serveShop(api, { tasks: [taskJson(), taskJson({ task: { id: "task-2" }, actions: [] })] });
@@ -326,6 +359,8 @@ describe("staying current", () => {
     // the changes the read itself shows; the shop lists none, so it closes as its action says
     expect(events).toEqual([
       { event: "thread.removed", bot: "buddy", thread: "task-2" },
+      // the job the action was for is over, which Manut's row on My team and in the side menu goes by (item 381a)
+      { event: "bots.update", bot: "buddy" },
       { event: "prompt.expired", bot: "buddy", request_id: "action-1@1", reason: "timeout" },
     ]);
   });
@@ -348,6 +383,7 @@ describe("staying current", () => {
     // the shop's recent requests do not list it, so it closes as cancelled, after the changes the read itself shows
     expect(events).toEqual([
       { event: "thread.removed", bot: "buddy", thread: "task-1" },
+      { event: "bots.update", bot: "buddy" },
       { event: "prompt.expired", bot: "buddy", request_id: "action-1@1", reason: "cancelled" },
     ]);
   });

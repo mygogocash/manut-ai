@@ -62,7 +62,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.fixed": "固定",
   "key.fixed.terminal": "ターミナルの中で使うキーです。ターミナルの中のプログラムもキーを読むため、このままにしています。",
   "key.fixed.window": "ウィンドウのメニューが使うキーなので、このままです。",
-  "key.fixed.card": "承認のキーは、カードに書かれた場所のままにします。意図しないキーで何かが許可されることはありません。",
+  "key.fixed.card": "承認のキーは変更できません。意図しないキーで何かが許可されないようにするためです。",
   "key.set": "キーを設定",
   "key.add": "キーを追加",
   "key.remove": "{keys} を外す",

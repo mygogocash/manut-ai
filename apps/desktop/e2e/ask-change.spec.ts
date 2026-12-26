@@ -51,8 +51,8 @@ test("Change edits the words, Save and send sends the edited words once, and the
   const card = tl.getByTestId("card-approval");
   await expect(card).toContainText(FIRST);
   const change = card.getByTestId("card-change");
-  // after every answer, so Not now stays the first stop of Tab
-  expect((await card.getByRole("button").allTextContents()).at(-1)).toBe("Change");
+  // the act, Change, Not now, and the menu that holds the rest (item 380b)
+  expect(await card.getByRole("button").evaluateAll((bs) => bs.map((b) => b.textContent || b.getAttribute("aria-label")))).toEqual(["Send it", "Change", "Not now", "More choices"]);
 
   // keyboard only: Change opens the editor on the words, Esc closes it with nothing sent and the focus back on Change
   await change.focus();
@@ -60,7 +60,7 @@ test("Change edits the words, Save and send sends the edited words once, and the
   const box = card.getByTestId("card-change-words");
   await expect(box).toBeFocused();
   await expect(box).toHaveValue(FIRST);
-  await expect(card.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Send it", exact: true })).toHaveCount(0);
   await page.keyboard.press("Shift+Tab");
   await expect(box).not.toBeFocused();
   await box.focus();
@@ -95,7 +95,7 @@ test("an answer key pressed from the editor's buttons answers nothing", async ({
   await card.getByTestId("card-change").click();
   await card.getByTestId("card-change-words").fill(EDITED);
   await card.getByTestId("card-change-save").focus();
-  // 2 is Approve on the card's own buttons, which are hidden while the editor is open
+  // 2 is the act and 1 is Not now on the card's own buttons, which are hidden while the editor is open
   await page.keyboard.press("2");
   await page.keyboard.press("1");
   expect(await calls("approval.respond")).toHaveLength(0);

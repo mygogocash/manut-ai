@@ -1,11 +1,11 @@
 // Keyboard and touch accessibility regression suite for UX G07 (#1115):
 // - Measures effective 44px hit areas (including ::after touch-target extensions) and zero pairwise overlap
-//   across first-run chips/buttons, composer controls/chips, and Needs you review controls.
+//   across first-run chips/buttons, composer controls/chips, and the controls of Needs you's cards.
 // - Verifies keyboard navigation, visible :focus-visible rings, and safe focus return on dismissal.
 // - Exercises light and dark themes, enlarged text ("largest", 125%), 200% zoom viewport, forced-colors,
 //   reduced-motion, and a Thai stacked-diacritic stress test with zero clipped labels.
 import { expect, test, type Page } from "@playwright/test";
-import { openMenuPage } from "./start";
+import { needsStill, openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -238,7 +238,7 @@ test.describe("composer and NeedsPage hit targets, keyboard focus return and sin
     await expect(page.getByTestId("composer")).toBeFocused();
   });
 
-  test("NeedsPage review controls reach 44px across light/dark, largest text and 200% zoom with single status announcement", async ({ page }) => {
+  test("Needs you's cards keep 44px controls across light/dark, largest text and 200% zoom, with a single status announcement", async ({ page }) => {
     await page.addInitScript(() => {
       (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
     });
@@ -248,30 +248,40 @@ test.describe("composer and NeedsPage hit targets, keyboard focus return and sin
 
     // Check single non-empty status region when page settles.
     await expect(page.getByTestId("needs-loading")).toHaveCount(0);
-    const statusCount = await page.evaluate(() => {
-      return [...document.querySelectorAll('[data-testid="page-needs"] [role="status"]')]
-        .map((el) => el.textContent?.trim() ?? "")
-        .filter(Boolean).length;
-    });
-    expect(statusCount).toBeLessThanOrEqual(1);
+    const said = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-testid="page-needs"] [role="status"]')].map((el) => el.textContent?.trim() ?? "").filter(Boolean),
+      );
+    await expect.poll(said).toEqual(["Nothing needs you"]);
 
-    // If review cards exist in practice seed, verify 44px targets and zero overlap in both themes & 200% zoom.
-    const lookCount = await page.getByTestId("needs-look").count();
-    if (lookCount > 0) {
-      for (const theme of ["light", "dark"] as const) {
-        await page.evaluate((th) => {
-          document.documentElement.dataset.theme = th;
-          document.documentElement.dataset.text = "largest";
-        }, theme);
-        const lookAudit = await auditTargets(page, ['[data-testid="needs-look"]'], 44);
-        expect(lookAudit, `needs theme=${theme}`).toEqual({ undersized: [], overlaps: [], clipped: [] });
-      }
-      await page.setViewportSize({ width: 640, height: 480 });
-      await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
-      await page.keyboard.press("j");
-      await expect(page.getByTestId("needs-open").first()).toBeFocused();
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow).toBeLessThanOrEqual(1);
+    // Nam asks to send a reply, so the page has a card with every control one of the team's has: the act, Change, Not now, the way to its
+    // chat and the menu.
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-nam").click();
+    await page.getByTestId("member-message").click();
+    await page.getByTestId("composer").fill("/approve");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("menu-needs-count")).toHaveText("1", { timeout: 10_000 });
+    await page.getByTestId("menu-needs").click();
+    await needsStill(page);
+    await expect.poll(said).toEqual(["1 waiting"]);
+    const controls = ['[data-testid="page-needs"] .card-acts .card-btn', '[data-testid="page-needs"] [data-testid="card-more"]'];
+    const drawn = page.getByTestId("needs-row").locator(".card-acts .card-btn, [data-testid='card-more']");
+    await expect(drawn).toHaveCount(5);
+    const audit = async (where: string) => expect(await auditTargets(page, controls, 44), where).toEqual({ undersized: [], overlaps: [], clipped: [] });
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((th) => {
+        document.documentElement.dataset.theme = th;
+        document.documentElement.dataset.text = "largest";
+      }, theme);
+      await audit(`needs theme=${theme}`);
     }
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    await page.keyboard.press("j");
+    await expect(page.getByTestId("needs-row").getByTestId("card-approval")).toBeFocused();
+    await audit("needs at 200% zoom");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 });

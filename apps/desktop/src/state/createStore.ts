@@ -2763,7 +2763,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
-      else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      // the ask is in the bot's main chat, so a thread of the same bot that is open gives way to it too
+      else if (state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread !== null) await selectBot(bot);
     },
     async rereadAsks() {
       // The workspace the reads were asked in: one that changed meanwhile has its own start, and this one's answers are not its asks.

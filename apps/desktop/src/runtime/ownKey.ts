@@ -599,6 +599,9 @@ export class ChoosingBuddy implements BuddyMind {
   saveFile(name: string, data: Uint8Array): Promise<string> {
     return this.road.saveFile(name, data);
   }
+  knownMcpServers(): string[] {
+    return this.agent?.knownMcpServers?.() ?? [];
+  }
 }
 
 /** The backend's answer to `GET /v1/buddy/hosted`: on only when it says exactly so. */

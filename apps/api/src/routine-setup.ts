@@ -27,6 +27,7 @@ import {
   type Trigger,
 } from "@manut/routine-rules";
 import { isNightWindow } from "@manut/approval-core";
+import type { CharacterProfile } from "@manut/character-agents";
 import { allowanceOffer, tallyOf } from "@manut/member-grants";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./storage-ids";
@@ -104,6 +105,8 @@ export type TeamView = {
   pausedMembers?: Partial<Record<WorkerMember, string>>;
   /// Optional plan cap on how many team members may be on this shop at once (item 327b), omitted when no cap is set.
   memberLimit?: number;
+  /// Custom AI characters for this workspace (omitted when none exist so legacy TeamView shapes stay unchanged).
+  characters?: CharacterProfile[];
 };
 type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
@@ -188,7 +191,8 @@ export function teamView(team: Team): TeamView {
   return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
     names: { ...team.names }, faceRevs: { ...team.faceRevs }, jobs: "safe_point",
     ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}),
-    ...(hasLimit ? { memberLimit: team.memberLimit } : {}) };
+    ...(hasLimit ? { memberLimit: team.memberLimit } : {}),
+    ...(team.characters && team.characters.length > 0 ? { characters: [...team.characters] } : {}) };
 }
 
 export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number,

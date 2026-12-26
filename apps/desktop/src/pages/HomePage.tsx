@@ -44,9 +44,12 @@ import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
-import { Avatar } from "../ui";
+import { lookOf } from "@manut/faces";
+import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
+import { Avatar, DrawnFace } from "../ui";
 import { useMacKit } from "./macKit";
-import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
+import { useJobList, type JobList } from "./jobList";
+import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
@@ -105,7 +108,7 @@ export interface WorkingRow {
   name: string;
   displayName: string;
   description: string;
-  /** what the running turn says it is doing; "" before it says anything */
+  /** what the running turn says it is doing, or the title of the job that runs; "" when neither says anything */
   status: string;
   /** how long that turn has run ("38s"), when the member's main chat has one */
   elapsed: string | null;
@@ -118,6 +121,8 @@ export interface HomeViewProps {
   greeting: string;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
+  /** Optional compact custom character selector pills rendered above the composer box. */
+  characterBar?: ReactNode;
   /** In-chat chip card directly under `hint` when the person skipped the setup's chip questions (item 329b). */
   firstRunAsk?: ReactNode;
   mode: HomeMode;
@@ -189,6 +194,11 @@ export function HomeView(p: HomeViewProps) {
       })),
     [p.modes, p.kit, p.offline, p.trouble],
   );
+  const hasBelow =
+    Boolean(p.surface && p.surface.kind === "returning") ||
+    p.asks.length > 0 ||
+    (!p.helped && p.working.length > 0) ||
+    Boolean(p.recent && p.recent.length > 0);
   return (
     <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
       <div className="mpage-body" data-arrive-body="home">
@@ -213,7 +223,7 @@ export function HomeView(p: HomeViewProps) {
           {p.notifyPrompt}
           {p.surface && (
             <div
-              className="hc-surface wide"
+              className="hc-surface"
               role="region"
               aria-label={t("hchat.region")}
               data-testid="home-chat-surface"
@@ -283,53 +293,56 @@ export function HomeView(p: HomeViewProps) {
               )}
             </div>
           )}
-          <span className="nc-mark" aria-hidden="true">
-            <BrandMark size={44} />
-          </span>
-          <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
-            {p.greeting}
-          </h1>
-          {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
-          {p.hint && (
-            <p className="nc-for" data-testid="nc-hello-asks">
-              {p.hint}
-            </p>
-          )}
-          {p.firstRunAsk}
-          {p.helped?.owner && (
-            <p className="nc-for" data-testid="home-shop">
-              {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
-            </p>
-          )}
-          {p.chatOff ? (
-            // The flow's No permission: no box, one sentence and who to ask.
-            <div className="nc-off">
-              <EmptyState title={t("nc.offTitle")} line={t("nc.offText", { owner: p.chatOff.owner || t("nc.theOwner") })} level={2} testId="nc-chat-off" />
-            </div>
-          ) : (
-            <>
-              {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
-              {p.modes.length > 1 && (
-                <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
-              )}
-              {/* The chat's own box (item 248); its words say who takes the ask. */}
-              {p.box}
-              {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
-              {p.started && (
-                <p className="started mo-rise" role="status" data-testid="home-started">
-                  <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
-                  <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
-                    {t("home.open")}
-                  </button>
-                </p>
-              )}
-              <StarterCards cards={p.starters} onPick={p.onStarter} />
-            </>
-          )}
+          <div className="nc-hero" data-centered={hasBelow ? undefined : "true"}>
+            <span className="nc-mark" aria-hidden="true">
+              <BrandMark size={44} />
+            </span>
+            <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
+              {p.greeting}
+            </h1>
+            {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
+            {p.hint && (
+              <p className="nc-for" data-testid="nc-hello-asks">
+                {p.hint}
+              </p>
+            )}
+            {p.firstRunAsk}
+            {p.helped?.owner && (
+              <p className="nc-for" data-testid="home-shop">
+                {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
+              </p>
+            )}
+            {p.chatOff ? (
+              // The flow's No permission: no box, one sentence and who to ask.
+              <div className="nc-off">
+                <EmptyState title={t("nc.offTitle")} line={t("nc.offText", { owner: p.chatOff.owner || t("nc.theOwner") })} level={2} testId="nc-chat-off" />
+              </div>
+            ) : (
+              <>
+                {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
+                {p.modes.length > 1 && (
+                  <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
+                )}
+                {p.characterBar}
+                {/* The chat's own box (item 248); its words say who takes the ask. */}
+                {p.box}
+                {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
+                {p.started && (
+                  <p className="started mo-rise" role="status" data-testid="home-started">
+                    <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
+                    <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
+                      {t("home.open")}
+                    </button>
+                  </p>
+                )}
+                <StarterCards cards={p.starters} onPick={p.onStarter} />
+              </>
+            )}
+          </div>
           {p.surface &&
             (p.surface.kind === "returning" ? (
               <div className="hc-returning wide" data-testid="home-returning">
-                <div className="hc-returning-body">
+                <div className="hc-returning-head">
                   {p.surface.currentThread && (
                     <button
                       type="button"
@@ -341,39 +354,39 @@ export function HomeView(p: HomeViewProps) {
                       <span className="hc-thread-title">{p.surface.currentThread.title}</span>
                     </button>
                   )}
-                  {p.surface.signedReply && (
-                    <div className="hc-reply" data-testid="home-signed-reply">
-                      <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
-                      <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
-                    </div>
-                  )}
-                </div>
-                <div className="hc-acts">
-                  {p.surface.nextAction.kind !== "start" && (
-                    <button
-                      type="button"
-                      className="btn dark"
-                      onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
-                      data-testid="home-next-action"
-                    >
-                      {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
+                  <div className="hc-acts">
+                    {p.surface.nextAction.kind !== "start" && (
+                      <button
+                        type="button"
+                        className="btn dark hc-btn-primary"
+                        onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
+                        data-testid="home-next-action"
+                      >
+                        {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
+                      </button>
+                    )}
+                    <button type="button" className="btn hc-btn-quiet" onClick={p.onSeeAll} data-testid="home-review-route">
+                      {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
                     </button>
-                  )}
-                  <button type="button" className="btn" onClick={p.onSeeAll} data-testid="home-review-route">
-                    {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
-                  </button>
-                  {p.latestResult && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={p.latestResult.open}
-                      title={p.latestResult.title}
-                      data-testid="home-reopen-result"
-                    >
-                      {t("history.res.reopen")}
-                    </button>
-                  )}
+                    {p.latestResult && (
+                      <button
+                        type="button"
+                        className="btn hc-btn-quiet"
+                        onClick={p.latestResult.open}
+                        title={p.latestResult.title}
+                        data-testid="home-reopen-result"
+                      >
+                        {t("history.res.reopen")}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {p.surface.signedReply && (
+                  <div className="hc-reply" data-testid="home-signed-reply">
+                    <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
+                    <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
+                  </div>
+                )}
               </div>
             ) : (
               p.surface.primaryStarter && (
@@ -468,7 +481,7 @@ export function HomeView(p: HomeViewProps) {
                 {p.working.map((w) => (
                   <li key={w.name}>
                     <button type="button" className="rowl" onClick={w.open} data-testid="home-worker">
-                      <Avatar bot={w.name} size={32} live />
+                      <Avatar bot={w.name} size={32} state="work" />
                       <span className="grow">
                         <span className="l1">{w.displayName}</span>
                         {w.description && <span className="l2">{w.description}</span>}
@@ -550,9 +563,12 @@ export function needsYouRows(
   });
 }
 
-/** The Working now rows: the listed members at work, each opening that member's chat, which is their page. */
-export function workingRows(s: AppState & Actions, nowMs: number): WorkingRow[] {
-  return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s)).map((w) => ({
+/** The Working now rows: the listed members at work, each opening that member's chat, which is their page. `list` is the runtime's jobs
+ *  and how the read of them stands (jobList.ts). `live` is false while the connection is gone or a kept copy is on show: who works at this
+ *  moment is not known then, so nobody is listed (item 381a). */
+export function workingRows(s: AppState & Actions, nowMs: number, list?: Pick<JobList, "jobs" | "read">, live = true): WorkingRow[] {
+  if (!live) return [];
+  return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s), s.shops.current, list?.jobs, list?.read).map((w) => ({
     name: w.name,
     displayName: w.displayName,
     description: w.description,
@@ -586,13 +602,52 @@ export function HomePage() {
   }, [started, startedShown]);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
+  const homeShopId = s.shops.current ?? "";
+  const homeChars = useCharacters(homeShopId);
+  const homeActiveChar = useActiveCharacter(homeShopId);
+  const characterBar =
+    homeChars.length > 0 ? (
+      <div className="home-char-bar" data-testid="home-char-pill">
+        <button
+          type="button"
+          className="home-char-pill"
+          aria-pressed={!homeActiveChar}
+          onClick={() => setActiveCharacterId(homeShopId, null)}
+        >
+          <span>{t("char.selectorDefault")}</span>
+        </button>
+        {homeChars.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className="home-char-pill"
+            aria-pressed={homeActiveChar?.id === c.id}
+            onClick={() => setActiveCharacterId(homeShopId, c.id)}
+          >
+            <DrawnFace look={lookOf(c.look)} size={16} label="" />
+            <span>{c.name}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="home-char-pill"
+          onClick={() => {
+            requestOpenStudio(homeActiveChar?.id ?? null);
+            s.openPage("team");
+          }}
+        >
+          <span>{t("char.new")}</span>
+        </button>
+      </div>
+    ) : undefined;
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
   const inFlight = useRef(new Set<string>());
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
   const route = askRoute(mode, home, kit, mac);
-  const jobs = useJobs();
+  const jobList = useJobList();
+  const jobs = jobList.jobs;
   const helped = helpedShop(s.shops);
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
   // The name is read as it stands, so a name the first-run setup takes shows at once.
@@ -614,7 +669,12 @@ export function HomePage() {
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
   const currentShopName = viewedShopName(s) || s.ui.shop.shop || t("shops.aShop");
-  const starterList = hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k));
+  const charStarters = homeActiveChar?.soul.starterPrompts ?? [];
+  const starterList = hello
+    ? helloStarters(s.ui.shop)
+    : charStarters.length > 0
+      ? charStarters.slice(0, 3)
+      : MODE_WORDS[mode].starters.map((k) => t(k));
   const primaryStarter = starterList[0] ?? null;
 
   const surface = useMemo(
@@ -706,6 +766,7 @@ export function HomePage() {
       kit={kit ? nameOf(kit) : undefined}
       offline={offline}
       trouble={conn.trouble}
+      characterBar={characterBar}
       notifyPrompt={<HomeNotifyPrompt />}
       box={
         <HomeBox
@@ -746,7 +807,7 @@ export function HomePage() {
         rememberHomeFocus(currentShopId, "home-review-route");
         s.openPage("needs");
       }}
-      working={workingRows(s, now)}
+      working={workingRows(s, now, jobList, !offline && !conn.trouble)}
       onSeeTeam={() => s.openPage("team")}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}

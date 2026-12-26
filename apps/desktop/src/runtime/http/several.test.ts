@@ -1,5 +1,5 @@
 // Several shops on the connected runtime, end to end under the app's own store, over a fake API (docs/several-shops.md,
-// "How the desktop shows them"): each shop read with its own shop session; every shop's asks one Needs you, newest first,
+// "How the desktop shows them"): each shop read with its own shop session; every shop's asks one Needs you, oldest first,
 // each naming its shop and offering what the person's role there allows; every answer, and a helper passing a request
 // on, sent with the session of the card's own shop and never the one the switcher shows; a shop the person's place in
 // ended dropped at once and said so; signing out ending every shop session; and each shop's asks kept apart offline.
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayTime } from "../../app/time";
 import { settleApproval } from "../../chat/cards/respond";
 import { setLang } from "../../i18n";
-import { newestFirst } from "../../pages/NeedsPage";
+import { shownAsks } from "../../pages/needsStates";
 import { approveFromNotification, createStore, selectAsks, type ApprovalItem, type Store } from "../../state/store";
 import { CACHE_VERSION, ShopCache, cacheKey } from "./cache";
 import { HttpHost, POLL_MS } from "./host";
@@ -101,15 +101,15 @@ afterEach(() => {
 });
 
 describe("one Needs you across the shops", () => {
-  it("reads each shop's asks once, with that shop's own session, and shows them newest first, each naming its shop", async () => {
+  it("reads each shop's asks once, with that shop's own session, and shows them oldest first, each naming its shop", async () => {
     const { api, store } = await opened();
-    expect(newestFirst(selectAsks(store.getState())).map((a) => [(a.item as ApprovalItem).shop?.name, a.item.request_id.split("/")[1]])).toEqual([
-      ["Ran Pa Noi", "b-refund@1"],
-      ["Northlight Studio", "a-refund@1"],
-      ["Ran Pa Noi", "b-reply-3@1"],
-      ["Ran Pa Noi", "b-reply-2@1"],
-      ["Ran Pa Noi", "b-reply-1@1"],
+    expect(shownAsks(store.getState(), []).map(({ ask: a }) => [(a.item as ApprovalItem).shop?.name, a.item.request_id.split("/")[1]])).toEqual([
       ["Northlight Studio", "a-reply@1"],
+      ["Ran Pa Noi", "b-reply-1@1"],
+      ["Ran Pa Noi", "b-reply-2@1"],
+      ["Ran Pa Noi", "b-reply-3@1"],
+      ["Northlight Studio", "a-refund@1"],
+      ["Ran Pa Noi", "b-refund@1"],
     ]);
     // the sign-in lists the shops and opens a session for each, with exactly { shop }; nothing else is read with it
     expect(api.calls.filter((c) => c.bearer === "access-1").map((c) => [c.method, c.path, c.body])).toEqual([

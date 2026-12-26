@@ -9,7 +9,9 @@ import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, typ
 import { riskOf } from "../chat/cards/risk";
 import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
-import { asksOf, memberStatus } from "./team";
+import type { JobRow } from "../runtime/mission";
+import type { JobsRead } from "./jobList";
+import { asksOf, memberStatus, runningJobOf } from "./team";
 
 export type HomeMode = "chat" | "make";
 
@@ -182,13 +184,9 @@ export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
   return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", approval: keep.approval ?? box.approvals[0] ?? "" };
 }
 
-/** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more
- *  than Home does: one that offers Allow once (the choice Approve sends) and names its exact action (the command), with
- *  no plan to read, no folder it runs in, no risk warning, no subagent asking, and a command its card shows with no note
- *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
- *  settled on its card, after Look first.
- *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
-function isPhotoReadApproval(item: ApprovalItem): boolean {
+/** Whether an approval asks to read photos (computer/photoReadGrant.ts): by what it says it is, so also one whose folder or time cannot be read
+ *  and has no card to give a yes on. */
+export function isPhotoReadApproval(item: ApprovalItem): boolean {
   return (
     item.approvalKind === PHOTO_READ_OPERATION ||
     item.command.startsWith(`${PHOTO_READ_OPERATION}:`) ||
@@ -197,6 +195,12 @@ function isPhotoReadApproval(item: ApprovalItem): boolean {
   );
 }
 
+/** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more
+ *  than Home does: one that offers Allow once (the choice Approve sends) and names its exact action (the command), with
+ *  no plan to read, no folder it runs in, no risk warning, no subagent asking, and a command its card shows with no note
+ *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
+ *  settled on its card, after Look first.
+ *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
 export function canApproveHere(item: ApprovalItem | ClarifyItem): item is ApprovalItem {
   return (
     item.kind === "approval" &&
@@ -305,22 +309,23 @@ export interface Working {
   name: string;
   displayName: string;
   description: string;
-  /** what the running turn says it is doing ("Drafting the post"); "" when its main chat has no turn to say it */
+  /** what the running turn says it is doing ("Drafting the post"), or the title of the job that runs; "" when neither says it */
   status: string;
   /** when that turn started (ms), or null */
   since: number | null;
 }
 
-/** The listed members who are working, by the Team page's own rule (team.ts `memberStatus`): a member whose ask waits
- *  is under Needs you instead, and one the runtime cannot reach is not working. Each with what its running turn says
- *  and when the turn started, when its main chat has one. */
-export function workingMembers(listed: readonly Bot[], chats: Readonly<Record<string, Chat>>, asks: readonly Ask[]): Working[] {
-  return listed
-    .filter((b) => memberStatus(b, chats[b.name], asksOf(asks, b.name).length) === "working")
-    .map((b) => {
-      const turn = chats[b.name]?.turn ?? null;
-      return { name: b.name, displayName: b.display_name, description: b.description, status: turn?.status ?? "", since: turn?.startedAt ?? null };
-    });
+/** The listed members who are working, by the Team page's own rule (team.ts `memberStatus`): a member whose ask waits in the
+ *  workspace shown (`shop`) is under Needs you instead, and one the runtime cannot reach is not working. Each with what its
+ *  running turn says and when the turn started, when its main chat has one, else the title of the job of theirs that runs. `jobs` are
+ *  the runtime's and `read` is how the read of them stands, so Home, My team and the side menu name the same members (item 381a). */
+export function workingMembers(listed: readonly Bot[], chats: Readonly<Record<string, Chat>>, asks: readonly Ask[], shop: string | null, jobs: readonly JobRow[] = [], read: JobsRead = "ready"): Working[] {
+  return listed.flatMap((b) => {
+    const theirs = read === "ready" ? jobs.filter((j) => j.bot === b.name) : [];
+    if (memberStatus(b, chats[b.name], asksOf(asks, b.name, shop).length, theirs, read) !== "working") return [];
+    const turn = chats[b.name]?.turn ?? null;
+    return [{ name: b.name, displayName: b.display_name, description: b.description, status: turn?.status || runningJobOf(theirs)?.title || "", since: turn?.startedAt ?? null }];
+  });
 }
 
 /** How long a turn has run: "38s", "3m", "2h". */

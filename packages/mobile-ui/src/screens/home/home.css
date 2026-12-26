@@ -8,8 +8,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 20px 2px 4px;
+  gap: 4px;
+  padding: 28px 4px 8px;
   text-align: center;
 }
 .hs-greet {
@@ -170,6 +170,8 @@
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
 }
 .hs-ws-shop {
   display: inline-flex;
@@ -208,21 +210,72 @@
   gap: 6px;
   min-height: 44px;
   padding: 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--rad-pill);
-  background: var(--bg);
-  color: var(--ink);
+  background: transparent;
+  color: var(--mut);
   font-size: var(--fs-14);
   font-weight: 500;
   line-height: 1.5;
-  transition: background-color var(--tr-hover);
+  transition: background-color var(--tr-hover), color var(--tr-hover);
 }
 .hs-ws-dest.active {
-  border-color: var(--aui-primary);
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
+  border-color: transparent;
+  background: var(--hov);
+  color: var(--ink);
 }
 .hs-ws-dest:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.hs-composer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--bg);
+  box-shadow: var(--sh);
+}
+.hs-composer:focus-within {
+  border-color: var(--aui-focus);
+}
+.hs-composer-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  outline: none;
+}
+.hs-composer-in::placeholder {
+  color: var(--mut);
+}
+.hs-composer-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mut);
+}
+.hs-composer-send:not(:disabled) {
+  background: var(--pri);
+  color: var(--onpri);
+}
+.hs-composer-send:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
@@ -251,7 +304,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--bg);
@@ -287,8 +340,10 @@
 .hs-ws-reply {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border-left: 2px solid var(--line);
   border-radius: var(--rad);
   background: var(--soft);
   min-width: 0;

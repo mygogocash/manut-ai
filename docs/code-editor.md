@@ -72,7 +72,7 @@ run by this helper.
 | Checked, and Tests failed ("1 of 14 tests failed", the test and the wrong value) | Has (item 250): the tag "Checked: 14 tests passed" with the line "Edited 3 files and ran 14 tests.", and "1 of 14 tests failed. Nothing is live." with the failing tests named and, in the Tests view, the lines in which the runner said what was wrong under each name, as it printed them (`AssertionError: expected '59.00' to be '590.00'`, then its Expected and Received lines); nothing is worked out from them | `code/lane.ts`, `code/Lanes.tsx`, `code/LanePane.tsx` |
 | Reverted, and Bring it back | Has (this branch): after Rewind the chat says "Rewound to before “Thai date format”. 3 files are back as they were.", and the lane says Reverted with the time, that the files are back, and Bring it back, while the shell still keeps the files from before the rewind (until the next turn starts). Bring it back opens a panel under the row: how many files go back, the files changed by hand since the rewind (kept unless unticked), and that the chat stays where the rewind left it. After it the lane reads by its tests again with "You brought the files back at 10:02. The chat stays where the rewind left it." After the agent's own Edit, which takes back only the chat, the lane says the files stay as they are and offers nothing. See [Bring it back](#bring-it-back-after-a-rewind) | `code/BringBack.tsx`, `code/lane.ts`, `code/Lanes.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 | Test output, passing and failing | Has (item 250): the terminal and the step show the output. The lane reads its result (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, `unittest`, Cypress, ava, `deno test`, `cargo nextest`) and keeps the end of the last run's output, masked and bounded (`keptOutput`: any key hidden first, each line cut at 400 characters, the last 12,000 characters, in memory only); the Tests view beside the lane shows what it read (the count, the failing tests' names with the lines the runner said were wrong, when the run finished and its command) and, under a fold, that output. The chat's own step keeps none: only the lane's last test run does | `code/testRun.ts`, `code/lane.ts`, `code/LanePane.tsx` |
-| Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Part: the Artifacts page (item 83, switched off, `docs/turning-on.md`) shares an HTML or Markdown file, and since item 84 a bundle of the person's skills, as a link anyone with it can open, each publish and each removal asked first, and lists the links with Open, Copy link and Remove; its states are about the sharing (off, Practice, signed out, reading, failed, ready), and none of the board's six is drawn. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx`, `pages/artifacts.ts` |
+| Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Part: the Library page (item 83, switched off, `docs/turning-on.md`) shares an HTML or Markdown file, and since item 84 a bundle of the person's skills, as a link anyone with it can open, each publish and each removal asked first, and lists the links with Open, Copy link and Remove; its states are about the sharing (off, Practice, signed out, reading, failed, ready), and none of the board's six is drawn. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx`, `pages/artifacts.ts` |
 
 ## StatesCodeDev: for developers
 
@@ -330,7 +330,7 @@ card, a browser write's sentence and an ask of one of several shops already say 
 
 The exact action is always on the card, above the answers, never folded (the lead's ruling on #466): the whole command
 block with its notes right under the sentence, and, when the sentence names no file or only counts them, every file name
-in a box one to a line, never cut by the card, scrolling inside when long. A step that names more than 200 paths reaches the card with none (`ask_tool.rs`, `MAX_PATHS`), and then the card shows the shell's own title as it wrote it, which may name only the first path with no "…" at all, so an unmarked single name there is not proof it is the only file; only a list clipped to 120 characters ends in "…". A command longer than 10,000 characters is out of the dial's reach but still reaches the card whole, in its own field (`shownLine`). Only the agent's own words ("In the agent's words: Allow
+in a box one to a line, never cut by the card, scrolling inside when long. A step that names more than 200 paths reaches the card with none (`ask_tool.rs`, `MAX_PATHS`), and then the card shows the shell's own title as it wrote it, which may name only the first path with no "…" at all, so an unmarked single name there is not proof it is the only file; only a list clipped to 120 characters ends in "…". A command longer than 10,000 characters is out of the dial's reach but still reaches the card whole, in its own field (`shownLine`). Only the agent's own words ("In the AI's own words: Allow
 Write to change notes.txt?") and the folder go under Details, below the answers so Not now stays the card's first stop of
 Tab; Details opens by itself only when those words or the folder hold a character that does not show. A lane's own window
 says the same: the sentence as its title, then the files and the command, then the agent's words and the folder. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends
@@ -1370,8 +1370,10 @@ undo toast, the picked time, the Working group and a quiet chat settling, in lig
 The redesign the owner approved on 4 Dec 2026 (`docs/design/redesign/flows/chat.md`, `more.md` and `account.md`). The calls it made,
 and where the flows and the code disagreed, are in `docs/decisions/323-redesign-sidebar.md`; `e2e/sidebar-redesign.spec.ts` presses it.
 
-- **Its order.** The workspace's name at the top opens the switcher. Then five links: New chat, Manut (the lead's own chat), Search
-  (⌘K), Needs you with its count, and My team. Then the chats, and at the foot More, Code and the person's name.
+- **Its order.** The workspace's name at the top opens the switcher. Then three links: New chat, Search (⌘K) and Needs you with its
+  count. Then the team under My team's heading, which opens that page: Manut, each member and each character as a row (item 381a,
+  `docs/decisions/381a-team-rows.md`). Then the chats, and at the foot Library, More, Code and the person's name. In the code mode the
+  lanes take the chats' place and come before the team. The menu is 260px wide until someone drags it (item 381b; 196px before).
 - **The chats by day.** What the sections above call Recent is now the chats under Pinned and Working, then Today, Yesterday, This
   week and Earlier (by calendar midnights), 50 at a time; Show more hands the focus to the first chat it draws. The marks, Undo,
   the select-several and settling by itself are unchanged.
@@ -1392,7 +1394,8 @@ and where the flows and the code disagreed, are in `docs/decisions/323-redesign-
   › History away, is where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's
   rows and the marks.
 - **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
-  Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
+  Customize, Activity, Automations and Machines (and Artifacts until item 381b, which calls it Library and gives it a row of its
+  own above More); the person's name holds Settings, Language, Help and Sign out….
 
 ### Lanes in the side menu (item 167a)
 

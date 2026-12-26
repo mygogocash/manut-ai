@@ -47,6 +47,8 @@ export interface PhoneManutThreadProps {
   clock?: () => number;
   call?: Call;
   onCanSend?: (shop: string, can: boolean | null) => void;
+  /** Active character ID to attach to companion messages, or null for default Manut. */
+  characterId?: string | null;
 }
 
 export function PhoneManutThread({
@@ -66,6 +68,7 @@ export function PhoneManutThread({
   clock = Date.now,
   call,
   onCanSend,
+  characterId = null,
 }: PhoneManutThreadProps) {
   const api = useMemo(() => manutThreadApi(client), [client]);
   const workspacesRef = useRef(workspaces);
@@ -130,6 +133,7 @@ export function PhoneManutThread({
       onRetryNeeds={() => void needsState.retry()}
       holdUnclear
       refreshTrigger={refreshSeq}
+      characterId={characterId}
     />
   );
 }

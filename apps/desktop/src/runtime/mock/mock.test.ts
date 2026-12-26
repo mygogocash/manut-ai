@@ -117,6 +117,18 @@ describe("the in-process runtime", () => {
     expect(events.filter((e) => e.event === "turn.end")).toEqual([expect.objectContaining({ outcome: "done" })]);
   });
 
+  it("says how the reply goes apart from its words, and says it again when Change puts it in other words (item 380b)", async () => {
+    const { rt, events } = await open();
+    const asks = () => events.flatMap((e) => (e.event === "approval.request" ? [{ how: e.how, words: e.words, command: e.command }] : []));
+    await rt.request("chat.send", { bot: "nam", text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const words = "Your logo files will arrive tomorrow morning.";
+    expect(asks()).toEqual([{ how: "Reply to Mali by email", words, command: `Reply to Mali by email: "${words}"` }]);
+    const id = events.flatMap((e) => (e.event === "approval.request" ? [e.request_id] : []))[0];
+    await rt.request("approval.revise", { bot: "nam", request_id: id, revision: 1, words: "They arrive on Friday." });
+    expect(asks().slice(1)).toEqual([{ how: "Reply to Mali by email", words: "They arrive on Friday.", command: 'Reply to Mali by email: "They arrive on Friday."' }]);
+  });
+
   it("an ask made in a thread offers neither Change nor Ask again, since the store refuses both there (CodeRabbit on #846)", async () => {
     const { rt, events } = await open();
     const req = rt.request.bind(rt) as unknown as (op: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -127,6 +139,7 @@ describe("the in-process runtime", () => {
     if (ask?.event !== "approval.request") throw new Error("no approval was asked");
     expect(ask.revision).toBeUndefined();
     expect(ask.words).toBeUndefined();
+    expect(ask.how).toBeUndefined();
     expect(ask.ask_again).toBeUndefined();
   });
 

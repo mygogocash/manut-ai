@@ -147,7 +147,7 @@ for (const width of [1280, 900]) {
     await page.getByTestId("settings-nav-shortcuts").click();
     await expect(page.getByTestId("settings-nav-shortcuts")).toHaveText("快捷键");
     await expect(page.getByTestId("settings-page-shortcuts").getByText("快速打开分支文件", { exact: true })).toBeVisible();
-    await expect(page.getByTestId("fixed:key.cardKeys")).toContainText("审批的按键保持在卡片上写明的位置");
+    await expect(page.getByTestId("fixed:key.cardKeys")).toContainText("审批的按键不能更改");
     await expect(page.getByTestId("fixed:key.cardKeys").locator(".st-tag")).toHaveText("固定");
   });
 }

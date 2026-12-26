@@ -14,6 +14,7 @@ import { jumpTo } from "../chat/parts/jump";
 import type { Ask } from "../state/store";
 import { canActOnApproval, denialMessage, type HelperAccessSnapshot } from "./helperAccess";
 import { lastJobs } from "./memberJobs";
+import { asksOf } from "./team";
 
 /** Upper bound on remembered per-workspace specialist origins so long-running sessions never grow unboundedly. */
 export const MAX_SPECIALIST_ORIGINS = 20;
@@ -423,33 +424,25 @@ export function resolveMemberHistoryState(input: {
   };
 }
 
-/** Identifies who can act on each unanswered question for a specialist, reusing #1134's `canActOnApproval`. */
+/** Identifies who can act on each unanswered question for a specialist, reusing #1134's `canActOnApproval`. Which asks are theirs is
+ *  the team's own rule (team.ts `asksOf`, item 381a), so the page lists what the member's row and tile say waits, and never the ask of
+ *  another member, or of another workspace's, who goes by the same name. */
 export function resolveUnansweredQuestions(input: {
   readonly asks: readonly Ask[];
   readonly memberId: string;
-  readonly memberDisplayName?: string;
+  /** the workspace shown */
+  readonly shop: string | null;
   readonly access: HelperAccessSnapshot | null;
   readonly ownerName?: string;
 }): UnansweredQuestionInfo[] {
-  const { asks, memberId, memberDisplayName, access } = input;
+  const { asks, memberId, shop, access } = input;
   const owner = input.ownerName || access?.owner || t("shops.owner");
 
   // When helper access is removed or chat visibility was revoked, hide unavailable question details immediately.
   if (access && (access.role === null || access.left !== null || access.refreshFailed)) return [];
   if (access?.role === "helper" && access.sees !== null && !access.sees.chats) return [];
 
-  const normId = normName(memberId);
-  const normDisp = memberDisplayName ? normName(memberDisplayName) : "";
-  const relevant = asks.filter((a) => {
-    if (a.bot === memberId) return true;
-    if (a.item.kind === "approval" && a.item.member) {
-      const m = normName(a.item.member);
-      if (m === normId || (normDisp && m === normDisp)) return true;
-    }
-    return false;
-  });
-
-  return relevant.map((ask) => {
+  return asksOf(asks, memberId, shop).map((ask) => {
     const summary =
       ask.item.kind === "approval"
         ? ask.item.title || ask.item.command || t("needs.waiting")

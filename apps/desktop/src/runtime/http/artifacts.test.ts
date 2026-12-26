@@ -1,6 +1,6 @@
 // Artifact links on the connected runtime (artifacts.ts; the routes are docs/pilot-api.md, "Artifact links"): the shop's links read
 // with its owner's session, and a publish or a removal that sends exactly the page or the link its settled ask named, once. While
-// Settings › Artifacts is off nothing is sent at all; a shop the person helps at is refused with nothing sent; an ask that was not
+// Settings › Library is off nothing is sent at all; a shop the person helps at is refused with nothing sent; an ask that was not
 // settled with a yes publishes nothing; a change that got no answer is never sent again; and each refusal of the API is said in words.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
@@ -65,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("while Settings › Artifacts is off", () => {
+describe("while Settings › Library is off", () => {
   it("sends nothing, a read included, and keeps a settled ask unused", async () => {
     const { api, req } = await opened();
     const ask = await settledShare(plan());

@@ -19,12 +19,12 @@ async function start(page: Page, theme: "light" | "dark" = "light") {
   await expect(page.getByTestId("page-home")).toBeVisible();
 }
 
-test("the side menu is the canvas's 196px, its top names the shop and its foot the person; the coding tools' use is on Code, one click away", async ({ page }) => {
+test("the side menu is the canvas's 260px, its top names the shop and its foot the person; the coding tools' use is on Code, one click away", async ({ page }) => {
   for (const width of [1280, 900]) {
     await page.setViewportSize({ width, height: 820 });
     await start(page);
     const side = page.getByTestId("sidebar");
-    expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(196);
+    expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(260);
     // the workspace's name opens the switcher at the top, and the person's name the account menu at the foot (item 323)
     await expect(side.getByTestId("shop-switch")).toContainText("Northlight Studio");
     await expect(side.locator(".acct-n")).toHaveText("Fon");

@@ -104,9 +104,9 @@ describe("Sending… and Still sending after 10 seconds", () => {
 
     const approveBtn = host.querySelector<HTMLButtonElement>('button[data-choice="once"]')!;
     const denyBtn = host.querySelector<HTMLButtonElement>('button[data-choice="deny"]')!;
-    expect(approveBtn.textContent).toBe("Approve");
+    expect(approveBtn.textContent).toBe("Send it");
 
-    // Pressing Approve enters Sending... immediately without resolving yet.
+    // Pressing it enters Sending... immediately without resolving yet.
     act(() => approveBtn.click());
 
     expect(approveBtn.getAttribute("aria-busy")).toBe("true");
@@ -209,7 +209,9 @@ describe("refused send on the card with Copy the text", () => {
     expect(host.querySelector('[data-testid="card-send-failed-reason"]')?.getAttribute("role")).toBe("alert");
     expect(host.querySelector('[data-testid="card-send-failed-reason"]')?.textContent).toContain("Didn't send. LINE refused it. Nothing was sent.");
     expect(host.querySelector('[data-testid="card-send-failed-reason"]')?.textContent).toContain(dayTime(AT, AT));
-    expect(host.querySelector('[data-testid="card-command"]')?.textContent).toBe("Your order ships tomorrow.");
+    // the unsent words are still a message, not a command (item 380b)
+    expect(host.querySelector('[data-testid="card-message-words"]')?.textContent).toBe("Your order ships tomorrow.");
+    expect(host.querySelector('[data-testid="card-command"]')).toBeNull();
 
     const copyBtn = host.querySelector<HTMLButtonElement>('[data-testid="card-copy-text"]')!;
     expect(copyBtn.textContent).toBe("Copy the text");
@@ -288,8 +290,8 @@ describe("refused send on the card with Copy the text", () => {
     expect(settledItem.copyText).toBe("Revised owner-approved words.");
 
     act(() => root.render(<Cards bot="buddy" item={settledItem} />));
-    expect(host.querySelector('[data-testid="card-command"]')?.textContent).toBe("Revised owner-approved words.");
-    expect(host.querySelector('[data-testid="card-command"]')?.textContent).not.toContain("Old pre-edit words.");
+    expect(host.querySelector('[data-testid="card-message-words"]')?.textContent).toBe("Revised owner-approved words.");
+    expect(host.textContent).not.toContain("Old pre-edit words.");
 
     const copyBtn = host.querySelector<HTMLButtonElement>('[data-testid="card-copy-text"]')!;
     await act(async () => {

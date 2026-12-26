@@ -118,6 +118,46 @@
 .mpage .day + .day {
   margin-top: 12px;
 }
+/* History page: centered reading column with quiet section headings and rounded hairline-divided day cards (Wave 2). */
+.mpage[data-testid="page-history"] .pane {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+  padding: 16px 24px 32px;
+  box-sizing: border-box;
+}
+@media (max-width: 560px) {
+  .mpage[data-testid="page-history"] .pane {
+    padding: 12px 12px 24px;
+  }
+}
+.mpage[data-testid="page-history"] .day > .band {
+  background: transparent;
+  min-height: 26px;
+  padding: 0 2px;
+  border-radius: 0;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.mpage[data-testid="page-history"] .day > .rows {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  overflow: hidden;
+}
+.mpage[data-testid="page-history"] .day > .rows > li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.mpage[data-testid="page-history"] .day .rowl {
+  border-radius: 0;
+  padding: 10px 14px;
+}
+.mpage[data-testid="page-history"] .day .rowl:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 /* The desktop's own: one quiet line where a list has nothing to show for what was asked of it. */
 .mpage .none {
   margin: 0;

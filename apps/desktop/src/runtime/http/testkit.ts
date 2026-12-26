@@ -4,6 +4,7 @@
 // (shell.ts), so the tests run without a shell or a network.
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
 import { openTransition, decideTransition, isNightWindow, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
+import { isCharacterId } from "@manut/character-agents";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
 import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, notUsedReason, pick as pickFact, propose, remember as rememberFact, type Fact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
@@ -1312,11 +1313,12 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
   );
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
-      const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
+      const KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId"];
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || !("text" in req.body) || !Object.keys(req.body).every((k) => KEYS.includes(k))) {
         return { status: 400, json: { error: "invalid_request" } };
       }
-      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown };
+      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown; characterId?: unknown };
+      if (body.characterId !== undefined && !isCharacterId(body.characterId)) return { status: 400, json: { error: "invalid_request" } };
       if (body.note !== undefined && !wholeNote(body.note)) return { status: 400, json: { error: "invalid_request" } };
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };

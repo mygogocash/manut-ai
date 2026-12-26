@@ -362,13 +362,20 @@ test.describe("Add a member", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAttribute("data-step", "role");
     await expect(page.getByTestId("addm-step")).toHaveText("Step 1 of 3");
-    // the three ready roles, the first with the focus, and Start from scratch last, drawn and held with its reason
+    // the three ready roles, the first with the focus, and Start from scratch last, enabled to open Character Studio
     await expect(page.getByRole("group", { name: "Ready roles" }).getByRole("button")).toHaveCount(3);
     await expect(page.getByTestId("addm-role-nam")).toBeFocused();
-    await expect(page.getByTestId("addm-scratch")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("addm-scratch-why")).toHaveText("Starting from scratch is not available yet. Pick a ready role.");
+    await expect(page.getByTestId("addm-scratch")).not.toHaveAttribute("aria-disabled", "true");
     await shot(page, "add-1-role");
-    // Escape asks nothing and keeps nothing, and the focus goes back to what opened the dialog
+    // Clicking Start from scratch opens Character Studio, and Escape closes it without adding a member
+    await page.getByTestId("addm-scratch").click();
+    const studio = page.getByTestId("char-studio");
+    await expect(studio).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(studio).toHaveCount(0);
+    // Reopen Add a member: Escape asks nothing and keeps nothing, and focus returns to what opened the dialog
+    await page.getByTestId("team-add-tile").click();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId("team-add-tile")).toBeFocused();
@@ -1401,6 +1408,8 @@ test.describe("A member's own page and Add a member from the command menu (item 
   });
 
   test("the member's page fits a phone's width: nothing runs past its edge, and Message stays inside it (item 359)", async ({ page }) => {
+    // The page is measured, not the side menu: a menu of 196px leaves the page the 194px it was first checked at (item 381b).
+    await page.addInitScript(() => localStorage.setItem("manut.side.width", "196"));
     await page.setViewportSize({ width: 390, height: 844 });
     await withPim(page);
     await page.getByTestId("team-pim").click();

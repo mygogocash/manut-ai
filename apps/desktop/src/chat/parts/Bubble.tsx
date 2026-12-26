@@ -329,8 +329,7 @@ export const Bubble = memo(function Bubble({
       ) : (
         faceNode
       )}
-      {/* one column beside the face: the caption, then the files under it, both on the bubble's left edge; a reply that
-          was only a draft block shows its chip alone */}
+      {/* one column beside the face: the caption, then the files under it */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
           <div className="b md">

@@ -48,19 +48,19 @@
 .st-nav button.on {
   font-weight: 500;
 }
-/* a group's name on a page: a grey band in sentence case (the canvas's .band), never capitals, with 24px above it between groups */
+/* a group's name on a page: quiet borderless heading in sentence case above a rounded surface card, aligned to the 10px text edge */
 .st-gh {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 32px;
-  margin: 24px 0 8px;
+  min-height: 24px;
+  margin: 22px 0 8px;
   padding: 0 10px;
-  border-radius: var(--rad);
-  background: var(--aui-subtle);
+  border-radius: 0;
+  background: transparent;
   color: var(--aui-muted);
-  font-size: var(--fs-13);
+  font-size: var(--fs-12-5);
   font-weight: 600;
 }
 /* a group's name in the window's list (item 326): the drawing's You, Shop and App, small quiet words in sentence case over the
@@ -134,13 +134,13 @@
   min-height: 40px;
   margin-bottom: 8px;
   padding: 0 8px 0 10px;
-  border: 1px solid var(--aui-border-strong);
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--aui-muted);
 }
 .st-find:focus-within {
-  border-color: var(--ink);
+  border-color: var(--line-strong);
 }
 .st-find-in {
   flex: 1 1 0;
@@ -321,20 +321,34 @@
   gap: 8px;
   flex: none;
 }
-/* a group of rows: space and the band above it hold them together, not a box */
+/* a group of rows: Linear-style rounded surface card with hairline row dividers (Wave 2) */
 .st-grp {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  overflow: hidden;
+}
+.st-grp:not(:has(> :not([data-st-hide]))) {
+  display: none;
+}
+.st-grp > .st-row + .st-row {
+  border-top: 1px solid var(--line-soft);
 }
 .st-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 8px 10px;
+  padding: 12px 14px;
   min-height: 44px;
-  border-radius: var(--rad);
+  border-radius: 0;
+}
+.st-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .st-k {
   min-width: 0;
@@ -531,7 +545,7 @@
   max-width: 696px;
 }
 
-/* At a narrow main column (under the side menu's 196 and the 560 a page needs, BrandLayout's rule for a list beside a
+/* At a narrow main column (under the list's own 196 and the 560 a page needs, BrandLayout's rule for a list beside a
    page) the list stops being a column: it stacks above the page as rows that wrap, and the page takes the full width.
    So at 900 wide Settings is two columns (the side menu and the page), not three with 485px left for the page. The
    bands' words step aside there, since the rows wrap in one run, and the hood's pages join the run after its entry. */

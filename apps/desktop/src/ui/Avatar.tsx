@@ -97,7 +97,8 @@ function boxClass(look: FaceLook, dot: boolean, className: string | undefined): 
  *  word, never only a colour"): the Team page, Home's Working now and Needs you, and the Needs you page and list. Everywhere
  *  else (a message, History, Settings) it is the member's face at rest, so a chat of twenty replies never runs twenty moves.
  *  `state` sets the state outright, for a place that knows it better: the chat's waiting face asks, a member just added to
- *  the team joins. Below 24px a state that has one shows its dot too, since the drawing is too small to say it. */
+ *  the team joins, and the side menu's team (sidebar/TeamList.tsx) gives each face the status its row says, which counts the
+ *  member's jobs too. Below 24px a state that has one shows its dot too, since the drawing is too small to say it. */
 export function Avatar({ bot: key, size = 32, className, live = false, state }: { bot: string; size?: number; className?: string; live?: boolean; state?: FaceState }) {
   // a thread's or a folder chat's key (`fold:<member>:<id>`, an ask from one) draws its member's face
   const bot = chatTarget(key).bot;

@@ -8,7 +8,7 @@ import type { Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
 
 /** The row lit with `view` open; Buddy is the lead, as the seed's default member is. */
-const at = (view: Ui["view"], selectedBot: string | null = "buddy", thread: string | null = null) => currentRow({ view, thread }, selectedBot, "buddy");
+const at = (view: Ui["view"], selectedBot: string | null = "buddy", thread: string | null = null, open: { member?: string; character?: string } = {}) => currentRow({ view, thread }, selectedBot, "buddy", open);
 
 const row = (thread: string, title: string, started_at: number, last?: number): ThreadRow => ({
   thread,
@@ -22,8 +22,8 @@ const row = (thread: string, title: string, started_at: number, last?: number): 
 });
 
 describe("the side menu's rows", () => {
-  it("are New chat, Manut, Search, Needs you and My team at the top, as the redesign's SidebarRow orders them", () => {
-    expect(TOP_ROWS).toEqual(["new", "manut", "search", "needs", "team"]);
+  it("are New chat, Search and Needs you at the top; Manut and My team head the team below them (item 381a)", () => {
+    expect(TOP_ROWS).toEqual(["new", "search", "needs"]);
   });
 
   it("keep every page the menu opened, for ⌘K's Go to and the pages' empty states", () => {
@@ -32,22 +32,22 @@ describe("the side menu's rows", () => {
 });
 
 describe("More's entries", () => {
-  it("are Artifacts, Customize, Activity, Automations and Machines", () => {
-    expect(MORE_ENTRIES).toEqual(["artifacts", "customize", "activity", "automations", "machines"]);
+  it("are Customize, Activity, Automations and Machines; what the team made has a row of its own, Library (item 381b)", () => {
+    expect(MORE_ENTRIES).toEqual(["customize", "activity", "automations", "machines"]);
     expect(moreEntries(false)).toEqual(MORE_ENTRIES);
   });
 
   it("leave out of a helper's menu Activity and Automations, which are the owner's pages alone", () => {
-    expect(moreEntries(true)).toEqual(["artifacts", "customize", "machines"]);
+    expect(moreEntries(true)).toEqual(["customize", "machines"]);
   });
 
   it("mark the entry whose page is open: Plugins is Customize's, and Machines is Settings' page", () => {
     const more = (view: Ui["view"], settingsPage = "general") => currentMore({ view, settingsPage });
-    for (const e of ["artifacts", "customize", "activity", "automations"] as const) expect(more(e), e).toBe(e);
+    for (const e of ["customize", "activity", "automations"] as const) expect(more(e), e).toBe(e);
     expect(more("plugins")).toBe("customize");
     expect(more("settings", "machines")).toBe("machines");
     expect(more("settings", "general")).toBeNull();
-    for (const v of ["home", "chat", "needs", "team", "code", "history"] as const) expect(more(v), v).toBeNull();
+    for (const v of ["home", "chat", "needs", "team", "code", "artifacts", "history"] as const) expect(more(v), v).toBeNull();
   });
 });
 
@@ -67,13 +67,28 @@ describe("the lit row", () => {
     expect(at("chat", null)).toBe("new");
   });
 
-  it("is Manut on the lead's main chat, and My team on any other member's", () => {
+  it("is Manut on the lead's main chat, and the member's own on any other member's", () => {
     expect(at("chat", "buddy")).toBe("manut");
-    for (const bot of ["nam", "pim", "ton", "kit"]) expect(at("chat", bot), bot).toBe("team");
+    for (const bot of ["nam", "pim", "ton", "kit"]) expect(at("chat", bot), bot).toBe(`member:${bot}`);
     // Manut's updates are a page of the Manut page, so its row stays lit there (item 333a)
     expect(at("updates")).toBe("manut");
-    // with no lead known, every member's chat is the team's
-    expect(currentRow({ view: "chat", thread: null }, "buddy")).toBe("team");
+    // with no lead known, every member's chat is their own
+    expect(currentRow({ view: "chat", thread: null }, "buddy")).toBe("member:buddy");
+  });
+
+  it("is the character Manut talks as in the lead's chat, and nowhere else", () => {
+    expect(at("chat", "buddy", null, { character: "c1" })).toBe("character:c1");
+    expect(at("chat", "nam", null, { character: "c1" })).toBe("member:nam");
+    expect(at("chat", "buddy", "t1", { character: "c1" })).toBeNull();
+    for (const page of ["home", "team", "updates"] as const) expect(at(page, "buddy", null, { character: "c1" }), page).toBe(page === "home" ? "new" : page === "team" ? "team" : "manut");
+  });
+
+  it("is the member whose page My team has open, the lead's being Manut's, and My team itself with none open", () => {
+    expect(at("team", "buddy", null, { member: "nam" })).toBe("member:nam");
+    expect(at("team", "nam", null, { member: "buddy" })).toBe("manut");
+    expect(at("team", "nam")).toBe("team");
+    // what My team last had open says nothing on another page
+    expect(at("needs", "buddy", null, { member: "nam" })).toBe("needs");
   });
 
   it("is none in a thread, the lead's or another member's: a chat is a conversation, not a place", () => {
@@ -81,16 +96,16 @@ describe("the lit row", () => {
     expect(at("chat", "kit", "t2")).toBeNull();
   });
 
-  it("is the page's own row on Needs you and My team", () => {
-    for (const page of ["needs", "team"] as const) expect(at(page), page).toBe(page);
+  it("is the page's own row on Needs you, My team and Library", () => {
+    for (const page of ["needs", "team", "artifacts"] as const) expect(at(page), page).toBe(page);
   });
 
   it("is Code on the Code page, in a terminal session and on Tasks", () => {
     for (const view of ["code", "session", "tasks"] as const) expect(at(view), view).toBe("code");
   });
 
-  it("is More on Artifacts, Customize, Activity, Automations and Plugins, the pages its menu opens", () => {
-    for (const view of ["artifacts", "customize", "activity", "automations", "plugins"] as const) expect(at(view), view).toBe("more");
+  it("is More on Customize, Activity, Automations and Plugins, the pages its menu opens", () => {
+    for (const view of ["customize", "activity", "automations", "plugins"] as const) expect(at(view), view).toBe("more");
   });
 
   it("is none on History, which ⌘K's Search opens, and none in Settings", () => {

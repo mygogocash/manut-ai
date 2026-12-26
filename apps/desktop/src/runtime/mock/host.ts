@@ -6,8 +6,9 @@
 // The handler table is typed against the protocol's own op map, so an op added to the protocol does not compile
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
-import { buddyPrompt } from "@manut/agent-prompts";
+import { BUDDY_PROMPT_CHARS, buddyPrompt, characterPromptLines } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
+import { disallowedMcpServersFor, getActiveCharacter } from "../characters";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, mayDecide, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type Role, type StandingAllowance } from "@manut/approval-core";
 import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
@@ -1156,12 +1157,14 @@ export class MockHost {
     return { job: shown, already: false };
   }
 
-  /** A job reaches `stage` at `at`, as its timeline says, advancing `rev` monotonically. */
+  /** A job reaches `stage` at `at`, as its timeline says, advancing `rev` monotonically. The app is told that its member changed, as the
+   *  connected runtime tells it: My team and the side menu say what the member's jobs come to (item 381a). */
   private moveJob(job: Job, stage: JobStage, at: number): void {
     job.stage = stage;
     job.at = at;
     job.rev = (job.rev ?? 1) + 1;
     job.steps.push({ stage, at });
+    this.broadcast({ event: "bots.update", bot: job.bot });
   }
 
   /** A step that sends asks the owner again, with a new request of its own (flows/approvals.md: never an earlier answer). */
@@ -1568,13 +1571,18 @@ export class MockHost {
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
   private buddyInstructions(shop: string): string {
     const answerStyle = this.answerStyle.forPrompt(shop);
-    return buddyPrompt({
+    const base = buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
       team: BOT_SEED.filter((b) => !b.is_default).map((b) => ({ name: this.bots[b.name]?.display_name || b.display_name, role: b.description.toLowerCase() })),
       practice: true,
       ...(answerStyle ? { answerStyle, mask: maskSecrets } : {}),
     });
+    const activeChar = getActiveCharacter(shop);
+    if (!activeChar) return base;
+    const extra = characterPromptLines(activeChar, maskSecrets).join("\n");
+    const combined = `${base}\n${extra}`;
+    return combined.length <= BUDDY_PROMPT_CHARS ? combined : combined.slice(0, BUDDY_PROMPT_CHARS);
   }
 
   /** Buddy's message `text` in chat `key` goes to the agent, and what the agent does comes back as this turn's. Anything
@@ -1617,7 +1625,22 @@ export class MockHost {
     };
     const [name, sessionId] = splitKey(key);
     const scope = routeScope(shop, sessionId === undefined ? name : threadKey(name, sessionId));
-    this.mind.send({ key, text, routeScope: scope, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
+    const activeChar = getActiveCharacter(shop);
+    const characterKey = activeChar ? `${activeChar.id}:${activeChar.updatedAt}` : "";
+    const knownMcp = this.mind.knownMcpServers?.() ?? [];
+    const disallowedMcp = disallowedMcpServersFor(activeChar, knownMcp);
+    this.mind.send(
+      {
+        key,
+        text,
+        routeScope: scope,
+        before: this.before(key, text),
+        prompt: this.buddyInstructions(shop),
+        ...(characterKey ? { characterKey } : {}),
+        ...(disallowedMcp.length > 0 ? { disallowedMcp } : {}),
+      },
+      out,
+    );
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */
@@ -1746,7 +1769,7 @@ export class MockHost {
           // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
           // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
           const changeable = splitKey(key)[1] === undefined;
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, revision: 1, ask_again: true } : {}) });
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, how: APPROVAL_SEED.how, revision: 1, ask_again: true } : {}) });
           turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
@@ -2022,7 +2045,7 @@ export class MockHost {
       if (!result.ok || !next) throw new OpError(result.ok ? "not_found" : result.refused, `the ask was not changed`);
       this.replyAsks.set(id, next);
       const command = APPROVAL_SEED.commandOf(words.words);
-      this.ev(key, "approval.request", { request_id: id, title: APPROVAL_SEED.title, command, choices: [...CHOICES], words: words.words, revision: next.request.revision, ask_again: true });
+      this.ev(key, "approval.request", { request_id: id, title: APPROVAL_SEED.title, command, choices: [...CHOICES], words: words.words, how: APPROVAL_SEED.how, revision: next.request.revision, ask_again: true });
       return { revision: next.request.revision, words: words.words, command };
     },
     // Ask again (item 237n): a reply ask that timed out is prepared again as a new ask, in a new turn, with the words it had last. The
@@ -2455,12 +2478,9 @@ export class MockHost {
       if (!job) throw new OpError("not_found", `no job ${id}`);
       if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
-      job.stage = "cancelled";
       delete job.plannedSteps;
-      job.at = at;
-      job.rev = (job.rev ?? 1) + 1;
-      job.steps.push({ stage: "cancelled", at });
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
+      this.moveJob(job, "cancelled", at);
       return { job: id, already: false };
     },
     "team.resume": (p) => {

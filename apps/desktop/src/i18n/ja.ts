@@ -26,6 +26,7 @@ import { buddy } from "./ja/buddy";
 import { canvas } from "./ja/canvas";
 import { card } from "./ja/card";
 import { carry } from "./ja/carry";
+import { char } from "./ja/char";
 import { chat } from "./ja/chat";
 import { clink } from "./ja/clink";
 import { cmp } from "./ja/cmp";
@@ -238,6 +239,7 @@ export const ja: Record<Key, string> = {
   ...canvas,
   ...card,
   ...carry,
+  ...char,
   ...chat,
   ...clink,
   ...cmp,

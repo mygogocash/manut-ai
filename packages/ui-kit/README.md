@@ -13,7 +13,7 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 
 | Export | What it is |
 | --- | --- |
-| `tokens.json`, `app.css` | The design colours in light and dark (text at 4.5 to 1 or more), mobile glass and OLED surface tokens, the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`), and the brand mark and face colours (reconciled with `@manut/faces`) |
+| `tokens.json`, `app.css` | The design colours in light and dark (text at 4.5 to 1 or more), the colour that means yes (`--aui-yes`: the desktop's approval card draws the button that sends, posts or pays with it, and nothing else may), mobile glass and OLED surface tokens, the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`), and the brand mark and face colours (reconciled with `@manut/faces`) |
 | `type-scale.css` | The shared `--ui-scale` and `--fs-11` through `--fs-17` typography scale (`small`, `medium`, `large`, `largest`), imported automatically by `app.css` and desktop `tokens.css` |
 | `motion.css` | The Motion board's curves (`--aui-ease`, `--ease-plain`), timings, keyframes, `.mo-*` classes (`.mo-fade`, `--rise-by`), shared kit button Press rules, hidden-window pause and `prefers-reduced-motion` |
 | `controls.css` | Every control's look in every state: pointer-only hover (`@media (hover: hover)`), focus (a 2px ring for the keyboard only), pressed, disabled (45%) and busy |
@@ -21,7 +21,7 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 | `Field` | A label above, the box, and one line under it for help or the error (shown once the field is left); counts near a `limit` |
 | `Switch`, `Checkbox` | The 44 by 28 on and off switch, and the 18px checkbox |
 | `Chip`, `Segmented`, `Tag` | A choice or a filter; the one segmented switch (`Modes`, item 281b) with arrow keys; a state in a word and a dot |
-| `Menu` | A menu button: verbs, Delete last after a line, and the keys of the WAI-ARIA menu button |
+| `Menu` | A menu button: verbs, Delete last after a line, and the keys of the WAI-ARIA menu button. An item can carry `data-` attributes of its own (`data`), so a host finds it by the same name in a menu as on a button |
 | `useToasts`, `ToastShelf` | A note for 4s, or 8s with Undo or one next step (`action`: a quiet button that does it and closes the note), that stops its time while it is hovered or focused; `say` is what a screen reader hears when the host makes the sentence |
 | `Banner` | A state that lasts (`info`, `warn`, `bad`, `ok`), said once to a screen reader |
 | `EmptyState`, `Skeleton` | Nothing yet, with one way to start; the shape of what is coming after 0.2s, "Loading" said after 1s, a line after 10s |

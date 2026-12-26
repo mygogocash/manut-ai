@@ -9,7 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openMore } from "./start";
+import { needsStill, openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -500,25 +500,27 @@ test.describe("connected to an API", () => {
     "Ton flagged 1 entry for you to check.",
   ].join("\n");
 
-  test("shows Ton's request whole in Needs you and on its card, the month sent before first, and offers Approve only there", async ({ page }) => {
+  test("shows Ton's request whole on its card, in Needs you and in its chat, the month sent before first, and offers Approve there", async ({ page }) => {
     await stubShell(page, "open", true);
     await page.goto("/");
     await page.getByTestId("menu-needs").click();
-    const needs = page.getByTestId("needs-row");
-    await expect(needs).toHaveCount(1);
-    await expect(needs).toContainText("Ton asks to add the books for October 2026 to Google Sheets");
-    await expect(needs.locator("code.act.whole")).toHaveText(WHOLE, { useInnerText: true });
-    // nothing is approved from this list: Look first opens the card, which shows the same text in a block that is never cut
-    await expect(page.getByTestId("needs-approve")).toHaveCount(0);
-    await page.getByTestId("needs-look").click();
     const card = page.getByTestId("card-approval");
-    await expect(card).toBeVisible();
-    await expect(card.locator("pre.card-cmd.whole")).toHaveText(WHOLE, { useInnerText: true });
-    await expect(card.locator("button[data-choice]")).toHaveText(["Not now", "Approve"]);
-    await expect(card.getByTestId("card-outdated")).toHaveCount(0);
-    // the block grows with its words: nothing is scrolled out of sight
-    const clipped = await card.locator("pre.card-cmd.whole").evaluate((el) => el.scrollHeight > el.clientHeight + 1);
-    expect(clipped).toBe(false);
+    const drawn = async (where: string) => {
+      await expect(card, where).toHaveCount(1);
+      await expect(card, where).toContainText("Ton asks to add the books for October 2026 to Google Sheets");
+      await expect(card.locator("pre.card-cmd.whole"), where).toHaveText(WHOLE, { useInnerText: true });
+      // Ton's ask, so the act comes first (item 380b), and what it does is no send, post or payment: it keeps the word Approve
+      await expect(card.locator("button[data-choice]"), where).toHaveText(["Approve", "Not now"]);
+      await expect(card.getByTestId("card-outdated"), where).toHaveCount(0);
+      // the block grows with its words: nothing is scrolled out of sight
+      expect(await card.locator("pre.card-cmd.whole").evaluate((el) => el.scrollHeight > el.clientHeight + 1), where).toBe(false);
+    };
+    await expect(page.getByTestId("needs-row")).toHaveCount(1);
+    await drawn("Needs you");
+    await needsStill(page);
+    await page.getByTestId("needs-open").click();
+    await expect(page.getByTestId("page-needs")).toHaveCount(0);
+    await drawn("its chat");
   });
 
   test("Home offers Approve beside the whole text, and a notification-sized summary is no part of it", async ({ page }) => {
@@ -546,7 +548,9 @@ test.describe("connected to an API", () => {
       await page.goto("/");
       await page.getByTestId("menu-needs").click();
       await expect(page.getByTestId("needs-row")).toHaveCount(1);
-      await page.getByTestId("needs-look").click();
+      await needsStill(page);
+      await page.getByTestId("needs-open").click();
+      await expect(page.getByTestId("page-needs")).toHaveCount(0);
       await expect(page.getByTestId("card-approval")).toBeVisible();
       await page.evaluate((how) => (window as unknown as Stage).__settle(how), how);
       await page.clock.fastForward(60_000);
@@ -563,6 +567,20 @@ test.describe("connected to an API", () => {
     });
   }
 
+  test("closes Ton's card on Needs you itself, in the same words and in its place, when it was settled somewhere else", async ({ page }) => {
+    await page.clock.install({ time: NOW });
+    await stubShell(page, "open", true);
+    await page.goto("/");
+    await page.getByTestId("menu-needs").click();
+    await expect(page.getByTestId("needs-row")).toHaveCount(1);
+    await expect(page.getByTestId("needs-live")).toHaveText("1 waiting");
+    await page.evaluate(() => (window as unknown as Stage).__settle("from_link"));
+    await page.clock.fastForward(60_000);
+    await expect(page.getByTestId("needs-ended").getByTestId("card-line")).toContainText("Approved from your LINE link at 10:00");
+    await expect(page.getByTestId("needs-row")).toHaveCount(0);
+    await expect(page.getByTestId("needs-empty")).toBeVisible();
+  });
+
   test("closes the card as answered elsewhere, as before, when the read of the recent requests fails", async ({ page }) => {
     await page.clock.install({ time: NOW });
     await stubShell(page, "open", true);
@@ -574,7 +592,9 @@ test.describe("connected to an API", () => {
     });
     await page.goto("/");
     await page.getByTestId("menu-needs").click();
-    await page.getByTestId("needs-look").click();
+    await needsStill(page);
+    await page.getByTestId("needs-open").click();
+    await expect(page.getByTestId("page-needs")).toHaveCount(0);
     await expect(page.getByTestId("card-approval")).toBeVisible();
     await page.evaluate(() => (window as unknown as Stage).__settle("approved"));
     await page.clock.fastForward(60_000);
@@ -583,19 +603,21 @@ test.describe("connected to an API", () => {
   });
 
   for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 1280], ["narrow", "light", 900]] as const) {
-    test(`draws Ton's request in ${name}: the whole text on Needs you and on its card, with nothing wider than the window`, async ({ page }) => {
+    test(`draws Ton's request in ${name}: the whole text on Needs you and in its chat, with nothing wider than the window`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: scheme });
       await stubShell(page, "open", true);
       await page.goto("/");
       await page.getByTestId("menu-needs").click();
-      await expect(page.getByTestId("needs-row").locator("code.act.whole")).toHaveText(WHOLE, { useInnerText: true });
+      await expect(page.getByTestId("needs-row").locator("pre.card-cmd.whole")).toHaveText(WHOLE, { useInnerText: true });
       expect(await fits(page), "needs you").toBe(true);
       if (SHOTS) {
         mkdirSync(SHOTS, { recursive: true });
         await page.screenshot({ path: join(SHOTS, `books-needs-${name}.png`) });
       }
-      await page.getByTestId("needs-look").click();
+      await needsStill(page);
+      await page.getByTestId("needs-open").click();
+      await expect(page.getByTestId("page-needs")).toHaveCount(0);
       await expect(page.getByTestId("card-approval")).toBeVisible();
       expect(await fits(page), "card").toBe(true);
       if (SHOTS) await page.getByTestId("card-approval").screenshot({ path: join(SHOTS, `books-card-${name}.png`) });

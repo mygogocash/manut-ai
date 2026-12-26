@@ -55,22 +55,62 @@ export function ResultLinkCard({ resolved, nowMs, onOpen, onRequestRevision, onO
       data-availability={availability}
       data-kind={record.kind}
     >
-      <div className="rl-head">
-        <div className="rl-title-row">
-          <span className="rl-title" data-testid="result-link-title">
-            {record.title}
-          </span>
-          <Tag>{t(KIND_KEY[record.kind])}</Tag>
-          <span className={stage.cls} data-testid="result-link-status">
-            {t(stage.word)}
-          </span>
+      <div className="rl-top">
+        <div className="rl-head">
+          <div className="rl-title-row">
+            <span className="rl-title" data-testid="result-link-title">
+              {record.title}
+            </span>
+            <Tag>{t(KIND_KEY[record.kind])}</Tag>
+            <span className={stage.cls} data-testid="result-link-status">
+              {t(stage.word)}
+            </span>
+          </div>
+          <div className="rl-meta" data-testid="result-link-meta">
+            <span>{t("history.res.owner", { owner: record.owner })}</span>
+            <span aria-hidden="true">·</span>
+            <span>{whenText(record.at, nowMs)}</span>
+            <span aria-hidden="true">·</span>
+            <span data-testid="result-link-next">{t(NEXT_KEY[resolved.nextAction])}</span>
+          </div>
         </div>
-        <div className="rl-meta" data-testid="result-link-meta">
-          <span>{t("history.res.owner", { owner: record.owner })}</span>
-          <span aria-hidden="true">·</span>
-          <span>{whenText(record.at, nowMs)}</span>
-          <span aria-hidden="true">·</span>
-          <span data-testid="result-link-next">{t(NEXT_KEY[resolved.nextAction])}</span>
+
+        <div className="rl-acts">
+          {guard.allowed && (
+            <Button
+              kind="secondary"
+              onClick={() => openVersion(guard.versionId)}
+              testId="result-link-open"
+            >
+              {record.savedVersionId
+                ? t("history.res.reopenVersion", { version: record.savedVersionId })
+                : t("history.res.reopen")}
+            </Button>
+          )}
+          {resolved.canCompare && (
+            <Button
+              kind="secondary"
+              aria-expanded={comparing}
+              onClick={() => setComparing((v) => !v)}
+              testId="result-link-compare"
+            >
+              {comparing ? t("history.res.hideCompare") : t("history.res.compare", { n: record.versions.length })}
+            </Button>
+          )}
+          {resolved.canRequestRevision && onRequestRevision && (
+            <Button
+              kind="secondary"
+              onClick={() => onRequestRevision(resolved)}
+              testId="result-link-revise"
+            >
+              {t("history.res.revise")}
+            </Button>
+          )}
+          {onOpenActivity && (
+            <Button kind="quiet" onClick={onOpenActivity} testId="result-link-activity">
+              {t("history.res.activity")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -95,48 +135,10 @@ export function ResultLinkCard({ resolved, nowMs, onOpen, onRequestRevision, onO
         </p>
       )}
       {record.externalActionNote && (
-        <p className="rl-notice" data-testid="result-link-external-note">
+        <p className="rl-notice rl-note-quiet" data-testid="result-link-external-note">
           {t("history.res.externalNote")}
         </p>
       )}
-
-      <div className="rl-acts">
-        {guard.allowed && (
-          <Button
-            kind="primary"
-            onClick={() => openVersion(guard.versionId)}
-            testId="result-link-open"
-          >
-            {record.savedVersionId
-              ? t("history.res.reopenVersion", { version: record.savedVersionId })
-              : t("history.res.reopen")}
-          </Button>
-        )}
-        {resolved.canCompare && (
-          <Button
-            kind="secondary"
-            aria-expanded={comparing}
-            onClick={() => setComparing((v) => !v)}
-            testId="result-link-compare"
-          >
-            {comparing ? t("history.res.hideCompare") : t("history.res.compare", { n: record.versions.length })}
-          </Button>
-        )}
-        {resolved.canRequestRevision && onRequestRevision && (
-          <Button
-            kind="secondary"
-            onClick={() => onRequestRevision(resolved)}
-            testId="result-link-revise"
-          >
-            {t("history.res.revise")}
-          </Button>
-        )}
-        {onOpenActivity && (
-          <Button kind="quiet" onClick={onOpenActivity} testId="result-link-activity">
-            {t("history.res.activity")}
-          </Button>
-        )}
-      </div>
 
       {comparing && resolved.canCompare && (
         <div className="rl-compare" role="region" aria-label={t("history.res.compareLabel")} data-testid="result-link-versions">

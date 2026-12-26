@@ -22,7 +22,7 @@
 // with an opaque ground where the person asked for less transparency. The top's height is measured as it changes (a larger
 // text size, the Practice pill, a note) and handed to the page as `--ps-top-h`, so the page's first line starts below it.
 import { Button } from "@manut/ui-kit";
-import { useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
@@ -112,6 +112,10 @@ export interface MobileShellProps {
   testId?: string;
   /** The page scrolls under a floating top, behind the one blur (a chat, item 338). */
   float?: boolean;
+  /** Optional in-memory sidebar collapse control for desktop-width web layouts (never persisted to browser storage). */
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  toggleSidebarLabel?: string;
   children: ReactNode;
 }
 
@@ -179,9 +183,22 @@ export function MobileShell(props: MobileShellProps) {
   // `false` is a ReactNode that draws nothing, so it is no sidebar here and the tab bar stays.
   // Nothing a ReactNode draws is no sidebar either: `true`, an empty string and an empty array all render no content, and with the
   // tab bar left out for them a wide screen would have no way round.
+  const [desktopWeb, setDesktopWeb] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 960px)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 960px)");
+    const onChange = () => setDesktopWeb(mq.matches);
+    setDesktopWeb(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const side = props.sidebar;
   const hasSidebar = side != null && side !== false && side !== true && side !== "" && !(Array.isArray(side) && side.length === 0);
-  const sideShown = wide && hasSidebar;
+  const sideShown = wide && hasSidebar && !props.sidebarCollapsed;
   const practice = props.practice ? <PracticePill words={words} practice={props.practice} /> : null;
   const measured = useTopHeight(float);
   // The Practice pill and the tab bar change parent (or are taken away) when the viewport crosses the tablet width, and React
@@ -229,6 +246,17 @@ export function MobileShell(props: MobileShellProps) {
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
       <BackIcon />
     </Button>
+  ) : wide && hasSidebar && props.sidebarCollapsed && props.onToggleSidebar ? (
+    <Button
+      kind="icon"
+      label={props.toggleSidebarLabel ?? words.menu}
+      className="ps-round"
+      aria-expanded={false}
+      onClick={props.onToggleSidebar}
+      testId="shell-sidebar-toggle"
+    >
+      <MenuIcon />
+    </Button>
   ) : props.menu && !wide ? (
     <Button
       kind="icon"
@@ -248,6 +276,7 @@ export function MobileShell(props: MobileShellProps) {
       ref={props.rootRef}
       className="pf pf-shell"
       data-wide={wide || undefined}
+      data-desktop-web={(wide && desktopWeb) || undefined}
       data-kb={kb || undefined}
       data-float={float || undefined}
       style={{ "--pf-kb": `${keyboard}px` } as CSSProperties}

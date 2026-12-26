@@ -575,7 +575,7 @@ export type WebPassOn = { shop: string; requestId: string; note: string };
 
 /// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
 /// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
-type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
+type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string }; characterId?: string };
 
 /// Scopes accepted by `POST /v1/web/search` (item 348a; docs/pilot-api.md, "Search").
 export type WebSearchScope = "all" | "approvals" | "chat" | "routines" | "memory";
@@ -631,7 +631,10 @@ export type WebShopRoute =
   | "GET /v1/web/chat/threads"
   | "POST /v1/web/chat/threads/removal"
   | "POST /v1/web/chat/threads/removal/decision"
-  | "POST /v1/web/chat/threads/remove";
+  | "POST /v1/web/chat/threads/remove"
+  | "GET /v1/web/team/characters"
+  | "POST /v1/web/team/characters"
+  | "POST /v1/web/team/characters/delete";
 
 /// One call to a shop's route, as the person's session for that shop makes it. `fields` are the inner route's own fields, with
 /// no `shop` (the client adds it, as the API strips it).
@@ -883,7 +886,7 @@ export function defaultRoutineMember(action: RoutineAction): WorkerMember {
 export const MAX_ROUTINES = 50;
 
 /// What a job is: a reply to a customer's message, a post about a topic, yesterday's sales summary, or a month of the books
-/// appended to the owner's Google Sheet once the owner approves its rows; or a page or a price list kept in Artifacts (item 237q3).
+/// appended to the owner's Google Sheet once the owner approves its rows; or a page or a price list kept in the Library (item 237q3).
 type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet" | "page" | "price_sheet";
 
 /// How a worker's job stands. `failed` carries the code the job ended with, which this console puts in words and shows as it

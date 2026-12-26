@@ -946,8 +946,18 @@ export type BridgeEvent =
       ask_again?: boolean;
       /** Connected mode: the display name of the team member asking, the recipient or target resource, and the plain text to copy if a send is refused (item 363). */
       member?: string;
+      /** The member asking, by the name the team lists them under, when that is not the member whose chat the ask is in (item 381a). Absent
+       *  for a member the team does not list, so an ask is never put on somebody who is not there. */
+      member_id?: string;
       recipient?: string;
       copy_text?: string;
+      /** How the words go out, without the words ("Send on LINE", "Reply to Mali by email"): the card says it over the message, which it
+       *  draws apart from `command` (item 380b). A runtime that leaves it out has its whole `command` said there instead. */
+      how?: string;
+      /** The sum a yes would pay, as a whole number of satang above zero from the ask's own record, never a float and never read out of a
+       *  sentence: the card's button then says "Pay ฿1,480.00" (item 380b). Only a payment carries one: a refund and a changed order are
+       *  `money` too, and Pay would be false on them. No runtime sends one yet. Money without it, or with any other value, says "Approve". */
+      amount_satang?: number;
     })
   | (EventBase & {
       event: "clarify.request";
@@ -956,6 +966,9 @@ export type BridgeEvent =
       subagent?: AskSubagent;
       choices?: string[];
       multi_select?: boolean;
+      /** The workspace it is about, when the runtime shows one person's several (item 381a): a question of another workspace is no
+       *  member's of the one shown. */
+      shop_id?: string;
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
       timeout_s?: number;

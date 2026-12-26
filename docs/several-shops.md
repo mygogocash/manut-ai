@@ -336,9 +336,11 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   message the sign-out kept from going) and the chats themselves. Each call is in
   `docs/decisions/377-signout-clears-drafts.md`.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
-  and every shop's asks are one list, newest first by when each was asked. With nothing waiting, the page counts answers
-  taken on this computer across the listed shops and the local workspace, each since its own midnight. Each card, row and notification names its shop
-  ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's
+  and every shop's asks are one list, oldest first by when each was asked. Each is its whole card and is answered there,
+  as in its chat; a request to read photos is a row that opens its chat (`docs/decisions/380d-answer-in-place.md`). Once
+  every shop was read, the page counts answers taken on this computer across the listed shops and the local workspace,
+  each since its own midnight. Each card, row and notification names its shop ("Buddy at Ran Pa Noi needs your approval").
+  Each card offers only what the person's role there allows, as approval-core's
   `mayDecide` says: where a helper may not decide (money, a public post, a payment, a command), the card says "Only Noi can
   approve money" and offers "Ask Noi", the canvas's words for passing it on, which sends `POST
   /v1/approvals/{id}/pass-on` with exactly `{ note }` (1 to 500 characters). A note passed on shows on the card: "Passed

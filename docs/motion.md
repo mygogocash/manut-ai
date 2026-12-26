@@ -66,13 +66,13 @@ Decided once in `src/lib/firstPaint.ts`; a page only names what it has, with att
 - **Rows arrive once.** The first time a page shows its rows in a session they rise in order (Rise, 50 ms a step, at most
   four, counted per list). Never again: not on a re-render, a refetch, a filter, a sort, a row added later, or coming back
   to the page. The key is spent for the session, and the class comes off after 0.8 s so nothing is left to play twice.
-  Home, Needs you, Team, History, Artifacts, Customize (Memory and routines), the activity log, a job, Automations, People
+  Home, Needs you, Team, History, Library, Customize (Memory and routines), the activity log, a job, Automations, People
   and the menu's Recent chats use it. A row that IS an ask or a decision waiting (Home's and Needs you's rows, marked `data-ask`) does not rise: it fades where it stands (`.mo-fade`, Rise with no distance), so its transform is the same at every frame (asserted in `e2e/motion-lists.spec.ts`). A new ask appears and stays still.
 - **The body fades in once** (the Arrive move with no distance) under a header that does not move (`MenuPageFrame`).
 - **Rows that move.** A row pinned, snoozed, settled or removed slides to its place on the plain ease in the Switch's time
-  (a small FLIP on the Web Animations API, no dependency): Team, History and the menu's Recent chats. A change of filter or
-  search is another list and does not slide. A removed row is not faded out where it stood: it goes at once and the rows
-  below slide up.
+  (a small FLIP on the Web Animations API, no dependency): Team, History, the menu's Recent chats and the menu's team, whose
+  rows slide and do not rise, since the menu is there before the team is read. A change of filter or search is another list
+  and does not slide. A removed row is not faded out where it stood: it goes at once and the rows below slide up.
 - **Meters fill once** (`.uc-bar > i`, Fill). The budget pill (`BudgetPill` in `src/sidebar/Sidebar.tsx`) is the words "฿186 of ฿300" on a hairline pill with no bar to fill, and it is drawn only when a runtime reports its numbers, which Connected does since item 247b. A job progress bar does not exist. Either would take `.mo-fill`.
 - **Loading** is `src/pages/Loading.tsx`: a strip and rows in the Loading shimmer, in the shape of StatesSystem's board,
   with the words kept for a screen reader.
@@ -113,8 +113,9 @@ and `face.ts`; the redesign's Face component), and it moves by that package's ow
 Only work loops: a member at work types, on a 1 s loop. Done raises both hands once and join waves once, each in 0.6 s
 (the redesign's bundle says 0.9 s; why 0.6 is in `docs/decisions/322-redesign-faces.md`). Ask holds a hand up, still;
 paused closes the eyes and greys the face, still; idle does not move. A face shows a state only where the status word is
-written beside it (Team, Home's Working now and Needs you, the Needs you page and list), and below 24px, or over a
-member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
+written beside it (Team, the side menu's team, Home's Working now and Needs you, the Needs you page and list), and below
+24px, or over a member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
+In the side menu a member at work is said by what they are doing and "Now", with the word Working in the row's name.
 
 The person can stand every face still in Settings › Appearance (Faces move, which sets `data-faces="still"` on the page).
 With reduced motion every face stands still whatever that switch says, and the switch shows off, cannot be changed and
@@ -127,7 +128,7 @@ the still amber dot (an agent's mark, which has no hand, wears the dot alone), s
 spins and no line shimmers until the card is answered. Before item 322 its amber frame breathed, the one loop then allowed
 for something that waits. The menu's, the band's, the palette's and the header's mark of a lane that waits is a still amber
 dot or tag; only the working mark pulses. `e2e/lane-mark.spec.ts` lists the animations that loop on the page while a card
-waits and fails on any.
+waits and fails on any, apart from those of the side menu's team, where someone else may be at work.
 
 `e2e/motion-shots.spec.ts` shows the moves as a person sees them: a button's Hover and Press, the switch, the + menu,
 the model popover and the palette, held still at the start, the middle and the end of each move, in light and dark,

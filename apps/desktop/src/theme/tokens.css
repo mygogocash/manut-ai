@@ -1,6 +1,6 @@
 /* Manut AI's design tokens for the desktop app.
 
-   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.4), under
+   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.5), under
    the same names packages/ui-kit/app.css gives them (`--aui-*`, `--main`, `--soft`, `--hov`…), for dark and light.
    src/theme/tokens.test.ts reads tokens.json and fails when a value here drifts from it, so change the tokens there
    first. The second layer is the names the screens were written against in Oh My Hermes (`--bg`, `--raise`,
@@ -40,6 +40,7 @@
   --aui-placeholder: #8f8e88;
   --aui-primary: #f3f2ee;
   --aui-on-primary: #111110;
+  --aui-yes: #a84a6e;
   --aui-focus: #8cc4ff;
   --aui-info: #8cc4ff;
   --bluebg: #13283f;
@@ -56,6 +57,7 @@
   --aui-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -14px rgba(0, 0, 0, 0.7);
 
   /* the same in both themes */
+  --aui-on-yes: #ffffff;
   --aui-blue: #4da3ff;
   --aui-green: #22b455;
   --aui-amber: #e0b43a;
@@ -175,8 +177,8 @@
   --r-lg: var(--rad-lg);
   --r-bubble: var(--rad-xl);
   --side-x: 8px;
-  /* The side menu's width, as the canvas's Main and KitNavigation boards draw it (`.sb`, 196px). */
-  --side-w: 196px;
+  /* The side menu's default width (sideState.ts SIDE_DEFAULT, which says why this much), draggable up to 360px. */
+  --side-w: 260px;
   --panel-w: 300px;
   /* the conversation's column and its box: the Chat board's (`.col` less its padding, and `.ask`), so no line of an
      answer is ever wider than 696px */
@@ -215,6 +217,7 @@
   --aui-placeholder: #737269;
   --aui-primary: #1a1a19;
   --aui-on-primary: #ffffff;
+  --aui-yes: #7a2a48;
   --aui-focus: #2f7fe0;
   --aui-info: #1764c0;
   --bluebg: #e8f2fe;

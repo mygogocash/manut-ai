@@ -19,7 +19,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.working": "作業中",
   // the lanes listed in Recent's place while the code mode is open (item 167a): each project's list, for a screen reader
   "menu.lanesIn": "{project} のレーン",
-  // the chat-first sidebar (item 323): the five links, More and its entries (more.md "Open More"; Machines is named as
+  // the chat-first sidebar (item 323): the links, More and its entries (more.md "Open More"; Machines is named as
   // Settings names its page, which keeps the word in English in every language)
   "menu.newChat": "新しいチャット",
   "menu.manut": "Manut",
@@ -37,9 +37,17 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.dotWorking": "チームのメンバーが作業中",
   "menu.dotWaits": "あなたの対応待ち",
   "menu.chatsLoading": "チャットを読み込んでいます",
+  "menu.recents": "最近のチャット",
   "menu.noChats": "チャットはまだありません。「新しいチャット」で始められます。",
   "menu.moreChats": "ほかのチャット",
   "menu.showMore": "さらに {n} 件表示",
+  // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is
+  // the time of a member at work; and Show more as a screen reader names it, beside the chats' own
+  "menu.team.waiting": "あなたの返事待ち：{what}",
+  "menu.team.look": "確認が必要：{why}",
+  "menu.team.now": "いま",
+  "menu.team.more": "マイチームをさらに {n} 件表示",
+  "menu.team.jobsFailed": "チームの作業状況を確認できませんでした",
   // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
   "menu.wsLabel": "ワークスペース: {name}",
   "menu.wsNew": "新しいワークスペース…",

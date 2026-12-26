@@ -33,6 +33,24 @@ function action(over: Partial<ShopAction> = {}): ShopAction {
   };
 }
 
+/** A run that ended with a request waiting for the owner, whoever ran it. */
+const doneAttempt = {
+  id: "att-1",
+  executor: "nam",
+  status: "done",
+  outcome: "awaiting_owner",
+  reason: "",
+  claimedAt: T0,
+  finishedAt: T0 + 1_000,
+  deadline: null,
+  leaseUntil: null,
+  handedTo: null,
+  costSatang: null,
+  tokens: null,
+  model: "",
+  skippedAt: null,
+};
+
 function task(over: Partial<ShopTask> = {}): ShopTask {
   return {
     id: "task-1",
@@ -153,6 +171,7 @@ describe("what waits for the owner", () => {
         member: "Manut",
         recipient: "U-customer",
         copy_text: "Your order ships tomorrow morning.",
+        how: "Send on LINE",
       },
     ]);
   });
@@ -167,6 +186,19 @@ describe("what waits for the owner", () => {
 
   it("is never an action a task lists as proposed with no request to decide it: that is not the owner's to answer here", () => {
     expect(pendingAsks(snap({ approvals: [] }))).toEqual([]);
+  });
+
+  it("says how a message goes apart from its words, in the app's language and in several shops, and says none for what sends no message (item 380b)", () => {
+    setLang("th");
+    expect(pendingAsks(snap()).map((a) => a.how)).toEqual(["ส่งทาง LINE"]);
+    setLang("en");
+    const shop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
+    expect(pendingAsks(snap({ shops: [{ shop, approvals: [approval()] }], viewing: shop.id })).map((a) => a.how)).toEqual(["Send on LINE"]);
+    // the task's own action says it when the request does not
+    const bare = approval({ detail: { actionId: "action-1" } });
+    expect(pendingAsks(snap({ approvals: [bare] })).map((a) => a.how)).toEqual(["Send on LINE"]);
+    const issue = approval({ id: "req-7", kind: "command", detail: { actionId: "req-7", operationType: "linear.issue.create", targetResourceId: "project-1", payloadHash: "h" } });
+    expect("how" in pendingAsks(snap({ tasks: [], approvals: [issue] }))[0]).toBe(false);
   });
 
   it("names a worker's command by its action's words, which its request does not carry", () => {
@@ -208,23 +240,7 @@ describe("what waits for the owner", () => {
   });
 
   it("names the requesting member, the recipient, and the copyable text on Connected asks (item 363)", () => {
-    const namAttempt = {
-      id: "att-1",
-      executor: "nam",
-      status: "done",
-      outcome: "awaiting_owner",
-      reason: "",
-      claimedAt: T0,
-      finishedAt: T0 + 1_000,
-      deadline: null,
-      leaseUntil: null,
-      handedTo: null,
-      costSatang: null,
-      tokens: null,
-      model: "",
-      skippedAt: null,
-    };
-    const namTask = task({ attempts: [namAttempt] });
+    const namTask = task({ attempts: [{ ...doneAttempt, executor: "nam" }] });
     const teamWithCustom = { paused: false, since: null, members: ["nam", "pim", "ton"], names: { nam: "Nong Nam" }, faceRevs: {} };
 
     // Uses the member's custom name when configured, else the roster name.
@@ -258,6 +274,40 @@ describe("what waits for the owner", () => {
     expect(ownedAsk).toMatchObject({ member: "Nong Nam", recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
     expect(helperAsk).toMatchObject({ recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
     expect(helperAsk.member).toBeUndefined();
+  });
+
+  // Item 381a: the side menu's rows and My team put an ask on the member who asks, and a display name cannot say which member that is.
+  it("carries the id of the member asking while the team lists them, and the name alone once it does not (item 381a)", () => {
+    const by = (executor: string) => task({ attempts: [{ ...doneAttempt, executor }] });
+    const asks = [approval({ attemptId: "att-1" })];
+    const listed = { paused: false, since: null, members: ["nam", "pim"], names: { nam: "Nong Nam" }, faceRevs: {} };
+
+    expect(pendingAsks(snap({ tasks: [by("nam")], team: listed, approvals: asks }))[0]).toMatchObject({ bot: TEAM, member: "Nong Nam", member_id: "nam" });
+    // Ton left the team while the request was open: the card still names Ton, and the ask is Manut's to hold.
+    const gone = pendingAsks(snap({ tasks: [by("ton")], team: listed, approvals: asks }))[0];
+    expect(gone.member).toBe("Ton");
+    expect(gone).not.toHaveProperty("member_id");
+    // Manut's own request, and one whose team was not read, are on Manut's row because they are in Manut's chat.
+    expect(pendingAsks(snap({ tasks: [task()], team: listed, approvals: [approval()] }))[0]).not.toHaveProperty("member_id");
+    expect(pendingAsks(snap({ tasks: [by("nam")], approvals: asks }))[0]).not.toHaveProperty("member_id");
+  });
+
+  it("reads the asking member of a workspace the person owns from that workspace's own team, and of one they help at not at all (item 381a)", () => {
+    const own = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" as const };
+    const other = { id: "pilot:c", name: "Second Studio", owner: "Fon", role: "owner" as const };
+    const helps = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
+    const part = (shop: typeof own | typeof other, members: string[]) => ({
+      shop,
+      approvals: [approval({ id: "a-1", attemptId: "att-1" })],
+      work: { tasks: [task({ attempts: [{ ...doneAttempt, executor: "nam" }] })], schedules: [], attention: [], team: { paused: false, since: null, members, names: {}, faceRevs: {} }, routines: [], questions: [] },
+    });
+    const asks = pendingAsks(snap({ shops: [part(own, ["nam"]), part(other, ["pim"]), { shop: helps, approvals: [approval({ id: "b-1" })] }], viewing: own.id }));
+    const at = (shop: string) => asks.find((a) => a.shop?.id === shop)!;
+    expect(at(own.id)).toMatchObject({ member: "Nam", member_id: "nam" });
+    // the same member asked at a workspace whose team no longer has them
+    expect(at(other.id).member).toBe("Nam");
+    expect(at(other.id)).not.toHaveProperty("member_id");
+    expect(at(helps.id)).not.toHaveProperty("member_id");
   });
 
   it("tells the attention items in Manut's chat, oldest first, by what changed and where", () => {

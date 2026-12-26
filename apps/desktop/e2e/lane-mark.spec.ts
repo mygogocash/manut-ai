@@ -36,12 +36,13 @@ const status = (page: Page) => page.getByTestId("session-status");
 /** The tag after the branch in the open lane's header, which says the state once a turn is over (code/LaneStep.tsx). */
 const tag = (page: Page) => page.getByTestId("lane-head-state");
 const animation = (el: Locator) => el.evaluate((e) => getComputedStyle(e).animationName);
-/** The animations that turn for ever on the page, by the keyframes' names. */
+/** The animations that turn for ever on the page, by the keyframes' names. The side menu's team is left out (item 381a): in Practice Pim
+ *  is at work there on a sample job, whatever the lane does. */
 const loops = (page: Page) =>
   page.evaluate(() =>
     document
       .getAnimations()
-      .filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity)
+      .filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity && !((a.effect as KeyframeEffect).target as Element | null)?.closest(".sb-team"))
       .map((a) => (a as CSSAnimation).animationName),
   );
 

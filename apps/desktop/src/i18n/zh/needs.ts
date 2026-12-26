@@ -20,6 +20,8 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.loadError": "无法加载待处理的事项。",
   "needs.retrying": "正在重试…",
   "needs.waiting": "{n} 项等待中",
+  "needs.waitingOldest": "{n} 项等待中，最早的在前",
+  "needs.openChat": "打开聊天",
   "needs.groupName": "{who}，{n} 项等待中",
   "needs.deletedChat": "来自已删除的聊天",
   "needs.answeredToday": "你今天已回复 {n} 项",

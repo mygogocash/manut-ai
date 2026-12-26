@@ -1,4 +1,4 @@
-// The person's own answers to asks, kept on this computer so Needs you can say "You answered 5 today" when nothing waits
+// The person's own answers to asks, kept on this computer so Needs you can say "You answered 5 today"
 // (docs/design/redesign/flows/approvals.md, "Needs you", step 3, All clear; item 362). Each answer a person gave (the card, Home, a
 // notification, the paired phone: every surface settles through chat/cards/respond.ts and passes `from`; Kit's own dial never does) is
 // recorded once, under the workspace it was for, with the moment it was taken.

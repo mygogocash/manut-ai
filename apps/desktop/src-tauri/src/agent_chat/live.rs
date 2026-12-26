@@ -1735,11 +1735,28 @@ impl ChatSessions {
     /// Start Buddy's chat ([`crate::buddy_chat`]): Claude Code in its chat mode with Buddy's fixed arguments and the
     /// instructions file `prompt_file`, in Buddy's own folder `cwd`, through the same Claude adapter a coding session
     /// uses, so its asks reach the page as cards in the same way. The program comes from the allow-list, as always.
+    #[cfg(test)]
     pub fn start_buddy<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        self.start_buddy_mine_in(cwd, prompt_file, account_env, &crate::providers::stored_here("claude"), bypass, sink)
+        self.start_buddy_with_denied(cwd, prompt_file, account_env, bypass, &[], sink)
+    }
+
+    /// [`ChatSessions::start_buddy`] with validated MCP server names denied via `--disallowedTools`.
+    pub fn start_buddy_with_denied<F>(
+        &self,
+        cwd: &Path,
+        prompt_file: &Path,
+        account_env: &[(String, String)],
+        bypass: bool,
+        disallowed_mcp: &[String],
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        self.start_buddy_mine_with_denied(cwd, prompt_file, account_env, &crate::providers::stored_here("claude"), bypass, disallowed_mcp, sink)
     }
 
     /// [`ChatSessions::start_buddy`] with Claude Code's Settings › Providers settings `mine`. Claude Code turned off starts
@@ -1757,7 +1774,26 @@ impl ChatSessions {
     /// [`ChatSessions::start_buddy_mine`], in Bypass when `bypass` (item 356, `buddy_chat::bypass_at_start`): Claude Code's
     /// command line then names Bypass, the flag that lets it take it and the deny list (`buddy_chat::claude_argv`), and
     /// computer use is not handed over, since its cards ride on the very asks Bypass skips (`buddy_chat::BYPASS_DENIED`).
+    #[cfg(test)]
     pub(crate) fn start_buddy_mine_in<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], mine: &crate::providers::Stored, bypass: bool, sink: F) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        self.start_buddy_mine_with_denied(cwd, prompt_file, account_env, mine, bypass, &[], sink)
+    }
+
+    /// [`ChatSessions::start_buddy_mine_in`] with validated MCP server names denied via `--disallowedTools`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_buddy_mine_with_denied<F>(
+        &self,
+        cwd: &Path,
+        prompt_file: &Path,
+        account_env: &[(String, String)],
+        mine: &crate::providers::Stored,
+        bypass: bool,
+        disallowed_mcp: &[String],
+        sink: F,
+    ) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
@@ -1766,7 +1802,7 @@ impl ChatSessions {
         if let Some(path) = unrecognized_program("claude") {
             adapter = Unrecognized::wrap(adapter, "claude", &path);
         }
-        let argv = crate::buddy_chat::claude_argv(launch, prompt_file, bypass)?;
+        let argv = crate::buddy_chat::claude_argv_with_denied(launch, prompt_file, bypass, disallowed_mcp)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         // Buddy's agent may use the computer as a coding chat's may, through the same card (computer/hub.rs), except in Bypass
         let (mut argv, adapter, sink, computer) = with_computer(!bypass, argv, adapter, sink);

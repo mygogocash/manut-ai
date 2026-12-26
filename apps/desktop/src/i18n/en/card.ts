@@ -23,6 +23,16 @@ export const card = {
   "card.command": "The whole command",
   "card.cmdMayHoldKey": "This command may hold a key. It is shown in full, so you see exactly what runs.",
   "card.cmdHidden": "This command holds hidden characters. Each is shown here as a mark like ⟨U+202E⟩.",
+  // the card of an ask of Manut or a team member: what its main button does, the message, and its menu (item 380b)
+  "card.sendIt": "Send it",
+  "card.postIt": "Post it",
+  "card.payAmount": "Pay {amount}",
+  "card.readAll": "Read it all",
+  "card.readFirst": "Read it all first",
+  "card.readDone": "All of it is shown. The button now says “{act}”.",
+  "card.more": "More choices",
+  "card.msgMayHoldKey": "This message may hold a key or a password. You see it exactly as it would be sent.",
+  "card.msgHidden": "This message holds hidden characters. Each is shown here as a mark like ⟨U+202E⟩.",
   "card.startPlan": "Start working on this plan?",
   "card.notSent": "Not sent · {error}",
   "card.answerOpt": "Your answer (optional)",
@@ -53,7 +63,7 @@ export const card = {
   "card.notAnswered": "Not answered",
   "card.notTaken": "it was not taken",
   // item 216: an answer the core decided whose delivery to the agent failed; it is never sent again
-  "card.notDelivered": "Decided, but it did not reach the agent. Stop the turn to go on",
+  "card.notDelivered": "Decided, but the answer did not arrive. Stop the turn to go on",
   "card.answeredWith": "Answered: {answer}",
   // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner (the People board)
   "card.passedBy": "Passed on by {name}",
@@ -80,7 +90,7 @@ export const card = {
   "card.plain.fetch": "Open a page on the web?",
   "card.plain.tool": "Use the tool {tool}?",
   "card.details": "Details",
-  "card.askedAs": "In the agent's words: {title}",
+  "card.askedAs": "In the AI's own words: {title}",
   "card.files": "Files",
   // item 237n: Change on a waiting ask (its words edited, then sent), and Ask again on one that timed out
   "card.change": "Change",

@@ -102,13 +102,18 @@ test.describe("in Practice", () => {
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("page-team")).toBeVisible();
 
+    // Nam asks, and Pim is at work on one of Practice's sample jobs (item 381a: a member whose job runs is at work, as Home's Working now
+    // says); the others are free
+    const now = (m: string) => (m === "nam" ? { s: "ask", word: "Waiting for you" } : m === "pim" ? { s: "work", word: "Working" } : { s: "idle", word: "Free" });
     for (const [m, fill] of Object.entries(TEAM)) {
       const f = face(page, `team-${m}`, m);
       await expect(ground(f)).toHaveAttribute("fill", fill);
-      await expect(f.locator("svg.mf")).toHaveAttribute("data-s", m === "nam" ? "ask" : "idle");
+      await expect(f.locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
       // a member is the logo's own rounded square
       await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
-      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(m === "nam" ? "Waiting for you" : "Free");
+      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(now(m).word);
+      // the side menu's row says the same of them, with the same face
+      await expect(face(page, `menu-member-${m}`, m).locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
     }
     // Manut is the logo itself
     const manut = face(page, "team-buddy", "buddy");
@@ -143,7 +148,8 @@ test.describe("in Practice", () => {
       await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText("Paused");
     }
     await page.getByTestId("pause-resume").click();
-    await expect(face(page, "team-pim", "pim").locator("svg.mf")).toHaveAttribute("data-s", "idle");
+    await expect(face(page, "team-ton", "ton").locator("svg.mf")).toHaveAttribute("data-s", "idle");
+    await expect(face(page, "team-pim", "pim").locator("svg.mf")).toHaveAttribute("data-s", "work");
   });
 
   test("a face fills exactly the box its place gives it, and nothing spills past it", async ({ page }) => {
@@ -371,8 +377,11 @@ test.describe("on the mock bridge, with Kami at work", () => {
     const kami = face(page, "team-kami", "kami");
     await expect(kami.locator("svg.mf")).toHaveAttribute("data-s", "work");
     await expect(page.getByTestId("team-row-kami").locator(".k-tag")).toHaveText("Working");
-    // the one face move on the page is the work bob, looping while the work lasts; the faces at rest stand still
-    await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
+    // the one face move on the page is the work bob, looping while the work lasts, on Kami's tile and on Kami's row in the side menu
+    // (item 381a); the faces at rest stand still
+    const bob = { name: "mf-type", iterations: Infinity, ms: 1000 };
+    await expect(face(page, "menu-member-kami", "kami").locator("svg.mf")).toHaveAttribute("data-s", "work");
+    await expect.poll(() => moves(page)).toEqual([bob, bob]);
 
     // Faces move off (Settings › Appearance): the face stands on its still drawing, the laptop still there. Settings is one window over
     // the app (item 326), so the menu is reached again by closing it, as a person does, and the switch says Saved by its own row.
@@ -395,7 +404,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.getByTestId("faces-move").click();
     await leaveSettings(page);
     await page.getByTestId("menu-team").click();
-    await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
+    await expect.poll(() => moves(page)).toEqual([bob, bob]);
 
     // the system's reduced motion, turned on while the app is open, stands it still at once, and the switch says why it is off
     await page.emulateMedia({ reducedMotion: "reduce" });

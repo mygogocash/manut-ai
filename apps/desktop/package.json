@@ -15,6 +15,7 @@
   "dependencies": {
     "@manut/agent-prompts": "workspace:*",
     "@manut/approval-core": "workspace:*",
+    "@manut/character-agents": "workspace:*",
     "@manut/code-editor": "workspace:*",
     "@manut/dev-url": "workspace:*",
     "@manut/format": "workspace:*",

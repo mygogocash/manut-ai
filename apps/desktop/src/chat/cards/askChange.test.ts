@@ -111,6 +111,18 @@ describe("Change, then Save and send", () => {
     expect(ops("approval.respond")).toHaveLength(0);
   });
 
+  it("answers nothing when the person may no longer answer once the new words were taken, and says why", async () => {
+    const { store, item, card, ops } = await waiting();
+    // asked before the revise and again before the answer
+    const barred = vi.fn<() => string | null>().mockReturnValueOnce(null).mockReturnValue("Outside your usual hours.");
+    const out = await changeAndSettle(store, "nam", { ...item, revision: 1 }, NEW_WORDS, { from: "card", barred });
+    expect(out).toEqual({ kind: "refused", why: "not_allowed", words: "Outside your usual hours." });
+    expect(ops("approval.revise")).toHaveLength(1);
+    expect(ops("approval.respond")).toHaveLength(0);
+    expect(card()).toMatchObject({ revision: 2, words: NEW_WORDS });
+    expect(card().resolved).toBeUndefined();
+  });
+
   it("answers nothing when the revise's reply was lost, and says it could not confirm", async () => {
     const { store, item, ops, lose } = await waiting();
     lose.add("approval.revise");

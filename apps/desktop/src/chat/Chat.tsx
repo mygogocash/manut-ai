@@ -23,6 +23,7 @@ import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { RouteStatusBar } from "./RouteStatusBar";
+import { useCharacters } from "../runtime/characters";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -34,6 +35,8 @@ export function Chat() {
   const box = useAgentBox(bot && !s.ui.thread ? bot.name : null);
   const conn = useConnection();
   const stuck = useStuck(!bot && s.conn !== "open");
+  const customChars = useCharacters(s.shops?.current ?? "");
+  const customMentions = customChars.map((c) => ({ name: c.id, label: c.name }));
   if (!bot) {
     // no team member at all: one line that says so
     const none = s.conn === "open" && s.bots.length === 0;
@@ -134,7 +137,14 @@ export function Chat() {
           // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
           tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && (can("models") || (bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http"))) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
-          mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
+          mentions={
+            box
+              ? [
+                  ...teammates(s.bots, bot.name, stateOf(s)),
+                  ...customMentions,
+                ]
+              : undefined
+          }
           onAddMember={() => s.openAddMember(null)}
           onResumeMember={() => resumeTeam(s)}
           actions={!!box}

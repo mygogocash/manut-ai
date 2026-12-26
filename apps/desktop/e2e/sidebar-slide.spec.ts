@@ -24,19 +24,19 @@ test("the side menu is sized by its edge, hidden and shown again by its buttons 
   await chatOpen(page);
   const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
   const mod = mac ? "Meta" : "Control";
-  await expect.poll(() => width(page)).toBe(196);
+  await expect.poll(() => width(page)).toBe(260);
 
-  // drag the edge 84px to the right: the menu follows, and the width is kept
+  // drag the edge 40px to the right: the menu follows, and the width is kept
   const edge = page.getByTestId("side-resizer");
   const box = (await edge.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 200);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 84, box.y + 200, { steps: 6 });
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + 200, { steps: 6 });
   await page.mouse.up();
-  await expect.poll(() => width(page)).toBe(280);
+  await expect.poll(() => width(page)).toBe(300);
   await page.reload();
   await chatOpen(page);
-  await expect.poll(() => width(page)).toBe(280);
+  await expect.poll(() => width(page)).toBe(300);
 
   // Hide: the menu goes, the button at the top left brings it back
   await page.getByTestId("menu-hide").click();
@@ -44,7 +44,7 @@ test("the side menu is sized by its edge, hidden and shown again by its buttons 
   await expect(page.getByTestId("side-show")).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "sidebar-hidden.png") });
   await page.getByTestId("side-show").click();
-  await expect.poll(() => width(page)).toBe(280);
+  await expect.poll(() => width(page)).toBe(300);
   await expect(page.getByTestId("side-show")).toHaveCount(0);
 
   // ⌘⇧S hides and shows it, and a hidden menu stays hidden after a reload
@@ -54,11 +54,11 @@ test("the side menu is sized by its edge, hidden and shown again by its buttons 
   await expect(page.getByTestId("side-show")).toBeVisible();
   await expect.poll(() => width(page)).toBe(0);
   await page.keyboard.press(`${mod}+Shift+S`);
-  await expect.poll(() => width(page)).toBe(280);
+  await expect.poll(() => width(page)).toBe(300);
 
   // a double click on the edge gives the canvas's width back
   await page.getByTestId("side-resizer").dblclick();
-  await expect.poll(() => width(page)).toBe(196);
+  await expect.poll(() => width(page)).toBe(260);
 });
 
 test("Home with Chat alone while the team has no Kit: no strip over the box, which says who takes the ask", async ({ page }) => {

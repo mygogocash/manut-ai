@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { homeOpen, openMore } from "./start";
+import { homeOpen, openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOT_PATH = process.env.MANUT_UX1159_SHOT || "";
@@ -57,7 +57,7 @@ test.describe("UX D02 (#1159): Check five menu prices against original source", 
     await openPractice(page, { theme: "light", lang: "en" });
 
     // Open Artifacts -> open the price list sheet -> open the 5-row Menu price check panel.
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await page.locator('[data-testid="made-item"][data-kind="sheet"]').first().click();
     await expect(page.getByTestId("made-mpr-toggle")).toBeVisible();
     await page.getByTestId("made-mpr-toggle").click();
@@ -112,7 +112,7 @@ test.describe("UX D02 (#1159): Check five menu prices against original source", 
     await openPractice(page, { theme: "dark", lang: "ja" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await page.locator('[data-testid="made-item"][data-kind="sheet"]').first().click();
     await page.getByTestId("made-mpr-toggle").click();
     await expect(page.getByTestId("menu-price-review")).toBeVisible();

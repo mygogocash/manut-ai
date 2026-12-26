@@ -249,6 +249,12 @@ The API side is `apps/api/src/approvals.ts` (docs/pilot-api.md, "Approvals for a
   as it said them from the export before. Otherwise, a task older than the newest 50 among them (also one Show older has read: an ask's words
   come from the newest read's tasks), it says the operation and where it goes, as the API wrote them. A request's `detail` is cut down to the words the card
   shows (the action id, the operation, where it goes, the customer it goes to, the text) before anything keeps it.
+- **The message, apart from the action.** The card draws a reply or a message as words to a person (item 380b), from the ask's own fields:
+  `copy_text` (or `words`, where the runtime can change them), never cut out of `command`. `how` says how the words go ("Send on LINE") over
+  them, from the action's operation; an ask that carries none has its whole `command` there. `amount_satang` is the sum a payment's button
+  names: a whole number of satang above zero, up to `Number.MAX_SAFE_INTEGER`. Any other value is left out, and the button says
+  Approve, as it does for a refund and a changed order, which are `money` too and carry none. No runtime sends one: neither the API's
+  records nor Practice's carry a sum of their own.
 - **The revision the person saw.** An ask's id is `<requestId>@<revision>`. The store keeps one card per id, so a
   request revised since is a new card, and the old one closes with "It changed since you saw it. Answer the new
   version". An answer always names the revision in its card's id, never a later one the person has not seen.
@@ -834,7 +840,8 @@ newest 50 tasks showed only those, and an owner could not reach older ones.
 - **What is live is only the newest read's.** An older task shows as it was when it was read. It is a job and has its events in the
   activity log, and `jobs.get` opens it. But it makes no member work, it is no job running now (`bots.list`, `team.state`), and it is no
   thread of Buddy's: `thread.list`, `thread.added` and `thread.removed` follow the newest 50 as before, and an ask's words still come
-  from the newest read's tasks.
+  from the newest read's tasks. `jobs.list` marks its job `older: true`, so the screens that say from the jobs who works and who needs a
+  look (My team, Home and the side menu) pass it over (item 381a).
 - **When a page cannot be read.** What is shown stays as it was, and the press fails with words that Try again follows: `offline` for
   no network ("Show older needs a connection."), and `unavailable` for a 5xx, an answer that is not JSON, and a 200 that is not a page
   (a `tasks` list and a `next` that is a cursor or null; it is never read as an empty page, or as the end of the list). Any answer that
@@ -1198,14 +1205,14 @@ a page of Settings, under Shop after People (`src/pages/ConsentPane.tsx`, `src/p
 - **Practice** answers the same two ops (`src/runtime/mock/consent.ts`): its own shop gave the consent nine days before Practice
   started. On the loopback bridge the Playwright suite uses, Settings has no Permission.
 
-## Artifacts: pages shared by a link
+## Library: pages shared by a link
 
 An HTML or Markdown page the shop's owner publishes as a link anyone with it can open (item 83; the routes are
-`docs/pilot-api.md`, "Artifact links"). The Artifacts page in the side menu (`src/pages/ArtifactsPage.tsx`, `artifacts.ts`) and
-Settings › Artifacts (`src/settings/ArtifactLinksPage.tsx`), with three ops (`src/runtime/artifacts.ts`) and the asks before each
-change (`src/runtime/artifactAsks.ts`).
+`docs/pilot-api.md`, "Artifact links"). Library in the side menu (`src/pages/ArtifactsPage.tsx`, `artifacts.ts`; the page was
+called Artifacts until item 381b, and the code keeps that name) and Settings › Library (`src/settings/ArtifactLinksPage.tsx`),
+with three ops (`src/runtime/artifacts.ts`) and the asks before each change (`src/runtime/artifactAsks.ts`).
 
-- **The switch.** Settings › Artifacts › Allow publishing public artifact links is off by default, saved on this computer
+- **The switch.** Settings › Library › Allow publishing public links is off by default, saved on this computer
   (`src/lib/artifactLinks.ts`). While it is off the page offers nothing and every op is refused `switched_off` before anything
   is sent, a read included. Links made before stay open until removed, which needs the switch on again. The API has its own
   switch and its own web address for links (`docs/turning-on.md`); the page says which one is missing.
@@ -1257,9 +1264,10 @@ change (`src/runtime/artifactAsks.ts`).
 ## What the team made
 
 Items 237q and 237q2 (the designs are at the top of `docs/decisions/237q-artifacts-all.md` and in
-`docs/decisions/237q2-artifacts-rest.md`). Above the links, the Artifacts page lists every post, page, sheet and file the team
+`docs/decisions/237q2-artifacts-rest.md`). Above the links, the Library page lists every post, page, sheet and file the team
 made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE` (50) at a time newest first, with a
 cursor the page passes back as it is; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
+Its two filters, who made it (item 381b) and its kind, choose among the items the page has read; the runtime is not asked again.
 Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the sample workspace). The connected runtime
 merges two sources (`runtime/http/made.ts`): the drafts its read of the workspace already holds (a post draft is a post, the daily
 summary a file; a reply's draft is not listed, nor the short draft a page or a price list job leaves naming what it kept) and the
@@ -1276,7 +1284,7 @@ draws that line (`shareSourceText`) before the owner confirms, ending item 1132a
 Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
 failed read is said, never shown as an empty list.
 
-For workspace owners, the Artifacts page reads up to `MAX_ARTIFACTS` (50) live links (`artifacts.list`) and marks each
+For workspace owners, the Library page reads up to `MAX_ARTIFACTS` (50) live links (`artifacts.list`) and marks each
 matching made item (`source.made === item.id`, `src/pages/madeLinks.ts`) with `"Shared · Anyone with the link"` (plus the
 link count when more than one, and `"Last known"` offline) inside the row's accessible name (item 1132b). Opening a shared
 item shows a Shared section listing each matching link's shared time and size, audience (`shr.anyone`), `"Until you stop it"`
@@ -1300,12 +1308,12 @@ ask no.
 
 ## Skills shared by a link
 
-Item 84 (the routes are `docs/pilot-api.md`, "Skill links"). Behind Settings › Artifacts › Allow sharing skills by link, off by
+Item 84 (the routes are `docs/pilot-api.md`, "Skill links"). Behind Settings › Library › Allow sharing skills by link, off by
 default and apart from the pages' switch (`src/lib/artifactLinks.ts`): while it is off no skill is read, published or fetched.
 The rules a bundle keeps are in three places that say the same thing: `apps/api/src/artifact-store.ts`,
 `src/runtime/skillBundle.ts` and `src-tauri/src/skill_links.rs`.
 
-- **Sharing.** The Artifacts page's Share skills as a link offers the person's own skills from Settings › MCP and Skills' list
+- **Sharing.** The Library page's Share skills as a link offers the person's own skills from Settings › MCP and Skills' list
   (`from: home`, by folder name). The shell reads each folder (`skill_bundle_read`) following no link: a link, a binary, an
   over-large or special file is named and stops the publish, and dot-files are left out and named. A file in which the key masker
   (`packages/mask-secrets`, through `src/lib/secrets.ts`) finds a key stops it too, named, never shown, and so does a skill an agent would act on by itself
@@ -1658,7 +1666,8 @@ To take only Show older out (December item 52): remove `jobs.older` from `Missio
 `activity.list` there, the host's `showOlder`, `readOlder`, `listOf`, `editOlder`, `keepingOlder`, `pressing` and the `more` and `older`
 that `atShops` copies, the mock host's `jobs.older` and the store's `missionOlder`; `src/runtime/http/older.ts`, `readTaskPage` and the
 `more` and `older` of `ShopWork` and `ShopSnapshot` (`decodeWork`, `readShop`, `workOf` in `shops.ts`) and the `next` of
-`TaskListRead`; `shownTasks` in `work.ts` (jobs and the log read `s.tasks` again); `src/pages/older.ts`, `ShowOlder.tsx`, the `older` of
+`TaskListRead`; `shownTasks` in `work.ts` (jobs and the log read `s.tasks` again); the `older` of `JobRow` with what `jobRows`,
+`jobsTold`, `runningJobOf` and `failedJobOf` read of it; `src/pages/older.ts`, `ShowOlder.tsx`, the `older` of
 `HistoryView` and `ActivityView`, `useJobList` (`useJobs` alone again) and the `.older` rules in `menuPages.css`; the `older.*` keys; and
 the tests `older.test.ts`, `older.host.test.ts`, `src/pages/older.test.tsx`, `e2e/show-older.spec.ts` and the cursor tests in
 `shop.test.ts`. The offline cache needs nothing: it never held any of it.

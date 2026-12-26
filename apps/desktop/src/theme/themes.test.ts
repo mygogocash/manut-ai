@@ -1,13 +1,14 @@
 // The theme model (item 99b): the brand's values are tokens.css's own, a theme is whole from a background and text, its text
 // keeps the board's 4.5 to 1 on every background or it is refused with where, a changed main colour takes what depends on
-// it along, the stylesheet holds only listed tokens with `#rrggbb` values and outranks tokens.css and contrast.css, and under
-// Increase contrast a theme's own colours are raised to contrast.css's promises.
+// it along, the stylesheet holds only listed tokens with `#rrggbb` values and outranks tokens.css and contrast.css, under
+// Increase contrast a theme's own colours are raised to contrast.css's promises, and the colour that means yes is worked out against
+// each theme's own card, never stated by a theme (item 380c).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrast, ratioText } from "./colour";
 import { parseCss } from "./cssRules";
-import { BANDS, BRAND, cleanTheme, copyOf, editKind, fullColors, isThemeId, kindsOf, raised, shortfall, THEME_TOKENS, themeCss, withColour, type UserTheme } from "./themes";
+import { BANDS, BRAND, cleanTheme, copyOf, editKind, fullColors, isThemeId, kindsOf, raised, shortfall, THEME_TOKENS, themeCss, withColour, YES, yesColours, type Kind, type ThemeColors, type UserTheme } from "./themes";
 
 const TOKENS = readFileSync(join(__dirname, "tokens.css"), "utf8");
 const CONTRAST = readFileSync(join(__dirname, "contrast.css"), "utf8");
@@ -124,12 +125,12 @@ describe("the stylesheet", () => {
   const css = themeCss(copyOf(night, "mine-night02", "N"));
   const sheet = parseCss(css);
 
-  it("sets only the listed tokens, each to a #rrggbb, under the kinds the theme has", () => {
+  it("sets only the listed tokens and the yes colour's two, each to a #rrggbb, under the kinds the theme has", () => {
     expect(sheet.rules.length).toBeGreaterThan(0);
     for (const r of sheet.rules) {
       expect(r.selector).toBe(':root[data-theme="dark"]');
       for (const d of r.decls) {
-        expect(THEME_TOKENS as readonly string[]).toContain(d.prop);
+        expect([...THEME_TOKENS, "--aui-yes", "--aui-on-yes"]).toContain(d.prop);
         expect(d.value).toMatch(/^#[0-9a-f]{6}$/);
       }
     }
@@ -158,6 +159,88 @@ describe("the stylesheet", () => {
         expect(contrast(up["--aui-focus"]!, full["--main"])).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+});
+
+describe("the colour that means yes on a theme (item 380c)", () => {
+  const WHITE = "#ffffff";
+  const BLACK = "#000000";
+  /** How well the button's ground is told from what is around it, and its words from it, on one kind of a theme. */
+  const reads = (kind: Kind, colors: ThemeColors) => {
+    const full = fullColors(kind, colors);
+    // a theme the app would take: one whose text misses the rule is refused before it is drawn
+    expect(shortfall(full), JSON.stringify(colors)).toBeNull();
+    const yes = yesColours(full);
+    return {
+      fill: yes["--aui-yes"],
+      words: yes["--aui-on-yes"],
+      onCard: contrast(yes["--aui-yes"], full["--aui-surface"]),
+      onPage: contrast(yes["--aui-yes"], full["--main"]),
+      wordsOnFill: contrast(yes["--aui-on-yes"], yes["--aui-yes"]),
+    };
+  };
+
+  it("is tokens.css's own on the brand's look, and so on a copy of it", () => {
+    const dark = block(TOKENS, ":root");
+    const light = block(TOKENS, '[data-theme="light"]');
+    expect(YES).toEqual({ dark: dark["--aui-yes"], light: light["--aui-yes"] });
+    for (const kind of ["dark", "light"] as const) expect(yesColours(BRAND[kind])).toEqual({ "--aui-yes": YES[kind], "--aui-on-yes": dark["--aui-on-yes"] });
+  });
+
+  it("is set by no theme: one that names it is read without it, and draws the colour worked out for it", () => {
+    for (const tk of ["--aui-yes", "--aui-on-yes"]) expect(THEME_TOKENS as readonly string[]).not.toContain(tk);
+    const named = { ...night, dark: { ...night.dark, "--aui-yes": "#00ff00", "--aui-on-yes": "#00ff00" } as ThemeColors };
+    expect(cleanTheme(named)).toEqual(night);
+    expect(themeCss(named)).toBe(themeCss(night));
+  });
+
+  it("goes on the page with the theme, over tokens.css's, in each kind it has", () => {
+    const rules = parseCss(themeCss(copyOf(null, "mine-yes00001", "Y"))).rules.filter((r) => !r.at.length);
+    expect(rules.map((r) => r.selector)).toEqual([':root[data-theme="dark"]', ':root[data-theme="light"]']);
+    for (const [i, kind] of (["dark", "light"] as const).entries()) {
+      const of = (prop: string) => rules[i].decls.filter((d) => d.prop === prop).map((d) => d.value);
+      expect(of("--aui-yes")).toEqual([YES[kind]]);
+      expect(of("--aui-on-yes")).toEqual([WHITE]);
+    }
+  });
+
+  it("stays the brand's where it reads at 3 to 1 on the theme's card and page", () => {
+    expect(reads("dark", night.dark!)).toMatchObject({ fill: YES.dark, words: WHITE });
+    expect(reads("light", { "--main": "#f4efe6", "--aui-ink": "#201c18" })).toMatchObject({ fill: YES.light, words: WHITE });
+  });
+
+  it("is raised where it does not, no further than it takes, and its words turn black once white falls under 4.5 to 1 on it", () => {
+    // a dark theme of mid greys, one the colour itself is the ground of, and a light one of the same family
+    for (const [kind, colors] of [
+      ["dark", { "--main": "#3c3c3c", "--aui-ink": "#ffffff" }],
+      ["dark", { "--main": "#7a2a48", "--aui-ink": "#ffffff" }],
+      ["light", { "--main": "#e39ab6", "--aui-ink": "#12060b" }],
+    ] as [Kind, ThemeColors][]) {
+      const r = reads(kind, colors);
+      const name = JSON.stringify({ kind, ...colors, ...r });
+      expect(Math.min(r.onCard, r.onPage), name).toBeGreaterThanOrEqual(3);
+      expect(r.wordsOnFill, name).toBeGreaterThanOrEqual(4.5);
+    }
+    const grey = reads("dark", { "--main": "#3c3c3c", "--aui-ink": "#ffffff" });
+    expect(grey.fill).not.toBe(YES.dark);
+    expect(Math.min(grey.onCard, grey.onPage)).toBeLessThan(3.2);
+    expect(contrast(WHITE, grey.fill)).toBeLessThan(4.5);
+    expect(grey.words).toBe(BLACK);
+  });
+
+  it("reads on every theme the app would take, whatever its background", () => {
+    const step = ["00", "33", "66", "99", "cc", "ff"];
+    let taken = 0;
+    for (const r of step) for (const g of step) for (const b of step) for (const ink of [WHITE, BLACK]) for (const kind of ["dark", "light"] as const) {
+      const colors = { "--main": `#${r}${g}${b}`, "--aui-ink": ink };
+      if (shortfall(fullColors(kind, colors))) continue;
+      taken++;
+      const got = reads(kind, colors);
+      const name = JSON.stringify({ kind, ...colors, ...got });
+      expect(Math.min(got.onCard, got.onPage), name).toBeGreaterThanOrEqual(3);
+      expect(got.wordsOnFill, name).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(taken).toBeGreaterThan(200);
   });
 });
 

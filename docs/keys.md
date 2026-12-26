@@ -20,7 +20,7 @@ One page lists every shortcut by group (Go to, Chat, Panels, Terminals, Help). I
   sets the modifiers (press Option and any number) and the numbers stay. Off macOS both begin as Ctrl and the digits, and a saved
   script that exists wins over the member with its number. The script buttons' and the palette's script rows show the key set.
 - **Stop** is Esc to begin with and can have other keys beside it; Esc cannot be recorded again once removed (Esc cancels Change),
-  and **Reset** brings it back. An open menu, field or dialog still takes Esc first. While a turn waits on an ask, a bare Esc does not stop it: focus moves to the ask (its first button, the newest ask if several) and the page says "<name> is waiting for your answer"; the Stop button, and a key you gave Stop, still end it (item 357).
+  and **Reset** brings it back. An open menu, field or dialog still takes Esc first. While a turn waits on an ask, a bare Esc does not stop it: focus moves to the ask (the newest if several), to a coding agent's first button, which is Not now, or to the card itself on an ask of Manut or a team member, whose first button is the act (item 380b), so an Enter after it sends nothing; the page says "<name> is waiting for your answer"; the Stop button, and a key you gave Stop, still end it (item 357).
 - The two terminal splits are one pair for the bottom panel's terminals and a session's split panes. A split key cannot be given
   one of the fixed pane keys (close, move between, step, move, zoom, even out). The terminal's text keys (font size, line and
   word editing, copy link) are not checked: a split key given one of them takes it inside a terminal.
@@ -29,6 +29,10 @@ One page lists every shortcut by group (Go to, Chat, Panels, Terminals, Help). I
   with Shift added also opens it (Shift goes back), so no other action can be given that chord.
 - Fixed, each listed with its reason (a Fixed tag): an approval card's 1, 2 and 3, so that nothing is allowed by a key the person
   did not mean; Command+W on a Mac, which is the menu's Close Window; and the terminal's own pane and text keys.
+- On an approval card that has the focus, 1 is Not now and 2 is the main answer, as far as the card offers them and wherever the buttons
+  stand; the card that asks to read photos has buttons and no number keys. A coding agent's card prints its keys, which follow its order.
+  An ask of Manut or a team member draws the act first and does not print them (item 380b): there 2 only opens a long message while part of
+  it is out of sight, a key held down is one press, and the keys in the card's open menu are the menu's own.
 
 ## The lane switcher (167c)
 

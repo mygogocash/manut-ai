@@ -2,7 +2,7 @@
 // app): a list of its pages beside one reading column, as the design system's SettingsWindow draws it (item 85h drew the page
 // it replaced). The list is a tab list in three groups, You (General, Appearance, Shortcuts, Voice), Shop (the team: Bots, one
 // page per bot with its Profile, Model and Work; the shop's People; Permission) and App (Updates, Sharing and access, Machines),
-// then the developer pages (Terminal, Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills,
+// then the developer pages (Terminal, Code, Providers, Computer, Worktrees, Source control, Library, MCP and Skills,
 // Workflows, Developer, Report) under one entry, "Under the hood", which opens their list. Which pages a person is shown is
 // `window/groups.ts`. Each App page is one entry in pages.ts, with the component that draws it (item 128), so a new page adds
 // nothing here. Providers (item 74) is the coding agents with their settings, the person's

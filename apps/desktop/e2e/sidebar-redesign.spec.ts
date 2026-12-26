@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, homeAsk, openHistory } from "./start";
+import { chatOpen, homeAsk, openHistory, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -64,14 +64,14 @@ test.afterAll(async () => {
   await mock("mock.reset");
 });
 
-test("reads as the flow draws it: the workspace, five links, the chats by day, then More, Code and the person", async ({ page }) => {
+test("reads as the flow draws it: the workspace, three links, the team, the chats by day, then Library, More, Code and the person", async ({ page }) => {
   await begin(page);
   const side = page.getByTestId("sidebar");
   // the controls in the order Tab reaches them: the top, the links, and, after the chats, the foot
   const ids = await side.evaluate((nav) => [...nav.querySelectorAll<HTMLElement>("button")].map((e) => e.dataset.testid ?? ""));
-  expect(ids.slice(0, 7)).toEqual(["shop-switch", "menu-hide", "menu-new", "menu-manut", "menu-search", "menu-needs", "menu-team"]);
-  expect(ids.slice(-3)).toEqual(["menu-more", "menu-code", "nav-settings"]);
-  await expect(side.locator(".sb-links .nav-t")).toHaveText(["New chat", "Manut", "Search", "Needs you", "My team"]);
+  expect(ids.slice(0, 11)).toEqual(["shop-switch", "menu-hide", "menu-new", "menu-search", "menu-needs", "menu-team", "menu-team-add", "menu-member-kami", "menu-member-friren", "menu-manut", "menu-member-omh-tui"]);
+  expect(ids.slice(-4)).toEqual(["menu-artifacts", "menu-more", "menu-code", "nav-settings"]);
+  await expect(side.locator(".sb-links .nav-t")).toHaveText(["New chat", "Search", "Needs you"]);
   // History left the sidebar: Search finds it
   await expect(page.getByTestId("menu-history")).toHaveCount(0);
   // the chats of the last few minutes under Today
@@ -79,13 +79,64 @@ test("reads as the flow draws it: the workspace, five links, the chats by day, t
   for (const title of TITLES) await expect(page.getByTestId("menu-day-today").or(page.getByTestId("menu-working")).filter({ hasText: title })).toHaveCount(1);
 });
 
-test("Manut opens the lead's own chat and is lit for it; My team is lit for another member's", async ({ page }) => {
+test("Manut opens the lead's own chat and is lit for it; a member's row is lit for the member's", async ({ page }) => {
   await begin(page);
-  await expect(page.getByTestId("menu-team")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("menu-member-kami")).toHaveAttribute("aria-current", "page");
   await page.getByTestId("menu-manut").click();
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Hermes");
   await expect(page.getByTestId("menu-manut")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("menu-team")).not.toHaveAttribute("aria-current", /.+/);
+  await expect(page.getByTestId("menu-member-kami")).not.toHaveAttribute("aria-current", /.+/);
+});
+
+test("a member's row opens their page on My team and is lit there, and the heading goes back to the team (item 381a)", async ({ page }) => {
+  await begin(page);
+  const heading = page.getByTestId("menu-team");
+  const friren = page.getByTestId("menu-member-friren");
+  await friren.click();
+  await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+  await expect(friren).toHaveAttribute("aria-current", "page");
+  await expect(heading).not.toHaveAttribute("aria-current", /.+/);
+  // another member's page over it, then the team itself: the keyboard stays on the heading that was pressed
+  await page.getByTestId("menu-member-kami").click();
+  await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "kami");
+  await expect(friren).not.toHaveAttribute("aria-current", /.+/);
+  await heading.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("member-page")).toHaveCount(0);
+  await expect(page.getByTestId("team-kami")).toBeVisible();
+  await expect(heading).toHaveAttribute("aria-current", "page");
+  await expect(heading).toBeFocused();
+});
+
+test("a member who asks says so on their row with the amber dot, and the row opens the ask (item 381a)", async ({ page }) => {
+  await begin(page);
+  await startDone(page); // Friren's chat is read too, so an ask from it counts
+  const friren = page.getByTestId("menu-member-friren");
+  await expect(friren.locator(".sb-mem-dot")).toHaveCount(0);
+  await mock("mock.ask", { bot: "friren", kind: "approval" });
+  await expect(friren).toContainText("Waiting for you: ");
+  await expect(friren.locator(".sb-mem-dot.wait")).toHaveCount(1);
+  await friren.click();
+  await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Friren");
+  await expect(page.getByTestId("card-approval")).toBeVisible();
+  await expect(friren).toHaveAttribute("aria-current", "page");
+});
+
+test("the team's rows fit the narrowest menu: nothing scrolls sideways, and the name, the line and the dot stay inside (item 381a)", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("manut.side.width", "176"));
+  await begin(page);
+  await startDone(page);
+  await mock("mock.emit", { events: [{ event: "approval.request", bot: "friren", request_id: "ap-fit", title: "Delete files", command: "rm a-file-with-a-name-far-longer-than-a-narrow-menu-has-room-for", choices: ["once", "deny"] }] });
+  await expect(page.getByTestId("menu-member-friren").locator(".sb-mem-dot.wait")).toBeVisible();
+  const out = await page.getByTestId("sidebar").evaluate((nav) => {
+    const chats = nav.querySelector<HTMLElement>(".sb-chats")!;
+    const spill = [...nav.querySelectorAll<HTMLElement>(".sb-mem")].flatMap((r) => {
+      const box = r.getBoundingClientRect();
+      return [...r.querySelectorAll<HTMLElement>(".ui-av, .sb-mem-n, .sb-mem-at, .sb-mem-t, .sb-mem-dot")].filter((e) => e.getBoundingClientRect().right > box.right + 0.5 || e.getBoundingClientRect().left < box.left - 0.5).map((e) => e.className);
+    });
+    return { width: Math.round(nav.getBoundingClientRect().width), sideways: chats.scrollWidth - chats.clientWidth, spill };
+  });
+  expect(out).toEqual({ width: 176, sideways: 0, spill: [] });
 });
 
 test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename works in place, and Share… says where to turn sharing on", async ({ page }) => {
@@ -103,7 +154,7 @@ test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divide
   await expect(menu.getByTestId("row-rename")).not.toHaveAttribute("aria-disabled", "true");
   // sharing chats by link is off until the person turns it on (gap-share-chat), so Share… offers nothing and says where
   await expect(menu.getByTestId("row-share")).toHaveAttribute("aria-disabled", "true");
-  await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Artifacts");
+  await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Library");
   // Delete… asks through the one removal question, naming the chat
   await menu.getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
@@ -293,25 +344,31 @@ test("More opens from the keyboard, its arrows move, Escape gives the focus back
   const menu = page.getByTestId("more-menu");
   await expect(menu).toBeVisible();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
-  await page.keyboard.press("ArrowDown");
   await expect(page.getByTestId("menu-customize")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("menu-activity")).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
+  await expect(page.getByTestId("menu-customize")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(more).toBeFocused();
   // its words, in order
   await more.click();
-  await expect(menu.getByRole("menuitem")).toHaveText(["Artifacts", "Customize", "Activity", "Automations", "Machines"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Customize", "Activity", "Automations", "Machines"]);
   await page.keyboard.press("Escape");
-  for (const [entry, shown] of [["artifacts", "page-artifacts"], ["customize", "page-customize"], ["activity", "page-activity"], ["automations", "automations"]] as const) {
+  for (const [entry, shown] of [["customize", "page-customize"], ["activity", "page-activity"], ["automations", "automations"]] as const) {
     await more.click();
     await page.getByTestId(`menu-${entry}`).click();
     await expect(menu).toHaveCount(0);
     await expect(page.getByTestId(shown)).toBeVisible();
     await expect(more, entry).toHaveAttribute("aria-current", "page");
   }
+  // Library, which was More's first entry until item 381b, is a row of its own above it, and lights itself
+  await page.getByTestId("menu-artifacts").click();
+  await expect(page.getByTestId("page-artifacts")).toBeVisible();
+  await expect(page.getByTestId("menu-artifacts")).toHaveText("Library");
+  await expect(page.getByTestId("menu-artifacts")).toHaveAttribute("aria-current", "page");
+  await expect(more).not.toHaveAttribute("aria-current", "page");
   // Machines is Settings' page of them
   await more.click();
   await page.getByTestId("menu-machines").click();
@@ -396,7 +453,7 @@ test("Search: the newest chats before typing, a member by name with the count sa
   await expect(page.getByTestId("palette-count")).toHaveText(/^\d+ results?$/);
   await member.click();
   await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
-  await expect(page.getByTestId("menu-team")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("menu-member-friren")).toHaveAttribute("aria-current", "page");
   await page.getByTestId("member-message").click();
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Friren");
 

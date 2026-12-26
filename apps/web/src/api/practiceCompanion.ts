@@ -22,7 +22,7 @@ type Segment = { id: string; segment: number; continues?: string; createdAt: num
 export type PracticeCompanion = {
   read(shop: string): WebAnswer;
   page(shop: string, id: string, page?: { before?: string; limit?: number }): WebAnswer;
-  send(shop: string, text: string, file?: { name: string; text: string }): WebAnswer;
+  send(shop: string, text: string, file?: { name: string; text: string }, characterId?: string): WebAnswer;
   /// Read-only view of the practice segments and messages for in-memory practice search (item 348c).
   entries(shop: string): readonly { id: string; title: string; updatedAt: number; messages: readonly { id: string; text: string; at: number; fileName?: string }[] }[];
 };
@@ -113,9 +113,12 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
       return { status: 200, body: { thread: view(segment), messages: messages.map(message), next: start > 0 ? messages[0]!.id : null } };
     },
 
-    send(shop, text, file) {
+    send(shop, text, file, characterId) {
       const segments = segmentsOf(shop);
       if (!Array.isArray(segments)) return segments;
+      if (characterId !== undefined && !/^ch-[a-z0-9-]{4,40}$/.test(characterId)) {
+        return { status: 400, body: { error: "invalid_request" } };
+      }
       const words = typeof text === "string" ? text.trim() : "";
       if (words === "") return { status: 400, body: { error: "invalid_text" } };
       if ([...words].length > 8000) return { status: 400, body: { error: "text_too_long", maxChars: 8000 } };

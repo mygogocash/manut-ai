@@ -4,7 +4,7 @@
 //    file's whole text read from the lane's folder, and a file the masker would hide anything in is refused before anything is asked;
 // 2. nothing is published until the person's yes: not on opening, not on a no, not when nobody answered in time, not when the chat
 //    moved on, ended or closed, not when the switch went off, not after the app closed; the agent hears each in words it can act on;
-// 3. it is offered only while Settings › Artifacts › Allow publishing public artifact links is on (off by default), on Connected,
+// 3. it is offered only while Settings › Library › Allow publishing public links is on (off by default), on Connected,
 //    and only in a chat the app runs as its own.
 // The last part runs the sessions store over a fake shell, the same runtime behind its store.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -279,7 +279,7 @@ describe("2. nothing is published until the person's yes", () => {
     expect(await r.share.answer("s1", card.id, true)).toEqual({ ok: true });
     expect(r.posts().map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { title: "Menu", kind: "html", text: PAGE }]]);
     expect(r.cards()[0]).toMatchObject({ done: "yes", url: LINK });
-    expect(r.told).toEqual([`${SHARE_ANSWER} The owner said yes: "pages/menu.html" is published as a public link: ${LINK}. Anyone with the link can open it until the owner removes it on the Artifacts page. Tell the owner the link if it helps.`]);
+    expect(r.told).toEqual([`${SHARE_ANSWER} The owner said yes: "pages/menu.html" is published as a public link: ${LINK}. Anyone with the link can open it until the owner removes it on the Library page. Tell the owner the link if it helps.`]);
     expect(r.lines().at(-1)).toBe("Manut AI told Kit what became of its request.");
     // a second press settles nothing and publishes nothing more
     expect(await r.share.answer("s1", card.id, true)).toEqual({ ok: false, refused: "already_decided" });
@@ -493,7 +493,7 @@ describe("2. nothing is published until the person's yes", () => {
     expect(await r.share.answer("s1", r.cards()[0].id, true)).toEqual({ ok: true });
     expect(r.posts()).toHaveLength(1);
     expect(r.cards()[0].done).toBe("unknown");
-    expect(r.told[0]).toContain("the publishing outcome is unknown. Tell the owner to check the Artifacts page before asking again.");
+    expect(r.told[0]).toContain("the publishing outcome is unknown. Tell the owner to check the Library page before asking again.");
     expect(r.told[0]).not.toContain("Nothing was published");
   });
 
@@ -750,7 +750,7 @@ describe("in the sessions store", () => {
     expect(t.api.to("POST", "/v1/artifacts")).toEqual([]);
   });
 
-  it("turning publishing off on Settings › Artifacts takes the open card back at that moment; on again, a yes publishes nothing", async () => {
+  it("turning publishing off on Settings › Library takes the open card back at that moment; on again, a yes publishes nothing", async () => {
     setArtifactSettings({ publish: true });
     const t = await setup();
     const card = await t.ask();

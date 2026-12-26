@@ -7,7 +7,7 @@ fonts and terminal themes the app ships.
 
 The first pass of the fork copied the app in, renamed it, cut it loose from Hermes and restyled it with the design
 tokens. The pages have since been rebuilt from the design canvas, one at a time (Home, Needs you, Team, Customize,
-Artifacts, History and Settings). The Code page keeps the fork's sessions and terminals, with lanes and review added.
+Library, History and Settings). The Code page keeps the fork's sessions and terminals, with lanes and review added.
 
 ## Run it
 
@@ -159,7 +159,7 @@ bands in sentence case, rows 44px, buttons 34px, fields 40px, and type on the ki
 (`settings.css`, held there by `settingsColumn.test.tsx`). The list is a tab list in three groups, You (General,
 Appearance, Shortcuts, Voice), Shop (the team, People, Permission) and App (Updates, Remote, Machines), `GROUPS` and
 `pagesOf` in `window/groups.ts`, which is the one place that says which pages a person is shown (Permission is the owner's).
-The developer pages (Terminal, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows,
+The developer pages (Terminal, Providers, Computer, Worktrees, Source control, Library, MCP and Skills, Workflows,
 Developer, `HOOD_PAGES` in `pages.ts`) sit under one entry, "Under the hood", which is closed until someone opens it and is
 remembered open on this computer (`manut.settings.hood`). A link to one of its pages (the palette, a page's own button)
 opens it by itself, so a name like "Settings › Terminal" still lands where it says. When the window is narrower than

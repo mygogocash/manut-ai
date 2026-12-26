@@ -10,9 +10,12 @@
 //
 // Before a Mac is paired there is no chat to open: the bare frame holds the Your Mac page's pairing screen, as before.
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
+import { CHARACTER_PRESETS, draftFromPreset, type CharacterProfile } from "@manut/character-agents";
+import { lookOf } from "@manut/faces";
 import type { MacBackend, MacRemote } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CHARACTER_WORDS_EN, CHARACTER_WORDS_TH, CharacterPicker, CharacterSheet } from "../characters";
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
@@ -27,6 +30,7 @@ import {
 } from "../cloud/ManutThread";
 import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
 import { readInFull } from "../cloud/needs";
+import { endsSession } from "../cloud/reads";
 import { useCloudNeeds } from "../cloud/useCloudNeeds";
 import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
 import { briefCardOf, briefsOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
@@ -210,6 +214,28 @@ function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
 /** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
 /** How many whole reads may still list a chat whose removal went unconfirmed before the frame decides the server kept it. */
 const MAX_STILL_LISTED_READS = 3;
+
+function practiceSeedCharacters(): CharacterProfile[] {
+  return CHARACTER_PRESETS.filter((p) => p.name.trim().length > 0).map((p) => {
+    const draft = draftFromPreset(p.id);
+    return {
+      id: `ch-preset-${p.id}`,
+      name: draft.name,
+      role: draft.role,
+      look: draft.look,
+      soul: draft.soul,
+      skills: [...draft.skills],
+      connectors: [],
+      powers: {
+        externalWrites: draft.powers?.externalWrites ?? "ask",
+        shellCommands: draft.powers?.shellCommands ?? "never",
+        spendMoney: draft.powers?.spendMoney ?? "never",
+      },
+      presetId: p.id,
+      updatedAt: 0,
+    };
+  });
+}
 
 export function PhoneFrame(props: FrameProps) {
   return (
@@ -398,6 +424,59 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   );
   const [sharing, setSharing] = useState<{ workspace: string; chat: { readonly id: string; readonly title: string }; from: "drawer" | "more" } | null>(null);
   const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat; from: "drawer" | "more" } | null>(null);
+  // Pure in-memory character state (never written to web storage): seeded from presets in practice mode,
+  // loaded from the workspace API for signed-in owners, and cleared immediately on sessionOver or workspace switch.
+  const [characters, setCharacters] = useState<CharacterProfile[]>(() => (practice ? practiceSeedCharacters() : []));
+  const [activeCharId, setActiveCharId] = useState<string | null>(null);
+  const [charSheet, setCharSheet] = useState<{ editing: CharacterProfile | null } | null>(null);
+  const wasPracticeRef = useRef(practice);
+  const endedRef = useRef(ended);
+  endedRef.current = ended;
+  const charGenRef = useRef(0);
+  const signedIn = phaseName === "in";
+  useEffect(() => {
+    charGenRef.current += 1;
+    if (practice) {
+      if (!wasPracticeRef.current) {
+        wasPracticeRef.current = true;
+        setCharacters(practiceSeedCharacters());
+        setActiveCharId(null);
+        setCharSheet(null);
+      }
+      return;
+    }
+    wasPracticeRef.current = false;
+    setCharacters([]);
+    setActiveCharId(null);
+    setCharSheet(null);
+    if (!showReads || !signedIn || !reads.owner || !sessionClient || workspaceId === null || sessionOver) return;
+    const gen = charGenRef.current;
+    let live = true;
+    void Promise.resolve()
+      .then(() => {
+        if (!live || charGenRef.current !== gen) return undefined;
+        return sessionClient.webShop({ workspace: workspaceId, route: "GET /v1/web/team/characters" });
+      })
+      .then((res) => {
+        if (!live || charGenRef.current !== gen || !res) return;
+        if (res.ok && endsSession(res.value)) {
+          void endedRef.current(res.value.status === 401 ? "signed_out" : "session_ended");
+          return;
+        }
+        if (res.ok && res.value.status === 200 && res.value.body && typeof res.value.body === "object") {
+          const body = res.value.body as { characters?: unknown };
+          if (Array.isArray(body.characters)) setCharacters(body.characters as CharacterProfile[]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [practice, showReads, signedIn, reads.owner, sessionClient, workspaceId, sessionOver]);
+  const charOn = charSheet !== null;
+  const charWords = appS.locale === "th" ? CHARACTER_WORDS_TH : CHARACTER_WORDS_EN;
+  const activeChar = characters.find((c) => c.id === activeCharId) ?? null;
+  const canShowCharacters = practice || (showReads && reads.owner && sessionClient !== null && workspaceId !== null);
   const removingNow = useRef<typeof removing>(null);
   removingNow.current = removing;
   const accessNow = useRef({ session: session !== null, sessionOver, knownWorkspaces });
@@ -1043,15 +1122,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const drawerOpen = modal && menu;
   const removeOn = canShowRemove;
   const shareOn = sharing !== null && showReads && shareApi !== null && workspaceId === sharing.workspace;
-  const modalOpen = drawerOpen || sheetOn || removeOn || shareOn || top !== null;
+  const modalOpen = drawerOpen || sheetOn || removeOn || shareOn || charOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
   // An approval waits while another sheet (removing or sharing a chat) is open: two modals would fight over focus and Tab,
   // and the later-drawn one would cover the ask. It opens once that sheet closes.
   useEffect(() => {
-    if (!sheetOn && !removeOn && !shareOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, removeOn, shareOn, candidateId, chatHost, chatId, drawerOpen, top]);
+    if (!sheetOn && !removeOn && !shareOn && !charOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, removeOn, shareOn, charOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
@@ -1178,6 +1257,72 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const closeMenu = () => {
     refocus.current = "menu";
     setMenu(false);
+  };
+  const savePhoneCharacter = async (character: CharacterProfile) => {
+    if (practice) {
+      setCharacters((prev) => {
+        const idx = prev.findIndex((c) => c.id === character.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = character;
+          return next;
+        }
+        return [...prev, character];
+      });
+      setActiveCharId(character.id);
+      setCharSheet(null);
+      go({ kind: "manut" });
+      return;
+    }
+    if (!showReads || !reads.owner || !sessionClient || workspaceId === null) return;
+    const gen = charGenRef.current;
+    const res = await sessionClient.webShop({
+      workspace: workspaceId,
+      route: "POST /v1/web/team/characters",
+      fields: { character },
+    });
+    if (charGenRef.current !== gen) return;
+    if (!res.ok) throw new Error("character_save_failed");
+    if (endsSession(res.value)) {
+      void ended(res.value.status === 401 ? "signed_out" : "session_ended");
+      throw new Error("session_ended");
+    }
+    if (res.value.status !== 200 || !res.value.body || typeof res.value.body !== "object") {
+      throw new Error("character_save_failed");
+    }
+    const body = res.value.body as { character?: CharacterProfile; characters?: CharacterProfile[] };
+    if (Array.isArray(body.characters)) setCharacters(body.characters);
+    if (body.character) setActiveCharId(body.character.id);
+    setCharSheet(null);
+    go({ kind: "manut" });
+  };
+  const deletePhoneCharacter = async (id: string) => {
+    if (practice) {
+      setCharacters((prev) => prev.filter((c) => c.id !== id));
+      setActiveCharId((cur) => (cur === id ? null : cur));
+      setCharSheet(null);
+      return;
+    }
+    if (!showReads || !reads.owner || !sessionClient || workspaceId === null) return;
+    const gen = charGenRef.current;
+    const res = await sessionClient.webShop({
+      workspace: workspaceId,
+      route: "POST /v1/web/team/characters/delete",
+      fields: { id },
+    });
+    if (charGenRef.current !== gen) return;
+    if (!res.ok) throw new Error("character_delete_failed");
+    if (endsSession(res.value)) {
+      void ended(res.value.status === 401 ? "signed_out" : "session_ended");
+      throw new Error("session_ended");
+    }
+    if (res.value.status !== 200 || !res.value.body || typeof res.value.body !== "object") {
+      throw new Error("character_delete_failed");
+    }
+    const body = res.value.body as { characters?: CharacterProfile[] };
+    if (Array.isArray(body.characters)) setCharacters(body.characters);
+    setActiveCharId((cur) => (cur === id ? null : cur));
+    setCharSheet(null);
   };
   // The edge is refused where the touch starts if something modal is up, and again where the lift ends: a sheet can come up
   // while the finger is on its way in, and the drawer must not open over it.
@@ -2135,6 +2280,27 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         {offlineBanner}
       </>
     ) : undefined;
+  const charactersSection = canShowCharacters ? (
+    <CharacterPicker
+      variant="drawer"
+      words={charWords}
+      characters={characters}
+      activeId={activeCharId}
+      onSelect={(id) => {
+        setActiveCharId(id);
+        closeMenu();
+        go({ kind: "manut" });
+      }}
+      onAdd={() => {
+        closeMenu();
+        setCharSheet({ editing: null });
+      }}
+      onEdit={(c) => {
+        closeMenu();
+        setCharSheet({ editing: c });
+      }}
+    />
+  ) : undefined;
   return (
     <MobileHostProvider host={shellHost}>
     <MobileShell
@@ -2147,7 +2313,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         page?.kind === "chat" ? (
           <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} />
         ) : chatLike ? (
-          <ChatTitle companion={cloudManut} name={f["phone.manut"]} title={heading} />
+          <ChatTitle
+            companion={cloudManut}
+            name={f["phone.manut"]}
+            title={heading}
+            character={cloudManut && activeChar ? { name: activeChar.name, look: lookOf(activeChar.look) } : null}
+          />
         ) : (
           heading
         )
@@ -2191,8 +2362,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       modal={modalOpen}
       rootRef={frameRef}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn} />}
-      drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} charactersSection={charactersSection} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn || charOn} />}
+      drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} charactersSection={charactersSection} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
           <ChatsPartialStatus partial={partial} hosts={hostsPartial} words={f} />
@@ -2256,6 +2427,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           )}
           {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={controls.settingsHost} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
           {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
+          {charSheet && (
+            <CharacterSheet
+              initial={charSheet.editing}
+              editable={practice || reads.owner}
+              words={charWords}
+              onClose={() => setCharSheet(null)}
+              onSave={savePhoneCharacter}
+              onDelete={deletePhoneCharacter}
+            />
+          )}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }
@@ -2282,6 +2463,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               clock={clock}
               call={{ on: calling && cloudManut && !specialistDetail, set: setCalling }}
               onCanSend={onCloudCanSend}
+              characterId={activeCharId}
             />
           </SpecialistFollowProvider>
         </div>

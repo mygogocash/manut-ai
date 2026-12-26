@@ -89,6 +89,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.act.failed": "ไม่สำเร็จ",
   "rt.act.unknown": "ไม่แน่ใจว่าส่งผ่านหรือไม่",
   "rt.op.linePush": "ส่งทาง LINE: “{text}”",
+  "rt.op.linePushHow": "ส่งทาง LINE",
   "rt.op.linearIssue": "สร้าง Linear issue: “{title}”",
   "rt.op.other": "{op} บน {target}",
   "rt.att.create": "สร้าง Linear issue แล้ว ({issue})",

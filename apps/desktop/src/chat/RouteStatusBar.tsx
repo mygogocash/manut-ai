@@ -103,6 +103,7 @@ export interface RouteStatusViewProps {
 /** Pure presentational bar so tests can inspect every state, locale, theme and keyboard flow directly. */
 export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
   const ready = status.readiness === "ready";
+  const compact = ready && !status.detail;
   const inlineAction = ready && status.actions.length === 1 ? status.actions[0] : null;
   const rowActions = inlineAction ? [] : status.actions;
   // Announce readiness/responder transitions politely once per change without moving focus.
@@ -117,6 +118,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
         data-workspace-mode={status.workspaceMode}
         data-route={status.routeKind}
         data-readiness={status.readiness}
+        data-compact={compact ? "true" : undefined}
       >
         <div className="rs-top">
           <Tag
@@ -136,13 +138,13 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
           >
             {status.readinessLabel}
           </Tag>
-          <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind}>
+          <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind} title={status.usageLabel}>
             {status.usageLabel}
           </span>
           {inlineAction && (
             <>
               <span className="rs-spacer" aria-hidden="true" />
-              <Button kind="quiet" className="rs-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
+              <Button kind="quiet" className="rs-route-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
                 {inlineAction.label}
               </Button>
             </>
@@ -161,7 +163,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
                   <Button
                     key={`${a.kind}-${a.provider ?? ""}`}
                     kind={idx === 0 ? "primary" : "secondary"}
-                    className="rs-act"
+                    className="rs-route-act"
                     testId={actionTestId(a)}
                     onClick={() => onAction(a)}
                   >

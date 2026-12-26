@@ -7,7 +7,7 @@
 // answer. It runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server
 // is built for the mock bridge, which has no Connected.
 import { expect, test, type Page } from "@playwright/test";
-import { openHistory } from "./start";
+import { needsStill, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -198,8 +198,9 @@ test("at Noi's, neither More nor Search offers Activity or Automations, Noi's pa
   await close();
 
   await helpAtNoi(page);
-  await page.getByTestId("menu-more").click();
   await expect(page.getByTestId("menu-artifacts")).toBeVisible();
+  await page.getByTestId("menu-more").click();
+  await expect(page.getByTestId("menu-customize")).toBeVisible();
   await expect(page.getByTestId("menu-activity")).toHaveCount(0);
   await expect(page.getByTestId("menu-automations")).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -221,12 +222,13 @@ test("approves Noi Photography's reply with the helper's own session, and money 
   await page.getByTestId("menu-needs").click();
   const rows = page.getByTestId("needs-row");
   await expect(rows).toHaveCount(2);
-  // newest first, each naming its shop
-  await expect(rows.nth(0)).toContainText("Noi Photography");
-  await expect(rows.nth(0)).toContainText("RP-118");
-  await expect(rows.nth(1)).toContainText("We open at nine tomorrow.");
+  // the oldest first, each naming its shop
+  await expect(rows.nth(0)).toContainText("We open at nine tomorrow.");
+  await expect(rows.nth(1).getByTestId("card-since")).toContainText("Noi Photography");
+  await expect(rows.nth(1)).toContainText("RP-118");
 
-  await rows.nth(0).getByTestId("needs-open").click();
+  await needsStill(page);
+  await rows.nth(1).getByTestId("needs-open").click();
   const refund = page.getByTestId("card-approval").filter({ hasText: "RP-118" });
   await expect(refund.getByTestId("card-shop")).toHaveText("Noi Photography");
   await expect(refund.getByTestId("card-only")).toHaveText("Only Noi can approve money");

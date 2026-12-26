@@ -17,9 +17,15 @@ async function open() {
   rt.onAny((e) => events.push(e));
   await rt.connect();
   const asks = () => events.filter((e): e is EventOf<"approval.request"> => e.event === "approval.request");
+  /** the members the app was told had changed, each once, since the last time this was asked */
+  const told = () => {
+    const members = new Set(events.flatMap((e) => (e.event === "bots.update" ? [e.bot] : [])));
+    events.length = 0;
+    return [...members];
+  };
   const job = (id: string) => rt.request("jobs.get", { job: id });
   const tick = (s = 60) => (now += s);
-  return { rt, asks, job, tick };
+  return { rt, asks, told, job, tick };
 }
 
 beforeEach(() => {
@@ -173,6 +179,20 @@ describe("Start it again", () => {
     // a second delivery of the press makes no second run
     expect(await rt.request("jobs.next", { job: stopped.id, act: "restart", id: "p", at: stopped.at })).toEqual({ job: r.job, already: true });
     expect((await rt.request("jobs.list", {})).jobs.filter((x) => x.title === stopped.title)).toHaveLength(2);
+  });
+});
+
+describe("a job that moves after a press", () => {
+  it("tells the app of its member at each move: the retry that asks, and the yes that sends it (item 381a)", async () => {
+    const { rt, asks, told, job } = await open();
+    const failed = await job("deposit-reminder");
+    told();
+    await rt.request("jobs.next", { job: failed.id, act: "retry", id: "p", at: failed.at });
+    const request = asks()[0].request_id;
+    expect(told()).toEqual([failed.bot]);
+    await rt.request("approval.respond", { bot: failed.bot, request_id: request, choice: "once" });
+    expect((await job(failed.id)).stage).toBe("sent");
+    expect(told()).toEqual([failed.bot]);
   });
 });
 

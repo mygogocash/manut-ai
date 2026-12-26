@@ -29,8 +29,9 @@ import {
   type HelperAccessSnapshot,
 } from "../../pages/helperAccess";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
-import { askAgainOutcome, changeAndSettle } from "./respond";
+import { askAgainOutcome, changeAndSettle, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
+import { goesOut } from "./teamAsk";
 
 function revokedTransition(reason: ActionDenialReason, snapshot: HelperAccessSnapshot | null): AccessTransition {
   const shop = snapshot?.shop ?? "";
@@ -87,6 +88,8 @@ export function ChangeEditor({
   access,
   onAccessRevoked,
   onRetryAccess,
+  barredNow,
+  answering,
   onClose,
 }: {
   bot: string;
@@ -100,6 +103,10 @@ export function ChangeEditor({
   onAccessRevoked?: (reason: ActionDenialReason) => void;
   /** Optional retry callback when an access refresh failed while this editor is open. */
   onRetryAccess?: () => void;
+  /** Read again between the new words and their answer: why the person may not answer at that moment (Needs you, item 380d). */
+  barredNow?: SettleOptions["barred"];
+  /** Told that the person's answer is on its way from here (Save and send), or (`false`) that it was not taken (Needs you, item 380d). */
+  answering?: (on: boolean) => void;
   onClose: () => void;
 }) {
   const storeShops = useStore().shops;
@@ -192,13 +199,17 @@ export function ChangeEditor({
     // The buttons are disabled while the save is on its way, so the focus moves to the box first, which stays read-only and keeps it:
     // after a refusal the person is back in their words with the reason beside them.
     box.current?.focus();
+    answering?.(true);
     setBusy(true);
     setErr(null);
     try {
-      const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card" });
+      const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card", barred: barredNow });
       if (gen.current !== mine) return;
       // a taken answer settles the card, which then shows its line; anything else keeps the person's words in the box with why
-      if (settled.kind !== "accepted") setErr(settled.words);
+      if (settled.kind !== "accepted") {
+        answering?.(false);
+        setErr(settled.words);
+      }
     } finally {
       if (gen.current === mine) setBusy(false);
     }
@@ -262,7 +273,8 @@ export function ChangeEditor({
         data-testid="card-change-words"
       />
       <div className="card-acts">
-        <button type="submit" className="card-btn soft once" disabled={busy || ended || !accessDecision.allowed || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
+        {/* it sends, so it has the colour the card's own act has, whose place it takes (item 380c) */}
+        <button type="submit" className={`card-btn soft ${goesOut(item) ? "yes" : "once"}`} disabled={busy || ended || !accessDecision.allowed || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
           {busy ? (
             <>
               <Spinner size={12} tone="current" />

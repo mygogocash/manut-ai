@@ -8,7 +8,12 @@ import { webSpeechVoice } from "@manut/mobile-ui/voice";
 import { classifyMobileRoute, MobileHostProvider, MOBILE_LANG_NAMES, MOBILE_LANGS, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobileLang, type MobilePrefsStore, type MobileRouteClassification, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
+  CHARACTER_WORDS_EN,
+  CHARACTER_WORDS_TH,
+  CharacterPicker,
+  CharacterSheet,
   ChatTitle,
+  lookOf,
   CustomizeIcon,
   CustomizePage,
   DataPage,
@@ -51,6 +56,7 @@ import {
   keepMobileHomeContext,
   mobileShopDisambiguator,
   resolveMobileHomeContext,
+  THAI_SURFACE_LABELS,
   type MobileHomeContext,
   type BriefSource,
   type BriefStorage,
@@ -65,6 +71,7 @@ import {
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import type { CharacterProfile } from "@manut/character-agents";
 import { whenText } from "../ui/owner";
 import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -521,6 +528,62 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Sites and Data controls (item 344b), the owner's too, and only in a workspace they own. The account's deletion names every
   // workspace the person owns, so it is given the whole list.
   const sites = useMemo(() => (owns && api && activeId ? sitesApi(api, activeId) : null), [owns, api, activeId]);
+  // ManutThread stays bound to companionShopOf(thread.shops), so gate characters strictly on the companion workspace
+  // to avoid sending workspace B's characterId into workspace A's conversation.
+  const charCompanionId = thread !== null ? (companionShopOf(thread.shops)?.id ?? null) : null;
+  const charMatchesCompanion = thread !== null ? charCompanionId !== null && activeId === charCompanionId : true;
+  const [characters, setCharacters] = useState<CharacterProfile[]>([]);
+  const [activeCharId, setActiveCharId] = useState<string | null>(null);
+  const [charSheet, setCharSheet] = useState<{ open: true; editing: CharacterProfile | null } | null>(null);
+  const charGenRef = useRef(0);
+  useEffect(() => {
+    charGenRef.current += 1;
+    setCharacters([]);
+    setActiveCharId(null);
+    setCharSheet(null);
+    if (!signedIn || !owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
+    let live = true;
+    // Wrap call in Promise.resolve so test stubs whose webShop rejects synchronously never trigger unhandled rejections.
+    void Promise.resolve()
+      .then(() => api.webShop({ shop: activeId, route: "GET /v1/web/team/characters" }))
+      .then((res) => {
+        if (!live || charGenRef.current !== gen || res.status !== 200) return;
+        const body = res.body as { characters?: unknown } | null;
+        if (body && Array.isArray(body.characters)) setCharacters(body.characters as CharacterProfile[]);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [signedIn, owns, charMatchesCompanion, api, activeId]);
+  const saveWebCharacter = useCallback(async (character: CharacterProfile) => {
+    if (!owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
+    const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters", fields: { character } });
+    if (charGenRef.current !== gen) return;
+    if (res.status !== 200 || !res.body || typeof res.body !== "object") {
+      throw new Error("character_request_failed");
+    }
+    const body = res.body as { character?: CharacterProfile; characters?: CharacterProfile[] };
+    if (Array.isArray(body.characters)) setCharacters(body.characters);
+    if (body.character) setActiveCharId(body.character.id);
+    setCharSheet(null);
+    go("chat");
+  }, [owns, charMatchesCompanion, api, activeId]);
+  const deleteWebCharacter = useCallback(async (id: string) => {
+    if (!owns || !charMatchesCompanion || !api || !activeId) return;
+    const gen = charGenRef.current;
+    const res = await api.webShop({ shop: activeId, route: "POST /v1/web/team/characters/delete", fields: { id } });
+    if (charGenRef.current !== gen) return;
+    if (res.status !== 200 || !res.body || typeof res.body !== "object") {
+      throw new Error("character_request_failed");
+    }
+    const body = res.body as { characters?: CharacterProfile[] };
+    if (Array.isArray(body.characters)) setCharacters(body.characters);
+    setActiveCharId((cur) => (cur === id ? null : cur));
+    setCharSheet(null);
+  }, [owns, charMatchesCompanion, api, activeId]);
   const deleted = useRef(onAccountDeleted);
   deleted.current = onAccountDeleted;
   // A stopped account deletion has already removed the workspaces, so after signing in again there may be none owned. The retry
@@ -850,6 +913,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // workspace matches that companion workspace; never open workspace A's conversation from workspace B's Home card.
   // Standalone renders that omit `thread` fall back to the default owned workspace rule (`scopeFallsBackToGlobal`).
   const activeIsCompanion = thread !== null ? companionId !== null && webShopId === companionId : scopeFallsBackToGlobal;
+  const webDestLabels =
+    s.locale === "th"
+      ? THAI_SURFACE_LABELS
+      : { chat: "Chat", jobs: "Jobs", results: "Results" };
   const webLiveContext: MobileHomeContext | null =
     view === "today" && signedIn && home
       ? {
@@ -898,6 +965,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
               : null,
           destinations: {
             navLabel: `${webShopName} · ${w.home}`,
+            labels: webDestLabels,
             onChat: () => go("today"),
             onJobs: () => go("needs"),
             onResults: () => go(activeIsCompanion ? "chat" : "today"),
@@ -907,7 +975,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           retainedNotice: isOffline ? `${w.home} · ${whenText(s, new Date(briefNow).toISOString())}` : null,
         }
       : null;
-  const webHomeContext =
+  const resolvedWebHome =
     webLiveContext === null
       ? null
       : resolveMobileHomeContext({
@@ -920,6 +988,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           retainedAt: briefNow,
           persist: false,
         });
+  // Keep destination labels in the current language even when showing a retained offline context.
+  const webHomeContext: MobileHomeContext | null =
+    resolvedWebHome?.destinations
+      ? {
+          ...resolvedWebHome,
+          destinations: {
+            ...resolvedWebHome.destinations,
+            navLabel: `${webShopName} · ${w.home}`,
+            labels: webDestLabels,
+          },
+        }
+      : resolvedWebHome;
   const latestWebHome = useRef<MobileHomeContext | null>(null);
   latestWebHome.current = webLiveContext;
   // Persist live returning workspace context in an effect (pure render) and clear on sign-out.
@@ -1000,6 +1080,38 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       </>
     ) : undefined;
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const finePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: fine)").matches;
+
+  const charWords = s.locale === "th" ? CHARACTER_WORDS_TH : CHARACTER_WORDS_EN;
+  const canShowCharacters = signedIn && owns && activeIsCompanion;
+  const activeChar = canShowCharacters ? (characters.find((c) => c.id === activeCharId) ?? null) : null;
+
+  const characterPicker = canShowCharacters ? (
+      <CharacterPicker
+        variant="drawer"
+        words={charWords}
+        characters={characters}
+        activeId={activeCharId}
+        onSelect={(id) => {
+          setActiveCharId(id);
+          setMenu(false);
+          go("chat");
+        }}
+        onAdd={() => {
+          setMenu(false);
+          setCharSheet({ open: true, editing: null });
+        }}
+        onEdit={(c) => {
+          setMenu(false);
+          setCharSheet({ open: true, editing: c });
+        }}
+      />
+    ) : undefined;
+
   return (
     <>
       <MobileShell
@@ -1011,7 +1123,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
         // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
         // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
-        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        title={
+          view === "chat" ? (
+            <ChatTitle
+              companion
+              name={w.manut}
+              title={w.manut}
+              character={activeChar ? { name: activeChar.name, look: lookOf(activeChar.look) } : null}
+            />
+          ) : (
+            titleOf[view]
+          )
+        }
         float={view === "chat"}
         action={
           mayTalk && view === "today" ? (
@@ -1030,6 +1153,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
         practice={practice ? { note: practice } : null}
         // Home starts a chat where the Manut tab would open a working thread (item 338): signed in, the conversation live and
         // its API accepting a message (`canSend`, read by ManutThread, which also covers the role and the operator's switch).
@@ -1044,10 +1169,22 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         notes={combinedNotes}
         keyboard={keyboard}
         wide={wide}
-        modal={drawerOpen || top !== null}
+        modal={drawerOpen || top !== null || charSheet !== null}
         testId="app-shell"
-        sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
-        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
+        sidebar={
+          <ShellDrawer
+            words={drawerWords}
+            brand={s.brand}
+            rows={rows}
+            modal={false}
+            open
+            close={() => setMenu(false)}
+            onCollapse={() => setSidebarCollapsed(true)}
+            id={drawerId}
+            sectionExtra={characterPicker}
+          />
+        }
+        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} sectionExtra={characterPicker} />}
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
@@ -1065,6 +1202,16 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 close={() => setTop(null)}
               />
             )}
+            {charSheet && (
+              <CharacterSheet
+                initial={charSheet.editing}
+                editable={owns}
+                words={charWords}
+                onClose={() => setCharSheet(null)}
+                onSave={saveWebCharacter}
+                onDelete={deleteWebCharacter}
+              />
+            )}
           </>
         }
       >
@@ -1075,7 +1222,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} enterToSend={finePointer} characterId={canShowCharacters ? activeCharId : null} />
           </div>
         )}
         {homeView ??

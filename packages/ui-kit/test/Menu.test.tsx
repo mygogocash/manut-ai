@@ -126,6 +126,18 @@ describe("Menu", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("puts an item's own data on it, so what a page finds a control by can sit in a menu", () => {
+    render(
+      <Menu label="More choices" items={[{ label: "Allow for the rest of this chat", onSelect: () => {}, data: { "data-choice": "session" }, testId: "mi-allow" }]}>
+        ···
+      </Menu>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More choices" }));
+    const item = screen.getByTestId("mi-allow");
+    expect(item.getAttribute("data-choice")).toBe("session");
+    expect(item.getAttribute("role")).toBe("menuitem");
+  });
+
   it("draws a trigger with words as a quiet button", () => {
     render(
       <Menu label="Account" words items={[{ label: "Sign out", onSelect: () => {} }]}>

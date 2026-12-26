@@ -16,7 +16,7 @@ const grounds = SWATCHES.map((s) => s.ground);
 describe("a member's face state", () => {
   it("maps each of the app's statuses to a face: work moves, an ask raises a hand, paused closes the eye", () => {
     // Checking (the agent is still starting) shows no state either: nothing is known, so the face does not guess one.
-    const all: Record<MemberStatus, string | null> = { working: "work", needs: "ask", paused: "paused", idle: "idle", stuck: "idle", offline: null, checking: null };
+    const all: Record<MemberStatus, string | null> = { working: "work", needs: "ask", paused: "paused", idle: "idle", stuck: "idle", offline: null, checking: null, unread: null };
     for (const [status, st] of Object.entries(all)) expect(faceState(status as MemberStatus), status).toBe(st);
   });
 
@@ -32,6 +32,7 @@ describe("a member's face state", () => {
         pim: { items: [{ kind: "approval", id: "a1", ts: 1 }], turn: null, lastTurn: null },
         ton: { items: [], turn: null, lastTurn: { id: "l", outcome: "error" } },
       },
+      shops: { list: [], current: null, left: [], dismissed: [], switching: null },
     }) as unknown as AppState;
 
   it("reads the store by the Team page's own rule: working, an ask waiting, paused, not connected, unknown", () => {
@@ -50,6 +51,26 @@ describe("a member's face state", () => {
     expect(faceStateIn(stopped, "nam")).toBe("idle");
     const failed = { ...stopped, chats: { ...stopped.chats, nam: { items: [], turn: null, lastTurn: { id: "x", outcome: "error" } } } } as unknown as AppState;
     expect(faceStateIn(failed, "nam")).toBe("idle");
+  });
+
+  // Item 381a: an ask raised in Manut's chat raises the hand of the member who asks, in the workspace it is asked in.
+  it("raises the hand of the member who asks, and lowers it when another workspace is shown", () => {
+    const at = (current: string) =>
+      ({
+        ...state(),
+        bots: ["buddy", "nam"].map((name) => ({ name, status: "online", running: false })),
+        chats,
+        shops: { list: [], current, left: [], dismissed: [], switching: null },
+      }) as unknown as AppState;
+    const chats = { buddy: { items: [{ kind: "approval", id: "a1", ts: 1, memberId: "nam", shop: { id: "a", name: "A", role: "owner" } }], turn: null, lastTurn: null } };
+    expect(faceStateIn(at("a"), "nam")).toBe("ask");
+    expect(faceStateIn(at("a"), "buddy")).toBe("idle");
+    const b = at("b");
+    expect(faceStateIn({ ...b, bots: at("a").bots }, "nam")).toBe("idle");
+    // the same team and chats with only the workspace changed: the state is worked out again
+    const same = at("a");
+    expect(faceStateIn(same, "nam")).toBe("ask");
+    expect(faceStateIn({ ...same, shops: { ...same.shops, current: "b" } }, "nam")).toBe("idle");
   });
 
   it("puts a dot on a face too small for its drawing to say an ask, work or done", () => {

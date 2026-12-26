@@ -8,7 +8,8 @@ export { ShellDrawer, type DrawerRow } from "./ShellDrawer";
 export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, rootOf, topOf, tucked, type PinnedTab, type RootTab, type Stack, type TabId } from "./model";
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { CallIcon, HomeIcon, MoreIcon, NeedsIcon, VoiceIcon } from "../frame/icons";
-export { MemberFace } from "../frame/Face";
+export { CharacterFace, MemberFace } from "../frame/Face";
+export { lookOf } from "@manut/faces";
 // Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
 export * from "../settings";
 // The morning brief (item 350a): which summary Home shows, the thread's summaries among its messages, and this device's dismissals.
@@ -61,3 +62,12 @@ export {
   COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,
   type Answered, type ManutThreadApi, type ManutThreadProps,
 } from "../cloud/ManutThread";
+export {
+  CHARACTER_WORDS_EN,
+  CHARACTER_WORDS_TH,
+  CharacterPicker,
+  CharacterSheet,
+  type CharacterPickerProps,
+  type CharacterSheetProps,
+  type CharacterWords,
+} from "../characters";

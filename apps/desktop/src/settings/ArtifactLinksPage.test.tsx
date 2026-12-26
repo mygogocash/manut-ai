@@ -1,4 +1,4 @@
-// Settings › Artifacts (item 83): the one switch, Allow publishing public artifact links, off by default and saved on this computer,
+// Settings › Library (item 83): the one switch, Allow publishing public links, off by default and saved on this computer,
 // and the three steps. What the switch stops is tested where it stops it (src/runtime/http/artifacts.test.ts, ArtifactsPage.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
@@ -34,7 +34,7 @@ function find(node: ReactNode, is: (el: ReactElement<Record<string, unknown>>) =
 beforeEach(() => setLang("en"));
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Settings › Artifacts", () => {
+describe("Settings › Library", () => {
   it("is an App page after Source control", () => {
     const ids = APP_PAGES.map((p) => p.id);
     expect(ids.indexOf("artifacts")).toBe(ids.indexOf("source") + 1);
@@ -43,7 +43,7 @@ describe("Settings › Artifacts", () => {
   it("is off by default, and says what the switch does and how links work", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     const html = renderToString(<ArtifactLinksPage />);
-    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Allow publishing public artifact links"/);
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Allow publishing public links"/);
     const text = words(html);
     expect(text).toContain("Share HTML and Markdown files with your team and manage their public links.");
     expect(text).toContain("Publish HTML and Markdown files as links anyone with the URL can open. Each one is asked first.");

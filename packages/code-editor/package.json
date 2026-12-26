@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "description": "The one CodeMirror 6 editor of the app, shared by the desktop (item 165) and the browser page (item 278j). It takes its words and its colour names from the host and reads no dictionary of its own. Its tests live with its hosts, which mount it in jsdom.",
-  "exports": { ".": "./src/index.tsx" },
+  "exports": {
+    ".": "./src/index.tsx",
+    "./highlight": "./src/highlight.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },

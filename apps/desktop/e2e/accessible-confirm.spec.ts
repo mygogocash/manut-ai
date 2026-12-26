@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, startDone } from "./start";
+import { chatOpen, needsStill, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.ACCESSIBLE_CONFIRM_SHOTS || "test-results";
@@ -46,6 +46,13 @@ async function open(page: Page, theme: "light" | "dark" = "light") {
   await startDone(page);
 }
 
+/** Opens Review from the waiting card in the chat, where it is in the card's menu (item 380b). */
+async function reviewFromCard(page: Page): Promise<void> {
+  const card = page.getByTestId("timeline").getByTestId("card-approval");
+  await card.getByTestId("card-more").click();
+  await card.getByTestId("card-review").click();
+}
+
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
@@ -62,8 +69,7 @@ test("Chat Review shows full details, edit bumps revision and disarms, and hold-
   const card = tl.getByTestId("card-approval");
   await expect(card).toContainText(FIRST);
 
-  const reviewBtn = card.getByTestId("card-review");
-  await reviewBtn.click();
+  await reviewFromCard(page);
 
   const dialog = page.getByTestId("review-dialog");
   await expect(dialog).toBeVisible();
@@ -141,25 +147,31 @@ test("Needs you opens Review via keyboard, Escape restores focus, two-step keybo
 
   await page.getByTestId("menu-needs").click();
   await expect(page.getByTestId("page-needs")).toBeVisible();
-  await expect(page.getByTestId("needs-approve")).toHaveCount(0);
+  await needsStill(page);
 
-  const reviewRowBtn = page.getByTestId("needs-review").first();
-  await expect(reviewRowBtn).toBeVisible();
-  await reviewRowBtn.focus();
-  await page.keyboard.press("Enter");
+  // Review is in the card's menu there too (item 380b), reached by keys alone.
+  const more = page.getByTestId("needs-row").getByTestId("card-more");
+  const review = async () => {
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("card-review")).toBeVisible();
+    await page.getByTestId("card-review").focus();
+    await page.keyboard.press("Enter");
+  };
+  await review();
 
   const dialog = page.getByTestId("review-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("h2")).toBeFocused();
 
-  // Escape closes the dialog without sending and restores focus to the Needs you trigger button.
+  // Escape closes the dialog without sending and restores focus to the button that opened the menu.
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(reviewRowBtn).toBeFocused();
+  await expect(more).toBeFocused();
   expect(await calls("approval.respond")).toHaveLength(0);
 
   // Reopen, arm Step 1 via keyboard, disarm Step 2 via Escape (keeping dialog open), then confirm via keyboard two-step.
-  await page.keyboard.press("Enter");
+  await review();
   await expect(dialog).toBeVisible();
   const step1 = dialog.getByTestId("review-confirm-step1");
   await step1.focus();
@@ -185,12 +197,15 @@ test("Needs you opens Review via keyboard, Escape restores focus, two-step keybo
 
   await dialog.getByTestId("review-back").click();
   await expect(dialog).toHaveCount(0);
+  // the ask is over, and its card is the page's one line of it
+  await expect(page.getByTestId("needs-ended")).toHaveCount(1);
+  await expect(page.getByTestId("needs-row")).toHaveCount(0);
 
   // Decline sends deny and never approves.
   await mock("mock.reset");
   await open(page, "light");
   await mock("mock.ask", { bot: "kami", kind: "reply" });
-  await page.getByTestId("timeline").getByTestId("card-review").click();
+  await reviewFromCard(page);
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("review-decline").click();
   await expect(dialog.getByTestId("review-ended")).toBeVisible();
@@ -202,7 +217,7 @@ test("Needs you opens Review via keyboard, Escape restores focus, two-step keybo
   await page.addInitScript(() => localStorage.setItem("manut.lang", "ja"));
   await open(page, "light");
   await mock("mock.ask", { bot: "kami", kind: "reply" });
-  await page.getByTestId("timeline").getByTestId("card-review").click();
+  await reviewFromCard(page);
   await expect(dialog).toBeVisible();
   const body = await dialog.innerText();
   expect(body).not.toContain("card.review.");

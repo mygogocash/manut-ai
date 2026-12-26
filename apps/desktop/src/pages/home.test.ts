@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import type { AgentBox } from "../lib/protocol";
+import type { JobRow } from "../runtime/mission";
 import { createStore, selectAsks, type Actions, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
 import { threadKey } from "../threads/types";
 import { MockHost, MockRuntime } from "../runtime/mock";
@@ -387,18 +388,34 @@ describe("who is working now", () => {
   const turnChat = (status: string, startedAt: number) => ({ turn: { id: "t", startedAt, status, steps: [], skills: [], streaming: "" }, lastTurn: null }) as unknown as Chat;
 
   it("is each listed member whose running turn the Team page calls Working, with what the turn says and when it started", () => {
-    const rows = workingMembers([bot("buddy"), bot("pim", { running: true }), bot("ton")], { pim: turnChat("Drafting the post", 5_000) }, []);
+    const rows = workingMembers([bot("buddy"), bot("pim", { running: true }), bot("ton")], { pim: turnChat("Drafting the post", 5_000) }, [], null);
     expect(rows).toEqual([{ name: "pim", displayName: "Pim", description: "pim work", status: "Drafting the post", since: 5_000 }]);
   });
 
   it("leaves out a member whose ask waits, who is under Needs you instead, and one the runtime cannot reach", () => {
     const asks = [ask("nam", approval())];
     const chats = { nam: turnChat("Waiting for approval", 1), kit: turnChat("Running the tests", 1) };
-    expect(workingMembers([bot("nam", { running: true }), bot("kit", { status: "offline", running: true })], chats, asks)).toEqual([]);
+    expect(workingMembers([bot("nam", { running: true }), bot("kit", { status: "offline", running: true })], chats, asks, null)).toEqual([]);
   });
 
   it("names a member the runtime says is busy with no turn in its main chat, with nothing more", () => {
-    expect(workingMembers([bot("kit", { running: true })], {}, [])).toEqual([{ name: "kit", displayName: "Kit", description: "kit work", status: "", since: null }]);
+    expect(workingMembers([bot("kit", { running: true })], {}, [], null)).toEqual([{ name: "kit", displayName: "Kit", description: "kit work", status: "", since: null }]);
+  });
+
+  const running = (id: string, bot: string, title: string, at: number): JobRow => ({ id, bot, title, stage: "working", at });
+
+  it("lists a member whose job runs, in the job's words, as My team and the side menu do", () => {
+    const jobs = [running("j1", "nam", "Replies about project dates", 100), running("j2", "nam", "An older one", 50), { ...running("j3", "ton", "Books", 90), stage: "checked" as const }];
+    const rows = workingMembers([bot("nam"), bot("ton")], {}, [], null, jobs);
+    expect(rows).toEqual([{ name: "nam", displayName: "Nam", description: "nam work", status: "Replies about project dates", since: null }]);
+    // what the running turn says of itself comes before the job's title
+    expect(workingMembers([bot("nam")], { nam: turnChat("Writing the reply", 7_000) }, [], null, jobs)[0]).toMatchObject({ status: "Writing the reply", since: 7_000 });
+  });
+
+  it("does not take the lead to be working for the tasks nobody has taken up, nor anybody by a list the last read could not check", () => {
+    const lead = { ...bot("buddy"), is_default: true };
+    expect(workingMembers([lead], {}, [], null, [running("j1", "buddy", "Not taken up", 100)])).toEqual([]);
+    expect(workingMembers([bot("nam")], {}, [], null, [running("j1", "nam", "Replies", 100)], "failed")).toEqual([]);
   });
 });
 

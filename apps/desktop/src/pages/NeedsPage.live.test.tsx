@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // The real Needs you page over a store the test drives (item 362): that the page waits for the start's reads before it says "Nothing needs you",
 // says when a read failed and lets Try again read once, puts the focus somewhere when the banner it was on goes, counts "You answered N today" on
-// the workspace's own clock across midnight and across workspaces, keeps its groups per workspace, and listens for J and K only while it is open.
-// The view's own states are in needsView.test.tsx, the rules in needsStates.test.ts.
+// the workspace's own clock across midnight and across workspaces, holds its groups while it is open and per workspace, and listens for J and K
+// only while it is open. The view's own states are in needsView.test.tsx, the rules in needsStates.test.ts, answering in
+// NeedsPage.answer.test.tsx.
 import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,7 +46,7 @@ vi.mock("../state/store", async (original) => {
   return {
     ...actual,
     useStore: () => useSyncExternalStore(box.subscribe, () => box.snapshot) as never,
-    getStore: () => ({ getState: () => box.state, actions: box.actions, resumed: box.resumed }) as never,
+    getStore: () => ({ getState: () => box.state, subscribe: box.subscribe, actions: box.actions, resumed: box.resumed }) as never,
   };
 });
 vi.mock("../sessions/sessions", async (original) => ({ ...(await original<typeof import("../sessions/sessions")>()), useSessions: () => ({ list: [], agents: null }) as never }));
@@ -81,6 +82,8 @@ const rereadAsks = vi.fn<() => Promise<boolean>>();
 const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const all = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+/** What J stops at: each card, and each group's heading. */
+const stops = () => [...host.querySelectorAll<HTMLElement>("[data-need-stop]")];
 const mount = (ui: ReactNode = <NeedsPage />) => act(async () => root.render(ui));
 /** The start has not ended: its reads are still on their way. */
 const startPending = () => {
@@ -249,7 +252,8 @@ describe("when a read failed", () => {
       finish(true);
     });
     expect(q("needs-load-error")).toBeNull();
-    expect(document.activeElement).toBe(all("needs-open")[0]);
+    expect(document.activeElement).toBe(stops()[0]);
+    expect(stops()[0].dataset.testid).toBe("card-approval");
   });
 
   it("puts the focus on the column when it worked and nothing waits, so the keyboard is not sent to the top of the page", async () => {
@@ -431,37 +435,59 @@ describe("You answered N today", () => {
     expect(memory.has("manut.answers")).toBe(false);
   });
 
-  it("is not said while asks are waiting: it is the all-clear's line", async () => {
+  it("is said under the cards while asks are waiting, and by the all-clear when none is", async () => {
     vi.useFakeTimers({ now: NOW });
     recordAnswer("shop-a", "r1", morning);
     box.state = base({ chats: { Nam: chat(asks("Nam", 1)) } });
     box.snapshot = { ...(box.state as AppState), ...box.actions };
     await mount();
-    expect(q("needs-answered")).toBeNull();
     expect(all("needs-row")).toHaveLength(1);
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
+    expect(q("needs-empty")).toBeNull();
+    await act(async () => setState({ chats: {} }));
+    expect(all("needs-answered").map((note) => note.parentElement)).toEqual([q("needs-empty")]);
   });
 });
 
 describe("grouping, per workspace", () => {
   const twentyOne = () => base({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 9)) } });
 
-  it("keeps the fifth card focused inside its opened group when a 21st ask arrives", async () => {
+  it("keeps the fifth card focused, the very same one, when a 21st ask arrives", async () => {
     setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } });
     await mount();
     for (let i = 0; i < 5; i++) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
-    expect(document.activeElement).toBe(all("needs-open")[4]);
-    const before = text(document.activeElement);
+    const fifth = stops()[4];
+    expect(document.activeElement).toBe(fifth);
     await act(async () => setState({ chats: twentyOne().chats }));
-    expect(all("needs-group").filter((g) => g.getAttribute("aria-expanded") === "true")).toHaveLength(1);
-    expect(document.activeElement).toBe(all("needs-open").find((card) => text(card) === before));
+    expect(all("needs-group")).toHaveLength(0);
+    expect(all("needs-row")).toHaveLength(21);
+    expect(fifth.isConnected).toBe(true);
+    expect(document.activeElement).toBe(fifth);
   });
 
-  it("moves a focused header to that member's first remaining card when grouping ends", async () => {
+  it("opens the group of the card that had the focus when its workspace takes another name, which makes the group another one", async () => {
+    const at = (name: string, items: ApprovalItem[]) => chat(items.map((i) => ({ ...i, shop: { id: "shop-a", name, owner: "Fon", role: "owner" as const } })));
+    const named = (name: string) => ({ Mali: at(name, asks("Mali", 12)), Nam: at(name, asks("Nam", 9)) });
+    setState({ chats: named("Northlight") });
+    await mount();
+    act(() => all("needs-group")[0].click());
+    act(() => stops()[5].focus());
+    const before = text(document.activeElement);
+    expect(before).toContain("Mali · Northlight · ");
+    await act(async () => setState({ chats: named("Northlight Studio") }));
+    expect(all("needs-group").filter((g) => g.getAttribute("aria-expanded") === "true")).toHaveLength(1);
+    expect(text(document.activeElement)).toBe(before.replace("Northlight", "Northlight Studio"));
+    expect(document.activeElement!.getAttribute("data-testid")).toBe("card-approval");
+  });
+
+  it("moves a focused header to that member's first card when grouping ends, which only a start that still reads can do", async () => {
+    startPending();
     setState(twentyOne());
     await mount();
     all("needs-group")[1].focus();
     await act(async () => setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } }));
-    expect(document.activeElement).toBe(all("needs-open").find((card) => text(card).includes("Allow Nam-7?")));
+    expect(all("needs-group")).toHaveLength(0);
+    expect(document.activeElement).toBe(stops().find((card) => text(card).includes("Allow Nam-0?")));
   });
 
   it("focuses the header before a click hides the focused card", async () => {
@@ -469,9 +495,9 @@ describe("grouping, per workspace", () => {
     await mount();
     const header = q("needs-group")!;
     act(() => header.click());
-    q("needs-look")!.focus();
+    q("needs-open")!.focus();
     act(() => header.click());
-    expect(q("needs-look")).toBeNull();
+    expect(q("needs-open")).toBeNull();
     expect(document.activeElement).toBe(header);
   });
 
@@ -491,16 +517,19 @@ describe("grouping, per workspace", () => {
     expect(all("needs-row")).toHaveLength(9);
   });
 
-  it("is the flat list again when the asks fall to twenty, and grouped again at twenty-one", async () => {
+  it("stays grouped as the asks fall to twenty and below, and is the flat list when the page is opened again", async () => {
     box.state = twentyOne();
     box.snapshot = { ...(box.state as AppState), ...box.actions };
     await mount();
     expect(all("needs-group")).toHaveLength(2);
-    await act(async () => setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } }));
+    const fewer = { Mali: chat(asks("Mali", 3)), Nam: chat(asks("Nam", 8)) };
+    await act(async () => setState({ chats: fewer }));
+    // the member with fewer now keeps the first place it had
+    expect(all("needs-group").map((g) => g.getAttribute("aria-label"))).toEqual(["Mali, 3 waiting", "Nam, 8 waiting"]);
+    await mount(null);
+    await mount();
     expect(all("needs-group")).toHaveLength(0);
-    expect(all("needs-row")).toHaveLength(20);
-    await act(async () => setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 9)) } }));
-    expect(all("needs-group")).toHaveLength(2);
+    expect(all("needs-row")).toHaveLength(11);
   });
 
   it("starts every group closed again in another workspace, and the person's opening of one there is its own", async () => {
@@ -531,9 +560,13 @@ describe("J and K on the page", () => {
     box.snapshot = { ...(box.state as AppState), ...box.actions };
     await mount();
     press(document.body, "j", "KeyJ");
-    expect(document.activeElement).toBe(all("needs-open")[0]);
+    expect(document.activeElement).toBe(stops()[0]);
     press(document.activeElement!, "j", "KeyJ");
-    expect(document.activeElement).toBe(all("needs-open")[1]);
+    expect(document.activeElement).toBe(stops()[1]);
+    // from one of a card's buttons the step is from that card
+    all("needs-open")[1].focus();
+    press(document.activeElement!, "j", "KeyJ");
+    expect(document.activeElement).toBe(stops()[2]);
     await mount(null);
     expect(press(document.body, "j", "KeyJ").defaultPrevented).toBe(false);
   });

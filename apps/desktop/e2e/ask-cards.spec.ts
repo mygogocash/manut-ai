@@ -1,17 +1,19 @@
 // Every kind of ask card, in each of its states, in light and in dark (item 85g, docs/design-audit.md findings 8 and
 // 16): the design canvas's decision (KitApproval, StatesApproval, StatesAsks, StatesCodeDev) as the kit's box with one
-// black main button and every other choice quiet, no tinted button and no red rail. The main choice is the board's:
-// Approve on an approval, Send to the owner while a note is written, Answer and Submit on a question. A card with
+// filled main button and every other choice quiet, no tinted button and no red rail. The main choice is the board's:
+// Approve on a coding agent's approval, what a yes does on one of Manut's or a team member's (Send it, Post it, Pay; Read it all while
+// part of a message is out of sight: item 380b), Send to the owner while a note is written, Answer and Submit on a question. It is black,
+// but for the act that sends, posts or pays, which has the one colour that means yes (item 380c). A card with
 // none (one this version cannot answer, a helper's ask only the owner may decide, a question whose rows answer it) has
-// no black button at all. Needs you is one card a decision with its amber mark and no black button, since nothing is
-// approved there. The keys stay as they were: Deny is the first stop of Tab, Enter on the card answers nothing, and
-// Escape answers nothing.
+// no filled button at all. Needs you draws the same cards, each with whose it is, since when it waits and the way to its chat
+// (item 380d). The keys of a coding agent's card stay as they were: Deny is the first stop of Tab, Enter on the card answers
+// nothing, and Escape answers nothing (approval-card.spec.ts has the order and the keys of the other).
 //
 // ASK_SHOTS=<dir> keeps a picture of each card as a PNG (<theme>-<kind>.png). Without it the spec still checks every card.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openChat, startDone } from "./start";
+import { chatOpen, needsStill, openChat, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -54,25 +56,34 @@ async function shot(el: Locator, theme: Theme, name: string) {
   await el.screenshot({ path: join(DIR, `${theme}-${name}.png`), animations: "disabled" });
 }
 
+/** What a button is filled with: the primary's black (white in dark), or the colour that means yes. */
+type Fill = "black" | "yes";
 interface Look {
   text: string;
-  filled: boolean;
+  fill: Fill | null;
   bg: string;
   color: string;
   height: number;
 }
 
-/** Each button of `root` as it is drawn: filled when its ground is the primary's black (white in dark). */
+/** Each button of `root` as it is drawn, with what it is filled with: null for a quiet one. A filled one's words are that fill's own. */
 const looks = (root: Locator): Promise<Look[]> =>
   root.locator("button").evaluateAll((bs) => {
-    const probe = document.createElement("span");
-    probe.style.color = "var(--aui-primary)";
-    document.body.append(probe);
-    const primary = getComputedStyle(probe).color;
-    probe.remove();
+    const of = (token: string) => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      probe.style.color = `var(${token})`;
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    };
+    const fills = [
+      { fill: "black" as const, bg: of("--aui-primary"), words: of("--aui-on-primary") },
+      { fill: "yes" as const, bg: of("--aui-yes"), words: of("--aui-on-yes") },
+    ];
     return bs.map((b) => {
       const cs = getComputedStyle(b);
-      return { text: (b.textContent ?? "").trim(), filled: cs.backgroundColor === primary, bg: cs.backgroundColor, color: cs.color, height: b.getBoundingClientRect().height };
+      const fill = fills.find((f) => f.bg === cs.backgroundColor && f.words === cs.color)?.fill ?? null;
+      return { text: (b.textContent ?? "").trim(), fill, bg: cs.backgroundColor, color: cs.color, height: b.getBoundingClientRect().height };
     });
   });
 
@@ -82,12 +93,12 @@ const grey = (rgb: string) => {
   return a === 0 || Math.max(r, g, b) - Math.min(r, g, b) < 24;
 };
 
-/** The card's main choice is its only filled button (none when `main` is null); every other button is a quiet grey, and
- *  every answer is the kit's 34px. */
-async function oneMain(card: Locator, main: string | null) {
+/** The card's main choice is its only filled button (none when `main` is null), black unless `fill` says otherwise; every other button is
+ *  a quiet grey, and every answer is the kit's 34px. */
+async function oneMain(card: Locator, main: string | null, fill: Fill = "black") {
   const all = await looks(card);
-  expect(all.filter((l) => l.filled).map((l) => l.text)).toEqual(main ? [main] : []);
-  for (const l of all.filter((x) => !x.filled)) expect(grey(l.bg), `${l.text}: ${l.bg}`).toBe(true);
+  expect(all.filter((l) => l.fill).map((l) => [l.text, l.fill])).toEqual(main ? [[main, fill]] : []);
+  for (const l of all.filter((x) => !x.fill)) expect(grey(l.bg), `${l.text}: ${l.bg}`).toBe(true);
   const answers = await card.locator(".card-btn").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().height));
   for (const h of answers) expect(h).toBeGreaterThanOrEqual(34);
   // no red rail down the card's side (a focused card's calm ring is not inset)
@@ -99,8 +110,12 @@ const PICTURE =
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
 const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
-/** Every open kind of approval the runtime can raise, one per card: its event, the name its picture takes, and its main choice. */
-const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown> }[] = [
+/** A member's reply, as Practice raises one: its words apart, with how they go. */
+const reply = (words: string) => ({ title: "Send a reply to a client", command: `Reply to Mali by email: "${words}"`, how: "Reply to Mali by email", words, revision: 1, member: "Nam", choices: ["once", "session", "deny"] });
+
+/** Every open kind of approval the runtime can raise, one per card: its event, the name its picture takes, its main choice, and `fill` where
+ *  that has the colour that means yes. */
+const APPROVALS: { name: string; main: string | null; fill?: Fill; ev: Record<string, unknown> }[] = [
   { name: "approval", main: "Approve", ev: { title: "Run shell command", command: "git status --short", choices: ["once", "session", "deny"] } },
   { name: "risky", main: "Approve", ev: { title: "Run shell command", command: "rm -rf ./build", choices: ["once", "session", "deny"] } },
   {
@@ -134,9 +149,16 @@ const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown
   { name: "shop-helper", main: null, ev: { title: "", command: "Refund ฿120 for order RP-118", choices: [], shop: HELPED, kind: "money", pass_on: true } },
   {
     name: "shop-passed",
-    main: "Approve",
+    main: "Send it",
+    fill: "yes",
     ev: { title: "", command: "Send on LINE: “We open at nine tomorrow.”", choices: ["once", "deny"], shop: OWNED, kind: "reply", passed_on: { name: "Mint", note: "It looks right to me.", at: 1_795_396_200 } },
   },
+  { name: "reply", main: "Send it", fill: "yes", ev: reply("Thank you for waiting. Your logo files are ready, and I have checked each one against your brief.") },
+  { name: "reply-long", main: "Read it all", ev: reply(Array.from({ length: 12 }, (_, i) => `${i + 1}. One line of a long reply.`).join("\n")) },
+  { name: "payment", main: "Pay ฿1,480.00", fill: "yes", ev: { title: "Pay the printer for October", command: "Pay Northlight Print ฿1,480.00 for invoice 118", choices: ["once", "deny"], kind: "money", amount_satang: 148_000, member: "Ton" } },
+  { name: "refund", main: "Approve", fill: "yes", ev: { title: "Refund an order", command: "Refund ฿120.00 for order RP-118", choices: ["once", "deny"], kind: "money", member: "Ton" } },
+  { name: "public-post", main: "Post it", fill: "yes", ev: { title: "Post to the studio's page", command: "Post on Facebook: “We open at nine tomorrow.”", choices: ["once", "deny"], kind: "public_post", member: "Ploy" } },
+  { name: "member-command", main: "Approve", ev: { title: "Mark the order as packed", command: "Mark order NL-204 as packed", choices: ["once", "deny"], kind: "command", member: "Arm" } },
 ];
 
 /** The questions: one with choices its rows answer, one that picks several, one with a field, and several at once. */
@@ -174,7 +196,7 @@ test.beforeEach(async () => {
 });
 
 for (const theme of THEMES) {
-  test(`${theme}: every open kind of card has the main choice as its one black button, and no tint`, async ({ page }) => {
+  test(`${theme}: every open kind of card has the main choice as its one filled button, in the yes colour only where it sends, posts or pays, and no tint`, async ({ page }) => {
     await open(page, theme);
     await raiseAll();
     const tl = page.getByTestId("timeline");
@@ -183,7 +205,7 @@ for (const theme of THEMES) {
     for (const [i, a] of APPROVALS.entries()) {
       const c = approvals.nth(i);
       await c.scrollIntoViewIfNeeded();
-      await oneMain(c, a.main);
+      await oneMain(c, a.main, a.fill);
       await shot(c, theme, a.name);
     }
     // the parts each kind keeps: a command that cannot be undone in the red tag, the folder whole, the shop and who may decide
@@ -281,45 +303,42 @@ for (const theme of THEMES) {
     await shot(answered, theme, "settled-answered");
   });
 
-  test(`${theme}: Needs you is one card a decision with its amber mark, one time, and no black button`, async ({ page }) => {
+  test(`${theme}: Needs you is each ask's own card with one filled button, whose it is, one time, and the way to its chat`, async ({ page }) => {
     await open(page, theme);
     await mock("mock.ask", { bot: "friren", kind: "approval" });
+    await mock("mock.ask", { bot: "omh-tui", kind: "reply" });
     await mock("mock.ask", { bot: "default", kind: "interview" });
     await page.getByTestId("menu-needs").click();
     const rows = page.getByTestId("needs-row");
-    await expect(rows).toHaveCount(2);
-    const friren = rows.filter({ hasText: "Friren" });
-    await expect(friren.locator(".l1")).toHaveText("Run shell command");
-    expect(await friren.locator(".l1").evaluate((el) => getComputedStyle(el).fontSize)).toBe("17px");
-    await expect(friren.locator("code.act")).toHaveText("rm -rf build/");
-    // one time: since when it waits, and no "how long ago" beside it
-    await expect(friren.locator(".need-who")).toHaveText(/^Friren · .*Waiting since \d{2}:\d{2}$/);
-    await expect(friren.locator(".when")).toHaveCount(0);
-    // the kind is the amber of waiting for a person, a mark and not a button, named with a noun as the Approvals board tags a
-    // card (item 85i): a verb on a tag reads as a button
-    const tag = friren.locator(".tag");
-    await expect(tag).toHaveText("Approval");
-    expect(await tag.evaluate((el) => el.closest("button")?.getAttribute("data-testid"))).toBe("needs-open");
-    const warn = await page.evaluate(() => {
-      const d = document.createElement("span");
-      d.style.backgroundColor = "var(--warnbg)";
-      document.body.append(d);
-      const v = getComputedStyle(d).backgroundColor;
-      d.remove();
-      return v;
-    });
-    expect(await tag.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(warn);
-    // nothing is approved here: Look first is each card's one action, quiet
-    for (const r of await rows.all()) {
-      const ls = await looks(r.locator(".need-acts"));
-      expect(ls.map((l) => [l.text, l.filled])).toEqual([["Look first", false]]);
-      expect(ls[0].height).toBeGreaterThanOrEqual(34);
+    await expect(rows).toHaveCount(3);
+    const approval = rows.filter({ hasText: "Friren" }).getByTestId("card-approval");
+    const reply = rows.filter({ hasText: "Your order ships tomorrow." }).getByTestId("card-approval");
+    const interview = rows.filter({ hasText: "Hermes" }).getByTestId("card-interview");
+    await expect(approval.locator(".card-title")).toHaveText("Run a command on this Mac?");
+    expect(await approval.locator(".card-title").evaluate((el) => getComputedStyle(el).fontSize)).toBe("17px");
+    await expect(approval.locator("pre.card-cmd")).toHaveText("rm -rf build/");
+    // the face of who asks beside what is asked, and one time under it: since when it waits, and no "how long ago"
+    await expect(approval.locator(".card-head .ui-av")).toBeVisible();
+    await expect(approval.getByTestId("card-since")).toHaveText(/^Friren · Waiting since (?:Yesterday )?\d{2}:\d{2}$/);
+    // the card's own answers, one of them filled, and Open the chat is quiet: a coding agent's approval in its order, a reply in the
+    // team's, with the colour that means yes on what sends it
+    const [approve, send, submit] = [await looks(approval), await looks(reply), await looks(interview)];
+    expect(approve.filter((l) => l.fill).map((l) => [l.text, l.fill])).toEqual([["Approve", "black"]]);
+    expect(send.filter((l) => l.fill).map((l) => [l.text, l.fill])).toEqual([["Send it", "yes"]]);
+    expect(submit.filter((l) => l.fill).map((l) => [l.text, l.fill])).toEqual([["Submit", "black"]]);
+    for (const [name, card] of [["approval", approval], ["reply", reply], ["interview", interview]] as const) {
+      const way = card.getByTestId("needs-open");
+      await expect(way, name).toHaveText("Open the chat");
+      expect((await way.boundingBox())!.height, name).toBeGreaterThanOrEqual(34);
+      // at the right of the card's answers, where there is room
+      const [box, acts] = [(await way.boundingBox())!, (await card.locator(".card-acts").last().boundingBox())!];
+      expect(acts.x + acts.width - (box.x + box.width), name).toBeLessThanOrEqual(name === "reply" ? 48 : 1);
     }
-    await expect(page.getByTestId("needs-approve")).toHaveCount(0);
+    // nothing asked keeps the amber mark a row had: the card says what waits itself
+    await expect(rows.locator(".tag")).toHaveCount(0);
     await shot(page.getByTestId("page-needs"), theme, "needs-you");
-    // a press anywhere on the card opens its ask, as the row did
-    const box = (await friren.boundingBox())!;
-    await page.mouse.click(box.x + box.width - 24, box.y + box.height - 12);
+    await needsStill(page);
+    await approval.getByTestId("needs-open").click();
     await chatOpen(page, "friren");
     await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeFocused();
   });
@@ -339,11 +358,11 @@ for (const theme of THEMES) {
     await expect(rows).toHaveCount(2);
     const plain = rows.filter({ hasText: "git status --short" });
     const risky = rows.filter({ hasText: "rm -rf build/" });
-    expect((await looks(plain)).map((l) => [l.text, l.filled])).toEqual([
-      ["Approve", true],
-      ["Look first", false],
+    expect((await looks(plain)).map((l) => [l.text, l.fill])).toEqual([
+      ["Approve", "black"],
+      ["Look first", null],
     ]);
-    expect((await looks(risky)).map((l) => [l.text, l.filled])).toEqual([["Look first", false]]);
+    expect((await looks(risky)).map((l) => [l.text, l.fill])).toEqual([["Look first", null]]);
     for (const l of [...(await looks(plain)), ...(await looks(risky))]) expect(l.height).toBeGreaterThanOrEqual(34);
     expect(await plain.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
     await shot(page.getByTestId("home-needs"), theme, "home-needs");

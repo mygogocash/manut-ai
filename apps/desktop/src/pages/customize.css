@@ -210,9 +210,9 @@
   border-left: 1px solid var(--line);
 }
 /* A narrow window, as the canvas's Layout board says (BrandLayout, "Under 920"): the facts and the routines wrap when the
-   main column is under 440 + 340, which with the 196px menu is a window under 976. The facts keep their own height, the
+   main column is under 440 + 340, which with the 260px menu is a window under 1040. The facts keep their own height, the
    routines follow with their edge moved to the top, and nothing is stretched to fill a strip (item 85i, finding 20). */
-@media (max-width: 975px) {
+@media (max-width: 1039px) {
   .brain {
     align-content: flex-start;
   }

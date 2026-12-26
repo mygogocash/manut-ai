@@ -17,12 +17,12 @@ export function chatResume(bot = "kami"): string {
   return JSON.stringify({ v: 1, at: Date.now(), bot, view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {}, sessions: [] });
 }
 
-/** `bot`'s main chat fills the main column. The menu marks My team (Manut, for the lead's own chat, since item 323) only
- *  once the member list has answered and a member's main chat (not a thread) is open, and the chat's header names the
- *  member. Together they say what the bot row's aria-current="true" said before the menu replaced the rows. `name` is the
- *  member's name as the header shows it, for a spec that renamed it. */
+/** `bot`'s main chat fills the main column. The menu marks the member's row (Manut's, for the lead's own chat; My team's
+ *  heading, for a member the menu does not list; item 381a) only once the member list has answered and a member's main chat
+ *  (not a thread) is open, and the chat's header names the member. `name` is the member's name as the header shows it, for a
+ *  spec that renamed it. */
 export async function chatOpen(page: Page, bot = "kami", name = MEMBERS[bot] ?? bot): Promise<void> {
-  await expect(page.locator('[data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]')).toHaveCount(1);
+  await expect(page.locator(`[data-testid="menu-member-${bot}"][aria-current="page"], [data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]`)).toHaveCount(1);
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText(name);
 }
 
@@ -79,19 +79,20 @@ export async function codeTab(page: Page, tab: "lanes" | "terminals" | "phones" 
   await expect(page.getByTestId(`dev-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
 }
 
-/** A page of the sidebar's More (item 323): Artifacts and Customize were rows of their own before, and Activity and
- *  Automations were reached through History and Customize. More's button opens its menu, and the entry its page. */
-export async function openMore(page: Page, entry: "artifacts" | "customize" | "activity" | "automations" | "machines"): Promise<void> {
+/** A page of the sidebar's More (item 323): Customize was a row of its own before, and Activity and Automations were reached through
+ *  History and Customize. More's button opens its menu, and the entry its page. Library, which was in it as Artifacts, has a row of
+ *  its own since item 381b (`openMenuPage`). */
+export async function openMore(page: Page, entry: "customize" | "activity" | "automations" | "machines"): Promise<void> {
   // the Settings window stands over the sidebar, which a press cannot reach through its scrim (item 326)
   await leaveSettings(page);
   await page.getByTestId("menu-more").click();
   await page.getByTestId(`menu-${entry}`).click();
 }
 
-/** A page the old side menu had a row for (`new`, `needs`, `team`, `code`, `artifacts`, `customize`, `history`), reached as
- *  the sidebar reaches it since item 323: its own row, More's entry, or Search's Go to for History. */
+/** A page the old side menu had a row for (`new`, `needs`, `team`, `code`, `artifacts`, which is Library, `customize`, `history`),
+ *  reached as the sidebar reaches it since item 323: its own row, More's entry, or Search's Go to for History. */
 export async function openMenuPage(page: Page, row: string): Promise<void> {
-  if (row === "artifacts" || row === "customize") await openMore(page, row);
+  if (row === "customize") await openMore(page, row);
   else if (row === "history") await openHistory(page);
   else {
     await leaveSettings(page);
@@ -175,11 +176,20 @@ export async function openThread(page: Page, title: string | RegExp): Promise<vo
   await page.getByTestId("history-row").filter({ hasText: title }).click();
 }
 
-/** Open an ask from the Needs you page, which replaced the sidebar's Needs strip: its row, like the strip's item,
- *  opens the chat with the card scrolled into view and focused. The page lists the newest ask first, where the strip
- *  listed the oldest first, so `nth` counts from the newest. */
+/** Needs you takes no press on a card in the moment after it came or moved (pages/needsHooks.ts `useStillCards`), so a test presses there as
+ *  a person does, once the cards have stopped. */
+export async function needsStill(page: Page): Promise<void> {
+  const needs = page.getByTestId("page-needs");
+  await expect(needs.locator("li[data-ask]").first()).toBeVisible();
+  await expect(needs.locator("li[data-moved]")).toHaveCount(0);
+}
+
+/** Open an ask's chat from the Needs you page, which replaced the sidebar's Needs strip: its card's Open the chat (item 380d), like the
+ *  strip's item, opens the chat with the card scrolled into view and focused. The page lists the oldest ask first, as the strip did, so
+ *  `nth` counts from the oldest. */
 export async function openNeed(page: Page, nth = 0): Promise<void> {
   await leaveSettings(page);
   await page.getByTestId("menu-needs").click();
-  await page.getByTestId("needs-row").nth(nth).click();
+  await needsStill(page);
+  await page.getByTestId("needs-open").nth(nth).click();
 }

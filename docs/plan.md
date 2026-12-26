@@ -803,6 +803,35 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | done. Merged 22 Dec (#1221) | 287b. Command option allow-lists for `grep`, `rg`, `ag`, `sort`, `jq`, `yq` and higher-level commands (left by 287). Lane C. Size M | 287 | Opus |
 | done. Merged 23 Dec (#1278) | 293c. Extend "Move it out" to Go, `.env` and JSON files (and multiple keys at once), and pass kept secrets to non-preview commands (left by 293b). Lane C. Size M | 293b | Opus |
 | done. Merged 23 Dec (#1283) | 300e. Clean up remaining old sample ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, API/packages tests and Rust fixtures (left by 300d). Lane G. Size M | 300d | Sonnet |
+| started `feat/380a-plain-words` | 380a. Team first, step 1 (`docs/design/team-first/README.md`; the owner, 25 Dec, `docs/decisions/2026-12-25-team-first.md`): plain words on the approval card, Home and a member's page. 24 strings in four languages stop saying thread, agent or conversation (#1303). Size S | | Opus |
+| started `feat/380b-approval-card` | 380b. The approval card as approved on 4 Dec: the message in the reading face, three buttons with the act named (Send it, Post it, Pay ฿1,480.00), a menu for the rest, and "Read it all" while any of it is hidden. Coding agents' cards stay as they are. Size M | 380a | Opus |
+| started `feat/380c-yes-colour` | 380c. The colour that means yes: a Mangosteen token, light and dark, used only by the button that sends, posts or pays. Size S | 380b | Opus |
+| started `feat/380d-answer-in-place` | 380d. Needs you shows the whole approval card and answers in place, so nobody approves unread (replaces a rule of #1152) (#1310). Size M | 380b, 381a | Opus |
+| later | 380e. An ask that is waiting while the app's language changes is worded again, all of its lines together; today it keeps the lines it arrived with (a review comment on #1304). Size S | 380b | Sonnet |
+| started `feat/381a-team-rows` | 381a. Team first, step 2 (`docs/design/team-first/README.md`): Manut and each member as rows in the side menu, with a face, a name, a time and the live line My team already works out; Characters joins the list and My team opens from its heading (#1308). Size M | | Opus |
+| started `feat/381b-library-width` | 381b. Artifacts moves up in the side menu as Library, with a filter for each person, and the menu's default width goes from 196 px to 260 px (#1309). Size S | 381a | Opus |
+| later | 381c. Library as the canvas draws it: a card with a picture for each item, in place of the rows, and one box, "Find something", over all of it. Size M | 381b | Sonnet |
+| next | 382a. Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is known. Size M | 381a | Opus |
+| next | 382b. One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person chose). Size M | 382a | Opus |
+| next | 382c. Needs you, then At work now, under Home's box: a row for each member at work, what they are doing this moment, and Watch. Home's own Approve goes, so nobody approves a long reply that is partly out of sight. Size M | 382a | Sonnet |
+| next | 382d. The quiet parts of the box: the connection line hidden while all is well, "Any AI" with no maker's mark, and the Ask setting in grey. Size S | 380c, 382b | Sonnet |
+| next | 383a. Team first, step 4 (`docs/design/team-first/README.md`): the contract by which Manut gives out work, an owner-only route that reads the owner's own words into a known kind of job or says it could not tell; behind a switch, off. A month of the books is left out until the owner has answered about the first spreadsheet. Size L | 381a | Opus |
+| next | 383b. Starting that job through `runWorker`, once for each press of Send, under the workspace's cap, the switches and every pause. Size M | 383a | Opus |
+| next | 383c. In the chat: "Manut gave this to Nam", a way to stop, plain words for each refusal, a chat for each request, and room for more than 50 chats first. Size M | 383b | Opus |
+| next | 383d. One card for up to three replies that one member prepared together for different customers, each shown whole and settled by itself. Size M | 380b, 383c | Opus |
+| next | 383e. Manut may suggest a job, one at a time, and waits for the person's word. Size M | 383c | Opus |
+| next | 384a. Team first, step 5 (`docs/design/team-first/README.md`, "The desk"): a member's desk beside the chat, grown from the job page: the page in hand, what they just found, the steps, and Stop. Size L | 382c, the owner's look at the desk | Opus |
+| next | 384b. A worker reports each step of a live job as it starts and ends, and the desktop reads them; today a run is one line. Contract first. Size L | 383b | Opus |
+| next | 384c. The page a member is on and the line they used, for a reply's message, its facts and its draft, from what the worker reports. Size M | 384a, 384b | Opus |
+| next | 384d. Around the desk: questions to press, results beside the chat, and true words for what is typed while a member works. Size M | 384a | Sonnet |
+| started `feat/385a-team-mail` | 385a. Team first, step 6 (`docs/design/team-first/README.md`, "OpenBot"): messages between members, lifted with their tests from OpenBot's last Apache-2.0 copy (`a6fe240209e5`, nothing newer) into `packages/team-mail`, with storage behind a port, a workspace on every message and a limit on talk with no person in between. No service behind it yet. Size L | | Opus |
+| next | 385b. One member asks another on the live service, under the powers of the one asked; a member's message never counts as the owner's yes. Size L | 384b, 385a | Opus |
+| next | 385c. The line that one member asked another, in the chat and on the desk, opening what was said. Size M | 384a, 385b | Sonnet |
+| next | 385d. Several members on one job, where one part can wait for another, shown as rows on one desk. Size L | 385b, 385c | Opus |
+| next | 386a. Team first, step 7 (`docs/design/team-first/README.md`): a page for each member with what they may do, as sentences. Size M | 381a | Sonnet |
+| next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
+| next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
+| next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
 
 ## Queue for cloud routines
 

@@ -17,7 +17,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@manut/agent-prompts": "workspace:*",
     "@manut/approval-core": "workspace:*",
+    "@manut/character-agents": "workspace:*",
+    "@manut/chat-markdown": "workspace:*",
     "@manut/code-editor": "workspace:*",
     "@manut/faces": "workspace:*",
     "@manut/format": "workspace:*",

@@ -1,10 +1,10 @@
 // Several shops (docs/several-shops.md), against the mock bridge. The workspace's name at the top of the sidebar opens the
 // switcher (item 323): a person in one shop sees it ticked alone before New workspace…, and the account menu opens
 // Settings; in two, the switcher lists them, the owned one first with a tick, and choosing one shows it; asks from both
-// shops wait in one Needs you, newest first, each naming its shop, and a helper's ask that only the owner may decide
+// shops wait in one Needs you, oldest first, each naming its shop, and a helper's ask that only the owner may decide
 // offers Ask <owner>, which passes it on with a note.
 import { expect, test } from "@playwright/test";
-import { chatOpen, startDone, settingsFromMenu } from "./start";
+import { chatOpen, needsStill, startDone, settingsFromMenu } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -138,11 +138,12 @@ test("asks from both shops wait in one Needs you, each naming its shop, and a he
   await page.getByTestId("menu-needs").click();
   const rows = page.getByTestId("needs-row");
   await expect(rows).toHaveCount(2);
-  // newest first, each naming its shop
-  await expect(rows.nth(0)).toContainText("Noi Photography");
-  await expect(rows.nth(0)).toContainText("NP-118");
-  await expect(rows.nth(1)).toContainText("Northlight Studio");
-  await rows.nth(0).getByTestId("needs-open").click();
+  // the oldest first, each naming its shop
+  await expect(rows.nth(0).getByTestId("card-since")).toContainText("Northlight Studio");
+  await expect(rows.nth(1).getByTestId("card-since")).toContainText("Noi Photography");
+  await expect(rows.nth(1)).toContainText("NP-118");
+  await needsStill(page);
+  await rows.nth(1).getByTestId("needs-open").click();
   const card = page.getByTestId("card-approval").filter({ hasText: "NP-118" });
   await expect(card.getByTestId("card-shop")).toHaveText("Noi Photography");
   await expect(card.getByTestId("card-only")).toHaveText("Only Noi can approve money");

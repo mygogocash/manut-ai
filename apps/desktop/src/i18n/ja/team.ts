@@ -45,6 +45,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.s.offline": "未接続",
   "team.s.checking": "確認中…",
   "team.s.free": "待機中",
+  "team.s.unread": "確認できません",
   "team.s.joined": "参加したばかり",
   "team.join": "、",
   "team.offline.last": "オフラインです。最後に分かっているチームの状態を表示しています。",

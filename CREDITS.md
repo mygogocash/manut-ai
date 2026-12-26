@@ -16,6 +16,7 @@ Manut AI is built on other people's good work. This file names every project we 
 | `packages/notify-rules` | What the app may show outside its window: notifications, buttons, quiet hours, hidden details, the Dock badge | Written for Manut AI |
 | `packages/promptpay` | PromptPay QR payloads for manual payments | dtinth/promptpay-qr's format and test vectors |
 | `packages/remote-channel` | A paired phone's channel to the Mac through the relay: pairing, an encrypted session, the one-use challenge a passkey signs for one Allow | GoSpark's pairing proof and decision challenges with their tests; WebAuthn Level 3's test vectors |
+| `packages/team-mail` | The mail between a team's members: a queue for each, a message worked on once, and an answer that goes back by itself when the work is done | OpenBot's mailbox at `a6fe2402`, with its tests (below) |
 | `packages/ui-kit` | Design tokens and component classes | The design canvas (`app.css`, `tokens.json`) |
 | `docs/pilot-api.md` | The contract between `apps/api` and `apps/web` | |
 
@@ -378,3 +379,12 @@ changed; and the parts of `seatbelt.rs` that build the write rules (each root a 
 root folder, excluded subpaths as both a literal and a subpath, the refusal of a root reached through a link, the
 top-level aliases, the fcntl deny and the full-network section), rewritten without Codex's policy types, proxy or globs.
 Codex's licence and `NOTICE` are in `apps/desktop/THIRD_PARTY_NOTICES.md`, and each changed file says it was changed.
+
+Item 385a (the team's mail, `packages/team-mail`) starts from OpenBot (Apache-2.0, Copyright 2026 Norbert Bodziony,
+`openbot-hub/openbot` at `a6fe240209e58ffe5a5fc749d61f306a7218c326`, v0.1.11 of 20 Aug 2026, read on 25 Dec 2026 and
+never run): its mailbox (`src/backend/mailbox-store.ts`), the relay of a finished helper's answer to whoever asked
+(`#relayAgentResult` and the end of a turn in `src/backend/agent-service.ts`), and their tests, which keep their names
+in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with a workspace on every message, a limit
+on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
+reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
+and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.

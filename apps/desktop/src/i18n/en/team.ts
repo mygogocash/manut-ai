@@ -45,6 +45,7 @@ export const team = {
   "team.s.offline": "Not connected",
   "team.s.checking": "Checking…",
   "team.s.free": "Free",
+  "team.s.unread": "Couldn't check",
   "team.s.joined": "Just joined",
   "team.join": ", ",
   "team.offline.last": "Offline. Showing the team as it was last known.",

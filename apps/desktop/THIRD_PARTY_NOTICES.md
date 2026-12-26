@@ -976,6 +976,26 @@ Copyright (c) 2023-2025 The Ratatui Developers
 
 Nothing derived from Ratatui is taken here.
 
+## The team's mail (item 385a)
+
+`packages/team-mail` passes messages between the members of a team. Nothing in the app uses it yet.
+
+### OpenBot (openbot-hub/openbot)
+
+Source: <https://github.com/openbot-hub/openbot> at `a6fe240209e58ffe5a5fc749d61f306a7218c326` (v0.1.11):
+`src/backend/mailbox-store.ts`, the relay of a helper's answer in `src/backend/agent-service.ts`, and the tests of
+both, rewritten in `packages/team-mail`. `src/mail.ts` there says what changed. Under the Apache License, Version 2.0,
+reproduced in full under Android notification tones above. OpenBot's `NOTICE` file, carried as Section 4(d) asks:
+
+```
+OpenBot
+Copyright 2026 Norbert Bodziony
+
+This product includes software developed by Norbert Bodziony.
+```
+
+The rest of that file is about Blobatar, which draws OpenBot's faces. Nothing of it is taken here.
+
 ## Rust crates
 
 The desktop app's Rust side (`src-tauri/Cargo.toml`) links the crates the Cargo lockfile lists, each under its own

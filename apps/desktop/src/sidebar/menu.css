@@ -6,8 +6,7 @@
    otherwise lend the menu; each such line says so. The canvas's short token names map onto the desktop's (src/theme/tokens.css):
    --mut is --aui-muted. Lines that are the desktop's own rather than the canvas's say so.
 
-   The menu's width stays the window grid's 196px (--side-w, which the person can drag wider): the redesign draws 220px, and
-   every panel's measure is taken against the grid's column, so that change is the layout's to make, not the menu's. */
+   The menu's width tracks the window grid's --side-w (default 260px, draggable 176px to 360px). */
 
 .sb {
   /* The canvas's root type (.r): the desktop's body text is 13px, and the canvas's screens are 14px. */
@@ -21,7 +20,7 @@
   gap: 2px;
   padding: 10px 8px;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line-soft);
   /* The desktop's own: only the chats scroll, and a window too short for the links and the foot scrolls the whole menu
      instead of cutting off the account row. */
   overflow-y: auto;
@@ -163,6 +162,9 @@
 .sb .nav[aria-current="page"] {
   font-weight: 500;
 }
+.sb .nav[data-testid="menu-new"] {
+  font-weight: 500;
+}
 .sb .nav-t {
   min-width: 0;
   overflow: hidden;
@@ -207,8 +209,10 @@
 /* A group's heading (Today, Yesterday, This week, Earlier; Pinned, Working, Done for now): quiet 12px. */
 .sb .sb-h {
   flex: none;
-  padding: 12px 10px 4px;
+  padding: 14px 10px 4px;
   font-size: var(--fs-12);
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--aui-muted);
 }
 .sb .sb-recent {
@@ -308,8 +312,9 @@
 /* No chat yet: one quiet line where the list would be. */
 .sb .sb-none {
   margin: 0;
-  padding: 12px 10px;
-  font-size: var(--fs-13);
+  padding: 4px 10px 12px;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
   color: var(--aui-muted);
 }
 /* More chats: a quiet button at the list's end, which the list also presses when its end scrolls into view. */
@@ -335,7 +340,8 @@
   flex-direction: column;
   gap: 2px;
   flex: none;
-  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
 }
 /* Which runtime the app runs on (ModeLine.tsx): quiet, small and muted, so it reads as a fact, not a control. */
 .sb .sb-mode {

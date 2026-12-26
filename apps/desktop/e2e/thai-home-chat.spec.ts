@@ -30,13 +30,14 @@ test.use({
   },
 });
 
-async function openPracticeHome(page: Page, opts: { theme?: "light" | "dark"; aiChoice?: { runtime: string; provider: string } } = {}) {
+async function openPracticeHome(page: Page, opts: { theme?: "light" | "dark"; lang?: string; aiChoice?: { runtime: string; provider: string } } = {}) {
   await page.addInitScript(
-    ({ theme, aiChoice }) => {
+    ({ theme, lang, aiChoice }) => {
       (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
       localStorage.removeItem("manut.resume");
       localStorage.setItem("manut.shop", JSON.stringify({ person: "มะลิ", shop: "ร้านบ้านมะลิ", kind: "food" }));
       if (theme) localStorage.setItem("manut.theme", theme);
+      if (lang) localStorage.setItem("manut.lang", lang);
       if (aiChoice) localStorage.setItem("manut.buddy.ai", JSON.stringify(aiChoice));
       else localStorage.removeItem("manut.buddy.ai");
     },
@@ -173,7 +174,7 @@ async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: num
 test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () => {
   test("shows Thai destinations, visible current shop, Code, SR landmarks, and preserves Thai draft across resize and view switch", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
-    await openPracticeHome(page, { theme: "light" });
+    await openPracticeHome(page, { theme: "light", lang: "th" });
 
     const surface = page.getByTestId("home-chat-surface");
     await expect(surface).toBeVisible();
@@ -186,7 +187,7 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
     await expect(page.getByTestId("dest-chat")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("dest-jobs")).toContainText("งาน");
     await expect(page.getByTestId("dest-results")).toContainText("ผลงาน");
-    await expect(page.getByTestId("dest-code")).toHaveText("Code");
+    await expect(page.getByTestId("dest-code")).toHaveText("โค้ด");
 
     if (SHOT_PATH) {
       mkdirSync(dirname(SHOT_PATH), { recursive: true });
@@ -210,6 +211,17 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
     await homeOpen(page);
     // Unsent Thai text moved cleanly into Home Drafts when leaving Home so nothing is lost.
     await expect(page.getByTestId("home-drafts")).toContainText("ช่วยเตรียมสรุปออเดอร์ลูกค้าประจำวันนี้");
+  });
+
+  test("shows English destination labels without leaking Thai words in English locale", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await openPracticeHome(page, { theme: "light", lang: "en" });
+    await expect(page.getByTestId("dest-chat")).toHaveText("Chat");
+    await expect(page.getByTestId("dest-jobs")).toContainText("Jobs");
+    await expect(page.getByTestId("dest-results")).toContainText("Results");
+    await expect(page.getByTestId("dest-code")).toHaveText("Code");
+    const navText = await page.getByTestId("home-destinations").innerText();
+    expect(navText).not.toMatch(/แชต|งาน|ผลงาน/);
   });
 
   test("handles Thai input at 200% zoom cleanly in both light and dark themes", async ({ page }) => {

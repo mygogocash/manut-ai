@@ -6,7 +6,7 @@ import type { AgentInfo } from "../../sessions/agents";
 import type { BuddyChatInput, BuddyHost, ChatEvent } from "../../sessions/host";
 
 export class StandInBuddyHost implements BuddyHost {
-  readonly starts: { id: number; agent: string; prompt: string; mode?: string }[] = [];
+  readonly starts: { id: number; agent: string; prompt: string; mode?: string; disallowedMcp?: readonly string[] }[] = [];
   readonly inputs: { id: number; input: BuddyChatInput }[] = [];
   readonly closed: number[] = [];
   /** The files the runtime handed over to keep, with the path each was given (the shell's `buddy_file_save`). */
@@ -29,11 +29,11 @@ export class StandInBuddyHost implements BuddyHost {
   /** Why the shell refuses a Bypass start, when a test stands in for one (item 356: a call from another window). */
   refuseBypass: string | null = null;
 
-  async buddyStart(agent: string, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string): Promise<number> {
+  async buddyStart(agent: string, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string, disallowedMcp?: readonly string[]): Promise<number> {
     if (!this.installed.includes(agent)) throw new Error(`${agent} is not installed (no \`${agent}\` found)`);
     if (mode === "bypassPermissions" && this.refuseBypass) throw new Error(this.refuseBypass);
     const id = ++this.next;
-    this.starts.push({ id, agent, prompt, ...(mode ? { mode } : {}) });
+    this.starts.push({ id, agent, prompt, ...(mode ? { mode } : {}), ...(disallowedMcp && disallowedMcp.length > 0 ? { disallowedMcp: [...disallowedMcp] } : {}) });
     this.sinks.set(id, onEvent);
     return id;
   }

@@ -5,7 +5,7 @@
 // command changes what. Below the lists, where else the same settings reach: lanes, added accounts and the ACP agents
 // (docs/code-editor.md, "MCP servers and skills").
 //
-// Install skills from a link (item 84) sits below the lists, behind Settings › Artifacts › Allow sharing skills by link
+// Install skills from a link (item 84) sits below the lists, behind Settings › Library › Allow sharing skills by link
 // (InstallSkills.tsx).
 //
 // `McpSkillsView` draws a given state so a test can draw each one; `McpSkillsPage` asks the shell and keeps the project.

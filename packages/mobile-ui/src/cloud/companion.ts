@@ -21,7 +21,7 @@ export type WebAnswer = { status: number; body: unknown };
 export interface CompanionApi {
   companion(shop: string): Promise<WebAnswer>;
   thread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
-  send(input: { shop: string; text: string; file?: { name: string; text: string } }): Promise<WebAnswer>;
+  send(input: { shop: string; text: string; file?: { name: string; text: string }; characterId?: string }): Promise<WebAnswer>;
   /// Absent where the host wants a refused session handed back to its own account check instead (the phone, item 341e).
   reopen?(): Promise<unknown>;
 }
@@ -251,8 +251,16 @@ export async function readCanSendWhy(api: CompanionApi, shop: string): Promise<R
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager & { answer: CompanionMessage | null; ended?: CompanionRefusal }>> {
-  let read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
+export async function sendToCompanion(
+  api: CompanionApi,
+  shop: string,
+  text: string,
+  pager: Pager,
+  file?: { name: string; text: string },
+  characterId?: string,
+): Promise<Read<Pager & { answer: CompanionMessage | null; ended?: CompanionRefusal }>> {
+  const payload = { shop, text, ...(file ? { file } : {}), ...(characterId ? { characterId } : {}) };
+  let read = await ask(() => api.send(payload));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
   if (!read.ok && read.why === "session_ended" && api.reopen) {
@@ -261,7 +269,7 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
     } catch {
       return { ok: false, why: "offline" };
     }
-    read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
+    read = await ask(() => api.send(payload));
   }
   if (!read.ok) {
     // A 200 whose receipt could not be read as an object (e.g. JSON null) or a failed commit after the model answered

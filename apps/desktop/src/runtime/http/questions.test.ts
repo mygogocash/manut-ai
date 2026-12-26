@@ -142,9 +142,9 @@ describe("asking the questions", () => {
     await settle();
     // a person in one shop is not told which shop it is
     expect(asking(events)).toEqual([
-      { event: "clarify.request", bot: "buddy", request_id: Q1, question: "What do you sell, in a few words?" },
-      { event: "clarify.request", bot: "buddy", request_id: Q2, question: "When are you open?" },
-      { event: "clarify.request", bot: "buddy", request_id: Q3, question: "Do you ship, and what does it cost?" },
+      { event: "clarify.request", bot: "buddy", request_id: Q1, question: "What do you sell, in a few words?", shop_id: SHOP_A.id },
+      { event: "clarify.request", bot: "buddy", request_id: Q2, question: "When are you open?", shop_id: SHOP_A.id },
+      { event: "clarify.request", bot: "buddy", request_id: Q3, question: "Do you ship, and what does it cost?", shop_id: SHOP_A.id },
     ]);
   });
 
@@ -177,6 +177,8 @@ describe("asking the questions", () => {
       [Q3, "For Northlight Studio: Do you ship, and what does it cost?"],
       [questionRef(SHOP_C.id, "q1"), `For Baan Suk: ${NAME}`],
     ]);
+    // each says which workspace it is about, so a page of one team never counts the other's (item 381a)
+    expect(asking(events).map((e) => e.shop_id)).toEqual([SHOP_A.id, SHOP_A.id, SHOP_A.id, SHOP_C.id]);
     // two shops' q1 never share an id
     expect(new Set(asking(events).map((e) => e.request_id)).size).toBe(4);
     // a shop the person only helps at has none, and its session is never asked: a helper's session reads none
@@ -480,7 +482,7 @@ describe("when a question is no longer asked", () => {
     shops.work[SHOP_A.id].questions.push({ id: "q4", text: "Is there anything else Buddy should know?" });
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
-    expect(asking(events)).toEqual([{ event: "clarify.request", bot: "buddy", request_id: questionRef(SHOP_A.id, "q4"), question: "Is there anything else Buddy should know?" }]);
+    expect(asking(events)).toEqual([{ event: "clarify.request", bot: "buddy", request_id: questionRef(SHOP_A.id, "q4"), question: "Is there anything else Buddy should know?", shop_id: SHOP_A.id }]);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
     expect(asking(events)).toHaveLength(1);

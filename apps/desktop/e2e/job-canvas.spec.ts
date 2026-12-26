@@ -194,6 +194,26 @@ test("a narrow window shows the canvas over the chat, full width, closed by its 
   await expect(page.getByTestId("draft-card")).toBeFocused();
 });
 
+// Item 381b: the side menu starts at 260px, the widest that leaves the smallest window (900px, tauri.conf.json) room for the chat and a
+// result at their least, 320px each. A menu dragged wider than that has the result over the chat instead, as any narrow room does.
+test("in the smallest window a result opens beside the chat with the menu as it starts, and over it with a wider one", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await pimChat(page);
+  const wide = (id: string) => page.getByTestId(id).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await expect.poll(() => wide("sidebar")).toBe(260);
+  await page.getByTestId("draft-card").click();
+  await expect(page.getByTestId("canvas-divider")).toBeVisible();
+  await expect(page.getByTestId("canvas")).not.toHaveAttribute("data-over");
+  await expect.poll(() => wide("canvas")).toBe(320);
+  await expect(page.getByTestId("composer").first()).toBeVisible();
+
+  await page.evaluate(() => localStorage.setItem("manut.side.width", "300"));
+  await pimChat(page);
+  await expect.poll(() => wide("sidebar")).toBe(300);
+  await page.getByTestId("draft-card").click();
+  await expect(page.getByTestId("canvas")).toHaveAttribute("data-over", "true");
+});
+
 /** Opens a job from History without loading the page again, so what Practice changed this session stays. */
 async function reopenJob(page: Page, title: string) {
   await openHistory(page);
@@ -227,7 +247,7 @@ test("a failed job offers Try this step again and Skip, and its retried send ask
   await page.getByTestId("member-message").click();
   const card = page.getByTestId("timeline").getByTestId("card-approval").filter({ hasText: "Send again: Deposit reminder to Kla" });
   await expect(card).toHaveCount(1);
-  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await card.getByRole("button", { name: "Send it", exact: true }).click();
   await reopenJob(page, "Deposit reminder to Kla");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
   await expect(page.getByTestId("job-recipients")).toContainText("Delivered");

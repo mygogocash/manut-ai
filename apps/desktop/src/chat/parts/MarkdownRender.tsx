@@ -1,6 +1,8 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { highlightCode, highlightCodeSync, type HighlightToken } from "@manut/code-editor/highlight";
+import { t } from "../../i18n";
 import { MentionLink, useMentions } from "./Mention";
 import { remarkMentions } from "./remarkMentions";
 import { isBare, LinkChip } from "./LinkChip";
@@ -32,6 +34,72 @@ function fenceOf(node: unknown): string | null {
   return lang ? lang.slice("language-".length) : null;
 }
 
+/** ChatGPT/Claude-style code block card with language label, wrap toggle, persistent copy action, and lazy syntax highlighting. */
+function CodeCardBlock({ lang, code, children, preProps }: { lang: string | null; code: string; children: ReactNode; preProps: Record<string, unknown> }) {
+  const [wrapped, setWrapped] = useState(true);
+  const [tokens, setTokens] = useState<readonly HighlightToken[] | null>(() => highlightCodeSync(code, lang));
+
+  useEffect(() => {
+    const sync = highlightCodeSync(code, lang);
+    if (sync) {
+      setTokens(sync);
+      return;
+    }
+    if (!lang) {
+      setTokens(null);
+      return;
+    }
+    let alive = true;
+    void highlightCode(code, lang)
+      .then((res) => {
+        if (alive) setTokens(res);
+      })
+      .catch(() => {
+        if (alive) setTokens(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [code, lang]);
+
+  return (
+    <div className={wrapped ? "md-pre md-code-card wrap" : "md-pre md-code-card"} data-lang={lang ?? "plain"}>
+      <div className="md-code-head">
+        <span className="md-code-lang">{lang ? lang.toLowerCase() : t("copy.code")}</span>
+        <div className="md-code-acts">
+          <button
+            type="button"
+            className="md-code-toggle"
+            aria-pressed={wrapped}
+            onClick={() => setWrapped((w) => !w)}
+            data-testid="code-wrap-toggle"
+          >
+            {t(wrapped ? "copy.unwrap" : "copy.wrap")}
+          </button>
+          <CopyButton className="md-pre-copy" words text={() => code} testId="copy-code" />
+        </div>
+      </div>
+      <pre {...preProps}>
+        {tokens ? (
+          <code>
+            {tokens.map((tok, i) =>
+              tok.role ? (
+                <span key={i} className={`hl-${tok.role}`}>
+                  {tok.text}
+                </span>
+              ) : (
+                <Fragment key={i}>{tok.text}</Fragment>
+              ),
+            )}
+          </code>
+        ) : (
+          children
+        )}
+      </pre>
+    </div>
+  );
+}
+
 /** The renderer behind `Markdown` (Markdown.tsx), in its own chunk with react-markdown and remark-gfm.
  *  Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. `drawingsBy`: a finished
  *  answer in a chat's timeline, whose html and svg blocks offer Show drawing by that member or agent (src/chat/drawing/);
@@ -60,18 +128,19 @@ export const MarkdownRender = memo(function MarkdownRender({ text, drawingsBy }:
           const bot = (p as Record<string, unknown>)["data-mention"];
           return typeof bot === "string" ? <MentionLink bot={bot}>{p.children}</MentionLink> : <span {...p} />;
         },
-        // a code block: its own copy control in the corner, shown on hover; an html or svg one in a finished answer also
-        // offers Show drawing under it
+        // a code block: a rounded card with language label, wrap toggle, persistent copy button, and lazy syntax highlight;
+        // an html or svg one in a finished answer also offers Show drawing under it
         pre: ({ node, children, ...p }) => {
+          const lang = fenceOf(node);
+          const code = textOf(children).replace(/\n$/, "");
           const block = (
-            <div className="md-pre">
-              <pre {...p}>{children}</pre>
-              <CopyButton className="md-pre-copy" text={() => textOf(children).replace(/\n$/, "")} testId="copy-code" />
-            </div>
+            <CodeCardBlock lang={lang} code={code} preProps={p}>
+              {children}
+            </CodeCardBlock>
           );
           if (!drawingsBy || !drawableFence(fenceOf(node))) return block;
           return (
-            <DrawableCode code={textOf(children).replace(/\n$/, "")} by={drawingsBy}>
+            <DrawableCode code={code} by={drawingsBy}>
               {block}
             </DrawableCode>
           );

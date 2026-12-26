@@ -151,8 +151,9 @@ export type BuddyChatInput =
 export interface BuddyHost {
   agents(): Promise<AgentInfo[]>;
   /** `mode`: `bypassPermissions` to start in Bypass (item 356), which the shell takes from the main window alone
-   *  (`buddy_chat::bypass_at_start`); none for Ask, as every other start. */
-  buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string): Promise<number>;
+   *  (`buddy_chat::bypass_at_start`); none for Ask, as every other start. `disallowedMcp`: validated MCP server names
+   *  to deny for the active character (`--disallowedTools mcp__<server> mcp__<server>__*`). */
+  buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string, disallowedMcp?: readonly string[]): Promise<number>;
   buddyInput(id: number, input: BuddyChatInput): Promise<void>;
   buddyClose(id: number): Promise<void>;
   /** Stop every one of Buddy's chats, those a page before this one started included. */

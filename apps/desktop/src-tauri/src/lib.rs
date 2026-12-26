@@ -14,6 +14,7 @@ mod app_store;
 mod appimage;
 mod ask_tool;
 mod buddy_chat;
+mod characters;
 mod claude_usage;
 mod terminal_status;
 mod credits;
@@ -2496,14 +2497,23 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// in Bypass (item 356), only when the call came from the main window, checked here in the handler
 /// (`buddy_chat::bypass_at_start`); a second window, the outpost or any other webview is refused with the reason.
 #[tauri::command]
-async fn buddy_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, prompt: String, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn buddy_start(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    agent: String,
+    prompt: String,
+    mode: Option<String>,
+    disallowed_mcp: Option<Vec<String>>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let bypass = buddy_bypass_from(webview.label(), mode.as_deref())?;
     let buddy = shell.buddy.clone();
+    let denied = disallowed_mcp.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let account_env = accounts::session_env_for(&home, &agent, None);
         accounts::prepare(&home, &agent, &account_env);
-        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, bypass, move |out| {
+        buddy_chat::start_with_denied(&buddy, &home, &agent, &prompt, &account_env, bypass, &denied, move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -3778,6 +3788,38 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[tauri::command]
+async fn characters_list(webview: tauri::Webview, shop: String) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::list(&user_home()?, &shop))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn characters_save(
+    webview: tauri::Webview,
+    shop: String,
+    profile: characters::CharacterProfile,
+) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::save(&user_home()?, &shop, profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn characters_delete(
+    webview: tauri::Webview,
+    shop: String,
+    id: String,
+) -> Result<Vec<characters::CharacterProfile>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || characters::delete(&user_home()?, &shop, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
@@ -3986,6 +4028,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         buddy_file_save,
         buddy_close,
         buddy_close_all,
+        characters_list,
+        characters_save,
+        characters_delete,
         own_key_status,
         own_key_save,
         own_key_clear,
