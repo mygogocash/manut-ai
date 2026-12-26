@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| started `chore/389-border-check` | 389. Architectural border check (`.github/scripts/borders.mjs`, `borders-exceptions.json`, `borders.test.mjs`; `docs/decisions/389-border-check.md`): enforces one model API address file per side, zero app imports from shipped packages (with the 5 existing test exceptions), LINE module imports limited to the 11 files in `apps/api/src`, and `daily_summary`/`books_sheet`/`price_sheet` limited to existing shipped files; fails on violations and stale exceptions; runs in `pnpm test` and CI. Size S | | Opus |
 
 ## Queue for cloud routines
 
