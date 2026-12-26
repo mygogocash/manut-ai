@@ -17,6 +17,7 @@ import type {
   ModelCurrent,
   ModelOptions,
   AgentBox,
+  Msg,
   PeekMsg,
   Routine,
   Automation,
@@ -43,6 +44,7 @@ import {
   type ShareAskItem,
   type Turn,
   type Chat,
+  type ChatItem,
   type ReplyChip,
   type Theme,
   type Look,
@@ -61,6 +63,7 @@ import {
   askActFields,
   askerFields,
   shopAskFields,
+  givenRow,
   withItems,
   rewind,
   EARLY_STATUS_MS,
@@ -223,7 +226,8 @@ export type Action =
   | { type: "ui.firstRunAsk"; ask: FirstRunAskState }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
-  | { type: "model.set"; bot: string; current: ModelCurrent }
+  /** The person's pick of a model or a level was taken: `change` is what they picked, `current` what is in force now. */
+  | { type: "model.set"; bot: string; current: ModelCurrent; change: { model?: string; reasoning?: string } }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -259,7 +263,7 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
-  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[]; older: string | null }
+  | { type: "chat.older"; bot: string; messages: Pick<Msg, "id" | "role" | "text" | "ts" | "files" | "job" | "given">[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
   | {
       type: "chat.newer";
@@ -1181,7 +1185,9 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) => {
         const have = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) }));
+        const rows: ChatItem[] = a.messages
+          .filter((m) => !have.has(m.id))
+          .map((m) => givenRow(m) ?? { kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) });
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
       });
@@ -1386,6 +1392,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         model: a.current.model,
         provider: a.current.provider,
         reasoning: a.current.reasoning,
+        picked: { ...c.picked, ...(a.change.model === undefined ? {} : { model: true }), ...(a.change.reasoning === undefined ? {} : { reasoning: true }) },
       }));
       return {
         ...next,

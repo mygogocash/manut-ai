@@ -5,7 +5,6 @@ import { renderToString } from "react-dom/server";
 import type { Connection } from "../app/connection";
 import { setLang } from "../i18n";
 import type { JobRow } from "../runtime/mission";
-import { withoutTags } from "../withoutTags";
 
 const app = vi.hoisted(() => ({ conn: null as unknown, jobs: [] as unknown[] }));
 vi.mock("../app/connection", async (original) => ({ ...(await original<typeof import("../app/connection")>()), useConnection: () => app.conn as Connection }));
@@ -18,10 +17,10 @@ const { getStore } = await import("../state/store");
 const { HomePage } = await import("./HomePage");
 
 const OPEN: Connection = { open: true, offline: false, trouble: false, away: false };
-/** The members under Working now, as drawn. */
+/** The members under At work now, as drawn, by their rows' buttons. */
 const working = () => {
   const html = renderToString(<HomePage />);
-  return html.includes('data-testid="home-working"') ? [...html.matchAll(/data-testid="home-worker"[^>]*>(.*?)<\/button>/gs)].map((m) => withoutTags(m[1]).trim().split(/\s+/)[0]) : null;
+  return html.includes('data-testid="home-working"') ? [...html.matchAll(/data-testid="home-watch-([^"]+)"/g)].map((m) => m[1]) : null;
 };
 
 beforeEach(async () => {
@@ -36,7 +35,7 @@ beforeEach(async () => {
 afterEach(() => setLang("en"));
 
 it("lists who works now, by a turn or by a job, only while it is known", () => {
-  expect(working()).toEqual(["Nam", "Pim"]);
+  expect(working()).toEqual(["nam", "pim"]);
   app.conn = { open: false, offline: true, trouble: false, away: "offline" } satisfies Connection;
   expect(working()).toBeNull();
   // the server answers with errors, or a kept copy is on show
@@ -44,5 +43,5 @@ it("lists who works now, by a turn or by a job, only while it is known", () => {
   expect(working()).toBeNull();
   // a moment between two tries is not a loss
   app.conn = { open: false, offline: false, trouble: false, away: "connecting" } satisfies Connection;
-  expect(working()).toEqual(["Nam", "Pim"]);
+  expect(working()).toEqual(["nam", "pim"]);
 });

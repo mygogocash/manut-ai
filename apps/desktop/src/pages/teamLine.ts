@@ -14,8 +14,9 @@ import { runningJobOf, type MemberStatus } from "./team";
 
 /** What a member's line says. The words come from `lineWords`, so that they can follow the clock and the language. */
 export type TeamLine =
-  /** at work: what the turn says it is doing (or the title of the running job, or nothing), and when the turn began (ms) */
-  | { kind: "doing"; text: string; since: number | null }
+  /** at work: what the turn says it is doing, else the title of the job that runs, which `job` then names, or nothing; and when the turn
+   *  began (ms) */
+  | { kind: "doing"; text: string; since: number | null; job?: string }
   /** waiting on the person: the newest ask in one line (`askLine`), and how many more wait behind it */
   | { kind: "asks"; text: string; more: number }
   /** held by Pause everyone, or by the owner pausing this member alone (`alone`), since then (seconds), when the runtime says */
@@ -49,9 +50,10 @@ export function reasonOf(error: string | undefined): string {
 export const askLine = (item: Ask["item"]): string => (item.kind === "approval" && item.how ? revealHidden(maskSecrets(item.how)) : maskSecrets(askText(item)));
 
 /** What a member's row says under their name, or null when the status already says all there is (a member the runtime
- *  cannot reach, or whose status is not known yet or could not be read). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),
+ *  cannot reach, or whose status is not known yet or could not be read). `turn` is the turn the member is at (team.ts `turnOf`), `asks` are the open asks of the member (any order),
  *  `jobs` are the runtime's jobs of this member, `error` is why the last turn stopped and `pausedSince` is when Pause
- *  everyone began, in seconds. */
+ *  everyone began, in seconds. `lead` is Manut: that list also holds the tasks nobody has taken up (team.ts `memberStatus`), so no title in it
+ *  says what Manut is doing. */
 export function teamLine(i: {
   status: MemberStatus;
   turn: Pick<Turn, "status" | "startedAt"> | null | undefined;
@@ -61,6 +63,7 @@ export function teamLine(i: {
   pausedSince: number | null;
   /** when the owner paused this member alone (seconds), while that holds */
   pausedAlone?: number | null;
+  lead?: boolean;
 }): TeamLine | null {
   switch (i.status) {
     case "offline":
@@ -72,7 +75,9 @@ export function teamLine(i: {
     case "working": {
       // The placeholder a turn found running on open carries is not words about the work.
       const said = i.turn?.status && i.turn.status !== WORKING ? i.turn.status : "";
-      return { kind: "doing", text: said || runningJobOf(i.jobs)?.title || "", since: i.turn?.startedAt ?? null };
+      const job = said || i.lead ? undefined : runningJobOf(i.jobs);
+      // The line is on every page, in the side menu, and either can quote a command with a key in it.
+      return { kind: "doing", text: maskSecrets(said || job?.title || ""), since: i.turn?.startedAt ?? null, ...(job ? { job: job.id } : {}) };
     }
     case "needs": {
       const newest = [...i.asks].sort((a, b) => b.ts - a.ts);

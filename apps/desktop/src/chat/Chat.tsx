@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
 import { ThreadChat } from "../threads/ThreadChat";
 import { BuddyMayReach } from "../jobs/MayReach";
-import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
+import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
 import { sendWords } from "./box/sendWords";
@@ -135,7 +135,8 @@ export function Chat() {
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
           // a member with no box of its own (once the runtime said so, so Buddy's box does not flash a second model first),
           // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
-          tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && (can("models") || (bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http"))) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
+          tools={box ? <AgentBoxLevel bot={bot.name} box={box} /> : undefined}
+          toolsEnd={box ? <AgentBoxAi bot={bot.name} box={box} /> : Picker && (can("models") || (bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http"))) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={
             box

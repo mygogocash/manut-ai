@@ -33,7 +33,7 @@ const LOGIN_COMMAND: Partial<Record<AgentId, string>> = { claude: "claude auth l
  *  "unread" while this computer's accounts have not been read at all, for an agent whose sign-in the app could read once they
  *  are; "unknown" where it never can (an agent with no account check, or an account the list does not hold). A reader that
  *  needs a sign-in waits on "unread" and decides on "unknown" as it must, where `agentSignedOut` is only false for both
- *  (item 251f: Home's Make on Connected waits for the read, so it never shows a lane that the read then takes away). */
+ *  (item 251f: Home's box on Connected lists Kit on this Mac only after the read, so it never offers one the read then takes away). */
 export type SignInRead = "in" | "out" | "unread" | "unknown";
 
 export function signInRead(known: SignInKnowledge, agent: AgentId, own: Readonly<Record<string, SignIn>> = {}): SignInRead {

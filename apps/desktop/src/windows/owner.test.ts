@@ -307,9 +307,9 @@ describe("answering a lane's ask from its window", () => {
     const w = await windowOf(t, a);
     expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: tr("card.plain.change", { file: `${DEV}/src/a.ts` }), options: [{ id: "deny" }, { id: "once" }] });
     expect(askDisplay(key)).toBe("elsewhere");
-    // main's card, Home and a notification may not settle it while the window holds it
+    // main's card and a notification may not settle it while the window holds it
     const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;
-    for (const from of ["card", "home", "notification"] as const) expect(await settleApproval(t.store, key, item, "once", undefined, { from }), from).toBe("Answer this in the other window");
+    for (const from of ["card", "notification"] as const) expect(await settleApproval(t.store, key, item, "once", undefined, { from }), from).toBe("Answer this in the other window");
     expect(approves(t)).toEqual([]);
     expect(await w.answer("once")).toMatchObject({ state: "accepted", reason: "completed" });
     expect(approves(t)).toHaveLength(1);

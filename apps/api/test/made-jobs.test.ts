@@ -12,6 +12,7 @@ import {
   PAGE_CUT_NOTICE,
   pageFromAnswer,
   sheetFromAnswer,
+  titleOfPage,
 } from "../src/made-jobs";
 import { MAX_SHEET_COLS, MAX_SHEET_ROWS } from "../src/made-store";
 import type { ChatRequest, ModelProvider } from "../src/model-provider";
@@ -128,6 +129,35 @@ describe("the answer turned into what is kept, each limit plus one", () => {
     const emoji = madeNameOf("😀".repeat(MAX_MADE_NAME))!;
     expect(emoji.length).toBeLessThanOrEqual(MAX_MADE_NAME);
     expect(emoji).toMatch(/^(😀)+…$/u);
+  });
+});
+
+describe("a page's own title", () => {
+  it.each([
+    ["# Opening hours\n\nEvery day.", "Opening hours"],
+    ["## การดูแลเทียนหอม ##\r\n\r\nตัดไส้เทียน", "การดูแลเทียนหอม"],
+    ["#\tC# for beginners", "C# for beginners"],
+    ["# C#", "C#"],
+    ["# ### ###", "###"],
+    [`# ${"a".repeat(MAX_MADE_NAME + 1)}`, `${"a".repeat(MAX_MADE_NAME - 1)}…`],
+    // Not a title line: words, a hash tag, one with nothing in it, and a heading that comes later.
+    ["Opening hours\n# Later", null],
+    ["#opening", null],
+    ["#  \nEvery day.", null],
+    ["# ###\n\nEvery day.", null],
+    ["### #", null],
+    ["####### Too deep", null],
+    // At most this much of the line is read, so a title that begins past it is none.
+    [`#${" ".repeat(4 * MAX_MADE_NAME - 2)}x`, "x"],
+    [`#${" ".repeat(4 * MAX_MADE_NAME - 1)}x`, null],
+  ])("%j is %j", (text, title) => {
+    expect(titleOfPage(text)).toBe(title);
+  });
+
+  it("is read from the start of a line alone, however long the line", () => {
+    // As far as it is read, the first of these holds nothing but marks.
+    expect(titleOfPage(`# ${"#".repeat(60_000)}x`)).toBeNull();
+    expect(titleOfPage(`# a${" #".repeat(30_000)}x`)).toMatch(/^a[ #]+…$/);
   });
 });
 

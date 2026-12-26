@@ -155,6 +155,7 @@ export const rt = {
   "rt.chat.rateLimited": "Manut takes at most {perHour} messages an hour. Try again at {time}.",
   "rt.chat.threadFull": "This chat holds {max} messages, the most it can. Start a new chat to go on.",
   "rt.chat.threadsFull": "The workspace keeps at most {max} chats with Manut. Remove one to start another.",
+  "rt.chat.chatsFull": "The workspace keeps at most {max} messages in all its chats with Manut. Remove a chat to go on.",
   "rt.chat.tooLong": "A message to Manut can be at most {max} characters.",
   "rt.chat.fileNotText": "Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not {name}, so nothing was sent.",
   "rt.chat.fileEmpty": "{name} has no words in it, so nothing was sent.",

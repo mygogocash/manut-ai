@@ -1,6 +1,6 @@
 // The rows of Needs you that only open their place (a terminal's own prompt, a workflow's step, a request to read photos), as the design
 // canvas's ask (Approvals.dc.html) draws them: who asks and what they do, since when it waits (one time), which kind as its amber mark, what
-// is asked with the exact action under it, and Look first. Drawn with react-dom/server from the rows it is given. Then the rows as they are
+// is asked with the exact action under it, and Look. Drawn with react-dom/server from the rows it is given. Then the rows as they are
 // built: from the app's own store on the demo runtime, where an ask brings itself to be drawn as its whole card (item 380d; answering it
 // there is NeedsPage.answer.test.tsx), and from terminals and workflows.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
@@ -73,13 +73,13 @@ describe("a row that opens its place", () => {
     expect(words(html)).not.toContain("Waiting since");
   });
 
-  it("has Look first beside the row, and the row opens the ask as well", () => {
+  it("has Look beside the row, and the row opens the ask as well", () => {
     setLang("en");
     const open = vi.fn();
     const rows = [full, row({ key: "q", who: "Pim", kind: "clarify", text: "Which page should the post go on?", open })];
     const html = renderToString(<NeedsView rows={rows} />);
     expect(html.split('data-testid="needs-look"').length - 1).toBe(2);
-    expect(words(html.slice(html.indexOf('data-testid="needs-look"')).replace(/^[^>]*>/, ""))).toMatch(/^Look first/);
+    expect(words(html.slice(html.indexOf('data-testid="needs-look"')).replace(/^[^>]*>/, ""))).toMatch(/^Look /);
     const view = NeedsView({ rows });
     (byId(view, "needs-look")[1].props.onClick as () => void)();
     (byId(view, "needs-open")[1].props.onClick as () => void)();
@@ -177,7 +177,7 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
     const html = renderToString(<NeedsView rows={rows} />);
     expect(html).toMatch(/<span class="tag warn">Workflow<\/span>/);
     expect(words(html)).toContain("Nightly tests");
-    // only Look first and the card's own button: no Go on, End the run or Approve is offered here
+    // only Look and the card's own button: no Go on, End the run or Approve is offered here
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(words(html)).not.toMatch(/Go on<|End the run<|Approve</);
     // its chat is there, so it is not called a deleted one
@@ -197,7 +197,7 @@ describe("item 273b: a workflow run waiting on an ask step", () => {
     expect(words(html)).toContain("Nightly tests · Waiting since");
     expect(words(html)).toContain("From a deleted chat");
     expect(words(html)).toContain("Shall I publish the fix?");
-    // nothing to open: no Look first, and the card is not a button, but it can be reached by J and K
+    // nothing to open: no Look, and the card is not a button, but it can be reached by J and K
     expect(html).not.toContain("<button");
     expect(byId(NeedsView({ rows }), "needs-open")).toHaveLength(0);
     expect(byId(NeedsView({ rows }), "needs-look")).toHaveLength(0);

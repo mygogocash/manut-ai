@@ -27,6 +27,11 @@ describe("messages that came in since the person let go of the bottom", () => {
     expect(freshSince([user("m5"), bot("m6"), bot("m8"), user("m7")], new Set(["m5", "m6", "m7"]))).toBe(1);
   });
 
+  it("counts the line that says a member has the work, which is what came of a message (item 383c3a)", () => {
+    const given: TimelineItem = { kind: "given", id: "m8", ts: 1, job: { id: "worker-task-1", draft: false }, work: "reply", member: "nam" };
+    expect(freshSince([user("m5"), bot("m6"), user("m7"), given], had)).toBe(2);
+  });
+
   it("counts every message when none they had is shown any more, and no row that is not a message", () => {
     expect(freshSince([user("a"), note("n"), bot("b")], had)).toBe(2);
   });

@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobRow } from "../runtime/mission";
-import type { Ask } from "../state/store";
+import { WORKING, type Ask } from "../state/store";
 import { lineWords, teamLine, type TeamLine } from "./teamLine";
 
 const job = (over: Partial<JobRow> & { id: string }): JobRow => ({ title: "A job", bot: "nam", stage: "sent", at: 1_000, ...over });
@@ -20,10 +20,30 @@ describe("what a member is doing", () => {
 
   it("is the title of the member's running job when the turn says nothing, and nothing more than that they work when no job says it", () => {
     const running = job({ id: "j1", title: "Captions for the pre-order page", stage: "working", at: 3_000 });
-    expect(teamLine({ ...base, status: "working", jobs: [job({ id: "j0", stage: "sent", at: 9_000 }), running] })).toEqual({ kind: "doing", text: "Captions for the pre-order page", since: null });
+    expect(teamLine({ ...base, status: "working", jobs: [job({ id: "j0", stage: "sent", at: 9_000 }), running] })).toEqual({ kind: "doing", text: "Captions for the pre-order page", since: null, job: "j1" });
     expect(teamLine({ ...base, status: "working", turn: { status: "", startedAt: 7_000 } })).toEqual({ kind: "doing", text: "", since: 7_000 });
     // a job Show older read is as it was then, so it does not name what they do now
     expect(teamLine({ ...base, status: "working", jobs: [{ ...running, older: true }] })).toEqual({ kind: "doing", text: "", since: null });
+  });
+
+  // Item 382c: the line and the job it names go together, since that job is what a press on it opens.
+  it("names the job only when the job's title is what it says", () => {
+    const running = job({ id: "j1", title: "Captions", stage: "working", at: 3_000 });
+    expect(teamLine({ ...base, status: "working", turn: { status: "Drafting the post", startedAt: 5_000 }, jobs: [running] })).toEqual({ kind: "doing", text: "Drafting the post", since: 5_000 });
+    // the words a turn found running on open carries are no words about the work, so the job's stand
+    expect(teamLine({ ...base, status: "working", turn: { status: WORKING, startedAt: 5_000 }, jobs: [running] })).toEqual({ kind: "doing", text: "Captions", since: 5_000, job: "j1" });
+  });
+
+  it("says of Manut no title of a job, since Manut's list holds the tasks nobody has taken up", () => {
+    const lying = job({ id: "j1", bot: "buddy", title: "Not taken up", stage: "working", at: 3_000 });
+    expect(teamLine({ ...base, status: "working", jobs: [lying], lead: true })).toEqual({ kind: "doing", text: "", since: null });
+    expect(teamLine({ ...base, status: "working", turn: { status: "Reading the mail", startedAt: 5_000 }, jobs: [lying], lead: true })).toEqual({ kind: "doing", text: "Reading the mail", since: 5_000 });
+  });
+
+  it("shows no password or key, in what a turn says or in a job's title, on whichever page the line is", () => {
+    const text = (over: object) => (teamLine({ ...base, status: "working", ...over }) as Extract<TeamLine, { kind: "doing" }>).text;
+    expect(text({ turn: { status: "Running curl -H password=hunter2", startedAt: 5_000 } })).toBe("Running curl -H password=••••");
+    expect(text({ jobs: [job({ id: "j1", title: "Sign in with password=hunter2", stage: "working" })] })).toBe("Sign in with password=••••");
   });
 });
 

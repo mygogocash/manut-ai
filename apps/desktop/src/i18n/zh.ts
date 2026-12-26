@@ -59,6 +59,7 @@ import { find } from "./zh/find";
 import { folderPerm } from "./zh/folderPerm";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
+import { given } from "./zh/given";
 import { google } from "./zh/google";
 import { gpt } from "./zh/gpt";
 import { gptoffer } from "./zh/gptoffer";
@@ -106,6 +107,7 @@ import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
+import { news } from "./zh/news";
 import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
 import { older } from "./zh/older";
@@ -272,6 +274,7 @@ export const zh: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,
@@ -319,6 +322,7 @@ export const zh: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

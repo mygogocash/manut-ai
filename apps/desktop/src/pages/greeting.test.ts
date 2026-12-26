@@ -19,7 +19,7 @@ describe("the name in the greeting", () => {
     expect(greetName("")).toBe("");
   });
 
-  it("is cut to the first name past 24 characters, so the greeting never needs a third line", () => {
+  it("is cut to the first name past 24 characters, so the news after it starts on the first line", () => {
     const long = "Kunanon Jaratwattanakul Somsak";
     expect(seenLength(long)).toBeGreaterThan(NAME_MAX);
     expect(greetName(long)).toBe("Kunanon");
@@ -43,17 +43,17 @@ describe("the name in the greeting", () => {
 });
 
 describe("the greeting", () => {
-  it("says the part of the day and the name, in the flow's words", () => {
+  it("says the part of the day and the name, and asks nothing: the team's news runs on after it (item 382a)", () => {
     setLang("en");
-    expect(greeting(14, "Fronk")).toBe("Afternoon, Fronk. What can I help with?");
-    expect(greeting(8, "Fronk")).toBe("Morning, Fronk. What can I help with?");
-    expect(greeting(23, "Fronk")).toBe("Evening, Fronk. What can I help with?");
+    expect(greeting(14, "Fronk")).toBe("Afternoon, Fronk.");
+    expect(greeting(8, "Fronk")).toBe("Morning, Fronk.");
+    expect(greeting(23, "Fronk")).toBe("Evening, Fronk.");
   });
 
   it("leaves the name out until the first-run setup took one", () => {
     setLang("en");
-    expect(greeting(14, "")).toBe("Afternoon. What can I help with?");
-    expect(greeting(2, "   ")).toBe("Evening. What can I help with?");
+    expect(greeting(14, "")).toBe("Afternoon.");
+    expect(greeting(2, "   ")).toBe("Evening.");
   });
 
   it("is said in the reader's language", () => {

@@ -65,6 +65,14 @@ export async function homeOpen(page: Page): Promise<void> {
 export const homeAsk = (page: Page) => page.getByTestId("home-box").getByTestId("composer");
 export const homeSend = (page: Page) => page.getByTestId("home-box").getByTestId("send");
 
+/** Picks who gets what is typed in Home's box, as a person does: the first chip in its bar ("To Manut") and its menu (item 382b,
+ *  src/pages/WhoGets.tsx). `name` is the member's, as the menu lists it. */
+export async function pickWho(page: Page, name: string): Promise<void> {
+  await page.getByTestId("nc-to").click();
+  await page.getByTestId("nc-to-menu").getByRole("menuitemradio", { name, exact: true }).click();
+  await expect(page.getByTestId("nc-to")).toHaveText(`To ${name}`);
+}
+
 /** The Code page, where the terminal sessions of the old TERMINALS section and the Tasks row now live. */
 export async function openCode(page: Page): Promise<void> {
   await leaveSettings(page);

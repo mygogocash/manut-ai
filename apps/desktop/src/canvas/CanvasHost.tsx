@@ -4,52 +4,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
-import { useConnection } from "../app/connection";
-import { isBridgeError } from "../lib/protocol";
-import { canStopJobs } from "../lib/shops";
-import { runtimeKind } from "../runtime";
 import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
-import { JobCanvas, STOP_MAX_RETRIES, STOP_RETRY_MS, type CanvasEscapeControl } from "./JobCanvas";
+import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
 import { canvasTag } from "./steps";
-import {
-  clearStopStatus,
-  currentStopEpoch,
-  isStopEpoch,
-  queuedStopsForShop,
-  queueStop,
-  scheduleBackgroundStopTimer,
-  setStopSettled,
-  setStopStatus,
-  stopStatusesForShop,
-  takeQueuedStopAttempt,
-  useStopQueueVersion,
-  claimStopFlight,
-} from "./stopQueue";
+import { currentStopEpoch, isStopEpoch, stopStatusesForShop, useStopQueueVersion } from "./stopQueue";
+import { handOnStopRetry, onStopSettled } from "./stopSender";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
-
-// Keeps a Stop that cannot run now (offline, or its workspace is not the open one) for when that workspace is current and
-// connected again, dropping the retry status so no stale banner waits for it.
-// `attempt` is the next send's number, so a Stop that already failed once is not given a fresh retry on return.
-function deferStop(forShop: string | null, jobId: string, attempt: number): void {
-  clearStopStatus(forShop, jobId);
-  queueStop(forShop, jobId, attempt);
-}
-
-// The runtime moves to the new workspace in `switchShop` while `shops.current` still names the old one until it is confirmed,
-// so a Stop for `forShop` can run only when it is current and no switch is under way.
-const canRunStopFor = (forShop: string | null): boolean => {
-  const { current, switching } = getStore().getState().shops;
-  return current === forShop && switching === null;
-};
 
 export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over: boolean) => void }) {
   const s = useStore();
-  const conn = useConnection();
-  const connRef = useRef(conn);
-  connRef.current = conn;
   // Whether the canvas covers the page, so what it opens (Needs you, Team) is not left hidden beneath it.
   const [over, setOver] = useState(false);
   // Stable, because CanvasPane tells the page it is free again whenever this changes.
@@ -184,94 +150,18 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       });
   }, []);
 
-  // Executes a background Stop (for a non-active queued job or a retry handed off when JobCanvas unmounts) with the same
-  // single bounded retry and workspace-scoped error/Pause everyone surface as an active JobCanvas. `epoch` is the session the
-  // Stop began in: once sign-out has reset the queue, nothing it still holds sets a status, arms a timer or sends a request.
-  const runBackgroundStop = useCallback(
-    async (forShop: string | null, jobId: string, attempt: number, epoch: number = currentStopEpoch()) => {
-      if (!isStopEpoch(epoch)) return;
-      if (!canRunStopFor(forShop)) {
-        deferStop(forShop, jobId, attempt);
-        return;
-      }
-      // A Stop for this job already out (the canvas reopened on it and sent its own) owns the sequence, so this one sends nothing.
-      const release = claimStopFlight(forShop, jobId);
-      if (!release) return;
-      try {
-        const r = await getStore().actions.missionStop(jobId);
-        if (!isStopEpoch(epoch)) return;
-        // The answer belongs to the workspace the Stop was sent for, so it settles there even if the person has moved on;
-        // only the visible tab labels wait for that workspace to be current.
-        setStopSettled(forShop, jobId, r.already);
-        if (getStore().getState().shops.current === forShop) refreshTabMeta(forShop, epoch);
-      } catch (e) {
-        if (!isStopEpoch(epoch)) return;
-        if (attempt >= STOP_MAX_RETRIES) {
-          // The last attempt failed: the error belongs to its own workspace whether or not the link has since dropped, and no
-          // further Stop is queued, so reconnecting never sends a third one.
-          const message = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
-          setStopStatus(forShop, jobId, { kind: "error", message });
-          return;
-        }
-        // A retry remains: when it cannot run now it is kept as the next attempt, never the one that just failed.
-        if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
-          deferStop(forShop, jobId, attempt + 1);
-          return;
-        }
-        setStopStatus(forShop, jobId, { kind: "retrying" });
-        scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
-          if (!isStopEpoch(epoch)) return;
-          if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
-            deferStop(forShop, jobId, attempt + 1);
-            return;
-          }
-          void runBackgroundStop(forShop, jobId, attempt + 1, epoch);
-        });
-      } finally {
-        release();
-      }
-    },
+  // A Stop that no canvas sent (stopSender.ts: one pressed on a line in the chat, one kept while offline, or a retry this canvas handed on)
+  // was answered: the tabs' labels wait for its workspace to be the one shown.
+  useEffect(
+    () =>
+      onStopSettled((forShop) => {
+        if (getStore().getState().shops.current === forShop) refreshTabMeta(forShop, currentStopEpoch());
+      }),
     [refreshTabMeta],
   );
 
-  // Receives an already-armed retry timer from JobCanvas when the person switches tabs or closes the canvas mid-retry.
-  const onHandoffStopRetry = useCallback(
-    (forShop: string | null, jobId: string, epoch: number) => {
-      // The retry was armed in `epoch`; a sign-out since then ended that session, so nothing of it is re-armed or queued.
-      if (!isStopEpoch(epoch)) return;
-      if (!canRunStopFor(forShop)) {
-        deferStop(forShop, jobId, STOP_MAX_RETRIES);
-        return;
-      }
-      setStopStatus(forShop, jobId, { kind: "retrying" });
-      scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
-        if (!isStopEpoch(epoch)) return;
-        if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
-          deferStop(forShop, jobId, STOP_MAX_RETRIES);
-          return;
-        }
-        void runBackgroundStop(forShop, jobId, STOP_MAX_RETRIES, epoch);
-      });
-    },
-    [runBackgroundStop],
-  );
-
-  // Flush stops queued while offline for jobs in this workspace that are not currently mounted in JobCanvas (for example,
-  // when the person queued Stop on Tab 1 and switched to Tab 2 before reconnecting). Cached tabMeta is not trusted to drop
-  // a queued Stop because a job may have resumed while offline and missionStop handles ended jobs idempotently via `already`.
-  const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const activeJobId = canvas?.job ?? null;
   const stopQueueVer = useStopQueueVersion();
-  useEffect(() => {
-    if (!conn.open || conn.offline || switchingShop || !mayStop) return;
-    const forShop = shop;
-    for (const jobId of queuedStopsForShop(forShop)) {
-      if (jobId === activeJobId) continue;
-      const attempt = takeQueuedStopAttempt(forShop, jobId);
-      if (attempt === null) continue;
-      void runBackgroundStop(forShop, jobId, attempt);
-    }
-  }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId, stopQueueVer, runBackgroundStop]);
 
   const tabs = useMemo(() => (showTabs ? orderCanvasTabs(chatRefs, tabMeta) : []), [showTabs, chatRefs, tabMeta]);
   const bgAlerts = useMemo(
@@ -320,7 +210,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       covers={over}
       registerEscape={registerEscape}
       onJobLoaded={onJobLoaded}
-      onHandoffStopRetry={onHandoffStopRetry}
+      onHandoffStopRetry={handOnStopRetry}
     />
   );
 

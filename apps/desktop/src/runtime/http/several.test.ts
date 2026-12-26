@@ -163,7 +163,7 @@ describe("a decision goes with its own shop's session", () => {
     const { api, store } = await opened();
     expect(store.getState().shops.current).toBe(SHOP_A.id);
     for (const id of ["b-reply-1", "b-reply-2", "b-reply-3", "a-reply"]) api.on("POST", `/v1/approvals/${id}/decision`, decided(id));
-    // the card's buttons and Home's Approve
+    // the card's buttons
     expect(await settleApproval(store, "buddy", card(store, "b-reply-1")!, "once")).toBeNull();
     // the store's own path
     await store.actions.respondApproval(card(store, "b-reply-2")!.request_id, "once", "buddy");

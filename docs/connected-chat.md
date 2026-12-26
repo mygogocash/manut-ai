@@ -43,8 +43,8 @@ the reach cards over them (C).
 - **What reaches the model is fenced and masked.** What the shop knows (`/v1/memory`) goes in as item 97's kind of fenced
   context, customers' words marked as customers' (never instructions), keys masked as every text the app hands a model
   is. The owner's own words are the only instructions.
-- **Kept with the shop, and gone with it.** Messages are kept in the shop's TenantObject, 1,000 a thread and 50 threads at
-  most, and are part of the shop's export and its deletion (`DELETE /v1/tenant/data` and the owner's deletion link
+- **Kept with the shop, and gone with it.** Messages are kept in the shop's TenantObject, 1,000 a thread and 500 threads at
+  most (50 until item 383c1), 50,000 in all of them together, and are part of the shop's export and its deletion (`DELETE /v1/tenant/data` and the owner's deletion link
   already wipe the tenant: chats join that wipe and the export, with tests). Nothing is logged but codes and ids.
 - **Limits.** A message is at most 8,000 characters; a shop at most 60 messages an hour (the gateway's cap is the money
   limit; this is the abuse limit). At the door, before the session is checked, one source address may make 60 calls a minute
@@ -115,8 +115,9 @@ owner (`docs/decisions/102l-connected-chat.md`). Where it differs from the desig
 - **Nothing kept for a refusal.** A message is let through (thread, caps and the hour) before the call, and kept with
   Buddy's answer only after it, so a gateway refusal leaves the thread as it was. A let-through message counts against the
   hour whatever the gateway answers.
-- **Full is refused.** At 50 threads a new one is refused (409 `threads_full`); a thread that cannot take two more messages
-  is refused the next (409 `thread_full`). Nothing is dropped to make room.
+- **Full is refused.** At 500 threads (50 until item 383c1) a new one is refused (409 `threads_full`); a thread that cannot take two
+  more messages is refused the next (409 `thread_full`), and so is every one of them once they hold 50,000 messages together (409
+  `chats_full`). Nothing is dropped to make room.
 - **Threads, as A needs them.** A message without a thread makes one, titled with its first words; the owner lists threads,
   reads one a page at a time and removes one (`POST /v1/chat/threads/remove`, a POST as the owner's other changes are).
   There is no `POST /v1/chat/threads` to make an empty one, and nothing in the Connected runtime yet: that is 102l-2.
@@ -277,7 +278,11 @@ Where it differs from the design above:
 3. **How long are chat messages kept?** Recommended: until the owner deletes the thread or the shop, like memory; in the
    export and the deletion from day one.
 4. **May Buddy later start the team's work from a chat?** Recommended: not in 102l. If wanted, it is a card naming the job,
-   settled once through approval-core, a later item.
+   settled once through approval-core, a later item. **Answered on 25 Dec 2026: yes, and with no card before it**, for the team's
+   work that only reads and prepares; what is sent, posted, paid or deleted still asks (item 383, `docs/design/team-first/README.md`,
+   section 4). The API's part is built and off (383a to 383c2): it reads the owner's words into one job, starts it and keeps it in the
+   chat, and when it could tell none, Buddy is told why and asks for what is missing. The desktop draws what the chat keeps of it (383c3a).
+   No app asks for a job yet (`docs/pilot-api.md`, "A job asked for in the chat").
 
 ## What 172 changed
 

@@ -155,6 +155,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.rateLimited": "Manut takes at most {perHour} messages an hour. Try again at {time}.",
   "rt.chat.threadFull": "This conversation holds {max} messages, the most it can. Start a new conversation to go on.",
   "rt.chat.threadsFull": "工作区最多保留 {max} 个与 Manut 的聊天。请先删除一个再开始新的。",
+  "rt.chat.chatsFull": "工作区中与 Manut 的所有聊天合计最多保留 {max} 条消息。请先删除一个聊天再继续。",
   "rt.chat.tooLong": "A message to Manut can be at most {max} characters.",
   "rt.chat.fileNotText": "Manut 可以读取文本文件、PNG、JPEG 和 WebP 图片以及 PDF，无法读取 {name}，所以什么都没有发送。",
   "rt.chat.fileEmpty": "{name} has no words in it, so nothing was sent.",

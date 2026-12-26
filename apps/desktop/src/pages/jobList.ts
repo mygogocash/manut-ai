@@ -36,15 +36,16 @@ export function jobsAfter(was: JobList, r: Load<{ jobs: JobRow[]; older?: OlderS
 }
 
 /** The runtime's jobs for the workspace shown, how the read of them stands, and a way to read them again (after Show older read a
- *  page, or for Try again: the jobs on show stay meanwhile). `trying` is true from a press of that to the answer. */
-export function useJobList(): JobList & { trying: boolean; reload: () => void } {
+ *  page, or for Try again: the jobs on show stay meanwhile). `trying` is true from a press of that to the answer. With `on` false nothing
+ *  is asked: a chat has no use for the list until one of its rows speaks of a job (chat/given/). */
+export function useJobList(on = true): JobList & { trying: boolean; reload: () => void } {
   const s = useStore();
   const shop = s.shops.current;
   const [kept, setKept] = useState<{ shop: string | null; list: JobList }>({ shop, list: UNREAD });
   const [reads, setReads] = useState(0);
   // how many of those presses have had an answer
   const [answered, setAnswered] = useState(0);
-  const reachable = s.conn === "open" && s.shops.switching === null;
+  const reachable = on && s.conn === "open" && s.shops.switching === null;
   useEffect(() => {
     if (!reachable) return;
     let live = true;

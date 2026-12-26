@@ -37,6 +37,7 @@ import { validZoneOrDefault } from "../pages/routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal, whenText } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
 import { Loading } from "../pages/Loading";
+import { jobResult, markResultRead } from "../pages/unreadResults";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
@@ -56,6 +57,7 @@ import {
   useStopQueued,
   useStopStatus,
 } from "./stopQueue";
+import { STOP_MAX_RETRIES, STOP_RETRY_MS } from "./stopSender";
 import {
   applyMonotonicJobUpdate,
   evaluateJobRecovery,
@@ -73,10 +75,6 @@ import { PlanReview } from "./PlanReview";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
-/** How long after a failed stop before the canvas tries once more automatically ("Trying again…", item 325b). */
-export const STOP_RETRY_MS = 1_500;
-/** Maximum automatic retries after a failed stop before offering Pause everyone. */
-export const STOP_MAX_RETRIES = 1;
 /** Window for pressing Esc twice on a working job to stop it (item 325b). */
 export const ESC_STOP_MS = 2_000;
 
@@ -1255,7 +1253,7 @@ export function JobCanvas({
   bgStopRetryingRef.current = bgStop?.kind === "retrying";
   const scrubberOpenRef = useRef(false);
   scrubberOpenRef.current = scrubber !== null;
-  // The session epoch the armed Stop retry began in, handed to CanvasHost so a sign-out between arming and unmount drops it.
+  // The session epoch the armed Stop retry began in, handed on with it so a sign-out between arming and unmount drops it.
   const stopRetryEpoch = useRef(currentStopEpoch());
   // Set when activating Stop while offline or Cancel on a queued Stop so focus moves cleanly after React commits the disabled/mounted button.
   const focusUnqueueAfterQueue = useRef(false);
@@ -1306,7 +1304,7 @@ export function JobCanvas({
   }, []);
 
   // Invalidate in-flight guards and clear timers on unmount so a late-settling request can never update state or schedule
-  // a new retry timer after unmount or workspace switch; an already-armed Stop retry hands off to CanvasHost.
+  // a new retry timer after unmount or workspace switch; an already-armed Stop retry is handed on (stopSender.ts).
   useEffect(() => {
     return () => {
       guard.next();
@@ -1387,6 +1385,13 @@ export function JobCanvas({
   jobAtRef.current = job?.at ?? 0;
   const jobRevRef = useRef<number | null>(null);
   jobRevRef.current = job?.rev ?? null;
+
+  // A job looked at once its work is done counts as opened, wherever it was opened from, so Home's sentence and the Jobs page stop telling
+  // of it (item 382a). While it goes on there is nothing finished to look at.
+  const ended = job !== null && !going;
+  useEffect(() => {
+    if (ended) markResultRead(shop ?? "local", jobResult(id));
+  }, [ended, shop, id]);
 
   // Report loaded job title and stage back to CanvasHost so multi-job chat tabs stay sorted and named accurately.
   useEffect(() => {

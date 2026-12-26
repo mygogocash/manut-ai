@@ -133,6 +133,15 @@ export interface Msg {
   /** assistant rows about one of the team's jobs (item 325): the job (a `jobs.list` id), and whether the row is the draft that
    *  job wrote. The answer then carries a card that opens the draft, or the job's steps, in the canvas beside the chat. */
   job?: MsgJob;
+  /** assistant rows that are no answer (item 383c3a): the message before this one was given to a member of the team as a job. The row
+   *  has no words of its own and `job` says which job it is; the chat draws it as one quiet line that shows the member at work. */
+  given?: MsgGiven;
+}
+
+/** What a request was given out as: the kind of work and the member who has it, by the codes the API knows them by. */
+export interface MsgGiven {
+  kind: string;
+  member: string;
 }
 
 export interface MsgJob {
@@ -379,6 +388,9 @@ export interface AgentBox {
   /** its effort levels, and this chat's ("" for the agent's own) */
   efforts: string[];
   effort: string;
+  /** `effort` is this chat's own pick: absent or false, it is what the agent runs at of its own accord, which the box's button does not say
+   *  (item 382d) */
+  effortPicked?: boolean;
   /** the approval levels it may run at (its own permission modes), and this chat's */
   approvals: string[];
   approval: string;

@@ -2,8 +2,8 @@
 // ended, a subagent's event placed in its fan-out, and a chat read again merged with what it already shows. Split
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
-import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
-import type { Turn, SubagentRow, MessageItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
+import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, Msg, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import type { Turn, SubagentRow, MessageItem, GivenItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
 import { addUsage } from "./usage";
 
@@ -399,10 +399,17 @@ export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: rea
   return pairs;
 }
 
+/** The row of the line where a message was given to a member of the team (item 383c3a), or null for any other message of a runtime's. Only a
+ *  message with no words is one: words that were written are the answer they are, whatever else is said about them. */
+export function givenRow(m: Pick<Msg, "id" | "role" | "text" | "ts" | "job" | "given">): GivenItem | null {
+  if (m.role !== "assistant" || !m.job || !m.given || m.text.trim()) return null;
+  return { kind: "given", id: m.id, ts: m.ts, job: { id: m.job.id, draft: m.job.draft }, work: m.given.kind, member: m.given.member };
+}
+
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
-  const server: MessageItem[] = res.messages.map((m) => ({
+  const server: (MessageItem | GivenItem)[] = res.messages.map((m) => givenRow(m) ?? ({
     kind: m.role,
     id: m.id,
     ts: m.ts,
@@ -414,27 +421,29 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
-  // steer at the time of the bot's first words after it); in a turn still running, its last row did too
+  // steer at the time of the bot's first words after it); in a turn still running, its last row did too. A line that says who
+  // the message was given to is such a row: the message was read, though nobody answered it in words.
   server.forEach((m, k) => {
     if (m.kind !== "user") return;
-    const next = server.slice(k + 1).find((x) => x.kind === "assistant");
+    const next = server.slice(k + 1).find((x) => x.kind !== "user");
     const steerAt = res.messages[k]?.steer_read;
     if (next || steerAt) m.readAt = (steerAt ?? next?.ts ?? 0) * 1000;
   });
-  const lastUser = [...server].reverse().find((m) => m.kind === "user");
+  const spoken = server.filter((m): m is MessageItem => m.kind !== "given");
+  const lastUser = [...spoken].reverse().find((m) => m.kind === "user");
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
   const ids = new Set(server.map((m) => m.id));
-  const localTwins = matchLocalTwins(chat.items, server);
+  const localTwins = matchLocalTwins(chat.items, spoken);
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
-    if (i.kind !== "user" && i.kind !== "assistant") return true;
+    if (i.kind !== "user" && i.kind !== "assistant" && i.kind !== "given") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     // On its way out and not handed over yet (`leaving`, item 377): no server row can be its twin either, though the history may hold the
     // same words sent earlier, and a deliberate sign-out must still find it to take it (`drafts.cleared`; CodeRabbit on #1180). Once handed
     // over (`local.handoff` clears the mark) it is matched as before.
     if (i.kind === "user" && i.leaving) return true;
     if (ids.has(i.id)) {
-      const twin = server.find((s) => s.id === i.id);
+      const twin = spoken.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       return false;
     }
@@ -442,7 +451,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     // `_ask_notes`), so the local copy goes once the server has it
     if (i.kind === "assistant" && i.id.startsWith("clarify-note-")) {
       const said = i.text.trim();
-      return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
+      return !spoken.some((s) => s.kind === "assistant" && s.text.trim() === said);
     }
     if (i.kind === "user" && i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;

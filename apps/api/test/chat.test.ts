@@ -4,13 +4,14 @@ import { createExecutionContext, runInDurableObject, waitOnExecutionContext } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACTS_CLOSE, FACTS_OPEN, FILE_CLOSE, FILE_HEAD, FILE_OPEN } from "@manut/agent-prompts";
 import { chatRoute, CHAT_MODEL } from "../src/chat";
-import { HOUR_MS, MAX_ANSWER_CHARS, MAX_FILE_CHARS, MAX_TEXT_CHARS, MAX_THREAD_FILES, MAX_THREADS, MESSAGES_PER_HOUR, type ThreadRecord } from "../src/chat-store";
+import { HOUR_MS, MAX_ANSWER_CHARS, MAX_COMPANION_SEGMENTS, MAX_FILE_CHARS, MAX_TEXT_CHARS, MAX_THREAD_FILES, MAX_THREADS, MESSAGES_PER_HOUR, type ThreadRecord } from "../src/chat-store";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { readShop } from "../src/people";
 import { tenantCall, tenantDelete, tenantExport } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
+import { plant, plantedId, plantedThread } from "./chat-fixtures";
 import {
   admin,
   asSession,
@@ -490,9 +491,10 @@ describe("R4: chats leave with the shop", () => {
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000001`]: { id: "m1", from: "owner", text: "Planted", at: 1 },
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000002`]: { id: "m2", from: "buddy", text: "Planted", at: 1 },
         [`chat-hour:${enc(tenant)}`]: [Date.now()],
+        [`chat-job-hour:${enc(tenant)}`]: [{ id: "press-0000000001", at: Date.now() }],
       });
     });
-    expect(await chatKeys(tenant)).toHaveLength(4);
+    expect(await chatKeys(tenant)).toHaveLength(5);
     expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant, confirmName: "Quiet Corner" })).status).toBe(200);
     expect(await chatKeys(tenant)).toEqual([]);
   });
@@ -596,32 +598,64 @@ describe("the limits", () => {
     expect(await hourCount(shop.tenant)).toBe(hourBefore + 1);
   });
 
-  it("keeps 50 threads and refuses a 51st, and refuses a message a full thread cannot take, dropping nothing", async () => {
+  it("keeps 500 threads and refuses one more, and refuses a message a full thread cannot take, dropping nothing", async () => {
     const { shop, owner } = await chattingShop();
+    // All but two are planted, since the hour lets sixty messages through.
+    await plant(shop.tenant, () => Array.from({ length: MAX_THREADS - 2 }, (_, i) => plantedThread(i + 1)));
     const ids: string[] = [];
-    for (let n = 1; n <= MAX_THREADS; n++) {
-      const made = await message(owner.headers, { text: `Thread ${n}` });
+    for (const text of ["Thread 499", "Thread 500"]) {
+      const made = await message(owner.headers, { text });
       expect(made.status).toBe(200);
       ids.push(made.body.thread.id);
     }
-    expect(await message(owner.headers, { text: "Thread 51" })).toMatchObject({ status: 409,
-      body: { error: "threads_full", maxThreads: 50 } });
-    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(50);
+    expect(await message(owner.headers, { text: "Thread 501" })).toMatchObject({ status: 409,
+      body: { error: "threads_full", maxThreads: 500 } });
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(500);
     // A thread with 998 messages takes one more exchange, to 1,000, and then refuses the next. Its messages are planted in
     // its record's count: the hour's limit keeps a real thread from filling in a test.
-    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
     const full = ids[0]!;
-    await runInDurableObject(object, async (_instance, state) => {
-      const key = `chat-threads:${enc(shop.tenant)}`;
-      const threads = (await state.storage.get<ThreadRecord[]>(key))!;
-      await state.storage.put(key, threads.map((one) => (one.id === full ? { ...one, count: 998 } : one)));
-    });
+    await plant(shop.tenant, (threads) => threads.map((one) => (one.id === full ? { ...one, count: 998 } : one)));
     expect((await message(owner.headers, { thread: full, text: "The last that fits" })).status).toBe(200);
     expect(await message(owner.headers, { thread: full, text: "One too many" })).toMatchObject({ status: 409,
       body: { error: "thread_full", maxMessages: 1_000 } });
     // Deleting a thread makes room for a new one; nothing was dropped to make it.
-    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, { id: ids[1]!, title: "Thread 2" } as Thread))).status).toBe(200);
-    expect((await message(owner.headers, { text: "Thread 51" })).status).toBe(200);
+    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, { id: ids[1]!, title: "Thread 500" } as Thread))).status).toBe(200);
+    expect((await message(owner.headers, { text: "Thread 501" })).status).toBe(200);
+  });
+
+  it("keeps at most 50,000 messages in all the threads together, which is what 50 full ones held before (item 383c1)", async () => {
+    const { shop, owner } = await chattingShop();
+    const full = (n: number, count = 1_000) => plantedThread(n, { count, next: count + 1 });
+    // 49 full ones and one with 996, so two more exchanges fit wherever they go.
+    await plant(shop.tenant, () => [...Array.from({ length: 49 }, (_, i) => full(i + 1)), full(50, 996)]);
+    expect((await message(owner.headers, { thread: plantedId(50), text: "One" })).status).toBe(200);
+    const made = await message(owner.headers, { text: "Two" });
+    expect(made.status).toBe(200);
+    const before = await usage(shop.tenant);
+    for (const body of [{ text: "Three" }, { thread: made.body.thread.id, text: "Three" }]) {
+      expect(await message(owner.headers, body)).toMatchObject({ status: 409, body: { error: "chats_full", maxMessages: 50_000 } });
+    }
+    // A full one says so itself, which is what the person can do something about.
+    expect(await message(owner.headers, { thread: plantedId(1), text: "Three" })).toMatchObject({ status: 409, body: { error: "thread_full" } });
+    // Refused before the model was asked, and nothing was dropped.
+    expect(await usage(shop.tenant)).toEqual(before);
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(51);
+  });
+
+  it("holds 500 threads with the longest titles in the one record that lists them (item 383c1)", async () => {
+    const { shop, owner } = await chattingShop();
+    // 80 characters of two UTF-16 units each, and every field a thread can have.
+    const title = ASTRAL.repeat(80);
+    await plant(shop.tenant, () => [
+      ...Array.from({ length: MAX_COMPANION_SEGMENTS }, (_, i) => plantedThread(1_000 + i, { title, companion: true, segment: i + 1,
+        continues: plantedId(999 + i), files: 10 })),
+      ...Array.from({ length: MAX_THREADS - 1 }, (_, i) => plantedThread(i + 1, { title, files: 10, pinned: true, titleCustom: true,
+        titleGenerated: true, titleClaim: { nonce: crypto.randomUUID(), until: Date.now() } })),
+    ]);
+    expect((await message(owner.headers, { text: "The last one" })).status).toBe(200);
+    const listed = (await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads;
+    expect(listed).toHaveLength(MAX_THREADS + MAX_COMPANION_SEGMENTS);
+    expect(listed.filter((one) => one.title === title)).toHaveLength(MAX_THREADS + MAX_COMPANION_SEGMENTS - 1);
   });
 });
 

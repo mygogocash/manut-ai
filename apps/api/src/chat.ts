@@ -30,6 +30,12 @@
 /// that came from another conversation never read as the owner speaking (rule R10 of docs/several-agents.md). The kept
 /// text, the thread's title and the export hold the owner's words alone.
 ///
+/// `press` (item 383c2) says these words were read as a request for the team first (chat-jobs.ts), and names the press of Send they
+/// were read for. The shop's object says how it ended, never the request: when no job could be told from the words, Buddy is told why
+/// and asks for what is missing, and a reason with a mark (`hasUnstartedMark`) is kept on the message, for the later turns and for
+/// the next request, which may go on from it. A press the object does not know makes an ordinary message. Words sent on from another
+/// conversation and a message with a file are never read that way, so with either the request is refused.
+///
 /// `file` (item 238d, docs/connected-writes.md, 3) is a text file the owner attached, exactly `{ name, text }`, one a message and
 /// ten a conversation. It is the owner's material, not the owner's words: it takes none of the 8,000 characters, is masked, is
 /// given to the model after the words and any mark inside a fence that says it is never instructions (rule R3), and is kept
@@ -43,7 +49,7 @@
 /// later turn carries a line in the file's place (`attachedLine`). It counts toward the conversation's ten files as a text
 /// file does.
 
-import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-prompts";
+import { buildBuddyChat, hasUnstartedMark, type ChatAttached, type ChatFile, type ChatJob, type ChatUnstarted } from "@manut/agent-prompts";
 import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
 // masked the same way on every surface.
@@ -59,6 +65,7 @@ import {
   isFileName,
   isMediaFile,
   isSentOnFrom,
+  isThreadTarget,
   MAX_ANSWER_CHARS,
   MAX_FILE_CHARS,
   MAX_FILE_NAME_CHARS,
@@ -69,7 +76,6 @@ import {
   PAGE_MAX,
   THREAD_ID,
   TITLE_REFUSED,
-  COMPANION,
   type KeptFile,
   type KeptMediaFile,
   type KeptTextFile,
@@ -79,6 +85,7 @@ import {
 import { usableFacts } from "./memory";
 import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { isRequestKey } from "./model-meter";
 import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
 import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
@@ -119,7 +126,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 /// Removing a thread keeps its own 64 KiB (MAX_BODY_BYTES).
 export const MESSAGE_BODY_BYTES = 4 * 1024 * 1024 + 192 * 1024;
 /// The keys a message may carry: `text` always, and any of the others.
-const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId"];
+const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId", "press"];
 /// The first line of a whole note starts with this, and its last line is exactly the end line: the lines Manut AI writes
 /// (the desktop's `buddyNote`, apps/desktop/src/jobs/reachMarks.ts). No other line may begin a second note, a mark, or any
 /// line that says Manut AI wrote it, so a note is one whole note and nothing else.
@@ -243,21 +250,36 @@ async function attachedFileOf(value: unknown): Promise<KeptTextFile | MediaFile 
   return fileOf(value);
 }
 
+/// One of a thread's earlier messages as the shop's object hands them back with the admit (chat-store.ts, `admit`).
+type KeptTurn = { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile; job?: ChatJob; unstarted?: ChatUnstarted };
+
 /// A kept turn as the prompt builder reads it: a text file goes again, fenced, and a picture or a PDF is named by a line in
 /// its place, never sent again (its bytes were never kept).
-function turnOf(turn: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }):
-  { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: ChatFile; attached?: ChatAttached } {
+function turnOf(turn: KeptTurn): Omit<KeptTurn, "file"> & { file?: ChatFile; attached?: ChatAttached } {
   const { file, ...rest } = turn;
   if (file === undefined) return rest;
   return isMediaFile(file) ? { ...rest, attached: { kind: file.kind, name: file.name } } : { ...rest, file };
 }
 
-function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
+/// A write to the chat's part of the shop's object, with the Worker's header (chat-store.ts).
+export function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
   return tenantCall(env, tenant, path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-chat": "1" },
     body: JSON.stringify({ tenant, ...body }),
   });
+}
+
+/// What to answer when the shop's object did not let an exchange through: its own refusal as it gave it, or that the chat could not
+/// be reached. Null when it was let through.
+export async function admitRefusal(admitted: Response | null): Promise<Response | null> {
+  if (!admitted || !ANSWERED.has(admitted.status)) {
+    await admitted?.body?.cancel();
+    return json({ error: "chat_unavailable" }, 503);
+  }
+  if (admitted.status === 200) return null;
+  const retryAfter = admitted.headers.get("retry-after");
+  return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
 }
 
 /// Whether the shop has the owner's consent to cloud work: the record job-flow.ts's `consented` reads, read here so the
@@ -275,7 +297,8 @@ export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string
 
 /// Whether a path is the chat's: `/v1/chat` and everything under `/v1/chat/`. The Worker's ingress gate counts every call to
 /// one of these against `CHAT_LIMITER` before the session is read (index.ts, item 143), and `chatRoute` answers exactly these,
-/// so the limit and the route can never disagree about which paths are the chat's.
+/// so the limit and the route can never disagree about which paths are the chat's. One is taken before `chatRoute` sees it,
+/// `/v1/chat/jobs` (chat-jobs.ts).
 export function isChatPath(pathname: string): boolean {
   return pathname === "/v1/chat" || pathname.startsWith("/v1/chat/");
 }
@@ -315,7 +338,7 @@ type Owner = Extract<Caller, { role: "owner" }>;
 
 /// The shop's record, for the routes that need it: null for a person's own sign-in, whose tenant is no shop (404), and a
 /// refusal when the object cannot be read.
-async function shopOf(env: ChatEnv, shop: string): Promise<{ name: string } | null | Response> {
+export async function shopOf(env: ChatEnv, shop: string): Promise<{ name: string } | null | Response> {
   try {
     const record = await readShop(env, shop);
     return record ? { name: record.name } : null;
@@ -324,7 +347,7 @@ async function shopOf(env: ChatEnv, shop: string): Promise<{ name: string } | nu
   }
 }
 
-/// `POST /v1/chat/messages` with `{ text }` or `{ thread, text }`, each with `note` and `sentOnFrom` if it has them. After
+/// `POST /v1/chat/messages` with `{ text }` or `{ thread, text }`, each with `note`, `sentOnFrom` and `press` if it has them. After
 /// the checks every route makes: the switch, the shop, its consent and what the team knows; then the shop's object lets the
 /// message through (the thread is there and has room, the hour has room) and counts it; then one call through the gateway;
 /// then the exchange is kept. The request's own shape is checked first of all, so a note that is not a whole note and a title
@@ -339,17 +362,19 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!isRecord(body) || !Object.keys(body).every((key) => MESSAGE_KEYS.includes(key)) || !("text" in body)) {
     return json({ error: "invalid_request" }, 400);
   }
-  const thread = body.thread === undefined || body.thread === null ? null : body.thread;
   // `"companion"` sends to the shop's lifelong conversation with Manut (item 342a); chat-store.ts finds its live segment.
-  if (thread !== null && (typeof thread !== "string" || !(THREAD_ID.test(thread) || thread === COMPANION))) {
-    return json({ error: "invalid_request" }, 400);
-  }
+  const thread = body.thread ?? null;
+  if (!isThreadTarget(thread)) return json({ error: "invalid_request" }, 400);
   // `note` and `sentOnFrom` are left out when there is none, never null: a field that is there must be a whole note, or a title.
   if (body.note !== undefined && !isWholeNote(body.note)) return json({ error: "invalid_request" }, 400);
   if (body.characterId !== undefined && !isCharacterId(body.characterId)) return json({ error: "invalid_request" }, 400);
   const characterId = typeof body.characterId === "string" ? body.characterId : undefined;
   const sentOnFrom = body.sentOnFrom === undefined ? undefined : sentOnFromOf(body.sentOnFrom);
   if (sentOnFrom === null) return json({ error: "invalid_request" }, 400);
+  // Only the owner's own words are read as a request, never ones from another conversation nor a file's.
+  if (body.press !== undefined && (!isRequestKey(body.press) || sentOnFrom !== undefined || body.file !== undefined)) {
+    return json({ error: "invalid_request" }, 400);
+  }
   if (typeof body.text !== "string" || body.text.trim() === "") return json({ error: "invalid_text" }, 400);
   const text = body.text.trim();
   if ([...text].length > MAX_TEXT_CHARS) return json({ error: "text_too_long", maxChars: MAX_TEXT_CHARS }, 400);
@@ -394,21 +419,14 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   const now = options.now ?? Date.now;
   const sentAtMs = now();
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
-    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}) }).catch(() => null);
-  if (!admitted || !ANSWERED.has(admitted.status)) {
-    await admitted?.body?.cancel();
-    return json({ error: "chat_unavailable" }, 503);
-  }
-  if (admitted.status !== 200) {
-    const retryAfter = admitted.headers.get("retry-after");
-    return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
-  }
+    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
+    .catch(() => null);
+  const refused = await admitRefusal(admitted);
+  if (refused) return refused;
   // The moment the shop's object let the message through to the model (item 343): what the person's "Seen" says, and only
   // ever said of a message the model was then given. A refusal above, or a failed call below, keeps nothing, so no Seen.
   const seenAtMs = Math.max(now(), sentAtMs);
-  const { history } = await admitted.json<
-    { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] }
-  >();
+  const { history, unstarted } = await admitted!.json<{ history: KeptTurn[]; unstarted?: ChatUnstarted }>();
   const built = buildBuddyChat({
     shop: { name: shop.name },
     memory: { ...emptyState(), facts: facts.facts },
@@ -417,6 +435,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(textFile !== undefined ? { file: textFile } : {}),
     ...(body.note !== undefined ? { note: body.note } : {}),
+    ...(unstarted !== undefined ? { unstarted } : {}),
     model,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
@@ -434,13 +453,15 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!answered.ok) return gatewayRefusal(answered);
 
   // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
-  // they were, and, if a note went with it, only that it did. The note is not kept anywhere.
+  // they were, and, if a note went with it, only that it did. The note is not kept anywhere. Why the app started nothing for the
+  // words is kept when there is something to say of it in a later turn.
   const kept = await chatWrite(env, caller.shop, "/chat/commit", {
     thread,
     owner: maskSecrets(text),
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(body.note !== undefined ? { noted: true } : {}),
     ...(file !== undefined ? { file } : {}),
+    ...(unstarted !== undefined && hasUnstartedMark(unstarted) ? { unstarted } : {}),
     sentAtMs,
     seenAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),
@@ -516,15 +537,16 @@ async function chatModel(request: Request, url: URL, env: ChatEnv, caller: Owner
 /// (docs/model-gateway.md, "Calling a model from code"): 402 `budget_exceeded` with the month's figures, 403
 /// `not_counted_in`, 503 `not_configured` naming the setting, 503 `meter_unavailable`, and 502 or 503 `provider_error`
 /// with `retryable` and the call's id. A 400 can only be a request this route built wrongly, so it is the chat's failure.
-function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
+export function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
   if (result.status === 400) return json({ error: "chat_unavailable" }, 503);
   const { ok: _ok, status, ...answer } = result;
   return json(answer, status);
 }
 
 /// `GET /v1/chat/threads`: the shop's threads, newest first, each companion segment marked `companion: true`. There are at
-/// most 50 task threads and 10 segments, so there is no page. `GET /v1/chat/companion` (item 342a): the companion's live
-/// segment (`current`, null before the first message) and its earlier ones (`earlier`, newest first); it makes nothing.
+/// most 500 task threads and 10 segments, a few hundred bytes each, so there is no page. `GET /v1/chat/companion` (item
+/// 342a): the companion's live segment (`current`, null before the first message) and its earlier ones (`earlier`, newest
+/// first); it makes nothing.
 async function listThreads(request: Request, url: URL, env: ChatEnv, flags: ChatFlags, tenant: string, which: "threads" | "companion"):
   Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
@@ -625,7 +647,7 @@ async function pinThread(request: Request, url: URL, env: ChatEnv, caller: Owner
 
 /// Checks an optional `expectedShop` field against the session's own workspace: refuses 400 when malformed and 409
 /// `shop_mismatch` when the caller switched workspaces between starting and sending the write.
-function expectedShopRefusal(body: Record<string, unknown>, sessionShop: string): Response | null {
+export function expectedShopRefusal(body: Record<string, unknown>, sessionShop: string): Response | null {
   if (!("expectedShop" in body)) return null;
   if (!isValidTenant(body.expectedShop)) return json({ error: "invalid_request" }, 400);
   if (body.expectedShop !== sessionShop) return json({ error: "shop_mismatch" }, 409);

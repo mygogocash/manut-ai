@@ -1,11 +1,13 @@
-// The starter cards under the new chat's box (item 324, docs/design/redesign/flows/chat.md, "Start a new chat"): three
-// buttons, each a few words a person might start with, read as "Starter: …". A press puts its words in the box, unsent, with
-// the cursor at the end, so they can be changed first; nothing goes until Send. They come after the box in the Tab order.
+// The starters under the new chat's box (item 324, docs/design/redesign/flows/chat.md, "Start a new chat"), drawn as a row of quiet
+// chips since item 382b: each a few words a person might start with, read as "Starter: …". A press puts its words in the box, unsent,
+// with the cursor at the end, so they can be changed first; nothing goes until Send. They come after the box in the Tab order.
 //
-// The flow's states are the component's: while the cards are being written they show as three skeletons, for a second at
-// most, and then are not shown; cards that could not be written are simply not shown. The box works either way. Today every
-// card is one of the mode's general ones (home.ts `MODE_WORDS`), so the page never waits; the states are here for cards a
-// runtime writes from the person's week.
+// Whose they are is home.ts's (`startersOf`): they go with who gets the words, so another member's box may have none.
+//
+// The flow's states are the component's: while the starters are being written they show as three skeletons, for a second at
+// most, and then are not shown; ones that could not be written are simply not shown. The box works either way. Today every
+// starter is one the app or a character already holds, so the page never waits; the states are here for ones a runtime writes from the
+// person's week.
 import { useEffect, useState } from "react";
 import { Skeleton } from "@manut/ui-kit";
 import { t } from "../i18n";
@@ -34,15 +36,15 @@ export function StarterCards({ cards, onPick }: { cards: Starters; onPick: (word
   }, [loading]);
   if (startersShown(cards, late) === "none") return null;
   return (
-    <div className="nc-cards" role="group" aria-label={t("nc.starters")} aria-busy={loading || undefined} data-testid="nc-starters">
+    <div className="nc-chips" role="group" aria-label={t("nc.starters")} aria-busy={loading || undefined} data-testid="nc-starters">
       {cards === "loading"
         ? [0, 1, 2].map((i) => (
-            <div key={i} className="nc-card nc-card-skel" aria-hidden="true">
-              <Skeleton lines={["92%", "60%"]} />
+            <div key={i} className="nc-chip nc-chip-skel" aria-hidden="true">
+              <Skeleton lines={["100%"]} />
             </div>
           ))
         : (cards ?? []).map((words) => (
-            <button key={words} type="button" className="nc-card" aria-label={t("nc.starter", { words })} onClick={() => onPick(words)} data-testid="nc-starter">
+            <button key={words} type="button" className="nc-chip" aria-label={t("nc.starter", { words })} onClick={() => onPick(words)} data-testid="nc-starter">
               {words}
             </button>
           ))}

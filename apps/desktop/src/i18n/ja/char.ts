@@ -73,7 +73,6 @@ export const char: Record<keyof typeof en, string> = {
   "char.empty": "まだカスタムキャラクターがありません。仕事に合わせて作成してみましょう。",
   "char.loadFailed": "キャラクターを読み込めませんでした",
   "char.selector": "キャラクター",
-  "char.selectorDefault": "Manut（標準）",
   "char.inspectorTitle": "使用中のキャラクター",
   "char.inspectorEdit": "スタジオで編集",
   "char.inspectorSkills": "スキル",

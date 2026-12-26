@@ -25,6 +25,11 @@ export type TaskRecordJSON = {
   /// Owning tenant, stamped by the worker from the verified session. Absent
   /// on prototype-era records, which stay readable to preserve upgrades.
   tenantId?: string;
+  /// Set on a job the owner asked for in the chat (item 383b, workers.ts): the objective is then the owner's own words, masked,
+  /// which only the owner is shown (task-list.ts), and a reply keeps here the id of the customer's message it answers, which its
+  /// objective holds otherwise. Never trusted from the client body (see PUT), and kept with the title and the objective by
+  /// every later write of the task.
+  asked?: { messageId?: string };
   /// Owning company, stamped by the worker after it verifies membership and
   /// grants — never trusted from the client body (see PUT). Absent on tasks
   /// outside any company, which keep tenant-only isolation.

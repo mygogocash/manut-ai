@@ -100,9 +100,10 @@ function recording(): { requests: ChatRequest[]; provider: ModelProvider } {
   } } };
 }
 
-async function run(s: Shop, member: WorkerMember, job: WorkerJob, options: { provider?: ModelProvider; flags?: JobFlags } = {}) {
-  return runWorker(flowEnv, { tenant: s.tenant, member, job, startedBy: OPS },
-    { flags: options.flags ?? on, ...(options.provider ? { provider: options.provider } : {}) });
+async function run(s: Shop, member: WorkerMember, job: WorkerJob,
+  options: { provider?: ModelProvider; flags?: JobFlags; started?: () => void } = {}) {
+  const { flags = on, ...given } = options;
+  return runWorker(flowEnv, { tenant: s.tenant, member, job, startedBy: OPS }, { flags, ...given });
 }
 
 type Exported = { events: TaskEventJSON[]; actions: ActionProposalJSON[]; attempts: AttemptJSON[];
@@ -369,9 +370,12 @@ describe("Ton, books", () => {
 describe("a job that is not the member's", () => {
   it("is passed to the member whose job it is, and the handover is shown on the task", async () => {
     const s = await shop();
-    const result = await run(s, "nam", { kind: "daily_summary" });
+    let starts = 0;
+    const result = await run(s, "nam", { kind: "daily_summary" }, { started: () => { starts += 1; } });
     expect(result).toMatchObject({ ok: true, member: "ton", passedFrom: "nam", outcome: "done",
       draft: { member: "ton", job: "daily_summary" } });
+    // A job starts once, with its first attempt, however many members it goes to.
+    expect(starts).toBe(1);
     if (!result.ok) return;
     const exported = await taskExport(s, result.taskId);
     const nam = exported.attempts.find((attempt) => attempt.executorId === "nam");

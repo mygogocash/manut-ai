@@ -115,7 +115,7 @@ export function currentMore(ui: Pick<Ui, "view" | "settingsPage">): MoreEntry | 
   }
 }
 
-/** The member Home's Chat and Team modes talk to: the one the runtime marks as its default (Buddy in the demo), else
+/** The member Home's box sends to unless changed: the one the runtime marks as its default (Manut in Practice), else
  *  the first listed member, so the ask box always reaches someone while there is a team. */
 export function homeBot(bots: readonly Pick<Bot, "name" | "is_default">[], listed: readonly string[]): string | null {
   return bots.find((b) => b.is_default)?.name ?? listed[0] ?? null;

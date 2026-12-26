@@ -62,8 +62,9 @@ describe("the chat's surfaces use one look", () => {
     expect(chat).toMatch(/\.thread::after \{[^}]*linear-gradient\(to bottom, transparent, var\(--bg\)\)/);
   });
 
-  it("sets quoted customer text in the reading face on Home, Needs you and the chat's cards, and keeps commands mono", () => {
-    for (const p of ["../../pages/home.css", "../../pages/needs.css", "../cards/cards.css"]) {
+  // Home quotes nobody since item 382c: its rows say what is asked and open the card, which has the words.
+  it("sets quoted customer text in the reading face on Needs you and the chat's cards, and keeps commands mono", () => {
+    for (const p of ["../../pages/needs.css", "../cards/cards.css"]) {
       const quote = /\.[\w. -]*(?:act\.quote|card-cmd\.whole) \{[^}]*\}/.exec(css(p))?.[0] ?? "";
       expect(quote, p).toContain("font-family: var(--font-read)");
       // 15px on the type scale (theme/tokens.css), which grows with the person's text size as every size from 9 to 17px does

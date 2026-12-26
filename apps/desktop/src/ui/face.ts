@@ -11,8 +11,7 @@ import { MANUT_LOOK, OWNER_LOOK, SWATCH_IDS, lookOf, personLook, type FaceLook, 
 import { BUDDY } from "../lib/lead";
 import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
-import { selectAsks } from "../state/store";
-import { asksOf, memberStatus, type MemberStatus } from "../pages/team";
+import { statusIn, type MemberStatus } from "../pages/team";
 
 export type { FaceState };
 
@@ -146,18 +145,21 @@ export function personFace(id: string | null): FaceLook {
   return id === null ? OWNER_LOOK : personLook(SWATCH_IDS[hashOf(id) % SWATCH_IDS.length]);
 }
 
-let stateMemo: { bots: AppState["bots"]; chats: AppState["chats"]; shop: string | null; out: Map<string, FaceState | null> } | null = null;
+type StateFrom = Pick<AppState, "bots" | "chats" | "shops"> & Partial<Pick<AppState, "threads">>;
 
-/** The state a member's face shows, by the Team page's own rule (team.ts `memberStatus`) from what the store holds: the
- *  member as the runtime lists it, its main chat and the asks waiting on the person in the workspace shown. Null for a member the runtime does not
+let stateMemo: { bots: AppState["bots"]; chats: AppState["chats"]; threads: AppState["threads"] | undefined; shop: string | null; out: Map<string, FaceState | null> } | null = null;
+
+/** The state a member's face shows, by the Team page's own rule (team.ts `statusIn`) from what the store holds: the
+ *  member as the runtime lists it, their chats and the asks waiting on the person in the workspace shown. Null for a member the runtime does not
  *  list, and for Not connected. Worked out once per store change for each member, however many faces show them. */
-export function faceStateIn(state: Pick<AppState, "bots" | "chats" | "shops">, member: string): FaceState | null {
+export function faceStateIn(state: StateFrom, member: string): FaceState | null {
+  const { bots, chats, threads } = state;
   const shop = state.shops.current;
-  if (!stateMemo || stateMemo.bots !== state.bots || stateMemo.chats !== state.chats || stateMemo.shop !== shop) stateMemo = { bots: state.bots, chats: state.chats, shop, out: new Map() };
+  if (!stateMemo || stateMemo.bots !== bots || stateMemo.chats !== chats || stateMemo.threads !== threads || stateMemo.shop !== shop) stateMemo = { bots, chats, threads, shop, out: new Map() };
   const memo = stateMemo.out;
   if (memo.has(member)) return memo.get(member)!;
-  const bot = state.bots.find((b) => b.name === member);
-  const st = bot ? faceState(memberStatus(bot, state.chats[member], asksOf(selectAsks(state as AppState), member, shop).length)) : null;
+  const bot = bots.find((b) => b.name === member);
+  const st = bot ? faceState(statusIn(state, bot)) : null;
   memo.set(member, st);
   return st;
 }

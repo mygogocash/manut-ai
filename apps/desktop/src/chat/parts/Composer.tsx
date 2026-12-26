@@ -110,6 +110,7 @@ function ComposerBox({
   offline,
   onSend,
   onSendFiles,
+  filesWait,
   onSendingFiles,
   onStop,
   reply,
@@ -119,6 +120,7 @@ function ComposerBox({
   plugins: pluginsOn = false,
   commands,
   tools,
+  toolsEnd,
   action,
   foot,
   routeStatus,
@@ -168,6 +170,9 @@ function ComposerBox({
    *  after each file has been checked, which is later than Send was pressed, so `shop` names the workspace the box was opened in and
    *  not the one that is shown by then, and `settle` is as for `onSend`. */
   onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string, shop?: string, settle?: () => void) => Promise<boolean | void>;
+  /** Why the files this box holds cannot go to who it names now. Whom Home's box names can change after files were added, and Kit on this Mac
+   *  starts with words alone: the message then waits, with this line, until the files are taken out or someone else is picked. */
+  filesWait?: string | undefined;
   /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
    *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
   onSendingFiles?: (on: boolean) => void;
@@ -182,8 +187,10 @@ function ComposerBox({
   plugins?: boolean;
   /** An agent's own commands and skills, listed when the box starts with `/` (or `$`); none = no menu. */
   commands?: AgentCommand[];
-  /** Controls in the row before Send (a New session chat's agent picker). */
+  /** Controls at the row's start, after the + (who gets it, the approval level, a New session chat's agent picker). */
   tools?: ReactNode;
+  /** Controls at the row's end, before the microphone and Send (which AI answers a team's chat, item 382d). */
+  toolsEnd?: ReactNode;
   /** Stands in for Send (a terminal agent's Start). */
   action?: ReactNode;
   /** A quiet line under the box (a session's folder and account). */
@@ -341,7 +348,14 @@ function ComposerBox({
   /** Bring context from… is open over the box (item 97); a row dragged over the box is on it. */
   const [bringing, setBringing] = useState(false);
   const [dropOn, setDropOn] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErrWords] = useState<string | null>(null);
+  /** Why a choice made in the row's own controls was not taken (chat/box/boxDraft.ts `refused`, item 382d). */
+  const [refusedChoice, setRefusedChoice] = useState<string | null>(null);
+  /** What went wrong just now takes the place of a choice that was not taken before it: the red line has the newer of the two. */
+  const setErr = useCallback((why: string | null) => {
+    setErrWords(why);
+    if (why !== null) setRefusedChoice(null);
+  }, []);
   /** Cmd+S just put the draft aside: one quiet line says where it went, until the person types again. */
   const [aside, setAside] = useState(false);
   /** Words put back into a draft or joined to it on adoption did not all fit (app/drafts.ts):
@@ -356,8 +370,11 @@ function ComposerBox({
   const good = chips.filter((c) => !c.reason);
   /** A file that could not be read when the message was sent (its chip is red): the message waits until the chip is removed. */
   const stuck = chips.find((c) => c.broken);
-  /** The one red line over the box: what went wrong with the last send, else why the message waits for a red file to be removed. */
-  const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : null);
+  /** Files that cannot go to who the box names now (`filesWait`): the message waits, so none of them is left behind without a word. */
+  const waitFiles = filesWait !== undefined && good.length > 0;
+  /** The one red line over the box: a choice in the row that was not taken, which stands in front of an older failure until the person types,
+   *  sends or chooses again; else what went wrong with the last send; else why the message waits for a file to be removed. */
+  const redLine = refusedChoice ?? err ?? (stuck ? t("att.stuck", { name: stuck.name }) : waitFiles ? filesWait : null);
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
   const carried = useCarried(bot.name, home);
   const going = goes(carried, scope);
@@ -479,6 +496,7 @@ function ComposerBox({
     recall.current = null;
     setForced(false);
     setAside(false);
+    setRefusedChoice(null);
     // the draft is no longer the one that came back short (the store forgets it as the text is written)
     leftOutRef.current = false;
     setLeftOut(false);
@@ -1097,7 +1115,7 @@ function ComposerBox({
       }
       if (focus) ref.current?.focus();
     },
-    [say],
+    [say, setErr],
   );
 
   const remove = (id: string) => {
@@ -1335,7 +1353,8 @@ function ComposerBox({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck) return;
+    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck || waitFiles) return;
+    setRefusedChoice(null);
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -1785,7 +1804,7 @@ function ComposerBox({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck || waitFiles}
       onClick={() => void send()}
       data-testid="send"
     >
@@ -1847,8 +1866,11 @@ function ComposerBox({
   // the controls in the box's row read and write the draft through this (chat/box/boxDraft.ts): the effort card's
   // Ultrathink row puts its visible line into the text, as a person's own edit would
   // A new object each render is fine here: the controls that read it re-render with this box in any case, and `edit` is a new function each render too.
-  // oxlint-disable-next-line react/jsx-no-constructed-context-values
-  const toolsEl = tools ? <BoxDraftContext.Provider value={{ text, set: edit }}>{tools}</BoxDraftContext.Provider> : null;
+  const row = (part: ReactNode) =>
+    // oxlint-disable-next-line react/jsx-no-constructed-context-values
+    part ? <BoxDraftContext.Provider value={{ text, set: edit, refused: setRefusedChoice }}>{part}</BoxDraftContext.Provider> : null;
+  const toolsEl = row(tools);
+  const toolsEndEl = row(toolsEnd);
 
   const composer = (
     <div
@@ -2001,7 +2023,9 @@ function ComposerBox({
               {toolsEl}
               {awayEl}
               <span className="bx-gap" />
+              {/* before the controls at the row's end, so a count that comes and goes moves nothing under the pointer */}
               {countEl}
+              {toolsEndEl}
               {vc.buttons}
               {buttonEl}
             </div>
@@ -2013,6 +2037,7 @@ function ComposerBox({
             {toolsEl}
             {awayEl}
             {countEl}
+            {toolsEndEl}
             {vc.buttons}
             {buttonEl}
           </div>

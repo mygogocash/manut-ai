@@ -1,7 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { getStore, type MessageItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
-import { openSpecialistPath, resolveSignedSpecialist, takeReturnRestore } from "../../pages/specialistPath";
+import { openSpecialistPath, resolveSignedSpecialist, useReturnFocus } from "../../pages/specialistPath";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
@@ -125,17 +125,7 @@ export const Bubble = memo(function Bubble({
   // Restore exact scroll offset and keyboard focus onto the signed-reply link when returning from the specialist panel (UX C03, #1157).
   const msgId = item.id ?? null;
   const hasSignedJob = item.kind === "assistant" && !streaming && Boolean(item.job);
-  useEffect(() => {
-    if (!hasSignedJob || !bot) return;
-    const shop = getStore().getState().shops.current;
-    const restore = takeReturnRestore(shop, bot, msgId);
-    if (!restore) return;
-    if (restore.scrollTop !== null) {
-      const scroller = signedLinkBtn.current?.closest<HTMLElement>(".thread");
-      if (scroller) scroller.scrollTop = restore.scrollTop;
-    }
-    signedLinkBtn.current?.focus();
-  }, [hasSignedJob, bot, msgId]);
+  useReturnFocus(hasSignedJob ? bot : undefined, msgId, signedLinkBtn);
   const step = (dir: -1 | 1) => {
     if (!flip) return;
     const to = flip.n + dir;

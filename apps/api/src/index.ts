@@ -28,10 +28,12 @@ import { receiveLinearWebhook } from "./inbound";
 import { hookAddress, hooksEnabled, receiveHook } from "./hooks";
 import { ApnsTokenObject } from "./apns-token-object";
 import { HookIndexObject } from "./hook-index";
+import { JobRunObject } from "./job-run-object";
 import { HookObject } from "./hook-object";
 import { hooksResealRoute } from "./hooks-reseal";
 import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, BUDDY_HOSTED_ROUTINE_PATH, BUDDY_HOSTED_STREAM_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
 import { chatRoute, isChatPath } from "./chat";
+import { chatJobsRoute } from "./chat-jobs";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
 import { ACCOUNT_DELETION_PATH, accountRoute } from "./account-deletion";
@@ -66,7 +68,7 @@ import { workersAdminRoute } from "./workers";
 import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, WEB_SEARCH_PATH, webSessionRoute } from "./web-session";
 import { SEARCH_PATH, searchRoute } from "./search";
 
-export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
+export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, JobRunObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
 export interface Env {
   TASK: DurableObjectNamespace;
@@ -83,6 +85,8 @@ export interface Env {
   HOOK_INDEX: DurableObjectNamespace;
   /// The one signer of APNs provider tokens for each key, named `apns:<key id>` (item 241, apns-token-object.ts).
   APNS_TOKEN: DurableObjectNamespace;
+  /// One run of a job the owner asked for in the chat, named by the job's task (item 383b, job-run-object.ts).
+  JOB_RUN: DurableObjectNamespace;
   /// Public ingress limits. Missing bindings fail closed before body or object work.
   AUTH_EXCHANGE_LIMITER?: RateLimit;
   /// Asking for a sign-in code by email (email-code.ts), keyed and configured as the exchange's limit.
@@ -185,9 +189,13 @@ export interface Env {
   /// read-only copy of a conversation is made and read only while it is on; its public read counts against
   /// ARTIFACT_READ_LIMITER, the artifact page's own limit.
   CHAT_LINKS?: string;
-  /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which no environment
-  /// sets. Each message is a model call billed to the shop's cap, so the chat stays off until the owner says.
+  /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which dev alone sets.
+  /// Each message is a model call billed to the shop's cap, so elsewhere the chat stays off until the owner says.
   BUDDY_CHAT?: string;
+  /// Jobs asked for in the chat (chat-jobs.ts; docs/pilot-api.md, "A job asked for in the chat"): the default of `chatJobs`,
+  /// which no environment sets. Each reading is a model call billed to the shop's cap, on top of the chat's own, and the job it
+  /// starts is billed there too.
+  CHAT_JOBS?: string;
   /// Buddy's hosted free allowance (buddy-hosted.ts; docs/pilot-api.md, "Buddy's hosted allowance (item 304)"). Built and off:
   /// the routes say so and touch nothing until BUDDY_HOSTED is exactly "on" and the gateway has its provider key. No
   /// environment sets it: the allowance's size and the prices are the owner's decisions. BUDDY_FREE_ALLOWANCE_SATANG, a
@@ -562,6 +570,9 @@ export type FeatureFlags = {
   /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
   /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
   buddyChat: boolean;
+  /// Jobs asked for in the chat (chat-jobs.ts, docs/pilot-api.md "A job asked for in the chat"): `POST /v1/chat/jobs` answers
+  /// 403 `feature_disabled` until this is on as well as `buddyChat` and `officeCloud`, so the chat can be allowed and this not.
+  chatJobs: boolean;
   /// Owner messages on LINE (owner-line.ts): Manut AI's webhook, link codes,
   /// approval cards and the morning brief. Off until the owner gives the go
   /// and Manut AI's LINE Official Account exists; while off, the webhook
@@ -585,6 +596,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     skillLinks: env.SKILL_LINKS === "1",
     chatLinks: env.CHAT_LINKS === "1",
     buddyChat: env.BUDDY_CHAT === "1",
+    chatJobs: env.CHAT_JOBS === "1",
     ownerLine: env.OWNER_LINE === "1",
     stripePayments: env.STRIPE_PAYMENTS === "1",
   };
@@ -609,6 +621,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       skillLinks: typeof dynamic.skillLinks === "boolean" ? dynamic.skillLinks : defaults.skillLinks,
       chatLinks: typeof dynamic.chatLinks === "boolean" ? dynamic.chatLinks : defaults.chatLinks,
       buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
+      chatJobs: typeof dynamic.chatJobs === "boolean" ? dynamic.chatJobs : defaults.chatJobs,
       ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
       stripePayments: typeof dynamic.stripePayments === "boolean" ? dynamic.stripePayments : defaults.stripePayments,
     };
@@ -1036,6 +1049,11 @@ export default {
     const memory = await memoryRoute(request, url, env, ctx);
     if (memory) return memory;
 
+    // What the owner asks for in the chat, read into one job and started (chat-jobs.ts): its own switch as well as the chat's, and
+    // one small model call. It comes before the chat, which answers 404 for any path under /v1/chat it does not know. The press goes
+    // on when the person's app closes before the answer (`waitUntil`), and the job itself runs in its own object (job-run-object.ts).
+    const asked = await chatJobsRoute(request, url, env, () => featureFlags(env), { waitUntil: (work) => ctx.waitUntil(work) });
+    if (asked) return asked;
     // Buddy's chat with the owner (chat.ts): one model call per message through the gateway, under the shop's cap, from
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
     const chat = await chatRoute(request, url, env, () => featureFlags(env));
@@ -2020,7 +2038,8 @@ export default {
       const context = await contextOf(request, env, "allowed");
       if (!context?.tenant) return json({ error: "unauthorized" }, 401);
       if (queryNamesSession(url)) return json({ error: "invalid_request" }, 400);
-      return listTasks(env, context.tenant, url);
+      // The tenant is the person's own, so they are its owner.
+      return listTasks(env, context.tenant, url, "owner");
     }
 
     if (request.method === "POST" && url.pathname === "/v1/tasks") {

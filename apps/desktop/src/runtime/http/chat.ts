@@ -55,7 +55,7 @@ import { TEAM } from "./view";
 
 /** A message to Buddy (`POST`, exactly `{ text }` for a new conversation or `{ thread, text }`). */
 export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
-/** The shop's conversations (`GET`), newest written first, at most 50. */
+/** The shop's conversations (`GET`), newest written first, at most 500 and Buddy's own 10. */
 const CHAT_THREADS_PATH = "/v1/chat/threads";
 /** One conversation and its newest messages (`GET`), oldest first. */
 const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponent(id)}`;
@@ -73,8 +73,9 @@ export const chatOlderPath = (id: string, before: string) => `${chatThreadPath(i
 
 /** The API's limits (apps/api chat-store.ts), said in the refusals when its answer does not carry them. */
 export const MAX_CHAT_TEXT = 8_000;
-const MAX_THREADS = 50;
+const MAX_THREADS = 500;
 const MAX_THREAD_MESSAGES = 1_000;
+const MAX_CHATS_MESSAGES = 50_000;
 const PER_HOUR = 60;
 /** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
 export const MAX_FILE_CHARS = 20_000;
@@ -165,6 +166,8 @@ const PREPARED_ID = /^chat-new-[0-9a-z-]{1,40}$/;
 export const isConversationId = (v: unknown): v is string => isChatId(v) || (typeof v === "string" && PREPARED_ID.test(v));
 /** An id of the API's, to send back: short and plain. */
 const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/** A name the API gives a kind of work or a member of the team, as its own store checks one. */
+const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** One conversation, as the API answers it (`Thread`), its times in ms. */
 export interface ChatThreadView {
@@ -190,6 +193,8 @@ export interface ChatMessageView {
   /** An owner's message that carried a text file (item 238d): its name and its length in characters. The words are never sent back
    *  by a read (only an export gives them), so a conversation read back can say which file went with the message and no more. */
   file?: { name: string; chars: number };
+  /** On a message of Buddy's that has no words (item 383c1): the message before it was given to a member of the team as this job. */
+  job?: { kind: string; member: string; taskId: string };
 }
 
 const msOf = (v: unknown): number | null => {
@@ -212,7 +217,8 @@ function decodeChatThread(v: unknown): ChatThreadView | null {
 
 /** A message of a conversation, or null when its id, author, words or time cannot be read. `sentOnFrom` and `noted` are read strictly and
  *  only on an owner's message: a title that is not text with something in it, a `noted` that is not `true`, and either on Buddy's
- *  message, are left out and the message is still read, as an unknown thing about a message is no reason to lose the message. */
+ *  message, are left out and the message is still read, as an unknown thing about a message is no reason to lose the message. `job` is
+ *  read the same way, and only on a message of Buddy's. */
 export function decodeChatMessage(v: unknown): ChatMessageView | null {
   if (!isObj(v) || typeof v.id !== "string" || !API_ID.test(v.id) || (v.from !== "owner" && v.from !== "buddy") || typeof v.text !== "string") return null;
   const at = msOf(v.at);
@@ -227,7 +233,15 @@ export function decodeChatMessage(v: unknown): ChatMessageView | null {
     ...(mine && typeof v.sentOnFrom === "string" && v.sentOnFrom.trim() !== "" ? { sentOnFrom: v.sentOnFrom } : {}),
     ...(mine && v.noted === true ? { noted: true as const } : {}),
     ...(mine && keptFile(v.file) ? { file: keptFile(v.file)! } : {}),
+    ...(!mine && keptJob(v.job) ? { job: keptJob(v.job)! } : {}),
   };
+}
+
+/** The `job` of a message of Buddy's as `{ kind, member, taskId }`, or null when it is not that: codes and an id of the shapes the API
+ *  gives them, since the id is asked for again when the person opens the job. A field this build does not know is not taken along. */
+function keptJob(v: unknown): NonNullable<ChatMessageView["job"]> | null {
+  if (!isObj(v) || typeof v.kind !== "string" || !CODE.test(v.kind) || typeof v.member !== "string" || !CODE.test(v.member)) return null;
+  return typeof v.taskId === "string" && API_ID.test(v.taskId) ? { kind: v.kind, member: v.member, taskId: v.taskId } : null;
 }
 
 /** The `file` of an owner's message as `{ name, chars }`, or null when it is not exactly that: a name that is not text with something
@@ -940,6 +954,8 @@ export class BuddyChat {
         return said(t("rt.chat.threadFull", { max: num(json.maxMessages) ?? MAX_THREAD_MESSAGES }));
       case "threads_full":
         return said(t("rt.chat.threadsFull", { max: num(json.maxThreads) ?? MAX_THREADS }));
+      case "chats_full":
+        return said(t("rt.chat.chatsFull", { max: num(json.maxMessages) ?? MAX_CHATS_MESSAGES }));
       case "text_too_long":
         return said(t("rt.chat.tooLong", { max: num(json.maxChars) ?? MAX_CHAT_TEXT }));
       case "file_too_long":
@@ -990,7 +1006,9 @@ function rowOf(conv: Conversation): ThreadRow {
 /** A conversation's messages as the screens draw them (items 102l-3 and 102l-5): an owner's message that was sent on from another
  *  conversation with its mark in front, from its `sentOnFrom`, as on this Mac, and any other as the words it kept; Buddy's answer to a
  *  message that carried the note (`noted`) without its reach block, which its card stood for while the app ran (an answer that was only
- *  the block leaves no message, as it left no bubble then). Any other answer keeps every word Buddy wrote. */
+ *  the block leaves no message, as it left no bubble then). Any other answer keeps every word Buddy wrote. A message with no words that
+ *  names a job (item 383c3a) is the line where the request before it was given to a member of the team: a row with no text, its `job`
+ *  and its `given`. Words that Buddy did write are always the answer, so a job beside them is left out and the words are not. */
 function shownMessages(api: string, messages: ChatMessageView[]): ThreadOpenResult["messages"] {
   const out: ThreadOpenResult["messages"] = [];
   let noted = false;
@@ -1006,6 +1024,7 @@ function shownMessages(api: string, messages: ChatMessageView[]): ThreadOpenResu
     const text = noted ? hideReachBlocks(answerText(m)) : answerText(m);
     noted = false;
     if (text.trim()) out.push({ id, role: "assistant", text, ts });
+    else if (m.job) out.push({ id, role: "assistant", text: "", ts, job: { id: m.job.taskId, draft: false }, given: { kind: m.job.kind, member: m.job.member } });
   }
   return out;
 }

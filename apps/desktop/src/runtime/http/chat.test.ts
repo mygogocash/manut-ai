@@ -17,7 +17,7 @@ import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISIO
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
 import { HttpHost } from "./host";
-import { HttpRuntime } from "./index";
+import { HTTP_CAPABILITIES, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
 import type { FetchLike } from "./shell";
 import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type ShopWorkJson } from "./testkit";
@@ -70,6 +70,9 @@ const chatRows = (threads: ThreadRow[]) => threads.filter((r) => r.kind === "cha
 /** The `thread.removed` events: a thread event is not in the bridge's own union of events, so the comparison is made on the name as text. */
 const goneEvents = (events: BridgeEvent[]) => events.filter((e) => (e.event as string) === "thread.removed");
 const answerTo = (text: string) => `Manut's answer to: ${text}`;
+type KeptJobView = NonNullable<FakeChatThread["messages"][number]["job"]>;
+/** A job's task, as apps/api names the ones a member's work makes. */
+const taskId = (n: number) => `worker-task-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -302,7 +305,11 @@ describe("a refused message", () => {
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
     [{ status: 429, json: OF("rate_limited", { retryAfter: 1_500, perHour: 60 }) }, "rate_limited", () => t("rt.chat.rateLimited", { perHour: 60, time: dayTime(Date.now() + 1_500_000, Date.now()) })],
     [{ status: 409, json: OF("thread_full", { maxMessages: 1_000 }) }, "thread_full", () => t("rt.chat.threadFull", { max: 1_000 })],
-    [{ status: 409, json: OF("threads_full", { maxThreads: 50 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 50 })],
+    [{ status: 409, json: OF("threads_full", { maxThreads: 400 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 400 })],
+    [{ status: 409, json: OF("chats_full", { maxMessages: 40_000 }) }, "chats_full", () => t("rt.chat.chatsFull", { max: 40_000 })],
+    // an answer that does not say how many is said with the API's own numbers (apps/api chat-store.ts)
+    [{ status: 409, json: OF("threads_full") }, "threads_full", () => t("rt.chat.threadsFull", { max: 500 })],
+    [{ status: 409, json: OF("chats_full") }, "chats_full", () => t("rt.chat.chatsFull", { max: 50_000 })],
     [{ status: 400, json: OF("text_too_long", { maxChars: 8_000 }) }, "text_too_long", () => t("rt.chat.tooLong", { max: 8_000 })],
     [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("provider_error", { retryable: true, callId: "call-1" }) }, "provider_error", () => t("rt.chat.unavailable")],
@@ -446,6 +453,8 @@ describe("a task and a conversation", () => {
     // a member has no chat on the API
     expect(await refusal(req("chat.send", { bot: "nam", text: "Hello" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(await refusal(req("thread.create", { bot: "nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+    // which the runtime says of itself, so Home's box names nobody it cannot ask (pages/home.ts `recipients`)
+    expect(HTTP_CAPABILITIES.memberChats).toBe(false);
     expect(chatCalls(api).filter(([method]) => method === "POST")).toEqual([]);
   });
 });
@@ -738,6 +747,23 @@ describe("older messages (item 102l-6)", () => {
     ]);
   });
 
+  it("gives the line where a request went to a member as a row with no words and its job, in the newest page and in an older one (item 383c3a)", async () => {
+    const jobs: Record<number, KeptJobView> = {
+      20: { kind: "post", member: "pim", taskId: taskId(20) },
+      120: { kind: "reply", member: "nam", taskId: taskId(120) },
+    };
+    const { req } = await withLong(60, (n) => (jobs[n] ? { text: "", job: jobs[n] } : {}));
+    const open = await req("thread.open", { bot: "buddy", thread: LONG });
+    expect(open.messages.map((m: { id: string }) => m.id)).toEqual(range(LONG, 71, 120));
+    expect(open.messages.at(-1)).toEqual({
+      id: `${LONG}/m120`, role: "assistant", text: "", ts: expect.any(Number), job: { id: taskId(120), draft: false }, given: { kind: "reply", member: "nam" },
+    });
+    // every other row is what it was: only the line says it was given to anybody
+    expect(open.messages.filter((m: { given?: unknown; job?: unknown }) => m.given || m.job)).toHaveLength(1);
+    const page = await req("thread.older", { bot: "buddy", thread: LONG, before: "m21" });
+    expect(page.messages.at(-1)).toMatchObject({ id: `${LONG}/m20`, text: "", job: { id: taskId(20), draft: false }, given: { kind: "post", member: "pim" } });
+  });
+
   it("refuses a cursor that is not a message id, a conversation it does not know and one the API no longer has, and changes nothing", async () => {
     const { api, shops, req } = await withLong();
     await req("thread.open", { bot: "buddy", thread: LONG });
@@ -860,6 +886,22 @@ describe("reading the API's answers", () => {
     }
     // Buddy's own message carries none, whatever the API said
     expect(decodeChatMessage({ ...buddy, file: { name: "a.txt", chars: 3 } })).not.toHaveProperty("file");
+  });
+
+  it("reads the job a request was given to a member as strictly, on Manut's message alone, and leaves out what it cannot read (item 383c3a)", () => {
+    const job = { kind: "reply", member: "nam", taskId: taskId(2) };
+    const line = { id: "m2", from: "buddy", text: "", at: buddy.at };
+    const plain = { ...line, at: Date.parse(buddy.at) };
+    expect(decodeChatMessage({ ...line, job })).toEqual({ ...plain, job });
+    // a field that a later API adds to it is no reason to lose the line, and is not taken along
+    expect(decodeChatMessage({ ...line, job: { ...job, customer: "Mali" } })).toEqual({ ...plain, job });
+    for (const wrong of [null, "reply", 7, {}, [], { kind: "reply", member: "nam" }, { kind: "reply", taskId: taskId(2) }, { member: "nam", taskId: taskId(2) },
+      { ...job, kind: "" }, { ...job, kind: 7 }, { ...job, kind: "a reply" }, { ...job, member: "Nam and Pim" }, { ...job, member: null }, { ...job, taskId: "" },
+      { ...job, taskId: "../../v1/tasks" }, { ...job, taskId: 7 }, { ...job, taskId: "t".repeat(65) }, { ...job, kind: "k".repeat(65) }]) {
+      expect(decodeChatMessage({ ...line, job: wrong }), JSON.stringify(wrong)).toEqual(plain);
+    }
+    // the person's own message has none, whatever the API said
+    expect(decodeChatMessage({ ...owner, job })).toEqual({ id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) });
   });
 
   it("takes an exchange only whole, the owner's message then Manut's", () => {
@@ -1011,6 +1053,39 @@ describe("Manut's note and a message sent on (items 102l-3 and 102l-5)", () => {
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(chatRows(threads).map((r) => r.title)).toEqual(["What about prices?"]);
     expect(open.title).toBe("What about prices?");
+  });
+
+  it("reads a conversation back with the line where a request went to a member, and never loses words that Manut did write (item 383c3a)", async () => {
+    const { shops, req } = await opened();
+    const at = new Date(NOW).toISOString();
+    const job = { kind: "post", member: "pim", taskId: taskId(1) };
+    shops.seedChat(SHOP_A.id, {
+      id: chatId(9), title: "Write a post", createdAt: at, updatedAt: at,
+      messages: [
+        // the note's reach block is hidden in the answer to the message that carried it, and a line in between is no such answer
+        { id: "m1", from: "owner", text: "Write a post", at, noted: true },
+        { id: "m2", from: "buddy", text: "", at, job },
+        { id: "m3", from: "owner", text: "And the prices?", at },
+        { id: "m4", from: "buddy", text: asked, at, stopReason: "end_turn" },
+        // words that Manut wrote are an answer, even beside a job this build has no line for
+        { id: "m5", from: "owner", text: "Thanks", at },
+        { id: "m6", from: "buddy", text: "Pim has it.", at, job },
+        // a line whose job cannot be read has nothing to say, and an empty answer leaves no bubble, as before
+        { id: "m7", from: "owner", text: "One more", at },
+        { id: "m8", from: "buddy", text: "", at, job: { ...job, taskId: "" } },
+      ],
+    });
+    await req("thread.list", { bot: "buddy" });
+    const open = await req("thread.open", { bot: "buddy", thread: chatId(9) });
+    expect(open.messages.map((m: { role: string; text: string; given?: unknown; job?: unknown }) => [m.role, m.text, m.given ?? null, m.job ?? null])).toEqual([
+      ["user", "Write a post", null, null],
+      ["assistant", "", { kind: "post", member: "pim" }, { id: taskId(1), draft: false }],
+      ["user", "And the prices?", null, null],
+      ["assistant", asked, null, null],
+      ["user", "Thanks", null, null],
+      ["assistant", "Pim has it.", null, null],
+      ["user", "One more", null, null],
+    ]);
   });
 
   it("hides a reach block because the message was `noted`, never because of what its words say", async () => {

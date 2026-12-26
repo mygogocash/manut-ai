@@ -1,15 +1,20 @@
 // Pre-send responder, readiness, usage source and explicit recovery bar (UX G03, #1112).
 //
-// Shown directly above the composer on Home, main chats and thread chats so a person always sees:
+// Shown directly above the composer on Home, main chats and thread chats whenever something is wrong, or worth knowing before the next
+// message goes, so a person then sees:
 // 1. Whether they are in Practice or Connected (never blended).
 // 2. Who/which route will actually answer their next message and whether it is ready.
 // 3. The known usage/cost source (unknown cost is explicitly labeled unknown, never assumed free).
 // 4. Explicit setup or route-switching actions when unavailable, preserving any unsent draft in the box.
 //
+// While all is well it is not drawn at all (item 382d): the chat's header says Practice or Connected, and the menu that picks the AI
+// (box/AgentBox.tsx) says who answers, on whose account, and opens the setting. What it tells a screen reader does not depend on the line:
+// that place is always on the page.
+//
 // Never contacts any provider or keychain when Practice sample is selected, drops stale probe results across
 // workspace switches and unmount (CodeRabbit rules 1 and 5), and restores keyboard focus when recovery buttons
 // resolve away (`coderabbit-ui.md`).
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
 import { Button, Tag, type TagTone } from "@manut/ui-kit";
 import "./routeStatus.css";
 import { useConnection } from "../app/connection";
@@ -95,89 +100,120 @@ function actionTestId(action: RouteAction): string {
   }
 }
 
+/** How long a check may run before the line says so. Nearly all are over in a moment, and a line that came and went with each would make the
+ *  box jump whenever a chat is opened. One that hangs is worth saying: macOS may be waiting for the keychain's password. */
+export const SLOW_CHECK_MS = 4_000;
+
+/** Whether there is anything to say of `status`: everything but a ready route with nothing to add (item 382d). */
+const routeSpeaks = (status: RouteStatus): boolean => status.readiness !== "ready" || status.detail !== null;
+
+/** Whether the line stands now. A check under way has no news of its own, so the line stays as the last answer left it, drawn or not, until
+ *  the check has an answer or has run for SLOW_CHECK_MS. `check` tells one check from the next: one that takes another's place, as when the
+ *  person picks another AI meanwhile, has the whole of that time for itself. */
+function useLineStands(status: RouteStatus, check: number): boolean {
+  const checking = status.readiness === "checking" && status.detail === null;
+  const speaks = routeSpeaks(status);
+  const [stood, setStood] = useState(false);
+  const [slow, setSlow] = useState(false);
+  if (!checking && stood !== speaks) setStood(speaks);
+  useEffect(() => {
+    if (!checking) return;
+    const id = setTimeout(() => setSlow(true), SLOW_CHECK_MS);
+    return () => {
+      clearTimeout(id);
+      setSlow(false);
+    };
+  }, [checking, check]);
+  return checking ? stood || slow : speaks;
+}
+
 export interface RouteStatusViewProps {
   status: RouteStatus;
   onAction: (action: RouteAction) => void;
+  /** Whether the line stands; left out, whether it has something to say. */
+  drawn?: boolean;
 }
 
 /** Pure presentational bar so tests can inspect every state, locale, theme and keyboard flow directly. */
-export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
+export function RouteStatusView({ status, onAction, drawn = routeSpeaks(status) }: RouteStatusViewProps) {
   const ready = status.readiness === "ready";
-  const compact = ready && !status.detail;
   const inlineAction = ready && status.actions.length === 1 ? status.actions[0] : null;
   const rowActions = inlineAction ? [] : status.actions;
   // Announce readiness/responder transitions politely once per change without moving focus.
   const liveText = status.readiness === "checking" || status.readiness === "disconnected_service" ? "" :
     t("chat.route.live", { responder: status.responder, readiness: status.readinessLabel });
   return (
-    <div className="rs-wrap">
-      <section
-        className="rs-bar"
-        aria-label={t("chat.route.region")}
-        data-testid="route-status"
-        data-workspace-mode={status.workspaceMode}
-        data-route={status.routeKind}
-        data-readiness={status.readiness}
-        data-compact={compact ? "true" : undefined}
-      >
-        <div className="rs-top">
-          <Tag
-            tone="idle"
-            testId="route-workspace"
-            extra={{ "data-workspace-mode": status.workspaceMode }}
-          >
-            {status.workspaceLabel}
-          </Tag>
-          <span className="rs-who" data-testid="route-responder">
-            {t("chat.route.answering", { responder: status.responder })}
-          </span>
-          <Tag
-            tone={readinessTone(status.readiness)}
-            testId="route-readiness"
-            extra={{ "data-readiness": status.readiness }}
-          >
-            {status.readinessLabel}
-          </Tag>
-          <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind} title={status.usageLabel}>
-            {status.usageLabel}
-          </span>
-          {inlineAction && (
+    <div className="rs-wrap" data-quiet={drawn ? undefined : "true"}>
+      {drawn && (
+        <section
+          className="rs-bar"
+          aria-label={t("chat.route.region")}
+          data-testid="route-status"
+          data-workspace-mode={status.workspaceMode}
+          data-route={status.routeKind}
+          data-readiness={status.readiness}
+        >
+          <div className="rs-top">
+            <Tag
+              tone="idle"
+              testId="route-workspace"
+              extra={{ "data-workspace-mode": status.workspaceMode }}
+            >
+              {status.workspaceLabel}
+            </Tag>
+            <span className="rs-who" data-testid="route-responder">
+              {t("chat.route.answering", { responder: status.responder })}
+            </span>
+            <Tag
+              tone={readinessTone(status.readiness)}
+              testId="route-readiness"
+              extra={{ "data-readiness": status.readiness }}
+            >
+              {status.readinessLabel}
+            </Tag>
+            <span className="rs-usage" data-testid="route-usage" data-usage-kind={status.usageSource.kind} title={status.usageLabel}>
+              {status.usageLabel}
+            </span>
+            {inlineAction && (
+              <>
+                <span className="rs-spacer" aria-hidden="true" />
+                <Button kind="quiet" className="rs-route-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
+                  {inlineAction.label}
+                </Button>
+              </>
+            )}
+          </div>
+          {(status.detail || rowActions.length > 0) && (
             <>
-              <span className="rs-spacer" aria-hidden="true" />
-              <Button kind="quiet" className="rs-route-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
-                {inlineAction.label}
-              </Button>
+              {status.detail && (
+                <p className="rs-detail" data-testid="route-detail">
+                  {status.detail}
+                </p>
+              )}
+              {rowActions.length > 0 && (
+                <div className="rs-actions" role="group" aria-label={t("chat.route.actions")} data-testid="route-actions">
+                  {rowActions.map((a, idx) => (
+                    <Button
+                      key={`${a.kind}-${a.provider ?? ""}`}
+                      kind={idx === 0 ? "primary" : "secondary"}
+                      className="rs-route-act"
+                      testId={actionTestId(a)}
+                      onClick={() => onAction(a)}
+                    >
+                      {a.label}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </>
           )}
-        </div>
-        {(status.detail || rowActions.length > 0) && (
-          <>
-            {status.detail && (
-              <p className="rs-detail" data-testid="route-detail">
-                {status.detail}
-              </p>
-            )}
-            {rowActions.length > 0 && (
-              <div className="rs-actions" role="group" aria-label={t("chat.route.actions")} data-testid="route-actions">
-                {rowActions.map((a, idx) => (
-                  <Button
-                    key={`${a.kind}-${a.provider ?? ""}`}
-                    kind={idx === 0 ? "primary" : "secondary"}
-                    className="rs-route-act"
-                    testId={actionTestId(a)}
-                    onClick={() => onAction(a)}
-                  >
-                    {a.label}
-                  </Button>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-        <span className="k-vh" role="status" aria-live="polite" data-testid="route-live">
-          {liveText}
-        </span>
-      </section>
+        </section>
+      )}
+      {/* outside the line, so it is on the page before there is anything to hear and after the line has gone: a screen reader hears only what
+          changes in a place it already knows */}
+      <span className="k-vh" role="status" aria-live="polite" data-testid="route-live">
+        {liveText}
+      </span>
     </div>
   );
 }
@@ -187,7 +223,7 @@ export interface RouteStatusBarProps {
   chatKey: string;
   /** Target bot for this chat, or null while unresolved on Home. */
   bot: Bot | null;
-  /** On Home, the resolved AskRoute (Chat vs Make with Kit vs local Mac lane). */
+  /** On Home, where the ask goes (home.ts `AskRoute`): Manut's main chat, a new chat with a member, or a lane on this Mac. */
   homeRoute?: AskRoute | null;
   /** Optional probe host override for focused tests. */
   host?: RouteProbeHost;
@@ -215,6 +251,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
   const [keys, setKeys] = useState<KeyProbe>({ state: "loading" });
   const [agents, setAgents] = useState<AgentProbe>({ state: "loading" });
   const [retryTick, setRetryTick] = useState(0);
+  const [check, setCheck] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Home sends to the selected chat. The shell uses that chat's key when it records the responder.
   const scope = routeScope(s.shops.current, homeRoute ? targetBot ?? chatKey : chatKey);
@@ -225,6 +262,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     const probeHost = host ?? getHost();
     setKeys({ state: "loading" });
     setAgents({ state: "loading" });
+    setCheck((n) => n + 1);
     let live = true;
     void probeHost.ownKeyStatus().then(
       (kept) => {
@@ -281,6 +319,8 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     previous,
   });
 
+  const drawn = useLineStands(status, check);
+
   const focusComposer = useCallback(() => {
     const container = wrapRef.current?.closest(".pane, .hbox") ?? document;
     const composer = container.querySelector<HTMLTextAreaElement>('textarea[data-testid="composer"]');
@@ -324,9 +364,23 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     [focusComposer, s],
   );
 
+  // The keyboard is on one of the line's buttons. A button that goes from under it (the route is right again, or is being checked) goes
+  // without a blur React hears, so this still says so after, and the keyboard goes on from the message box and not from the top of the page.
+  const held = useRef(false);
+  const onBlur = (e: FocusEvent) => {
+    // another app in front is no leaving: the button is still the page's active element, and has the keyboard again when the person is back
+    if (document.activeElement !== e.target) held.current = false;
+  };
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (!held.current || (at && at !== document.body)) return;
+    held.current = false;
+    focusComposer();
+  });
+
   return (
-    <div ref={wrapRef}>
-      <RouteStatusView status={status} onAction={handleAction} />
+    <div ref={wrapRef} onFocus={() => (held.current = true)} onBlur={onBlur}>
+      <RouteStatusView status={status} onAction={handleAction} drawn={drawn} />
     </div>
   );
 }

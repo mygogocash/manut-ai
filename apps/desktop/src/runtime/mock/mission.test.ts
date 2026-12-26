@@ -39,7 +39,10 @@ describe("the staged jobs", () => {
     expect(jobs).toHaveLength(JOB_SEED.length);
     expect(jobs.map((j) => j.at)).toEqual([...jobs.map((j) => j.at)].sort((a, b) => b - a));
     for (const j of jobs) {
-      expect(Object.keys(j).sort()).toEqual(["at", "bot", "id", "stage", "title"]);
+      // a row says how long the work took where the job itself does (item 383c3a), and nothing else beside where it stands
+      const took = (await rt.request("jobs.get", { job: j.id })).tookSeconds;
+      expect(Object.keys(j).sort()).toEqual(["at", "bot", "id", "stage", "title", ...(took === null ? [] : ["tookSeconds"])]);
+      expect(j.tookSeconds ?? null).toBe(took);
       expect(BOT_SEED.some((b) => b.name === j.bot && !b.is_default), `${j.id} belongs to a team member`).toBe(true);
       expect(j.at).toBeLessThanOrEqual(T0);
     }

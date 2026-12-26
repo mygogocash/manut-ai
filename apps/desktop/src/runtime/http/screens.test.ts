@@ -146,7 +146,9 @@ async function screens(rt: HttpRuntime, events: BridgeEvent[]) {
   const threads = (await req("thread.list", { bot: "buddy" })).threads.map(({ kind: _kind, ...row }: { kind?: string }) => row);
   const notes: Record<string, unknown> = {};
   for (const row of threads) notes[row.thread] = (await req("thread.open", { bot: "buddy", thread: row.thread })).messages.map((m: { text: string; ts: number }) => [m.text, m.ts]);
-  const { jobs } = await req("jobs.list");
+  // The export predates what a listed job says for the line in the chat that gave it out (item 383c3a: how long the work took, and that
+  // none of a stopped job went out), so each row and each page is read without it here; work.test.ts holds both fields.
+  const jobs = (await req("jobs.list")).jobs.map(({ tookSeconds: _took, unsent: _unsent, ...row }: { id: string; bot: string; tookSeconds?: number; unsent?: true }) => row);
   const pages: Record<string, unknown> = {};
   // Who a job's question goes to, whether it can be done again (item 238g) and what it offers next (item 237o2) say what the page
   // offers, not what the read showed, so they are left out here; redo.test.ts and next.test.ts hold them. The export also predates a
@@ -154,7 +156,7 @@ async function screens(rt: HttpRuntime, events: BridgeEvent[]) {
   // Item 359b translates failed trace steps from raw API codes (`failed: budget`) to plain localized words (`job.reason.budget`);
   // `screens.export.json` stays frozen as taken, so we assert the plain text here and restore the pre-359b code for snapshot parity.
   for (const job of jobs) {
-    const { askTo: _askTo, redo: _redo, draft: _draft, next: _next, ...page } = await req("jobs.get", { job: job.id });
+    const { askTo: _askTo, redo: _redo, draft: _draft, next: _next, unsent: _unsent, ...page } = await req("jobs.get", { job: job.id });
     if (job.id === "worker-task-ton" && Array.isArray(page.trace) && page.trace[0]?.found === t("job.reason.budget")) {
       page.trace = [{ ...page.trace[0], found: "failed: budget" }, ...page.trace.slice(1)];
     }

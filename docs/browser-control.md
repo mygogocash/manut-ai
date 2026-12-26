@@ -324,16 +324,17 @@ The desktop showing a browser write word for word (24 Nov 2026):
 - **The ask's words** (`src/runtime/http/view.ts`): a browser write's ask is its request's `detail.text`, the control
   plane's sentence naming the site, the page, the form and every value, shown as it came in every language, since no
   dictionary may change a selector or a value. Every other request keeps the words it had.
-- **Whole, never cut**: the chat's card, Home and Needs you show the sentence in a block that grows with it, with no
-  height it is cut at and nothing scrolled out of sight (the ask's `whole`, and `.whole` in `cards.css`, `home.css` and
-  `menuPages.css`). Every other ask keeps its 160px block that scrolls.
+- **Whole, never cut**: the chat's card, which Needs you draws too, shows the sentence in a block that grows with it, with
+  no height it is cut at and nothing scrolled out of sight (the ask's `whole`, and `.whole` in `cards.css`). Every other
+  ask keeps its 160px block that scrolls. Home has no room for the sentence, so it says what waits, shows no part of it and
+  takes no answer (item 382c).
 - **Notifications** (`@manut/notify-rules`, `shownWhole`): Approve only when the body is the request's exact action,
   unchanged, on one line of at most 72 columns. A body cut to fit or changed on the way is a hidden detail, as Hide
   details is, for every request, a LINE reply included. A browser write's sentence holds links, which a notification
   shortens to their hosts, so its notification never carries Approve: the owner opens the card.
 - **The test** (`src/runtime/http/browserWrite.test.tsx`): builds a browser write from the API's record, runs it through
-  the app's own store over a fake API, and fails if the chat's card, Home, Needs you or a notification lets it be approved
-  without its whole sentence shown.
+  the app's own store over a fake API, and fails if the chat's card, Needs you or a notification lets it be approved
+  without its whole sentence shown, or if Home shows a part of it.
 
 The outpost running write steps, this Mac (24 Nov 2026):
 
