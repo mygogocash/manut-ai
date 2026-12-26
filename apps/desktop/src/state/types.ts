@@ -453,6 +453,9 @@ export interface Chat {
   /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
    *  line. Absent until a turn reports any. */
   spent?: ChatSpent;
+  /** The messages whose answer said that a member has the work they asked for (item 383c3c), the newest last: told again, that answer puts no
+   *  second line, cost or unread mark, also once the chat was read again and has its own rows in their place (`onGiven`, reducer.ts). */
+  gave?: readonly string[];
   model: string;
   provider: string;
   reasoning: string;

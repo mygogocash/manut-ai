@@ -146,13 +146,12 @@ export function fakeApi(): FakeApi {
       if (typeof answer === "string") throw answer === "unsent" ? new LinkDown("offline", true) : new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
       const key = `${req.method} ${req.path}`;
+      // counted as the request comes, so one that comes later never takes the loss of one whose answer is held back
+      const lost = losses.get(key) ?? 0;
+      if (lost > 0) losses.set(key, lost - 1);
       const held = holds.findIndex((h) => h.key === key && h.when(req));
       if (held >= 0) await holds.splice(held, 1)[0].gate;
-      const lost = losses.get(key) ?? 0;
-      if (lost > 0) {
-        losses.set(key, lost - 1);
-        throw new LinkDown("offline");
-      }
+      if (lost > 0) throw new LinkDown("offline");
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },

@@ -122,9 +122,9 @@ export function Chat() {
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
           // words alone go only while the box's own workspace is shown: during a switch, or once another is shown, the box keeps them and
-          // says why (item 375). A person typed them for whoever the chat is with, so Manut may give what they ask for to the team (item 383c3c);
-          // words sent again, and words the app writes, say nothing of the kind
-          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how, true))}
+          // says why (item 375). Only what the person typed for whoever the chat is with (`typed`) may be a request that Manut gives to the
+          // team (item 383c3c): not a message the box brought other words into, nor words sent again, nor words the app writes
+          onSend={(text, how, _key, shop, _settle, typed) => sendWords(s, shop, () => void s.send(text, how, typed))}
           // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
           // member of the same name in the workspace shown by then (item 375)
           onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}

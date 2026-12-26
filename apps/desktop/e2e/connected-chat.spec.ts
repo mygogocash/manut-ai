@@ -5,7 +5,7 @@
 // the next goes to the conversation the first made; a refused one (60 an hour) is marked "Didn't send" with the reason, and no answer shows.
 // One whose answer was lost says that nobody knows, and one that never left this computer that it did not go (item 383c3b).
 // Item 383c3c: words typed in any of Manut's boxes are read as a request for the team first (`POST /v1/chat/jobs`, where the API has that on),
-// and the line that says who has the work comes under them.
+// and the line that says who has the work comes under them. A message with anything the box brought in beside them is not.
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -416,6 +416,51 @@ test("a request may be typed in any of Manut's boxes: on Home with either key, a
   expect(await messages(page)).toEqual([
     { thread: `${CHAT_ID}-2`, text: "How were sales today?", press: asked[4].requestId },
     { thread: `${CHAT_ID}-2`, text: "How were sales today?" },
+  ]);
+});
+
+test("what a box brings in beside the typed words is never read as a request, in the main chat, in a chat of its own and on Home (item 383c3c)", async ({ page }) => {
+  /** Answers the message of the open chat that has `words` in it, found in the chat: its quote goes in front of what is typed next. */
+  const replyTo = async (words: string) => {
+    await page.getByTestId("composer").press("ControlOrMeta+f");
+    await page.getByTestId("chat-find-input").fill(words);
+    await expect(page.getByTestId("chat-find-count")).toHaveText("1 of 1");
+    await page.getByTestId("chat-find-reply").click();
+    await expect(page.getByTestId("reply-dest-excerpt")).toContainText(words);
+  };
+  await openWithRequests(page);
+  await openChat(page, "buddy", "Manut");
+  await page.getByTestId("composer").fill("Write a post about umbrellas");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("given-to")).toHaveCount(1);
+  await replyTo("a post about umbrellas");
+  await page.getByTestId("composer").fill("Who did this?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+
+  await page.getByTestId("composer").fill("./chat Write a post about scarves");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-chat").getByTestId("given-to")).toHaveCount(1);
+  await replyTo("a post about scarves");
+  await page.getByTestId("composer").fill("And this?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+
+  await page.getByTestId("menu-new").click();
+  // a note on words selected somewhere, put above Home's box as a selection's own button puts it
+  await page.evaluate(async () => {
+    const mod = (await import(/* @vite-ignore */ "/src/chat/box/carry.ts" as string)) as { carry(key: string, chip: unknown): void; noteChip(selection: string, note: string, scope: object): unknown };
+    mod.carry("home", mod.noteChip("Write a post about boots", "Ton said so", {}));
+  });
+  await homeAsk(page).fill("Is this right?");
+  await homeAsk(page).press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+
+  expect((await requests(page)).map((r) => r.words)).toEqual(["Write a post about umbrellas", "Write a post about scarves"]);
+  expect(await messages(page)).toEqual([
+    { thread: CHAT_ID, text: "> Write a post about umbrellas\n\nWho did this?" },
+    { thread: `${CHAT_ID}-2`, text: "> Write a post about scarves\n\nAnd this?" },
+    { thread: CHAT_ID, text: "> Write a post about boots\nNote: Ton said so\n\nIs this right?" },
   ]);
 });
 

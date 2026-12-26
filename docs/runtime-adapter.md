@@ -772,12 +772,15 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   "Didn't send" of it. Its Try again puts the words back in the box, as any failed send's does. A message the shell itself refuses, such
   as one over its limit for a body, is said as not known too, since the shell has one word for all its other failures.
 - **Words that may be a request** (item 383c3c; `src/runtime/http/chatAsk.ts`, and `asked` and `gave` in `chat.ts`). A box where a person
-  writes to Manut says that the words are theirs: a chat's box, `./chat`, and Home's box with either key. The store passes that on as
-  `may_give`, to a runtime with the `chatJobs` capability only. Words of the app's own never say so, nor do words asked again (Regenerate),
+  writes to Manut says of a message that it is only what they typed or said there: a chat's box, `./chat`, and Home's box with either key.
+  It does not say so of one it brought other words into: the quote of a message that was found, a note, another chat's context or a folder
+  (`onlyTyped` in `src/chat/box/carry.ts`). In a message that is back in its box, sent again or changed, a quote, a note and another
+  chat's context are text in front of the words, and are told by that, the context only in the language the app shows then. The store
+  passes the mark on as `may_give`, to a runtime with the `chatJobs` capability only. Words of the app's own never say so, nor do words asked again (Regenerate),
   a question about a job, "Something was wrong", words sent on from another chat, or a message with a file. Marked words of at most 500
   characters go to `POST /v1/chat/jobs` first, unless the person has picked a character to answer them: exactly
-  `{ requestId, expectedShop, words }`, and `thread` once the chat has a conversation, with one `requestId` for each press of Send. The chat shows Manut writing meanwhile, as for any
-  message, and the next message waits behind it. What comes of it is one of these:
+  `{ requestId, expectedShop, words }`, and `thread` once the chat has a conversation, with one `requestId` for each press of Send. The
+  chat shows Manut writing meanwhile, as for any message, and the next message waits behind it. What comes of it is one of these:
   - **A member has the work.** `chat.send` answers with the line as the chat keeps it (`given`), which the store puts under the message.
     Manut says nothing, so there is no turn, and nothing is posted to `POST /v1/chat/messages`. The team's work is read again at once, since
     the line tells how the job stands from there. A line that the chat could not keep, or keeps in another conversation, is shown all the
@@ -785,13 +788,16 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   - **No request in the words.** They go to `POST /v1/chat/messages` with `press`, and Manut's turn counts the time and the cost of both.
   - **Nobody could start** (everyone or the member is paused, the member is not on the team, no consent, or the start failed). The message
     is refused with the reason and keeps its words. They are not sent on: Manut would answer them as if nobody had been asked.
-  - **No answer that says what became of the press.** The same press is sent again: at most five times, within 32 seconds of the first
-    answer that was lost, and only twice when no answer comes back at all. The API starts one job of a press at most, however often it
-    comes. After that the message is refused `unconfirmed` ("No answer came back, so it is not known whether the team has this. Look on My
-    team before you send it again."), and the words do not go on as a message. The press is kept in memory for an hour (the newest 20), so
-    the same words sent again ask about the same press.
+  - **No answer that says what became of the press.** The same press is sent again: at most five times, the last at most 32 seconds after
+    the first answer that was lost, and only twice when no answer comes back at all. Each is waited for as any request is, so the last can
+    take the shell's 30 seconds more. The API starts one job of a press at most, however often it comes. After that the message is refused
+    `unconfirmed` ("No answer came back, so it is not known whether the team has this. Look on My team before you send it again."), and the
+    words do not go on as a message. The press is kept in memory for up to an hour, among the newest 20, until the person signs out or the
+    app is closed: the same words sent again in that workspace, in any chat, ask about the same press. What its reading cost, when an
+    answer said it before the end was known (`start_unconfirmed`), is counted with that end, once.
   - **Not on.** An API that says so, or does not know the route, is asked again after ten minutes, and until then the words go straight to
-    Manut. No environment has `chatJobs` on (`docs/turning-on.md`).
+    Manut, but for the words of a press whose end is not known, which are still asked about. No environment has `chatJobs` on
+    (`docs/turning-on.md`).
 - **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
   conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work" (`src/threads/kind.ts`).
   History already lists each task once, as its job (Team), so a conversation is the one listed under Chat. A conversation's list is read each

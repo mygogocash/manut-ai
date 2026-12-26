@@ -163,8 +163,9 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   /** Send what the box holds to who gets it. A thread that could not be made, or a file that could not be attached, sends
    *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. Words that a chat holds are gone from
    *  here, also when the runtime did not take them (`Sent.refused`): that chat has the way to send them again. `shop`: the workspace the box
-   *  was opened in, which the send goes to only while it is still the one shown (item 375). */
-  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void, shop?: string): Promise<boolean> => {
+   *  was opened in, which the send goes to only while it is still the one shown (item 375). `typed`: the words are only what the person typed,
+   *  so they may be a request for the team (item 383c3c). */
+  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void, shop?: string, typed = false): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
@@ -178,7 +179,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
       const choice = fresh && box ? liveChoice(box, picks) : undefined;
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
-      const gone = await sendAsk(s, route, sent, stay, { files, choice, shop, mayGive: true }, (p) => startNextLane(getSessions(), p));
+      const gone = await sendAsk(s, route, sent, stay, { files, choice, shop, mayGive: typed }, (p) => startNextLane(getSessions(), p));
       if (!gone) {
         if (pickedNow.current === toKey) setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
@@ -249,7 +250,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
             ? t("home.sendLane", { folder: folderName(lane.folder), agent: lane.agentWord })
             : t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })
         }
-        onSend={(text, _how, key, shop, settle) => go(text, [], key, settle, shop)}
+        onSend={(text, _how, key, shop, settle, typed) => go(text, [], key, settle, shop, typed)}
         onSendFiles={lane ? undefined : (text, files, _how, key, _taken, shop, settle) => go(text, files, key, settle, shop)}
         // files added for someone else, before Kit on this Mac was picked, are never left behind without a word
         filesWait={lane ? t("att.notHere", { name: who }) : undefined}

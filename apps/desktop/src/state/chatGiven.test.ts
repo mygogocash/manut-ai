@@ -168,6 +168,29 @@ describe("a message that a member of the team has the work of (item 383c3c)", ()
     expect(kinds(s)).toEqual(["user", "given", "user", "given", "user"]);
   });
 
+  it("is put, counted and new to read once, however often its answer is told, also once the chat was read again", () => {
+    const given = { line: line(2), note: NOTE, cost_satang: 2 };
+    const asked = typed({ ...initialState(), selectedBot: "nam" }, "local-1", "Question 1", T0, "buddy");
+    const once = sent(asked, "local-1", given, "buddy");
+    expect([once.unread, once.chats.buddy.spent]).toEqual([{ buddy: 1 }, { turns: 1, costSatang: 2 }]);
+    expect(sent(once, "local-1", given, "buddy")).toEqual(once);
+    // the chat's own two rows have taken the place of the message this app sent and of its line
+    const again = open(sent(typed(initialState(), "local-1", "Question 1"), "local-1", given), read([m(1), line(2)]));
+    expect(sent(again, "local-1", given)).toEqual(again);
+    // a second message that came to the same job has a line and a cost of its own, once
+    const both = sent(typed(again, "local-2", "Question 1", T0 + 9_000), "local-2", given);
+    expect([kinds(both), both.chats[KEY].spent]).toEqual([["user", "given", "system", "user", "given", "system"], { turns: 2, costSatang: 4 }]);
+    expect(sent(sent(both, "local-2", given), "local-1", given)).toEqual(both);
+  });
+
+  it("is remembered as told for the newest fifty of a chat", () => {
+    let s = initialState();
+    for (let n = 0; n <= 50; n += 1) s = sent(typed(s, `local-${n}`, `Request ${n}`), `local-${n}`, { line: { ...line(2), id: `cht-1/a${n}`, job: { id: task(n), draft: false } }, cost_satang: 2 });
+    expect(s.chats[KEY].gave).toHaveLength(50);
+    expect(s.chats[KEY].gave).toContain("local-50");
+    expect(s.chats[KEY].gave).not.toContain("local-0");
+  });
+
   it("brings nothing to a chat that does not have the message: its workspace is no longer shown, or its chat was closed", () => {
     const asked = typed(initialState(), "local-1", "Question 1");
     const left = reduce(asked, { type: "shop.switched" });

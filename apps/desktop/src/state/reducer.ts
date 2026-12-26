@@ -566,22 +566,29 @@ function onMessage(state: AppState, ev: Ev<"message">, now: number): AppState {
   return existed || onlyBlocks ? next : bumpUnread(next, bot);
 }
 
+/** The most messages of one chat remembered as answered by work given out (`Chat.gave`). The oldest is forgotten first. An answer is told again,
+ *  if ever, soon after it was told, and a person cannot send this many meanwhile. */
+const GAVE_KEPT = 50;
+
 /** Message `id` came to work that a member of the team has now (item 383c3c). The line that says so goes right under the message, where a read of
  *  the chat has it, and what else there is to know right under the line; what was typed since stays below both. It does what a turn does for a
  *  message that is answered in words: the chat no longer waits for one, what it cost is counted, and it is unread in a chat that is not open.
  *  A chat that does not have the message any more gets nothing of it (its workspace is not the one shown, it was closed), and one that was
- *  read again meanwhile has both rows by now. */
+ *  read again meanwhile has both rows by now. Told a second time, the same answer changes nothing. */
 function onGiven(state: AppState, bot: string, id: string, { line, note, cost_satang }: SentGiven): AppState {
+  const { items, gave = [] } = state.chats[bot];
+  if (gave.includes(id)) return state;
   const row = givenRow(line);
-  const { items } = state.chats[bot];
   const has = (of: string) => items.some((i) => i.id === of);
   const at = items.findIndex((i) => i.kind === "user" && i.id === id);
   // The same request sent again after its answer was lost is the same line, which the chat may show already: this message has one of its own.
   const own = row && has(row.id) ? `${UNKEPT_LINE}${row.job.id}` : line.id;
   const puts = row !== null && at >= 0 && !has(own);
+  const told = puts || (row !== null && has(row.id));
   const next = touchChat(state, bot, (c) => {
     const free = c.pendingTurn === id ? { ...c, pendingTurn: null } : c;
-    const counted = cost_satang !== undefined && row && (puts || has(row.id)) ? { ...free, spent: addUsage(free.spent, { cost_satang }) } : free;
+    if (!told) return free;
+    const counted = { ...free, gave: [...gave, id].slice(-GAVE_KEPT), ...(cost_satang === undefined ? {} : { spent: addUsage(free.spent, { cost_satang }) }) };
     if (!puts) return counted;
     // two clocks: the message has this computer's time and the line the service's, and a line is never older than its message
     const ts = Math.max(row.ts, items[at].ts);

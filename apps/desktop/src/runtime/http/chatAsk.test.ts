@@ -99,8 +99,9 @@ describe("what a press came to", () => {
     [no(503, "chat_unavailable", { job: PIM, callId: "c", costSatang: 2 }), refused("chat_unavailable"), refused("chat_unavailable")],
     [no(404, "message_not_found", { job: PIM, costSatang: 2 }), refused("message_not_found"), refused("message_not_found")],
     [no(503, "meter_unavailable", { job: PIM, costSatang: 2 }), refused("meter_unavailable"), refused("meter_unavailable")],
-    // it may have started
-    [no(503, "start_unconfirmed", { job: PIM, taskId: TASK, costSatang: 2 }), OPEN, OPEN],
+    // it may have started, and its reading was paid for, which no later answer says
+    [no(503, "start_unconfirmed", { job: PIM, taskId: TASK, costSatang: 2 }), { ...OPEN, costSatang: 2 }, { ...OPEN, costSatang: 2 }],
+    [no(503, "start_unconfirmed", { job: PIM, taskId: TASK, costSatang: 1.5 }), OPEN, OPEN],
     [ALREADY_SENT, OPEN, OPEN],
     // a code this build does not know: a refusal of the 4xx kind did nothing, and a failure of the 5xx kind may have
     [no(409, "a_code_of_a_later_api"), TALK, OPEN],
@@ -350,6 +351,40 @@ describe("asking about one press", () => {
     });
   });
 
+  describe("that cost something before its end was known", () => {
+    const UNCONFIRMED = no(503, "start_unconfirmed", { job: PIM, taskId: TASK, costSatang: 2 });
+
+    it("says that cost with the end, which the API tells without one", async () => {
+      const started = over(UNCONFIRMED, ALREADY_SENT, ok({ job: PIM, taskId: TASK, already: true }));
+      expect(await started.ask()).toMatchObject({ kind: "given", taskId: TASK, costSatang: 2 });
+      expect(started.sent).toHaveLength(3);
+      const none = over(UNCONFIRMED, ok({ unclear: "none", already: true }));
+      expect(await none.ask()).toEqual({ kind: "talk", press: none.ids()[0], costSatang: 2 });
+    });
+
+    it("says it when the same words are sent again later, and only then", async () => {
+      const api = over(UNCONFIRMED, ALREADY_SENT);
+      expect(await api.ask()).toEqual({ kind: "unknown" });
+      api.answers(ALREADY_SENT);
+      expect(await api.ask()).toEqual({ kind: "unknown" });
+      api.answers(ok({ job: PIM, taskId: TASK, already: true }));
+      expect(await api.ask({ thread: "cht-2" })).toMatchObject({ kind: "given", costSatang: 2 });
+      expect(new Set(api.ids()).size).toBe(1);
+      // the next press of these words has a reading of its own
+      api.answers(given({ costSatang: 3 }));
+      expect(await api.ask()).toMatchObject({ kind: "given", costSatang: 3 });
+    });
+
+    it("says it once when two chats ask about it at the same time", async () => {
+      const api = over(UNCONFIRMED, ALREADY_SENT);
+      await api.ask();
+      api.answers(ok({ job: PIM, taskId: TASK, already: true }));
+      const both = await Promise.all([api.ask({ thread: "cht-1" }), api.ask({ thread: "cht-2" })]);
+      expect(both.map((end) => end.kind)).toEqual(["given", "given"]);
+      expect(both.map((end) => ("costSatang" in end ? end.costSatang : 0)).reduce((sum, cost) => (sum ?? 0) + (cost ?? 0), 0)).toBe(2);
+    });
+  });
+
   describe("of a job whose chat could not be written", () => {
     it("asks a moment later, so that its chat gets it, and says what the reading cost", async () => {
       const api = over(given({ notKept: "chat_unavailable" }), given({ already: true, costSatang: undefined, thread: { id: "cht-1" } }));
@@ -406,6 +441,18 @@ describe("asking about one press", () => {
       const busy = over(no(429, "rate_limited"));
       await busy.ask();
       expect(busy.presses.takes(SHOP, WORDS)).toBe(true);
+      // nor does it keep words from being asked about whose press may have started a job, for as long as the API keeps how it ended
+      const open = over(LOST);
+      await open.ask();
+      const took = open.waits.reduce((sum, ms) => sum + ms, 0);
+      open.pass(OPEN_MS - took - 1);
+      open.answers(no(403, "feature_disabled", { feature: "chatJobs" }));
+      expect(await open.ask({ words: "Write a post about the summer sale" })).toEqual({ kind: "talk", press: null });
+      expect(open.presses.takes(SHOP, "Write a post about the summer sale")).toBe(false);
+      expect(open.presses.takes("pilot:shop-c", WORDS)).toBe(true);
+      expect(open.presses.takes(SHOP, WORDS)).toBe(true);
+      open.pass(1);
+      expect(open.presses.takes(SHOP, WORDS)).toBe(false);
       // nor does what the last person signed in was told
       const next = over(no(404, "not_found"));
       await next.ask();

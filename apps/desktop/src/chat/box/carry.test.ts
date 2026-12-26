@@ -24,6 +24,7 @@ import {
   noteBlock,
   noteChip,
   NOTES_MAX,
+  onlyTyped,
   parseCarry,
   QUOTE_MAX,
   scopeRefusal,
@@ -180,6 +181,21 @@ describe("a sent message read back", () => {
     const text = "> a quote typed by hand\nand two lines after\nit";
     expect(splitSent(text)).toEqual({ quotes: [], contexts: [], rest: text });
     expect(splitSent("Plain message").rest).toBe("Plain message");
+  });
+
+  // Item 383c3c: only words that are all typed may be read as a request for the team.
+  it("tells a message that is all typed words from one with anything a box brought in, beside them or as text in front of them", () => {
+    const note = noteChip("Line one", "check", SHOP)!;
+    const context = 'Context from the chat "PromptPay":\nThe app copied this.\nEnd of the context from "PromptPay".';
+    for (const typed of ["Write a post", "  Write a post \n", "Write a post\n\n> as he said", "> a quote typed by hand\nand two lines after\nit"]) {
+      expect(onlyTyped(withCarried(typed, [], SHOP), typed), typed).toBe(true);
+    }
+    const went = withCarried("Write a post", [note], SHOP);
+    expect(onlyTyped(went, "Write a post")).toBe(false);
+    expect(onlyTyped(withCarried("", [note], SHOP), "")).toBe(false);
+    for (const back of [went, `\n${went}\n`, withCarried("", [note], SHOP), `${context}\n\nWrite a post`, context]) {
+      expect(onlyTyped(back.trim(), back), back).toBe(false);
+    }
   });
 });
 

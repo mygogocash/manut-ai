@@ -111,7 +111,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           away={conn.away}
           maxChars={boxLimit()}
           // words alone go only while the box's own workspace is shown, as a main chat's (item 375), and may be given out as those (item 383c3c)
-          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how, true))}
+          onSend={(text, how, _key, shop, _settle, typed) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how, typed))}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first, false, { mayGive: true })}

@@ -24,7 +24,7 @@ import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
 import { isPaused } from "../box/mentionState";
-import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
+import { getCarried, goes, onlyTyped, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
 import { clearReplyDestination, consumeReplyDestination, useReplyDestination, withReplyDestination } from "../box/replyDestination";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
@@ -163,8 +163,10 @@ function ComposerBox({
    *  workspace this box was opened in, for a caller that needs it after another workspace is shown (item 361). `settle`: takes what the
    *  send took out of the box, which the box does itself once the send has gone, and a caller that must have it done sooner (Home opens the
    *  chat it started, which leaves the page, so the words must not be the draft by then) calls it at that moment: once, as a second call does
-   *  nothing, and only after the send has gone. */
-  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd", shop?: string, settle?: () => void) => void | boolean | Promise<boolean | void>;
+   *  nothing, and only after the send has gone. `typed`: the text is only what the person typed or said, with nothing that the box brought in
+   *  beside it (a message's quote, a note, another chat's context, a folder), which is all that may be read as a request for the team (item
+   *  383c3c). */
+  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd", shop?: string, settle?: () => void, typed?: boolean) => void | boolean | Promise<boolean | void>;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
    *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. It is called
    *  after each file has been checked, which is later than Send was pressed, so `shop` names the workspace the box was opened in and
@@ -592,8 +594,9 @@ function ComposerBox({
     running,
     asking,
     offline,
-    // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none
-    send: (said) => void onSend(said),
+    // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none. What was said goes
+    // alone, as typed words with nothing beside them do
+    send: (said) => void onSend(said, undefined, undefined, undefined, undefined, true),
   });
 
   // The message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none. What is counted is what
@@ -1401,7 +1404,7 @@ function ComposerBox({
     if (!good.length || !onSendFiles) {
       let took: void | boolean | Promise<boolean | void>;
       try {
-        took = onSend(body, how, key, home, settle);
+        took = onSend(body, how, key, home, settle, onlyTyped(body, taken));
         if (took instanceof Promise) {
           // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
           setSending(true);
