@@ -359,8 +359,9 @@ export type SystemItem = { kind: "system"; id: string; ts: number; text: string;
 /** The line where a message of the person's was given to a member of the team (item 383c3a, src/chat/given/GivenLine.tsx): `job` is the
  *  job it became, `work` the kind of work and `member` who has it, by the codes the API knows them by. The API keeps it as a message of
  *  Manut's with no words, and it holds that message's place, id and time. How the job stands is never kept here: the jobs are read for
- *  that, so a chat opened a week later says how it ended and not how it began. */
-export type GivenItem = { kind: "given"; id: string; ts: number; job: MsgJob; work: string; member: string };
+ *  that, so a chat opened a week later says how it ended and not how it began. `fresh`: the message was sent from here and this came of it
+ *  just now, which is said aloud once (src/chat/given/given.ts `hearGiven`); a line that was read with its chat has none. */
+export type GivenItem = { kind: "given"; id: string; ts: number; job: MsgJob; work: string; member: string; fresh?: true };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
@@ -452,6 +453,9 @@ export interface Chat {
   /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
    *  line. Absent until a turn reports any. */
   spent?: ChatSpent;
+  /** The messages whose answer said that a member has the work they asked for (item 383c3c), the newest last: told again, that answer puts no
+   *  second line, cost or unread mark, also once the chat was read again and has its own rows in their place (`onGiven`, reducer.ts). */
+  gave?: readonly string[];
   model: string;
   provider: string;
   reasoning: string;

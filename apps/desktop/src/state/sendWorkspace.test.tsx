@@ -864,7 +864,7 @@ describe("a member's chat box whose files are checked across a switch (item 375)
       bot={kami}
       running={false}
       offline={false}
-      onSend={(text, how, _key, shop) => sendWords(store.actions, shop, () => void store.actions.send(text, how))}
+      onSend={(text, how, _key, shop) => sendWords(store.actions, shop, () => void store.actions.send(text, how, true))}
       onStop={() => undefined}
     />
   );

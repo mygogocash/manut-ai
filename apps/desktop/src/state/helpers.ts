@@ -3,6 +3,7 @@
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
 import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, Msg, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import { UNKEPT_LINE } from "../threads/types";
 import type { Turn, SubagentRow, MessageItem, GivenItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
 import { addUsage } from "./usage";
@@ -406,6 +407,9 @@ export function givenRow(m: Pick<Msg, "id" | "role" | "text" | "ts" | "job" | "g
   return { kind: "given", id: m.id, ts: m.ts, job: { id: m.job.id, draft: m.job.draft }, work: m.given.kind, member: m.given.member };
 }
 
+/** The id of the note beside a line (`SentGiven.note`): what the chat could not keep of it. */
+export const givenNoteId = (line: string): string => `${line}-note`;
+
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
@@ -437,6 +441,8 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant" && i.kind !== "given") return true;
+    // a line the chat could not keep is in no read of it, and neither is the message above it
+    if (i.kind === "given" && i.id.startsWith(UNKEPT_LINE)) return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     // On its way out and not handed over yet (`leaving`, item 377): no server row can be its twin either, though the history may hold the
     // same words sent earlier, and a deliberate sign-out must still find it to take it (`drafts.cleared`; CodeRabbit on #1180). Once handed

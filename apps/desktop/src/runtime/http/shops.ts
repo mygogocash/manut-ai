@@ -137,9 +137,14 @@ function decodeOpened(json: unknown): ShopSessionRecord | null {
 
 type Opened = { kind: "open"; held: ShopSessionRecord } | Exclude<ShopAnswer, { kind: "ok" } | { kind: "refused" }>;
 /** A request whose shop could not be opened for it: it never went, or the API answered it 401, which it does only for a request it did not
- *  carry out. Whatever became of the opening, the request itself did nothing (session.ts `Answer`). */
-const notTaken = (why: Exclude<Opened, { kind: "open" }>): ShopAnswer =>
-  why.kind === "offline" || why.kind === "unavailable" ? { ...why, unsent: true } : why;
+ *  carry out. Whatever became of the opening, the request itself did nothing (session.ts `Answer`), and what the answer to the opening held
+ *  beside its code is no answer to the request, so it is left out. */
+const notTaken = (why: Exclude<Opened, { kind: "open" }>): ShopAnswer => {
+  if (why.kind === "offline") return { ...why, unsent: true };
+  if (why.kind !== "unavailable") return why;
+  const { json: _opening, ...said } = why;
+  return { ...said, unsent: true };
+};
 
 /** What making a shop of the person's own came to: the shop, theirs now, with its owner session held; the API's refusal,
  *  with its code; or that the sign-in ended, the API could not be reached, or it could not make the shop. */

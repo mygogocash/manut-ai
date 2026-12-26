@@ -2285,6 +2285,9 @@ export class HttpHost {
       write: (shop, path, body) => this.shopSessions.write(shop, path, body),
       emit: (ev) => this.emit(ev),
       now: () => this.now(),
+      wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+      readAgain: () => void this.refresh().catch(() => undefined),
+      called: (shop, member) => this.nameHeld(shop, member) ?? memberName(member),
     };
   }
 

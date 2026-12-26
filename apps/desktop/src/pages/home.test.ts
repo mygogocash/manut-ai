@@ -250,8 +250,8 @@ describe("sending to Kit on this Mac, as a lane (item 251f)", () => {
     const startLane = vi.fn<StartLane>(() => "s7");
     expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, {}, startLane)).toEqual({ to: "main", bot: "buddy" });
     expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, {}, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
-    // no files, and no workspace named (the box names one, below)
-    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, undefined);
+    // no files, no workspace named (the box names one, below), and no word that Manut may give the words out (the box says so, below)
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, undefined, undefined);
     expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, {});
     expect(startLane).not.toHaveBeenCalled();
   });
@@ -263,9 +263,23 @@ describe("sending to Kit on this Mac, as a lane (item 251f)", () => {
     await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, extra);
     await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", true, extra);
     await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, extra);
-    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
-    expect(a.sendAway).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a", undefined);
+    expect(a.sendAway).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a", undefined);
     expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, { shop: "shop-a" });
+  });
+
+  // The question about a job and "Something was wrong" are sent through the same function and say nothing of the kind, so it never adds the
+  // word itself (canvas/JobCanvas.live.test.tsx, jobActions.test.ts).
+  it("says on each of the team's routes that Manut may give the words out, when the box they were typed in says so (item 383c3c)", async () => {
+    const a = spies();
+    const words = "Write a post about our rain jackets";
+    const extra = { shop: "shop-a", mayGive: true };
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, words, false, extra);
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, words, true, extra);
+    await sendAsk(asActions(a), { to: "thread", bot: "buddy" }, words, false, extra);
+    expect(a.sendTo.mock.calls).toEqual([["buddy", words, undefined, "shop-a", true]]);
+    expect(a.sendAway.mock.calls).toEqual([["buddy", words, undefined, "shop-a", true]]);
+    expect(a.newThreadWith.mock.calls).toEqual([["buddy", words, false, { shop: "shop-a", mayGive: true }]]);
   });
 });
 
