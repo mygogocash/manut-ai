@@ -1,6 +1,6 @@
 // The kit carries the approved design's colours (docs/design/redesign/design-system/tokens.json, 4 Dec 2026) plus the
-// mobile glass and OLED tokens added in item 335a (version 0.4), light and dark, and app.css's two token blocks say
-// what tokens.json says. Every value kept different from the frozen 4 Dec design file is listed in KEPT with its
+// mobile glass and OLED tokens added in item 335a and the colour that means yes with the words on it (item 380c, version
+// 0.5), light and dark, and app.css's two token blocks say what tokens.json says. Every value kept different from the frozen 4 Dec design file is listed in KEPT with its
 // contrast proof, and every face swatch is held equal to packages/faces/src/looks.ts so CSS tokens and SVG faces never
 // drift apart.
 import { readFileSync } from "node:fs";
@@ -32,13 +32,18 @@ const MEMBER_FOR_SWATCH: Record<string, string> = {
 describe("tokens.json against the approved design", () => {
   const kit = kitColours();
 
-  it("is version 0.4, carrying all 51 approved colours plus the 4 mobile glass and OLED tokens", () => {
-    expect(TOKENS.version).toBe("0.4");
+  it("is version 0.5, carrying all 51 approved colours plus the 4 mobile glass and OLED tokens", () => {
+    expect(TOKENS.version).toBe("0.5");
     expect(DESIGN.color.tokens).toHaveLength(51);
     for (const t of DESIGN.color.tokens) expect(kit.has(`--${t.name}`), t.name).toBe(true);
     for (const mobile of ["--glass-bg", "--glass-border", "--glass-scrim", "--surface-oled"]) {
       expect(kit.has(mobile), mobile).toBe(true);
     }
+  });
+
+  it("carries the owner's colour for the button that sends, posts or pays, and the white words on it (item 380c)", () => {
+    expect(kit.get("--aui-yes")).toEqual({ light: "#7a2a48", dark: "#a84a6e" });
+    expect(kit.get("--aui-on-yes")).toEqual({ light: "#ffffff", dark: "#ffffff" });
   });
 
   it("gives every approved colour its approved value in light and in dark, except the listed contrast adjustments", () => {

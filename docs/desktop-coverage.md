@@ -169,7 +169,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A wait looks waiting: no ring turns, the face wears the Needs you look | done | `docs/paradev-ux.md:231-232,` `docs/motion.md:117-119` | `src/ui/Avatar.tsx` (`WaitingFace`), `e2e/lane-mark.spec.ts` | 167b |  |
 | A waiting card shows a still amber frame, no ring or spinner | done | `docs/code-editor.md:1181` | `src/chat/parts/liveFace.ts` turnWaits:9; `src/ui/Avatar.tsx` WaitingFace:179 | 167b |  |
 | An approval card shows a command whole with its line breaks and masks only keys | done | `docs/code-editor.md:286` | `packages/mask-secrets/src/index.ts` (maskCommand:402); `src/code/KitCardParts.tsx`; `src/chat/cards/Cards.slot.tsx` | 117, 121 |  |
-| An approval's card: the kit's card, Allow once the one black button | done | `docs/design-audit.md:68-69` | `src/chat/cards/cards.css` | 85g |  |
+| An approval's card: the kit's card, its main choice the one filled button, black but for the act that sends, posts or pays | done | `docs/design-audit.md:67-70` | `src/chat/cards/cards.css`, `src/chat/cards/teamAsk.ts` | 85g, 380b, 380c |  |
 | An ask is never answered by voice | done | `docs/voice.md:23-26` | `src/voice/mode.ts`, `e2e/voice.spec.ts` (approval card it waits on) | 81 |  |
 | Another chat's context as a chip (drag a row or Bring context from...), built without a model | done | `docs/code-editor.md:3277` | `src/chat/box/threadContext.ts` (CONTEXT_MAX); `src/chat/box/contextReader.ts`; `src/chat/box/Bring.tsx`; `e2e/thread-context.spec.ts` | 97 |  |
 | Buddy and the team in one chat, each member with a job and a face | done | `README.md:53` | `src/pages/TeamPage.tsx`, `src/ui/Avatar.tsx` | 9, 85e |  |

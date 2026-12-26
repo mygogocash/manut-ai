@@ -55,6 +55,11 @@ export function actText(item: ApprovalItem): string {
   return t(item.approvalKind === undefined ? "card.sendIt" : (ACT[item.approvalKind] ?? "card.allowOnce"));
 }
 
+/** Whether a yes to this ask reaches someone else: it sends, posts or pays, or tells a customer that their payment arrived. The button that
+ *  does it, the card's act or Save and send in its editor, then has the one colour that means yes (item 380c, cards.css
+ *  `.card-btn.yes`). Every kind approval-core names does but a command, which changes the workspace's own records. */
+export const goesOut = (item: ApprovalItem): boolean => isTeamAsk(item) && item.approvalKind !== "command";
+
 /** Thai script. It leaves out the baht sign, which stands in the same block: an English message that names a sum is still English. */
 const THAI = /\p{Script=Thai}/u;
 

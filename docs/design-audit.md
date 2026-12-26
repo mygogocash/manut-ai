@@ -11,7 +11,7 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 - **Colour:** one black main button a view, and colour only for its four meanings (working, needs you, checked,
   failed). No accent for the person to pick (the colour picker left Settings in item 85i). The owner lifted this on 27
   Nov 2026 (item 99b): the brand's look stays the default and everyone's first look, and a person may make a theme of
-  their own or import one from VS Code, held to the same 4.5 to 1 for text (`apps/desktop/src/theme/themes.ts`).
+  their own or import one from VS Code, held to the same 4.5 to 1 for text (`apps/desktop/src/theme/themes.ts`). On 25 Dec 2026 they gave one button a colour (item 380c): the act on an approval card of Manut or a team member that sends, posts or pays, and Save and send in that card's editor, which takes the act's place. No other button has it.
 - **Type:** sizes only from the scale, nothing under 12px (held in Settings since item 85h and by `src/theme/typeFloor.test.ts` since item 281: no `--fs-N` below 12 and no literal px under 12, a face's initial excepted; every size from 12 to 17px in a stylesheet is a step of the scale, `--fs-N` times `--ui-scale`, since item 303, so Text size moves the whole interface; the steps under 12 are gone). Weight 600 is the only emphasis: no capitals, no
   letter-spacing. Anything read at length is serif.
 - **Rhythm:** rows 44px, buttons 34px, fields 40px, 16 to 24px between groups, text never wider than 696px. Space is
@@ -67,7 +67,7 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 8. **An approval's card in the chat** has three 24px tinted buttons (red, blue, amber) and a red bar down its left.
    By the Colour board blue is never a button, amber means Needs you, red means failed, each view has one black main
    button, and a button is 34px. `chat/cards/cards.css`. Seen in both themes. Rebuilt in item 85g (26 Nov): the kit's
-   card, Allow once the one black button, no tints and no rail (`e2e/ask-cards.spec.ts` pictures every kind).
+   card, Allow once the one black button, no tints and no rail (`e2e/ask-cards.spec.ts` pictures every kind). *Items 380b and 380c (25 Dec):* on an ask of Manut or a team member that button names the act, in the one colour that means yes when it sends, posts or pays.
 9. **Two icon sets.** The side menu's is the brand's (16px, a 1.4 line). Pages use `ui/icons.tsx` (9 to 15px, a 1.8 to
    2.6 line): 257 of the icons measured are 14px with a 2px line. Measured. Fixed in item 85i (26 Nov): every icon is a
    drawing of `src/ui/icons.tsx`, 16px with a 1.4 line; the board's 65 word for word, and 29 the board does not have,

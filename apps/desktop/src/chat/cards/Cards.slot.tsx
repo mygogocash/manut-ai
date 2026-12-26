@@ -51,7 +51,7 @@ import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 import { MessageBox, useWholeMessage } from "./MessageBox";
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
-import { actText, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
+import { actText, goesOut, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
 
 export { STILL_SENDING_MS };
 
@@ -965,7 +965,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         {act && !elsewhere && (
           <button
             type="button"
-            className={`card-btn soft ${buttonId(act)}`}
+            // the colour that means yes comes with the act: Read it all sends nothing, so it is the black button (item 380c)
+            className={`card-btn soft ${goesOut(item) && !whole.hidden ? "yes" : buttonId(act)}`}
             data-choice={buttonId(act)}
             // reading needs no connection, so Read it all works where an answer does not
             disabled={!sendingYes && (sendingNo || (!whole.hidden && (kept || uncertainOp)))}

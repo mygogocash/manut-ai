@@ -3,7 +3,7 @@ import { APPROVAL_KINDS } from "@manut/approval-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, type Lang } from "../../i18n";
 import type { ApprovalItem } from "../../state/store";
-import { actText, isTeamAsk, langOf, messageOf, shownMessage } from "./teamAsk";
+import { actText, goesOut, isTeamAsk, langOf, messageOf, shownMessage } from "./teamAsk";
 
 const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
   kind: "approval",
@@ -72,6 +72,25 @@ describe("langOf", () => {
     expect(langOf("ขอบคุณที่รอค่ะ")).toBe("th");
     expect(langOf("ยอดรวม ฿1,480.00")).toBe("th");
     expect(langOf("Your total is ฿1,480.00.")).toBeUndefined();
+  });
+});
+
+describe("goesOut", () => {
+  it("is every yes that reaches someone else: a message, a reply, a post, a payment, and telling a customer that theirs arrived", () => {
+    for (const approvalKind of ["message", "reply", "public_post", "money", "payment_confirmation"]) expect(goesOut(ask({ approvalKind })), approvalKind).toBe(true);
+    // words with no kind are the words the member would send
+    expect(goesOut(ask({ words: "Yes.", revision: 1 }))).toBe(true);
+  });
+
+  it("is not a command, which changes the workspace's own records, and is asked of every kind there is", () => {
+    expect(goesOut(ask({ approvalKind: "command" }))).toBe(false);
+    expect(APPROVAL_KINDS.filter((approvalKind) => !goesOut(ask({ approvalKind })))).toEqual(["command"]);
+  });
+
+  it("is no ask of a coding agent, whatever its step is, and none this build does not know", () => {
+    expect(goesOut(ask({ command: "git push" }))).toBe(false);
+    expect(goesOut(ask({ approvalKind: "public_post", tool: { kind: "other", name: "post" } }))).toBe(false);
+    expect(goesOut(ask({ approvalKind: "refund_partial" }))).toBe(false);
   });
 });
 
