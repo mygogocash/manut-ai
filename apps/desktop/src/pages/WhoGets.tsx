@@ -41,6 +41,7 @@ export function WhoGets({ to, list, onPick }: { to: Recipient | null; list: read
       fit
       testId="nc-to"
       items={list.map((r) => ({
+        key: r.key,
         label: r.name,
         line: r.line,
         checked: r.key === to.key,

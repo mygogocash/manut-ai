@@ -47,6 +47,50 @@ async function sendTheWords(page: Page): Promise<void> {
   await expect(page.getByTestId("bubble-user").first()).toContainText("Tell Ploy her order is on its way");
 }
 
+/** Nam's chat is made, and Nam is paused before the words come, which were sent with the key that stays on Home. Home says that they did not go,
+ *  with a reason that is not cut in the smallest window, and Open leads to them, from where they can go again. */
+export async function notTaken(page: Page): Promise<void> {
+  const words = "Tell Ploy her order is on its way and will be with her by Tuesday";
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.evaluate(async () => {
+    const { getStore } = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as {
+      getStore(): { actions: { newThread(...a: unknown[]): Promise<string | null>; teamPause(): Promise<unknown> } };
+    };
+    const { actions } = getStore();
+    const make = actions.newThread;
+    actions.newThread = async (...a) => {
+      const made = await make(...a);
+      await actions.teamPause();
+      return made;
+    };
+  });
+  await homeAsk(page).fill(words);
+  await chip(page).click();
+  await row(page, "Nam").click();
+  await homeAsk(page).press("ControlOrMeta+Enter");
+  const line = page.getByTestId("home-started");
+  await expect(line).toHaveAttribute("role", "alert");
+  await expect(line).toContainText("Didn't send · The team is paused. Resume everyone first. · Tell Ploy her order is on its way");
+  const drawn = await line.evaluate((el) => {
+    const says = el.querySelector(".grow")!;
+    const danger = document.createElement("i");
+    danger.style.color = "var(--aui-danger)";
+    el.append(danger);
+    const red = getComputedStyle(danger).color;
+    danger.remove();
+    const wraps = says.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(says).lineHeight);
+    return { cut: says.scrollWidth > says.clientWidth, wraps, red: getComputedStyle(el).color === red };
+  });
+  expect(drawn).toEqual({ cut: false, wraps: true, red: true });
+  await expect(homeAsk(page)).toHaveValue("");
+  await page.getByTestId("home-started-open").click();
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat.getByTestId("bubble-user")).toHaveCount(1);
+  await expect(chat.getByTestId("bubble-error")).toContainText("The team is paused");
+  await chat.getByTestId("bubble-retry").click();
+  await expect(chat.getByTestId("composer")).toHaveValue(words);
+}
+
 /** What of the box's bar stands over something else or runs out of the box, and what of the open menu runs out of the window. */
 export async function outOfPlace(page: Page): Promise<string[]> {
   return page.evaluate(() => {

@@ -168,6 +168,14 @@ describe("the new-chat screen (item 324)", () => {
     expect(draw()).not.toContain('data-testid="home-started"');
   });
 
+  it("says at once, in the chat's own words, that a send which stayed on Home did not go, with the reason, its words and the way to them (item 382b)", () => {
+    const html = draw({ started: { name: "Nam", words: "Tell Ploy her order is on its way", refused: "Nam is paused", open: vi.fn() } });
+    // an error moves nothing as it comes (docs/motion.md), and is read out at once
+    expect(html).toMatch(/<div data-testid="the-box"><\/div><p class="started err" role="alert" data-testid="home-started">/);
+    expect(words(html)).toContain("Didn't send · Nam is paused · Tell Ploy her order is on its way Open");
+    expect(words(html)).not.toContain("Sent to");
+  });
+
   it("is the flow's Empty for a new workspace: the starters, and no Needs you, Working now or Recent work", () => {
     const html = draw();
     for (const gone of ["home-needs", "home-working", "home-recent", "home-idle", "home-needs-empty"]) expect(html, gone).not.toContain(gone);

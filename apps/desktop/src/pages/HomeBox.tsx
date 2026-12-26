@@ -53,8 +53,9 @@ export interface HomeBoxProps {
   away?: Away;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
-  /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so). Told only while the
-   *  workspace the box was opened in is the one shown, with no switch on its way (item 375): what it started is that workspace's. */
+  /** an ask left the box: where to (and what went wrong there, `Sent.refused`), its words, and whether the person stayed on Home (Cmd+Enter, or
+   *  Enter when Settings says so). Told only while the workspace the box was opened in is the one shown, with no switch on its way (item 375):
+   *  what it started is that workspace's. */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
@@ -94,6 +95,10 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   const typed = useSyncExternalStore(onDraftChange, () => getDraft(HOME_BOX), () => "");
   const toKey = to?.key;
   useEffect(() => setSendError(null), [typed, toKey]);
+  // Who is picked at this moment: a send takes a while, and why it failed is no news about somebody picked since. (One that failed because
+  // the workspace moved throws, and says so in the box of its own workspace.)
+  const pickedNow = useRef(toKey);
+  pickedNow.current = toKey;
 
   // Words left unsent in this box are a new chat's draft: leaving Home, or the app closing, keeps them in Drafts at the top of
   // this page (app/stash.ts), so the next new chat starts from an empty box and nothing typed is lost.
@@ -156,8 +161,9 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   }, []);
 
   /** Send what the box holds to who gets it. A thread that could not be made, or a file that could not be attached, sends
-   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. `shop`: the workspace the box was
-   *  opened in, which the send goes to only while it is still the one shown (item 375). */
+   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. Words that a chat holds are gone from
+   *  here, also when the runtime did not take them (`Sent.refused`): that chat has the way to send them again. `shop`: the workspace the box
+   *  was opened in, which the send goes to only while it is still the one shown (item 375). */
   const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void, shop?: string): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
@@ -174,7 +180,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
       const gone = await sendAsk(s, route, sent, stay, { files, choice, shop }, (p) => startNextLane(getSessions(), p));
       if (!gone) {
-        setSendError(store.getState().lastError || t("card.notTaken"));
+        if (pickedNow.current === toKey) setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
       }
       // These words went: the box does not hold them when Home is shown again, whether or not the person left for the chat. Words typed while
@@ -184,7 +190,8 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // and not the one shown by now (item 361). A write of the draft made here instead, which the box cannot tell from another's, would
       // leave a box that opened again showing the words that went.
       settle?.();
-      setPicked({ bot: null, change: {} });
+      // the picks that went with it, and none made since, which are for the next chat
+      setPicked((cur) => (cur === picked ? { bot: null, change: {} } : cur));
       // A switch since Send was pressed (item 375): the send went in the workspace the box was opened in, and what it started is that
       // workspace's, so this Home neither says where it went nor offers to open it. The words went all the same, and are settled above.
       const moved = shop !== undefined && (store.getState().shops.switching !== null || shopOf(shop) !== shopOf());

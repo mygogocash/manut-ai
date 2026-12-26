@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { expect, test, webkit } from "@playwright/test";
 import { openHome, PRACTICE } from "./home-news";
-import { chip, menu, outOfPlace, whoByMouse, wordsThenWho } from "./home-who";
+import { chip, menu, notTaken, outOfPlace, whoByMouse, wordsThenWho } from "./home-who";
 
 test.use({ browserName: "webkit", storageState: PRACTICE });
 // Only the macOS window is WebKit (Windows' is WebView2, Chromium). CI's macOS job installs WebKit for this spec;
@@ -21,6 +21,11 @@ test("in WebKit: words typed first go to the one picked after, from the keyboard
 test("in WebKit: and with the mouse", async ({ page }) => {
   await openHome(page);
   await whoByMouse(page);
+});
+
+test("in WebKit: words that were not taken are said to be so on Home, and are found where Open leads", async ({ page }) => {
+  await openHome(page);
+  await notTaken(page);
 });
 
 test("in WebKit: nothing of the bar stands over anything else in the smallest window, and the menu stays in it", async ({ page }) => {

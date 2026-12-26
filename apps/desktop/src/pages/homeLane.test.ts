@@ -81,7 +81,7 @@ async function home() {
   // what pages/HomePage.tsx hands `sendAsk`: the Code page's own box
   const startLane: StartLane = (p) => startNextLane(ss, p);
   // the team's own actions, which a lane must never reach
-  const team = { sendTo: vi.fn(async () => undefined), sendAway: vi.fn(async () => undefined), newThreadWith: vi.fn(async () => null) };
+  const team = { sendTo: vi.fn(async () => null), sendAway: vi.fn(async () => null), newThreadWith: vi.fn(async () => null) };
   return { ss, store, starts, made, sent, requests, startLane, team: team as unknown as Parameters<typeof sendAsk>[0], teamCalls: team };
 }
 

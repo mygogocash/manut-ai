@@ -216,6 +216,72 @@ describe("Menu", () => {
       expect(document.activeElement).toBe(screen.getByLabelText("Message"));
     });
 
+    // The people of a team can change while the menu that lists them is open: one is renamed, one joins, one leaves.
+    describe("whose list changes while it is open", () => {
+      const person = (key: string, label = key): MenuItem => ({ key, label, checked: false, onSelect: () => {} });
+      const menu = (items: MenuItem[]) => (
+        <Menu label="Who gets this" items={items} testId="who">
+          who
+        </Menu>
+      );
+      const focused = () => document.activeElement?.textContent;
+      const open = (items: MenuItem[], at: number) => {
+        const drawn = render(menu(items));
+        fireEvent.click(screen.getByTestId("who"));
+        for (let i = 0; i < at; i++) fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+        return (next: MenuItem[]) => drawn.rerender(menu(next));
+      };
+
+      it("leaves the focus on the same one when they are renamed, or when others come and go above them", () => {
+        const change = open([person("manut"), person("nam"), person("ton")], 1);
+        expect(focused()).toBe("nam");
+        const item = document.activeElement;
+        change([person("manut"), person("nam", "Nam K."), person("ton")]);
+        expect(document.activeElement).toBe(item);
+        expect(focused()).toBe("Nam K.");
+        change([person("manut"), person("kit"), person("pim"), person("nam", "Nam K."), person("ton")]);
+        expect(document.activeElement).toBe(item);
+        change([person("nam", "Nam K."), person("ton")]);
+        expect(document.activeElement).toBe(item);
+        // and the arrows go on from there
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+        expect(focused()).toBe("ton");
+      });
+
+      it("gives the focus to the one that took the place of one who left, or to the last, so the arrows go on", () => {
+        const change = open([person("manut"), person("nam"), person("ton"), person("kit")], 1);
+        change([person("manut"), person("ton"), person("kit")]);
+        expect(focused()).toBe("ton");
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+        expect(focused()).toBe("kit");
+        change([person("manut"), person("ton")]);
+        expect(focused()).toBe("ton");
+        // someone joined above meanwhile, and then the one with the focus leaves: it is their place now that counts
+        change([person("manut"), person("pim"), person("noi"), person("ton"), person("luna")]);
+        change([person("manut"), person("pim"), person("noi"), person("luna")]);
+        expect(focused()).toBe("luna");
+      });
+
+      it("takes no focus from elsewhere when the list changes", () => {
+        const away = document.createElement("input");
+        document.body.append(away);
+        const change = open([person("manut"), person("nam")], 1);
+        away.focus();
+        change([person("manut")]);
+        expect(document.activeElement).toBe(away);
+        away.remove();
+      });
+
+      it("leaves the focus with the trigger once it is closed, whatever its list does", () => {
+        const change = open([person("manut"), person("nam")], 1);
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+        expect(document.activeElement).toBe(screen.getByTestId("who"));
+        screen.getByTestId("who").blur();
+        change([person("manut")]);
+        expect(document.activeElement).toBe(document.body);
+      });
+    });
+
     it("wears the host's own dress and tip on a trigger with words", () => {
       const trigger = open("Manut");
       expect(trigger.className).toBe("bx-to");

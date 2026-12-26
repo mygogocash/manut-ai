@@ -126,8 +126,9 @@ export interface HomeViewProps {
   chatOff?: { owner: string } | null;
   /** The box (HomeBox.tsx): the chat's own box, with who gets it, its words, files, model and Send, and the reason an ask did not go. */
   box: ReactNode;
-  /** The last send that left the person here: one quiet line that says it went, and opens it. */
-  started?: { name: string; words: string; open: () => void } | null;
+  /** The last send that left the person here: one quiet line that says it went, and opens it. With `refused`, what went wrong, the line says
+   *  that the words did not go, and opens the chat they stand in. */
+  started?: { name: string; words: string; refused?: string; open: () => void } | null;
   /** The starters (StarterCards.tsx): their words, "loading" while they are written, null when there are none. */
   starters: Starters;
   /** a starter was picked: its words go into the box, and nothing is sent until Send */
@@ -206,10 +207,16 @@ export function HomeView(p: HomeViewProps) {
               <>
                 {/* The chat's own box (item 248); its first chip says who gets the ask (item 382b). */}
                 {p.box}
-                {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
+                {/* A send that left the person here says it went, once, and opens what it started (item 95). One that the runtime did not take
+                    says so in the chat's own words for it, with the reason first, since that is what is read. The words stand in the chat that
+                    Open shows, with Try again. */}
                 {p.started && (
-                  <p className="started mo-rise" role="status" data-testid="home-started">
-                    <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
+                  <p className={p.started.refused === undefined ? "started mo-rise" : "started err"} role={p.started.refused === undefined ? "status" : "alert"} data-testid="home-started">
+                    <span className="grow">
+                      {p.started.refused === undefined
+                        ? t("home.started", { name: p.started.name, words: p.started.words })
+                        : [t("ans.didntSend"), p.started.refused, p.started.words].join(" · ")}
+                    </span>
                     <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
                       {t("home.open")}
                     </button>
@@ -409,7 +416,7 @@ export function HomePage() {
   const mac = useMacKit(names.length > 0);
   const everyone = recipients({ lead: s.bots.find((b) => b.name === home) ?? null, listed, characters: homeChars, mac, memberChats: can("memberChats") });
   // Who was picked, in each workspace this visit has shown: another workspace has a team of its own, and its box keeps its own words, so
-  // whom they are for is kept with them. The next new chat starts with Manut.
+  // whom they are for is kept with them. The next new chat starts with Manut, or with the character Manut still talks as.
   const [picked, setPicked] = useState<Readonly<Record<string, RecipientKey | null>>>({});
   const to = recipientOf(everyone, picked[homeShopId] ?? null, homeActiveChar?.id ?? null);
   /** Manut and the characters share Manut's own chat, so picking one of them is what that chat goes by (runtime/characters.ts), here as in the side
@@ -502,6 +509,7 @@ export function HomePage() {
         startedShown && {
           name: startedShown.name,
           words: startedShown.words,
+          ...(startedShown.sent.refused === undefined ? {} : { refused: startedShown.sent.refused }),
           open: () => {
             const to = startedShown.sent;
             void (to.to === "thread" ? s.openThread(to.bot, to.thread) : s.selectBot(to.bot));

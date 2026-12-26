@@ -119,11 +119,13 @@ export function startersOf(to: Recipient | null, own: { hello?: readonly string[
   return own.character?.length ? own.character.slice(0, 3) : GENERAL.map((k) => t(k));
 }
 
-/** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). */
-export type Sent = { to: "main"; bot: string } | { to: "thread"; bot: string; thread: string } | { to: "lane"; lane: string };
+/** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). `refused`: what went wrong, in the
+ *  runtime's own words, when the chat has the words and the runtime did not take them. It is still a send, since the words stand in that chat with
+ *  their own way to go again: a box that kept them too would have them sent twice. */
+export type Sent = { to: "main"; bot: string; refused?: string } | { to: "thread"; bot: string; thread: string; refused?: string } | { to: "lane"; lane: string };
 
-/** The line Home shows after a send that left the person there (Cmd+Enter, item 95): where it went, who got it, as the box named them then, its
- *  words, and the workspace shown when it was sent (`shops.current`, null for none). */
+/** The line Home shows after a send that left the person there (Cmd+Enter, item 95): where it went (and what went wrong, `Sent.refused`), who got
+ *  it, as the box named them then, its words, and the workspace shown when it was sent (`shops.current`, null for none). */
 export type Started = { sent: Exclude<Sent, { to: "lane" }>; name: string; words: string; shop: string | null };
 
 /** The started line to show on Home while workspace `shown` is the one on screen: only one sent there (item 375). A line of another
@@ -148,7 +150,8 @@ export interface AskExtra {
  *  there, `newThreadWith` opens a new thread and sends its first message. With `stay` (Cmd+Enter, item 95) nothing is
  *  opened: `sendAway` sends to the main chat where it is, and the new thread is made without opening it. Files are attached
  *  first by the same actions, as a chat's box does, so one that cannot be sends nothing and throws. Null when the thread
- *  could not be made, so the ask box keeps the words. A lane is Kit's work on this Mac and never the team's, so it is
+ *  could not be made, so the ask box keeps the words; a thread that was made and whose message was refused is no null, but says why
+ *  (`Sent.refused`). A lane is Kit's work on this Mac and never the team's, so it is
  *  started by `startLane` and no action above runs: nothing is sent to the runtime, and it takes words alone (Home's box
  *  offers no + for it). It opens in front whichever key sent it, as the Code page's box opens the lane it starts (`stay`
  *  belongs to the team's chats), and null when nothing was started. */
@@ -165,11 +168,11 @@ export async function sendAsk(
     return lane === null ? null : { to: "lane", lane };
   }
   if (route.to === "main") {
-    await (stay ? actions.sendAway(route.bot, text, extra.files, extra.shop) : actions.sendTo(route.bot, text, extra.files, extra.shop));
-    return { to: "main", bot: route.bot };
+    const refused = await (stay ? actions.sendAway(route.bot, text, extra.files, extra.shop) : actions.sendTo(route.bot, text, extra.files, extra.shop));
+    return { to: "main", bot: route.bot, ...(refused === null ? {} : { refused }) };
   }
-  const thread = await actions.newThreadWith(route.bot, text, stay, extra);
-  return thread === null ? null : { to: "thread", bot: route.bot, thread };
+  const made = await actions.newThreadWith(route.bot, text, stay, extra);
+  return made && { to: "thread", bot: route.bot, thread: made.thread, ...(made.refused === null ? {} : { refused: made.refused }) };
 }
 
 /** The picks the agent still offers (item 248): a model, effort or approval level it no longer lists is left out, as the runtime

@@ -12,12 +12,16 @@
 //
 // A menu may also pick one of several (item 382b: who gets what is typed on Home). Its items then say whether they are the one
 // (`checked`): they are read as a choice of one, the picked one has a tick, and the menu opens on it. An item may have a quiet line
-// under its label, which is read as its description, so its name stays the word it is found by.
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+// under its label, which is read as its description, so its name stays the word it is found by. Such a list can change while it is open (the
+// people of a team): an item with a `key` of its own stays the same control through a new name or place, and the focus of one that goes is
+// given to the one that took its place.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon } from "./marks";
 import { Popover } from "./Popover";
 
 export interface MenuItem {
+  /** What tells it from the others while the list changes under an open menu. Left out where the list is fixed. */
+  key?: string | undefined;
   /** A verb: "Rename", "Move to…"; or, in a menu that picks one of several, the name of one of them. */
   label: string;
   /** A quiet line under the label: what picking it means, or why it cannot be picked now. */
@@ -74,6 +78,16 @@ export function Menu(p: MenuProps) {
   const lineAt = ordered.findIndex((i) => i.danger);
 
   const items = () => itemsIn(list.current);
+  // where in the list the focus is, for when the item that has it goes; -1 when it is elsewhere
+  const at = useRef(-1);
+  useLayoutEffect(() => {
+    if (!open) at.current = -1;
+    if (at.current < 0) return;
+    const all = itemsIn(list.current);
+    const on = all.indexOf(document.activeElement as HTMLElement);
+    if (on >= 0) at.current = on;
+    else if (document.activeElement === document.body) all[Math.min(at.current, all.length - 1)]?.focus();
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -157,14 +171,15 @@ export function Menu(p: MenuProps) {
         onKeyDown={onMenuKey}
         testId={p.testId ? `${p.testId}-menu` : undefined}
       >
-        <div ref={list} className="k-menu-list">
-          {ordered.map((i, n) => {
+        <div ref={list} className="k-menu-list" onFocus={(e) => (at.current = items().indexOf(e.target))}>
+          {/* one flat list: a list within it would be told apart by its place, and an item would not keep itself through a new one */}
+          {ordered.flatMap((i, n) => {
             const off = Boolean(i.disabled) || i.why !== undefined;
             const id = `${menuId}-${n}`;
             return [
               n === lineAt && n > 0 ? <hr key="line" className="k-menu-line" /> : null,
               <button
-                key={`${n}:${i.label}`}
+                key={i.key ?? `${n}:${i.label}`}
                 {...i.data}
                 type="button"
                 role={i.checked === undefined ? "menuitem" : "menuitemradio"}

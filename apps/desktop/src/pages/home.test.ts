@@ -215,7 +215,7 @@ describe("sending to Kit on this Mac, as a lane (item 251f)", () => {
   const LANE = { to: "lane", mac: MAC } as const;
   /** The store's actions as spies, which a lane must never call: it is Kit's work on this Mac and nothing of the team's, so nothing is sent
    *  to the runtime (on Connected, the API). */
-  const spies = () => ({ sendTo: vi.fn(async () => undefined), sendAway: vi.fn(async () => undefined), newThreadWith: vi.fn(async () => "t1") });
+  const spies = () => ({ sendTo: vi.fn(async () => null), sendAway: vi.fn(async () => null), newThreadWith: vi.fn(async () => ({ thread: "t1", refused: null })) });
   const asActions = (a: ReturnType<typeof spies>) => a as unknown as Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">;
   const nothingSent = (a: ReturnType<typeof spies>) => {
     expect(a.sendTo).not.toHaveBeenCalled();
@@ -272,6 +272,29 @@ describe("sending to Kit on this Mac, as a lane (item 251f)", () => {
     expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
     expect(a.sendAway).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
     expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, { shop: "shop-a" });
+  });
+});
+
+describe("a send whose message the runtime does not take (item 382b)", () => {
+  /** The store's sends, each with the chat it went to and `refused` as its answer. */
+  const answering = (refused: string | null) => ({ sendTo: async () => refused, sendAway: async () => refused, newThreadWith: async () => ({ thread: "t1", refused }) });
+  const main = { to: "main", bot: "buddy" } as const;
+  const thread = { to: "thread", bot: "nam" } as const;
+
+  it("is still a send, since its words stand in the chat it went to, and it says what went wrong", async () => {
+    const a = answering("Nam is paused");
+    for (const stay of [true, false]) {
+      expect(await sendAsk(a, main, "What sold best?", stay), `main ${stay}`).toEqual({ to: "main", bot: "buddy", refused: "Nam is paused" });
+      expect(await sendAsk(a, thread, "Tell Ploy", stay), `thread ${stay}`).toEqual({ to: "thread", bot: "nam", thread: "t1", refused: "Nam is paused" });
+    }
+  });
+
+  it("says nothing of the kind of one that went", async () => {
+    const a = answering(null);
+    for (const stay of [true, false]) {
+      expect(await sendAsk(a, main, "What sold best?", stay)).not.toHaveProperty("refused");
+      expect(await sendAsk(a, thread, "Tell Ploy", stay)).not.toHaveProperty("refused");
+    }
   });
 });
 

@@ -27,7 +27,7 @@ vi.mock("../state/store", async (original) => ({
   },
 }));
 
-const { createStore } = await import("../state/store");
+const { createStore, folderKey } = await import("../state/store");
 const { MockHost } = await import("../runtime/mock/host");
 const { MockRuntime } = await import("../runtime/mock");
 const { MADE_SHOP } = await import("../runtime/mock/shops");
@@ -128,6 +128,16 @@ describe("the chip that says who gets it", () => {
     expect(onPick).not.toHaveBeenCalled();
     await press(item("Ton"));
     expect(onPick.mock.calls).toEqual([["member:ton"]]);
+  });
+
+  it("keeps the keyboard on the one it is on when the team changes under the open menu", async () => {
+    draw(MANUT, [MANUT, NAM, TON]);
+    await press(chip());
+    act(() => item("Ton").focus());
+    const ton = document.activeElement;
+    draw(MANUT, [MANUT, { ...NAM, key: "member:pim", name: "Pim", line: "Content" }, NAM, { ...TON, name: "Ton S." }]);
+    expect(document.activeElement).toBe(ton);
+    expect(ton).toBe(item("Ton S."));
   });
 
   it("draws a character with the look it was given", async () => {
@@ -285,6 +295,59 @@ describe("Home's box and who gets it", () => {
   });
 });
 
+describe("a send that stayed on Home and was not taken", () => {
+  const draw = async () => {
+    await act(async () => root.render(createElement(HomePage)));
+    await settle();
+  };
+  const words = "Tell Ploy her order is on its way";
+  /** What the person sent to chat `key`, each with why it did not go. */
+  const said = (key: string) => (store().getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" ? [[i.text, i.error ?? null]] : []));
+
+  it("says so and not that it went to Nam, whose chat was made and who was paused before the words came", async () => {
+    await draw();
+    await press(chip());
+    await press(item("Nam"));
+    await type(words);
+    const make = store().actions.newThread;
+    store().actions.newThread = async (...a: Parameters<typeof make>) => {
+      const made = await make(...a);
+      await rt.request("team.pause", {});
+      return made;
+    };
+    await enter(true);
+    await settle();
+    expect(at("home-started")!.getAttribute("role")).toBe("alert");
+    expect(at("home-started")!.textContent).toMatch(/^Didn't send · .*paused.* · Tell Ploy her order is on its way/i);
+    // The words are in Nam's chat, marked as not sent, and in no other place they could go from a second time.
+    const [made] = store().getState().threads.nam;
+    expect(said(folderKey("nam", made.thread))).toEqual([[words, expect.stringMatching(/paused/i)]]);
+    expect(field().value).toBe("");
+    expect(getDraft(HOME_BOX)).toBe("");
+    await press(at("home-started-open")!);
+    expect(store().getState()).toMatchObject({ selectedBot: "nam", ui: { view: "chat", thread: made.thread } });
+  });
+
+  it("says so of Manut's own chat too, and a send that goes says it went", async () => {
+    const ask = rt.request.bind(rt);
+    let refuses = true;
+    vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => (op === "chat.send" && refuses ? Promise.reject(new Error("This Mac is signed out")) : ask(op, p))));
+    await draw();
+    await type("What sold best this week?");
+    await enter(true);
+    await settle();
+    expect(at("home-started")!.textContent).toMatch(/^Didn't send · This Mac is signed out · What sold best this week\?/);
+    expect(said("buddy")).toEqual([["What sold best this week?", "This Mac is signed out"]]);
+    expect(field().value).toBe("");
+    refuses = false;
+    await type("And last week?");
+    await enter(true);
+    await settle();
+    expect(at("home-started")!.getAttribute("role")).toBe("status");
+    expect(at("home-started")!.textContent).toMatch(/^Sent to Manut: And last week\?/);
+  });
+});
+
 describe("what the box holds when who gets it changes", () => {
   const onSent = vi.fn();
   const draw = (to: Recipient, list: readonly Recipient[] = [MANUT, NAM, TON, MAC]) =>
@@ -334,16 +397,88 @@ describe("what the box holds when who gets it changes", () => {
     expect((at("send") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("gives a member none of the model or approval picks made for another", async () => {
-    // a runtime whose members each answer through a coding agent of their own, as one on this computer does
+  /** Holds the making of a chat, as a slow computer does, until the test has it made, or not made with the reason the store gives. */
+  const making = () => {
+    const make = store().actions.newThread;
+    let answer!: (why: string | null) => void;
+    const answered = new Promise<string | null>((yes) => (answer = yes));
+    store().actions.newThread = async (...a: Parameters<typeof make>) => {
+      const why = await answered;
+      if (why === null) return make(...a);
+      store().dispatch({ type: "error", message: why });
+      return null;
+    };
+    return async (why: string | null) => {
+      await act(async () => answer(why));
+      await settle();
+    };
+  };
+  /** A runtime whose members each answer through a coding agent of their own, as one on this computer does. */
+  const agents = () => {
     const ask = rt.request.bind(rt);
     vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => (op === "agent.box" ? Promise.resolve({ box: BOX }) : ask(op, p))));
-    await draw(NAM);
-    await settle();
+  };
+  const pickOpus = async () => {
     await press(at("model-pill")!);
     await press(at("effort-title")!);
     await press([...host.querySelectorAll<HTMLElement>('[data-testid="model-opt"]')].find((e) => e.textContent.includes("Opus 5.5"))!);
     expect(at("model-label")!.textContent).toBe("Opus 5.5");
+  };
+
+  it("says nothing of a send that failed once somebody else is picked, and keeps the words", async () => {
+    const answer = making();
+    await draw(NAM);
+    await type("Tell Ploy her order is on its way");
+    await enter();
+    // it is on its way when Manut is picked instead: why it did not reach Nam is no news about Manut
+    await draw(MANUT);
+    await answer("Nam is paused");
+    expect(at("home-send-error")).toBeNull();
+    expect(field().value).toBe("Tell Ploy her order is on its way");
+    expect((at("send") as HTMLButtonElement).disabled).toBe(false);
+    expect(onSent).not.toHaveBeenCalled();
+  });
+
+  it("says why a send failed while it is still the same one who gets it, also when they were picked again meanwhile", async () => {
+    const answer = making();
+    await draw(NAM);
+    await type("Tell Ploy her order is on its way");
+    await enter();
+    await draw(MANUT);
+    await draw(NAM);
+    await answer("Nam is paused");
+    expect(at("home-send-error")!.textContent).toBe("Didn't send · Nam is paused");
+    expect(field().value).toBe("Tell Ploy her order is on its way");
+  });
+
+  it("lets go of the picks that went with a send, and keeps those made since for the next one", async () => {
+    agents();
+    const answer = making();
+    await draw(NAM);
+    await settle();
+    await pickOpus();
+    await type("Tell Ploy her order is on its way");
+    await enter();
+    // Nam's chat is on its way with them, and Ton gets some too meanwhile
+    await draw(TON);
+    await settle();
+    await pickOpus();
+    await answer(null);
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(at("model-label")!.textContent).toBe("Opus 5.5");
+    // the next send takes them along, and then they are gone too
+    await type("Send the invoice for the studio");
+    await enter();
+    await settle();
+    expect(onSent).toHaveBeenCalledTimes(2);
+    expect(at("model-label")!.textContent).toBe("Claude Code");
+  });
+
+  it("gives a member none of the model or approval picks made for another", async () => {
+    agents();
+    await draw(NAM);
+    await settle();
+    await pickOpus();
     await draw(TON);
     await settle();
     expect(at("model-label")!.textContent).toBe("Claude Code");

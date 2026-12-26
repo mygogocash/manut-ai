@@ -466,8 +466,8 @@ describe("Manut's chat box (item 80)", () => {
     it("is set to them before its first message goes, the model once its agent has listed it, and the main chat keeps its own", async () => {
       const { store, agent } = await started();
       // away: made without opening it, as Cmd+Enter does
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
-      expect(thread).toBeTruthy();
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
+      expect(made).toMatchObject({ refused: null });
       await vi.advanceTimersByTimeAsync(10);
       expect(agent.starts).toHaveLength(2);
       listed(agent, 2);
@@ -480,11 +480,11 @@ describe("Manut's chat box (item 80)", () => {
 
     it("says in the thread that a pick was refused, and its first message still goes at the agent's own settings", async () => {
       const { store, agent } = await started();
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
-      expect(thread).toBeTruthy();
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
+      expect(made).toMatchObject({ refused: null });
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
-      const items = store.getState().chats[`fold:buddy:${thread}`].items;
+      const items = store.getState().chats[`fold:buddy:${made!.thread}`].items;
       expect(items.some((i) => i.kind === "system" && /^Not changed: .*only from this chat's own approval menu/.test(i.text))).toBe(true);
       // a new chat starts in Ask (item 356): its agent was started without Bypass
       expect(agent.starts[1]).not.toHaveProperty("mode");
@@ -492,11 +492,11 @@ describe("Manut's chat box (item 80)", () => {
 
     it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
       const { store, agent, sets } = await started();
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
       await vi.advanceTimersByTimeAsync(10);
       expect(sets()).toBe(0);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
-      expect(store.getState().chats[`fold:buddy:${thread}`].items.some((i) => i.kind === "system")).toBe(false);
+      expect(store.getState().chats[`fold:buddy:${made!.thread}`].items.some((i) => i.kind === "system")).toBe(false);
     });
   });
 

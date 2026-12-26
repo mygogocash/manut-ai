@@ -435,6 +435,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* One that did not go (item 382b): the error's colour, and as many lines as its reason needs, which is not cut. */
+.home .started.err {
+  color: var(--aui-danger);
+}
+.home .started.err .grow {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .home .tag.ok .ic {
   width: 16px;
   height: 16px;

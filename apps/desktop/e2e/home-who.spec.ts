@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { openHome, PRACTICE } from "./home-news";
-import { chip, menu, outOfPlace, row, whoByMouse, wordsThenWho } from "./home-who";
+import { chip, menu, notTaken, outOfPlace, row, whoByMouse, wordsThenWho } from "./home-who";
 import { chatOpen, homeAsk, homeOpen, pickWho } from "./start";
 
 const SHOTS = process.env.HOME_WHO_SHOTS || "";
@@ -25,6 +25,11 @@ test.describe("Practice's team", () => {
   test("and with the mouse", async ({ page }) => {
     await openHome(page);
     await whoByMouse(page);
+  });
+
+  test("words that were not taken are said to be so on Home, and are found where Open leads", async ({ page }) => {
+    await openHome(page);
+    await notTaken(page);
   });
 
   test("nothing of the bar stands over anything else, and the menu stays in the smallest window, in every language", async ({ page }) => {
