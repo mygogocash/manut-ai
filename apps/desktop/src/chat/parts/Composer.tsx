@@ -1182,13 +1182,12 @@ function ComposerBox({
     });
   });
   useEffect(() => listenForDraft(bot.name, (h) => takeDraftFiles.current(h), home), [bot.name, home, takeDraftFiles]);
-  // The files of a send that did not go, after a switch of workspace took the box that began it (boxWords.ts `handReturned`): this box
-  // opened again meanwhile, before the send had ended, and so found none of them. They join it as files that are chosen do, and are kept
-  // through the next switch as any other file in it is.
-  const takeReturned = useCommittedRef((files: readonly File[]) => {
-    if (!cleared()) add([...files], false);
+  // The files of a send that did not go, after a switch of workspace took the box that began it or when Try again restores a refused
+  // message's files (boxWords.ts `handReturned`): they join the box as files that are chosen do, only when this box accepts files.
+  const takeReturned = useCommittedRef((files: readonly File[], focus: boolean) => {
+    if (!cleared() && onSendFiles) add([...files], focus);
   });
-  useEffect(() => listenForReturned(bot.name, (files) => takeReturned.current(files), home), [bot.name, home, takeReturned]);
+  useEffect(() => listenForReturned(bot.name, (files, focus) => takeReturned.current(files, focus), home), [bot.name, home, takeReturned]);
   const draftN = store.ui.draft?.n;
   useEffect(() => {
     // a box a deliberate sign-out has cleared takes nothing more: the one made in its place takes what is handed after the sign-out
