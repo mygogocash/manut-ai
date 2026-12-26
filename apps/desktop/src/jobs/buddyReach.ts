@@ -31,7 +31,7 @@ import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import type { BridgeEvent, OpParams, Op } from "../lib/protocol";
 import { TEAM } from "../runtime/http/view";
-import { tookIn, type Carried, type Scope } from "../chat/box/carry";
+import type { Scope } from "../chat/box/carry";
 import { gatherContext, refKey, type ContextReader, type ThreadRef } from "../chat/box/threadContext";
 import type { BringRow } from "../chat/box/Bring";
 import { threadKey } from "../threads/types";
@@ -62,8 +62,6 @@ type BuddyCard = ReachAskItem & { ask: BuddyAsk };
 
 const EMPTY: readonly ReachEntry[] = [];
 
-/** A chip of `scope` with nothing in it: what item 121's `tookIn` reads to keep the shops a chat took in. */
-const passed = (scope: Scope): Carried => ({ kind: "thread", id: "reach", ref: "", title: "", text: "", scope });
 
 /** The words for a request of Buddy's that could not be read: item 102k's, but a new conversation's in its own words. */
 function buddyRefusal(r: ReachRefusal): string {
@@ -202,29 +200,24 @@ export function createBuddyReach(deps: BuddyReachDeps) {
 
   /** Checked again at the press, before anything is settled: the same shop is shown and the person still owns it, and a conversation a
    *  card names is still listed and still one Buddy may reach. `gone`: the card can never be taken now. */
-  const recheck = (ask: BuddyAsk): { ok: true; scope?: Scope } | { ok: false; refused: string; gone: boolean } => {
+  const recheck = (ask: BuddyAsk): { ok: true } | { ok: false; refused: string; gone: boolean } => {
     if (!deps.connected() || viewing() !== ask.shop) return { ok: false, refused: "shop", gone: true };
     if (!owns()) return { ok: false, refused: "notOwner", gone: true };
     if (ask.kind === "open") return { ok: true };
     const entry = listOf(ask.asker).find((e) => refKey(e.ref) === refKey(ask.target.ref));
     if (!entry) return { ok: false, refused: "notListed", gone: true };
     const where = locate(ask.asker, entry);
-    if (!where.ok) return { ok: false, refused: where.why, gone: true };
-    return { ok: true, scope: where.scope };
+    return where.ok ? { ok: true } : { ok: false, refused: where.why, gone: true };
   };
 
   /** What a yes does, once its card is settled: the only place anything moves between Buddy's conversations. Each is one post. The bubble
    *  shows a message sent on with the mark in front, as on this Mac (`fromChatText`); the wire carries the words and, as `sentOnFrom`,
    *  the title the mark names (`markTitle`: masked, one line, cut and free of a quote, exactly as the bubble's mark has it). */
-  const act = async (ask: BuddyAsk, scope: Scope | undefined): Promise<{ thread?: string; error?: string; unsure?: true }> => {
+  const act = async (ask: BuddyAsk): Promise<{ thread?: string; error?: string; unsure?: true }> => {
     const actions = deps.store().actions;
     const from = titleOf(ask.asker);
-    if (ask.kind === "read") {
-      const wrong = await actions.postFromCard(ask.asker, ask.text, { text: ask.text });
-      // the asking chat now holds that conversation's content, or may (its answer was lost): its chips carry that shop on (item 121)
-      if (wrong === null || wrong.unsure) tookIn(ask.asker, [passed(scope ?? ask.target.scope)]);
-      return { ...wrong };
-    }
+    // both chats are the same workspace's (`locate`), so what the asking one holds now goes where its own words may, and nothing is noted of it
+    if (ask.kind === "read") return { ...(await actions.postFromCard(ask.asker, ask.text, { text: ask.text })) };
     if (ask.kind === "send") {
       // the words alone as the message and the asking chat's name beside them, for the API to give the model as the mark: in front in the
       // bubble, as on this Mac
@@ -326,7 +319,6 @@ export function createBuddyReach(deps: BuddyReachDeps) {
       const chat = state().chats[key];
       const card = cardsOf(key).find((c) => c.id === askId);
       if (!chat || !card) return { ok: false, refused: "not_found" };
-      let scope: Scope | undefined;
       if (yes && !card.done) {
         const pre = recheck(card.ask);
         if (!pre.ok) {
@@ -336,7 +328,6 @@ export function createBuddyReach(deps: BuddyReachDeps) {
           }
           return { ok: false, refused: pre.refused };
         }
-        scope = pre.scope;
       }
       const decided = await answerReachAsk(askId, card.ask.kind, yes, { turnId: chat.turn?.id ?? chat.lastTurn?.id ?? null }, true);
       if (!decided.ok) {
@@ -349,7 +340,7 @@ export function createBuddyReach(deps: BuddyReachDeps) {
       }
       // settled before anything moves: a read starts the asking chat's next turn, whose start takes back every card still open
       dispatch({ type: "reach.done", bot: key, id: askId, done: "yes" });
-      const did = await act(card.ask, scope);
+      const did = await act(card.ask);
       if (did.thread || did.error) dispatch({ type: "reach.done", bot: key, id: askId, done: "yes", ...did });
       return { ok: true };
     },

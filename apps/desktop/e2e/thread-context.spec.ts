@@ -174,10 +174,9 @@ test("a Recent row dragged onto the box adds one chip that opens to show exactly
   const bubble = page.getByTestId("bubble-user").last();
   await expect(bubble.getByTestId("bubble-context")).toContainText("Receipt QR plan");
   await expect(bubble).toContainText("Go on from here");
-  // the chat keeps the shop that context came from, so a chip made of this chat carries it on (item 121)
-  const through = await page.evaluate(() => JSON.parse(localStorage.getItem("manut.box.through") ?? "{}") as Record<string, string[]>);
-  expect(Object.values(through)).toHaveLength(1);
-  expect(Object.values(through)[0]).toHaveLength(1);
+  // a team chat's own workspace says all there is to say of what it took in, so nothing is noted of it (item 383c3b); the note a coding chat
+  // keeps (item 121) is carry.test.ts's
+  expect(await page.evaluate(() => localStorage.getItem("manut.box.through"))).toBeNull();
 });
 
 test("Bring context from… in the + menu, by keyboard only", async ({ page }) => {
