@@ -724,7 +724,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
     const created = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/", {
       method: "PUT",
       headers: { "content-type": "application/json", "x-task-id": taskId, "x-tenant": tenant,
-        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1" },
+        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1", ...(asked ? { "x-asked": "1" } : {}) },
       body: JSON.stringify({ id: taskId, ...named, state: "draft", location: "cloud", funding: "cloudBYOK",
         criteria: [], updatedAt: new Date().toISOString(), tenantId: tenant }),
     }));
