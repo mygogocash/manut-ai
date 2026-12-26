@@ -170,6 +170,19 @@ describe("whoever asked is told when no answer comes", () => {
     expect(desk.mail.queue("ton").total).toBe(0);
   });
 
+  /// Here Ton is still at work on Nam's question, so the end of that work is what Nam hears.
+  it("and only once, when that answer is taken out before the one in between has finished", () => {
+    const desk = open();
+    const question = desk.ask("nam", "nam-job", ["ton"], "How much is a cake?");
+    const ton = desk.begin("ton");
+    desk.ask("ton", ton.turnId, ["pim"], "And the flour?");
+    const answer = desk.say("pim", desk.begin("pim").turnId, "40 baht").answer!;
+    expect(desk.mail.cancel("ton", answer.deliveries[0]!.id)).toEqual({ ok: true, waitsFor: [], answer: null });
+    expect(desk.mail.queue("nam").total).toBe(0);
+    expect(desk.say("ton", ton.turnId, "60 baht").answer?.deliveries[0]?.to).toBe("nam");
+    expect(desk.mail.queue("nam").deliveries).toMatchObject([{ text: "60 baht", outcome: "completed", replyTo: question.messageId }]);
+  });
+
   it("once the others it was waiting for have answered, when its own turn failed in between", () => {
     const desk = open();
     desk.ask("nam", "nam-job", ["ton"], "How much is a cake?");

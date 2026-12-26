@@ -10,10 +10,11 @@ const TEAM = ["nam", "ton", "pim", "kit"] as const;
 const step = fc.record({
   act: fc.constantFrom(
     "start", "start", "start", "start", "ask", "ask", "ask", "ask", "end", "end", "end",
-    "putBack", "cancel", "hold", "letGo", "reorder", "person",
+    "putBack", "cancel", "clear", "hold", "letGo", "reorder", "person",
   ),
   who: fc.constantFrom(...TEAM),
-  to: fc.subarray([...TEAM], { minLength: 1 }),
+  /// Mostly one colleague, as when somebody asks for one thing, so that work often waits for a single answer.
+  to: fc.oneof({ weight: 2, arbitrary: fc.constantFrom(...TEAM).map((one) => [one]) }, { weight: 1, arbitrary: fc.subarray([...TEAM], { minLength: 1 }) }),
   how: fc.constantFrom("completed", "completed", "completed", "failed", "interrupted"),
   pick: fc.nat({ max: 200 }),
   /// Whether a member that is on a message asks from a job of its own all the same.
@@ -93,6 +94,8 @@ class Team {
       const one = waiting().at(pick % Math.max(1, waiting().length));
       if (one) expect(this.mail.cancel(who, one.id)).toMatchObject({ ok: true });
     }
+    // A person who empties a queue takes out the answers in it too, whatever the member is on at that moment.
+    if (act === "clear") for (const one of waiting()) expect(this.mail.cancel(who, one.id)).toMatchObject({ ok: true });
     if (act === "hold" || act === "letGo") this.mail.setPaused(who, act === "hold");
     if (act === "reorder") expect(this.mail.reorder(who, waiting().map((delivery) => delivery.id).toReversed())).toEqual({ ok: true });
     if (act === "person") {
