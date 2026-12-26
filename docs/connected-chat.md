@@ -277,7 +277,10 @@ Where it differs from the design above:
 3. **How long are chat messages kept?** Recommended: until the owner deletes the thread or the shop, like memory; in the
    export and the deletion from day one.
 4. **May Buddy later start the team's work from a chat?** Recommended: not in 102l. If wanted, it is a card naming the job,
-   settled once through approval-core, a later item.
+   settled once through approval-core, a later item. **Answered on 25 Dec 2026: yes, and with no card before it**, for the team's
+   work that only reads and prepares; what is sent, posted, paid or deleted still asks (item 383, `docs/design/team-first/README.md`,
+   section 4). 383a, which reads the owner's words into a job and starts nothing, is built and off (`docs/pilot-api.md`, "A job asked
+   for in the chat").
 
 ## What 172 changed
 

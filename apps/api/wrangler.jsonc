@@ -107,6 +107,10 @@
   // not_configured. Its limiter, CHAT_LIMITER, is bound everywhere and counts
   // every call under /v1/chat/ per source address before the owner's session is
   // read, even while the switch is off, since the reads stay open.
+  // Jobs asked for in that chat (docs/pilot-api.md, "A job asked for in the
+  // chat") sit behind the operator's chatJobs switch as well, default the var
+  // CHAT_JOBS, which no environment sets, dev included: each reading is a model
+  // call on top of the chat's own.
   // Buddy's hosted free allowance (docs/pilot-api.md, "Buddy's hosted allowance
   // (item 304)") is built and off: GET /v1/buddy/hosted answers on:false and
   // POST /v1/buddy/hosted/chat answers 404 not_enabled, touching nothing, until

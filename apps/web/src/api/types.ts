@@ -320,6 +320,8 @@ export type FeatureFlags = {
   /// Chat links (docs/pilot-api.md, "Chat links"): read-only copies of a chat shared as links for seven days.
   chatLinks: boolean;
   buddyChat: boolean;
+  /// Jobs asked for in Manut's chat (docs/pilot-api.md, "A job asked for in the chat"). Needs `buddyChat` on too.
+  chatJobs: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;
   /// Stripe payment links for the shop's subscription (docs/pilot-api.md, "Stripe payment links"): the Pilot gate page's
