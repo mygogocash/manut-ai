@@ -342,7 +342,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   money limit, before it is made (`budget_exceeded`), and the menu shows what each model costs before the owner picks one.
   Whether a shop may pick a model dearer than Haiku at all is the owner's call (money), and the slice waits for it.
 - **The desktop** (built in item 238ib). The `models` capability stays off, since it cannot depend on who owns the team viewed; the chat
-  box draws Buddy's menu by `canPickTeamModel` (`src/lib/shops.ts`) instead: Connected, Buddy, and a team the person owns. `models.options`
+  box draws Buddy's menu by `canPickTeamModel` (`src/lib/shops.ts`) instead: Connected, Buddy, and a team the person owns. A chat of
+  Buddy's own has the same menu since item 383c4a, and a pick there is the team's as well. `models.options`
   reads `GET /v1/chat/model` (`src/runtime/http/chatModel.ts`) with the owner's session and answers one maker, Manut AI, with each model's
   `prices` (whole satang for a million tokens, written as baht by `@manut/format`, never a float); `chat.set_model` sends exactly
   `{ model }` to `POST /v1/chat/model`, with or without a conversation, since the choice is the team's. A helper's session is refused

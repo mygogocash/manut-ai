@@ -6,6 +6,7 @@
 // One whose answer was lost says that nobody knows, and one that never left this computer that it did not go (item 383c3b).
 // Item 383c3c: words typed in any of Manut's boxes are read as a request for the team first (`POST /v1/chat/jobs`, where the API has that on),
 // and the line that says who has the work comes under them. A message with anything the box brought in beside them is not.
+// Item 383c4a: a chat of Manut's own has what his main chat has: the character he talks as, the team's AI and a picture with a message.
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -13,11 +14,12 @@
 // for good): Cancel keeps it and settles no, Remove settles yes and sends `POST /v1/chat/threads/remove` once with exactly `{ id, approval }` and the owner's
 // session, a refusal is said in the question and leaves the row. And a conversation of 120 messages opens with the newest 50 and
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
-// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,thread,remove-menu,remove,remove-refused,older}.png
+// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,own,own-character,own-narrow,thread,remove-menu,remove,remove-refused,older}.png
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inLanguage, LANGS, type Lang } from "./home-news";
 import { homeAsk, openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -65,8 +67,9 @@ async function shot(page: Page, name: string): Promise<void> {
  *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
  *  unless the test sets `window.__removal` to the answer to give instead. A message gets no answer while `window.__chatLost` holds the shell's
  *  word for why: "unsent" before the API has it, "offline" once the API has kept it and answered. While `window.__chatJobs` is set, words with
- *  "post" in them are given to Pim, who works on it from then on, and the rest is no request; otherwise the API knows no such route. Every
- *  request is kept on `window.__calls`. */
+ *  "post" in them are given to Pim, who works on it from then on, and the rest is no request; otherwise the API knows no such route. The
+ *  team's AI is the owner's to pick, one of two, and the characters made in the page are kept as the shell keeps them. Every request is kept
+ *  on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
   await page.addInitScript(
     ({ owner, chatId, longId, long }) => {
@@ -89,6 +92,12 @@ async function stubShell(page: Page, long = 0) {
       const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: Kept[] }[] = [];
       /** The jobs that requests started, each at work since then. */
       const started: unknown[] = [];
+      const characters: unknown[] = [];
+      const models = [
+        { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+        { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+      ];
+      let model = models[0].id;
       /** The conversation `thread` names, or a new one named by the words. */
       const conversation = (thread: unknown, words: string) => {
         let c = threads.find((x) => x.id === thread);
@@ -111,12 +120,14 @@ async function stubShell(page: Page, long = 0) {
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
         transformCallback: () => ++n,
-        invoke: async (cmd: string, args: { url?: string; method?: string; bearer?: string | null; body?: string | null }) => {
+        invoke: async (cmd: string, args: { url?: string; method?: string; bearer?: string | null; body?: string | null; profile?: unknown }) => {
           if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
           if (cmd === "api_session_read") {
             return JSON.stringify({ v: 1, origin: "https://dev.manut.xyz", tenant: "apple:owner-1", deviceId: "device-1", accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: now + 3_600_000, signedInAt: now });
           }
           if (cmd === "shop_cache_write" || cmd === "shop_cache_read" || cmd === "shop_cache_clear") return null;
+          if (cmd === "characters_save") characters.push(args.profile);
+          if (cmd === "characters_save" || cmd === "characters_list") return characters;
           if (cmd !== "api_request") return null;
           const url = new URL(String(args.url));
           const body = args.body ? JSON.parse(args.body) : null;
@@ -142,8 +153,8 @@ async function stubShell(page: Page, long = 0) {
             // the API takes this long over a message, when a test says so: a model call is seconds, not nothing
             const wait = (window as unknown as { __chatDelay?: number }).__chatDelay;
             if (wait) await new Promise((r) => setTimeout(r, wait));
-            // exactly the keys the API takes: `text` always, and `thread`, `note`, `sentOnFrom` and `press` when there are any
-            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file", "press"].includes(k))) return reply(400, { error: "invalid_request" });
+            // exactly the keys the API takes: `text` always, and the others when there are any
+            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file", "characterId", "press"].includes(k))) return reply(400, { error: "invalid_request" });
             const lost = (window as unknown as { __chatLost?: "offline" | "unsent" }).__chatLost;
             if (lost === "unsent") throw lost;
             const text = String(body.text ?? "").trim();
@@ -183,7 +194,12 @@ async function stubShell(page: Page, long = 0) {
             c.updatedAt = at;
             return reply(200, { job, taskId: id, thread: view(c), message, answer, costSatang: 2 });
           }
-          if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 }] });
+          if (key === "GET /v1/chat/model") return reply(200, { model, models });
+          if (key === "POST /v1/chat/model") {
+            if (!body || Object.keys(body).join() !== "model" || !models.some((m) => m.id === body.model)) return reply(400, { error: "unknown_model" });
+            model = body.model;
+            return reply(200, { model });
+          }
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
           if (key === "POST /v1/chat/threads/removal") {
             if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });
@@ -462,6 +478,134 @@ test("what a box brings in beside the typed words is never read as a request, in
     { thread: `${CHAT_ID}-2`, text: "> Write a post about scarves\n\nAnd this?" },
     { thread: CHAT_ID, text: "> Write a post about boots\nNote: Ton said so\n\nIs this right?" },
   ]);
+});
+
+/** Makes a character of the workspace and presses their row in the side menu: Manut's main chat opens, and he talks as them from then on. */
+async function talkAs(page: Page, name: string): Promise<{ id: string; role: string }> {
+  const made = await page.evaluate(async (name) => {
+    const mod = (await import(/* @vite-ignore */ "/src/runtime/characters.ts" as string)) as {
+      draftFromPreset(p: string): object;
+      saveCharacter(shop: string, d: object): Promise<{ character: { id: string; role: string } }>;
+    };
+    return (await mod.saveCharacter("pilot:shop-a", { ...mod.draftFromPreset("sales_closer"), name })).character;
+  }, name);
+  await page.getByTestId(`menu-character-${made.id}`).click();
+  return made;
+}
+
+test("a chat of Manut's own has what his main chat has: who he talks as, the team's AI and a picture with a message; the team's work has none of them (item 383c4a)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  const fah = await talkAs(page, "Fah");
+  await expect(page.getByTestId("header").getByTestId("head-char-badge")).toHaveText("Fah");
+  await expect(page.getByTestId("model-label")).toHaveText("claude-haiku-5-5");
+  // `./chat` alone opens a chat of its own with nothing in it yet
+  await page.getByTestId("composer").fill("./chat ");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-empty")).toBeVisible();
+
+  const name = page.getByTestId("thread-header").getByTestId("head-char-badge");
+  await expect(name).toHaveText("Fah");
+  await name.click();
+  await expect(page.getByTestId("char-inspector")).toContainText(fah.role);
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "own-character");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("char-inspector")).toHaveCount(0);
+  await expect(name).toBeFocused();
+
+  await expect(page.getByTestId("model-label")).toHaveText("claude-haiku-5-5");
+  await page.getByTestId("model-pill").click();
+  await page.getByTestId("model-opt").filter({ hasText: "claude-sonnet-5-5" }).click();
+  await expect(page.getByTestId("model-label")).toHaveText("claude-sonnet-5-5");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("model-pop")).toHaveCount(0);
+
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 240;
+    const g = canvas.getContext("2d")!;
+    for (const [colour, x, y, w, h] of [["#e9e2d6", 0, 0, 320, 240], ["#5a7d8c", 40, 60, 70, 130], ["#c98a4b", 125, 60, 70, 130], ["#7a2a48", 210, 60, 70, 130]] as const) {
+      g.fillStyle = colour;
+      g.fillRect(x, y, w, h);
+    }
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await page.getByTestId("attach-file-input").setInputFiles({ name: "rain-jackets.png", mimeType: "image/png", buffer: Buffer.from(picture, "base64") });
+  await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "rain-jackets.png");
+  await page.getByTestId("composer").fill("Which of these sold best today?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+  expect(await messages(page)).toEqual([
+    { text: "Which of these sold best today?", file: { name: "rain-jackets.png", mediaType: "image/png", data: picture }, characterId: fah.id },
+  ]);
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "own");
+
+  // the AI was picked for the team, so his main chat names it too
+  await page.getByTestId("thread-back").click();
+  await expect(page.getByTestId("header")).toBeVisible();
+  await expect(page.getByTestId("model-label")).toHaveText("claude-sonnet-5-5");
+  expect((await posted(page, "/v1/chat/model")).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { model: "claude-sonnet-5-5" }]]);
+
+  // what the team did is listed beside the chats, and takes no message: nothing that goes with one is offered there
+  await page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "Reply to Khun Mali" }).getByRole("button").first().click();
+  await expect(page.getByTestId("thread-kind")).toHaveText("Team's work");
+  for (const id of ["head-char-badge", "model-pill", "attach"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+});
+
+test("the longest name a character may have is whole in a header with room, and on one line that gives way with the title in the smallest window, in every language (item 383c4a)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await talkAs(page, "Fah from the front counter upstairs, every other day".slice(0, 48));
+  /** What stands out of the header or over the part before it, and how wide the name, its face and the chat's title are drawn. */
+  const drawn = (header: string) =>
+    page.getByTestId(header).evaluate((el) => {
+      const { top, bottom, right } = el.getBoundingClientRect();
+      const parts = [...el.children].map((part) => ({ name: part.className, box: part.getBoundingClientRect() }));
+      const wide = (selector: string) => Math.round(el.querySelector(selector)?.getBoundingClientRect().width ?? 0);
+      const name = el.querySelector(".head-char-n")!;
+      return {
+        out: parts.filter(({ box }, i) => box.top < top || box.bottom > bottom || box.right > right || (i > 0 && box.left < parts[i - 1].box.right)).map((part) => part.name),
+        whole: name.scrollWidth <= name.clientWidth,
+        pill: wide(".head-char-pill"),
+        face: wide(".head-char-pill > :first-child"),
+        title: wide(".th-head-title"),
+      };
+    });
+  const inWindow = async (header: string, width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    const all: Record<string, Awaited<ReturnType<typeof drawn>>> = {};
+    for (const lang of Object.keys(LANGS) as Lang[]) {
+      await inLanguage(page, lang);
+      all[lang] = await drawn(header);
+      expect(all[lang], `${header} ${width} ${lang}`).toMatchObject({ out: [], face: 18 });
+    }
+    return Object.values(all);
+  };
+  await expect(page.getByTestId("header").getByTestId("head-char-badge")).toBeVisible();
+  expect((await inWindow("header", 1280, 880)).every((h) => h.whole)).toBe(true);
+  await inWindow("header", 900, 600); // the smallest window the app has (tauri.conf.json)
+
+  await page.getByTestId("composer").fill("./chat Which of these sold best?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  expect((await inWindow("thread-header", 1280, 880)).every((h) => h.whole)).toBe(true);
+  await page.getByTestId("composer").fill("./chat Which of these sold best today, and what should we order before the weekend?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-title")).toHaveText(/what should we order/);
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  // both give way, and neither goes: a dozen letters of each are there to read
+  for (const h of await inWindow("thread-header", 900, 600)) {
+    expect(h.whole).toBe(false);
+    expect(h.pill).toBeGreaterThanOrEqual(120);
+    expect(h.title).toBeGreaterThanOrEqual(100);
+  }
+  await shot(page, "own-narrow");
 });
 
 test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
@@ -768,4 +912,28 @@ test("a picture of a type the API does not take is refused in words and nothing 
   await expect(page.getByTestId("attach-error").or(page.locator(".msg-err"))).toContainText("Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not logo.svg, so nothing was sent.");
   await shot(page, "attach-refused");
   expect((await calls(page)).filter((c) => c.path === "/v1/chat/messages")).toEqual([]);
+});
+
+test("when a message with a file is refused by the service, Try again brings both the words and the file back (item 383c4a)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  // `./chat` opens a chat of Manut's own; "again" makes the stub return a confirmed 429 refusal.
+  await page.getByTestId("composer").fill("./chat ");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-empty")).toBeVisible();
+
+  await pick(page, [{ name: "prices.csv", mimeType: "text/csv", buffer: Buffer.from("rice,48\n") }]);
+  await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "prices.csv");
+  await page.getByTestId("composer").fill("Check prices again");
+  await page.getByTestId("send").click();
+
+  const refused = page.getByTestId("bubble-user").filter({ hasText: "Check prices again" });
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send");
+  await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+
+  await refused.getByTestId("bubble-retry").click();
+  await expect(page.getByTestId("composer")).toHaveValue("Check prices again");
+  await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "prices.csv");
 });

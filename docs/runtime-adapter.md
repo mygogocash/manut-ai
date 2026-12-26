@@ -206,15 +206,22 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `consent.read` | whether the team may work for the shop the switcher shows in the cloud, `GET /v1/consent/cloud`, for Settings › Shop › Permission (below). A shop the person only helps at is refused `owner_only` with nothing sent |
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
 | `budget.read` | the side menu's budget pill (item 247b): the month, spend and cap in whole satang of the shop the switcher shows, `GET /v1/budget` with that shop's own owner session. A shop the person only helps at is refused `owner_only` with nothing sent (this build is not told a helper's grants), a person in no shop is refused `no_shop` and Practice `no_budget`, each with nothing sent, and nothing is sent while only a kept read is shown. Any refusal draws no pill |
-| `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
+| `chat.attach` | Manut only, for a shop the person owns: a file held in memory for the next message and answered with an `id`. It is a text file (UTF-8, no NUL byte, 1 to 20,000 characters; item 238d) or a PNG, JPEG or WebP picture or a PDF of at most 3 MiB, told by its first bytes (item 238j4); anything else is refused in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`, in the main chat or in a chat of its own (item 383c4a). Every held file is dropped at the next send, at a shop switch and at sign-out (`docs/connected-writes.md`, 3; `docs/buddy-files.md`) |
 | every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
-The runtime's capabilities are `automations`, `rename` and `chatJobs`, so the Automations page shows, the owner can rename a member,
-what a person types for Manut may be read as a request for the team (Words that may be a request, below), and the screens that need a
-runtime on this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
-line that says a member has no model yet (`models`): the API chooses the model Buddy answers with, so there is none to pick.
+The runtime's capabilities are `automations`, `rename`, `chatJobs` and `threadFiles`, so the Automations page shows, the owner can
+rename a member, what a person types for Manut may be read as a request for the team (Words that may be a request, below), a message in
+a chat of its own may carry a file, and the screens that need a runtime on this computer (other places, plugins, restarts, coding-CLI
+logins) stay hidden. So does the line that says a member has no model yet (`models`), since the API chooses what answers. The one
+model menu is for the person who owns the workspace: what they pick answers in every chat with Manut (item 238ib), so his main chat and
+each chat of his own have it (`picksTeamModel` in `src/chat/model/teamModel.ts`, item 383c4a).
 Nor does it take a message for a member other than Buddy (`memberChats`), so Home's box offers nobody else to send to but Kit on
 this Mac, whose work goes to no runtime (item 382b).
+
+`threadFiles` says whether a file may go with a message in a chat of its own (item 383c4a). `chat.attach` names no chat. Connected
+answers with an id for the message to name, and Practice with a line for the message to carry, so with either the file goes with the
+message it was picked for, whichever chat that is. A gateway keeps the file for the main chat's next message instead, so there a chat of
+its own offers none.
 
 While anyone is connected the shop is read again every minute, and a list asked for more than 15 seconds after the
 last read is read again first. What changed between two reads becomes the events the store already follows: a new
@@ -830,8 +837,8 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   shows none of an earlier conversation, has none.
 - **What it does not do.** Buddy only talks: nothing here starts, sends, posts, pays or decides anything of the shop's, and approvals
   still settle only through the decide route; the one thing deleted is a conversation with Buddy, only after the person was asked.
-  Buddy's chat has no model menu and never says a model is missing: the runtime names no model (`models.options` lists none, and the
-  API chooses Buddy's), so its `models` capability is off and the chat shows neither.
+  Buddy's chats never say that a model is missing, since the API always has one, and only the workspace's owner has a model menu there
+  (above).
 - **The reach cards' lines** (items 102l-3 and 102l-5, `docs/connected-chat.md`, "What 102l-3 built" and "What 102l-5 changed";
   `src/jobs/reachMarks.ts`). `chat.send` takes `note`, Buddy's note naming the conversations it may reach, which the store's reach cards
   put beside a message while the chat's list holds one (`src/jobs/buddyReach.ts`), and `sent_on_from`, the title of the conversation the

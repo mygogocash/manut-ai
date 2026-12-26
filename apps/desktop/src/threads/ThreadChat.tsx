@@ -17,7 +17,11 @@ import { StatusGlyph } from "./StatusGlyph";
 import { AgentBoxAi, AgentBoxLevel, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { sendWords } from "../chat/box/sendWords";
-import { answersOnSend, runtimeKind } from "../runtime";
+import { slots } from "../features";
+import { answersOnSend, can, runtimeKind } from "../runtime";
+import { useCharacters } from "../runtime/characters";
+import { CharacterPill } from "../chat/parts/CharacterPill";
+import { picksTeamModel } from "../chat/model/teamModel";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
 import { useConnection } from "../app/connection";
@@ -39,6 +43,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const away = !conn.open;
   // a thread that answers through the person's own coding agent has the chat box's own choices, as its main chat does
   const box = useAgentBox(bot.name, thread);
+  // the team's work, which Connected lists beside the chats with Manut, takes no message from here (`task_thread`, runtime/http/host.ts):
+  // it offers nothing that goes with one
+  const talks = row?.kind !== "task";
+  const Picker = slots.modelPicker;
+  const characters = useCharacters(s.shops.current ?? "");
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
   const as: Bot = { ...bot, name: key, model: chat?.model || bot.model, running: !!chat?.turn };
   return (
@@ -55,6 +64,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <span className="head-title th-head-title" data-testid="thread-title" title={title}>
           {title}
         </span>
+        {bot.is_default && talks && <CharacterPill />}
         {/* Bypass on in this thread (item 356), as its main chat's header marks it */}
         <BuddySkipMark box={box} />
         <WorkspaceModeBadge />
@@ -115,14 +125,21 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first, false, { mayGive: true })}
-          // with the workspace the box was opened in, as a main chat's (item 375)
-          onSendFiles={box ? (text, files, how, _key, _taken, shop) => s.threadSendWithFiles(bot.name, thread, text, files, how, shop) : undefined}
+          // with the workspace the box was opened in, as a main chat's (item 375), where a file goes with a message of any chat (item 383c4a)
+          onSendFiles={can("threadFiles") && talks ? (text, files, how, _key, _taken, shop) => s.threadSendWithFiles(bot.name, thread, text, files, how, shop) : undefined}
           // a thread answering through the person's own coding agent takes no message mid-answer, as its main chat
           steers={!box}
           tools={box ? <AgentBoxLevel bot={bot.name} thread={thread} box={box} /> : undefined}
-          toolsEnd={box ? <AgentBoxAi bot={bot.name} thread={thread} box={box} /> : undefined}
+          // the team's own model, which every chat with Manut answers with, is named and picked here as in his main chat (item 383c4a)
+          toolsEnd={
+            box ? (
+              <AgentBoxAi bot={bot.name} thread={thread} box={box} />
+            ) : Picker && talks && picksTeamModel(bot.name, s.shops) ? (
+              <Picker bot={bot} chat={chat} chatKey={key} inBox />
+            ) : undefined
+          }
           onFolder={box ? pickFolder : undefined}
-          mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
+          mentions={box ? [...teammates(s.bots, bot.name, stateOf(s)), ...characters.map((c) => ({ name: c.id, label: c.name }))] : undefined}
           onAddMember={() => s.openAddMember(null)}
           onResumeMember={() => resumeTeam(s)}
           actions={!!box}

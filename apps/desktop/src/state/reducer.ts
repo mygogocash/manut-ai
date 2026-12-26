@@ -1343,7 +1343,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
     case "shops.switching":
       return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
     case "shop.switched": {
-      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
+      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places, models),
       // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
@@ -1365,7 +1365,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         customizeNight: null,
         draft,
       };
-      return { ...state, botsRead: "pending", chats, threads: {}, hiddenThreads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+      return { ...state, botsRead: "pending", chats, threads: {}, hiddenThreads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, models: {}, unread: {}, replyTo: {}, ui };
     }
     case "drafts.cleared": {
       // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have

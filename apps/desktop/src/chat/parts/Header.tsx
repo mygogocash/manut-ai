@@ -1,15 +1,13 @@
-import { useState } from "react";
 import { Tag } from "@manut/ui-kit";
-import { lookOf } from "@manut/faces";
 import type { Bot } from "../../lib/protocol";
 import { runtimeKind } from "../../runtime";
-import { requestOpenStudio, useActiveCharacter } from "../../runtime/characters";
 import { useStore } from "../../state/store";
 import { slots } from "../../features";
-import { Avatar, DrawnFace } from "../../ui";
+import { Avatar } from "../../ui";
 import { keyedProps, useKeyShown } from "../../app/keyHints";
 
 import { t } from "../../i18n";
+import { CharacterPill } from "./CharacterPill";
 import { PanelButton } from "./PanelButton";
 import { spentWords } from "./costWords";
 import { BuddySkipMark } from "../box/AgentBox";
@@ -23,9 +21,6 @@ export function Header({ bot }: { bot: Bot }) {
   const Places = slots.headerPlaces;
   // the person's own key for Details, not a ⌘. written here (item 167d)
   const details = useKeyShown("details");
-  const shopId = s.shops?.current ?? "";
-  const activeChar = useActiveCharacter(shopId);
-  const [inspecting, setInspecting] = useState(false);
   return (
     <header className="head" data-testid="header">
       <button
@@ -39,61 +34,7 @@ export function Header({ bot }: { bot: Bot }) {
         <Avatar bot={bot.name} size={26} />
         <span className="head-title">{bot.display_name}</span>
       </button>
-      {bot.is_default && activeChar && (
-        <span className="head-char-wrap">
-          <button
-            type="button"
-            className="head-char-pill"
-            aria-expanded={inspecting}
-            onClick={() => setInspecting((v) => !v)}
-            data-testid="head-char-badge"
-          >
-            <DrawnFace look={lookOf(activeChar.look)} size={18} label="" />
-            <span>{activeChar.name}</span>
-          </button>
-          {inspecting && (
-            <div className="head-char-pop" role="dialog" aria-label={t("char.inspectorTitle")} data-testid="char-inspector">
-              <div className="head-char-pop-h">
-                <DrawnFace look={lookOf(activeChar.look)} size={28} label={activeChar.name} />
-                <div>
-                  <div className="head-char-pop-n">{activeChar.name}</div>
-                  <div className="head-char-pop-r">{activeChar.role}</div>
-                </div>
-              </div>
-              {activeChar.skills.length > 0 && (
-                <div className="head-char-pop-sec">
-                  <div className="head-char-pop-k">{t("char.inspectorSkills")}</div>
-                  <div className="head-char-pop-v">{activeChar.skills.join(", ")}</div>
-                </div>
-              )}
-              {activeChar.connectors.length > 0 && (
-                <div className="head-char-pop-sec">
-                  <div className="head-char-pop-k">{t("char.inspectorConnectors")}</div>
-                  <div className="head-char-pop-v">{activeChar.connectors.map((c) => c.label).join(", ")}</div>
-                </div>
-              )}
-              <div className="head-char-pop-sec">
-                <div className="head-char-pop-k">{t("char.inspectorSafety")}</div>
-                <div className="head-char-pop-v">{t("char.powersNote")}</div>
-              </div>
-              <div className="head-char-pop-acts">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setInspecting(false);
-                    requestOpenStudio(activeChar.id);
-                    s.openPage("team");
-                  }}
-                  data-testid="char-inspector-edit"
-                >
-                  {t("char.inspectorEdit")}
-                </button>
-              </div>
-            </div>
-          )}
-        </span>
-      )}
+      {bot.is_default && <CharacterPill />}
       {/* Bypass on in this chat (item 356): the chip's words, beside the name while it is on */}
       <BuddySkipMark box={s.ui.thread ? null : (s.agentBox[bot.name] ?? null)} />
       {/* Keep Practice workspace labels clearly separate from Connected without adding to head-right (UX G03, #1112). */}
