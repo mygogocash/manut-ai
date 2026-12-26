@@ -1163,6 +1163,94 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     expect(presses(api)).toHaveLength(1);
     expect(posts(api)).toEqual([]);
   });
+
+  describe("under the app's own store", () => {
+    /** The app's store over the runtime, with what each chat says as the person reads it, top to bottom: its words and lines, and not how long
+     *  an answer took. */
+    async function shown(reads: (words: string) => FakeJobReading = () => POST) {
+      const { api, shops, rt, req } = await opened();
+      shops.chatJobs = reads;
+      const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+      await store.actions.init();
+      await settle();
+      const rows = (key = "buddy") =>
+        (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "activity" ? [] : [i.kind === "given" ? [i.kind, i.member, i.job.id] : [i.kind, "text" in i ? i.text : ""]]));
+      return { api, shops, store, req, rows };
+    }
+    const GIVEN = ["given", POST.member, taskId(1)];
+
+    it("the line stands under the message that asked, and a message typed behind it is answered under that", async () => {
+      const { api, store, rows } = await shown((words) => (words === ASK ? POST : { unclear: "none" }));
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const both = Promise.all([store.actions.send(ASK, undefined, true), store.actions.send("Thank you!", undefined, true)]);
+      await settle();
+      expect(rows()).toEqual([["user", ASK], ["user", "Thank you!"]]);
+      held.release();
+      await both;
+      await settle();
+      expect(rows()).toEqual([["user", ASK], GIVEN, ["user", "Thank you!"], ["assistant", answerTo("Thank you!")]]);
+      // the second was read as a request for the conversation the first one made, and went on to Manut there
+      expect(presses(api).map(([, body]) => [body.words, body.thread])).toEqual([[ASK, undefined], ["Thank you!", chatId(1)]]);
+      expect(posts(api).map(([, body]) => body)).toEqual([{ thread: chatId(1), text: "Thank you!", press: presses(api)[1][1].requestId }]);
+      // the reading of each is counted with the chat: 2 satang for the first, 2 and the answer's 3 for the second
+      expect(store.getState().chats.buddy.spent).toEqual({ turns: 2, costSatang: 7 });
+    });
+
+    it("a chat of its own says the same when it is read again, each row once and by the chat's own ids", async () => {
+      const { store, req, rows } = await shown();
+      const { thread } = (await store.actions.newThreadWith("buddy", ASK, false, { mayGive: true }))!;
+      await settle();
+      const key = `fold:buddy:${thread}`;
+      expect(rows(key)).toEqual([["user", ASK], GIVEN]);
+      const ids = () => store.getState().chats[key].items.map((i) => i.id);
+      expect(ids()).toEqual([expect.stringMatching(/^local-/), `${chatId(1)}/m2`]);
+      store.dispatch({ type: "chat.opened", bot: key, res: await req("thread.open", { bot: "buddy", thread }), now: NOW });
+      expect(rows(key)).toEqual([["user", ASK], GIVEN]);
+      expect(ids()).toEqual([`${chatId(1)}/m1`, `${chatId(1)}/m2`]);
+    });
+
+    it("nothing of it shows in the workspace opened meanwhile, and in its own the conversation that has it does", async () => {
+      const { api, store, rows } = await shown();
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const sent = store.actions.send(ASK, undefined, true);
+      await settle();
+      await store.actions.switchShop(SHOP_C.id);
+      await settle();
+      const { unread, threads } = store.getState();
+      held.release();
+      await sent;
+      await settle();
+      expect(rows()).toEqual([]);
+      expect(JSON.stringify(store.getState().chats)).not.toContain(ASK);
+      expect(store.getState().unread).toEqual(unread);
+      expect(store.getState().threads).toEqual(threads);
+      await store.actions.switchShop(SHOP_A.id);
+      await settle();
+      await store.actions.loadThreads("buddy");
+      expect(await store.actions.openThread("buddy", chatId(1))).toBe(true);
+      expect(rows(`fold:buddy:${chatId(1)}`)).toEqual([["user", ASK], GIVEN]);
+    });
+
+    it("the words stay with the reason when nobody could start, and with what is not known when no answer came", async () => {
+      const { api, shops, store } = await shown(() => ({ status: 409, json: { error: "team_paused", job: POST, costSatang: 2 } }));
+      await store.actions.send(ASK, undefined, true);
+      const last = () => store.getState().chats.buddy.items.at(-1);
+      expect(last()).toMatchObject({ kind: "user", text: ASK, error: t("rt.chat.askTeamPaused") });
+      expect(last()).not.toHaveProperty("unsure");
+      shops.chatJobs = () => POST;
+      api.lose("POST", CHAT_JOBS_PATH, 99);
+      const sent = store.actions.send(ASK, undefined, true);
+      await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+      await sent;
+      expect(last()).toMatchObject({ kind: "user", text: ASK, error: t("rt.chat.askUnknown"), unsure: true });
+      // written again in the box, they are the same request: the line comes under them, and one job was ever started
+      api.lose("POST", CHAT_JOBS_PATH, 0);
+      await store.actions.send(ASK, undefined, true);
+      expect(last()).toMatchObject({ kind: "given", member: "pim", job: { id: taskId(1) } });
+      expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+      expect(posts(api)).toEqual([]);
+    });
+  });
 });
 
 describe("removing a conversation through approval-core (item 172)", () => {

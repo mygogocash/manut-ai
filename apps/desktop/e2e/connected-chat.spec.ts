@@ -4,6 +4,8 @@
 // `thread`, `text`, `note` and `sentOnFrom` is refused, as the API refuses it), and Buddy's answer shows under it;
 // the next goes to the conversation the first made; a refused one (60 an hour) is marked "Didn't send" with the reason, and no answer shows.
 // One whose answer was lost says that nobody knows, and one that never left this computer that it did not go (item 383c3b).
+// Item 383c3c: words typed in any of Manut's boxes are read as a request for the team first (`POST /v1/chat/jobs`, where the API has that on),
+// and the line that says who has the work comes under them.
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -11,12 +13,12 @@
 // for good): Cancel keeps it and settles no, Remove settles yes and sends `POST /v1/chat/threads/remove` once with exactly `{ id, approval }` and the owner's
 // session, a refusal is said in the question and leaves the row. And a conversation of 120 messages opens with the newest 50 and
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
-// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,thread,remove-menu,remove,remove-refused,older}.png
+// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,thread,remove-menu,remove,remove-refused,older}.png
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openChat, openHistory } from "./start";
+import { homeAsk, openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -62,7 +64,9 @@ async function shot(page: Page, name: string): Promise<void> {
  *  `long`: Northlight Studio also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
  *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
  *  unless the test sets `window.__removal` to the answer to give instead. A message gets no answer while `window.__chatLost` holds the shell's
- *  word for why: "unsent" before the API has it, "offline" once the API has kept it and answered. Every request is kept on `window.__calls`. */
+ *  word for why: "unsent" before the API has it, "offline" once the API has kept it and answered. While `window.__chatJobs` is set, words with
+ *  "post" in them are given to Pim, who works on it from then on, and the rest is no request; otherwise the API knows no such route. Every
+ *  request is kept on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
   await page.addInitScript(
     ({ owner, chatId, longId, long }) => {
@@ -81,7 +85,21 @@ async function stubShell(page: Page, long = 0) {
         attemptsTruncated: false,
         drafts: [],
       };
-      const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: { id: string; from: string; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true }[] }[] = [];
+      type Kept = { id: string; from: string; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true; job?: { kind: string; member: string; taskId: string } };
+      const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: Kept[] }[] = [];
+      /** The jobs that requests started, each at work since then. */
+      const started: unknown[] = [];
+      /** The conversation `thread` names, or a new one named by the words. */
+      const conversation = (thread: unknown, words: string) => {
+        let c = threads.find((x) => x.id === thread);
+        if (!c) {
+          const at = iso(Date.now());
+          const made = threads.filter((x) => x.id !== longId).length;
+          c = { id: made ? `${chatId}-${made + 1}` : chatId, title: words.slice(0, 60), createdAt: at, updatedAt: at, messages: [] };
+          threads.push(c);
+        }
+        return c;
+      };
       const view = (c: (typeof threads)[number]) => ({ id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, messageCount: c.messages.length });
       if (long) {
         const at = iso(now - 7_200_000);
@@ -111,7 +129,7 @@ async function stubShell(page: Page, long = 0) {
           }
           if (args.bearer !== owner) return reply(404, { error: "not_found" });
           if (key === "GET /v1/approvals") return reply(200, { state: url.searchParams.get("state"), approvals: [] });
-          if (key === "GET /v1/tasks") return reply(200, { tasks: [task], next: null });
+          if (key === "GET /v1/tasks") return reply(200, { tasks: [task, ...started], next: null });
           if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
           if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
           if (key === "GET /v1/routines") return reply(200, { tenant: mali.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
@@ -124,18 +142,13 @@ async function stubShell(page: Page, long = 0) {
             // the API takes this long over a message, when a test says so: a model call is seconds, not nothing
             const wait = (window as unknown as { __chatDelay?: number }).__chatDelay;
             if (wait) await new Promise((r) => setTimeout(r, wait));
-            // exactly the keys the API takes: `text` always, and `thread`, `note` and `sentOnFrom` when there are any
-            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file"].includes(k))) return reply(400, { error: "invalid_request" });
+            // exactly the keys the API takes: `text` always, and `thread`, `note`, `sentOnFrom` and `press` when there are any
+            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file", "press"].includes(k))) return reply(400, { error: "invalid_request" });
             const lost = (window as unknown as { __chatLost?: "offline" | "unsent" }).__chatLost;
             if (lost === "unsent") throw lost;
             const text = String(body.text ?? "").trim();
             if (/again/i.test(text)) return reply(429, { error: "rate_limited", retryAfter: 1_500, perHour: 60 });
-            let c = threads.find((x) => x.id === body.thread);
-            if (!c) {
-              // a new conversation is named by the words
-              c = { id: chatId, title: text.slice(0, 60), createdAt: iso(Date.now()), updatedAt: iso(Date.now()), messages: [] };
-              threads.push(c);
-            }
+            const c = conversation(body.thread, text);
             const at = iso(Date.now());
             // kept: the words alone, with the title and that a note went with them
             const message = { id: `m${c.messages.length + 1}`, from: "owner", text, at, ...(typeof body.sentOnFrom === "string" ? { sentOnFrom: body.sentOnFrom } : {}), ...(typeof body.note === "string" ? { noted: true as const } : {}) };
@@ -144,6 +157,31 @@ async function stubShell(page: Page, long = 0) {
             c.updatedAt = at;
             if (lost) throw lost;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
+          }
+          if (key === "POST /v1/chat/jobs") {
+            if (!(window as unknown as { __chatJobs?: boolean }).__chatJobs) return reply(404, { error: "not_found" });
+            const { thread, ...rest } = body ?? {};
+            if (Object.keys(rest).sort().join() !== "expectedShop,requestId,words" || rest.expectedShop !== mali.id) return reply(400, { error: "invalid_request" });
+            if (!/\bpost\b/i.test(rest.words)) return reply(200, { unclear: "none", costSatang: 2 });
+            const at = iso(Date.now());
+            const id = `worker-task-00000000-0000-4000-8000-${String(started.length + 1).padStart(12, "0")}`;
+            const job = { kind: "post", member: "pim" };
+            const attemptId = `${id}-attempt`;
+            started.push({
+              task: { id, title: rest.words, objective: "Write a post for the owner to read.", state: "draft", location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: at, tenantId: mali.id },
+              events: [{ seq: 1, kind: "created", at, rev: 1, via: "put" }, { seq: 2, kind: "updated", at, rev: 2, via: `attempt:claim:${attemptId}` }],
+              actions: [],
+              attempts: [{ id: attemptId, executorId: job.member, fence: "f", leaseUntil: (Date.now() + 300_000) / 1000, inputRevision: "r", maxSteps: 40, deadline: (Date.now() + 1_200_000) / 1000, status: "active", steps: [] }],
+              attemptsTruncated: false,
+              requests: [],
+              drafts: [],
+            });
+            const c = conversation(thread, rest.words);
+            const message = { id: `m${c.messages.length + 1}`, from: "owner", text: rest.words, at };
+            const answer = { id: `m${c.messages.length + 2}`, from: "buddy", text: "", at, job: { ...job, taskId: id } };
+            c.messages.push(message, answer);
+            c.updatedAt = at;
+            return reply(200, { job, taskId: id, thread: view(c), message, answer, costSatang: 2 });
           }
           if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 }] });
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
@@ -278,6 +316,91 @@ test("a message whose answer was lost says that nobody knows, one that never lef
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "Sales were ฿4,250 from 12 orders today." })).toBeVisible();
   await expect(went.locator(".msg-err")).toHaveCount(0);
   expect(await posted()).toBe(3);
+});
+
+/** Opens the app over an API that reads requests. */
+async function openWithRequests(page: Page) {
+  await stubShell(page);
+  await page.addInitScript(() => {
+    (window as unknown as { __chatJobs: boolean }).__chatJobs = true;
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+}
+const posted = async (page: Page, path: string) => (await calls(page)).filter((c) => c.method === "POST" && c.path === path);
+/** What the page asked the API to read as a request, and what it sent to Manut as a message, in order. */
+const requests = async (page: Page) => (await posted(page, "/v1/chat/jobs")).map((c) => c.body as { requestId: string; expectedShop: string; words: string; thread?: string });
+const messages = async (page: Page) => (await posted(page, "/v1/chat/messages")).map((c) => c.body);
+/** What the open chat shows, top to bottom: the person's words, who was asked, and Manut's answers. */
+const read = (page: Page) =>
+  page.locator('[data-testid="bubble-user"], [data-testid="given-to"], [data-testid="bubble-bot"]').evaluateAll((all) => all.map((el) => (el.querySelector(".b") ?? el).textContent?.trim()));
+
+test("a request typed to Manut goes to a member, whose line comes under it; what is no request is answered, and Regenerate asks Manut alone (item 383c3c)", async ({ page }) => {
+  await openWithRequests(page);
+  await openChat(page, "buddy", "Manut");
+  await page.getByTestId("composer").fill("Write a post about our rain jackets");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("given-to")).toHaveText("Manut gave this to Pim");
+  // nobody answers in words, so the line is what a person who listens hears of it
+  await expect(page.getByTestId("answer-said")).toHaveText("Manut gave this to Pim");
+  await expect(page.getByTestId("given-says")).toHaveText("Pim is working on it");
+  await expect(page.getByTestId("typing")).toHaveCount(0);
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("");
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "given");
+
+  await page.getByTestId("composer").fill("How were sales today?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  expect(await read(page)).toEqual(["Write a post about our rain jackets", "Manut gave this to Pim", "How were sales today?", expect.stringContaining("Sales were ฿4,250 from 12 orders today.")]);
+  const [first, second] = await requests(page);
+  expect(first).toEqual({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedShop: "pilot:shop-a", words: "Write a post about our rain jackets" });
+  expect(second).toEqual({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedShop: "pilot:shop-a", words: "How were sales today?", thread: CHAT_ID });
+  expect(await messages(page)).toEqual([{ thread: CHAT_ID, text: "How were sales today?", press: second.requestId }]);
+
+  // the same words again are no new request: they were read once, and are asked of Manut again
+  await page.getByTestId("bubble-bot").hover();
+  await page.getByTestId("bubble-regenerate").click();
+  await expect.poll(async () => (await messages(page)).length).toBe(2);
+  expect((await messages(page))[1]).toEqual({ thread: CHAT_ID, text: "How were sales today?" });
+  expect(await requests(page)).toHaveLength(2);
+  expect((await calls(page)).filter((c) => /\/v1\/chat\/(jobs|messages)$/.test(c.path!)).every((c) => c.bearer === OWNER_MALI)).toBe(true);
+});
+
+test("a request may be typed in any of Manut's boxes: on Home with either key, after ./chat, and in the chat that opened (item 383c3c)", async ({ page }) => {
+  await openWithRequests(page);
+  // staying on Home: the words go to the main chat, and Open shows them there
+  await homeAsk(page).fill("Write a post about umbrellas");
+  await homeAsk(page).press("ControlOrMeta+Enter");
+  await expect(page.getByTestId("home-started")).toContainText("Sent to Manut: Write a post about umbrellas");
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "given-home");
+  await page.getByTestId("home-started-open").click();
+  await expect(page.getByTestId("given-to")).toHaveCount(1);
+  // going to the chat with what was typed
+  await page.getByTestId("menu-new").click();
+  await homeAsk(page).fill("Write a post about boots");
+  await homeAsk(page).press("Enter");
+  await expect(page.getByTestId("given-to")).toHaveCount(2);
+  expect(await read(page)).toEqual(["Write a post about umbrellas", "Manut gave this to Pim", "Write a post about boots", "Manut gave this to Pim"]);
+  // a chat of its own, from the chat's box
+  await page.getByTestId("composer").fill("./chat Write a post about scarves");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await expect(page.getByTestId("given-to")).toHaveCount(1);
+  expect(await read(page)).toEqual(["Write a post about scarves", "Manut gave this to Pim"]);
+  // and from the box of the chat that opened
+  await page.getByTestId("composer").fill("Write a post about gloves");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("given-to")).toHaveCount(2);
+  expect((await requests(page)).map((r) => [r.words, r.thread])).toEqual([
+    ["Write a post about umbrellas", undefined],
+    ["Write a post about boots", CHAT_ID],
+    ["Write a post about scarves", undefined],
+    ["Write a post about gloves", `${CHAT_ID}-2`],
+  ]);
+  expect(await messages(page)).toEqual([]);
 });
 
 test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
