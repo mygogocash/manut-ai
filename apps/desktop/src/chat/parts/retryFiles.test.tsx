@@ -251,7 +251,8 @@ describe("retryFiles store limits, scoping and async races", () => {
   it("drops kept files on workspace switch and removed chat, and ignores late refusals after sign-out, workspace switch, chat removal or a newer send", async () => {
     let statusH: ((s: BridgeStatus) => void) | null = null;
     let shown = SHOP_A;
-    let rejectSend: ((e: unknown) => void) | null = null;
+    let refuseSwitch: { wait: Promise<void>; arrived: () => void } | null = null;
+    const pendingSends: { resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
     const bridge: BridgeLike = {
       connect: async () => statusH?.("open"),
       onAny: (_h: (ev: BridgeEvent) => void) => () => {},
@@ -274,6 +275,13 @@ describe("retryFiles store limits, scoping and async races", () => {
               left: [],
             };
           case "shops.switch":
+            if (refuseSwitch) {
+              const h = refuseSwitch;
+              refuseSwitch = null;
+              h.arrived();
+              await h.wait;
+              throw new Error("switch refused");
+            }
             shown = String(params.shop);
             return { current: shown };
           case "models.options":
@@ -295,8 +303,8 @@ describe("retryFiles store limits, scoping and async races", () => {
           case "chat.attach":
             return { kind: params.kind, name: params.name, text: params.name, ref_text: "", id: "f-id" };
           case "chat.send":
-            return new Promise((_res, rej) => {
-              rejectSend = rej;
+            return new Promise<unknown>((resolve, reject) => {
+              pendingSends.push({ resolve, reject });
             });
           default:
             throw new Error(`unexpected op: ${op}`);
@@ -310,12 +318,11 @@ describe("retryFiles store limits, scoping and async races", () => {
     // 1. Late refusal after workspace switch stores nothing.
     const f1 = fileNamed("late-switch.txt");
     const p1 = s.actions.sendWithFiles("hi", [outFile(f1)], undefined, "buddy", SHOP_A);
-    await vi.waitFor(() => expect(rejectSend).not.toBeNull());
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
     const id1 = s.getState().chats.buddy.items.find((i) => i.kind === "user")!.id;
-    const rej1 = rejectSend!;
-    rejectSend = null;
+    const send1 = pendingSends.shift()!;
     await s.actions.switchShop(SHOP_B);
-    rej1({ code: "rate_limited", message: "refused" });
+    send1.reject({ code: "rate_limited", message: "refused" });
     await p1;
     expect(retryFilesOf("buddy", id1, SHOP_A)).toEqual([]);
     expect(retryFilesOf("buddy", id1, SHOP_B)).toEqual([]);
@@ -323,12 +330,11 @@ describe("retryFiles store limits, scoping and async races", () => {
     // 2. Late refusal after deliberate sign-out stores nothing.
     const f2 = fileNamed("late-signout.txt");
     const p2 = s.actions.sendWithFiles("hi2", [outFile(f2)], undefined, "buddy", SHOP_B);
-    await vi.waitFor(() => expect(rejectSend).not.toBeNull());
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
     const id2 = s.getState().chats.buddy.items.find((i) => i.kind === "user")!.id;
-    const rej2 = rejectSend!;
-    rejectSend = null;
+    const send2 = pendingSends.shift()!;
     clearHalfDone(s);
-    rej2({ code: "rate_limited", message: "refused" });
+    send2.reject({ code: "rate_limited", message: "refused" });
     await p2;
     expect(retryFilesOf("buddy", id2, SHOP_B)).toEqual([]);
 
@@ -337,13 +343,78 @@ describe("retryFiles store limits, scoping and async races", () => {
     const tKey = threadKey("buddy", "t1");
     const f3 = fileNamed("late-remove.txt");
     const p3 = s.actions.threadSendWithFiles("buddy", "t1", "hi3", [outFile(f3)], undefined, SHOP_B);
-    await vi.waitFor(() => expect(rejectSend).not.toBeNull());
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
     const id3 = s.getState().chats[tKey].items.find((i) => i.kind === "user")!.id;
-    const rej3 = rejectSend!;
-    rejectSend = null;
+    const send3 = pendingSends.shift()!;
     await s.actions.removeThread("buddy", "t1");
-    rej3({ code: "rate_limited", message: "refused" });
+    send3.reject({ code: "rate_limited", message: "refused" });
     await p3;
     expect(retryFilesOf(tKey, id3, SHOP_B)).toEqual([]);
+
+    // 4. A newer send in the same chat prevents an older in-flight send's late refusal from storing stale files.
+    const f4 = fileNamed("older.txt");
+    const p4a = s.actions.sendWithFiles("first", [outFile(f4)], undefined, "buddy", SHOP_B);
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const id4a = s.getState().chats.buddy.items.filter((i) => i.kind === "user").at(-1)!.id;
+    const send4a = pendingSends.shift()!;
+    const p4b = s.actions.send("second");
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const send4b = pendingSends.shift()!;
+    send4a.reject({ code: "rate_limited", message: "refused" });
+    await p4a;
+    expect(retryFilesOf("buddy", id4a, SHOP_B)).toEqual([]);
+    send4b.resolve({ input_id: "ok-4b" });
+    await p4b;
+
+    // 5. Overlap: an earlier send finishing (send.ok) while a newer send with files is refused keeps the newer send's files,
+    // whether the earlier send finishes before or after the refusal.
+    const f5a = fileNamed("overlap-a.csv");
+    const q1 = s.actions.send("earlier question");
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const sq1 = pendingSends.shift()!;
+    const q2 = s.actions.sendWithFiles("with file", [outFile(f5a)], undefined, "buddy", SHOP_B);
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const id5a = s.getState().chats.buddy.items.filter((i) => i.kind === "user").at(-1)!.id;
+    const sq2 = pendingSends.shift()!;
+    // Earlier send resolves first, then newer send is refused.
+    sq1.resolve({ input_id: "ok-q1" });
+    await q1;
+    sq2.reject({ code: "rate_limited", message: "refused" });
+    await q2;
+    expect(retryFilesOf("buddy", id5a, SHOP_B).map((f) => f.name)).toEqual(["overlap-a.csv"]);
+
+    // Reverse order: newer send is refused first, then earlier send resolves.
+    const f5b = fileNamed("overlap-b.csv");
+    const r1 = s.actions.send("earlier 2");
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const sr1 = pendingSends.shift()!;
+    const r2 = s.actions.sendWithFiles("with file 2", [outFile(f5b)], undefined, "buddy", SHOP_B);
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const id5b = s.getState().chats.buddy.items.filter((i) => i.kind === "user").at(-1)!.id;
+    const sr2 = pendingSends.shift()!;
+    sr2.reject({ code: "rate_limited", message: "refused" });
+    await r2;
+    sr1.resolve({ input_id: "ok-r1" });
+    await r1;
+    expect(retryFilesOf("buddy", id5b, SHOP_B).map((f) => f.name)).toEqual(["overlap-b.csv"]);
+
+    // 6. A refusal landing while a workspace switch is pending still keeps its files when that switch fails.
+    let releaseSwitch!: () => void;
+    let switchArrived!: () => void;
+    const switchSeen = new Promise<void>((r) => (switchArrived = r));
+    refuseSwitch = { wait: new Promise<void>((r) => (releaseSwitch = r)), arrived: switchArrived };
+    const f6 = fileNamed("pending-switch.csv");
+    const p6 = s.actions.sendWithFiles("during switch", [outFile(f6)], undefined, "buddy", SHOP_B);
+    await vi.waitFor(() => expect(pendingSends).toHaveLength(1));
+    const id6 = s.getState().chats.buddy.items.filter((i) => i.kind === "user").at(-1)!.id;
+    const send6 = pendingSends.shift()!;
+    const switching = s.actions.switchShop(SHOP_A);
+    await switchSeen;
+    send6.reject({ code: "rate_limited", message: "refused" });
+    await p6;
+    releaseSwitch();
+    await switching;
+    expect(s.getState().shops.current).toBe(SHOP_B);
+    expect(retryFilesOf("buddy", id6, SHOP_B).map((f) => f.name)).toEqual(["pending-switch.csv"]);
   });
 });

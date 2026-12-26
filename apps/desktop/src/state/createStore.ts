@@ -775,7 +775,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     } else if (a.type === "local.user") {
       if (!a.held) chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
       dropRetryFilesForChat(a.bot);
-    } else if (a.type === "local.handoff" || a.type === "send.ok") {
+    } else if (a.type === "local.handoff") {
       chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
       dropRetryFilesForChat(a.bot);
     }
@@ -1128,7 +1128,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             !wrong.unsure &&
             !ended() &&
             shopSwitches === p.sw &&
-            shopLeft(p.shop) === null &&
+            shopLeft(p.shop) !== "moved" &&
             !goneThreads.has(bot) &&
             (chatSendSeq.get(bot) ?? 0) === seq &&
             state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)
@@ -1217,7 +1217,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         !wrong.unsure &&
         draftGen() === gen &&
         shopSwitches === sw &&
-        shopLeft(atShop) === null &&
+        shopLeft(atShop) !== "moved" &&
         !goneThreads.has(key) &&
         (chatSendSeq.get(key) ?? 0) === seq &&
         state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id)
@@ -1800,6 +1800,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const tKey = threadKey(state.selectedBot, state.ui.thread);
         if (needsRead(state.chats[tKey])) void loadThread(state.selectedBot, state.ui.thread);
       }
+      if (state.selectedBot) void loadModels(state.selectedBot, true);
       void Promise.allSettled(peekUnlisted());
     }
   };

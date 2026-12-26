@@ -28,6 +28,7 @@ const optionsFor = (model: string, inputSatangPerMillion: number): ModelOptions 
 function twoShopModels() {
   let statusH: ((s: BridgeStatus) => void) | null = null;
   let shown = "a";
+  let refuseSwitchTo: string | null = null;
   const byShop: Record<string, ModelOptions> = {
     a: optionsFor("model-shop-a", 350),
     b: optionsFor("model-shop-b", 7000),
@@ -58,13 +59,17 @@ function twoShopModels() {
             shops: [
               { id: "a", name: "Shop A", owner: "Fon", role: "owner" },
               { id: "b", name: "Shop B", owner: "Fon", role: "owner" },
+              { id: "c", name: "Shop C", owner: "Fon", role: "owner" },
             ],
             current: shown,
             left: [],
           };
-        case "shops.switch":
-          shown = String(params.shop);
+        case "shops.switch": {
+          const target = String(params.shop);
+          if (refuseSwitchTo === target) throw new Error("switch refused");
+          shown = target;
           return { current: shown };
+        }
         case "models.options": {
           const at = shown;
           // Capture the workspace's response before waiting so a late reply still carries the old workspace's options.
@@ -93,7 +98,12 @@ function twoShopModels() {
       }
     }) as BridgeLike["request"],
   };
-  return { bridge, holdNext, setOptions: (shop: string, opts: ModelOptions) => void (byShop[shop] = opts) };
+  return {
+    bridge,
+    holdNext,
+    setOptions: (shop: string, opts: ModelOptions) => void (byShop[shop] = opts),
+    refuseSwitch: (shop: string | null) => void (refuseSwitchTo = shop),
+  };
 }
 
 describe("loadModels across workspace switches", () => {
@@ -155,5 +165,27 @@ describe("loadModels across workspace switches", () => {
     failingA.release();
     await reqFail;
     expect(store.getState().lastError).toBeNull();
+  });
+
+  it("re-reads models when a refused workspace switch settles back on the same workspace", async () => {
+    const rt = twoShopModels();
+    const store = createStore(rt.bridge, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+
+    // Switch to B and hold B's initial model load open.
+    const holdB = rt.holdNext("b");
+    const toB = store.actions.switchShop("b");
+    await holdB.arrived;
+    expect(store.getState().models.buddy).toBeUndefined();
+
+    // Press a switch to C that fails while B's model read is still pending: B's first read is dropped as stale,
+    // and settling back on B re-reads B's models so the picker is not left empty.
+    rt.refuseSwitch("c");
+    await store.actions.switchShop("c");
+    holdB.release();
+    await toB;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getState().shops.current).toBe("b");
+    expect(store.getState().models.buddy?.current.model).toBe("model-shop-b");
   });
 });
