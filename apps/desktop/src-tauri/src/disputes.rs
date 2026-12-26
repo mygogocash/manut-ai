@@ -36,10 +36,14 @@ pub const MAX_CASE_BYTES: u64 = 256 * 1024;
 pub const MAX_WORKSPACE_LEN: usize = 128;
 /// Maximum ASCII length of a case identifier.
 pub const MAX_CASE_ID_LEN: usize = 64;
-/// Maximum UTF-8 byte length of an order number.
-pub const MAX_ORDER_NUMBER_LEN: usize = 120;
-/// Maximum UTF-8 byte length of case notes.
-pub const MAX_NOTES_LEN: usize = 1000;
+/// Maximum Unicode character length of an order number (matching the form's `maxLength`).
+pub const MAX_ORDER_NUMBER_CHARS: usize = 120;
+/// Maximum UTF-8 byte length of an order number (4 bytes per scalar ceiling).
+pub const MAX_ORDER_NUMBER_BYTES: usize = MAX_ORDER_NUMBER_CHARS * 4;
+/// Maximum Unicode character length of case notes (matching the form's `maxLength`).
+pub const MAX_NOTES_CHARS: usize = 1000;
+/// Maximum UTF-8 byte length of case notes (4 bytes per scalar ceiling so 1,000 Thai chars save cleanly).
+pub const MAX_NOTES_BYTES: usize = MAX_NOTES_CHARS * 4;
 /// Maximum UTF-8 byte length of any timestamp or date field.
 pub const MAX_TIMESTAMP_LEN: usize = 40;
 /// Maximum integer satang value accepted for a dispute amount (1 billion THB = 1e11 satang, safely inside JS integers).
@@ -105,6 +109,10 @@ pub struct DisputeCase {
     #[serde(default)]
     pub request_at: Option<String>,
     #[serde(default)]
+    pub notice_at: Option<String>,
+    #[serde(default)]
+    pub refund_at: Option<String>,
+    #[serde(default)]
     pub return_sent_at: Option<String>,
     #[serde(default)]
     pub return_arrived_at: Option<String>,
@@ -140,6 +148,10 @@ pub struct DisputeCaseInput {
     #[serde(default)]
     pub request_at: Option<String>,
     #[serde(default)]
+    pub notice_at: Option<String>,
+    #[serde(default)]
+    pub refund_at: Option<String>,
+    #[serde(default)]
     pub return_sent_at: Option<String>,
     #[serde(default)]
     pub return_arrived_at: Option<String>,
@@ -162,6 +174,8 @@ pub struct DisputeCaseInput {
 pub struct DamagedCase {
     pub id: String,
     pub code: String,
+    /// True only when this entry is a real non-symlink case directory with a valid case id that `delete` can remove.
+    pub deletable: bool,
 }
 
 /// Result of listing all dispute cases for one workspace.
@@ -170,6 +184,9 @@ pub struct DamagedCase {
 pub struct DisputeListResult {
     pub cases: Vec<DisputeCase>,
     pub damaged: Vec<DamagedCase>,
+    /// True when the disputes folder holds more than `MAX_CASES_PER_WORKSPACE` entries and extra entries were omitted.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Request to list cases for one workspace.
@@ -227,8 +244,8 @@ pub struct SyncRolesRequest {
     pub clear: bool,
 }
 
-/// In-shell gate recording which workspaces are helper-only so even a malformed caller claiming `"owner"` cannot read
-/// or write a helper workspace's local dispute files.
+/// In-shell gate recording every known workspace's role. Fail-closed: any workspace not explicitly synchronized as
+/// `"owner"` (including helper workspaces and unknown workspaces after sign-out) is refused with `"owner_only"`.
 #[derive(Default)]
 pub struct WorkspaceRoleGate {
     roles: Mutex<HashMap<String, String>>,
@@ -240,22 +257,27 @@ impl WorkspaceRoleGate {
     }
 
     pub fn sync(&self, req: SyncRolesRequest) -> Result<(), &'static str> {
-        let mut guard = self.roles.lock().unwrap_or_else(|e| e.into_inner());
-        if req.clear {
-            guard.clear();
-        }
         if req.entries.len() > MAX_TRACKED_WORKSPACES {
             return Err("bad_input");
         }
+        // Validate every entry BEFORE touching the stored map so a malformed call never wipes valid roles.
+        let mut validated: Vec<(String, String)> = Vec::with_capacity(req.entries.len());
         for entry in req.entries {
             let ws = validate_workspace(&entry.workspace)?;
             if entry.role != "owner" && entry.role != "helper" {
                 return Err("bad_input");
             }
+            validated.push((ws, entry.role));
+        }
+        let mut guard = self.roles.lock().unwrap_or_else(|e| e.into_inner());
+        if req.clear {
+            guard.clear();
+        }
+        for (ws, role) in validated {
             if guard.len() >= MAX_TRACKED_WORKSPACES && !guard.contains_key(&ws) {
                 continue;
             }
-            guard.insert(ws, entry.role);
+            guard.insert(ws, role);
         }
         Ok(())
     }
@@ -266,7 +288,7 @@ impl WorkspaceRoleGate {
         }
         let ws = validate_workspace(workspace)?;
         let guard = self.roles.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.get(&ws).is_some_and(|r| r != "owner") {
+        if guard.get(&ws).map(String::as_str) != Some("owner") {
             return Err("owner_only");
         }
         Ok(())
@@ -276,6 +298,13 @@ impl WorkspaceRoleGate {
 fn global_role_gate() -> &'static WorkspaceRoleGate {
     static GATE: OnceLock<WorkspaceRoleGate> = OnceLock::new();
     GATE.get_or_init(WorkspaceRoleGate::new)
+}
+
+/// Process-wide lock serializing every dispute filesystem read/write/delete so overlapping reminder marks, saves, and
+/// deletes can never overwrite each other or resurrect a deleted case (mirrors `shop_cache.rs`).
+pub(crate) fn io_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 #[cfg(unix)]
@@ -363,30 +392,114 @@ fn step_matches_marketplace(marketplace: &str, step: &str) -> bool {
     }
 }
 
-fn clean_single_line(s: &str, max_bytes: usize) -> Result<String, &'static str> {
+fn clean_single_line(s: &str, max_chars: usize, max_bytes: usize) -> Result<String, &'static str> {
     let cleaned: String = s
         .chars()
         .filter(|c| !c.is_control())
         .collect::<String>()
         .trim()
         .to_string();
-    if cleaned.len() > max_bytes {
+    if cleaned.chars().count() > max_chars || cleaned.len() > max_bytes {
         return Err("bad_input");
     }
     Ok(cleaned)
 }
 
-fn clean_multiline(s: &str, max_bytes: usize) -> Result<String, &'static str> {
+fn clean_multiline(s: &str, max_chars: usize, max_bytes: usize) -> Result<String, &'static str> {
     let cleaned: String = s
         .chars()
         .filter(|&c| c == '\n' || !c.is_control())
         .collect::<String>()
         .trim()
         .to_string();
-    if cleaned.len() > max_bytes {
+    if cleaned.chars().count() > max_chars || cleaned.len() > max_bytes {
         return Err("bad_input");
     }
     Ok(cleaned)
+}
+
+fn is_leap_year(year: u32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if is_leap_year(year) { 29 } else { 28 },
+        _ => 0,
+    }
+}
+
+fn parse_digits(b: &[u8]) -> Option<u32> {
+    if b.is_empty() || !b.iter().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    std::str::from_utf8(b).ok()?.parse::<u32>().ok()
+}
+
+/// Validate a normalized timestamp (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]`, or full ISO with `Z`/`±HH:MM`) with
+/// real calendar bounds so invalid dates like `2026-02-30` are refused identically to the page's Bangkok parser.
+fn valid_ts_shape(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let (Some(y), Some(m), Some(d)) = (parse_digits(&b[0..4]), parse_digits(&b[5..7]), parse_digits(&b[8..10])) else {
+        return false;
+    };
+    if !(1970..=2100).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+        return false;
+    }
+    if b.len() == 10 {
+        return true;
+    }
+    if b.len() < 16 || b[10] != b'T' || b[13] != b':' {
+        return false;
+    }
+    let (Some(hh), Some(mm)) = (parse_digits(&b[11..13]), parse_digits(&b[14..16])) else {
+        return false;
+    };
+    if hh > 23 || mm > 59 {
+        return false;
+    }
+    let mut i = 16;
+    if i < b.len() && b[i] == b':' {
+        if i + 3 > b.len() {
+            return false;
+        }
+        let Some(ss) = parse_digits(&b[i + 1..i + 3]) else {
+            return false;
+        };
+        if ss > 59 {
+            return false;
+        }
+        i += 3;
+        if i < b.len() && b[i] == b'.' {
+            i += 1;
+            let start = i;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            let frac_len = i - start;
+            if frac_len == 0 || frac_len > 3 {
+                return false;
+            }
+        }
+    }
+    if i == b.len() {
+        return true;
+    }
+    if b[i] == b'Z' {
+        return i + 1 == b.len();
+    }
+    if (b[i] == b'+' || b[i] == b'-') && i + 6 == b.len() && b[i + 3] == b':' {
+        let (Some(oh), Some(om)) = (parse_digits(&b[i + 1..i + 3]), parse_digits(&b[i + 4..i + 6])) else {
+            return false;
+        };
+        return oh <= 23 && om <= 59;
+    }
+    false
 }
 
 fn clean_optional_ts(v: &Option<String>) -> Result<Option<String>, &'static str> {
@@ -400,14 +513,18 @@ fn clean_optional_ts(v: &Option<String>) -> Result<Option<String>, &'static str>
             if t.len() > MAX_TIMESTAMP_LEN || t.chars().any(|c| c.is_control()) {
                 return Err("bad_input");
             }
-            // Accept ISO date (`YYYY-MM-DD`) or ISO date-time (`YYYY-MM-DDTHH:MM...`) with safe characters only.
-            if !t
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'T' | b':' | b'.' | b'+' | b'Z'))
-            {
+            // Normalize a single space between date and time (`YYYY-MM-DD HH:mm...`) to ISO `T`.
+            let normalized = if t.len() >= 16 && t.as_bytes()[10] == b' ' {
+                let mut s = t.to_string();
+                s.replace_range(10..11, "T");
+                s
+            } else {
+                t.to_string()
+            };
+            if !valid_ts_shape(&normalized) {
                 return Err("bad_input");
             }
-            Ok(Some(t.to_string()))
+            Ok(Some(normalized))
         }
     }
 }
@@ -450,18 +567,24 @@ fn validate_case_fields(c: &DisputeCase) -> Result<(), &'static str> {
         return Err("bad_input");
     }
     if c.order_number.trim().is_empty()
-        || c.order_number.len() > MAX_ORDER_NUMBER_LEN
+        || c.order_number.chars().count() > MAX_ORDER_NUMBER_CHARS
+        || c.order_number.len() > MAX_ORDER_NUMBER_BYTES
         || c.order_number.chars().any(|ch| ch.is_control())
     {
         return Err("bad_input");
     }
-    if c.notes.len() > MAX_NOTES_LEN || c.notes.chars().any(|ch| ch != '\n' && ch.is_control()) {
+    if c.notes.chars().count() > MAX_NOTES_CHARS
+        || c.notes.len() > MAX_NOTES_BYTES
+        || c.notes.chars().any(|ch| ch != '\n' && ch.is_control())
+    {
         return Err("bad_input");
     }
     if c.amount_satang.is_some_and(|a| a > MAX_AMOUNT_SATANG) {
         return Err("bad_input");
     }
     clean_optional_ts(&c.request_at)?;
+    clean_optional_ts(&c.notice_at)?;
+    clean_optional_ts(&c.refund_at)?;
     clean_optional_ts(&c.return_sent_at)?;
     clean_optional_ts(&c.return_arrived_at)?;
     clean_optional_ts(&c.staff_asked_at)?;
@@ -597,6 +720,29 @@ fn ensure_private_dir(p: &Path, enforce_mode: bool) -> Result<(), &'static str> 
     }
 }
 
+fn tighten_existing_dir_0700(p: &Path) -> Result<(), &'static str> {
+    match fs::symlink_metadata(p) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("symlink_refused");
+            }
+            if !meta.is_dir() {
+                return Err("io_failed");
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if meta.uid() != my_uid() {
+                    return Err("not_owner");
+                }
+            }
+            set_dir_0700(p)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("io_failed"),
+    }
+}
+
 /// Create the `~/.manut/seller/<ws>/disputes` directory chain safely, setting mode `0700` on `seller`, `<ws>`, and
 /// `disputes` (and creating `~/.manut` with `0700` if absent, while leaving an existing `~/.manut`'s mode untouched).
 fn ensure_disputes_root(home: &Path, workspace: &str) -> Result<PathBuf, &'static str> {
@@ -703,6 +849,26 @@ fn write_case_atomic(case_dir: &Path, case_data: &DisputeCase) -> Result<(), &'s
     Ok(())
 }
 
+/// Create `case_dir` if needed and write `case_data` via `writer`. If a brand-new `case_dir` was created and the
+/// write fails, remove the empty folder so no damaged ghost entry is left behind.
+fn write_case_in_dir(
+    case_dir: &Path,
+    case_data: &DisputeCase,
+    writer: impl FnOnce(&Path, &DisputeCase) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let existed = fs::symlink_metadata(case_dir).is_ok();
+    ensure_private_dir(case_dir, true)?;
+    match writer(case_dir, case_data) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            if !existed {
+                let _ = fs::remove_dir(case_dir);
+            }
+            Err(e)
+        }
+    }
+}
+
 /// List all dispute cases and any damaged case folders in `workspace` under `home`.
 pub fn list_cases_in(
     home: &Path,
@@ -710,13 +876,18 @@ pub fn list_cases_in(
     req: ListRequest,
 ) -> Result<DisputeListResult, &'static str> {
     gate.check_owner(&req.workspace, &req.role)?;
+    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let chain = check_chain_no_links(home, &req.workspace, &[])?;
     let root = &chain[3];
     if !root.exists() {
         return Ok(DisputeListResult {
             cases: Vec::new(),
             damaged: Vec::new(),
+            truncated: false,
         });
+    }
+    for dir in &chain[1..] {
+        tighten_existing_dir_0700(dir)?;
     }
     let meta = fs::symlink_metadata(root).map_err(|_| "io_failed")?;
     if meta.file_type().is_symlink() {
@@ -735,6 +906,7 @@ pub fn list_cases_in(
         names.push(name);
     }
     names.sort();
+    let truncated = names.len() > MAX_CASES_PER_WORKSPACE;
 
     let mut cases = Vec::new();
     let mut damaged = Vec::new();
@@ -743,6 +915,7 @@ pub fn list_cases_in(
             damaged.push(DamagedCase {
                 id: name.chars().filter(|c| !c.is_control()).take(MAX_CASE_ID_LEN).collect(),
                 code: "bad_case_id".into(),
+                deletable: false,
             });
             continue;
         }
@@ -753,6 +926,7 @@ pub fn list_cases_in(
                 damaged.push(DamagedCase {
                     id: name,
                     code: "unreadable_file".into(),
+                    deletable: false,
                 });
                 continue;
             }
@@ -761,6 +935,7 @@ pub fn list_cases_in(
             damaged.push(DamagedCase {
                 id: name,
                 code: "symlink_refused".into(),
+                deletable: false,
             });
             continue;
         }
@@ -768,6 +943,16 @@ pub fn list_cases_in(
             damaged.push(DamagedCase {
                 id: name,
                 code: "unreadable_file".into(),
+                deletable: false,
+            });
+            continue;
+        }
+        // Tighten existing real case directories owned by the user to 0700 on list too.
+        if tighten_existing_dir_0700(&dir).is_err() {
+            damaged.push(DamagedCase {
+                id: name,
+                code: "not_owner".into(),
+                deletable: false,
             });
             continue;
         }
@@ -777,19 +962,26 @@ pub fn list_cases_in(
             Ok(_) => damaged.push(DamagedCase {
                 id: name,
                 code: "id_mismatch".into(),
+                deletable: true,
             }),
             Err(code) => damaged.push(DamagedCase {
                 id: name,
                 code: code.into(),
+                deletable: true,
             }),
         }
     }
 
-    Ok(DisputeListResult { cases, damaged })
+    Ok(DisputeListResult {
+        cases,
+        damaged,
+        truncated,
+    })
 }
 
 /// Create or update one dispute case in `workspace` under `home`.
-/// Never overwrites an existing damaged/unreadable `case.json`.
+/// Never overwrites an existing damaged/unreadable `case.json`, and refuses updating a non-existent `id` with
+/// `"not_found"` so edits can never resurrect a deleted case or bypass the per-workspace cap.
 pub fn save_case_in(
     home: &Path,
     gate: &WorkspaceRoleGate,
@@ -809,21 +1001,24 @@ pub fn save_case_in(
     if !OUTCOMES.contains(&input.outcome.as_str()) {
         return Err("bad_input");
     }
-    let order_number = clean_single_line(&input.order_number, MAX_ORDER_NUMBER_LEN)?;
+    let order_number = clean_single_line(&input.order_number, MAX_ORDER_NUMBER_CHARS, MAX_ORDER_NUMBER_BYTES)?;
     if order_number.is_empty() {
         return Err("bad_input");
     }
-    let notes = clean_multiline(&input.notes, MAX_NOTES_LEN)?;
+    let notes = clean_multiline(&input.notes, MAX_NOTES_CHARS, MAX_NOTES_BYTES)?;
     if input.amount_satang.is_some_and(|a| a > MAX_AMOUNT_SATANG) {
         return Err("bad_input");
     }
     let request_at = clean_optional_ts(&input.request_at)?;
+    let notice_at = clean_optional_ts(&input.notice_at)?;
+    let refund_at = clean_optional_ts(&input.refund_at)?;
     let return_sent_at = clean_optional_ts(&input.return_sent_at)?;
     let return_arrived_at = clean_optional_ts(&input.return_arrived_at)?;
     let staff_asked_at = clean_optional_ts(&input.staff_asked_at)?;
     let manual_deadline = clean_optional_ts(&input.manual_deadline)?;
     let now = now_iso_utc();
 
+    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let root = ensure_disputes_root(home, &req.workspace)?;
 
     let (case_id, existing) = match input.id {
@@ -832,14 +1027,13 @@ pub fn save_case_in(
             let dir = root.join(id);
             check_chain_no_links(home, &req.workspace, &[&dir])?;
             let case_file = dir.join("case.json");
-            if dir.exists() || fs::symlink_metadata(&case_file).is_ok() {
-                match read_case_file(&case_file) {
-                    Ok(prev) if prev.id == *id => (id.clone(), Some(prev)),
-                    // Never overwrite a damaged or unreadable file with fresh data.
-                    Ok(_) | Err(_) => return Err("damaged_case"),
-                }
-            } else {
-                (id.clone(), None)
+            if fs::symlink_metadata(&dir).is_err() && fs::symlink_metadata(&case_file).is_err() {
+                return Err("not_found");
+            }
+            match read_case_file(&case_file) {
+                Ok(prev) if prev.id == *id => (id.clone(), Some(prev)),
+                // Never overwrite a damaged or unreadable file with fresh data.
+                Ok(_) | Err(_) => return Err("damaged_case"),
             }
         }
         _ => {
@@ -885,6 +1079,8 @@ pub fn save_case_in(
         order_number,
         reason: input.reason,
         request_at,
+        notice_at,
+        refund_at,
         return_sent_at,
         return_arrived_at,
         staff_asked_at,
@@ -900,8 +1096,7 @@ pub fn save_case_in(
     validate_case_fields(&record)?;
 
     let case_dir = root.join(&case_id);
-    ensure_private_dir(&case_dir, true)?;
-    write_case_atomic(&case_dir, &record)?;
+    write_case_in_dir(&case_dir, &record, write_case_atomic)?;
     Ok(record)
 }
 
@@ -922,12 +1117,17 @@ pub fn mark_reminded_in(
             return Err("bad_input");
         }
     }
+    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
-    check_chain_no_links(home, &req.workspace, &[&case_dir])?;
+    let chain = check_chain_no_links(home, &req.workspace, &[&case_dir])?;
     if !case_dir.is_dir() {
         return Err("not_found");
     }
+    for dir in &chain[1..] {
+        tighten_existing_dir_0700(dir)?;
+    }
+    tighten_existing_dir_0700(&case_dir)?;
     let mut existing = read_case_file(&case_dir.join("case.json")).map_err(|e| {
         if e == "missing_case_file" {
             "not_found"
@@ -966,6 +1166,7 @@ pub fn delete_case_in(
 ) -> Result<(), &'static str> {
     gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
+    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
     check_chain_no_links(home, &req.workspace, &[&case_dir])?;
@@ -1077,6 +1278,8 @@ mod tests {
             order_number: order.into(),
             reason: "wrong_item".into(),
             request_at: Some("2026-12-26T09:00".into()),
+            notice_at: None,
+            refund_at: None,
             return_sent_at: None,
             return_arrived_at: Some("2026-12-26T14:30".into()),
             staff_asked_at: None,
@@ -1088,10 +1291,26 @@ mod tests {
         }
     }
 
+    fn owner_gate(workspaces: &[&str]) -> WorkspaceRoleGate {
+        let gate = WorkspaceRoleGate::new();
+        gate.sync(SyncRolesRequest {
+            entries: workspaces
+                .iter()
+                .map(|ws| WorkspaceRoleEntry {
+                    workspace: (*ws).into(),
+                    role: "owner".into(),
+                })
+                .collect(),
+            clear: true,
+        })
+        .unwrap();
+        gate
+    }
+
     #[test]
     fn saves_lists_and_deletes_case_with_private_modes_and_leaves_nothing_behind() {
         let home = scratch_home("crud");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["shop-a"]);
 
         let saved = save_case_in(
             &home,
@@ -1136,6 +1355,7 @@ mod tests {
         .unwrap();
         assert_eq!(listed.cases, vec![saved.clone()]);
         assert!(listed.damaged.is_empty());
+        assert!(!listed.truncated);
 
         delete_case_in(
             &home,
@@ -1158,13 +1378,90 @@ mod tests {
         )
         .unwrap();
         assert!(after.cases.is_empty() && after.damaged.is_empty());
+
+        // Attempting to save an id that was deleted must return not_found instead of recreating it.
+        let mut stale = sample_input("ORD-STALE");
+        stale.id = Some(saved.id);
+        assert_eq!(
+            save_case_in(
+                &home,
+                &gate,
+                SaveRequest {
+                    workspace: "shop-a".into(),
+                    role: "owner".into(),
+                    item: stale,
+                },
+            ),
+            Err("not_found")
+        );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn accepts_1000_thai_chars_in_notes_and_normalizes_space_separated_dates() {
+        let home = scratch_home("unicode-date");
+        let gate = owner_gate(&["local"]);
+        let thai_1000: String = "ก".repeat(1000);
+        assert_eq!(thai_1000.chars().count(), 1000);
+        assert_eq!(thai_1000.len(), 3000);
+
+        let mut input = sample_input("SHP-TH-1");
+        input.notes = thai_1000.clone();
+        input.manual_deadline = Some("2026-12-28 18:00".into());
+        input.notice_at = Some("2026-12-20 09:30".into());
+        input.refund_at = Some("2026-12-24 12:15".into());
+
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                item: input,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.notes, thai_1000);
+        assert_eq!(saved.manual_deadline.as_deref(), Some("2026-12-28T18:00"));
+        assert_eq!(saved.notice_at.as_deref(), Some("2026-12-20T09:30"));
+        assert_eq!(saved.refund_at.as_deref(), Some("2026-12-24T12:15"));
+
+        // 1,001 Thai chars and invalid calendar dates are refused.
+        let mut too_long = sample_input("SHP-TH-2");
+        too_long.notes = "ก".repeat(1001);
+        assert_eq!(
+            save_case_in(
+                &home,
+                &gate,
+                SaveRequest {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                    item: too_long,
+                },
+            ),
+            Err("bad_input")
+        );
+        let mut bad_date = sample_input("SHP-TH-3");
+        bad_date.manual_deadline = Some("2026-02-30 18:00".into());
+        assert_eq!(
+            save_case_in(
+                &home,
+                &gate,
+                SaveRequest {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                    item: bad_date,
+                },
+            ),
+            Err("bad_input")
+        );
         let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
     fn two_workspaces_never_see_each_others_cases_and_colon_ids_never_collide() {
         let home = scratch_home("workspaces");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["pilot:alpha", "pilot_alpha"]);
 
         let a = save_case_in(
             &home,
@@ -1217,9 +1514,22 @@ mod tests {
     }
 
     #[test]
-    fn helper_session_is_refused_by_role_and_by_shell_gate() {
+    fn helper_and_unknown_workspaces_are_refused_and_bad_sync_leaves_roles_intact() {
         let home = scratch_home("helper");
         let gate = WorkspaceRoleGate::new();
+
+        // Unknown workspace is refused fail-closed even when claiming owner.
+        assert_eq!(
+            list_cases_in(
+                &home,
+                &gate,
+                ListRequest {
+                    workspace: "shop-unknown".into(),
+                    role: "owner".into(),
+                },
+            ),
+            Err("owner_only")
+        );
 
         // Direct helper claim is refused on every operation.
         assert_eq!(
@@ -1258,15 +1568,36 @@ mod tests {
             Err("owner_only")
         );
 
-        // Once the shell role gate knows `shop-h` is a helper workspace, even claiming `role: "owner"` is refused.
+        // Sync valid roles: shop-o as owner, shop-h as helper.
         gate.sync(SyncRolesRequest {
-            entries: vec![WorkspaceRoleEntry {
-                workspace: "shop-h".into(),
-                role: "helper".into(),
-            }],
+            entries: vec![
+                WorkspaceRoleEntry {
+                    workspace: "shop-o".into(),
+                    role: "owner".into(),
+                },
+                WorkspaceRoleEntry {
+                    workspace: "shop-h".into(),
+                    role: "helper".into(),
+                },
+            ],
             clear: true,
         })
         .unwrap();
+
+        // A failed sync (invalid role or bad workspace) must NOT wipe existing valid roles.
+        assert_eq!(
+            gate.sync(SyncRolesRequest {
+                entries: vec![WorkspaceRoleEntry {
+                    workspace: "shop-o".into(),
+                    role: "admin".into(),
+                }],
+                clear: true,
+            }),
+            Err("bad_input")
+        );
+        assert!(gate.check_owner("shop-o", "owner").is_ok());
+
+        // Helper workspace is still refused even when claiming role "owner".
         assert_eq!(
             list_cases_in(
                 &home,
@@ -1290,13 +1621,21 @@ mod tests {
             ),
             Err("owner_only")
         );
+
+        // Sign-out clear revokes previously owned workspaces immediately.
+        gate.sync(SyncRolesRequest {
+            entries: vec![],
+            clear: true,
+        })
+        .unwrap();
+        assert_eq!(gate.check_owner("shop-o", "owner"), Err("owner_only"));
         let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
     fn damaged_file_reports_error_and_is_never_overwritten_with_empty_or_new_data() {
         let home = scratch_home("damaged");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["shop-d"]);
         let root = ensure_disputes_root(&home, "shop-d").unwrap();
         let broken_dir = root.join("dc-broken");
         fs::create_dir(&broken_dir).unwrap();
@@ -1310,6 +1649,10 @@ mod tests {
         )
         .unwrap();
 
+        // A stray file and a badly named folder are reported as non-deletable so UI never shows a broken Delete button.
+        fs::write(root.join("stray-file"), b"junk").unwrap();
+        fs::create_dir(root.join("BAD_NAME")).unwrap();
+
         let listed = list_cases_in(
             &home,
             &gate,
@@ -1320,9 +1663,11 @@ mod tests {
         )
         .unwrap();
         assert!(listed.cases.is_empty());
-        assert_eq!(listed.damaged.len(), 2);
-        assert!(listed.damaged.iter().any(|d| d.id == "dc-broken" && d.code == "damaged_json"));
-        assert!(listed.damaged.iter().any(|d| d.id == "dc-future" && d.code == "unsupported_version"));
+        assert_eq!(listed.damaged.len(), 4);
+        assert!(listed.damaged.iter().any(|d| d.id == "dc-broken" && d.code == "damaged_json" && d.deletable));
+        assert!(listed.damaged.iter().any(|d| d.id == "dc-future" && d.code == "unsupported_version" && d.deletable));
+        assert!(listed.damaged.iter().any(|d| d.id == "stray-file" && d.code == "unreadable_file" && !d.deletable));
+        assert!(listed.damaged.iter().any(|d| d.id == "BAD_NAME" && d.code == "bad_case_id" && !d.deletable));
         // File bytes remain untouched (never overwritten with empty JSON).
         assert_eq!(fs::read(broken_dir.join("case.json")).unwrap(), b"{not valid json");
 
@@ -1345,18 +1690,62 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    #[test]
+    fn failed_first_write_removes_newly_created_empty_folder() {
+        let home = scratch_home("fail-first");
+        let root = ensure_disputes_root(&home, "local").unwrap();
+        let fresh_dir = root.join("dc-fresh-fail");
+        let dummy = DisputeCase {
+            version: CASE_VERSION,
+            id: "dc-fresh-fail".into(),
+            marketplace: "shopee".into(),
+            step: "shopee_return_decision".into(),
+            order_number: "ORD-1".into(),
+            reason: "wrong_item".into(),
+            request_at: None,
+            notice_at: None,
+            refund_at: None,
+            return_sent_at: None,
+            return_arrived_at: None,
+            staff_asked_at: None,
+            manual_deadline: None,
+            outcome: "open".into(),
+            outcome_at: None,
+            amount_satang: None,
+            notes: String::new(),
+            reminded: RemindedState::default(),
+            created_at: "2026-12-26T00:00:00Z".into(),
+            updated_at: "2026-12-26T00:00:00Z".into(),
+        };
+        assert_eq!(write_case_in_dir(&fresh_dir, &dummy, |_, _| Err("io_failed")), Err("io_failed"));
+        assert!(!fresh_dir.exists(), "empty folder must be cleaned up when first write fails");
+        let _ = fs::remove_dir_all(&home);
+    }
+
     #[cfg(unix)]
     #[test]
-    fn symlinks_are_refused_and_existing_wide_dir_modes_are_tightened_to_0700() {
+    fn symlinks_are_refused_and_existing_wide_dir_modes_are_tightened_on_list_and_save() {
         use std::os::unix::fs::PermissionsExt;
         let home = scratch_home("symlink");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["shop-w", "shop-link"]);
 
-        // Pre-existing 0755 directories must be tightened to 0700 on write.
+        // Pre-existing 0755 directories must be tightened to 0700 even on list_cases_in.
         let seller = home.join(".manut/seller/shop-w/disputes");
         fs::create_dir_all(&seller).unwrap();
         fs::set_permissions(home.join(".manut/seller"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&seller, fs::Permissions::from_mode(0o755)).unwrap();
+        list_cases_in(
+            &home,
+            &gate,
+            ListRequest {
+                workspace: "shop-w".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::metadata(home.join(".manut/seller")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&seller).unwrap().permissions().mode() & 0o777, 0o700);
+
         save_case_in(
             &home,
             &gate,
@@ -1367,8 +1756,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(fs::metadata(home.join(".manut/seller")).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(&seller).unwrap().permissions().mode() & 0o777, 0o700);
 
         // A symlinked disputes directory is refused without touching its target.
         let elsewhere = home.join("elsewhere");
@@ -1390,7 +1777,7 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 
-        // A symlinked case folder inside disputes is reported as symlink_refused and never deleted through the link.
+        // A symlinked case folder inside disputes is reported as non-deletable symlink_refused and never deleted.
         let root_ok = disputes_root(&home, "shop-w").unwrap();
         std::os::unix::fs::symlink(&elsewhere, root_ok.join("dc-evil")).unwrap();
         let listed = list_cases_in(
@@ -1402,7 +1789,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(listed.damaged.iter().any(|d| d.id == "dc-evil" && d.code == "symlink_refused"));
+        assert!(listed.damaged.iter().any(|d| d.id == "dc-evil" && d.code == "symlink_refused" && !d.deletable));
         assert_eq!(
             delete_case_in(
                 &home,
@@ -1422,7 +1809,7 @@ mod tests {
     #[test]
     fn page_cannot_name_a_path_or_pass_unknown_fields_and_errors_never_leak_paths() {
         let home = scratch_home("nopath");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["local"]);
 
         // Serde deny_unknown_fields rejects any payload trying to pass a path or buyer PII field.
         assert!(serde_json::from_str::<ListRequest>(r#"{"workspace":"local","role":"owner","path":"/etc/passwd"}"#).is_err());
@@ -1462,9 +1849,9 @@ mod tests {
     }
 
     #[test]
-    fn mark_reminded_is_idempotent_and_resets_when_deadline_changes() {
+    fn mark_reminded_is_idempotent_resets_when_deadline_changes_and_serializes_with_save() {
         let home = scratch_home("remind");
-        let gate = WorkspaceRoleGate::new();
+        let gate = std::sync::Arc::new(owner_gate(&["local"]));
         let saved = save_case_in(
             &home,
             &gate,
@@ -1505,6 +1892,57 @@ mod tests {
         .unwrap();
         assert_eq!(r2.reminded.buckets, vec!["now", "24h"]);
 
+        // Concurrent save and mark_reminded serialize through io_lock without losing updates.
+        let h1 = home.clone();
+        let g1 = gate.clone();
+        let id1 = saved.id.clone();
+        let t_save = std::thread::spawn(move || {
+            let mut upd = sample_input("ORD-REM-UPDATED");
+            upd.id = Some(id1);
+            upd.outcome = "won".into();
+            save_case_in(
+                &h1,
+                &g1,
+                SaveRequest {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                    item: upd,
+                },
+            )
+            .unwrap();
+        });
+        let h2 = home.clone();
+        let g2 = gate.clone();
+        let id2 = saved.id.clone();
+        let t_mark = std::thread::spawn(move || {
+            mark_reminded_in(
+                &h2,
+                &g2,
+                MarkRemindedRequest {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                    case_id: id2,
+                    deadline_iso: "2026-12-28T07:30:00Z".into(),
+                    buckets: vec!["6h".into()],
+                },
+            )
+            .unwrap();
+        });
+        t_save.join().unwrap();
+        t_mark.join().unwrap();
+        let after = list_cases_in(
+            &home,
+            &gate,
+            ListRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(after.cases.len(), 1);
+        assert_eq!(after.cases[0].outcome, "won");
+        assert!(after.cases[0].reminded.buckets.contains(&"6h".to_string()));
+
         // A changed deadline resets the buckets for the new deadline.
         let r3 = mark_reminded_in(
             &home,
@@ -1524,9 +1962,9 @@ mod tests {
     }
 
     #[test]
-    fn enforces_case_limit_plus_one() {
+    fn enforces_case_limit_plus_one_and_flags_truncated_list() {
         let home = scratch_home("cap");
-        let gate = WorkspaceRoleGate::new();
+        let gate = owner_gate(&["local"]);
         let root = ensure_disputes_root(&home, "local").unwrap();
         // Seed MAX_CASES_PER_WORKSPACE empty case directories quickly, then confirm one more is refused.
         for i in 0..MAX_CASES_PER_WORKSPACE {
@@ -1544,6 +1982,19 @@ mod tests {
             ),
             Err("too_many_cases")
         );
+        // Adding one extra directory directly on disk sets `truncated: true` on list instead of silently dropping it.
+        fs::create_dir(root.join("dc-seed-extra")).unwrap();
+        let listed = list_cases_in(
+            &home,
+            &gate,
+            ListRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert!(listed.truncated);
+        assert_eq!(listed.damaged.len(), MAX_CASES_PER_WORKSPACE);
         let _ = fs::remove_dir_all(&home);
     }
 

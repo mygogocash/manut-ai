@@ -1,10 +1,10 @@
-// Unit tests for S4 dispute reminders, sleep-wake coalescing, workspace isolation, helper refusal, and zero network calls (item 390).
+// Unit tests for S4 dispute reminders, quiet-hours retry, overlap serialization, sleep-wake coalescing, workspace isolation, helper refusal, and zero network calls (item 390).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { HOUR_MS, parseBangkokTime } from "./deadlines";
-import { MockDisputesHost } from "./host";
+import { MockDisputesHost, type DisputesHost } from "./host";
 import { DisputeReminderEngine, formatReminderWords, planCaseReminder, type ReminderNotifier } from "./reminders";
-import type { DisputeCaseInput } from "./types";
+import type { DisputeCaseInput, DisputeListResult } from "./types";
 
 function sampleInput(over: Partial<DisputeCaseInput> = {}): DisputeCaseInput {
   return {
@@ -13,6 +13,8 @@ function sampleInput(over: Partial<DisputeCaseInput> = {}): DisputeCaseInput {
     orderNumber: "SHP-SECRET-998877",
     reason: "wrong_item",
     requestAt: "2026-12-26T09:00",
+    noticeAt: null,
+    refundAt: null,
     returnSentAt: null,
     returnArrivedAt: "2026-12-26T10:00",
     staffAskedAt: null,
@@ -22,6 +24,15 @@ function sampleInput(over: Partial<DisputeCaseInput> = {}): DisputeCaseInput {
     notes: "Canary buyer Somchai 089-555-0199",
     ...over,
   };
+}
+
+async function hostWithOwners(workspaces: readonly string[]): Promise<MockDisputesHost> {
+  const host = new MockDisputesHost({});
+  await host.syncRoles(
+    workspaces.map((workspace) => ({ workspace, role: "owner" as const })),
+    true,
+  );
+  return host;
 }
 
 describe("dispute reminders and sleep-wake behavior", () => {
@@ -34,7 +45,7 @@ describe("dispute reminders and sleep-wake behavior", () => {
     });
     vi.stubGlobal("fetch", fetchSpy);
 
-    const host = new MockDisputesHost({});
+    const host = await hostWithOwners(["ws-1"]);
     await host.save("ws-1", "owner", sampleInput());
     // Effective deadline: 2026-12-28 10:00 Bangkok.
     const deadlineMs = parseBangkokTime("2026-12-28T10:00")!;
@@ -98,8 +109,138 @@ describe("dispute reminders and sleep-wake behavior", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("does not consume a reminder when notifier returns false (e.g. quiet hours), and delivers catch-up once allowed", async () => {
+    const host = await hostWithOwners(["ws-1"]);
+    await host.save("ws-1", "owner", sampleInput());
+    // Effective deadline: 2026-12-28 10:00 Bangkok -> 6h left is 04:00 (inside quiet hours).
+    const deadlineMs = parseBangkokTime("2026-12-28T10:00")!;
+    let clock = deadlineMs - 30 * HOUR_MS;
+    let allowNotify = true;
+
+    const delivered: { body: string; buckets: readonly string[] }[] = [];
+    const engine = new DisputeReminderEngine({
+      host: () => host,
+      notifier: {
+        async send(plan, words) {
+          if (!allowNotify) return false;
+          delivered.push({ body: words.body, buckets: plan.bucketsToMark });
+          return true;
+        },
+      },
+      now: () => clock,
+      getScope: () => ({ workspace: "ws-1", owner: true }),
+      onOpenCase: () => {},
+      onCasesUpdated: () => {},
+    });
+
+    // Initial "now" reminder at 30h left succeeds.
+    expect(await engine.checkOnce()).toBe(1);
+    expect(delivered).toHaveLength(1);
+
+    // Quiet hours start: at 04:00 (6h left), notifier returns false -> buckets must NOT be marked!
+    allowNotify = false;
+    clock = deadlineMs - 6 * HOUR_MS;
+    expect(await engine.checkOnce()).toBe(0);
+    expect(delivered).toHaveLength(1);
+    const duringQuiet = await host.list("ws-1", "owner");
+    expect(duringQuiet.cases[0].reminded.buckets).toEqual(["now"]);
+
+    // Quiet hours end at 08:00 (2h left): catch-up sends ONE coalesced reminder with true time left (2h).
+    allowNotify = true;
+    clock = deadlineMs - 2 * HOUR_MS;
+    expect(await engine.checkOnce()).toBe(1);
+    expect(delivered).toHaveLength(2);
+    expect(delivered[1].buckets).toEqual(["24h", "6h"]);
+    expect(delivered[1].body).toContain("2h");
+
+    // Next check does not repeat.
+    expect(await engine.checkOnce()).toBe(0);
+  });
+
+  it("serializes overlapping checks so concurrent ticks never double-send, and skips a case closed in flight", async () => {
+    const backing = await hostWithOwners(["ws-1"]);
+    const saved = await backing.save("ws-1", "owner", sampleInput());
+    const deadlineMs = parseBangkokTime("2026-12-28T10:00")!;
+    const clock = deadlineMs - 30 * HOUR_MS;
+
+    // 1. Overlapping checks 0ms apart with an async delay in list + notifier must send ONCE, never twice.
+    let sentCount = 0;
+    const delayedHost: DisputesHost = {
+      kind: "mock",
+      syncRoles: (...a) => backing.syncRoles(...a),
+      async list(ws, role) {
+        await new Promise((r) => setTimeout(r, 15));
+        return backing.list(ws, role);
+      },
+      save: (...a) => backing.save(...a),
+      markReminded: (...a) => backing.markReminded(...a),
+      delete: (...a) => backing.delete(...a),
+    };
+    const engine = new DisputeReminderEngine({
+      host: () => delayedHost,
+      notifier: {
+        async send() {
+          await new Promise((r) => setTimeout(r, 10));
+          sentCount += 1;
+          return true;
+        },
+      },
+      now: () => clock,
+      getScope: () => ({ workspace: "ws-1", owner: true }),
+      onOpenCase: () => {},
+      onCasesUpdated: () => {},
+    });
+
+    const [a, b] = await Promise.all([engine.checkOnce(), engine.checkOnce()]);
+    expect(a + b).toBe(1);
+    expect(sentCount).toBe(1);
+
+    // 2. Case closed as won while the first list() is in flight must NOT notify.
+    const saved2 = await backing.save("ws-1", "owner", sampleInput({ orderNumber: "SHP-CLOSING" }));
+    let listCalls = 0;
+    let releaseFirstList!: (v: DisputeListResult) => void;
+    const firstListPending = new Promise<DisputeListResult>((r) => {
+      releaseFirstList = r;
+    });
+    const staleHost: DisputesHost = {
+      kind: "mock",
+      syncRoles: (...a) => backing.syncRoles(...a),
+      list(ws, role) {
+        listCalls += 1;
+        if (listCalls === 1) return firstListPending;
+        return backing.list(ws, role);
+      },
+      save: (...a) => backing.save(...a),
+      markReminded: (...a) => backing.markReminded(...a),
+      delete: (...a) => backing.delete(...a),
+    };
+    const sentOnClosed: string[] = [];
+    const engine2 = new DisputeReminderEngine({
+      host: () => staleHost,
+      notifier: {
+        async send(plan) {
+          sentOnClosed.push(plan.caseId);
+          return true;
+        },
+      },
+      now: () => clock,
+      getScope: () => ({ workspace: "ws-1", owner: true }),
+      onOpenCase: () => {},
+      onCasesUpdated: () => {},
+    });
+
+    const snapshotBeforeClose = await backing.list("ws-1", "owner");
+    const checkPromise = engine2.checkOnce();
+    // Close the case while the first list is still pending.
+    await backing.save("ws-1", "owner", sampleInput({ id: saved2.id, orderNumber: "SHP-CLOSING", outcome: "won" }));
+    releaseFirstList(snapshotBeforeClose);
+    expect(await checkPromise).toBe(0);
+    expect(sentOnClosed).toEqual([]);
+    expect(saved.id).not.toBe(saved2.id);
+  });
+
   it("coalesces missed reminders when the computer was asleep into ONE reminder with the true time left, not a queue", async () => {
-    const host = new MockDisputesHost({});
+    const host = await hostWithOwners(["ws-1"]);
     await host.save("ws-1", "owner", sampleInput({ marketplace: "tiktok_shop", step: "tiktok_return_decision" }));
     const deadlineMs = parseBangkokTime("2026-12-28T10:00")!;
     let clock = deadlineMs - 36 * HOUR_MS; // 36h left
@@ -123,7 +264,7 @@ describe("dispute reminders and sleep-wake behavior", () => {
     expect(await engine.checkOnce()).toBe(1);
     expect(delivered).toHaveLength(1);
 
-    // Computer sleeps for 32 hours — wakes with only 4 hours left (slept through BOTH 24h and 6h thresholds!).
+    // Computer sleeps for 32 hours — wakes with only 4 hours left (slept through BOTH 24h and 6h thresholds).
     clock = deadlineMs - 4 * HOUR_MS;
     expect(await engine.checkOnce()).toBe(1);
     expect(delivered).toHaveLength(2);
@@ -137,7 +278,7 @@ describe("dispute reminders and sleep-wake behavior", () => {
   });
 
   it("shows one past-due reminder with true overdue time if the computer slept past the deadline", async () => {
-    const host = new MockDisputesHost({});
+    const host = await hostWithOwners(["ws-1"]);
     await host.save("ws-1", "owner", sampleInput({ marketplace: "lazada", step: "lazada_return_decision" }));
     const deadlineMs = parseBangkokTime("2026-12-28T10:00")!;
     let clock = deadlineMs - 30 * HOUR_MS;
@@ -168,10 +309,10 @@ describe("dispute reminders and sleep-wake behavior", () => {
   });
 
   it("resets reminders when a case's deadline is changed and skips unknown or closed cases", async () => {
-    const host = new MockDisputesHost({});
+    const host = await hostWithOwners(["ws-1"]);
     const saved = await host.save("ws-1", "owner", sampleInput());
     const d1 = parseBangkokTime("2026-12-28T10:00")!;
-    let clock = d1 - 2 * HOUR_MS;
+    const clock = d1 - 2 * HOUR_MS;
 
     const delivered: string[] = [];
     const engine = new DisputeReminderEngine({
@@ -193,7 +334,7 @@ describe("dispute reminders and sleep-wake behavior", () => {
     expect(await engine.checkOnce()).toBe(0);
 
     // Owner updates manual deadline to a new deadline d2 -> fresh reminder fires for d2.
-    await host.save("ws-1", "owner", sampleInput({ id: saved.id, manualDeadline: "2026-12-30T15:00" }));
+    await host.save("ws-1", "owner", sampleInput({ id: saved.id, manualDeadline: "2026-12-30 15:00" }));
     expect(await engine.checkOnce()).toBe(1);
     expect(delivered).toHaveLength(2);
     expect(delivered[1]).not.toBe(delivered[0]);
@@ -212,9 +353,9 @@ describe("dispute reminders and sleep-wake behavior", () => {
     expect(planCaseReminder(unknown, clock)).toBeNull();
   });
 
-  it("refuses helper sessions and isolates workspaces completely", async () => {
-    const host = new MockDisputesHost({});
-    await host.save("ws-a", "owner", sampleInput({ orderNumber: "ORD-A" }));
+  it("refuses helper and unknown workspaces, enforces strict shell parity, and isolates workspaces completely", async () => {
+    const host = await hostWithOwners(["ws-a", "ws-b"]);
+    const a = await host.save("ws-a", "owner", sampleInput({ orderNumber: "ORD-A" }));
     await host.save("ws-b", "owner", sampleInput({ orderNumber: "ORD-B" }));
 
     const listA = await host.list("ws-a", "owner");
@@ -222,9 +363,21 @@ describe("dispute reminders and sleep-wake behavior", () => {
     expect(listA.cases.map((c) => c.orderNumber)).toEqual(["ORD-A"]);
     expect(listB.cases.map((c) => c.orderNumber)).toEqual(["ORD-B"]);
 
+    // Unknown workspace refused fail-closed even when claiming owner.
+    await expect(host.list("ws-unknown", "owner")).rejects.toThrow("owner_only");
+    // Helper refused on every operation.
     await expect(host.list("ws-a", "helper")).rejects.toThrow("owner_only");
     await expect(host.save("ws-a", "helper", sampleInput())).rejects.toThrow("owner_only");
-    await expect(host.delete("ws-a", "helper", listA.cases[0].id)).rejects.toThrow("owner_only");
+    await expect(host.delete("ws-a", "helper", a.id)).rejects.toThrow("owner_only");
+
+    // Mock matches shell: 1,000 Thai chars and space-separated date pass; missing edit id returns not_found.
+    const thaiSaved = await host.save(
+      "ws-a",
+      "owner",
+      sampleInput({ orderNumber: "ORD-TH", notes: "ก".repeat(1000), manualDeadline: "2026-12-28 18:00" }),
+    );
+    expect(thaiSaved.manualDeadline).toBe("2026-12-28T18:00");
+    await expect(host.save("ws-a", "owner", sampleInput({ id: "dc-gone" }))).rejects.toThrow("not_found");
 
     // Reminder engine skips helper scope without reading or sending anything.
     const sendSpy = vi.fn(async () => true);

@@ -116,6 +116,8 @@ test("shows damaged file error without overwriting, renders markup as inert text
                 orderNumber: evil,
                 reason: "used_or_damaged",
                 requestAt: "2026-12-20T09:00",
+                noticeAt: null,
+                refundAt: null,
                 returnSentAt: "2026-12-20",
                 returnArrivedAt: null,
                 staffAskedAt: null,
@@ -129,7 +131,7 @@ test("shows damaged file error without overwriting, renders markup as inert text
                 updatedAt: "2026-12-20T02:00:00Z",
               },
             ],
-            damaged: [{ id: "dc-corrupt-1", code: "damaged_json" }],
+            damaged: [{ id: "dc-corrupt-1", code: "damaged_json", deletable: true }],
           },
         },
         roles: {},
@@ -176,4 +178,17 @@ test("shows damaged file error without overwriting, renders markup as inert text
   await expect(page.getByTestId("dispute-reminders-note")).toContainText("Asia/Bangkok");
   const thOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(thOverflow).toBeLessThanOrEqual(2);
+
+  // Opening a second window (secondary preview / new tab) must see zero canary text in DOM or web storage.
+  const second = await page.context().newPage();
+  await second.goto("/");
+  const secondDump = await second.evaluate(() => {
+    const ls = Object.keys(localStorage).map((k) => `${k}=${localStorage.getItem(k) ?? ""}`);
+    const ss = Object.keys(sessionStorage).map((k) => `${k}=${sessionStorage.getItem(k) ?? ""}`);
+    return `${document.body.innerText}\n${ls.join("\n")}\n${ss.join("\n")}`;
+  });
+  for (const canary of canaries) {
+    expect(secondDump).not.toContain(canary);
+  }
+  await second.close();
 });

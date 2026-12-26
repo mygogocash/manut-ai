@@ -47,6 +47,8 @@ export interface DisputeCase {
   orderNumber: string;
   reason: DisputeReason;
   requestAt: string | null;
+  noticeAt: string | null;
+  refundAt: string | null;
   returnSentAt: string | null;
   returnArrivedAt: string | null;
   staffAskedAt: string | null;
@@ -68,6 +70,8 @@ export interface DisputeCaseInput {
   orderNumber: string;
   reason: DisputeReason;
   requestAt: string | null;
+  noticeAt: string | null;
+  refundAt: string | null;
   returnSentAt: string | null;
   returnArrivedAt: string | null;
   staffAskedAt: string | null;
@@ -81,11 +85,13 @@ export interface DisputeCaseInput {
 export interface DamagedCase {
   id: string;
   code: string;
+  deletable: boolean;
 }
 
 export interface DisputeListResult {
   cases: DisputeCase[];
   damaged: DamagedCase[];
+  truncated?: boolean;
 }
 
 export type DisputeCallerRole = "owner" | "helper";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UI, accessibility, security, workspace-race, and canary tests for S4 DisputesSection (item 390).
+// UI, accessibility, security, draft-protection, helper-refusal, workspace-race, and canary tests for S4 DisputesSection (item 390).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -8,11 +8,12 @@ import { setLang } from "../i18n";
 import { getStore } from "../state/store";
 import { clearHalfDone } from "../app/signOutClear";
 import { parseBangkokTime } from "./deadlines";
-import { MockDisputesHost, setDisputesHostForTest, type DisputesHost } from "./host";
+import { MockDisputesHost, resetDisputeRoleSyncCache, resolveDisputeScope, setDisputesHostForTest, type DisputesHost } from "./host";
 import {
   DisputesSection,
   DisputesView,
   emptyDraft,
+  validateDraft,
   type DisputesViewProps,
 } from "./DisputesSection";
 import { DisputeReminderEngine } from "./reminders";
@@ -29,6 +30,8 @@ function sampleCase(id: string, over: Partial<DisputeCase> = {}): DisputeCase {
     orderNumber: `SHP-${id}`,
     reason: "wrong_item",
     requestAt: "2026-12-26T09:00",
+    noticeAt: null,
+    refundAt: null,
     returnSentAt: null,
     returnArrivedAt: "2026-12-26T10:00",
     staffAskedAt: null,
@@ -70,6 +73,13 @@ function viewProps(over: Partial<DisputesViewProps> = {}): DisputesViewProps {
   };
 }
 
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
@@ -101,7 +111,9 @@ afterEach(() => {
     container.remove();
     container = null;
   }
+  resetDisputeRoleSyncCache();
   setDisputesHostForTest(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -137,16 +149,52 @@ describe("DisputesView states and security", () => {
     const damagedHtml = renderToString(
       <DisputesView
         {...viewProps({
-          state: { kind: "ready", cases: [], damaged: [{ id: "dc-bad", code: "damaged_json" }] },
+          state: {
+            kind: "ready",
+            cases: [],
+            damaged: [
+              { id: "dc-bad", code: "damaged_json", deletable: true },
+              { id: "BAD_DIR", code: "bad_case_id", deletable: false },
+            ],
+            truncated: true,
+          },
         })}
       />,
     );
     expect(damagedHtml).toContain('data-testid="dispute-damaged-banner"');
-    expect(damagedHtml).toContain("dc-bad");
+    expect(damagedHtml).toContain('data-testid="dispute-truncated-banner"');
+    expect(damagedHtml).toContain('data-testid="dispute-damaged-delete"');
+    expect(damagedHtml).toContain('data-testid="dispute-damaged-manual"');
 
     const ownerOnlyHtml = renderToString(<DisputesView {...viewProps({ state: { kind: "owner_only" } })} />);
     expect(ownerOnlyHtml).toContain('data-testid="disputes-owner-only"');
     expect(ownerOnlyHtml).not.toContain('data-testid="dispute-new"');
+  });
+
+  it("ignores hidden step-only dates when validating, accepts space-separated dates, and supports 1,000 Thai chars", () => {
+    const draft = {
+      ...emptyDraft(),
+      marketplace: "shopee" as const,
+      step: "shopee_return_decision" as const,
+      orderNumber: "SHP-SPACE-1",
+      // Hidden step-only fields hold garbage from an earlier step selection — must NOT block saving.
+      returnSentAt: "not-a-date",
+      staffAskedAt: "bad-date",
+      noticeAt: "bad",
+      refundAt: "bad",
+      manualDeadline: "2026-12-28 18:00",
+      notes: "ก".repeat(1000),
+    };
+    const res = validateDraft(draft);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.input.manualDeadline).toBe("2026-12-28T18:00");
+      expect(res.input.returnSentAt).toBeNull();
+      expect(res.input.staffAskedAt).toBeNull();
+      expect(res.input.noticeAt).toBeNull();
+      expect(res.input.refundAt).toBeNull();
+      expect([...res.input.notes].length).toBe(1000);
+    }
   });
 
   it("renders markup and prompt-injection text strictly as inert text and has no buyer PII fields", () => {
@@ -174,14 +222,38 @@ describe("DisputesView states and security", () => {
     expect(formHtml).not.toMatch(/buyer[-_ ]?(name|phone|address)/i);
   });
 
-  it("supports full keyboard navigation, delete confirm Escape/focus return, and full deletion", async () => {
+  it("refuses helper sessions when real DisputesSection mounts and waits while connected ownership is loading", async () => {
     const host = new MockDisputesHost({});
+    // While connected shops are still loading, resolveDisputeScope stays pending instead of flashing owner_only.
+    expect(resolveDisputeScope({ list: [], current: null, loaded: false }, true).pending).toBe(true);
+
+    getStore().dispatch({
+      type: "shops",
+      list: [{ id: "ws-help", name: "Helped Team", owner: "Noi", role: "helper" }],
+      current: "ws-help",
+      left: [],
+    });
+
+    const el = mount(<DisputesSection host={host} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="disputes-owner-only"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="dispute-new"]')).toBeNull();
+    expect(host.control.calls).toEqual([]);
+  });
+
+  it("supports keyboard navigation, focus restoration on edit/damaged cancel, draft protection, and optimistic delete", async () => {
+    const host = new MockDisputesHost({});
+    await host.syncRoles([{ workspace: "local", role: "owner" }], true);
     const c1 = await host.save("local", "owner", {
       marketplace: "shopee",
       step: "shopee_return_decision",
       orderNumber: "SHP-1001",
       reason: "wrong_item",
       requestAt: "2026-12-26T09:00",
+      noticeAt: null,
+      refundAt: null,
       returnSentAt: null,
       returnArrivedAt: "2026-12-26T10:00",
       staffAskedAt: null,
@@ -196,6 +268,8 @@ describe("DisputesView states and security", () => {
       orderNumber: "LZD-2002",
       reason: "used_or_damaged",
       requestAt: "2026-12-26T09:00",
+      noticeAt: null,
+      refundAt: null,
       returnSentAt: null,
       returnArrivedAt: "2026-12-27T10:00",
       staffAskedAt: null,
@@ -204,10 +278,12 @@ describe("DisputesView states and security", () => {
       amountSatang: 80_000,
       notes: "Second",
     });
+    host.control.byWorkspace.local.damaged.push({ id: "dc-dmg", code: "damaged_json", deletable: true });
 
     getStore().dispatch({ type: "shops", list: [], current: null, left: [] });
     const el = mount(<DisputesSection host={host} />);
     await act(async () => {
+      await Promise.resolve();
       await Promise.resolve();
     });
 
@@ -227,33 +303,70 @@ describe("DisputesView states and security", () => {
     });
     expect(el.querySelector('[data-testid="dispute-detail"]')?.getAttribute("data-case-id")).toBe(c2.id);
 
-    // Click Delete -> alertdialog opens with focus on Keep button -> Escape cancels and restores focus to Delete.
+    // Start editing c2, type into notes, then click c1 -> draft must NOT be dropped; pending offer appears!
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-edit"]')!.click();
+    });
+    const notesEl = el.querySelector<HTMLTextAreaElement>('[data-testid="dispute-input-notes"]')!;
+    act(() => {
+      setInputValue(notesEl, "Half-typed seller notes");
+    });
+    act(() => {
+      rows[0].click();
+    });
+    expect(el.querySelector('[data-testid="dispute-draft-pending"]')).toBeTruthy();
+    expect(el.querySelector<HTMLTextAreaElement>('[data-testid="dispute-input-notes"]')?.value).toBe("Half-typed seller notes");
+
+    // Keep editing dismisses the offer and preserves the draft.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-draft-keep"]')!.click();
+    });
+    expect(el.querySelector('[data-testid="dispute-draft-pending"]')).toBeNull();
+    expect(el.querySelector<HTMLTextAreaElement>('[data-testid="dispute-input-notes"]')?.value).toBe("Half-typed seller notes");
+
+    // Cancel edit restores keyboard focus to the live Edit button on DisputeDetail.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-cancel"]')!.click();
+    });
+    expect(document.activeElement).toBe(el.querySelector<HTMLButtonElement>('[data-testid="dispute-edit"]'));
+
+    // Damaged row: clicking Delete -> Keep restores focus to that damaged row's Delete button.
+    const dmgDelBtn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-damaged-delete"]')!;
+    act(() => {
+      dmgDelBtn.click();
+    });
+    const dmgKeep = el.querySelector<HTMLButtonElement>('[data-testid="dispute-delete-no"]')!;
+    expect(document.activeElement).toBe(dmgKeep);
+    act(() => {
+      dmgKeep.click();
+    });
+    expect(document.activeElement).toBe(el.querySelector<HTMLButtonElement>('[data-testid="dispute-damaged-delete"]'));
+
+    // Click Delete on c2 -> alertdialog opens with Keep focused -> Escape restores focus to Delete.
     const deleteBtn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-delete"]')!;
     act(() => {
       deleteBtn.click();
     });
     const keepBtn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-delete-no"]')!;
-    expect(keepBtn).toBeTruthy();
     expect(document.activeElement).toBe(keepBtn);
-
     act(() => {
       keepBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(el.querySelector('[data-testid="dispute-delete-ask"]')).toBeNull();
     expect(document.activeElement).toBe(deleteBtn);
 
-    // Open Delete again and confirm -> case is deleted from host and UI.
+    // Confirm delete when follow-up reload fails -> deleted case is STILL removed locally!
     act(() => {
       deleteBtn.click();
     });
+    host.control.failNextRead = "io_failed";
     const confirmBtn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-delete-yes"]')!;
     await act(async () => {
       confirmBtn.click();
       await Promise.resolve();
+      await Promise.resolve();
     });
-    const remaining = await host.list("local", "owner");
-    expect(remaining.cases.map((c) => c.id)).toEqual([c1.id]);
     expect(el.querySelectorAll('[data-testid="dispute-row"]')).toHaveLength(1);
+    expect(el.textContent).not.toContain("LZD-2002");
   });
 
   it("drops a late read from workspace A after switching to workspace B", async () => {
@@ -302,6 +415,7 @@ describe("DisputesView states and security", () => {
         left: [],
       });
       await Promise.resolve();
+      await Promise.resolve();
     });
     expect(el.textContent).toContain("ORD-B-ONLY");
 
@@ -314,36 +428,62 @@ describe("DisputesView states and security", () => {
     expect(el.textContent).not.toContain("ORD-A-LEAK");
   });
 
-  it("canary check: typed buyer PII stays strictly inside the case record and never leaks to storage, notifications, or call logs", async () => {
+  it("canary check: real form typing, sign-out immediate wipe, sign-in reload, and zero leaks in storage/logs/notifications/IPC", async () => {
     const canaries = [
       "Somchai Canarybuyer",
       "089-555-0199",
       "99/4 Canary Lane, Nonthaburi 11000",
     ];
+    const consoleLogs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...a) => consoleLogs.push(a.map(String).join(" ")));
+    vi.spyOn(console, "warn").mockImplementation((...a) => consoleLogs.push(a.map(String).join(" ")));
+    vi.spyOn(console, "error").mockImplementation((...a) => consoleLogs.push(a.map(String).join(" ")));
+
     const host = new MockDisputesHost({});
-    getStore().dispatch({ type: "shops", list: [], current: null, left: [] });
+    setDisputesHostForTest(host);
+    getStore().dispatch({
+      type: "shops",
+      list: [{ id: "ws-owner", name: "Owner Team", owner: "Fon", role: "owner" }],
+      current: "ws-owner",
+      left: [],
+    });
+
     const el = mount(<DisputesSection host={host} />);
     await act(async () => {
       await Promise.resolve();
+      await Promise.resolve();
     });
 
-    // Create a case putting canary strings in orderNumber and notes.
-    await host.save("local", "owner", {
-      marketplace: "shopee",
-      step: "shopee_return_decision",
-      orderNumber: `ORD-${canaries[0]}-${canaries[1]}`,
-      reason: "wrong_item",
-      requestAt: "2026-12-26T09:00",
-      returnSentAt: null,
-      returnArrivedAt: "2026-12-26T10:00",
-      staffAskedAt: null,
-      manualDeadline: null,
-      outcome: "open",
-      amountSatang: 99_900,
-      notes: `${canaries[0]} | ${canaries[1]} | ${canaries[2]}`,
+    // Type canaries directly into the real form inputs and save.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-new"]')!.click();
     });
+    act(() => {
+      setInputValue(el.querySelector<HTMLInputElement>('[data-testid="dispute-input-order"]')!, `ORD-${canaries[0]}-${canaries[1]}`);
+      setInputValue(el.querySelector<HTMLInputElement>('[data-testid="dispute-input-return-arrived"]')!, "2026-12-26 10:00");
+      setInputValue(el.querySelector<HTMLTextAreaElement>('[data-testid="dispute-input-notes"]')!, canaries.join(" | "));
+    });
+    await act(async () => {
+      el.querySelector<HTMLFormElement>('[data-testid="dispute-form"]')!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.textContent).toContain(canaries[0]);
 
-    // Run reminder engine against this case and collect notification text.
+    // Open a second half-typed draft with a distinct canary before signing out.
+    const draftCanary = "DraftOnlyPhone-081-555-0177";
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-new"]')!.click();
+    });
+    act(() => {
+      setInputValue(el.querySelector<HTMLInputElement>('[data-testid="dispute-input-order"]')!, draftCanary);
+    });
+    expect(el.querySelector<HTMLInputElement>('[data-testid="dispute-input-order"]')?.value).toBe(draftCanary);
+
+    // Run reminder engine against this workspace and capture notification text.
     const notifTexts: string[] = [];
     const engine = new DisputeReminderEngine({
       host: () => host,
@@ -354,35 +494,63 @@ describe("DisputesView states and security", () => {
         },
       },
       now: () => NOW,
-      getScope: () => ({ workspace: "local", owner: true }),
+      getScope: () => ({ workspace: "ws-owner", owner: true }),
       onOpenCase: () => {},
       onCasesUpdated: () => {},
     });
     await engine.checkOnce();
 
-    // Sign out clears session state cleanly.
+    // Deliberate sign-out MUST wipe the case list AND the half-typed draft from the DOM IMMEDIATELY
+    // (before shops even clears!) and clear the shell role gate.
     await act(async () => {
       clearHalfDone(getStore());
       await Promise.resolve();
     });
+    expect(el.querySelector('[data-testid="disputes-section"]')?.getAttribute("data-state")).toBe("signed_out");
+    expect(el.textContent).not.toContain(canaries[0]);
+    expect(el.textContent).not.toContain(canaries[1]);
+    expect(el.textContent).not.toContain(draftCanary);
+    expect(el.querySelector('[data-testid="dispute-input-order"]')).toBeNull();
+    expect(host.control.roles).toEqual({});
 
-    // Search localStorage, sessionStorage, notifications, and IPC call metadata for any canary.
+    // Sign back in (simulate clearing shops then signing into the owned workspace again).
+    await act(async () => {
+      getStore().dispatch({ type: "shops", list: [], current: null, left: [] });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      getStore().dispatch({
+        type: "shops",
+        list: [{ id: "ws-owner", name: "Owner Team", owner: "Fon", role: "owner" }],
+        current: "ws-owner",
+        left: [],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Saved case reloads cleanly while the discarded draft canary is permanently gone.
+    expect(el.textContent).toContain(canaries[0]);
+    expect(el.textContent).not.toContain(draftCanary);
+
+    // Search localStorage, sessionStorage, notifications, console output, and IPC call metadata for any canary.
     const storageDump = [
       ...Object.keys(localStorage).map((k) => `${k}=${localStorage.getItem(k) ?? ""}`),
       ...Object.keys(sessionStorage).map((k) => `${k}=${sessionStorage.getItem(k) ?? ""}`),
     ].join("\n");
     const notifDump = notifTexts.join("\n");
     const callDump = JSON.stringify(host.control.calls);
+    const logDump = consoleLogs.join("\n");
 
-    for (const canary of canaries) {
+    for (const canary of [...canaries, draftCanary]) {
       expect(storageDump).not.toContain(canary);
       expect(notifDump).not.toContain(canary);
       expect(callDump).not.toContain(canary);
+      expect(logDump).not.toContain(canary);
     }
 
-    // Confirm the case itself still holds its typed text inside the workspace record only.
-    const listed = await host.list("local", "owner");
+    // Confirm the saved case record holds only the saved typed text, never the discarded draft.
+    const listed = await host.list("ws-owner", "owner");
+    expect(listed.cases).toHaveLength(1);
     expect(listed.cases[0].notes).toContain(canaries[2]);
-    expect(el).toBeTruthy();
   });
 });

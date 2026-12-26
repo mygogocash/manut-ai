@@ -2,8 +2,10 @@
 //
 // Shows a list of cases sorted with the nearest deadline first and one case (or create/edit form) open beside it.
 // Enforces owner-only access (helper sessions see an explicit owner-only notice and never read local files),
-// renders every user-entered or file-read value strictly as text (never HTML), makes zero network requests,
-// stores nothing in page storage, and never overwrites a damaged case file.
+// waits for workspace ownership to load before showing owner-only, clears all cases and drafts immediately on
+// deliberate sign-out without re-reading disk, protects open drafts from accidental dismissal, renders every
+// user-entered or file-read value strictly as text (never HTML), makes zero network requests, stores nothing in
+// page storage, and never overwrites a damaged case file.
 import { Banner, Button, Tag } from "@manut/ui-kit";
 import { plainBaht } from "@manut/format";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -18,7 +20,9 @@ import {
   formatBangkokDateTime,
   formatDisputeAmount,
   MARKETPLACE_NAME,
-  parseBangkokTime,
+  MAX_NOTES_CHARS,
+  MAX_ORDER_NUMBER_CHARS,
+  normalizeBangkokInput,
   parseDisputeAmountSatang,
   ruleForStep,
   sortDisputeCases,
@@ -26,12 +30,13 @@ import {
   type DisputeUrgency,
   type EffectiveDeadline,
 } from "./deadlines";
-import { getDisputesHost, resolveDisputeScope, type DisputesHost } from "./host";
+import { getDisputesHost, resolveDisputeScope, syncDisputeRoles, type DisputesHost } from "./host";
 import {
   consumeNotificationCaseSelection,
   formatDurationText,
   onDisputeDataChanged,
   onDisputeSelectionRequest,
+  onDisputeSignOut,
   triggerDisputeReminderCheck,
 } from "./reminders";
 import {
@@ -49,10 +54,11 @@ import {
 import "./disputes.css";
 
 export type DisputesLoadState =
+  | { kind: "signed_out" }
   | { kind: "owner_only" }
   | { kind: "loading" }
   | { kind: "failed"; code: string }
-  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[] };
+  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean };
 
 export interface DisputeFormDraft {
   id?: string;
@@ -61,6 +67,8 @@ export interface DisputeFormDraft {
   orderNumber: string;
   reason: DisputeReason;
   requestAt: string;
+  noticeAt: string;
+  refundAt: string;
   returnSentAt: string;
   returnArrivedAt: string;
   staffAskedAt: string;
@@ -76,10 +84,16 @@ export interface DeleteConfirmTarget {
   damaged: boolean;
 }
 
+export interface PendingCaseOpen {
+  id: string;
+  orderNumber: string;
+}
+
 export interface DisputesViewProps {
   state: DisputesLoadState;
   selectedId: string | null;
   editing: DisputeFormDraft | null;
+  pendingOpen?: PendingCaseOpen | null;
   formError: string | null;
   busy: boolean;
   notice: string | null;
@@ -92,6 +106,8 @@ export interface DisputesViewProps {
   onChangeDraft: (patch: Partial<DisputeFormDraft>) => void;
   onSubmitForm: () => void;
   onCancelForm: () => void;
+  onConfirmSwitchDraft?: () => void;
+  onDismissSwitchDraft?: () => void;
   onAskDelete: (target: DeleteConfirmTarget) => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
@@ -107,6 +123,8 @@ export function emptyDraft(): DisputeFormDraft {
     orderNumber: "",
     reason: "wrong_item",
     requestAt: "",
+    noticeAt: "",
+    refundAt: "",
     returnSentAt: "",
     returnArrivedAt: "",
     staffAskedAt: "",
@@ -125,6 +143,8 @@ export function draftFromCase(c: DisputeCase): DisputeFormDraft {
     orderNumber: c.orderNumber,
     reason: c.reason,
     requestAt: c.requestAt ?? "",
+    noticeAt: c.noticeAt ?? "",
+    refundAt: c.refundAt ?? "",
     returnSentAt: c.returnSentAt ?? "",
     returnArrivedAt: c.returnArrivedAt ?? "",
     staffAskedAt: c.staffAskedAt ?? "",
@@ -135,23 +155,43 @@ export function draftFromCase(c: DisputeCase): DisputeFormDraft {
   };
 }
 
-/** Validate a form draft into a `DisputeCaseInput` or a localized error message. */
+/** Validate a form draft into a `DisputeCaseInput` or a localized error message. Only visible step-specific date
+ *  fields are validated and persisted so an invisible field from an earlier step never blocks saving. */
 export function validateDraft(draft: DisputeFormDraft): { ok: true; input: DisputeCaseInput } | { ok: false; error: string } {
   const orderNumber = draft.orderNumber.trim();
   if (!orderNumber) return { ok: false, error: t("dispute.err.orderRequired") };
+  if ([...orderNumber].length > MAX_ORDER_NUMBER_CHARS) {
+    return { ok: false, error: t("dispute.err.orderTooLong") };
+  }
+  const notes = draft.notes.trim();
+  if ([...notes].length > MAX_NOTES_CHARS) {
+    return { ok: false, error: t("dispute.err.notesTooLong") };
+  }
 
-  const optionalDate = (raw: string): { ok: true; value: string | null } | { ok: false } => {
+  const optionalDate = (raw: string, visible: boolean): { ok: true; value: string | null } | { ok: false } => {
+    if (!visible) return { ok: true, value: null };
     const trimmed = raw.trim();
     if (!trimmed) return { ok: true, value: null };
-    return parseBangkokTime(trimmed) === null ? { ok: false } : { ok: true, value: trimmed };
+    const normalized = normalizeBangkokInput(trimmed);
+    return normalized === null ? { ok: false } : { ok: true, value: normalized };
   };
 
-  const requestAt = optionalDate(draft.requestAt);
-  const returnSentAt = optionalDate(draft.returnSentAt);
-  const returnArrivedAt = optionalDate(draft.returnArrivedAt);
-  const staffAskedAt = optionalDate(draft.staffAskedAt);
-  const manualDeadline = optionalDate(draft.manualDeadline);
-  if (!requestAt.ok || !returnSentAt.ok || !returnArrivedAt.ok || !staffAskedAt.ok || !manualDeadline.ok) {
+  const requestAt = optionalDate(draft.requestAt, true);
+  const noticeAt = optionalDate(draft.noticeAt, draft.step === "shopee_return_never_came");
+  const refundAt = optionalDate(draft.refundAt, draft.step === "tiktok_appeal_early_refund");
+  const returnSentAt = optionalDate(draft.returnSentAt, draft.step === "shopee_return_other_carrier");
+  const returnArrivedAt = optionalDate(draft.returnArrivedAt, true);
+  const staffAskedAt = optionalDate(draft.staffAskedAt, draft.step === "lazada_add_evidence");
+  const manualDeadline = optionalDate(draft.manualDeadline, true);
+  if (
+    !requestAt.ok ||
+    !noticeAt.ok ||
+    !refundAt.ok ||
+    !returnSentAt.ok ||
+    !returnArrivedAt.ok ||
+    !staffAskedAt.ok ||
+    !manualDeadline.ok
+  ) {
     return { ok: false, error: t("dispute.err.badDate") };
   }
 
@@ -169,13 +209,15 @@ export function validateDraft(draft: DisputeFormDraft): { ok: true; input: Dispu
       orderNumber,
       reason: draft.reason,
       requestAt: requestAt.value,
+      noticeAt: noticeAt.value,
+      refundAt: refundAt.value,
       returnSentAt: returnSentAt.value,
       returnArrivedAt: returnArrivedAt.value,
       staffAskedAt: staffAskedAt.value,
       manualDeadline: manualDeadline.value,
       outcome: draft.outcome,
       amountSatang,
-      notes: draft.notes.trim(),
+      notes,
     },
   };
 }
@@ -279,18 +321,24 @@ function DeleteConfirmDialog({
 
 function DisputeForm({
   draft,
+  pendingOpen,
   error,
   busy,
   onChange,
   onSubmit,
   onCancel,
+  onConfirmSwitchDraft,
+  onDismissSwitchDraft,
 }: {
   draft: DisputeFormDraft;
+  pendingOpen?: PendingCaseOpen | null;
   error: string | null;
   busy: boolean;
   onChange: (patch: Partial<DisputeFormDraft>) => void;
   onSubmit: () => void;
   onCancel: () => void;
+  onConfirmSwitchDraft?: () => void;
+  onDismissSwitchDraft?: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const orderRef = useRef<HTMLInputElement>(null);
@@ -316,6 +364,32 @@ function DisputeForm({
       <div className="dispute-card-top">
         <h3 className="dispute-card-title">{draft.id ? t("dispute.editTitle") : t("dispute.createTitle")}</h3>
       </div>
+
+      {pendingOpen && (
+        <div className="art-ask" role="status" data-testid="dispute-draft-pending">
+          <p className="art-warn">{t("dispute.draftPending", { order: pendingOpen.orderNumber })}</p>
+          <div className="art-btns">
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={busy}
+              onClick={onConfirmSwitchDraft}
+              data-testid="dispute-draft-switch"
+            >
+              {t("dispute.draftSwitch")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={onDismissSwitchDraft}
+              data-testid="dispute-draft-keep"
+            >
+              {t("dispute.draftKeep")}
+            </button>
+          </div>
+        </div>
+      )}
 
       <p className="dispute-note" data-testid="dispute-privacy-hint">
         {t("dispute.privacyHint")}
@@ -372,7 +446,7 @@ function DisputeForm({
               value={draft.orderNumber}
               disabled={busy}
               placeholder={t("dispute.field.orderPlaceholder")}
-              maxLength={120}
+              maxLength={MAX_ORDER_NUMBER_CHARS}
               data-testid="dispute-input-order"
               onChange={(e) => onChange({ orderNumber: e.target.value })}
             />
@@ -446,6 +520,36 @@ function DisputeForm({
           </div>
         </div>
 
+        {draft.step === "shopee_return_never_came" && (
+          <div className="dispute-field">
+            <label htmlFor="dispute-notice-at">{t("dispute.field.noticeAt")}</label>
+            <input
+              id="dispute-notice-at"
+              type="text"
+              value={draft.noticeAt}
+              disabled={busy}
+              placeholder="2026-12-20T11:15"
+              data-testid="dispute-input-notice-at"
+              onChange={(e) => onChange({ noticeAt: e.target.value })}
+            />
+          </div>
+        )}
+
+        {draft.step === "tiktok_appeal_early_refund" && (
+          <div className="dispute-field">
+            <label htmlFor="dispute-refund-at">{t("dispute.field.refundAt")}</label>
+            <input
+              id="dispute-refund-at"
+              type="text"
+              value={draft.refundAt}
+              disabled={busy}
+              placeholder="2026-12-24T08:00"
+              data-testid="dispute-input-refund-at"
+              onChange={(e) => onChange({ refundAt: e.target.value })}
+            />
+          </div>
+        )}
+
         {draft.step === "shopee_return_other_carrier" && (
           <div className="dispute-field">
             <label htmlFor="dispute-return-sent">{t("dispute.field.returnSentAt")}</label>
@@ -483,7 +587,7 @@ function DisputeForm({
             type="text"
             value={draft.manualDeadline}
             disabled={busy}
-            placeholder="2026-12-28T18:00"
+            placeholder="2026-12-28 18:00"
             data-testid="dispute-input-manual-deadline"
             onChange={(e) => onChange({ manualDeadline: e.target.value })}
           />
@@ -529,7 +633,7 @@ function DisputeForm({
             id="dispute-notes"
             value={draft.notes}
             disabled={busy}
-            maxLength={1000}
+            maxLength={MAX_NOTES_CHARS}
             placeholder={t("dispute.field.notesPlaceholder")}
             data-testid="dispute-input-notes"
             onChange={(e) => onChange({ notes: e.target.value })}
@@ -656,6 +760,18 @@ function DisputeDetail({
             <dd>{item.requestAt}</dd>
           </>
         )}
+        {item.noticeAt && (
+          <>
+            <dt>{t("dispute.detail.noticeAt")}</dt>
+            <dd>{item.noticeAt}</dd>
+          </>
+        )}
+        {item.refundAt && (
+          <>
+            <dt>{t("dispute.detail.refundAt")}</dt>
+            <dd>{item.refundAt}</dd>
+          </>
+        )}
         {item.returnSentAt && (
           <>
             <dt>{t("dispute.detail.returnSentAt")}</dt>
@@ -761,6 +877,18 @@ export function DisputesView(p: DisputesViewProps) {
     rowRefs.current.get(sorted[next].id)?.focus();
   };
 
+  if (p.state.kind === "signed_out") {
+    return (
+      <section className="dispute-sec" aria-labelledby={headingId} data-testid="disputes-section" data-state="signed_out">
+        <div className="dispute-head">
+          <div className="band" id={headingId}>
+            {t("dispute.heading")}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   if (p.state.kind === "owner_only") {
     return (
       <section className="dispute-sec" aria-labelledby={headingId} data-testid="disputes-section" data-state="owner_only">
@@ -837,6 +965,12 @@ export function DisputesView(p: DisputesViewProps) {
         </Banner>
       )}
 
+      {p.state.kind === "ready" && p.state.truncated && (
+        <Banner tone="warn" testId="dispute-truncated-banner">
+          {t("dispute.truncatedBanner")}
+        </Banner>
+      )}
+
       {p.state.kind === "ready" && p.state.damaged.length > 0 && (
         <div className="dispute-col" data-testid="dispute-damaged-section">
           <Banner tone="bad" testId="dispute-damaged-banner">
@@ -848,7 +982,11 @@ export function DisputesView(p: DisputesViewProps) {
               return (
                 <li key={d.id} className="dispute-damaged-row" data-testid="dispute-damaged-row" data-case-id={d.id}>
                   <span>{t("dispute.damagedItem", { id: d.id, code: d.code })}</span>
-                  {!askingThis && (
+                  {d.deletable === false ? (
+                    <span className="dispute-sub" data-testid="dispute-damaged-manual">
+                      {t("dispute.damagedNotDeletable")}
+                    </span>
+                  ) : !askingThis ? (
                     <button
                       type="button"
                       className="btn ghost"
@@ -858,7 +996,7 @@ export function DisputesView(p: DisputesViewProps) {
                     >
                       {t("dispute.delete")}
                     </button>
-                  )}
+                  ) : null}
                   {askingThis && p.confirmDelete && (
                     <DeleteConfirmDialog
                       target={p.confirmDelete}
@@ -931,11 +1069,14 @@ export function DisputesView(p: DisputesViewProps) {
           {p.editing !== null ? (
             <DisputeForm
               draft={p.editing}
+              pendingOpen={p.pendingOpen}
               error={p.formError}
               busy={p.busy}
               onChange={p.onChangeDraft}
               onSubmit={p.onSubmitForm}
               onCancel={p.onCancelForm}
+              onConfirmSwitchDraft={p.onConfirmSwitchDraft}
+              onDismissSwitchDraft={p.onDismissSwitchDraft}
             />
           ) : selected !== null ? (
             <DisputeDetail
@@ -975,10 +1116,11 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   const scope = resolveDisputeScope(storeState.shops, connected);
 
   const [loadState, setLoadState] = useState<DisputesLoadState>(() =>
-    scope.owner ? { kind: "loading" } : { kind: "owner_only" },
+    scope.pending || scope.owner ? { kind: "loading" } : { kind: "owner_only" },
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DisputeFormDraft | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<PendingCaseOpen | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -990,16 +1132,22 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   const scopeGen = useRef(0);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const formOpenerRef = useRef<HTMLElement | null>(null);
+  const shopsRef = useRef(storeState.shops);
+  shopsRef.current = storeState.shops;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const loadStateRef = useRef(loadState);
+  loadStateRef.current = loadState;
+  const restoreFocusSelector = useRef<string | null>(null);
 
-  // Keep the shell's workspace role gate in sync with the active shop list.
+  // Restore keyboard focus right after React commits the re-mounted detail or damaged-row button.
   useEffect(() => {
-    const entries: { workspace: string; role: "owner" | "helper" }[] = storeState.shops.list.map((s) => ({
-      workspace: s.id,
-      role: s.role === "owner" ? "owner" : "helper",
-    }));
-    void host.syncRoles(entries, true);
-  }, [host, storeState.shops.list]);
+    const sel = restoreFocusSelector.current;
+    if (!sel) return;
+    restoreFocusSelector.current = null;
+    const target = document.querySelector<HTMLElement>(sel);
+    focusIfLost(target ?? document.querySelector<HTMLElement>('[data-testid="dispute-new"]'));
+  }, [editing, confirmDelete]);
 
   // Refresh the countdown display every minute while mounted.
   useEffect(() => {
@@ -1009,6 +1157,10 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
 
   const load = useCallback(async () => {
     const cur = scopeRef.current;
+    if (cur.pending) {
+      setLoadState({ kind: "loading" });
+      return;
+    }
     if (!cur.owner) {
       setLoadState({ kind: "owner_only" });
       return;
@@ -1017,17 +1169,25 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     const gen = ++loadGen.current;
     const ws = cur.workspace;
     try {
+      await syncDisputeRoles(host, shopsRef.current, connected);
+      if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       const res = await host.list(ws, "owner");
       if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
-      setLoadState({ kind: "ready", cases: res.cases, damaged: res.damaged });
+      setLoadState({ kind: "ready", cases: res.cases, damaged: res.damaged, truncated: res.truncated });
       setNowMs(Date.now());
-      const fromNotif = consumeNotificationCaseSelection();
-      if (fromNotif && res.cases.some((c) => c.id === fromNotif)) {
-        setSelectedId(fromNotif);
-        setEditing(null);
-      } else {
-        setSelectedId((prev) => (prev && res.cases.some((c) => c.id === prev) ? prev : null));
+      const fromNotif = consumeNotificationCaseSelection(ws);
+      if (fromNotif) {
+        const target = res.cases.find((c) => c.id === fromNotif);
+        if (target) {
+          if (editingRef.current !== null) {
+            setPendingOpen({ id: target.id, orderNumber: target.orderNumber });
+          } else {
+            setSelectedId(target.id);
+          }
+          return;
+        }
       }
+      setSelectedId((prev) => (prev && res.cases.some((c) => c.id === prev) ? prev : null));
     } catch (e) {
       if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       const code = e instanceof Error ? e.message : "io_failed";
@@ -1045,62 +1205,83 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
         return { kind: "failed", code };
       });
     }
-  }, [host]);
+  }, [host, connected]);
 
-  // Reset transient state and reload whenever workspace or ownership changes.
+  // Keep the shell's workspace role gate in sync and reload whenever workspace, ownership, or shops list changes.
+  useEffect(() => {
+    void syncDisputeRoles(host, storeState.shops, connected);
+  }, [host, storeState.shops, connected]);
+
   useEffect(() => {
     scopeGen.current += 1;
     loadGen.current += 1;
     setSelectedId(null);
     setEditing(null);
+    setPendingOpen(null);
     setFormError(null);
     setConfirmDelete(null);
     setNotice(null);
     setError(null);
     setBusy(false);
+    if (scope.pending) {
+      setLoadState({ kind: "loading" });
+      return;
+    }
     if (!scope.owner) {
       setLoadState({ kind: "owner_only" });
       return;
     }
     setLoadState({ kind: "loading" });
     void load();
-  }, [scope.workspace, scope.owner, load]);
+  }, [scope.workspace, scope.owner, scope.pending, load]);
 
-  // React to notification clicks and sign-out / reminder data updates.
+  // React to notification clicks, reminder data updates, and deliberate sign-out.
   useEffect(() => {
     const offSelect = onDisputeSelectionRequest(() => {
-      const target = consumeNotificationCaseSelection();
-      if (target) {
-        setEditing(null);
-        setSelectedId(target);
+      const ws = scopeRef.current.workspace;
+      if (!scopeRef.current.owner || scopeRef.current.pending) return;
+      const targetId = consumeNotificationCaseSelection(ws);
+      if (!targetId) return;
+      const ready = loadStateRef.current.kind === "ready" ? loadStateRef.current : null;
+      const target = ready?.cases.find((c) => c.id === targetId);
+      if (editingRef.current !== null) {
+        // Keep the half-typed draft intact and offer to open the case instead.
+        setPendingOpen({ id: targetId, orderNumber: target?.orderNumber ?? targetId });
+      } else {
+        setSelectedId(targetId);
       }
     });
     const offData = onDisputeDataChanged(() => {
-      if (!scopeRef.current.owner) return;
+      if (!scopeRef.current.owner || scopeRef.current.pending) return;
       void load();
+    });
+    const offSignOut = onDisputeSignOut(() => {
+      // Immediately clear every case, damaged item, and typed draft from memory/DOM without re-reading disk.
+      scopeGen.current += 1;
+      loadGen.current += 1;
+      setSelectedId(null);
+      setEditing(null);
+      setPendingOpen(null);
+      setFormError(null);
+      setConfirmDelete(null);
+      setNotice(null);
+      setError(null);
+      setBusy(false);
+      setLoadState({ kind: "signed_out" });
     });
     return () => {
       scopeGen.current += 1;
       loadGen.current += 1;
       offSelect();
       offData();
+      offSignOut();
     };
   }, [load]);
 
-  const restoreFormOpener = () => {
-    const el = formOpenerRef.current;
-    formOpenerRef.current = null;
-    if (el && el.isConnected) {
-      requestAnimationFrame(() => {
-        focusIfLost(el);
-      });
-    }
-  };
-
   const handleStartNew = () => {
-    if (!scopeRef.current.owner || busy) return;
-    formOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!scopeRef.current.owner || scopeRef.current.pending || busy) return;
     setConfirmDelete(null);
+    setPendingOpen(null);
     setFormError(null);
     setError(null);
     setNotice(null);
@@ -1108,9 +1289,9 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   };
 
   const handleStartEdit = (item: DisputeCase) => {
-    if (!scopeRef.current.owner || busy) return;
-    formOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!scopeRef.current.owner || scopeRef.current.pending || busy) return;
     setConfirmDelete(null);
+    setPendingOpen(null);
     setFormError(null);
     setError(null);
     setNotice(null);
@@ -1118,15 +1299,30 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   };
 
   const handleCancelForm = () => {
+    restoreFocusSelector.current = editing?.id ? '[data-testid="dispute-edit"]' : '[data-testid="dispute-new"]';
     setEditing(null);
+    setPendingOpen(null);
     setFormError(null);
-    restoreFormOpener();
+  };
+
+  const handleSelectRow = (id: string | null) => {
+    if (id !== null && editing !== null) {
+      const ready = loadState.kind === "ready" ? loadState : null;
+      const target = ready?.cases.find((c) => c.id === id);
+      setPendingOpen({ id, orderNumber: target?.orderNumber ?? id });
+      return;
+    }
+    setEditing(null);
+    setPendingOpen(null);
+    setFormError(null);
+    setConfirmDelete(null);
+    setSelectedId(id);
   };
 
   const handleSubmitForm = async () => {
     if (!editing || busy) return;
     const cur = scopeRef.current;
-    if (!cur.owner) {
+    if (!cur.owner || cur.pending) {
       setFormError(t("dispute.err.ownerOnly"));
       return;
     }
@@ -1142,9 +1338,12 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     setError(null);
     setNotice(null);
     try {
+      await syncDisputeRoles(host, shopsRef.current, connected);
+      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       const saved = await host.save(ws, "owner", validated.input);
       if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       setEditing(null);
+      setPendingOpen(null);
       setSelectedId(saved.id);
       setNotice(t("dispute.saved"));
       await load();
@@ -1166,7 +1365,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   const handleConfirmDelete = async () => {
     if (!confirmDelete || busy) return;
     const cur = scopeRef.current;
-    if (!cur.owner) {
+    if (!cur.owner || cur.pending) {
       setError(t("dispute.err.ownerOnly"));
       return;
     }
@@ -1177,8 +1376,20 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     setError(null);
     setNotice(null);
     try {
+      await syncDisputeRoles(host, shopsRef.current, connected);
+      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       await host.delete(ws, "owner", targetId);
       if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      // Remove the deleted entry locally first so a subsequent read failure never leaves a deleted case visible.
+      setLoadState((prev) =>
+        prev.kind === "ready"
+          ? {
+              ...prev,
+              cases: prev.cases.filter((c) => c.id !== targetId),
+              damaged: prev.damaged.filter((d) => d.id !== targetId),
+            }
+          : prev,
+      );
       setConfirmDelete(null);
       setSelectedId((prev) => (prev === targetId ? null : prev));
       setNotice(t("dispute.deleted"));
@@ -1192,9 +1403,19 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(t("dispute.err.deleteFailed", { code }));
+      // Re-read after a failed delete so the screen reflects the true disk state.
+      void load();
     } finally {
       if (gen === scopeGen.current) setBusy(false);
     }
+  };
+
+  const handleCancelDelete = () => {
+    const prev = confirmDelete;
+    if (prev?.damaged) {
+      restoreFocusSelector.current = `[data-testid="dispute-damaged-row"][data-case-id="${CSS.escape(prev.id)}"] [data-testid="dispute-damaged-delete"]`;
+    }
+    setConfirmDelete(null);
   };
 
   return (
@@ -1202,30 +1423,36 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       state={loadState}
       selectedId={selectedId}
       editing={editing}
+      pendingOpen={pendingOpen}
       formError={formError}
       busy={busy}
       notice={notice}
       error={error}
       confirmDelete={confirmDelete}
       nowMs={nowMs}
-      onSelect={(id) => {
-        setEditing(null);
-        setFormError(null);
-        setConfirmDelete(null);
-        setSelectedId(id);
-      }}
+      onSelect={handleSelectRow}
       onStartNew={handleStartNew}
       onStartEdit={handleStartEdit}
       onChangeDraft={(patch) => setEditing((prev) => (prev ? { ...prev, ...patch } : prev))}
       onSubmitForm={() => void handleSubmitForm()}
       onCancelForm={handleCancelForm}
+      onConfirmSwitchDraft={() => {
+        if (!pendingOpen) return;
+        const targetId = pendingOpen.id;
+        setEditing(null);
+        setPendingOpen(null);
+        setFormError(null);
+        setConfirmDelete(null);
+        setSelectedId(targetId);
+      }}
+      onDismissSwitchDraft={() => setPendingOpen(null)}
       onAskDelete={(target) => {
         setError(null);
         setNotice(null);
         setConfirmDelete(target);
       }}
       onConfirmDelete={() => void handleConfirmDelete()}
-      onCancelDelete={() => setConfirmDelete(null)}
+      onCancelDelete={handleCancelDelete}
       onRetry={() => {
         setError(null);
         setLoadState({ kind: "loading" });

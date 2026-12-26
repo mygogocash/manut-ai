@@ -1,5 +1,5 @@
-// Unit tests for S4 marketplace deadline rules, Asia/Bangkok clock arithmetic, and integer satang amounts (item 390).
-import { describe, expect, it } from "vitest";
+// Unit tests for S4 marketplace deadline rules, Asia/Bangkok clock arithmetic, timezone independence, and integer satang amounts (item 390).
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addCalendarDaysBangkok,
   addWorkingHoursBangkok,
@@ -9,6 +9,7 @@ import {
   formatBangkokDateTime,
   formatDisputeAmount,
   MARKETPLACE_NAME,
+  normalizeBangkokInput,
   parseBangkokTime,
   parseDisputeAmountSatang,
   ruleForStep,
@@ -23,6 +24,8 @@ function baseFields(step: DisputeStep, over: Partial<CaseDeadlineFields> = {}): 
     marketplace: rule.marketplace,
     step,
     requestAt: null,
+    noticeAt: null,
+    refundAt: null,
     returnSentAt: null,
     returnArrivedAt: null,
     staffAskedAt: null,
@@ -40,6 +43,8 @@ function makeCase(id: string, over: Partial<DisputeCase> = {}): DisputeCase {
     orderNumber: `ORD-${id}`,
     reason: "wrong_item",
     requestAt: "2026-12-26T09:00",
+    noticeAt: null,
+    refundAt: null,
     returnSentAt: null,
     returnArrivedAt: "2026-12-26T10:00",
     staffAskedAt: null,
@@ -54,6 +59,10 @@ function makeCase(id: string, over: Partial<DisputeCase> = {}): DisputeCase {
     ...over,
   };
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("deadline rules table (all rows)", () => {
   it("covers every step with source URL and checked date", () => {
@@ -75,7 +84,7 @@ describe("deadline rules table (all rows)", () => {
     const unknown = computeDeadline(baseFields("shopee_answer_request", { requestAt: "2026-12-26T09:00" }));
     expect(unknown.kind).toBe("unknown");
     const typed = computeDeadline(
-      baseFields("shopee_answer_request", { requestAt: "2026-12-26T09:00", manualDeadline: "2026-12-27T18:00" }),
+      baseFields("shopee_answer_request", { requestAt: "2026-12-26T09:00", manualDeadline: "2026-12-27 18:00" }),
     );
     expect(typed.kind).toBe("known");
     if (typed.kind === "known") {
@@ -102,8 +111,20 @@ describe("deadline rules table (all rows)", () => {
     }
   });
 
-  it("Shopee: return never came is 7 days from notice", () => {
-    const eff = computeDeadline(baseFields("shopee_return_never_came", { requestAt: "2026-12-20T11:15" }));
+  it("Shopee: return never came is 7 days from Shopee's notice (not requestAt)", () => {
+    // Request date alone must NOT be used as the notice date.
+    const withoutNotice = computeDeadline(baseFields("shopee_return_never_came", { requestAt: "2026-12-18T09:00" }));
+    expect(withoutNotice.kind).toBe("unknown");
+    if (withoutNotice.kind === "unknown") {
+      expect(withoutNotice.missingAnchor).toBe("noticeAt");
+    }
+
+    const eff = computeDeadline(
+      baseFields("shopee_return_never_came", {
+        requestAt: "2026-12-18T09:00",
+        noticeAt: "2026-12-20T11:15",
+      }),
+    );
     expect(eff.kind).toBe("known");
     if (eff.kind === "known") {
       expect(formatBangkokDateTime(eff.deadlineMs)).toBe("2026-12-27 11:15");
@@ -133,11 +154,25 @@ describe("deadline rules table (all rows)", () => {
     }
   });
 
-  it("TikTok Shop: appeal an early refund is 7 calendar days", () => {
-    const eff = computeDeadline(baseFields("tiktok_appeal_early_refund", { requestAt: "2026-12-26T08:00" }));
+  it("TikTok Shop: appeal an early refund is 7 calendar days from when the refund was processed (not requestAt)", () => {
+    const withoutRefund = computeDeadline(
+      baseFields("tiktok_appeal_early_refund", { requestAt: "2026-12-20T08:00" }),
+    );
+    expect(withoutRefund.kind).toBe("unknown");
+    if (withoutRefund.kind === "unknown") {
+      expect(withoutRefund.missingAnchor).toBe("refundAt");
+    }
+
+    // Request on 20 Dec, early refund processed on 24 Dec -> real deadline is 31 Dec, not 27 Dec.
+    const eff = computeDeadline(
+      baseFields("tiktok_appeal_early_refund", {
+        requestAt: "2026-12-20T08:00",
+        refundAt: "2026-12-24T08:00",
+      }),
+    );
     expect(eff.kind).toBe("known");
     if (eff.kind === "known") {
-      expect(formatBangkokDateTime(eff.deadlineMs)).toBe("2027-01-02 08:00");
+      expect(formatBangkokDateTime(eff.deadlineMs)).toBe("2026-12-31 08:00");
     }
   });
 
@@ -166,8 +201,20 @@ describe("deadline rules table (all rows)", () => {
   });
 });
 
-describe("Asia/Bangkok clock edges, manual override, missing and changed deadlines", () => {
-  it("counts across midnight accurately in Asia/Bangkok regardless of host time zone", () => {
+describe("Asia/Bangkok clock edges, timezone independence, manual override, missing and changed deadlines", () => {
+  it("counts across midnight accurately and never touches the computer's local time zone", () => {
+    // Poison every local-time Date getter so any accidental reliance on host timezone fails loudly.
+    const forbid = () => {
+      throw new Error("Host local timezone Date API must never be used for Asia/Bangkok math");
+    };
+    vi.spyOn(Date.prototype, "getTimezoneOffset").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getFullYear").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getMonth").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getDate").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getDay").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getHours").mockImplementation(forbid);
+    vi.spyOn(Date.prototype, "getMinutes").mockImplementation(forbid);
+
     // 2026-12-26 23:45 Bangkok = 2026-12-26T16:45:00.000Z.
     const start = parseBangkokTime("2026-12-26T23:45");
     expect(start).toBe(Date.UTC(2026, 11, 26, 16, 45, 0));
@@ -183,6 +230,11 @@ describe("Asia/Bangkok clock edges, manual override, missing and changed deadlin
     // Date-only Friday + 24 working hours = Saturday 00:00 Bangkok (all 24h of Friday count, erring earlier).
     const friDateOnly = parseBangkokTime("2026-12-25")!;
     expect(formatBangkokDateTime(addWorkingHoursBangkok(friDateOnly, 24))).toBe("2026-12-26 00:00");
+
+    // Space-separated input normalizes cleanly to ISO T for storage.
+    expect(normalizeBangkokInput("2026-12-28 18:00")).toBe("2026-12-28T18:00");
+    expect(normalizeBangkokInput("2026-12-28")).toBe("2026-12-28");
+    expect(normalizeBangkokInput("2026-02-30")).toBeNull();
 
     // Invalid dates are refused instead of rolled over by Date.UTC.
     expect(parseBangkokTime("2026-02-30")).toBeNull();

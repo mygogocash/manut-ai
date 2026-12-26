@@ -4,16 +4,26 @@
 // - Remind at once ("now"), with 24 hours left ("24h"), and with 6 hours left ("6h"), each at most once per
 //   (case, deadlineIso), through `showOutside` (`src/lib/notify.ts`).
 // - Notification words name ONLY the marketplace and the time truly left — NEVER the order number, notes, or paths.
-// - If the computer slept across one or more thresholds (e.g. both 24h and 6h fell due while asleep, or the deadline
-//   passed while asleep), coalesce all newly due buckets into ONE reminder on waking with the time truly left, never
-//   a queue of stale reminders.
-// - Only runs for an owned workspace while the app is open; sign-out cancels in-flight work and clears state.
+// - If `showOutside` returns `false` (for example during quiet hours or before notification permission is granted),
+//   do NOT mark the buckets as sent so the catch-up check delivers ONE reminder with the true time left once allowed.
+// - Serialize checks so overlapping ticks, focus, or visibility events can never double-deliver a reminder, and
+//   re-verify the live case state right before notifying so a case closed or edited in flight never notifies.
+// - Never pass `focusOpen: true` to `showOutside`: returning to Manut AI from Seller Centre must not disturb an open
+//   draft; only clicking the notification itself requests opening that case (tied to its workspace).
+// - Only runs for an owned workspace while the app is open; deliberate sign-out clears roles and signals mounted UI
+//   to drop cases and drafts immediately without re-reading disk.
 import { t } from "../i18n";
 import { showOutside } from "../lib/notify";
 import { runtimeKind, startedRuntime } from "../runtime";
 import { getStore } from "../state/store";
 import { computeDeadline, DAY_MS, HOUR_MS, MARKETPLACE_NAME } from "./deadlines";
-import { getDisputesHost, resolveDisputeScope, type DisputesHost } from "./host";
+import {
+  getDisputesHost,
+  resetDisputeRoleSyncCache,
+  resolveDisputeScope,
+  syncDisputeRoles,
+  type DisputesHost,
+} from "./host";
 import type { DisputeCase, Marketplace, ReminderBucket } from "./types";
 
 const TICK_INTERVAL_MS = 30_000;
@@ -78,7 +88,7 @@ export function formatDurationText(absMs: number): string {
 
 /**
  * Build notification title and body for a planned reminder.
- * Names the marketplace and the time truly left — NEVER the order number, notes, or any path.
+ * Names the marketplace and the time truly left, never the order number, notes, or any path.
  */
 export function formatReminderWords(plan: Pick<PlannedReminder, "marketplace" | "remainingMs">): {
   title: string;
@@ -100,36 +110,45 @@ export interface ReminderNotifier {
 
 const defaultNotifier: ReminderNotifier = {
   send(plan, words, open) {
+    // Pass focusOpen = false so switching back from Seller Centre never hijacks an open form draft.
     return showOutside(
       { kind: "notice", title: words.title, body: words.body },
       { open },
       `manut:dispute:${plan.caseId}`,
-      true,
+      false,
     );
   },
 };
+
+export interface ReminderScope {
+  workspace: string;
+  owner: boolean;
+  pending?: boolean;
+}
 
 export interface ReminderRunnerDeps {
   host?: () => DisputesHost;
   notifier?: ReminderNotifier;
   now?: () => number;
-  getScope?: () => { workspace: string; owner: boolean };
-  onOpenCase?: (caseId: string) => void;
+  getScope?: () => ReminderScope;
+  syncRoles?: () => Promise<void>;
+  onOpenCase?: (workspace: string, caseId: string) => void;
   onCasesUpdated?: () => void;
 }
 
 /**
- * Stateful reminder evaluator guarded by generation numbers and an in-flight set so concurrent ticks, workspace
- * switches, or sign-out never double-deliver a reminder or act on a stale workspace.
+ * Stateful reminder evaluator serialized on a single promise chain and guarded by generation numbers so concurrent
+ * ticks, focus events, workspace switches, or sign-out can never double-deliver or act on a stale/closed case.
  */
 export class DisputeReminderEngine {
   private generation = 0;
-  private readonly inFlight = new Set<string>();
+  private queue: Promise<void> = Promise.resolve();
   private readonly hostFn: () => DisputesHost;
   private readonly notifier: ReminderNotifier;
   private readonly now: () => number;
-  private readonly getScope: () => { workspace: string; owner: boolean };
-  private readonly onOpenCase: (caseId: string) => void;
+  private readonly getScope: () => ReminderScope;
+  private readonly syncRolesFn: (() => Promise<void>) | null;
+  private readonly onOpenCase: (workspace: string, caseId: string) => void;
   private readonly onCasesUpdated: () => void;
 
   constructor(deps: ReminderRunnerDeps = {}) {
@@ -141,13 +160,22 @@ export class DisputeReminderEngine {
       (() => {
         const state = getStore().getState();
         const connected = runtimeKind(startedRuntime()) === "http";
-        const scope = resolveDisputeScope(state.shops, connected);
-        return { workspace: scope.workspace, owner: scope.owner };
+        return resolveDisputeScope(state.shops, connected);
       });
+    this.syncRolesFn =
+      deps.syncRoles !== undefined
+        ? deps.syncRoles
+        : deps.getScope
+          ? null
+          : () => {
+              const state = getStore().getState();
+              const connected = runtimeKind(startedRuntime()) === "http";
+              return syncDisputeRoles(this.hostFn(), state.shops, connected);
+            };
     this.onOpenCase =
       deps.onOpenCase ??
-      ((caseId) => {
-        selectedCaseFromNotification = caseId;
+      ((workspace, caseId) => {
+        selectedCaseFromNotification = { workspace, caseId };
         getStore().actions.openPage("artifacts");
         notifySelectionListeners();
       });
@@ -157,14 +185,28 @@ export class DisputeReminderEngine {
   /** Invalidate all pending async reminder work (called on sign-out or workspace switch). */
   reset(): void {
     this.generation += 1;
-    this.inFlight.clear();
   }
 
-  /** Evaluate all cases for the active owned workspace once at `now()`, delivering at most one reminder per due case. */
-  async checkOnce(): Promise<number> {
+  /** Evaluate all cases for the active owned workspace once, serialized so two checks never overlap. */
+  checkOnce(): Promise<number> {
     const gen = this.generation;
+    const run = this.queue.then(() => this.runCheckOnce(gen));
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async runCheckOnce(gen: number): Promise<number> {
+    if (gen !== this.generation) return 0;
     const scope = this.getScope();
-    if (!scope.owner) return 0;
+    if (!scope.owner || scope.pending) return 0;
+
+    if (this.syncRolesFn) {
+      await this.syncRolesFn();
+      if (gen !== this.generation) return 0;
+    }
 
     let listed;
     try {
@@ -174,18 +216,41 @@ export class DisputeReminderEngine {
     }
     if (gen !== this.generation) return 0;
     const afterScope = this.getScope();
-    if (!afterScope.owner || afterScope.workspace !== scope.workspace) return 0;
+    if (!afterScope.owner || afterScope.pending || afterScope.workspace !== scope.workspace) return 0;
+
+    const nowMs = this.now();
+    const candidates = listed.cases.filter((c) => planCaseReminder(c, nowMs) !== null);
+    if (candidates.length === 0) return 0;
 
     let sent = 0;
-    const nowMs = this.now();
-    for (const c of listed.cases) {
-      const plan = planCaseReminder(c, nowMs);
-      if (!plan) continue;
-      const key = `${scope.workspace}:${plan.caseId}:${plan.deadlineIso}`;
-      if (this.inFlight.has(key)) continue;
-      this.inFlight.add(key);
+    for (const candidate of candidates) {
+      if (gen !== this.generation) break;
+      const curScope = this.getScope();
+      if (!curScope.owner || curScope.pending || curScope.workspace !== scope.workspace) break;
+
       try {
-        // Persist reminded state BEFORE sending the OS notification so a reload or second tick never double-sends.
+        // Re-verify live disk state right before sending so a case closed, deleted, or edited while an earlier read
+        // or notification was in flight never sends a stale reminder.
+        const freshList = await this.hostFn().list(scope.workspace, "owner");
+        if (gen !== this.generation) break;
+        const stillScope = this.getScope();
+        if (!stillScope.owner || stillScope.pending || stillScope.workspace !== scope.workspace) break;
+
+        const fresh = freshList.cases.find((c) => c.id === candidate.id);
+        if (!fresh || fresh.outcome !== "open") continue;
+
+        const plan = planCaseReminder(fresh, this.now());
+        if (!plan) continue;
+
+        const trueRemaining = Date.parse(plan.deadlineIso) - this.now();
+        const words = formatReminderWords({ marketplace: plan.marketplace, remainingMs: trueRemaining });
+        const delivered = await this.notifier.send(plan, words, () => this.onOpenCase(scope.workspace, plan.caseId));
+        if (!delivered) {
+          // Quiet hours, missing permission, or OS declined: do not mark sent so catch-up runs when allowed.
+          continue;
+        }
+        if (gen !== this.generation) break;
+
         await this.hostFn().markReminded(
           scope.workspace,
           "owner",
@@ -193,19 +258,9 @@ export class DisputeReminderEngine {
           plan.deadlineIso,
           plan.bucketsToMark,
         );
-        if (gen !== this.generation) break;
-        const still = this.getScope();
-        if (!still.owner || still.workspace !== scope.workspace) break;
-
-        // Recompute words with the true time left at delivery moment (handles any wait across sleep/wake).
-        const trueRemaining = Date.parse(plan.deadlineIso) - this.now();
-        const words = formatReminderWords({ marketplace: plan.marketplace, remainingMs: trueRemaining });
-        await this.notifier.send(plan, words, () => this.onOpenCase(plan.caseId));
         sent += 1;
       } catch {
         /* best effort: damaged or removed case stops cleanly without sending */
-      } finally {
-        this.inFlight.delete(key);
       }
     }
     if (sent > 0) this.onCasesUpdated();
@@ -215,9 +270,10 @@ export class DisputeReminderEngine {
 
 // ---- App-wide singleton wiring (for App.tsx, signOutClear.ts, and DisputesSection.tsx) ----------------------------
 
-let selectedCaseFromNotification: string | null = null;
+let selectedCaseFromNotification: { workspace: string; caseId: string } | null = null;
 const selectionListeners = new Set<() => void>();
 const dataListeners = new Set<() => void>();
+const signOutListeners = new Set<() => void>();
 
 function notifySelectionListeners(): void {
   for (const fn of [...selectionListeners]) fn();
@@ -227,8 +283,14 @@ function notifyCaseDataListeners(): void {
   for (const fn of [...dataListeners]) fn();
 }
 
-export function consumeNotificationCaseSelection(): string | null {
-  const id = selectedCaseFromNotification;
+function notifySignOutListeners(): void {
+  for (const fn of [...signOutListeners]) fn();
+}
+
+/** Read and consume a pending notification selection ONLY when it belongs to `workspace`. */
+export function consumeNotificationCaseSelection(workspace: string): string | null {
+  if (!selectedCaseFromNotification || selectedCaseFromNotification.workspace !== workspace) return null;
+  const id = selectedCaseFromNotification.caseId;
   selectedCaseFromNotification = null;
   return id;
 }
@@ -243,9 +305,17 @@ export function onDisputeDataChanged(fn: () => void): () => void {
   return () => dataListeners.delete(fn);
 }
 
+/** Subscribe to deliberate sign-out so mounted UI drops case data and open drafts immediately without reloading. */
+export function onDisputeSignOut(fn: () => void): () => void {
+  signOutListeners.add(fn);
+  return () => signOutListeners.delete(fn);
+}
+
 let sharedEngine: DisputeReminderEngine | null = null;
 let started = false;
 let timer: ReturnType<typeof setInterval> | null = null;
+let unsubStore: (() => void) | null = null;
+let removeWindowListeners: (() => void) | null = null;
 
 function engine(): DisputeReminderEngine {
   return (sharedEngine ??= new DisputeReminderEngine());
@@ -256,20 +326,32 @@ export function triggerDisputeReminderCheck(): void {
   void engine().checkOnce();
 }
 
-/** Stop any in-flight reminder work and drop pending notification selection on deliberate sign-out. */
+/** Stop any in-flight reminder work, clear shell role cache, and wipe mounted UI state on deliberate sign-out. */
 export function clearDisputeSessionState(): void {
   selectedCaseFromNotification = null;
   sharedEngine?.reset();
-  notifyCaseDataListeners();
+  const host = getDisputesHost();
+  resetDisputeRoleSyncCache(host);
+  void host.syncRoles([], true);
+  notifySignOutListeners();
 }
 
-/** Start the background reminder loop once while the main window runs; also re-checks immediately on wake/focus. */
+/** Start the background reminder loop once while the main window runs; syncs workspace roles from app start. */
 export function startDisputeReminders(): void {
   if (started || typeof window === "undefined") return;
   started = true;
+  const syncFromStore = () => {
+    const state = getStore().getState();
+    const connected = runtimeKind(startedRuntime()) === "http";
+    void syncDisputeRoles(getDisputesHost(), state.shops, connected);
+  };
   const run = () => {
     void engine().checkOnce();
   };
+  syncFromStore();
+  unsubStore = getStore().subscribe(() => {
+    syncFromStore();
+  });
   run();
   timer = setInterval(run, TICK_INTERVAL_MS);
   const onVisible = () => {
@@ -277,19 +359,26 @@ export function startDisputeReminders(): void {
   };
   window.addEventListener("focus", run);
   document.addEventListener("visibilitychange", onVisible);
+  removeWindowListeners = () => {
+    window.removeEventListener("focus", run);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
 }
 
-/** Test-only helper to stop the shared interval cleanly. */
+/** Test-only helper to stop the shared interval and listeners cleanly. */
 export function stopDisputeRemindersForTest(): void {
   if (timer !== null) {
     clearInterval(timer);
     timer = null;
   }
+  unsubStore?.();
+  unsubStore = null;
+  removeWindowListeners?.();
+  removeWindowListeners = null;
   started = false;
   sharedEngine?.reset();
   sharedEngine = null;
   selectedCaseFromNotification = null;
 }
 
-// Keep unused DAY_MS re-exportable for reminder callers/tests without lint warnings.
 export const REMINDER_DAY_MS = DAY_MS;

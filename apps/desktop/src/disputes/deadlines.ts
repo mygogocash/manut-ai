@@ -20,6 +20,8 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 /** Maximum integer satang accepted for a dispute amount (1 billion THB, matching `disputes.rs`). */
 export const MAX_AMOUNT_SATANG = 100_000_000_000;
+export const MAX_ORDER_NUMBER_CHARS = 120;
+export const MAX_NOTES_CHARS = 1000;
 
 /** Brand names shown verbatim in every language (never altered by locale). */
 export const MARKETPLACE_NAME: Readonly<Record<Marketplace, string>> = {
@@ -28,7 +30,7 @@ export const MARKETPLACE_NAME: Readonly<Record<Marketplace, string>> = {
   tiktok_shop: "TikTok Shop",
 };
 
-export type AnchorField = "requestAt" | "returnSentAt" | "returnArrivedAt" | "staffAskedAt";
+export type AnchorField = "requestAt" | "noticeAt" | "refundAt" | "returnSentAt" | "returnArrivedAt" | "staffAskedAt";
 
 export type DeadlineRuleSpec =
   | { readonly kind: "unknown" }
@@ -96,7 +98,7 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
   {
     id: "shopee_return_never_came",
     marketplace: "shopee",
-    anchor: "requestAt",
+    anchor: "noticeAt",
     rule: { kind: "calendar_days", days: 7 },
     sourceUrl: "https://help.shopee.co.th/portal/4/article/77253",
     sourceDate: "2026-11-05",
@@ -129,7 +131,7 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
   {
     id: "tiktok_appeal_early_refund",
     marketplace: "tiktok_shop",
-    anchor: "requestAt",
+    anchor: "refundAt",
     rule: { kind: "calendar_days", days: 7 },
     sourceUrl: "https://seller-th.tiktok.com/university/essay?knowledge_id=7386791368197889&lang=en",
     sourceDate: "2026-08-01",
@@ -255,6 +257,17 @@ export function parseBangkokTime(raw: string | null | undefined): number | null 
   return null;
 }
 
+/**
+ * Normalize a typed Bangkok date/time for storage in the shell: validates via `parseBangkokTime` and converts any
+ * single space separator (`YYYY-MM-DD HH:mm`) into canonical ISO `T` (`YYYY-MM-DDTHH:mm`). Returns `null` if invalid.
+ */
+export function normalizeBangkokInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (parseBangkokTime(trimmed) === null) return null;
+  return trimmed.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/, "$1T$2");
+}
+
 /** Format an epoch instant as `YYYY-MM-DD HH:mm` in Asia/Bangkok, independent of host time zone. */
 export function formatBangkokDateTime(ms: number): string {
   const bkk = new Date(ms + BANGKOK_OFFSET_MS);
@@ -323,7 +336,7 @@ export type EffectiveDeadline =
 
 export type CaseDeadlineFields = Pick<
   DisputeCase,
-  "marketplace" | "step" | "requestAt" | "returnSentAt" | "returnArrivedAt" | "staffAskedAt" | "manualDeadline"
+  "marketplace" | "step" | "requestAt" | "noticeAt" | "refundAt" | "returnSentAt" | "returnArrivedAt" | "staffAskedAt" | "manualDeadline"
 >;
 
 /**
