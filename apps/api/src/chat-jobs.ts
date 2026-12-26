@@ -1,4 +1,4 @@
-/// What an owner asks for in Manut's chat, read into one job the team can do, started, and kept in that chat (items 383a to 383c1;
+/// What an owner asks for in Manut's chat, read into one job the team can do, started, and kept in that chat (items 383a to 383c2;
 /// docs/pilot-api.md, "A job asked for in the chat"). This is how Manut gives out work: this route says which job the words ask for
 /// and whose it is, and starts it on a task of its own.
 ///
@@ -13,11 +13,17 @@
 /// that is gone or full is refused before anything is read. One that went or filled while the words were read, or that cannot be
 /// written, does not have it, and the answer says which (`notKept`): the job has started by then, and goes on.
 ///
+/// When no job could be told from the words, the app sends them to Manut as a message, who asks for what is missing (chat.ts,
+/// `press`). The owner's answer comes here as the next press in that chat, and is read together with the words it may go on from,
+/// which the chat has (chat-store.ts, `requestSoFar`). When it does go on from them, the job is about all of them, and the chat keeps
+/// each message once, as it was written.
+///
 /// What keeps the model from deciding anything:
 ///
 /// - It is given a fixed instruction and the owner's words, and nothing of a customer's: no name on record and no message. So a
 ///   customer who writes "refund me" cannot start a job by being in the inbox. If the owner pastes such a message in, it can
-///   become one of the jobs below at most, and each of those only reads and prepares.
+///   become one of the jobs below at most, and each of those only reads and prepares. Nor is it given what Manut asked: a "yes" to
+///   something Manut wrote is no request.
 /// - Its answer is one of nine short ones, five jobs and four reasons, or it is no answer (`readJobAnswer`). No text of its own
 ///   goes on to a person, to a member or into a record: a job is about the owner's own words, and keeps them as its goal.
 /// - The one thing it may point at is the name of the customer a reply is for, which must stand in the owner's words. Which
@@ -82,8 +88,9 @@ export const CHAT_JOBS_PATH = "/v1/chat/jobs";
 const MAX_BODY_BYTES = 8 * 1024;
 
 /// What one reading may write. The longest answer is a reply with a customer's name of MAX_JOB_NAME_CHARS characters, which in
-/// Thai takes about three tokens each. One cut at this limit is no whole object, so it is read as no answer.
-export const JOB_MAX_OUTPUT_TOKENS = 220;
+/// Thai takes about three tokens each, that goes on from earlier words. One cut at this limit is no whole object, so it is read as
+/// no answer.
+export const JOB_MAX_OUTPUT_TOKENS = 240;
 /// The longest answer looked at, in UTF-16 units: far past any of the nine, so a model that goes on and on is refused before its
 /// text is parsed.
 export const MAX_JOB_ANSWER_CHARS = 400;
@@ -117,6 +124,13 @@ export const JOB_INSTRUCTION = [
   'For everything else, answer {"unclear": "none"}: a question, a greeting, talk about work that asks for none, work that is not one of these jobs, and anything that asks to pay, refund or delete.',
   'Never guess. When you are not sure, answer {"unclear": "none"}.',
 ].join("\n");
+/// What is added when the owner asked for something just before and nothing was started for it: how the earlier words are given, and
+/// when they count. Leaving them out is the rule, so a new request is never read into an old one.
+export const JOB_GOES_ON = [
+  'The person wrote to Manut just before this, and no job was started for it. So you are given a JSON object: "before" has those messages, oldest first, and "now" is the new one. Say which job "now" asks for.',
+  'When "now" only goes on with what "before" asked for, as an answer to a question about it does, read them together as one request, and add "with_before": true to your answer.',
+  'When "now" asks for something of its own, or takes back what "before" asked for, leave "before" out of it.',
+].join("\n");
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   // An answer can name a customer, so no browser or proxy keeps a copy.
@@ -130,12 +144,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (list as readonly string[]).includes(value);
 
-/// What the model said, once it is one of the nine. `to` is the customer's name as the model read it, not yet looked for.
-export type JobReading = { job: ChatJobKind; to?: string } | { unclear: Reason };
+/// What the model said, once it is one of the nine. `to` is the customer's name as the model read it, not yet looked for, and
+/// `withBefore` says the new words only go on with the earlier ones it was given.
+export type JobReading = ({ job: ChatJobKind; to?: string } | { unclear: Reason }) & { withBefore?: true };
 
 /// The model's text read as an answer, or null for anything else: more than one JSON object with only white space around it, a
 /// job or a reason that is not on the lists, a field no answer has, or a name that is empty, too long or not on one line.
-export function readJobAnswer(text: unknown): JobReading | null {
+/// `with_before` may stand in any of them, as true or false, when the model was given earlier words (`goesOn`), and in none when not.
+export function readJobAnswer(text: unknown, goesOn = false): JobReading | null {
   if (typeof text !== "string" || text.length > MAX_JOB_ANSWER_CHARS) return null;
   let value: unknown;
   try {
@@ -144,6 +160,14 @@ export function readJobAnswer(text: unknown): JobReading | null {
     return null;
   }
   if (!isRecord(value)) return null;
+  if (!goesOn || !("with_before" in value)) return answerOf(value);
+  const { with_before: withBefore, ...rest } = value;
+  const answer = typeof withBefore === "boolean" ? answerOf(rest) : null;
+  return answer && withBefore === true ? { ...answer, withBefore: true } : answer;
+}
+
+/// One of the nine answers, by its fields.
+function answerOf(value: Record<string, unknown>): JobReading | null {
   if (hasExactly(value, ["unclear"])) return oneOf(REASONS, value.unclear) ? { unclear: value.unclear } : null;
   if (hasExactly(value, ["job"])) return oneOf(JOBS, value.job) ? { job: value.job } : null;
   if (!hasExactly(value, ["job", "to"]) || value.job !== "reply" || typeof value.to !== "string") return null;
@@ -275,9 +299,21 @@ export async function jobTaskId(tenant: string, requestId: string): Promise<stri
   return `worker-task-${[hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-")}`;
 }
 
-/// What a press that started no job is told, on its first answer and on every later one.
+/// The owner's words of a request that goes on over several messages, as the one text a job is about.
+const wholeOf = (earlier: readonly string[], words: string): string => [...earlier, words].join("\n");
+
+/// What the owner asked for just before (chat-store.ts, `requestSoFar`), as much of it as fits with their new words in what a job can
+/// be about, MAX_TOPIC characters: the newest messages, whole.
+function thatFit(before: readonly string[], words: string): string[] {
+  const kept = [...before];
+  while (kept.length > 0 && [...wholeOf(kept, words)].length > MAX_TOPIC) kept.shift();
+  return kept;
+}
+
+/// What a press that started no job is told, on its first answer and on every later one. That the words went on with earlier ones is
+/// the chat's to know (chat-store.ts), not the app's.
 function toldOf(end: JobEnd): Record<string, unknown> {
-  if ("unclear" in end) return { ...end };
+  if ("unclear" in end) return { unclear: end.unclear, ...(end.found !== undefined ? { found: end.found } : {}) };
   const { status: _status, kind, ...refusal } = end;
   return { ...refusal, ...(oneOf(JOBS, kind) ? { job: { kind, member: memberFor(kind) } } : {}) };
 }
@@ -313,10 +349,12 @@ async function madeBy(env: ChatJobsEnv, press: OwnedPress): Promise<{ kind: Work
 }
 
 /// What a press whose job was started before is told: the job, and its chat, which is given the words the job was started with,
-/// whatever this delivery says.
+/// whatever this delivery says. When those end in this delivery's own words, on a line of their own, the lines before are messages
+/// the chat has already, and it is given these alone.
 async function startedBefore(env: ChatJobsEnv, press: OwnedPress, kind: WorkerJob["kind"], words: string): Promise<Response> {
   const job = { kind, member: memberFor(kind) };
-  return json({ job, taskId: press.taskId, ...(await keptIn(env, press, words, job)), already: true });
+  const said = words.endsWith(`\n${press.words}`) ? press.words : words;
+  return json({ job, taskId: press.taskId, ...(await keptIn(env, press, said, job)), already: true });
 }
 
 /// What a press that was taken before is told when nothing says how it ended: its job, which may have started by now, or 409
@@ -369,7 +407,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     { requestId: press.requestId, thread: press.thread, nowMs: now() }).catch(() => null);
   const turnedAway = await admitRefusal(admitted);
   if (turnedAway) return turnedAway;
-  const { end } = await admitted!.json<{ end?: JobEnd }>();
+  const { end, before = [] } = await admitted!.json<{ end?: JobEnd; before?: string[] }>();
   if (end) return json({ ...toldOf(end), already: true }, statusOf(end));
   // Its words were read once, or it would have no task, and that task can be made only once: another reading would be paid for nothing.
   if (made) return sentBefore(env, press);
@@ -377,12 +415,14 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const withdrawn = await consentRefusal(env, tenant);
   if (withdrawn) return withdrawn;
 
+  const earlier = thatFit(before, press.words);
+  const goesOn = earlier.length > 0;
   // The chat's cheapest model whatever the owner chose for their chat: sorting a request needs no better one, and it is paid for
   // on top of the answer.
   const call = callModelNamed(env, tenant, "manut_chat", {
     model: CHAT_MODEL,
-    system: JOB_INSTRUCTION,
-    messages: [{ role: "user", content: press.words }],
+    system: goesOn ? `${JOB_INSTRUCTION}\n${JOB_GOES_ON}` : JOB_INSTRUCTION,
+    messages: [{ role: "user", content: goesOn ? JSON.stringify({ before: earlier, now: press.words }) : press.words }],
     maxOutputTokens: JOB_MAX_OUTPUT_TOKENS,
   }, { ...(options.provider ? { provider: options.provider } : {}), now, requestKey: press.requestId });
   // A call that outlasts the wait is still let end, so what it cost is settled rather than left held.
@@ -406,12 +446,18 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     await keep(how);
     return json({ ...toldOf(how), ...more, ...cost }, statusOf(how));
   };
-  const reading = readJobAnswer(answered.text);
+  const reading = readJobAnswer(answered.text, goesOn);
   if (reading === null) return noJob({ unclear: "answer" });
-  if ("unclear" in reading) return noJob({ unclear: reading.unclear });
+  const together = (one: boolean) => (one ? { before: true as const } : {});
+  if ("unclear" in reading) return noJob({ unclear: reading.unclear, ...together(reading.withBefore === true) });
   const kind = reading.job;
   const name = reading.to ?? null;
-  if (name !== null && !saidBy(press.words, name)) return noJob({ unclear: "answer" });
+  const whole = wholeOf(earlier, press.words);
+  if (name !== null && !saidBy(whole, name)) return noJob({ unclear: "answer" });
+  // What the job is about: the new words, with the earlier ones when these only go on with them. A customer named in the earlier
+  // ones alone says that too, whether the model did or not.
+  const withBefore = reading.withBefore === true || (name !== null && !saidBy(press.words, name));
+  const words = withBefore ? whole : press.words;
 
   // The model took its time, and what comes next starts work and can name a customer, so all of what that rests on is looked at
   // again, at once.
@@ -433,15 +479,14 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     if (messages === null) return noJob({ error: "chat_unavailable", status: 503, kind }, { callId: answered.callId });
     const chosen = messageToAnswer(messages, name);
     // The name goes back too, so the app can say whom it could not find. It stands in the owner's own words.
-    if ("found" in chosen) return noJob({ unclear: "customer", found: chosen.found }, name === null ? {} : { name });
+    if ("found" in chosen) return noJob({ unclear: "customer", found: chosen.found, ...together(withBefore) }, name === null ? {} : { name });
     const { id: messageId, displayName } = chosen.message;
     job = { kind, messageId };
     customer = { customer: { name: displayName ?? null, messageId } };
   } else {
-    job = kind === "daily_summary" ? { kind } : { kind, topic: press.words };
+    job = kind === "daily_summary" ? { kind } : { kind, topic: words };
   }
-  const started = await startRun(env, { tenant, member, job, startedBy: press.actor, fresh: { taskId }, asked: { words: press.words } },
-    options.startMs);
+  const started = await startRun(env, { tenant, member, job, startedBy: press.actor, fresh: { taskId }, asked: { words } }, options.startMs);
   if (started.ok) return json({ job: { kind, member, ...customer }, taskId, ...(await keptIn(env, press, press.words, { kind, member })), ...cost });
   // It may have started all the same, so nothing is kept of it: a second delivery reads the job's task.
   if (started.error === "start_unconfirmed") return json({ error: started.error, job: { kind, member }, taskId, ...cost }, started.status);

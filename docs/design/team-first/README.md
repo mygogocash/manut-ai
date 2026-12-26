@@ -218,11 +218,12 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   Never, a reached cap and a helper each start nothing; and a customer's message asking for a refund starts nothing by
   being in the chat, because only what the owner sends is read. If the owner pastes one in, the most it can start is a
   draft.
-- **383c. In the chat.** One line, "Manut gave this to Nam", with a way to stop, and plain words for each refusal. Each
-  request is a chat of its own, kept in Recents. A workspace kept 50 of those and was refused the next new one, which a
-  chat for every request soon fills, so 383c1 raised it to 500, with at most 50,000 messages in all of them together
-  (`MAX_THREADS` and `MAX_TASK_MESSAGES` in `chat-store.ts`). Manut's one long chat is counted apart, in at most ten
-  parts (`MAX_COMPANION_SEGMENTS`).
+- **383c. In the chat.** One line, "Manut gave this to Nam", with a way to stop, and plain words for each refusal. When
+  the words could not be told to be one job, Manut asks for what is missing, and the owner's answer is read together
+  with what they had asked for (383c2). Each request is a chat of its own, kept in Recents. A workspace kept 50 of those
+  and was refused the next new one, which a chat for every request soon fills, so 383c1 raised it to 500, with at most
+  50,000 messages in all of them together (`MAX_THREADS` and `MAX_TASK_MESSAGES` in `chat-store.ts`). Manut's one long
+  chat is counted apart, in at most ten parts (`MAX_COMPANION_SEGMENTS`).
 - **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a

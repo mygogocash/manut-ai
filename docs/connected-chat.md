@@ -280,8 +280,9 @@ Where it differs from the design above:
 4. **May Buddy later start the team's work from a chat?** Recommended: not in 102l. If wanted, it is a card naming the job,
    settled once through approval-core, a later item. **Answered on 25 Dec 2026: yes, and with no card before it**, for the team's
    work that only reads and prepares; what is sent, posted, paid or deleted still asks (item 383, `docs/design/team-first/README.md`,
-   section 4). 383a and 383b, which read the owner's words into one job and start it, are built and off, and no app asks for one yet
-   (`docs/pilot-api.md`, "A job asked for in the chat").
+   section 4). The API's part is built and off (383a to 383c2): it reads the owner's words into one job, starts it and keeps it in the
+   chat, and when it could tell none, Buddy is told why and asks for what is missing. No app asks for a job yet (`docs/pilot-api.md`, "A
+   job asked for in the chat").
 
 ## What 172 changed
 
