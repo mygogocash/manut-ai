@@ -28,7 +28,7 @@ import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
-import { shopOf } from "../app/draftScope";
+import { shopOf, useDraftGen } from "../app/draftScope";
 import type { Away } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
@@ -67,6 +67,10 @@ let mountedBoxes = 0;
  *  and drops it, so two boxes never both answer a close for the one draft (CodeRabbit, 6 Dec 2026, on #506). */
 let retained: (() => void) | null = null;
 
+/** Pending approval pick held for a chat not made yet, keyed by workspace and member. */
+type HeldPick = { readonly level: string; readonly token: object };
+const heldKey = (shop: string, bot: string) => `${shop}\u0000${bot}`;
+
 export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const route = to?.route ?? null;
@@ -80,12 +84,17 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   // Buddy's box (the model, its effort and the approval level), read from its main chat; none for a member whose chat answers
   // through no coding agent of the person's (Kit), which shows no controls here as its own chat shows none
   const box = useAgentBox(team);
-  // a chat not made yet has no box of its own, so the level picked for it waits here: a yes to one chat with one member of one workspace's
-  // team, and never given to another
+  // a chat not made yet has no box of its own, so the level picked for it waits here, keyed by workspace and member: a yes to one chat
+  // with one member of one workspace's team, never given to another and never lost when another workspace or member picks its own
   const fresh = route?.to === "thread";
   const here = s.shops.current ?? "";
-  const [held, setHeld] = useState<{ shop: string; bot: string; level: string } | null>(null);
-  const level = held?.bot === team && held?.shop === here ? held.level : undefined;
+  const [held, setHeld] = useState<Readonly<Record<string, HeldPick>>>({});
+  const signOutGen = useDraftGen();
+  // A deliberate sign-out clears every workspace's pending approval pick so the next signed-in person starts fresh.
+  useEffect(() => setHeld({}), [signOutGen]);
+  const pickKey = team ? heldKey(here, team) : null;
+  const pick = pickKey ? held[pickKey] : undefined;
+  const level = pick?.level;
   const [sendError, setSendError] = useState<string | null>(null);
   // a send is on its way: its words are going, not left, so leaving Home meanwhile keeps nothing of them as a draft
   const going = useRef(false);
@@ -194,8 +203,14 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // and not the one shown by now (item 361). A write of the draft made here instead, which the box cannot tell from another's, would
       // leave a box that opened again showing the words that went.
       settle?.();
-      // the level that was for this chat, and none picked since, which is for the next one, nor one held for somebody else
-      if (level !== undefined) setHeld((cur) => (cur === held ? null : cur));
+      // let go only of the pick used by this chat, keeping any newer pick for the next one and every other workspace's or member's
+      if (pickKey && pick) {
+        setHeld((cur) => {
+          if (cur[pickKey] !== pick) return cur;
+          const { [pickKey]: _used, ...rest } = cur;
+          return rest;
+        });
+      }
       // A switch since Send was pressed (item 375): the send went in the workspace the box was opened in, and what it started is that
       // workspace's, so this Home neither says where it went nor offers to open it. The words went all the same, and are settled above.
       const moved = shop !== undefined && (store.getState().shops.switching !== null || shopOf(shop) !== shopOf());
@@ -225,7 +240,10 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // main chat itself both are set there, as in the chat.
       onChoose: fresh
         ? async ({ approval, ...ai }: BoxChange) => {
-            if (approval !== undefined) setHeld({ shop: here, bot: team, level: approval });
+            if (approval !== undefined) {
+              const k = heldKey(here, team);
+              setHeld((cur) => ({ ...cur, [k]: { level: approval, token: {} } }));
+            }
             return Object.keys(ai).length ? s.setAgentBox(ai, team) : null;
           }
         : undefined,

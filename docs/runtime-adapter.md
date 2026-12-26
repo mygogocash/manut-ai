@@ -68,8 +68,10 @@ technical, that in Practice the shop is a sample one, and the facts the team may
 `~/.manut/buddy/prompts` so no page text becomes an argument. It runs in `~/.manut/buddy/chat`, an empty folder of its own,
 never in a project. Buddy's chats are their own list in the shell (`buddy_start`, `buddy_input`, `buddy_close`,
 `buddy_close_all`, `buddy_file_save`): the page sends only a message, Stop, an answer and the chat box's three choices (below),
-and a coding session's reset never stops one. Each conversation has its own process, at most two at once; a conversation that
-comes back starts a new one that is first told what was said.
+and a coding session's reset never stops one. Each conversation has its own process: once `LIVE` (two) are open, a new
+start closes the idle one used longest ago, except while every open process is answering, when another process still
+starts and more than two run for a while (`spare()` in `src/runtime/mock/buddy.ts`); a conversation that comes back
+starts a new one that is first told what was said.
 
 The chat box (item 80): Buddy's box, in its main chat and each thread, is the coding chat's box (`src/chat/box/`), in two rows as
 the design canvas draws its ask box: the text, then a + for Add context, the model with its effort, the approval level and Send.
