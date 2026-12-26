@@ -156,6 +156,13 @@ anyone. The history hands a kept picture or PDF to the prompt builder as `attach
 (`packages/agent-prompts`) writes as the line in its place. The web's proxy (`/v1/web/chat/messages`) takes the same limit plus
 512 bytes for `shop`.
 
+**The way there from the desktop (row 238j5).** The desktop's requests are made by its shell with the system's curl, and
+the shell refuses a body over 256 KiB before curl runs. Until row 238j5 that held for a message too, so a picture or a PDF
+of more than about 190 KB never left the computer. `POST /v1/chat/messages` now has the API's own limit in the shell
+(`MAX_MESSAGE_BODY` in `apps/desktop/src-tauri/src/api_link.rs`), matched by method and exact path. Such a body goes to curl
+after its config rather than as a line of it, and is given time to go up beside the 30 seconds every request has, 97 seconds
+for the largest (`docs/runtime-adapter.md`, "How requests reach the API").
+
 ## What the build's tests must pin
 
 The measuring (row 238j1), each with files built inside the test, never a real person's:
@@ -198,3 +205,4 @@ a team switch; the chat box's spec.
 | built | 238j2. The gateway and the Anthropic provider carry one file: `attachment` on the newest message, the hold with its measure, the content list with the material line; the file measured again from its bytes before the hold; the tests above (`apps/api/test/model-gateway-files.test.ts`) | 238j1 | Sonnet |
 | built | 238j3. `POST /v1/chat/messages` takes a picture or a PDF: the second `file` shape measured in the route, the route's limit, measures kept and bytes never, the line in later turns (`attachedLine`), export and wipe; the tests above (`apps/api/test/chat-media-files.test.ts`) | 238j2 | Opus |
 | built | 238j4. The desktop sends a picture or a PDF on Connected: `chat.attach` takes the four types by their first bytes, HEIC converted to JPEG in the box, the line about masking (worded "Manut reads" on screen, item 320), the held bytes' life; the tests above (`apps/desktop/src/runtime/http/chat.test.ts`, `e2e/connected-chat.spec.ts`) | 238j3 | Sonnet |
+| built | 238j5. The desktop's shell gives a message the room a picture or a PDF needs: `MAX_MESSAGE_BODY` for `POST /v1/chat/messages` alone, a long body after curl's config rather than in it, a second more for each 64 KiB of a body over 256 KiB; tests with a body of the full 4,390,912 bytes through the real curl (`apps/desktop/src-tauri/src/api_link.rs`) | 238j4 | Opus |

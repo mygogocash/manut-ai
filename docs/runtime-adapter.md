@@ -1454,6 +1454,13 @@ for GitHub), so the shell's `api_request` command runs the system's `curl`, whic
 - The request (address, method, token, body) goes to curl on its standard input as a config file, so no token is on a
   command line. `-q` keeps the person's `.curlrc` out; `SSLKEYLOGFILE` is removed from curl's environment; curl runs by
   its full system path (`/usr/bin/curl`), so a `curl` earlier on PATH never sees a token.
+- A body over 32 KiB is not a line of that config: the config ends with `data-binary = "@-"` and the body follows it on
+  the same standard input, exactly as it is (`config_body`, item 238j5). Some versions of curl take at most 100 KiB of one
+  config line: at a longer one the older of them make the request without its body, and the newer make none.
+- Two routes may carry a larger body than the next point's 256 KiB, as the API takes one there: a member's face
+  (`POST /v1/team/face`, about 428 KiB) and a message to Manut, which may bring a picture or a PDF
+  (`POST /v1/chat/messages`, 4,390,912 bytes, item 238j5). curl gets a second more than the next point's 30 for each 64 KiB of
+  such a body, 97 for the largest.
 - The shell itself allows only an https origin or plain http on this computer, only `/v1/` paths with no `..` or `//`,
   only GET, POST and DELETE (and PUT to `/v1/consent/cloud` alone, written exactly: `PUT_PATHS`, item 232), a bearer token of
   the API's own characters, and a body of at most 256 KiB. Redirects are not followed. curl gets 10 seconds to connect and 30

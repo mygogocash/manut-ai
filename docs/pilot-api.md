@@ -3377,8 +3377,9 @@ shop's own session, a helper's 403 `owner_only`, a person's own sign-in 404 `not
   percent-encoded data URL, even of a valid PNG, is 400 `invalid_face`. The picture is judged by its decoded first bytes, never by its
   label: an SVG, or bytes of a kind other than the label's, is 400 `invalid_face`; more than 320 KiB decoded is 413 `face_too_large`.
   This route alone takes a body of about 428 KiB (the picture's base64 plus 1 KiB), and a body over that is refused before the face
-  is read at all, as 413 `body_too_large`, so a client handles both 413 codes as "too large". The desktop shell lets this one route's
-  body through up to the same size (`MAX_FACE_BODY` in `api_link.rs`); every other route stays at 256 KiB. Answers
+  is read at all, as 413 `body_too_large`, so a client handles both 413 codes as "too large". The desktop shell lets this route's
+  body through up to the same size (`MAX_FACE_BODY` in `api_link.rs`), and a message to Manut up to its own
+  (`MAX_MESSAGE_BODY`, item 238j5); every other route stays at 256 KiB. Answers
   `{ member, faceRev }`, `faceRev` null once taken away.
 - `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. Every answer, an error too, is
   `cache-control: no-store`: a member's picture is the shop's private data and no cache keeps it.

@@ -49,8 +49,8 @@ or choose a compatible agent before sending.
   `-` and `_`, 20 to 512 characters), so nothing that would need escaping in a header or curl's config gets through.
 - **Sent only to that provider, from the shell, never through our backend.** The page names a provider, never a host: the
   addresses are fixed per provider in `own_key.rs` (`endpoint`), over https. The shell runs the system's curl with the
-  request as a config on its standard input, as `api_link` reaches apps/api, so the key travels in the provider's own header
-  (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
+  request as a config on its standard input, a long conversation after it, as `api_link` reaches apps/api, so the key travels in
+  the provider's own header (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
 - **Fixed models.** OpenAI answers with `gpt-4.1-mini`, Anthropic with `claude-sonnet-5-5`, at most 2,048 output tokens.
   The page cannot ask for a costlier one; a model menu is "Left".
 - **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.

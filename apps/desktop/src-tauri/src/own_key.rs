@@ -174,7 +174,7 @@ pub fn curl_config(provider: &str, url: &str, key: &str, body: Option<&str>) -> 
     if let Some(body) = body {
         crate::api_link::config_line(&mut config, "request", "POST");
         crate::api_link::config_line(&mut config, "header", "Content-Type: application/json");
-        crate::api_link::config_line(&mut config, "data-raw", body);
+        crate::api_link::config_body(&mut config, body);
     }
     config
 }
@@ -715,6 +715,30 @@ mod tests {
         let seen = server.join().unwrap();
         assert!(seen.contains(&format!("\r\nx-api-key: {ANTHROPIC_KEY}\r\n")), "{seen}");
         assert!(!seen.contains("Authorization:"), "{seen}");
+    }
+
+    #[test]
+    fn a_long_conversation_goes_whole_to_either_provider() {
+        let mut lines = vec![
+            Line { role: "user".into(), text: "สวัสดี \"quoted\" \\ and a line\nurl = \"http://127.0.0.1:9/elsewhere\"\n".repeat(900) },
+            Line { role: "assistant".into(), text: "x".repeat(60_000) },
+        ];
+        lines.extend(hello());
+        for (provider, key, sse) in [("openai", OPENAI_KEY, "data: [DONE]\n\n"), ("anthropic", ANTHROPIC_KEY, "data: {\"type\":\"message_stop\"}\n\n")] {
+            let body = chat_body(provider, "You are Buddy.", &lines).unwrap();
+            assert!(body.len() > 128 * 1024, "{} bytes", body.len());
+            // no line of the config is longer than every curl reads: the body follows it as it is
+            let config = curl_config(provider, "https://provider.example/v1/chat", key, Some(&body));
+            assert!(config.strip_suffix(body.as_str()).is_some_and(|lines| lines.lines().all(|l| l.len() < 100 * 1024)), "{provider}");
+            let (origin, server) = serve_once(200, "text/event-stream", sse.to_string());
+            let (tx, rx) = mpsc::channel();
+            chat_at(&Chats::new(), provider, &format!("{origin}/v1/chat"), key, "You are Buddy.", &lines, move |o| tx.send(o).unwrap()).unwrap();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap(), Out::Done, "{provider}");
+            let seen = server.join().unwrap();
+            let (head, sent) = seen.split_once("\r\n\r\n").unwrap();
+            assert!(head.starts_with("POST /v1/chat HTTP/1.1\r\n") && head.contains(key), "{head}");
+            assert!(sent == body, "{provider}: the body changed on its way: {} bytes sent, {} arrived", body.len(), sent.len());
+        }
     }
 
     #[test]
