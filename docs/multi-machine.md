@@ -1126,7 +1126,9 @@ newer client never sends an older machine what it cannot read.
   `tauri.conf.json`'s. It installs only after no chat turn, preparing lane, agent terminal or open ask remains, and
   after synchronously reserving admission. Starts and sends, including those that awaited preparation, recheck that
   reservation before reaching the shell. An admitted input remains busy until an authoritative turn or rejection,
-  even if the shell acknowledged it before `turn.start`; one turn consumes only one queued input. Unresolved inputs
+  even if the shell acknowledged it before `turn.start`; one turn consumes only one queued input. A message whose
+  workspace is no longer the one shown is busy until its request ends and no longer, since no page tells its turn, and a
+  turn of the member of the same name in another workspace consumes none of it (item 383c3b). Unresolved inputs
   and queued sends conservatively keep the update waiting until its consent expires. A signature or install failure
   never relaunches and releases admission, even if storage cannot remove the conservative no-continuation marker.
 - A queued request waits for at most 24 hours, then expires if still busy; the deadline never authorizes stopping work
