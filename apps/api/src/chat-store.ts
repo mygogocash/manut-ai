@@ -756,7 +756,7 @@ function requestSoFar(messages: MessageRecord[]): string[] {
 /// refused here with what is wrong with its chat, and is not counted. One the hour knows may be the second delivery of a press that
 /// is still being read, so it is never told that nothing was done: `sentBefore`, and the route then says what is known of it. That is
 /// also all there is to say of a press whose task was made (`made`), since its words were read once and are not read again.
-/// With one let through comes what the owner asked for just before it in that chat and nothing was started for (`before`,
+/// With one that may be read comes what the owner asked for just before it in that chat and nothing was started for (`before`,
 /// `requestSoFar`), since the new words may go on with it.
 function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: string; thread: string | null; made: boolean }, nowMs: number): Answer {
   const { requestId, thread, made } = press;
@@ -767,12 +767,13 @@ function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: str
   const target = made ? null : targetOf(threads, thread, false);
   if (target === null || (known && "refused" in target)) return { status: 200, body: { counted: false, sentBefore: true } };
   if ("refused" in target) return target.refused;
-  if (known) return { status: 200, body: { counted: false } };
-  if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
-  kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
+  if (!known) {
+    if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
+    kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
+  }
   // Each of the owner's messages has Manut's answer after it.
   const before = requestSoFar(historyOf(kv, tenant, threads, target, 2 * MAX_BEFORE));
-  return { status: 200, body: { counted: true, ...(before.length > 0 ? { before } : {}) } };
+  return { status: 200, body: { counted: !known, ...(before.length > 0 ? { before } : {}) } };
 }
 
 /// Keeps how a press ended, once: the first end stands. A press the hour has let go of, or whose workspace was wiped since, is

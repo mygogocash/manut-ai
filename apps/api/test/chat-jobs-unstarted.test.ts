@@ -31,7 +31,7 @@ import {
   type ChatLine,
   type Options,
 } from "./chat-jobs-fixtures";
-import { asSession, auditEntries, bindings } from "./people-fixtures";
+import { admin, asSession, auditEntries, bindings } from "./people-fixtures";
 
 // What happens when the app read a message as a request for the team and started nothing for it (item 383c2; docs/pilot-api.md, "A
 // job asked for in the chat"): Manut is told why and asks for what is missing, the message is kept with why, and what the owner
@@ -260,6 +260,22 @@ describe("a request that goes on over more than one message", () => {
     // A job was started, so the next request stands alone.
     const next = await asked(one, "And the other one?", { unclear: "none" }, chat.id);
     expect(next.readAs).toEqual(readAlone("And the other one?"));
+  });
+
+  it("is still read with what came before when the cap refused its press first and the press is sent again", async () => {
+    const one = await askingShop();
+    const { chat } = await asked(one, "Write a post", { unclear: "about" });
+    const sent = press(one, "The rainy day sale", chat.id);
+    const taskId = await runsWith(sent, scripted("A post."));
+    const provider = scripted({ job: "post", with_before: true });
+    const cap = async (capSatang: number | null) =>
+      expect((await admin("PUT", "/v1/admin/model/cap", { tenant: one.shop.tenant, capSatang })).status).toBe(200);
+    await cap(0);
+    expect((await post(one.headers, sent, provider)).body.error).toBe("budget_exceeded");
+    await cap(null);
+    expect((await post(one.headers, sent, provider)).body).toMatchObject({ taskId });
+    expect(provider.asked).toEqual([readWith(["Write a post"], "The rainy day sale")]);
+    expect((await ended(one.shop.tenant, taskId)).task.objective).toBe("Write a post\nThe rainy day sale");
   });
 
   it("may name the customer in either message", async () => {
