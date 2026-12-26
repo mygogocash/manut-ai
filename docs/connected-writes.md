@@ -312,7 +312,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   held (two changes can answer in either order); a kept read shown after the link dropped shows no picture and reads none; a read of
   a face that finds the shop left drops it as every read does; and the Avatar's picture cache is keyed by shop as well as member and
   revision, forgets a read that gave none, and so asks again after a failure. The shell lets `POST /v1/team/face` carry a body of
-  about 428 KiB (a 320 KiB picture, base64) and every other route 256 KiB.
+  about 428 KiB (a 320 KiB picture, base64), a message to Manut the API's own 4,390,912 bytes (item 238j5,
+  `docs/buddy-files.md`) and every other route 256 KiB.
 - **What the owner sees.** The field waits while it is on its way, then shows what the API holds; a refusal in words ("Use a
   PNG, JPEG or WebP picture", "That picture is too large"); no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** `bots.rename` keeps a name of up to 64 characters and `bots.set_avatar` a picture of up to 2 MB, in

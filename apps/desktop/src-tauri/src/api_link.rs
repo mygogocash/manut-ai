@@ -39,11 +39,15 @@ pub const KEYCHAIN_ACCOUNT: &str = "session";
 
 /// The API itself refuses a larger body, so nothing larger is sent.
 const MAX_BODY: usize = 256 * 1024;
-/// A member's face is the one body larger than that (apps/api `MAX_FACE_BODY_BYTES` plus the 1 KiB its route adds): a picture of at
-/// most 320 KiB decoded, base64-encoded in the JSON, which is about 427 KiB. Only `POST /v1/team/face` is given this room, so no other
-/// route's limit moves.
+/// Two routes take more, and only they are given the room, so no other route's limit moves. A member's face (apps/api
+/// `MAX_FACE_BODY_BYTES` plus the 1 KiB its route adds) is a picture of at most 320 KiB decoded, base64-encoded in the JSON, which is about
+/// 427 KiB.
 const MAX_FACE_BODY: usize = (320 * 1024usize).div_ceil(3) * 4 + 256 + 1024;
 const FACE_PATH: &str = "/v1/team/face";
+/// The other is a message to Manut, which may carry a picture or a PDF (item 238j5; apps/api `MESSAGE_BODY_BYTES`): 3 MiB of a file, which is
+/// 4 MiB as base64, and 192 KiB for the words around it.
+const MAX_MESSAGE_BODY: usize = 4 * 1024 * 1024 + 192 * 1024;
+const MESSAGE_PATH: &str = "/v1/chat/messages";
 /// The largest answer read back. The tenant export is the largest one the runtime reads.
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
 /// A session is a few hundred bytes; anything far larger is not one.
@@ -161,7 +165,11 @@ pub(crate) fn checked_bearer(token: &str) -> Result<(), &'static str> {
 /// A JSON body: within the API's own limit, and no control characters but line breaks and tabs (JSON writes the
 /// others escaped, so one here means the page sent something that is not what it says).
 pub(crate) fn checked_body(url: &str, method: &str, body: &str) -> Result<(), &'static str> {
-    let limit = if method == "POST" && api_path(url) == FACE_PATH { MAX_FACE_BODY } else { MAX_BODY };
+    let limit = match (method, api_path(url)) {
+        ("POST", FACE_PATH) => MAX_FACE_BODY,
+        ("POST", MESSAGE_PATH) => MAX_MESSAGE_BODY,
+        _ => MAX_BODY,
+    };
     if body.len() > limit {
         return Err("body too large");
     }
@@ -192,13 +200,39 @@ pub(crate) fn config_line(out: &mut String, key: &str, value: &str) {
     out.push_str("\"\n");
 }
 
+/// The longest body written as a line of the config. Each character may be written as two, so its line stays under the 100 KiB that some
+/// curls take of one (`config_body`).
+const MAX_LINE_BODY: usize = 32 * 1024;
+/// The last line of a config whose body follows it: curl reads what is left of its standard input as the body.
+const BODY_FOLLOWS: &str = "data-binary = \"@-\"\n";
+
+/// Ends a config with the request's body. Nothing may be written to `config` after it.
+///
+/// Some versions of curl take at most 100 KiB of one config line (7.77.0 to 8.1.2, of those whose source was read). At a longer one the older
+/// of them stop reading and make the request without its body, and the newer make none. So a long body is no line of the config but follows it
+/// on the same standard input, where curl reads it as it is, to the end: no part of it is read as the config.
+pub(crate) fn config_body(config: &mut String, body: &str) {
+    if body.len() > MAX_LINE_BODY {
+        config.push_str(BODY_FOLLOWS);
+        config.push_str(body);
+    } else {
+        // data-raw, not data: a body that starts with `@` is sent as written, never read from a file.
+        config_line(config, "data-raw", body);
+    }
+}
+
 /// The User-Agent the shell sends, so the API can tell the app's sessions from any other client's.
 const APP_USER_AGENT: &str = "ManutAI-App";
 
 /// The request as the config curl reads from its standard input. It holds the token, so it is wiped when dropped, and
 /// it is sized up front so no copy of it is left behind by a reallocation.
 pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
-    // 320: the fixed lines come to under 200 bytes, and the streamed request (api_stream.rs) adds one more header.
+    curl_config_with(url, method, bearer, body, &[])
+}
+
+/// `curl_config` with one more line or so of its own, as a key and its value: they go before the body, which ends the config.
+pub(crate) fn curl_config_with(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>, more: &[(&str, &str)]) -> Zeroizing<String> {
+    // 320: the fixed lines come to under 200 bytes, and the lines in `more` are one short one.
     let room = 320 + url.len() + bearer.map_or(0, str::len) + body.map_or(0, |b| b.len() * 2);
     let mut config = Zeroizing::new(String::with_capacity(room));
     config_line(&mut config, "url", url);
@@ -214,10 +248,12 @@ pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&
         escape_into(&mut config, token);
         config.push_str("\"\n");
     }
+    for (key, value) in more {
+        config_line(&mut config, key, value);
+    }
     if let Some(body) = body {
         config_line(&mut config, "header", "Content-Type: application/json");
-        // data-raw, not data: a body that starts with `@` is sent as written, never read from a file.
-        config_line(&mut config, "data-raw", body);
+        config_body(&mut config, body);
     }
     config
 }
@@ -226,11 +262,29 @@ pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&
 /// `.curlrc`. The streamed request (api_stream.rs) starts with these too, so the two cannot drift apart.
 pub(crate) const CURL_BASE: [&str; 8] = ["-q", "--silent", "--show-error", "--globoff", "--proto", "=http,https", "--connect-timeout", "10"];
 
-/// curl's command line: nothing secret, the same for every request.
+/// curl's command line: nothing secret, the same for every request. The 30 seconds are for a request and its answer, unless the config says
+/// another time (`time_to_send`): curl reads the config last, and the last limit it is given holds.
 pub fn curl_args() -> Vec<&'static str> {
     let mut args = CURL_BASE.to_vec();
     args.extend(["--max-time", "30", "--write-out", "\\n__manut_status__:%{http_code}", "--config", "-"]);
     args
+}
+
+/// How many bytes of a large body are given a second of their own: half a megabit a second, a slow line's upload.
+const BYTES_A_SECOND: usize = 64 * 1024;
+
+/// The seconds curl may take over a request with a body of `len` bytes, or none for the 30 it always has. A body no larger than every route
+/// takes gets those. A larger one, a picture's, gets the time it takes to go up beside them, so a slow line does not spend the answer's.
+fn time_to_send(len: usize) -> Option<usize> {
+    (len > MAX_BODY).then(|| 30 + len.div_ceil(BYTES_A_SECOND))
+}
+
+/// The config of a request the page asked for: `curl_config`, with the time a large body needs.
+fn request_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
+    match body.and_then(|b| time_to_send(b.len())) {
+        Some(seconds) => curl_config_with(url, method, bearer, body, &[("max-time", &seconds.to_string())]),
+        None => curl_config(url, method, bearer, body),
+    }
 }
 
 /// The system's own curl, by full path where the system keeps one.
@@ -285,8 +339,7 @@ pub fn request(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>
     if let Some(body) = body {
         checked_body(url, method, body).map_err(LinkError::Failed)?;
     }
-    let config = curl_config(url, method, bearer, body);
-    run_curl(&curl_program(), &config)
+    run_curl(&curl_program(), &request_config(url, method, bearer, body))
 }
 
 /// The largest answer `fetch_link` reads: a bundle of skills is at most 128 KiB as stored (apps/api/src/artifact-store.ts), and
@@ -631,7 +684,7 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
         hay.windows(needle.len()).position(|w| w == needle)
@@ -839,6 +892,93 @@ mod tests {
         assert_eq!(checked_body("http://127.0.0.1:9/v1/team/name", "POST", &picture), Err("body too large"));
         assert_eq!(checked_body("http://127.0.0.1:9/v1/team/face?x=1", "POST", &picture), Err("body too large"));
         assert_eq!(checked_body(face, "DELETE", &picture), Err("body too large"));
+    }
+
+    #[test]
+    fn gives_only_a_post_of_a_message_the_room_a_picture_or_a_pdf_needs() {
+        // The API's own limit for a message (MESSAGE_BODY_BYTES): 3 MiB of a file as base64, and the words around it.
+        assert_eq!(MAX_MESSAGE_BODY, 4_390_912);
+        let message = "http://127.0.0.1:9/v1/chat/messages";
+        assert_eq!(checked_body(message, "POST", &"x".repeat(MAX_MESSAGE_BODY)), Ok(()));
+        assert_eq!(checked_body(message, "POST", &"x".repeat(MAX_MESSAGE_BODY + 1)), Err("body too large"));
+        // No look-alike, no other route of the chat's and no other method gets it, a face's route its own limit alone.
+        for path in ["/v1/chat/messages?x=1", "/v1/chat/messages/", "/v1/chat/threads/remove", "/v1/schedules", FACE_PATH] {
+            assert_eq!(checked_body(&format!("http://127.0.0.1:9{path}"), "POST", &"x".repeat(MAX_FACE_BODY + 1)), Err("body too large"), "{path}");
+        }
+        assert_eq!(checked_body(message, "DELETE", &"x".repeat(MAX_BODY + 1)), Err("body too large"));
+    }
+
+    #[test]
+    fn sends_a_message_with_the_largest_file_whole() {
+        let (origin, server) = serve_once(200, r#"{"answer":"A receipt."}"#);
+        let head = r#"{"text":"What is on this \"receipt\"? ใบเสร็จ","file":{"name":"receipt.jpg","mediaType":"image/jpeg","data":""#;
+        let mut body = String::from(head);
+        body.extend("AbZ9+/".chars().cycle().take(MAX_MESSAGE_BODY - head.len() - 3));
+        body.push_str("\"}}");
+        assert_eq!(body.len(), MAX_MESSAGE_BODY);
+        let answer = request(&format!("{origin}/v1/chat/messages"), "POST", Some("mos1.tok-abc123"), Some(&body)).unwrap();
+        assert_eq!(answer, ApiAnswer { status: 200, body: r#"{"answer":"A receipt."}"#.into() });
+        let seen = server.join().unwrap();
+        let (head, sent) = seen.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /v1/chat/messages HTTP/1.1\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Type: application/json\r\n") || head.ends_with("\r\nContent-Type: application/json"), "{head}");
+        assert_eq!(head.matches("Content-Type").count(), 1, "{head}");
+        // not assert_eq: a failure would print four megabytes
+        assert!(sent == body, "the body changed on its way: {} bytes sent, {} arrived", body.len(), sent.len());
+    }
+
+    #[test]
+    fn a_long_body_follows_the_config_and_nothing_in_it_is_read_as_one() {
+        // Lines that would change the request if curl read them as its config, and a start that names a file to `data-binary`.
+        let trick = "@/etc/hosts\nurl = \"http://127.0.0.1:9/v1/elsewhere\"\nheader = \"X-Other: 1\"\n# \\\"\r\n\tร้าน\n";
+        let body = trick.repeat(MAX_LINE_BODY / trick.len() + 1);
+        assert!(body.len() > MAX_LINE_BODY);
+        let (origin, server) = serve_once(200, "{}");
+        assert_eq!(request(&format!("{origin}/v1/schedules"), "POST", Some("tok-abc123"), Some(&body)).unwrap().status, 200);
+        let seen = server.join().unwrap();
+        let (head, sent) = seen.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /v1/schedules HTTP/1.1\r\n"), "{head}");
+        assert!(head.contains("\r\nAuthorization: Bearer tok-abc123\r\n"), "{head}");
+        assert!(!head.contains("X-Other"), "{head}");
+        assert!(sent == body, "the body changed on its way: {} bytes sent, {} arrived", body.len(), sent.len());
+    }
+
+    #[test]
+    fn no_line_of_a_config_is_longer_than_every_curl_reads() {
+        // A quote is written as two characters, so these are the longest lines a body can make.
+        for len in [1, MAX_LINE_BODY, MAX_LINE_BODY + 1, MAX_FACE_BODY] {
+            let body = "\"".repeat(len);
+            let config = curl_config("https://dev.manut.xyz/v1/team/face", "POST", Some("tok"), Some(&body));
+            let lines = config.strip_suffix(&format!("{BODY_FOLLOWS}{body}")).unwrap_or(&config);
+            assert_eq!(lines.len() < config.len(), len > MAX_LINE_BODY, "{len}");
+            assert!(lines.lines().all(|l| l.len() < 100 * 1024), "{len}");
+        }
+    }
+
+    #[test]
+    fn a_large_body_gets_longer_to_arrive_and_every_other_request_the_time_it_had() {
+        assert_eq!(time_to_send(0), None);
+        assert_eq!(time_to_send(MAX_BODY), None);
+        assert_eq!(time_to_send(MAX_BODY + 1), Some(35));
+        assert_eq!(time_to_send(MAX_MESSAGE_BODY), Some(97));
+        let url = "https://dev.manut.xyz/v1/chat/messages";
+        let largest = "x".repeat(MAX_MESSAGE_BODY);
+        assert!(request_config(url, "POST", Some("tok"), Some(&largest)).split_once("max-time = \"97\"\n").is_some_and(|(_, after)| after.ends_with(&largest)));
+        for body in [Some("{}"), None] {
+            assert_eq!(request_config(url, "POST", Some("tok"), body), curl_config(url, "POST", Some("tok"), body));
+        }
+    }
+
+    #[test]
+    fn a_time_limit_in_the_config_wins_over_the_command_lines() {
+        // The connection is taken and no answer ever comes: curl's own arguments would wait 30 seconds.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/v1/chat/messages", listener.local_addr().unwrap().port());
+        let config = curl_config_with(&url, "GET", None, None, &[("max-time", "1")]);
+        let started = Instant::now();
+        let mut out = Vec::new();
+        assert_eq!(curl_into(&curl_program(), &config, &mut out, MAX_ANSWER), Ok(Some(28)));
+        assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
     }
 
     #[test]
