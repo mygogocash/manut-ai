@@ -618,11 +618,14 @@ describe("what is kept", () => {
     const invalid = [400, { error: "invalid_request" }];
     const admitted = { requestId: id, thread: null, nowMs: at };
     for (const body of [{ ...admitted, words: "Post about the sale" }, { ...admitted, requestId: "short" }, { ...admitted, nowMs: "now" },
-      { ...admitted, requestId: undefined }, { ...admitted, thread: "t1" }]) {
+      { ...admitted, requestId: undefined }, { ...admitted, thread: "t1" }, { ...admitted, made: false }]) {
       expect(await store("/chat/jobs/admit", body), JSON.stringify(body)).toEqual(invalid);
     }
     // Without the Worker's own header the object answers no write at all.
     expect((await store("/chat/jobs/admit", admitted, {}))[0]).toBe(403);
+    expect(await hour(tenant)).toEqual([]);
+    // Nor is a press written whose task is there already: it is not to be read.
+    expect(await store("/chat/jobs/admit", { ...admitted, made: true })).toEqual([200, { counted: false, sentBefore: true }]);
     expect(await hour(tenant)).toEqual([]);
 
     expect(await store("/chat/jobs/admit", admitted)).toEqual([200, { counted: true }]);
@@ -645,7 +648,9 @@ describe("what is kept", () => {
     expect(await store("/chat/jobs/end", { requestId: id, end: refused })).toEqual([200, { kept: true }]);
     expect(await store("/chat/jobs/end", { requestId: id, end: { unclear: "none" } })).toEqual([200, { kept: false }]);
     expect(await kept(tenant, "chat-job-hour:")).toEqual([[key, [{ id, at, end: refused }]]]);
-    expect(await store("/chat/jobs/admit", { ...admitted, nowMs: at + 1 })).toEqual([200, { counted: false, end: refused }]);
+    for (const made of [{}, { made: true }]) {
+      expect(await store("/chat/jobs/admit", { ...admitted, ...made, nowMs: at + 1 })).toEqual([200, { counted: false, end: refused }]);
+    }
   });
 
   it("leaves with the workspace", async () => {

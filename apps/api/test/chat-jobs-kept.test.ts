@@ -17,6 +17,7 @@ import {
   begin,
   ended,
   finish,
+  held,
   hour,
   jobRead,
   kept,
@@ -37,7 +38,7 @@ import {
   type ChatLine,
   type Options,
 } from "./chat-jobs-fixtures";
-import { asSession, auditEntries, bindings, failingWhere, setFlags } from "./people-fixtures";
+import { admin, asSession, auditEntries, bindings, failingWhere, setFlags } from "./people-fixtures";
 
 // A job the app started from what the owner asked for in the chat is kept in that chat (item 383c1; docs/pilot-api.md, "A job asked
 // for in the chat"): the owner's words, and a line of Manut's that says who has the job, once for each job however often the press
@@ -191,6 +192,42 @@ describe("a chat that cannot take a request", () => {
     }
   });
 
+  it.each<[string, () => ThreadRecord[]]>([["was removed", () => []], ["filled up", () => [full(1)]]])(
+    "reads no press again whose chat %s after the cap refused it, and says only that it was sent before", async (_what, chats) => {
+      const one = await askingShop();
+      await plant(one.shop.tenant, () => [plantedThread(1)]);
+      const sent = press(one, POST_WORDS, plantedId(1));
+      const provider = scripted({ job: "post" });
+      const cap = async (capSatang: number | null) =>
+        expect((await admin("PUT", "/v1/admin/model/cap", { tenant: one.shop.tenant, capSatang })).status).toBe(200);
+      await cap(0);
+      expect(await post(one.headers, sent, provider)).toMatchObject({ status: 402, body: { error: "budget_exceeded" } });
+      await cap(null);
+      await plant(one.shop.tenant, chats);
+      const again = await post(one.headers, sent, provider);
+      expect([again.status, again.body]).toEqual([409, { error: "already_sent" }]);
+      expect(provider.asked).toEqual([]);
+      expect(await hour(one.shop.tenant)).toEqual([sent.requestId]);
+      // It may still be read, once, when its chat can take it.
+      await plant(one.shop.tenant, () => [plantedThread(1)]);
+      expect((await post(one.headers, sent, provider)).body).toMatchObject({ job: { kind: "post" }, thread: { id: plantedId(1), messageCount: 4 } });
+      expect(await hour(one.shop.tenant)).toEqual([sent.requestId]);
+    });
+
+  it("is not what a second delivery is told while the first is being read, which may start the job yet", async () => {
+    const one = await askingShop();
+    await plant(one.shop.tenant, () => [plantedThread(1)]);
+    const sent = press(one, POST_WORDS, plantedId(1));
+    const reading = held({ job: "post" });
+    const first = post(one.headers, sent, reading.provider);
+    await reading.reached;
+    await plant(one.shop.tenant, () => []);
+    const second = await post(one.headers, sent, scripted({ job: "page" }));
+    expect([second.status, second.body]).toEqual([409, { error: "already_sent" }]);
+    reading.release();
+    expect((await first).body).toMatchObject({ job: { kind: "post" }, notKept: "thread_not_found" });
+  });
+
   it("is said before that the hour is full, so the owner is not told to wait for a chat that is gone", async () => {
     const one = await askingShop();
     const at = Date.now();
@@ -269,9 +306,11 @@ describe("one press is kept once", () => {
     const one = await askingShop();
     const tenant = one.shop.tenant;
     const start = Date.parse("2026-12-26T02:00:00.000Z");
+    // The run's own times are the clock's and not the route's, and the sweep below goes by when the run ended.
+    vi.spyOn(Date, "now").mockReturnValue(start);
     const sent = press(one, POST_WORDS);
     const env = failingWhere("TENANT", (request) => new URL(request.url).pathname === "/chat/jobs/keep", false);
-    const { job, taskId, notKept } = (await post(one.headers, sent, scripted({ job: "post" }), { env, now: () => start })).body;
+    const { job, taskId, notKept } = (await post(one.headers, sent, scripted({ job: "post" }), { env })).body;
     expect(notKept).toBe("chat_unavailable");
     await ended(tenant, taskId!);
     // The next press has the hour let go of this one, and the retention sweep deletes the job's one run.
@@ -409,7 +448,7 @@ describe("a request in its chat, afterwards", () => {
     expect(await kept(one.shop.tenant, "chat-")).toEqual([]);
   });
 
-  it("is written in codes, as sent when its press was let through, and the workspace's live feed is told once it is", async () => {
+  it("is written in codes, as sent when its press was let through, and the workspace's live feed is told of it once", async () => {
     const one = await askingShop();
     const tenant = one.shop.tenant;
     const at = Date.parse("2026-12-26T02:00:00.000Z");
@@ -432,14 +471,16 @@ describe("a request in its chat, afterwards", () => {
     expect(touch).not.toHaveBeenCalled();
 
     const written = await store(one, "/chat/jobs/keep", line);
-    expect(written).toEqual({ status: 200, body: {
+    expect(written).toEqual({ status: 201, body: {
       thread: { id: expect.stringMatching(CHAT_ID), title: "Post about the sale", createdAt: iso(at), updatedAt: iso(at + 5_000), messageCount: 2 },
       // Sent and seen when the press was let through, which is kept with it: the Worker is not asked.
       message: { id: "m1", from: "owner", text: "Post about the sale", at: iso(at), seenAt: iso(at) },
       answer: { id: "m2", from: "buddy", text: "", at: iso(at + 5_000), job },
     } });
     expect(touch).toHaveBeenCalledTimes(1);
-    expect(await store(one, "/chat/jobs/keep", { ...line, owner: "Other words" })).toEqual(written);
+    // The same job again finds its line, and no phone reads the chat again for it.
+    expect(await store(one, "/chat/jobs/keep", { ...line, owner: "Other words" })).toEqual({ status: 200, body: written.body });
+    expect(touch).toHaveBeenCalledTimes(1);
   });
 
   it("is never kept as sent after the line about it, when the second delivery's clock is behind the first's", async () => {

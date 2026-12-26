@@ -5288,11 +5288,13 @@ first attempt is claimed. The work goes on after that in an object of its own (`
 the app stays open, so two members can work at once, and it is read as any job is: `GET /v1/tasks`, and how it ended in Manut's feed.
 It only prepares: a draft, or an item in the Library. A reply Nam drafts is not yet put to the owner as an ask to send it.
 
-The owner's masked words are the task's `objective` (each message of them, one a line, when they went on over several), so the job says what
-they asked for in their own words. They are what a post, a page or a price list is about (the job's topic), and Nam and Ton are given them
-beside the customer's message or the day's numbers, as the owner's words and never as the customer's (`@manut/agent-prompts`, `ownerAsk`). A
-summary is of yesterday, and with the owner's words it goes to the model on a day with no sales too. Doing the job again with a note, Try
-this step again and Start it again all keep the words, and a reply keeps the message it answers (`asked` on the task).
+The owner's masked words are the task's `objective` (each message of them, one a line, when they went on over several), so the job says
+what they asked for in their own words. They are what a post, a page or a price list is about (the job's topic), and Nam and Ton are
+given them beside the customer's message or the day's numbers, as the owner's words and never as the customer's
+(`@manut/agent-prompts`, `ownerAsk`). A summary is of yesterday, and with the owner's words it goes to the model on a day with no sales
+too. Doing the job again with a note, Try this step again and Start it again all keep the words, and a reply keeps the message it
+answers (`asked` on the task). No later write of the task changes the words, its title or `asked`, not even one by the workspace's own
+session, which may write a whole task over (`PUT /v1/tasks/:id`, which no app calls) and cannot set `asked` itself.
 
 **Who reads the words.** The owner, as they read the rest of the chat with Manut, and the member at work on them. A helper the owner
 lets see customer chats and orders reads the job in `GET /v1/tasks` with an empty `objective`. The Library's names are read by such a
@@ -5304,13 +5306,15 @@ Buddy's with no words and `job: { kind, member, taskId }`. The answer carries th
 `thread: Thread`, `message: Message` and `answer: Message`. A request that starts nothing writes nothing to any chat, so the app can still
 send the same words to Buddy as a message, with the press's `requestId` as `press`.
 
-The chat of a press that was not sent before is looked at before the words are read, so a request for one that is gone or full is refused
-with nothing read, counted or paid for. It is looked at again when the two messages are written. The job has started by then and goes on,
-so when they cannot be written the answer has `notKept` in place of the three: `thread_not_found`, `thread_full`, `threads_full`,
-`chats_full` or `companion_full` (the chat went or filled while the words were read), or `chat_unavailable` (the shop's object could not
-be reached or did not say, so they may be there or not, or the shop was deleted meanwhile). The same press sent again says which, and
-writes them if they are not there and now can be. No chat is made in place of one that is gone. The two messages do not count against the
-chat's 60 an hour, since this route has an hour of its own.
+The chat is looked at before the words are read, so a request for one that is gone or full is refused with nothing read, counted or
+paid for. A press that was sent before and could be read again, one the cap refused say, is not read for such a chat either. It is told
+`already_sent`, and not what is wrong with its chat, since its first delivery may still be being read. The chat is looked at again when
+the two messages are written. The job has started by then and goes on, so when they cannot be written the answer has `notKept` in place
+of the three: `thread_not_found`, `thread_full`, `threads_full`, `chats_full` or `companion_full` (the chat went or filled while the
+words were read), or `chat_unavailable` (the shop's object could not be reached or did not say, so they may be there or not, or the
+shop was deleted meanwhile). The same press sent again says which, and writes them if they are not there and now can be. No chat is
+made in place of one that is gone. The two messages do not count against the chat's 60 an hour, since this route has an hour of its
+own.
 
 **What starts nothing.** The model can take a while, so once it has answered, the route looks again, at once, at the owner's session, the
 three switches, the consent, the team and, for a reply, the messages. The run then looks at the same three switches, the consent and the
@@ -5353,16 +5357,16 @@ model. The same press sent again, after a lost answer say, is told what it came 
   while the shop's object still has its time; after that the owner's message is dated when it is written and has no `seenAt`;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the
   press is counted in. Trying again is then a new `requestId`, after a failed call too;
-- else 409 `already_sent`: it is still being read or started; or it started none and why is no longer known; or its task no longer says
-  which job it is.
+- else 409 `already_sent`: it is still being read or started; or the gateway refused it, and its chat has gone or filled since; or it
+  started none and why is no longer known; or its task no longer says which job it is.
 
 A press that made no task is known by the hour, and then by the meter, which claims the `requestId` with the hold for the rest of that
 Bangkok month and a day at least. Once both have let go of it, the same press is read, and paid for, as a new one.
 
-A refusal for the cap, for a shop not counted in or for a missing key claims nothing, and the same press may go again. The hour is
-counted apart from the chat's 60 messages and before the model is asked, each press once, so a press the gateway then refuses has
-been counted. When the app closes before the answer, the press goes on: Cloudflare gives a request whose app has gone at most 30
-seconds more, and the reading is waited for 15 of them and the start 10.
+A refusal for the cap, for a shop not counted in or for a missing key claims nothing, and the same press may go again, to a chat that
+can take it. The hour is counted apart from the chat's 60 messages and before the model is asked, each press once, so a press the
+gateway then refuses has been counted. When the app closes before the answer, the press goes on: Cloudflare gives a request whose app
+has gone at most 30 seconds more, and the reading is waited for 15 of them and the start 10.
 
 **What is kept.** The words are kept, masked, as the `objective` of the job's task, which is in the export and goes with the shop as every
 task does. That is so for a job whose start was refused after its task was made, too, though no list shows it. Of any other press that

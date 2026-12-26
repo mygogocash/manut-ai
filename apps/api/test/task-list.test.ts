@@ -64,8 +64,9 @@ async function taskIn(tenant: string, state: string, title = `A task in ${state}
   expect((await tenantCall(bindings, tenant, "/index", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenant, taskId }) })).status).toBe(200);
   expect((await trustedTaskPut(taskId, { id: taskId, title, objective: "Something for the shop", state: "draft",
-    location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), ...more }, tenant)).status)
-    .toBe(200);
+    location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), ...more }, tenant,
+    // As a job asked for in the chat marks its own task (workers.ts, `createTask`).
+    more.asked ? { "x-asked": "1" } : {})).status).toBe(200);
   if (state !== "draft") {
     await runInDurableObject(taskStub(taskId), async (_instance, stored) => {
       const doc = await stored.storage.get<Record<string, unknown>>("task");
