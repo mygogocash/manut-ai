@@ -837,6 +837,20 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
   });
 
+  it("says that the name the person gave such a chat could not be kept, beside the chat itself", async () => {
+    const { shops, req, events } = await asking();
+    const row = await req("thread.create", { bot: "buddy", key: "own" });
+    await req("thread.rename", { bot: "buddy", thread: row.thread, title: "Rainy days" });
+    shops.chatRenameRefusal = { status: 503, json: { error: "chat_unavailable" } };
+    events.length = 0;
+    expect((await req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true })).given.line).toEqual(line(chatId(1), "m2"));
+    await settle();
+    expect(ofChats(events)).toEqual([
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: ASK },
+      { event: "thread.renamed", bot: "buddy", thread: row.thread, title: ASK, error: t("rt.chat.renameUnavailable") },
+    ]);
+  });
+
   it("never has a model name the chat a request made: nobody answered in it, and the person's own words name it", async () => {
     const { api, shops, req } = await asking();
     shops.chatTitle = () => "A name the model gave";
@@ -1064,7 +1078,8 @@ describe("words that may be a request for the team (item 383c3c)", () => {
   });
 
   it("tell of the conversation they were first kept in when nothing here knew of it, under its own name", async () => {
-    const { api, req, events } = await asking();
+    const { api, shops, req, events } = await asking();
+    shops.chatTitle = () => "A name the model gave";
     api.lose("POST", CHAT_JOBS_PATH, 99);
     const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
     await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
@@ -1077,8 +1092,31 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     const again = await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
     expect(again.given).toMatchObject({ line: { id: `given-${taskId(1)}` }, note: t("rt.chat.askNotKept") });
     expect(ofChats(events)).toEqual([{ event: "thread.added", bot: "buddy", session: chatId(1), thread: chatId(1), title: ASK }]);
+    // nobody answered in it, so no model is asked for a name there either
+    expect(await req("thread.auto_title", { bot: "buddy", thread: chatId(1) })).toEqual({ thread: chatId(1), title: ASK, generated: false });
+    expect(api.to("POST", CHAT_TITLE_PATH)).toEqual([]);
     await req("chat.send", { bot: "buddy", text: "Good night" });
     expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(2), text: "Good night" }]);
+  });
+
+  it("tell nothing of that conversation in another workspace shown by the time it is known", async () => {
+    const { api, req, events } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    await first;
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    await req("chat.send", { bot: "buddy", text: "Good morning" });
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const again = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await again;
+    await settle();
+    expect(told(events)).toEqual([]);
   });
 
   it("do not bring back a conversation the person removed while the answer that names it was on its way", async () => {
@@ -1171,6 +1209,44 @@ describe("words that may be a request for the team (item 383c3c)", () => {
       await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
       expect(new Set(presses(api).map(([, body]) => body.requestId)).size).toBe(2);
     }
+  });
+
+  it("are not asked about again once the connection is lost, or the workspace is no longer the person's: what became of them is not known", async () => {
+    const lost: [string, (api: FakeApi) => void][] = [
+      ["offline", (api) => api.on("GET", "/v1/shops", "offline")],
+      ["gone", (api) => api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_B, SHOP_C] } })],
+    ];
+    for (const [what, happens] of lost) {
+      const { api, shops, req } = await asking();
+      // the workspaces are read once a minute, and the press goes again one second after the first answer that was lost, then after three
+      await vi.advanceTimersByTimeAsync(58_000);
+      happens(api);
+      api.lose("POST", CHAT_JOBS_PATH, 2);
+      const sent = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+      await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+      expect(await sent, what).toEqual({ code: "unconfirmed", message: t("rt.chat.askUnknown") });
+      expect(presses(api), what).toHaveLength(2);
+      expect(posts(api), what).toEqual([]);
+      expect(shops.work[SHOP_A.id].tasks, what).toHaveLength(1);
+    }
+  });
+
+  it("whose end is not known are forgotten with a sign-out, so the same words of the next person are a press of theirs", async () => {
+    const { api, host, req } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect((await first)?.code).toBe("unconfirmed");
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    const ids = () => new Set(presses(api).map(([, body]) => body.requestId)).size;
+    expect(ids()).toBe(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    await settle();
+    await req("chat.open", { bot: "buddy" });
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    expect(ids()).toBe(2);
   });
 
   it("do not go on as a message once the workspace is no longer the person's", async () => {

@@ -908,7 +908,7 @@ export class BuddyChat {
     const cost = end.costSatang === undefined ? {} : { cost_satang: end.costSatang };
     const line = (id: string, ms: number): Msg => ({ id, role: "assistant", text: "", ts: ms / 1000, job: { id: end.taskId, draft: false }, given: end.job });
     const unkept = `${UNKEPT_LINE}${end.taskId}`;
-    const exchange = end.notKept === null ? decodeExchange(end.json) : null;
+    const exchange = decodeExchange(end.json);
     if (!exchange || this.gone.has(exchange.thread.id)) {
       // a conversation removed elsewhere: the next message to the main chat starts a new one
       if (end.notKept === "thread_not_found" && target.main) target.main.api = null;
@@ -922,7 +922,10 @@ export class BuddyChat {
     if (api === null ? thread.messageCount > 2 : api !== thread.id) {
       const news = !this.byApi.has(thread.id);
       const other = this.remember(shop.id, thread);
-      if (news && this.link.viewing() === shop.id) this.toldOf(other, { bot: TEAM, session: other.id });
+      if (news) {
+        other.titleGenerated = true;
+        if (this.link.viewing() === shop.id) this.toldOf(other, { bot: TEAM, session: other.id });
+      }
       return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost } };
     }
     const { conv, renamed } = await this.goOnIn(shop, target, thread, sent);

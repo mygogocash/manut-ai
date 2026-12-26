@@ -36,7 +36,7 @@ describe("what a press came to", () => {
   });
 
   it("is not known from a success this build cannot read, and asking again would say the same", () => {
-    for (const json of [null, {}, [], "ok", { taskId: TASK }, { job: PIM }, { job: { kind: "post" }, taskId: TASK }, { job: { ...PIM, member: "<b>" }, taskId: TASK }, { job: PIM, taskId: "../../me" }, { job: "post", taskId: TASK }, { unclear: 3 }]) {
+    for (const json of [null, {}, [], "ok", { taskId: TASK }, { job: PIM }, { job: { kind: "post" }, taskId: TASK }, { job: { ...PIM, member: "<b>" }, taskId: TASK }, { job: { ...PIM, member: "<b>" }, taskId: TASK, unclear: "none" }, { job: PIM, taskId: "../../me" }, { job: "post", taskId: TASK }, { unclear: 3 }]) {
       expect(readPress(ok(json), false), JSON.stringify(json)).toEqual({ kind: "unknown", retry: false, away: false });
     }
     // a page in place of an answer, from something between the app and the API
@@ -168,7 +168,7 @@ describe("asking about one press", () => {
     });
     const ask = (over: Partial<{ shop: string; words: string; thread: string | null; look: () => boolean }> = {}) =>
       presses.ask({ shop: SHOP, words: WORDS, thread: null, look: () => true, ...over });
-    return { presses, ask, sent, waits, ids: () => sent.map((s) => s.body.requestId), pass: (ms: number) => (at += ms), then: (...more: Step[]) => steps.splice(0, steps.length, ...more) };
+    return { presses, ask, sent, waits, ids: () => sent.map((s) => s.body.requestId), pass: (ms: number) => (at += ms), answers: (...more: Step[]) => steps.splice(0, steps.length, ...more) };
   }
 
   it("sends exactly what the route takes, the chat only when there is one, and an id of its own for each press", async () => {
@@ -263,7 +263,7 @@ describe("asking about one press", () => {
       expect(await api.ask()).toEqual({ kind: "unknown" });
       const first = api.ids()[0];
       const sent = api.sent.length;
-      api.then(given({ already: true }));
+      api.answers(given({ already: true }));
       expect(await api.ask({ thread: "cht-2" })).toMatchObject({ kind: "given", taskId: TASK });
       expect(api.sent[sent].body).toEqual({ requestId: first, expectedShop: SHOP, words: WORDS, thread: "cht-2" });
       expect(api.sent).toHaveLength(sent + 1);
@@ -275,7 +275,7 @@ describe("asking about one press", () => {
     it("is read as a second delivery from its first request on, so a switch turned off since says nothing of it", async () => {
       const api = over(LOST);
       await api.ask();
-      api.then(no(403, "feature_disabled"));
+      api.answers(no(403, "feature_disabled"));
       expect(await api.ask()).toEqual({ kind: "unknown" });
       expect(new Set(api.ids()).size).toBe(1);
       // and it may still be asked about, though the switch was seen off
@@ -287,7 +287,7 @@ describe("asking about one press", () => {
         const api = over(LOST);
         await api.ask();
         const first = api.ids()[0];
-        api.then(given());
+        api.answers(given());
         return { api, first };
       };
       const other = await lost();
@@ -302,11 +302,11 @@ describe("asking about one press", () => {
       const old = await lost();
       const took = old.api.waits.reduce((sum, ms) => sum + ms, 0);
       old.api.pass(OPEN_MS - took - 1);
-      old.api.then(LOST);
+      old.api.answers(LOST);
       await old.api.ask();
       expect(old.api.ids().at(-1)).toBe(old.first);
       old.api.pass(1);
-      old.api.then(given());
+      old.api.answers(given());
       await old.api.ask();
       expect(old.api.ids().at(-1)).not.toBe(old.first);
 
@@ -329,11 +329,24 @@ describe("asking about one press", () => {
       const api = over(ok({}));
       for (let n = 0; n <= MAX_OPEN; n += 1) await api.ask({ words: `Request ${n}` });
       const ids = api.ids();
-      api.then(given({ already: true }));
+      api.answers(given({ already: true }));
       await api.ask({ words: "Request 0" });
       expect(api.ids().at(-1)).not.toBe(ids[0]);
       await api.ask({ words: "Request 1" });
       expect(api.ids().at(-1)).toBe(ids[1]);
+    });
+
+    it("holds one that was asked about again longer than those that were not", async () => {
+      const api = over(ok({}));
+      for (let n = 0; n < MAX_OPEN; n += 1) await api.ask({ words: `Request ${n}` });
+      const ids = api.ids();
+      await api.ask({ words: "Request 0" });
+      await api.ask({ words: "One more" });
+      api.answers(given({ already: true }));
+      await api.ask({ words: "Request 0" });
+      expect(api.ids().at(-1)).toBe(ids[0]);
+      await api.ask({ words: "Request 1" });
+      expect(api.ids().at(-1)).not.toBe(ids[1]);
     });
   });
 

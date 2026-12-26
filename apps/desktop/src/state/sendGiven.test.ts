@@ -49,7 +49,7 @@ function fake(chatJobs?: boolean) {
     const store = createStore(bridge, { now: () => T0, firstRoster: "all", watchSeen: { get: () => null, set: () => {} }, followUp: () => "queue" });
     await store.actions.init();
     await store.actions.openThread("buddy", "cht-1");
-    store.actions.selectBot("buddy");
+    await store.actions.selectBot("buddy");
     return store;
   };
   return { sends, answers, start, event: (ev: BridgeEvent) => anyH!(ev) };
