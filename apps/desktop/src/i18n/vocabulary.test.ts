@@ -8,7 +8,7 @@ import { en } from "./en";
 
 /** The key prefixes whose English is said to everyone. A prefix that is not here is a developer area or not yet swept. */
 const EVERYDAY = [
-  "ab", "ask", "auto", "box", "chat", "cmp", "conn", "history", "id", "look", "mode", "nav", "outpost", "outposts", "pn", "reach", "row",
+  "ab", "ask", "auto", "box", "card", "chat", "cmp", "conn", "hchat", "history", "id", "look", "member", "mode", "nav", "outpost", "outposts", "pn", "reach", "row",
   "rt", "set", "side", "signin", "sounds", "thread", "tl", "update", "vault", "watch",
 ];
 
@@ -113,6 +113,25 @@ describe("the retired words in th, ja, ko and zh", () => {
       .filter(([key, value]) => (key.startsWith("conn.") || key.startsWith("vault.") || key.startsWith("outpost.") || key.startsWith("outposts.")) && value.includes("보관함"))
       .map(([key]) => key);
     expect(koConnVaultWord).toEqual([]);
+  });
+});
+
+describe("the card, Home and a member's page in every language (item 380a)", () => {
+  // The scans above read "agent" in English alone, and the Chinese word for a coding session (会话) is not one they look for, so what
+  // this item changed is held here in each language.
+  const AGENT = { en: /\bagents?\b/i, th: /เอเจนต์/, ja: /エージェント/, ko: /에이전트/, zh: /代理|智能体/ } as const;
+
+  it("say whose words an ask is in, and that an answer did not arrive, without the word agent", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["en", "th", "ja", "ko", "zh"] as const) {
+      for (const key of ["card.askedAs", "card.notDelivered"] as const) expect(DICT[l][key], `${l} ${key}`).not.toMatch(AGENT[l]);
+    }
+  });
+
+  it("call a chat by the app's word for a chat in Chinese, never by its word for a coding session", async () => {
+    const { DICT } = await import("./index");
+    const hits = Object.entries(DICT.zh).filter(([key, value]) => /^(card|hchat|member)\./.test(key) && value.includes("会话")).map(([key]) => key);
+    expect(hits).toEqual([]);
   });
 });
 

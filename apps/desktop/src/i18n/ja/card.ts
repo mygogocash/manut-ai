@@ -54,7 +54,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.answeredElsewhere": "ほかの場所で回答済み",
   "card.notAnswered": "未回答",
   "card.notTaken": "受け付けられませんでした",
-  "card.notDelivered": "決定しましたが、エージェントに届きませんでした。続けるにはターンを止めてください",
+  "card.notDelivered": "決定しましたが、回答が届きませんでした。続けるにはターンを止めてください",
   "card.answeredWith": "回答済み: {answer}",
   // an ask from one of several workspaces: a note passed on with it, and a helper asking the owner
   "card.passedBy": "{name} さんが回しました",
@@ -80,7 +80,7 @@ export const card: Record<keyof typeof en, string> = {
   "card.plain.fetch": "Web のページを開きますか？",
   "card.plain.tool": "ツール {tool} を使いますか？",
   "card.details": "詳細",
-  "card.askedAs": "エージェントの言葉：{title}",
+  "card.askedAs": "AI の言葉：{title}",
   "card.files": "ファイル",
   // item 237n: Change on a waiting ask (its words edited, then sent), and Ask again on one that timed out
   "card.change": "変更",

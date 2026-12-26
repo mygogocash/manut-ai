@@ -176,7 +176,7 @@ describe("the card", () => {
     const details = /<details class="card-details" data-testid="card-details">([\s\S]*?)<\/details>/.exec(html)?.[1] ?? "";
     expect(at(html, "<details")).toBeGreaterThan(firstButton(html));
     expect(details).toContain(">Details</summary>");
-    expect(textOf(details, "card-asked")).toBe("In the agent's words: Run this command?");
+    expect(textOf(details, "card-asked")).toBe("In the AI's own words: Run this command?");
     expect(textOf(details, "card-cwd")).toBe("in /w/site");
     expect(details).not.toContain("card-command");
     expect(details).not.toContain(command);
@@ -244,7 +244,7 @@ describe("the card", () => {
     setLang("en");
     expect(askParts(ask({ command: "pnpm test", cwd: "/w" }))).toEqual({
       title: "Run a command on this Mac?",
-      exactAction: "pnpm test\nIn the agent's words: Run this command?\nin /w",
+      exactAction: "pnpm test\nIn the AI's own words: Run this command?\nin /w",
       options: [
         { id: "deny", label: "Not now" },
         { id: "once", label: "Approve" },
@@ -252,7 +252,7 @@ describe("the card", () => {
       ],
       rule: null,
     });
-    expect(askParts(ask({ title: "Allow Edit to change a, b?", command: "", tool: tool({ kind: "edit", paths: ["a", "b"] }) }))?.exactAction).toBe("a\nb\nIn the agent's words: Allow Edit to change a, b?");
+    expect(askParts(ask({ title: "Allow Edit to change a, b?", command: "", tool: tool({ kind: "edit", paths: ["a", "b"] }) }))?.exactAction).toBe("a\nb\nIn the AI's own words: Allow Edit to change a, b?");
   });
 });
 
