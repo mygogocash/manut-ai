@@ -1159,13 +1159,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       const same = to.more
         ? [...(moreChats?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.more)
         : undefined;
-      const target =
-        same ??
-        moreChats?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)") ??
-        moreChats?.querySelector<HTMLElement>("[data-testid=more-cloud-chats-retry]:not(:disabled)") ??
-        frame.current?.querySelector<HTMLElement>("[data-testid=more-grid] button:not(:disabled)") ??
-        title.current;
-      target?.focus();
+      const tiles = frame.current?.querySelector<HTMLElement>("[data-testid=more-grid]") ?? null;
+      const row = same ?? moreChats?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)");
+      if (row) row.focus();
+      // On a tile, where `evacuateFocus` puts it, the focus gives way to a chat's row alone. This can run for a render from before the
+      // press, with Retry still there and about to go, and Retry would take the focus with it.
+      else if (!tiles?.contains(document.activeElement)) {
+        const target =
+          moreChats?.querySelector<HTMLElement>("[data-testid=more-cloud-chats-retry]:not(:disabled)") ??
+          tiles?.querySelector<HTMLElement>("button:not(:disabled)") ??
+          title.current;
+        target?.focus();
+      }
     } else if (to && typeof to === "object") {
       const side = frame.current?.querySelector<HTMLElement>(".pf-drawer.side");
       const same = to.sidebar ? [...(side?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.sidebar) : undefined;

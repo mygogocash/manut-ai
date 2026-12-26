@@ -508,6 +508,8 @@ describe("MoreHub cloud chats section (item 339c)", () => {
 });
 
 describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
+  // A closed sheet leaves the page in one step of React's and gives the focus back in a later one, so a test that has just seen it
+  // go waits for the focus too. Looking at once was a race that a busy machine lost now and then.
   async function goToMore(wide = false) {
     if (wide) {
       const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
@@ -546,7 +548,7 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     ]);
 
     // Focus moved onto the surviving cloud chat row in More (never body or menu button).
-    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2"));
 
     // Drawer reflects the exact same removal.
     fireEvent.click(screen.getByTestId("phone-menu"));
@@ -570,7 +572,7 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
 
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     await waitFor(() => expect(screen.queryByTestId("more-cloud-chats")).toBeNull());
-    expect(screen.getByTestId("more-grid").contains(document.activeElement)).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("more-grid").contains(document.activeElement)).toBe(true));
   });
 
   it("restores focus to the exact More chat row on Cancel / Keep it / Escape (both phone and tablet)", async () => {
@@ -596,7 +598,7 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
       fireEvent.click(within(secondRow).getByTestId("more-chat-remove"));
       fireEvent.click(await screen.findByTestId("phone-remove-keep"));
       await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-      expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2"));
       expect(server.paths().some((p) => p.endsWith("/remove"))).toBe(false);
       expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(2);
 
@@ -689,8 +691,8 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(1));
     // Focus evacuated cleanly from vanishing Retry onto surviving cloud row cht-2 in More.
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2"));
     expect(screen.getByTestId("more-cloud-chats").contains(document.activeElement)).toBe(true);
-    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
   });
 
   it("opens a cloud chat from More with Back returning to More, and restores More focus after closing ShareChatSheet", async () => {
@@ -788,11 +790,44 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
 
     server.setThreadsStatus(200);
     fireEvent.click(retryBtn);
-    expect(document.activeElement?.getAttribute("data-testid")).toBe("more-tile-needs");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("more-tile-needs"));
 
     await waitFor(() => expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(2));
     expect(document.activeElement).not.toBe(document.body);
     expect(screen.getByTestId("more-grid").contains(document.activeElement)).toBe(true);
+  });
+
+  it("keeps focus on the tile when Retry is pressed before the page's last step has run", async () => {
+    stubMedia(false);
+    const server = cloudServer({ threadsStatus: 500 });
+    const read = Promise.withResolvers<void>();
+    renderFrame({
+      ...server.transport,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads") await read.promise;
+        return server.transport.send(r);
+      },
+    });
+    fireEvent.click(await screen.findByTestId("shell-tab-more"));
+    await screen.findByTestId("more-grid");
+
+    // The failed read is drawn in one step of React's, and the effects of that step come in a later one: Retry is pressed in between.
+    let presses = 0;
+    const watch = new MutationObserver(() => {
+      const retry = screen.queryByTestId("more-cloud-chats-retry");
+      if (!retry) return;
+      watch.disconnect();
+      server.setThreadsStatus(200);
+      retry.focus();
+      retry.click();
+      presses += 1;
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    read.resolve();
+    await waitFor(() => expect(presses).toBe(1));
+
+    await waitFor(() => expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(2));
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("more-tile-needs"));
   });
 
   it("deduplicates live region roles on tablet when both sidebar Drawer and More show pending removal", async () => {
