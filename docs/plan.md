@@ -833,6 +833,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
 | started `feat/dispute-cases` | 390. Seller dispute cases and deadline clock in Library (`docs/decisions/390-dispute-cases.md`): local owner-only cases in `~/.manut/seller/<workspace>/disputes/` (0700/0600, atomic, versioned), Shopee/Lazada/TikTok Shop deadline table in `Asia/Bangkok` with manual override, and sleep-safe app reminders at creation, 24h and 6h. Size M | | Gemini 4 Neon |
+| started `feat/dispute-evidence` | 391. Seller dispute evidence pack and Thai statement (`docs/decisions/391-dispute-evidence.md`): shell-dialog original file copy with SHA-256 and clip duration, six-reason checklist, factual Thai statement from ticked facts only, optional own-key wording polish with strict number/date verification, copy statement, open folder, and 90-day retention prompt. Size M | 390 | Gemini 4 Neon |
 
 ## Queue for cloud routines
 

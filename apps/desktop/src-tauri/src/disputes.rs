@@ -15,6 +15,9 @@
 //! - A damaged or unreadable `case.json` is reported in `damaged` with a short code and is never silently dropped or
 //!   overwritten by `save` or `list`. Only an explicit confirmed `delete` removes a case folder and everything inside it.
 
+use crate::dispute_evidence::{
+    clean_ticked_facts, validate_evidence_list, validate_fact_values, EvidenceFile, FactValues,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -130,12 +133,20 @@ pub struct DisputeCase {
     pub notes: String,
     #[serde(default)]
     pub reminded: RemindedState,
+    #[serde(default)]
+    pub evidence: Vec<EvidenceFile>,
+    #[serde(default)]
+    pub ticked_facts: Vec<String>,
+    #[serde(default)]
+    pub fact_values: FactValues,
+    #[serde(default)]
+    pub retention_dismissed_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// Input payload from the page when creating or updating a case. No path or buyer-PII fields exist and unknown fields
-/// are rejected fail-closed by `deny_unknown_fields`.
+/// Input payload from the page when creating or updating a case. No path, evidence-file, or buyer-PII fields exist and
+/// unknown fields are rejected fail-closed by `deny_unknown_fields`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DisputeCaseInput {
@@ -166,6 +177,12 @@ pub struct DisputeCaseInput {
     pub amount_satang: Option<u64>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub ticked_facts: Option<Vec<String>>,
+    #[serde(default)]
+    pub fact_values: Option<FactValues>,
+    #[serde(default)]
+    pub retention_dismissed_at: Option<String>,
 }
 
 /// Summary of an unreadable or damaged case folder reported by `list` without leaking any path or file content.
@@ -295,7 +312,7 @@ impl WorkspaceRoleGate {
     }
 }
 
-fn global_role_gate() -> &'static WorkspaceRoleGate {
+pub(crate) fn global_role_gate() -> &'static WorkspaceRoleGate {
     static GATE: OnceLock<WorkspaceRoleGate> = OnceLock::new();
     GATE.get_or_init(WorkspaceRoleGate::new)
 }
@@ -502,7 +519,7 @@ fn valid_ts_shape(s: &str) -> bool {
     false
 }
 
-fn clean_optional_ts(v: &Option<String>) -> Result<Option<String>, &'static str> {
+pub(crate) fn clean_optional_ts(v: &Option<String>) -> Result<Option<String>, &'static str> {
     match v {
         None => Ok(None),
         Some(raw) => {
@@ -596,10 +613,14 @@ fn validate_case_fields(c: &DisputeCase) -> Result<(), &'static str> {
         return Err("bad_input");
     }
     validate_reminded(&c.reminded)?;
+    validate_evidence_list(&c.evidence)?;
+    clean_ticked_facts(&c.ticked_facts)?;
+    validate_fact_values(&c.fact_values)?;
+    clean_optional_ts(&c.retention_dismissed_at)?;
     Ok(())
 }
 
-fn now_iso_utc() -> String {
+pub(crate) fn now_iso_utc() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -647,7 +668,7 @@ pub fn disputes_root(home: &Path, workspace: &str) -> Result<PathBuf, &'static s
 
 /// Check that no component from `<home>/.manut` down to `<disputes_root>` (plus `extra`) is a symlink, and on Unix
 /// verify any existing component is owned by the current user.
-fn check_chain_no_links(home: &Path, workspace: &str, extra: &[&Path]) -> Result<Vec<PathBuf>, &'static str> {
+pub(crate) fn check_chain_no_links(home: &Path, workspace: &str, extra: &[&Path]) -> Result<Vec<PathBuf>, &'static str> {
     let ws = workspace_dir_name(workspace)?;
     let dot_manut = home.join(".manut");
     let seller = dot_manut.join("seller");
@@ -720,7 +741,7 @@ fn ensure_private_dir(p: &Path, enforce_mode: bool) -> Result<(), &'static str> 
     }
 }
 
-fn tighten_existing_dir_0700(p: &Path) -> Result<(), &'static str> {
+pub(crate) fn tighten_existing_dir_0700(p: &Path) -> Result<(), &'static str> {
     match fs::symlink_metadata(p) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
@@ -756,7 +777,7 @@ fn ensure_disputes_root(home: &Path, workspace: &str) -> Result<PathBuf, &'stati
 }
 
 /// Read and validate one `case.json` without following symlinks, enforcing ownership and byte size limits.
-fn read_case_file(case_file: &Path) -> Result<DisputeCase, &'static str> {
+pub(crate) fn read_case_file(case_file: &Path) -> Result<DisputeCase, &'static str> {
     let meta = fs::symlink_metadata(case_file).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "missing_case_file"
@@ -802,7 +823,7 @@ fn read_case_file(case_file: &Path) -> Result<DisputeCase, &'static str> {
 }
 
 /// Atomically write `case_data` to `<case_dir>/case.json` using a `0600` temporary file and `rename`.
-fn write_case_atomic(case_dir: &Path, case_data: &DisputeCase) -> Result<(), &'static str> {
+pub(crate) fn write_case_atomic(case_dir: &Path, case_data: &DisputeCase) -> Result<(), &'static str> {
     static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
     let target = case_dir.join("case.json");
     if let Ok(meta) = fs::symlink_metadata(&target) {
@@ -1061,7 +1082,40 @@ pub fn save_case_in(
         Some(now.clone())
     };
 
-    // Preserve existing reminder delivery state; if deadline changes, the reminder engine resets buckets per deadlineIso.
+    // Preserve existing evidence files (only shell pick/remove commands mutate evidence), reminder state, and
+    // optionally ticked facts / fact values when omitted by an S4-only save.
+    let evidence = existing
+        .as_ref()
+        .map(|e| e.evidence.clone())
+        .unwrap_or_default();
+    let ticked_facts = match input.ticked_facts {
+        Some(ref list) => clean_ticked_facts(list)?,
+        None => existing
+            .as_ref()
+            .map(|e| e.ticked_facts.clone())
+            .unwrap_or_default(),
+    };
+    let fact_values = match input.fact_values {
+        Some(v) => {
+            validate_fact_values(&v)?;
+            v
+        }
+        None => existing
+            .as_ref()
+            .map(|e| e.fact_values.clone())
+            .unwrap_or_default(),
+    };
+    // Clear retention_dismissed_at when a case is open or reopened so a later close still prompts after 90 days.
+    let retention_dismissed_at = if input.outcome == "open" {
+        None
+    } else {
+        match input.retention_dismissed_at {
+            Some(ref ts) => clean_optional_ts(&Some(ts.clone()))?,
+            None => existing
+                .as_ref()
+                .and_then(|e| e.retention_dismissed_at.clone()),
+        }
+    };
     let reminded = existing
         .as_ref()
         .map(|e| e.reminded.clone())
@@ -1090,6 +1144,10 @@ pub fn save_case_in(
         amount_satang: input.amount_satang,
         notes,
         reminded,
+        evidence,
+        ticked_facts,
+        fact_values,
+        retention_dismissed_at,
         created_at,
         updated_at: now,
     };
@@ -1288,6 +1346,9 @@ mod tests {
             outcome_at: None,
             amount_satang: Some(129_050),
             notes: "Box arrived open".into(),
+            ticked_facts: None,
+            fact_values: None,
+            retention_dismissed_at: None,
         }
     }
 
@@ -1714,6 +1775,10 @@ mod tests {
             amount_satang: None,
             notes: String::new(),
             reminded: RemindedState::default(),
+            evidence: Vec::new(),
+            ticked_facts: Vec::new(),
+            fact_values: FactValues::default(),
+            retention_dismissed_at: None,
             created_at: "2026-12-26T00:00:00Z".into(),
             updated_at: "2026-12-26T00:00:00Z".into(),
         };

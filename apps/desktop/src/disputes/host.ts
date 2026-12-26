@@ -1,11 +1,10 @@
-// Host bridge for seller dispute cases (item 390, S4).
+// Host bridge for seller dispute cases (item 390, S4) and evidence packs (item 391, S5).
 //
-// In the desktop app, every operation goes to the Tauri shell (`src-tauri/src/disputes.rs`), which enforces
-// main-window-only, owner-only (including fail-closed unknown workspaces), 0700/0600 modes, atomic writes, and
-// pathless requests.
-// In a plain browser (dev, Vitest, Playwright), `MockDisputesHost` mirrors the exact same workspace isolation,
-// fail-closed owner gate, Unicode length limits, date validation, damaged-file preservation, and delete semantics
-// purely in memory (never touching localStorage or sessionStorage so sensitive case fields never enter page storage).
+// In the desktop app, every operation goes to the Tauri shell (`src-tauri/src/disputes.rs` and `dispute_evidence.rs`),
+// which enforces main-window-only, owner-only (including fail-closed unknown workspaces), 0700/0600 modes, atomic
+// writes, OS-dialog-only file picking, and pathless requests.
+// In a plain browser (dev, Vitest, Playwright), `MockDisputesHost` mirrors the exact same semantics purely in memory
+// (never touching localStorage or sessionStorage and never storing or echoing original source filenames or paths).
 import { inTauri } from "../lib/tauri";
 import type { ShopRow } from "../lib/protocol";
 import { isWorkspaceOwner } from "../lib/shops";
@@ -16,9 +15,18 @@ import {
   normalizeBangkokInput,
 } from "./deadlines";
 import {
+  ALLOWED_EVIDENCE_EXTS,
+  MAX_EVIDENCE_CASE_BYTES,
+  MAX_EVIDENCE_FILE_BYTES,
+  MAX_EVIDENCE_FILES_PER_CASE,
+  sanitizeOrderSlug,
+} from "./evidence";
+import {
   DISPUTE_OUTCOMES,
   DISPUTE_REASONS,
   DISPUTE_STEPS,
+  EVIDENCE_SLOTS,
+  FACT_IDS,
   MARKETPLACES,
   REMINDER_BUCKETS,
   type DamagedCase,
@@ -26,6 +34,11 @@ import {
   type DisputeCase,
   type DisputeCaseInput,
   type DisputeListResult,
+  type EvidenceFile,
+  type EvidenceSlot,
+  type FactId,
+  type FactValues,
+  type PickEvidenceResult,
   type ReminderBucket,
 } from "./types";
 
@@ -33,6 +46,7 @@ export const MAX_CASES_PER_WORKSPACE = 500;
 const CASE_VERSION = 1;
 const SAFE_WS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SAFE_CASE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SAFE_EVIDENCE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const encoder = new TextEncoder();
 
 export interface DisputesHost {
@@ -48,6 +62,11 @@ export interface DisputesHost {
     buckets: readonly ReminderBucket[],
   ): Promise<DisputeCase>;
   delete(workspace: string, role: DisputeCallerRole, caseId: string): Promise<void>;
+  pickEvidence(workspace: string, role: DisputeCallerRole, caseId: string, slot: EvidenceSlot): Promise<PickEvidenceResult>;
+  removeEvidence(workspace: string, role: DisputeCallerRole, caseId: string, fileId: string): Promise<DisputeCase>;
+  deleteEvidenceFiles(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase>;
+  dismissRetention(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase>;
+  openCaseFolder(workspace: string, role: DisputeCallerRole, caseId: string): Promise<void>;
 }
 
 /** Determine the active workspace id, ownership, and whether ownership is still loading. */
@@ -124,7 +143,14 @@ function normalizeError(e: unknown): string {
       "damaged_case",
       "not_found",
       "too_many_cases",
+      "too_many_files",
       "too_large",
+      "file_too_large",
+      "case_too_large",
+      "empty_file",
+      "bad_file_kind",
+      "not_a_file",
+      "unreadable_file",
       "io_failed",
     ].includes(code)
   ) {
@@ -151,6 +177,13 @@ function validateCaseId(raw: string): string {
   return raw;
 }
 
+function validateEvidenceId(raw: string): string {
+  if (!SAFE_EVIDENCE_ID.test(raw)) {
+    throw new Error("bad_input");
+  }
+  return raw;
+}
+
 function cleanMockTs(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined) return null;
   const trimmed = raw.trim();
@@ -161,6 +194,40 @@ function cleanMockTs(raw: string | null | undefined): string | null {
   const normalized = normalizeBangkokInput(trimmed);
   if (normalized === null) throw new Error("bad_input");
   return normalized;
+}
+
+function cleanMockFacts(facts: readonly FactId[] | undefined): FactId[] {
+  if (!facts) return [];
+  if (facts.length > FACT_IDS.length) throw new Error("bad_input");
+  const out: FactId[] = [];
+  for (const f of facts) {
+    if (!FACT_IDS.includes(f)) throw new Error("bad_input");
+    if (!out.includes(f)) out.push(f);
+  }
+  return out;
+}
+
+function cleanMockFactValues(v: FactValues | undefined): FactValues {
+  if (!v) return {};
+  const check = (n: number | null | undefined, min: number, max: number): number | null | undefined => {
+    if (n === undefined || n === null) return null;
+    if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error("bad_input");
+    return n;
+  };
+  return {
+    sentWeightGrams: check(v.sentWeightGrams, 1, 100_000),
+    receivedWeightGrams: check(v.receivedWeightGrams, 0, 100_000),
+    expectedQty: check(v.expectedQty, 1, 10_000),
+    receivedQty: check(v.receivedQty, 0, 10_000),
+  };
+}
+
+/** Real SHA-256 hex digest using WebCrypto (works in browsers, Playwright, and Node 20+). */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", copy);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export class TauriDisputesHost implements DisputesHost {
@@ -225,13 +292,103 @@ export class TauriDisputesHost implements DisputesHost {
       throw failCode(e);
     });
   }
+
+  async pickEvidence(
+    workspace: string,
+    role: DisputeCallerRole,
+    caseId: string,
+    slot: EvidenceSlot,
+  ): Promise<PickEvidenceResult> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    if (!EVIDENCE_SLOTS.includes(slot)) throw new Error("bad_input");
+    const { invoke } = await this.core();
+    return invoke<PickEvidenceResult>("dispute_pick_evidence", {
+      req: { workspace, role, caseId, slot },
+    }).catch((e) => {
+      throw failCode(e);
+    });
+  }
+
+  async removeEvidence(
+    workspace: string,
+    role: DisputeCallerRole,
+    caseId: string,
+    fileId: string,
+  ): Promise<DisputeCase> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    validateEvidenceId(fileId);
+    const { invoke } = await this.core();
+    return invoke<DisputeCase>("dispute_remove_evidence", {
+      req: { workspace, role, caseId, fileId },
+    }).catch((e) => {
+      throw failCode(e);
+    });
+  }
+
+  async deleteEvidenceFiles(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    const { invoke } = await this.core();
+    return invoke<DisputeCase>("dispute_delete_evidence_files", {
+      req: { workspace, role, caseId },
+    }).catch((e) => {
+      throw failCode(e);
+    });
+  }
+
+  async dismissRetention(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    const { invoke } = await this.core();
+    return invoke<DisputeCase>("dispute_dismiss_retention", {
+      req: { workspace, role, caseId },
+    }).catch((e) => {
+      throw failCode(e);
+    });
+  }
+
+  async openCaseFolder(workspace: string, role: DisputeCallerRole, caseId: string): Promise<void> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    const { invoke } = await this.core();
+    await invoke("dispute_open_case_folder", { req: { workspace, role, caseId } }).catch((e) => {
+      throw failCode(e);
+    });
+  }
 }
+
+/** Stand-in file returned by the mock OS file dialog in browser/unit/Playwright tests. */
+export type MockPickedFile =
+  | null
+  | {
+      /** Simulated source path/name (e.g. containing canary PII); MUST NEVER be persisted or leaked. */
+      sourcePath: string;
+      bytes: Uint8Array;
+      isSymlink?: boolean;
+      isFolder?: boolean;
+      durationSec?: number | null;
+      failHalfway?: boolean;
+    };
 
 export interface MockDisputesControl {
   byWorkspace: Record<string, { cases: DisputeCase[]; damaged: DamagedCase[] }>;
   roles: Record<string, DisputeCallerRole>;
   /** Records every call's op, workspace and sanitized metadata for security/canary tests (never raw paths or notes). */
-  calls: { op: string; workspace?: string; caseId?: string }[];
+  calls: { op: string; workspace?: string; caseId?: string; slot?: string }[];
+  /** Stored copied evidence bytes keyed by `${workspace}/${caseId}/${storedName}` for hash verification in tests. */
+  copiedFiles?: Record<string, Uint8Array>;
+  /** Optional FIFO queue of mock OS dialog selections; when empty, defaults to a synthetic valid file. */
+  pickQueue?: MockPickedFile[];
+  /** Optional overrides for size limits in tests. */
+  maxFileBytes?: number;
+  maxCaseBytes?: number;
   failNextRead?: string | null;
   failReads?: string | null;
 }
@@ -245,11 +402,12 @@ function stepMatches(marketplace: string, step: string): boolean {
   return false;
 }
 
-/** In-memory mock host mirroring `src-tauri/src/disputes.rs` semantics strictly without touching web storage. */
+/** In-memory mock host mirroring `src-tauri/src/disputes.rs` and `dispute_evidence.rs` strictly without web storage. */
 export class MockDisputesHost implements DisputesHost {
   readonly kind = "mock" as const;
   readonly control: MockDisputesControl;
   private seq = 1;
+  private evSeq = 1;
 
   constructor(g: MockDisputesGlobals = globalThis as MockDisputesGlobals) {
     this.control = g.__manutMockDisputes ?? {
@@ -257,13 +415,13 @@ export class MockDisputesHost implements DisputesHost {
       roles: {},
       calls: [],
     };
+    this.control.copiedFiles ??= {};
     g.__manutMockDisputes = this.control;
   }
 
   private checkOwner(workspace: string, role: DisputeCallerRole): string {
     if (role !== "owner") throw new Error("owner_only");
     const ws = validateWorkspaceId(workspace);
-    // Fail-closed: mirror `WorkspaceRoleGate::check_owner` by refusing unknown workspaces too.
     if (this.control.roles[ws] !== "owner") throw new Error("owner_only");
     return ws;
   }
@@ -278,7 +436,6 @@ export class MockDisputesHost implements DisputesHost {
   }
 
   async syncRoles(entries: readonly { workspace: string; role: DisputeCallerRole }[], clear: boolean): Promise<void> {
-    // Validate all entries before changing the stored map, matching Rust `WorkspaceRoleGate::sync`.
     const validated: { workspace: string; role: DisputeCallerRole }[] = [];
     for (const e of entries) {
       const ws = validateWorkspaceId(e.workspace);
@@ -370,6 +527,16 @@ export class MockDisputesHost implements DisputesHost {
     }
     const existing = existingIdx >= 0 ? b.cases[existingIdx] : null;
     const outcomeAt = item.outcome === "open" ? null : (explicitOutcomeAt ?? existing?.outcomeAt ?? now);
+    const tickedFacts =
+      item.tickedFacts !== undefined ? cleanMockFacts(item.tickedFacts) : structuredClone(existing?.tickedFacts ?? []);
+    const factValues =
+      item.factValues !== undefined ? cleanMockFactValues(item.factValues) : structuredClone(existing?.factValues ?? {});
+    const retentionDismissedAt =
+      item.outcome === "open"
+        ? null
+        : item.retentionDismissedAt !== undefined
+          ? cleanMockTs(item.retentionDismissedAt)
+          : (existing?.retentionDismissedAt ?? null);
     const saved: DisputeCase = {
       version: CASE_VERSION,
       id,
@@ -389,6 +556,10 @@ export class MockDisputesHost implements DisputesHost {
       amountSatang: item.amountSatang,
       notes,
       reminded: existing ? structuredClone(existing.reminded) : { deadlineIso: null, buckets: [] },
+      evidence: existing ? structuredClone(existing.evidence ?? []) : [],
+      tickedFacts,
+      factValues,
+      retentionDismissedAt,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -441,6 +612,163 @@ export class MockDisputesHost implements DisputesHost {
     if (!hadCase && !damaged) throw new Error("not_found");
     b.cases = b.cases.filter((c) => c.id !== id);
     b.damaged = b.damaged.filter((d) => d.id !== id);
+    if (this.control.copiedFiles) {
+      const prefix = `${ws}/${id}/`;
+      for (const key of Object.keys(this.control.copiedFiles)) {
+        if (key.startsWith(prefix)) delete this.control.copiedFiles[key];
+      }
+    }
+  }
+
+  async pickEvidence(
+    workspace: string,
+    role: DisputeCallerRole,
+    caseId: string,
+    slot: EvidenceSlot,
+  ): Promise<PickEvidenceResult> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    if (!EVIDENCE_SLOTS.includes(slot)) throw new Error("bad_input");
+    this.control.calls.push({ op: "pickEvidence", workspace: ws, caseId: id, slot });
+
+    const b = this.bucket(ws);
+    if (b.damaged.some((d) => d.id === id)) throw new Error("damaged_case");
+    const idx = b.cases.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error("not_found");
+    const cur = b.cases[idx];
+    const currentEvidence = cur.evidence ?? [];
+    if (currentEvidence.length >= MAX_EVIDENCE_FILES_PER_CASE) throw new Error("too_many_files");
+
+    const picked: MockPickedFile =
+      this.control.pickQueue && this.control.pickQueue.length > 0
+        ? (this.control.pickQueue.shift() ?? null)
+        : {
+            sourcePath: `/synthetic/${slot}.jpg`,
+            bytes: encoder.encode(`synthetic-original-${slot}-${this.evSeq}`),
+            durationSec: slot === "unboxing_clip" || slot === "packing_clip" ? 24 : null,
+          };
+
+    if (picked === null) return { status: "cancelled" };
+    if (picked.isSymlink) throw new Error("symlink_refused");
+    if (picked.isFolder) throw new Error("not_a_file");
+
+    const dot = picked.sourcePath.lastIndexOf(".");
+    const ext = dot >= 0 ? picked.sourcePath.slice(dot + 1).toLowerCase() : "";
+    if (!(ALLOWED_EVIDENCE_EXTS as readonly string[]).includes(ext)) throw new Error("bad_file_kind");
+
+    const maxFile = this.control.maxFileBytes ?? MAX_EVIDENCE_FILE_BYTES;
+    const maxCase = this.control.maxCaseBytes ?? MAX_EVIDENCE_CASE_BYTES;
+    if (picked.bytes.byteLength === 0) throw new Error("empty_file");
+    if (picked.bytes.byteLength > maxFile) throw new Error("file_too_large");
+    const used = currentEvidence.reduce((acc, e) => acc + e.sizeBytes, 0);
+    if (used + picked.bytes.byteLength > maxCase) throw new Error("case_too_large");
+    if (picked.failHalfway) throw new Error("io_failed");
+
+    const slug = sanitizeOrderSlug(cur.orderNumber);
+    let storedName = "";
+    for (let seq = 1; seq <= 999; seq += 1) {
+      const candidate = `${slug}-${slot}-${String(seq).padStart(2, "0")}.${ext}`;
+      if (!currentEvidence.some((e) => e.storedName === candidate)) {
+        storedName = candidate;
+        break;
+      }
+    }
+    if (!storedName) throw new Error("too_many_files");
+
+    // Copy bytes intact without altering the original buffer, compute SHA-256, and discard sourcePath completely.
+    const copied = new Uint8Array(picked.bytes);
+    const sha256 = await sha256Hex(copied);
+    const now = new Date().toISOString();
+    const file: EvidenceFile = {
+      id: `ev-${Date.now().toString(36)}-${(this.evSeq++).toString(36)}`,
+      slot,
+      storedName,
+      sizeBytes: copied.byteLength,
+      sha256,
+      durationSec: picked.durationSec ?? null,
+      addedAt: now,
+    };
+    this.control.copiedFiles![`${ws}/${id}/${storedName}`] = copied;
+    const updated: DisputeCase = {
+      ...cur,
+      evidence: [...currentEvidence, file],
+      updatedAt: now,
+    };
+    b.cases[idx] = updated;
+    return { status: "added", case: structuredClone(updated), file: structuredClone(file) };
+  }
+
+  async removeEvidence(
+    workspace: string,
+    role: DisputeCallerRole,
+    caseId: string,
+    fileId: string,
+  ): Promise<DisputeCase> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    const fid = validateEvidenceId(fileId);
+    this.control.calls.push({ op: "removeEvidence", workspace: ws, caseId: id });
+    const b = this.bucket(ws);
+    const idx = b.cases.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error("not_found");
+    const cur = b.cases[idx];
+    const target = (cur.evidence ?? []).find((e) => e.id === fid);
+    if (!target) throw new Error("not_found");
+    delete this.control.copiedFiles?.[`${ws}/${id}/${target.storedName}`];
+    const updated: DisputeCase = {
+      ...cur,
+      evidence: (cur.evidence ?? []).filter((e) => e.id !== fid),
+      updatedAt: new Date().toISOString(),
+    };
+    b.cases[idx] = updated;
+    return structuredClone(updated);
+  }
+
+  async deleteEvidenceFiles(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    this.control.calls.push({ op: "deleteEvidenceFiles", workspace: ws, caseId: id });
+    const b = this.bucket(ws);
+    const idx = b.cases.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error("not_found");
+    const cur = b.cases[idx];
+    for (const ev of cur.evidence ?? []) {
+      delete this.control.copiedFiles?.[`${ws}/${id}/${ev.storedName}`];
+    }
+    const updated: DisputeCase = {
+      ...cur,
+      evidence: [],
+      retentionDismissedAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+    b.cases[idx] = updated;
+    return structuredClone(updated);
+  }
+
+  async dismissRetention(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    this.control.calls.push({ op: "dismissRetention", workspace: ws, caseId: id });
+    const b = this.bucket(ws);
+    const idx = b.cases.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error("not_found");
+    const cur = b.cases[idx];
+    const now = new Date().toISOString();
+    const updated: DisputeCase = {
+      ...cur,
+      retentionDismissedAt: now,
+      updatedAt: now,
+    };
+    b.cases[idx] = updated;
+    return structuredClone(updated);
+  }
+
+  async openCaseFolder(workspace: string, role: DisputeCallerRole, caseId: string): Promise<void> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    this.control.calls.push({ op: "openCaseFolder", workspace: ws, caseId: id });
+    const b = this.bucket(ws);
+    if (!b.cases.some((c) => c.id === id)) throw new Error("not_found");
   }
 }
 

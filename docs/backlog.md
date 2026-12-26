@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 4, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (3)
+## In flight (4)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,6 +17,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
 | 390 | `feat/dispute-cases` | Seller dispute cases and deadline clock in Library (`docs/decisions/390-dispute-cases.md`): local owner-only cases in `~/.manut/seller/<workspace>/disputes/` (0700/0600 ... | Gemini 4 Neon |
+| 391 | `feat/dispute-evidence` | Seller dispute evidence pack and Thai statement (`docs/decisions/391-dispute-evidence.md`): shell-dialog original file copy with SHA-256 and clip duration, six-reason ... | Gemini 4 Neon |
 
 ## Ready to build (2)
 

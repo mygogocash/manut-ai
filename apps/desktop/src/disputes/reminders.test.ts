@@ -175,6 +175,11 @@ describe("dispute reminders and sleep-wake behavior", () => {
       save: (...a) => backing.save(...a),
       markReminded: (...a) => backing.markReminded(...a),
       delete: (...a) => backing.delete(...a),
+      pickEvidence: (...a) => backing.pickEvidence(...a),
+      removeEvidence: (...a) => backing.removeEvidence(...a),
+      deleteEvidenceFiles: (...a) => backing.deleteEvidenceFiles(...a),
+      dismissRetention: (...a) => backing.dismissRetention(...a),
+      openCaseFolder: (...a) => backing.openCaseFolder(...a),
     };
     const engine = new DisputeReminderEngine({
       host: () => delayedHost,
@@ -213,6 +218,11 @@ describe("dispute reminders and sleep-wake behavior", () => {
       save: (...a) => backing.save(...a),
       markReminded: (...a) => backing.markReminded(...a),
       delete: (...a) => backing.delete(...a),
+      pickEvidence: (...a) => backing.pickEvidence(...a),
+      removeEvidence: (...a) => backing.removeEvidence(...a),
+      deleteEvidenceFiles: (...a) => backing.deleteEvidenceFiles(...a),
+      dismissRetention: (...a) => backing.dismissRetention(...a),
+      openCaseFolder: (...a) => backing.openCaseFolder(...a),
     };
     const sentOnClosed: string[] = [];
     const engine2 = new DisputeReminderEngine({
