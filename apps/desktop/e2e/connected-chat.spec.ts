@@ -394,13 +394,29 @@ test("a request may be typed in any of Manut's boxes: on Home with either key, a
   await page.getByTestId("composer").fill("Write a post about gloves");
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByTestId("given-to")).toHaveCount(2);
-  expect((await requests(page)).map((r) => [r.words, r.thread])).toEqual([
+  // there too an answer is asked for again of Manut alone, and ./chat makes another chat
+  await page.getByTestId("composer").fill("How were sales today?");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  await page.getByTestId("bubble-bot").hover();
+  await page.getByTestId("bubble-regenerate").click();
+  await expect.poll(async () => (await messages(page)).length).toBe(2);
+  await page.getByTestId("composer").fill("./chat Write a post about hats");
+  await page.getByTestId("composer").press("Enter");
+  await expect.poll(() => read(page)).toEqual(["Write a post about hats", "Manut gave this to Pim"]);
+  const asked = await requests(page);
+  expect(asked.map((r) => [r.words, r.thread])).toEqual([
     ["Write a post about umbrellas", undefined],
     ["Write a post about boots", CHAT_ID],
     ["Write a post about scarves", undefined],
     ["Write a post about gloves", `${CHAT_ID}-2`],
+    ["How were sales today?", `${CHAT_ID}-2`],
+    ["Write a post about hats", undefined],
   ]);
-  expect(await messages(page)).toEqual([]);
+  expect(await messages(page)).toEqual([
+    { thread: `${CHAT_ID}-2`, text: "How were sales today?", press: asked[4].requestId },
+    { thread: `${CHAT_ID}-2`, text: "How were sales today?" },
+  ]);
 });
 
 test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
