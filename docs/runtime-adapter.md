@@ -169,7 +169,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | --- | --- |
 | `hello` | the runtime itself (`bridge: "real"`) |
 | `bots.list` | for a shop the person owns, Buddy and the members it has on (A shop the person owns, below); otherwise Buddy alone, standing for the team: online once the shop has been read, working while any task is `running`, `verifying` or `recovering`, or its newest run can still act |
-| `thread.list` (Buddy) | every task as one of Buddy's threads, marked the team's work (`kind: "task"`), and beside them, for a shop the person owns, the shop's conversations with Buddy, marked conversations (`kind: "chat"`), read from `GET /v1/chat/threads` with that shop's owner session each time the list is asked for (Buddy's chat on Connected, below); newest activity first, and `needs` marks a task with a request waiting for an answer. History and Recent list them. A member has none: their work is their jobs. |
+| `thread.list` (Buddy) | every task as one of Buddy's threads, marked the team's work (`kind: "task"`), and beside them, for a shop the person owns, the shop's conversations with Buddy, marked conversations (`kind: "chat"`), read from `GET /v1/chat/threads` with that shop's owner session each time the list is asked for (Buddy's chat on Connected, below); newest activity first, and `needs` marks a task with a request waiting for an answer. History lists both, each task as its job. Recents in the side menu and Search's Recent list the conversations alone (item 383c4c). A member has none: their work is their jobs. |
 | `thread.open` | a task: the task as Buddy's notes, what it is for, each action it asked for and how that settled, the draft a member wrote on it (saying nothing was sent), and where it stands now, in the app's language. A conversation: its newest 50 messages, oldest first, from `GET /v1/chat/threads/{id}` with the owner session of its shop, and `older`, the API's `next`, when it has older messages (`thread.older`, below); one made here and not sent to yet has none, and nothing is read for it |
 | `thread.older` (Buddy) | Show older, in a conversation (item 102l-6): the messages before the cursor `thread.open` or the last page gave, `GET /v1/chat/threads/{id}?before=<cursor>&limit=50` with the owner session of the conversation's shop, oldest first and drawn as `thread.open` draws them, with the cursor for the page before them (`older`, null at the first message). Refused: a cursor that is not a message id (`invalid_request`), a conversation this run does not know (`not_found`), one the API no longer has (`thread_not_found`), offline, and a page this version cannot read (`unavailable`: an answer whose `next` is no message id is not read as the end of the conversation) |
 | `thread.removal.ask` (Buddy) | `{ bot, thread, title }` opens the exact server approval for the conversation and displayed title, with its shop's owner session; answers `{ approval: { id, revision } }`, or `{ approval: null }` for an unsent conversation, with nothing sent |
@@ -561,8 +561,8 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   handoff, model, tokens and cost, which the list carries from the log, so opening it reads nothing more; the log itself
   stays in the task. The activity log is the listed tasks' drafts and actions, so its span is the newest 50 tasks, and the older ones once Show older
   has read them (Older tasks, below); it reads nothing of its own.
-- **Its pages.** The shop being viewed shows its tasks as Buddy's threads in History and Recent, as the signed-in tenant's
-  are; opening one shows Buddy's notes, now with the draft a member wrote on it ("Nam's draft, for you to read. Nothing was
+- **Its pages.** The shop being viewed shows its tasks as Buddy's threads in History, as the signed-in tenant's are;
+  opening one shows Buddy's notes, now with the draft a member wrote on it ("Nam's draft, for you to read. Nothing was
   sent."). Buddy's chat shows its attention items and every shop's asks.
 - **Its team.** `bots.list` is Buddy, who leads, and then the members `GET /v1/routines` says the shop has on, in
   `@manut/member-grants`' order (Nam, Pim, Ton), each with what they do in the onboarding's words. Kit is not listed: the
@@ -808,10 +808,12 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
     Manut, but for the words of a press whose end is not known, which are still asked about. No environment has `chatJobs` on
     (`docs/turning-on.md`).
 - **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
-  conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work" (`src/threads/kind.ts`).
-  History already lists each task once, as its job (Team), so a conversation is the one listed under Chat. A conversation's list is read each
-  time the list is asked for; a read that fails lists what this run last knew of them, and nothing is listed while only a kept read is
-  shown. A conversation's second line is its title, the owner's first words, until its messages are read.
+  conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work"
+  (`src/threads/kind.ts`). History already lists each task once, as its job (Team), so a conversation is the one listed under
+  Chat. The side menu's Recents and Search's Recent leave the tasks out, since a request would stand there twice, as its
+  conversation and as its job (item 383c4c). A conversation's list is read each time the list is asked for; a read that fails
+  lists what this run last knew of them, and nothing is listed while only a kept read is shown. A conversation's second line is
+  its title, the owner's first words, until its messages are read.
 - **A new conversation** (`thread.create`) is prepared here, with nothing sent: the API makes a conversation only with a message (it
   has no route that makes an empty one, and a model call needs a message), and the store asks for the conversation before the person
   has typed anything. Its first message makes it. It keeps the id the screens gave it (`chat-new-…`) for the rest of the run, and is

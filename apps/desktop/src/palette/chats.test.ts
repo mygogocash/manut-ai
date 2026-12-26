@@ -3,10 +3,11 @@
 // it out too and History's Archive is where it is found (sidebar/ChatList.tsx).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockHost, MockRuntime } from "../runtime/mock";
+import type { JobRow } from "../runtime/mission";
 import { createStore } from "../state/store";
 import { threadRowKey, type RowMarks } from "../sidebar/rows";
 import { chatRows } from "./chats";
-import { buildGroups, flat } from "./groups";
+import { buildGroups, flat, RECENT_LIMIT } from "./groups";
 import type { PaletteCtx } from "./registry";
 
 const noop = () => {};
@@ -70,6 +71,33 @@ describe("the chats ⌘K offers", () => {
     // with no mark of it the same chat is among the newest, so the mark is what keeps it out
     const unmarked = buildGroups(ctx, "", chatRows(s, [], {}, Date.now())).find((g) => g.key === "recent");
     expect(unmarked && labels(unmarked.rows)).toEqual(["Discount for a bulk order", "Weekend sale post"]);
+  });
+
+  // Item 383c4c: Recent is the word of the side menu's list too, which holds the chats alone.
+  it("are what Search opens on, without the team's work, which a typed word finds beside them", async () => {
+    const { s } = await withThreads();
+    const now = Date.now();
+    const at = now / 1000 + 60;
+    // newer than every chat, and more than Recent has room for, so one listed there would take a chat's place
+    const jobs: JobRow[] = Array.from({ length: RECENT_LIMIT + 1 }, (_, i) => ({ id: `j${i}`, title: `Weekend replies ${i}`, bot: "nam", stage: "checked", at }));
+    // the connected runtime gives each job as a thread of Manut's as well, and Search has those until it has read the jobs
+    const kept = { thread: "worker-task-9", title: "Weekend prices", cwd: "", started_at: at, last: at, running: false, needs: false, message_count: 2, kind: "task" as const };
+    const connected = { ...s, threads: { ...s.threads, buddy: [kept, ...s.threads.buddy] } };
+    const rows = chatRows(connected, jobs, {}, now);
+    const recent = buildGroups(ctx, "", rows).find((g) => g.key === "recent");
+    expect(recent && labels(recent.rows)).toEqual(["Discount for a bulk order", "Weekend sale post"]);
+    const typed = (q: string) => labels(flat(buildGroups(ctx, q, rows)).filter((r) => r.id.startsWith("chat:")));
+    expect(typed("weekend replies 3")).toEqual(["Weekend replies 3"]);
+    expect(typed("weekend prices")).toEqual(["Weekend prices"]);
+    expect(typed("weekend sale")).toEqual(["Weekend sale post"]);
+  });
+
+  it("open Search on no Recent at all while there is no chat, whatever the team did", async () => {
+    const store = await demoStore();
+    const job: JobRow = { id: "j1", title: "Weekend replies", bot: "nam", stage: "checked", at: Date.now() / 1000 };
+    const rows = chatRows(store.getSnapshot(), [job], {}, Date.now());
+    expect(labels(rows)).toContain("Weekend replies");
+    expect(buildGroups(ctx, "", rows).map((g) => g.key)).not.toContain("recent");
   });
 
   it("leave an archived chat out of what a typed word finds, and keep finding the others", async () => {

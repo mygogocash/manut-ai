@@ -23,4 +23,4 @@ Left out: an older install that still has the setup question open shows it in Ma
 
 Not verified: the browser tests run over Practice and over a stand-in for the service. Nobody has used it with the real one.
 
-Not built here: Recents showing a request once (383c4c), the header as the approved drawing has it (383c4d), and a restart that opens the chat the person was in (383c4e). Until the last one, a restart from a chat of Manut's own opens his main chat.
+Not built here: Recents showing a request once ([383c4c](383c4c-recents-has-chats.md)), the header as the approved drawing has it (383c4d), and a restart that opens the chat the person was in (383c4e). Until the last one, a restart from a chat of Manut's own opens his main chat.

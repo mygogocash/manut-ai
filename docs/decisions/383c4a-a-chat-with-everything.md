@@ -13,4 +13,4 @@ The first part of item 383c4 (`docs/design/team-first/README.md`, section 4), af
 
 Left out: skills by `$` and the list of plugins stay in the main chats. Connected has neither, Practice lists three samples for every member, and nothing says that a gateway takes a skill's name in another chat. A demo member's chat of its own in Practice still has no menu of made-up AIs.
 
-Not built here: each request from Home in a chat of its own ([383c4b](383c4b-each-ask-its-own-chat.md)), Recents showing a request once (383c4c), and the header as the approved drawing has it (383c4d).
+Not built here: each request from Home in a chat of its own ([383c4b](383c4b-each-ask-its-own-chat.md)), Recents showing a request once ([383c4c](383c4c-recents-has-chats.md)), and the header as the approved drawing has it (383c4d).

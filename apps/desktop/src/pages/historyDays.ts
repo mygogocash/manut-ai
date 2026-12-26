@@ -15,7 +15,7 @@ import { kitOf } from "./home";
 import { stageTag } from "./job";
 import { placeOf, threadRowKey, type RowMark, type RowMarks, type RowPlace } from "../sidebar/rows";
 import type { ConversationRef } from "../threads/removeAsk";
-import { canRemove, canRename, threadKey } from "../threads/types";
+import { canRemove, canRename, isTeamWork, threadKey } from "../threads/types";
 import type { PastChat } from "../sessions/host";
 import { folderName } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
@@ -57,6 +57,9 @@ export interface HistoryRowView {
    *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. "chatgpt": a chat
    *  brought over from a ChatGPT export (item 311), which opens read-only (src/chatgpt). */
   kind?: "job" | "past" | "chatgpt";
+  /** The team's work and no chat: a job, or the thread the connected runtime gives of one while the jobs are not read yet. History lists
+   *  it with the chats, and Search leaves it out of Recent (item 383c4c). */
+  work?: true;
   /** An imported chat's Remove (item 311b): the chat it removes, after a question. None for any other row. */
   gptRemove?: { id: string; title: string };
   /** A past conversation's agent, drawn by its mark in place of a member's face. */
@@ -156,6 +159,7 @@ export function historyDays(
         },
         ...(hits.has(indexKey(e.bot, e.row.thread)) ? { line: hits.get(indexKey(e.bot, e.row.thread))?.line } : {}),
         lane: threadLane(e.bot, who),
+        ...(isTeamWork(e.row) ? { work: true as const } : {}),
         ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
         ...(canRename(e.row) ? { rename: (title: string) => s.renameThread(e.bot, e.row.thread, title) } : { renameWhy: t("row.renameTask") }),
       } satisfies HistoryRowView,
@@ -182,6 +186,7 @@ export function historyDays(
         open: () => s.openJob(j.id),
         lane: jobLane(j.bot, who),
         kind: "job" as const,
+        work: true as const,
         tag: stageTag(j.stage),
         ...(jobHits.has(j.id) || hits.has(jobKey(j.id)) ? { line: (jobHits.get(j.id) ?? hits.get(jobKey(j.id)))?.line } : {}),
       } satisfies HistoryRowView,

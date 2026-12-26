@@ -215,12 +215,12 @@ describe("Recent with pinned, settled, snoozed and archived chats", () => {
   const key = (t: string) => threadRowKey("buddy", t);
   const ids = (xs: { thread: string }[]) => xs.map((x) => x.thread);
 
-  it("carries what the runtime says a thread is (item 102l-6), so a conversation's row can offer Remove and the team's work and Practice's threads cannot", () => {
-    const kinds = { buddy: [{ ...row("c1", "chat", 100, 900), kind: "chat" as const }, { ...row("t1", "task", 100, 800), kind: "task" as const }, row("p1", "plain", 100, 700)] };
+  it("carries what the runtime says a thread is (item 102l-6), so a conversation's row can offer Remove and Practice's threads cannot", () => {
+    const kinds = { buddy: [{ ...row("c1", "chat", 100, 900), kind: "chat" as const }, row("p1", "plain", 100, 700)] };
     const p = recentParts(kinds, ["buddy"], {}, calm, NOW);
-    expect(Object.fromEntries(p.recent.map((r) => [r.thread, r.kind]))).toEqual({ c1: "chat", t1: "task", p1: undefined });
+    expect(Object.fromEntries(p.recent.map((r) => [r.thread, r.kind]))).toEqual({ c1: "chat", p1: undefined });
     // a thread of a runtime that marks none has no `kind` key at all
-    expect("kind" in p.recent[2]).toBe(false);
+    expect("kind" in p.recent[1]).toBe(false);
   });
 
   it("is the three newest and nothing else when no chat is marked", () => {
@@ -251,6 +251,40 @@ describe("Recent with pinned, settled, snoozed and archived chats", () => {
     const asked = recentParts(threads, ["buddy"], marks, (_bot, r) => r.thread === "b1" || r.thread === "b2", NOW);
     expect(ids(asked.recent)).toEqual(["b1", "b2", "b3"]);
     expect(asked.settled).toEqual([]);
+  });
+});
+
+// The connected runtime lists the team's newest jobs beside the chats, so a request asked of Manut would stand there twice.
+describe("the team's work, which a runtime lists beside the chats (item 383c4c)", () => {
+  const NOW = 10_000;
+  const chat = (id: string, last: number) => ({ ...row(id, id, 100, last), kind: "chat" as const });
+  const job = (id: string, last: number) => ({ ...row(id, id, 100, last), kind: "task" as const });
+  const threads = { buddy: [job("j1", 990), chat("c1", 900), job("j2", 890), job("j3", 880), chat("c2", 800), row("p1", "p1", 100, 700)] };
+  const key = (t: string) => threadRowKey("buddy", t);
+  const ids = (xs: { thread: string }[]) => xs.map((x) => x.thread);
+  const only = (...ts: string[]) => (_bot: string, r: { thread: string }) => ts.includes(r.thread);
+
+  it("is no chat, so it is not listed and takes no chat's place", () => {
+    const p = recentParts(threads, ["buddy"], {}, () => false, NOW, 3);
+    expect(p).toEqual({ pinned: [], recent: [expect.objectContaining({ thread: "c1" }), expect.objectContaining({ thread: "c2" }), expect.objectContaining({ thread: "p1" })], settled: [], working: [] });
+  });
+
+  it("is not listed while it runs or waits for the person either, whom its member's row and Needs you tell", () => {
+    const p = recentParts(threads, ["buddy"], {}, only("j1", "c2"), NOW, 3, { working: only("j2", "c1"), group: true });
+    expect(ids(p.recent)).toEqual(["c2", "p1"]);
+    expect(ids(p.working)).toEqual(["c1"]);
+    expect(p.recent[0]).toMatchObject({ thread: "c2", needs: true });
+  });
+
+  it("stays where the person pinned it, and any other mark on it lists it nowhere", () => {
+    const pinned = recentParts(threads, ["buddy"], { [key("j2")]: { pinned: 2 }, [key("c2")]: { pinned: 1 } }, () => false, NOW, 3);
+    expect(ids(pinned.pinned)).toEqual(["c2", "j2"]);
+    expect(pinned.pinned[1]).toMatchObject({ thread: "j2", kind: "task" });
+    expect(ids(pinned.recent)).toEqual(["c1", "p1"]);
+    const marks = { [key("j1")]: { settled: true as const }, [key("j2")]: { snoozed: 5 }, [key("j3")]: { back: 7 } };
+    const others = recentParts(threads, ["buddy"], marks, () => false, NOW, 3);
+    expect(ids(others.recent)).toEqual(["c1", "c2", "p1"]);
+    expect(others.settled).toEqual([]);
   });
 });
 
