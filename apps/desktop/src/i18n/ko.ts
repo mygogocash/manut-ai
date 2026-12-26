@@ -44,6 +44,7 @@ import { daemon } from "./ko/daemon";
 import { dev } from "./ko/dev";
 import { diff } from "./ko/diff";
 import { disk } from "./ko/disk";
+import { dispute } from "./ko/dispute";
 import { dock } from "./ko/dock";
 import { draftGate } from "./ko/draftGate";
 import { drafts } from "./ko/drafts";
@@ -257,6 +258,7 @@ export const ko: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,

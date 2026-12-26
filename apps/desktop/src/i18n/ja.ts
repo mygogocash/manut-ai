@@ -44,6 +44,7 @@ import { daemon } from "./ja/daemon";
 import { dev } from "./ja/dev";
 import { diff } from "./ja/diff";
 import { disk } from "./ja/disk";
+import { dispute } from "./ja/dispute";
 import { dock } from "./ja/dock";
 import { draftGate } from "./ja/draftGate";
 import { drafts } from "./ja/drafts";
@@ -257,6 +258,7 @@ export const ja: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,

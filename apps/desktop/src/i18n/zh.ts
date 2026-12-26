@@ -44,6 +44,7 @@ import { daemon } from "./zh/daemon";
 import { dev } from "./zh/dev";
 import { diff } from "./zh/diff";
 import { disk } from "./zh/disk";
+import { dispute } from "./zh/dispute";
 import { dock } from "./zh/dock";
 import { draftGate } from "./zh/draftGate";
 import { drafts } from "./zh/drafts";
@@ -257,6 +258,7 @@ export const zh: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,

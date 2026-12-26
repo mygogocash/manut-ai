@@ -45,6 +45,7 @@ import { daemon } from "./en/daemon";
 import { dev } from "./en/dev";
 import { diff } from "./en/diff";
 import { disk } from "./en/disk";
+import { dispute } from "./en/dispute";
 import { dock } from "./en/dock";
 import { draftGate } from "./en/draftGate";
 import { drafts } from "./en/drafts";
@@ -258,6 +259,7 @@ export const en = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
