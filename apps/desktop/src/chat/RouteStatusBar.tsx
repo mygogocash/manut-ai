@@ -108,8 +108,9 @@ export const SLOW_CHECK_MS = 4_000;
 const routeSpeaks = (status: RouteStatus): boolean => status.readiness !== "ready" || status.detail !== null;
 
 /** Whether the line stands now. A check under way has no news of its own, so the line stays as the last answer left it, drawn or not, until
- *  the check has an answer or has run for SLOW_CHECK_MS. */
-function useLineStands(status: RouteStatus): boolean {
+ *  the check has an answer or has run for SLOW_CHECK_MS. `check` tells one check from the next: one that takes another's place, as when the
+ *  person picks another AI meanwhile, has the whole of that time for itself. */
+function useLineStands(status: RouteStatus, check: number): boolean {
   const checking = status.readiness === "checking" && status.detail === null;
   const speaks = routeSpeaks(status);
   const [stood, setStood] = useState(false);
@@ -122,7 +123,7 @@ function useLineStands(status: RouteStatus): boolean {
       clearTimeout(id);
       setSlow(false);
     };
-  }, [checking]);
+  }, [checking, check]);
   return checking ? stood || slow : speaks;
 }
 
@@ -250,6 +251,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
   const [keys, setKeys] = useState<KeyProbe>({ state: "loading" });
   const [agents, setAgents] = useState<AgentProbe>({ state: "loading" });
   const [retryTick, setRetryTick] = useState(0);
+  const [check, setCheck] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Home sends to the selected chat. The shell uses that chat's key when it records the responder.
   const scope = routeScope(s.shops.current, homeRoute ? targetBot ?? chatKey : chatKey);
@@ -260,6 +262,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     const probeHost = host ?? getHost();
     setKeys({ state: "loading" });
     setAgents({ state: "loading" });
+    setCheck((n) => n + 1);
     let live = true;
     void probeHost.ownKeyStatus().then(
       (kept) => {
@@ -316,7 +319,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     previous,
   });
 
-  const drawn = useLineStands(status);
+  const drawn = useLineStands(status, check);
 
   const focusComposer = useCallback(() => {
     const container = wrapRef.current?.closest(".pane, .hbox") ?? document;

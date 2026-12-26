@@ -78,6 +78,38 @@ describe("the older picker beside Send (item 382d)", () => {
     expect(said()).toBe("Which AI answers: claude-opus-5-5");
   });
 
+  it("marks no row and no level in Practice until the person picks, so the ones in force can be picked too", async () => {
+    // CodeRabbit on #1318: under a button that said Any AI, the row that runs was marked as chosen, and a press on it did nothing
+    const asked: unknown[] = [];
+    vi.spyOn(runtime.PracticeRuntime.prototype, "request").mockImplementation((async (what: string, params: Partial<ModelCurrent>) => {
+      if (what !== "chat.set_model") throw new Error(`not asked for here: ${what}`);
+      asked.push(params);
+      return { ...IN_FORCE, ...(params.model && { model: params.model }), ...(params.reasoning && { reasoning: params.reasoning }) };
+    }) as never);
+    store.dispatch({ type: "select", bot: "nam" });
+    await draw("mock");
+    await act(async () => pill().click());
+    const rows = () => [...el.querySelectorAll<HTMLElement>('[data-testid="model-opt"]')];
+    const levels = () => [...el.querySelectorAll<HTMLElement>('[data-testid="reasoning-seg"] [role="radio"]')];
+    const on = (list: HTMLElement[], mark: string) => list.filter((e) => e.getAttribute(mark) === "true").map((e) => e.textContent);
+    const press = (list: HTMLElement[], words: string) => act(async () => list.find((e) => e.textContent === words)!.click());
+    expect(on(rows(), "aria-pressed")).toEqual([]);
+    expect(on(levels(), "aria-checked")).toEqual([]);
+
+    await press(rows(), "claude-sonnet-5-5");
+    expect(said()).toBe("Which AI answers: claude-sonnet-5-5");
+    expect(on(rows(), "aria-pressed")).toEqual(["claude-sonnet-5-5"]);
+    expect(on(levels(), "aria-checked")).toEqual([]);
+    await press(levels(), "low");
+    expect(said()).toBe("Which AI answers: claude-sonnet-5-5 · low");
+    expect(on(levels(), "aria-checked")).toEqual(["low"]);
+
+    // once it is picked, another press on it asks for nothing
+    await press(rows(), "claude-sonnet-5-5");
+    await press(levels(), "low");
+    expect(asked).toEqual([{ bot: "nam", model: "claude-sonnet-5-5", provider: "anthropic" }, { bot: "nam", reasoning: "low" }]);
+  });
+
   it("names the model of the person's own setup, and of a team's, from the start", async () => {
     await draw("websocket");
     expect(said()).toBe("Which AI answers: claude-sonnet-5-5 · low");

@@ -376,6 +376,41 @@ describe("the line stands only while it has something to say (item 382d)", () =>
     expect(text("route-readiness")).toBe("Checking…");
   });
 
+  it("gives a check that takes another's place its own wait", async () => {
+    // CodeRabbit on #1318: the second one's line came with what was left of the first one's four seconds
+    vi.useFakeTimers();
+    setAiChoice({ runtime: "own", provider: "openai" });
+    const { host } = waiting();
+    await renderWithComposer(host);
+    await act(async () => vi.advanceTimersByTime(SLOW_CHECK_MS - 1_000));
+    await act(async () => { setAiChoice({ runtime: "own", provider: "anthropic" }); });
+    await act(async () => vi.advanceTimersByTime(SLOW_CHECK_MS - 1));
+    expect(line()).toBeNull();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(text("route-responder")).toBe("Answers via Anthropic (your key)");
+    expect(text("route-readiness")).toBe("Checking…");
+
+    // and the line that says a check is slow goes with that check
+    await act(async () => { setAiChoice({ runtime: "own", provider: "openai" }); });
+    expect(line()).toBeNull();
+    await act(async () => vi.advanceTimersByTime(SLOW_CHECK_MS));
+    expect(text("route-responder")).toBe("Answers via OpenAI (your key)");
+  });
+
+  it("counts the wait from the start of the check, whichever part of it has answered since", async () => {
+    vi.useFakeTimers();
+    setAiChoice({ runtime: "auto", provider: "openai" });
+    const { host, answer } = waiting();
+    // the keychain answers after three seconds that there is no key, and the coding agents do not answer
+    await renderWithComposer({ ...host, agents: vi.fn(() => new Promise<AgentInfo[]>(() => {})) });
+    await act(async () => vi.advanceTimersByTime(SLOW_CHECK_MS - 1_000));
+    await answer(0, false);
+    await act(async () => vi.advanceTimersByTime(999));
+    expect(line()).toBeNull();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(text("route-readiness")).toBe("Checking…");
+  });
+
   it("keeps a line that stood while it is checked again, so Retry does not make it blink", async () => {
     setAiChoice({ runtime: "own", provider: "openai" });
     const { host, answer } = waiting();

@@ -47,9 +47,11 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const model = (team && opts?.current.model) || chat?.model || opts?.current.model || bot.model;
   const provider = (team && opts?.current.provider) || chat?.provider || opts?.current.provider || bot.provider;
   const reasoning = team ? "" : chat?.reasoning || opts?.current.reasoning || "";
-  // what the button says of them: in Practice only what the person picked
+  // What counts as chosen: in Practice only what the person picked. The button says it, and the menu marks it, so a press on the model or the
+  // level that runs of its own accord picks it as any other.
   const demo = runtimeKind() === "mock";
-  const words = demo && !chat?.picked?.model ? t("box.anyAi") : model || t("mp.pick");
+  const chosen = !demo || !!chat?.picked?.model;
+  const words = chosen ? model || t("mp.pick") : t("box.anyAi");
   const level = demo && !chat?.picked?.reasoning ? "" : reasoning;
   const offline = bot.status === "offline";
   const noAccount = useBotReady(bot.name).status === "not";
@@ -61,7 +63,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const rows = useMemo(() => modelRows(opts?.providers ?? []), [opts]);
   const vendors = useMemo(() => vendorsPresent(rows), [rows]);
   const shown = useMemo(() => filterRows(rows, query, vendor), [rows, query, vendor]);
-  const isOn = (r: ModelRow) => r.model === model && r.provider.slug === provider;
+  const isOn = (r: ModelRow) => chosen && r.model === model && r.provider.slug === provider;
 
   useEffect(() => {
     setOpen(false);
@@ -261,7 +263,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
               <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
               <Modes
                 label={t("mp.reasoning")}
-                value={reasoning}
+                value={level}
                 options={levelOptions(opts?.reasoning_levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 disabled={busy || offline}
