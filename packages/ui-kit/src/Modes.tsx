@@ -1,8 +1,8 @@
-// The one segmented switch: Home's 28px pill (the design canvas's .modes and .mode, app.css), drawn by controls.css's
+// The one segmented switch: a 28px pill (the design canvas's .modes and .mode, app.css), drawn by controls.css's
 // .ui-modes and .ui-mode. Moved here from apps/desktop/src/ui/Modes.tsx in item 321 (the desktop's file passes it on), so
-// the kit's Segmented is this switch and not a second one. Settings' choices use it as radios in a radiogroup, so a
-// screen reader says which of how many is chosen; Home's ask box draws the same classes on its pressed buttons. It
-// replaced Settings' own 22px rectangles (`Seg`) in item 85h.
+// the kit's Segmented is this switch and not a second one. Its choices are radios in a radiogroup, so a screen reader says
+// which of how many is chosen. It was made for Home's modes, which are gone since item 382b, and replaced Settings' own
+// 22px rectangles (`Seg`) in item 85h.
 //
 // With `arrows` (the kit's Segmented), the arrow keys move between the choices and choose, as a radio group's do, and
 // Home and End go to the ends (item 321). Without it, as on every page before item 321, each choice is a stop of its own
@@ -10,7 +10,7 @@
 // policy: an arrow on Settings' machine role would change the role as focus moved, and leaving "These projects only"
 // empties its list. A page that moves to Segmented decides that per switch.
 //
-// One choice can be off on its own, with the reason (item 324: the new chat's "Make with Kit" needs a connection). It keeps
+// One choice can be off on its own, with the reason (item 324: one of a new chat's two modes needed a connection). It keeps
 // its place in the Tab order and says why, as the kit's Button does with `why` (aria-disabled, not native disabled, so a
 // keyboard or screen-reader user can still reach it and learn the reason); a press or an arrow key never chooses it.
 import type { KeyboardEvent } from "react";

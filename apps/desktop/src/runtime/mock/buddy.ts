@@ -485,6 +485,7 @@ export class AgentBuddy implements BuddyMind {
       running: live?.model ?? "",
       efforts: [...this.listed.efforts],
       effort: pick.effort ?? live?.effort ?? "",
+      ...(pick.effort === undefined ? {} : { effortPicked: true }),
       approvals: [...BUDDY_MODES],
       // what the agent says it runs, once it has said so; until then what this conversation chose
       approval: live?.confirmed ? live.mode : (pick.approval ?? "default"),

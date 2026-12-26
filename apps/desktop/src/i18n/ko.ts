@@ -106,6 +106,7 @@ import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
+import { news } from "./ko/news";
 import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
 import { older } from "./ko/older";
@@ -319,6 +320,7 @@ export const ko: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

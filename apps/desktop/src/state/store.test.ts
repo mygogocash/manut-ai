@@ -67,6 +67,12 @@ describe("activityText", () => {
     expect(activityText("custom_tool", "x")).toBe("custom_tool x");
     expect(activityText("terminal", "")).toBe("Running");
   });
+
+  it("has words for the steps of Practice's own samples, which people read in the side menu and on Home (item 382c)", () => {
+    expect(activityText("read_notes", "this chat")).toBe("Reading this chat");
+    expect(activityText("read_invoices", "today's invoices")).toBe("Reading today's invoices");
+    expect(activityText("search_messages", "delivery")).toBe("Searching delivery");
+  });
 });
 
 describe("reducer: a full turn", () => {
@@ -1713,7 +1719,7 @@ describe("store", () => {
       f.emit({ event: "turn.end", bot: "friren", outcome: "done" });
       release();
       // Home, which is gone by now, is not left to fail with no box to show it in: the send is over
-      await expect(sending).resolves.toBeUndefined();
+      await expect(sending).resolves.toBeNull();
       await new Promise((r) => setTimeout(r, 0));
       expect(opsOf(f, before)).toEqual([]);
       expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
@@ -2051,6 +2057,59 @@ describe("store", () => {
     await Promise.all([sending, pressed]);
     expect(f.calls.filter((c) => c.op === "chat.send").map((c) => c.params)).toEqual([{ bot: "friren", text: "for Friren only" }]);
     expect(store.getState().chats.kami?.items.some((i) => i.kind === "user" && i.text === "for Friren only") ?? false).toBe(false);
+  });
+
+  // Item 382b: Home says where a message went, so it has to know when the runtime did not take one. The chat is there all the same, with the
+  // words in it.
+  describe("telling the one who sent a message what became of it", () => {
+    /** A runtime that makes chats and, while `refuses`, takes no message. */
+    async function opened() {
+      const f = fakeBridge();
+      const at = { refuses: true };
+      const inner = f.bridge.request as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "thread.create") return { thread: "t1", title: "", last: T0 / 1000 };
+        if (op === "chat.send" && at.refuses) throw new Error("Kami is paused");
+        return inner(op, params);
+      }) as BridgeLike["request"];
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      /** What the person sent from here to chat `key`, each with why it did not go. */
+      const said = (key: string) => (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" && i.id.startsWith("local-") ? [[i.text, i.error ?? null]] : []));
+      return { f, at, store, said };
+    }
+    const NEW = folderKey("kami", "t1");
+    const picture = { name: "a.png", size: 3, kind: "file" as const, url: null, attach: "image" as const, read: async () => "QUJD" };
+    const sends = [
+      ["a new chat, left closed", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf", true), "t1"],
+      ["a new chat, opened", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf"), "t1"],
+      ["a new chat, with a file", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf", true, { files: [picture] }), "t1"],
+      ["a main chat, left closed", "kami", (a: Actions) => a.sendAway("kami", "price this shelf"), null],
+      ["a main chat, left closed, with a file", "kami", (a: Actions) => a.sendAway("kami", "price this shelf", [picture]), null],
+      ["a main chat, opened", "kami", (a: Actions) => a.sendTo("kami", "price this shelf"), null],
+      ["a main chat, opened, with a file", "kami", (a: Actions) => a.sendTo("kami", "price this shelf", [picture]), null],
+    ] as const;
+
+    it.each(sends)("says why the runtime did not take it, for %s, and keeps the words there marked as not sent", async (_where, key, send, thread) => {
+      const { store, said } = await opened();
+      expect(await send(store.actions)).toEqual(thread === null ? "Kami is paused" : { thread, refused: "Kami is paused" });
+      expect(said(key)).toEqual([["price this shelf", "Kami is paused"]]);
+    });
+
+    it.each(sends)("says nothing is wrong when it was taken, for %s", async (_where, key, send, thread) => {
+      const { at, store, said } = await opened();
+      at.refuses = false;
+      expect(await send(store.actions)).toEqual(thread === null ? null : { thread, refused: null });
+      expect(said(key)).toEqual([["price this shelf", null]]);
+    });
+
+    it("says nothing is wrong of one that waits its turn in the chat", async () => {
+      const { f, store, said } = await opened();
+      f.emit({ event: "turn.start", bot: "kami" });
+      expect(await store.actions.sendAway("kami", "price this shelf")).toBeNull();
+      expect(await store.actions.sendTo("kami", "and this one", [picture])).toBeNull();
+      expect(said("kami")).toEqual([["price this shelf", null], ["and this one", null]]);
+    });
   });
 });
 

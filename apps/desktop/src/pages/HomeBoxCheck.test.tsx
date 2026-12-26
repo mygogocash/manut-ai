@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, getDraft, setDraft } from "../app/drafts";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { createStore } from "../state/store";
-import { HOME_BOX } from "./home";
+import { HOME_BOX, type Recipient } from "./home";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,7 +27,8 @@ const { HomeBox } = await import("./HomeBox");
 describe("a Home box left during a file check", () => {
   let host: HTMLDivElement;
   let root: Root;
-  const draw = () => createElement(HomeBox, { mode: "chat", route: { to: "main", bot: "buddy" }, after: "open", onSent: () => {} });
+  const manut: Recipient = { key: "manut", name: "Manut", line: "Ask anything", face: { bot: "buddy" }, route: { to: "main", bot: "buddy" } };
+  const draw = () => createElement(HomeBox, { to: manut, recipients: [manut], onTo: () => {}, after: "open", onSent: () => {} });
   beforeEach(async () => {
     const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();

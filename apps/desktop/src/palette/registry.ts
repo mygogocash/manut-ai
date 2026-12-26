@@ -29,7 +29,7 @@ export interface PaletteCtx {
   scripts?: { rows: TerminalScript[]; run(id: string): void };
   /** the members the menu lists, in its order, with the name each shows */
   bots: { name: string; displayName: string }[];
-  /** the member Home's Chat mode talks to (Buddy) while a new thread with them can be started, else null */
+  /** the member Home's box sends to unless changed (Manut) while a new thread with them can be started, else null */
   buddy: { name: string; displayName: string } | null;
   /** Kit, while a new thread with Kit can be started (Kit listed, reachable, not on another computer): Make with Kit in a new chat */
   kit?: { name: string; displayName: string } | null;
@@ -194,7 +194,7 @@ export const ACTIONS: ActionDef[] = [
     offer: (c) => (c.buddy ? [{ id: "do:new-chat", label: t("thread.newWith", { name: c.buddy.displayName }), icon: "message-plus", run: () => c.newThread(c.buddy!.name) }] : []),
   },
   {
-    // Kit's thread, as the Home strip's Make with Kit asks one; the chat box and the Team page's menu start the same thread
+    // Kit's thread, as Home's box starts one once Kit is picked there; the chat box and the Team page's menu start the same thread
     id: "new-chat-kit",
     elsewhere: "s.newThread(b.name)",
     offer: (c) => (c.kit ? [{ id: "do:new-chat-kit", label: t("nc.make", { kit: c.kit.displayName }), icon: "message-plus", run: () => c.newThread(c.kit!.name) }] : []),

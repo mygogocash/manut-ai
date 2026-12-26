@@ -177,9 +177,9 @@ describe("every surface that can approve a browser write shows its whole text", 
     vi.unstubAllGlobals();
   });
 
-  // Its first imports of three whole pages (the chat's cards, Home and Needs you) take about two seconds alone, and went
+  // Its first imports of whole pages (the chat's cards and Needs you) take about two seconds alone, and went
   // past the five-second default on gates with several helpers' tests running at once, so it has thirty.
-  it("the chat's card, Home and Needs you, word for word and never cut or scrolled away", async () => {
+  it("the chat's card and Needs you, word for word and never cut or scrolled away; Home, which has no room for it, only says that it waits", async () => {
     const { store, card } = await opened([write()]);
     expect(card).toMatchObject({ command: TEXT, whole: true, choices: ["once", "deny"] });
 
@@ -189,17 +189,9 @@ describe("every surface that can approve a browser write shows its whole text", 
     expect(cardHtml).toMatch(/data-choice="once"/);
     expect(cardHtml).toContain(`<pre class="card-cmd whole">${escaped(TEXT)}</pre>`);
 
-    // Home: Approve beside the whole sentence
-    const { HomeView, needsYouRows } = await import("../../pages/HomePage");
-    const [row] = needsYouRows(store.getSnapshot(), [], {}, NOW, () => {});
-    expect(row).toMatchObject({ action: TEXT, whole: true });
-    expect(row.approve).toBeTypeOf("function");
-    const noop = () => {};
-    const homeHtml = renderToString(
-      <HomeView greeting="Morning." mode="chat" modes={["chat", "make"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
-    );
-    expect(homeHtml).toContain('data-testid="home-approve"');
-    expect(homeHtml).toContain(`<code class="act whole quote">${escaped(TEXT)}</code>`);
+    // Home: that it waits, and nothing of the sentence (item 382c)
+    const { askInShort } = await import("../../pages/home");
+    expect(askInShort(card!)).toEqual({ title: "Customer reply", how: "" });
 
     // Needs you: the chat's own card, with its answers under the whole sentence (item 380d)
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
@@ -210,7 +202,6 @@ describe("every surface that can approve a browser write shows its whole text", 
     // A block marked whole grows with its words: no height it is cut at, nothing scrolled out of sight.
     for (const [file, selector] of [
       ["../../chat/cards/cards.css", ".card-cmd.whole"],
-      ["../../pages/home.css", ".home .act.whole"],
       // a row of Needs you that only opens its place says what it opens whole as well
       ["../../pages/needs.css", ".mpage .need code.act.whole"],
     ]) {

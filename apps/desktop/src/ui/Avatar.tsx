@@ -94,7 +94,7 @@ function boxClass(look: FaceLook, dot: boolean, className: string | undefined): 
  *
  *  `live`: the face shows what the member is doing (face.ts `faceStateIn`, from the Team page's own status rule): it works,
  *  it asks, it is paused. Only where the status word is written beside the face, as the redesign asks ("Status is always a
- *  word, never only a colour"): the Team page, Home's Working now and Needs you, and the Needs you page and list. Everywhere
+ *  word, never only a colour"): the Team page, Home's lists (Needs you, At work now), and the Needs you page and list. Everywhere
  *  else (a message, History, Settings) it is the member's face at rest, so a chat of twenty replies never runs twenty moves.
  *  `state` sets the state outright, for a place that knows it better: the chat's waiting face asks, a member just added to
  *  the team joins, and the side menu's team (sidebar/TeamList.tsx) gives each face the status its row says, which counts the

@@ -1,9 +1,9 @@
-// UX H01 (#1150): Open one Thai-first chat on desktop and phone.
+// UX H01 (#1150): Home in Thai, on a wide window and a narrow one. Its row of tabs and the card under them went with item 382a, whose
+// sentence home-news.spec.ts walks; what those checks held of Home itself is still held here.
 // Covers:
-// - Thai-first destinations (แชต, งาน, ผลงาน), visible current shop, reachable Code, SR landmarks
-// - Desktop & phone widths, resize + view switch preserving unsent Thai text and focus
-// - Two shops with identical names switching during a delayed reply without cross-shop flash
-// - Offline / failed refresh retaining last known context with age
+// - Home's news in Thai, and unsent Thai text kept through a phone's width and a page change
+// - Home in English without a Thai word of the app's own
+// - Two workspaces with one name told apart, and nothing of the first said on the second's Home
 // - Unavailable provider offering setup or labeled sample (via RouteStatusBar)
 // - Thai input at 200% zoom in both light and dark themes with zero horizontal overflow
 import { expect, test, type Page } from "@playwright/test";
@@ -47,15 +47,13 @@ async function openPracticeHome(page: Page, opts: { theme?: "light" | "dark"; la
   await homeOpen(page);
 }
 
-async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: number } = {}) {
+/** A person signed in to two workspaces of one name: their own, where Nam is on a job, and Som's, where they help. */
+async function stubIdenticalShopsConnected(page: Page) {
   await page.addInitScript(
-    ({ delayBetaMs }) => {
+    () => {
       (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
       localStorage.removeItem("manut.resume");
       localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
-      const w = window as unknown as { __offline?: boolean; __fail503?: boolean };
-      w.__offline = false;
-      w.__fail503 = false;
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
@@ -87,8 +85,6 @@ async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: num
           if (cmd !== "api_request") return null;
           const url = new URL(String(args.url));
           const body = args.body ? JSON.parse(args.body) : null;
-          if (w.__fail503) return reply(503, { error: "unavailable" });
-          if (w.__offline) throw "offline";
           const key = `${args.method} ${url.pathname}`;
           if (key === "GET /v1/shops") {
             return reply(200, {
@@ -100,9 +96,6 @@ async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: num
           }
           if (key === "POST /v1/shops/session") {
             const targetId = body?.shop ?? body?.shopId ?? shopA.id;
-            if (targetId === shopB.id && delayBetaMs > 0) {
-              await new Promise((r) => setTimeout(r, delayBetaMs));
-            }
             const picked = targetId === shopB.id ? shopB : shopA;
             const role = targetId === shopB.id ? "helper" : "owner";
             const token = targetId === shopB.id ? TOK_B : TOK_A;
@@ -118,12 +111,20 @@ async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: num
           if (!isA && !isB) return reply(404, { error: "not_found" });
           if (key === "GET /v1/approvals") return reply(200, { state: url.searchParams.get("state"), approvals: [] });
           if (key === "GET /v1/tasks") {
-            return reply(200, {
-              tasks: isA
-                ? [{ id: "task-a1", title: "ตรวจออเดอร์สาขาหลัก", member: "nam", stage: "working", updatedAt: iso(now - 60_000) }]
-                : [],
-              next: null,
-            });
+            // A job Nam has been on for a minute, as apps/api lists one (task-list.ts): an attempt that is claimed and still held.
+            const at = now - 60_000;
+            const job = {
+              task: { id: "task-a1", title: "ตรวจออเดอร์สาขาหลัก", objective: "ตรวจออเดอร์", state: "draft", location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: iso(at), tenantId: shopA.id, schema: 1, rev: 2 },
+              events: [
+                { seq: 1, kind: "created", at: iso(at - 1_000), rev: 1, via: "put" },
+                { seq: 2, kind: "updated", at: iso(at), rev: 2, via: "attempt:claim:task-a1-1" },
+              ],
+              actions: [],
+              attempts: [{ id: "task-a1-1", executorId: "nam", status: "active", deadline: (now + 1_200_000) / 1000, leaseUntil: (now + 300_000) / 1000 }],
+              attemptsTruncated: false,
+              drafts: [],
+            };
+            return reply(200, { tasks: isA ? [job] : [], next: null });
           }
           if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
           if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
@@ -165,46 +166,34 @@ async function stubIdenticalShopsConnected(page: Page, opts: { delayBetaMs?: num
         },
       };
     },
-    { delayBetaMs: opts.delayBetaMs ?? 0 },
   );
   await page.goto("/");
   await homeOpen(page);
 }
 
-test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () => {
-  test("shows Thai destinations, visible current shop, Code, SR landmarks, and preserves Thai draft across resize and view switch", async ({ page }) => {
+/** How far the page is wider than the window. */
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+test.describe("UX H01 (#1150): Home in Thai on a wide window and a narrow one", () => {
+  test("tells the team's news in Thai, and keeps unsent Thai text through a phone's width and a page change", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await openPracticeHome(page, { theme: "light", lang: "th" });
-
-    const surface = page.getByTestId("home-chat-surface");
-    await expect(surface).toBeVisible();
-    await expect(surface).toHaveAttribute("role", "region");
-    await expect(page.getByTestId("home-current-shop")).toContainText("ร้านบ้านมะลิ");
-
-    const nav = page.getByTestId("home-destinations");
-    await expect(nav).toBeVisible();
-    await expect(page.getByTestId("dest-chat")).toHaveText("แชต");
-    await expect(page.getByTestId("dest-chat")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("dest-jobs")).toContainText("งาน");
-    await expect(page.getByTestId("dest-results")).toContainText("ผลงาน");
-    await expect(page.getByTestId("dest-code")).toHaveText("โค้ด");
+    await expect(page.getByTestId("shop-switch")).toContainText("ร้านบ้านมะลิ");
+    await expect(page.getByTestId("home-news")).toHaveText("Nam และ Pim กำลังทำงานอยู่ Ton เตรียม “A price list” ไว้ให้แล้ว ไม่มีอะไรรอคุณอนุมัติ");
 
     if (SHOT_PATH) {
       mkdirSync(dirname(SHOT_PATH), { recursive: true });
       await page.screenshot({ path: SHOT_PATH, fullPage: false });
     }
 
-    // Enter Thai text, resize to phone width, switch to Jobs and back to Home, verify zero overflow and draft safety.
     const box = homeAsk(page);
     await box.fill("ช่วยเตรียมสรุปออเดอร์ลูกค้าประจำวันนี้");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(box).toHaveValue("ช่วยเตรียมสรุปออเดอร์ลูกค้าประจำวันนี้");
+    expect(await overflow(page)).toBeLessThanOrEqual(2);
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(2);
-
-    // Navigate via Thai destination งาน and back to Home (แชต / New chat).
-    await page.getByTestId("dest-jobs").click();
+    // A name in the sentence leads away from Home, and New chat back to it.
+    await page.getByTestId("news-member-nam").click();
     await expect(page.getByTestId("page-home")).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.getByTestId("menu-new").click();
@@ -213,15 +202,12 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
     await expect(page.getByTestId("home-drafts")).toContainText("ช่วยเตรียมสรุปออเดอร์ลูกค้าประจำวันนี้");
   });
 
-  test("shows English destination labels without leaking Thai words in English locale", async ({ page }) => {
+  test("says nothing in Thai to a person whose app is in English, but for their own name", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await openPracticeHome(page, { theme: "light", lang: "en" });
-    await expect(page.getByTestId("dest-chat")).toHaveText("Chat");
-    await expect(page.getByTestId("dest-jobs")).toContainText("Jobs");
-    await expect(page.getByTestId("dest-results")).toContainText("Results");
-    await expect(page.getByTestId("dest-code")).toHaveText("Code");
-    const navText = await page.getByTestId("home-destinations").innerText();
-    expect(navText).not.toMatch(/แชต|งาน|ผลงาน/);
+    await expect(page.getByTestId("home-news")).toContainText("Nam and Pim are working.");
+    const words = (await page.getByTestId("page-home").innerText()).replaceAll("มะลิ", "");
+    expect(words).not.toMatch(/[\u0E00-\u0E7F]/);
   });
 
   test("handles Thai input at 200% zoom cleanly in both light and dark themes", async ({ page }) => {
@@ -233,13 +219,12 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
       await page.evaluate(() => {
         document.documentElement.style.zoom = "2";
       });
-      await expect(page.getByTestId("home-chat-surface")).toBeVisible();
+      await expect(page.getByTestId("home-news")).toBeVisible();
       const box = homeAsk(page);
       await box.fill("สรุปยอดขายขึ้นชั้นที่ ๑ ปรับปรุงเนื้อหาแล้ว");
       await expect(box).toHaveValue("สรุปยอดขายขึ้นชั้นที่ ๑ ปรับปรุงเนื้อหาแล้ว");
 
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow, `${theme} 200% zoom overflow`).toBeLessThanOrEqual(2);
+      expect(await overflow(page), `${theme} 200% zoom overflow`).toBeLessThanOrEqual(2);
     }
   });
 
@@ -250,32 +235,35 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
     await expect(page.getByTestId("route-act-use-sample")).toBeVisible();
   });
 
-  test("keeps two identical shop names distinct, prevents flash during delayed switch, and retains offline context age", async ({ page }) => {
+  test("tells two workspaces of one name apart, and says nothing of the first on the second's Home", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
-    await stubIdenticalShopsConnected(page, { delayBetaMs: 350 });
+    await stubIdenticalShopsConnected(page);
+    await expect(page.getByTestId("shop-switch")).toContainText("ร้านบ้านมะลิ");
+    await expect(page.getByTestId("acct-role")).toHaveText("Owner · Mali");
+    await expect(page.getByTestId("home-news")).toContainText("Nam is working on “ตรวจออเดอร์สาขาหลัก”.");
 
-    const surface = page.getByTestId("home-chat-surface");
-    await expect(surface).toBeVisible();
-    await expect(surface).toHaveAttribute("data-shop-id", "pilot:shop-alpha");
-    await expect(page.getByTestId("home-current-shop")).toContainText("ร้านบ้านมะลิ");
-    await expect(page.getByTestId("home-shop-disambiguator")).toHaveText("Mali");
-    await expect(page.getByTestId("home-returning")).toBeVisible();
-    await expect(page.getByTestId("home-current-thread")).toContainText("ลูกค้าถามส่งด่วนสาขาหลัก");
+    await page.getByTestId("shop-switch").click();
+    const shops = page.getByTestId("shop-menu").getByRole("menuitemradio");
+    await expect(shops).toHaveCount(2);
+    await shops.nth(1).click();
+    await expect(page.getByTestId("shop-switch")).toContainText("ร้านบ้านมะลิ");
+    await expect(page.getByTestId("acct-role")).toHaveText("Helper · Som");
 
-    // Switch to the second shop with the exact same name during a delayed reply (at phone width too).
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(async () => {
-      const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as {
-        getStore(): { actions: { switchShop(id: string): Promise<void>; openPage(p: "home"): void } };
-      };
-      await mod.getStore().actions.switchShop("pilot:shop-beta");
-      mod.getStore().actions.openPage("home");
+    // Every line the second one's Home draws, from its first: a line of the other one that came and went would be seen.
+    await page.evaluate(() => {
+      const w = window as unknown as { __lines: string[] };
+      w.__lines = [];
+      new MutationObserver(() => {
+        const say = document.querySelector(".nc-say");
+        if (say) w.__lines.push(say.textContent ?? "");
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-
-    // After switching to shop-beta (same name, different id), shop-alpha's returning thread must NOT appear.
-    await expect(page.getByTestId("home-chat-surface")).toHaveAttribute("data-shop-id", "pilot:shop-beta", { timeout: 10_000 });
-    await expect(page.getByTestId("home-shop-disambiguator")).toHaveText("Som");
-    await expect(page.getByTestId("home-returning")).toHaveCount(0);
-    await expect(page.getByTestId("home-empty-starter")).toBeVisible();
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    // A person who only helps there is told what waits for them, and nothing does.
+    await expect(page.getByTestId("home-news")).toHaveText("");
+    const lines = await page.evaluate(() => (window as unknown as { __lines: string[] }).__lines);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((line) => line.includes("ตรวจออเดอร์สาขาหลัก"))).toEqual([]);
   });
 });

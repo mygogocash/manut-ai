@@ -1913,8 +1913,8 @@ that quotes, line breaks and spaces at either end show: `Make a refund on Shopee
 "500.00", set select[name="reason"] to "damaged", then submit form#refund.` A write with no values reads `On {url},
 submit {form}.`
 
-The desktop shows a browser write's `text` as it came, in every language, on the chat's card, on Home and on Needs you,
-whole: never cut, and never in a block that scrolls. A notification offers Approve only when its body is that text,
+The desktop shows a browser write's `text` as it came, in every language, on its card, in the chat and on Needs you,
+whole: never cut, and never in a block that scrolls. Home shows none of it, only that it waits. A notification offers Approve only when its body is that text,
 unchanged and short enough to be seen whole, which a sentence holding links never is (`docs/browser-control.md`,
 "The desktop showing a browser write").
 

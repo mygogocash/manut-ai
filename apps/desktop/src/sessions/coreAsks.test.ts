@@ -90,7 +90,7 @@ test("an ask asked live after the chat was taken up, and a question, are answere
   const t = await rig({ replay: [{ event: "turn.start" }] });
   t.live(ask("r2"));
   t.live(question("q1"));
-  expect(await settleApprovalOutcome(t.store, "agent:s1", card("r2"), "session", undefined, { from: "home" })).toEqual({ kind: "accepted", choice: "session" });
+  expect(await settleApprovalOutcome(t.store, "agent:s1", card("r2"), "session", undefined, { from: "notification" })).toEqual({ kind: "accepted", choice: "session" });
   await t.store.actions.respondClarify("q1", "a.txt", "agent:s1");
   expect(t.answers.map((a) => [a.request_id, a.option, a.answer])).toEqual([["r2", "session", undefined], ["q1", "answer", "a.txt"]]);
   expect(t.written).toEqual([]);

@@ -52,7 +52,7 @@ import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_STAR
 import { showMember, useMemberShown } from "./memberShown";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobList } from "./jobList";
-import { tryAction, type MemberStatus } from "./team";
+import { tryAction, turnOf, type MemberStatus } from "./team";
 import { teamRows, type TeamRow } from "./teamRows";
 import {
   keepTileCount,
@@ -490,7 +490,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The runtime's jobs tell what a working member runs and when an idle member last finished one; the clock moves a running
   // turn's time on while a member works.
   const { jobs, read: jobsRead, reload: reloadJobs } = useJobList();
-  const now = useNow(s.bots.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
+  const now = useNow(s.bots.some((b) => b.running || turnOf(s, b.name) !== null), 5_000);
   const pausedSince = state.kind === "ready" && state.value.paused ? state.value.since : null;
   // Choosing the team (item 237e), where the runtime offers it: the members' templates not on the team yet, offered by Add, and
   // Remove… in each member's menu but the lead's, through the shared removal approval.

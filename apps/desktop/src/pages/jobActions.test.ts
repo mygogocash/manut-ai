@@ -105,7 +105,7 @@ describe("the steps, against Practice and a runtime that refuses", () => {
       sendAway: vi.fn(),
       newThreadWith: async (bot: string, first: string, away?: boolean) => {
         asked.push([bot, first, away]);
-        return "thread-1";
+        return { thread: "thread-1", refused: null };
       },
     };
     expect(await tellStep(actions, { bot: "nam", title: "Replies about overdue invoices" }, "Tuesday was wrong", () => "")).toEqual({ type: "sent" });
@@ -115,9 +115,27 @@ describe("the steps, against Practice and a runtime that refuses", () => {
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "")).toEqual({ type: "failed", message: t("card.notTaken") });
   });
 
+  // Over the app's own store, which is what says that a message was not taken: nothing else does, and a stand-in could say it another way.
   it("does not call a correction sent when the thread was made but the message was refused", async () => {
-    const madeButRefused = { sendTo: vi.fn(), sendAway: vi.fn(), newThreadWith: async () => "thread-1" };
-    expect(await tellStep(madeButRefused, { bot: "nam", title: "x" }, "y", () => "Nam is paused")).toEqual({ type: "failed", message: "Nam is paused" });
+    const rt = new MockRuntime(new MockHost({ now: () => BOOT }));
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    store.actions.firstRunEnd();
+    // the team is paused in between: the thread is made, and Nam takes no message by then
+    const make = store.actions.newThread;
+    store.actions.newThread = async (...a: Parameters<typeof make>) => {
+      const made = await make(...a);
+      await rt.request("team.pause", {});
+      return made;
+    };
+    const step = await tellStep(store.actions, { bot: "nam", title: "Replies about overdue invoices" }, "Tuesday was wrong", () => store.getState().lastError ?? "");
+    expect(store.getState().threads.nam).toHaveLength(1);
+    expect(step).toMatchObject({ type: "failed", message: expect.stringMatching(/paused/i) as string });
+  });
+
+  it("does not take another request's failure for its own, once the member has the correction", async () => {
+    const sent = { sendTo: vi.fn(), sendAway: vi.fn(), newThreadWith: async () => ({ thread: "thread-1", refused: null }) };
+    expect(await tellStep(sent, { bot: "nam", title: "x" }, "y", () => "The jobs could not be read")).toEqual({ type: "sent" });
   });
 
   it("lets a step apply its answer only while the page still wants it", () => {

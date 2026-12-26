@@ -1,0 +1,27 @@
+import type { news as en } from "../en/news";
+
+export const news: Record<keyof typeof en, string> = {
+  "news.unseen": "现在看不到团队在做什么。",
+  "news.unseenRest": "现在看不到其他成员在做什么。",
+  "news.look": "{name}的工作需要查看。",
+  "news.lookMany": "{names}的工作需要查看。",
+  "news.working": "{name}正在工作。",
+  "news.workingOn": "{name}正在做{what}。",
+  "news.workingMany": "{names}正在工作。",
+  "news.others": "另外 {n} 人",
+  "news.quoted": "“{what}”",
+  "news.ready": "{name}做好了{what}。",
+  "news.readyOne": "有 1 项做好了，等你查看。",
+  "news.readyMany": "有 {n} 项做好了，等你查看。",
+  "news.paused": "团队已暂停。",
+  "news.free": "所有人都空闲。",
+  "news.still": "现在没有人在工作。",
+  "news.question": "{name}有个问题要问你。",
+  "news.yesOne": "有 1 件事等你同意。",
+  "news.yes": "有 {n} 件事等你同意。",
+  "news.waitingOne": "有 1 件事在等你。",
+  "news.waiting": "有 {n} 件事在等你。",
+  "news.asksUnseen": "现在看不到有什么在等你。",
+  "news.nothing": "没有需要你同意的事。",
+  "news.count": "2 3 4 5 6 7 8 9",
+};

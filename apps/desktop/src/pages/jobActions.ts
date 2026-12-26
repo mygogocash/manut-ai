@@ -177,14 +177,13 @@ export const REPLAY_START: ReplayUi = { busy: false, made: null, error: null };
 
 /** Tells the member who did the job what was wrong, in a thread about it, through the path the ask box uses (`sendAsk`). The
  *  page stays where it is (`away`), so the offer to remember can follow. It answers how the panel moves on: the store reports a
- *  request that failed only through lastError, so the caller passes it in. */
+ *  thread that could not be made only through lastError, so the caller passes it in. */
 export async function tellStep(actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">, job: Pick<Job, "bot" | "title">, words: string, lastError: () => string): Promise<WrongAction> {
   const sent = await sendAsk(actions, { to: "thread", bot: job.bot }, correctionText(job.title, words), true);
-  // Making the thread is not delivery: the store swallows a refused send and reports it only through lastError, so a thread with
-  // that error set means the member got nothing, and the owner keeps their words to try again.
-  const refused = lastError();
-  if (sent && !refused) return { type: "sent" };
-  return { type: "failed", message: refused || t("card.notTaken") };
+  if (!sent) return { type: "failed", message: lastError() || t("card.notTaken") };
+  // Making the thread is not delivery: a message the runtime did not take means the member got nothing, and the owner keeps their words to
+  // try again.
+  return sent.to === "thread" && sent.refused !== undefined ? { type: "failed", message: sent.refused } : { type: "sent" };
 }
 
 /** The owner pressed Remember: the words they chose become something the team knows, through `memory.remember` (which applies

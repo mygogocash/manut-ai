@@ -13,10 +13,37 @@ import { draftGen, onDraftGen } from "../app/draftScope";
 import { changes } from "../lib/changes";
 import type { JobRow, JobStage } from "../runtime/mission";
 import type { Ask } from "../state/store";
-import type { SourceReturnTarget, SurfaceFreshness, WorkCounts, WorkspaceSurfaceScope } from "./homeProjection";
-import { countUnreadResults } from "./unreadResults";
+import { countUnreadResults, jobResult } from "./unreadResults";
 
-export type { SourceReturnTarget, SurfaceFreshness, WorkCounts, WorkspaceSurfaceScope };
+/** How fresh what a page shows of a workspace is. */
+export type SurfaceFreshness = "live" | "partial" | "stale" | "failed" | "restricted" | "empty";
+
+/** Whose view it is and which read it is from, so that counts are compared only within one workspace, one role and one read. */
+export interface WorkspaceSurfaceScope {
+  readonly shopId: string;
+  readonly shopName: string;
+  readonly role: "owner" | "helper";
+  readonly refreshSeq: number;
+  readonly refreshedAt: number | null;
+  readonly status: SurfaceFreshness;
+  /** what tells two workspaces of one name apart */
+  readonly disambiguator: string | null;
+}
+
+/** Counts by id, never counts of cards. */
+export interface WorkCounts {
+  readonly waitingJobs: number;
+  readonly openDecisions: number;
+  readonly unreadResults: number;
+}
+
+/** The conversation something came from, and the place in it. */
+export interface SourceReturnTarget {
+  readonly shopId: string;
+  readonly chatKey: string;
+  readonly threadId?: string;
+  readonly anchorId?: string;
+}
 
 /** The four Tasks status buckets required by UX C01 (#1155). */
 export type JobBucket = "waiting" | "in_progress" | "deferred" | "finished";
@@ -389,7 +416,7 @@ export function projectTasks(input: TasksProjectionInput): TasksProjection {
     const explicitResults = input.jobResultIds?.[job.id] ?? [];
     const jobResults = new Set<string>(explicitResults);
     if (RESULT_PRODUCING_STAGES.has(job.stage) && jobResults.size === 0) {
-      jobResults.add(`job:${job.id}`);
+      jobResults.add(jobResult(job.id));
     }
     for (const rid of jobResults) allResultIds.add(rid);
 

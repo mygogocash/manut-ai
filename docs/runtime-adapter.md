@@ -212,6 +212,8 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
 line that says a member has no model yet (`models`): the API chooses the model Buddy answers with, so there is none to pick.
+Nor does it take a message for a member other than Buddy (`memberChats`), so Home's box offers nobody else to send to but Kit on
+this Mac, whose work goes to no runtime (item 382b).
 
 While anyone is connected the shop is read again every minute, and a list asked for more than 15 seconds after the
 last read is read again first. What changed between two reads becomes the events the store already follows: a new
@@ -260,14 +262,14 @@ The API side is `apps/api/src/approvals.ts` (docs/pilot-api.md, "Approvals for a
   version". An answer always names the revision in its card's id, never a later one the person has not seen.
 - **What this build does not know.** A kind, an option's effect, a record's status or a standing's state it does not
   know is kept as approval-core keeps it (an `unknown` value with the text sent), never dropped: the ask is shown with
-  its exact action, offers no answer (`outdated` on the ask, no choices, so Home offers no Approve either) and says
+  its exact action, offers no answer (`outdated` on the ask, no choices) and says
   "Update the app to answer this", online and offline; the runtime refuses an answer to it and sends nothing. A request
   that offers more than one option of the same effect is treated the same, since each answer the card shows must be
   exactly one option.
 
 ### Answering
 
-- **One path.** The card's buttons and Home's Approve both call `settleApproval` (`src/chat/cards/respond.ts`), the
+- **One path.** The card's buttons and Approve on a notification both call `settleApproval` (`src/chat/cards/respond.ts`), the
   store's `respondApproval`, which sends `approval.respond` to the runtime. The host's `answer` is the only code that
   sends a decision.
 - **By what it does, never by label.** Allow once is the request's one option that approves, Deny its one option that
@@ -670,7 +672,7 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
   | History | the same words for its past work, with Open Needs you; no search and no Activity log button | none of the shop's |
   | Activity log | the same words for its log, under the tabs back to History; no filters, events or export | none (`activity.list` is not asked) |
   | Automations | the same words for its routines, in the page's own empty box; no ask box, suggestions or New buttons | none (the runtime's list for the shop is empty, with nothing sent) |
-  | Home | "Only Noi sees who is working at Ran Pa Noi." in place of Working now, and no Automations button with a count | none of the shop's |
+  | Home | "Helping Noi at Ran Pa Noi" under the greeting, what waits for them there, and nothing of who is at work | none of the shop's |
   | Customize › Memory and routines | as built before: "Only the shop's owner sees and changes what the team knows." and "Only Noi can see and change the team at Ran Pa Noi.", with no form | none (refused here `owner_only`) |
   | Customize › Connections | as built before: the vault's "Only the shop's owner sees and changes its sign-ins and outposts." and this Mac's "Only the shop's owner can use this Mac as its outpost."; Google Sheets is not drawn | none (refused here `owner_only`) |
   | Settings › People | as built before: "Only Noi can see and change who can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed.", then the person's own usual hours (item 237k) | `GET /v1/people/me`, and `POST /v1/people/me/hours` once Noi let them |
@@ -865,7 +867,7 @@ newest 50 tasks showed only those, and an owner could not reach older ones.
   sets the dates from the day of the oldest event the log holds to today, so the older work shows (`widenFor`, `src/pages/activity.ts`).
   A range of the person's own dates stays, and so do the other filters; going back to the last 7 days is a press of its chip. Mission
   Control's jobs are listed in History (a job for each task, with the threads that are not jobs); Home's and a member's Recent work
-  show the newest three by design and say nothing of more.
+  show the newest three by design and say nothing of more (Home's, of those that its two lists over it do not speak of: item 382c).
 - **Practice.** The demo's lists never say there is more (its sample shop has 6 jobs), so no screen draws Show older there. Its
   `jobs.older` answers `end`, and its sample data is as it was.
 - **Tests.** `older.test.ts` (the rules, and the random walk), `older.host.test.ts` (the runtime end to end over a fake API that pages
@@ -1530,10 +1532,9 @@ first-week questions (Buddy's first-week questions, above): a kept one would be 
   and Automations show the read as it was, which is what "at 14:05" qualifies. When the API answers again the host reads,
   replaces the cache with the new read, and the runtime closes and opens once, so the store reads everything again; an
   ask the kept read showed that is not waiting now (decided or expired meanwhile, or its task gone) is closed in Needs you.
-- **Asks and writes.** An ask from the kept read is shown with its exact action in Needs you, Home and Buddy's chat, but
+- **Asks and writes.** An ask from the kept read is shown with its exact action in Needs you and Buddy's chat, but
   cannot be answered: answering needs the live record. The chat card's answers are greyed out and it says "Connect to
-  answer this", and the runtime refuses `approval.respond` with that same message, so Home's Approve, which is not greyed
-  out, is refused with the same words when it is pressed. So is `clarify.respond`, an answer to one of Buddy's first-week
+  answer this", and the runtime refuses `approval.respond` with that same message. So is `clarify.respond`, an answer to one of Buddy's first-week
   questions (the kept read holds none to answer). Every other write is refused with the offline message. No write
   is ever queued or sent later; when the app is back online it reads again, and the person does it again. An ask whose
   expiry passes while offline still shows as it was at the time of the read.

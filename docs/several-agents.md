@@ -257,7 +257,7 @@ folder the stand-in shell made, and a chat with no lane of its own never shows t
 **R2. Every helper's ask reaches the person, and no agent answers one.** A helper lane's permission asks and questions are
 its own cards, in its chat, on its row in the Helpers card and the job view, and in Needs you: one approval each, settled
 once through `settleApproval`, with Kit's dial deciding first as for every lane. `settleApproval` is called only from a
-person's press (a card's buttons, Home's Approve, a paired phone after its passkey). Nothing between agents (the blocks
+person's press (a card's buttons, Approve on a notification, a paired phone after its passkey). Nothing between agents (the blocks
 now, item 103's tools later) has a verb that answers, allows, denies, dismisses or stops an ask, and a message whose words
 say "allow" or "approved" is only words. This is stricter than T3 Code, where a parent may answer a child's question, and
 than Orca, where a coordinator may deny a prompt and, with a setting, allow it. *Tests:* a helper's ask is pending in Needs

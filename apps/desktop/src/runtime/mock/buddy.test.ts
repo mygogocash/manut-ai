@@ -316,7 +316,11 @@ describe("Manut's chat box (item 80)", () => {
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(10);
     listed(agent);
+    // the level the agent runs at of its own accord is nobody's pick
+    expect(await box(rt)).toMatchObject({ effort: "high" });
+    expect((await box(rt)).effortPicked).toBeUndefined();
     await rt.request("agent.set", { bot: "buddy", model: "haiku" });
+    expect((await box(rt)).effortPicked).toBeUndefined();
     await rt.request("agent.set", { bot: "buddy", effort: "low" });
     await rt.request("agent.set", { bot: "buddy", approval: "plan" });
     await vi.advanceTimersByTimeAsync(0);
@@ -324,12 +328,13 @@ describe("Manut's chat box (item 80)", () => {
     expect(sent).toHaveLength(3);
     expect(sent).toEqual(expect.arrayContaining([{ kind: "model", model: "haiku" }, { kind: "effort", effort: "low" }, { kind: "mode", mode: "plan" }]));
     // until the agent says it took the level, the box shows the choice; then what the agent says
-    expect(await box(rt)).toMatchObject({ model: "haiku", effort: "low", approval: "plan" });
+    expect(await box(rt)).toMatchObject({ model: "haiku", effort: "low", effortPicked: true, approval: "plan" });
     agent.emit(1, { event: "session.info", mode: "plan" });
     expect((await box(rt)).approval).toBe("plan");
     // a thread is a conversation of its own: it keeps the agent's own choices
     const { thread } = await raw("thread.create", { bot: "buddy", key: "t1" });
     expect(await box(rt, thread as string)).toMatchObject({ model: "", effort: "", approval: "default" });
+    expect((await box(rt, thread as string)).effortPicked).toBeUndefined();
   });
 
   it("refuses a level Buddy does not offer, and anything the agent did not list, and sends the agent nothing", async () => {
@@ -466,8 +471,8 @@ describe("Manut's chat box (item 80)", () => {
     it("is set to them before its first message goes, the model once its agent has listed it, and the main chat keeps its own", async () => {
       const { store, agent } = await started();
       // away: made without opening it, as Cmd+Enter does
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
-      expect(thread).toBeTruthy();
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { model: "opus", effort: "max", approval: "plan" } });
+      expect(made).toMatchObject({ refused: null });
       await vi.advanceTimersByTimeAsync(10);
       expect(agent.starts).toHaveLength(2);
       listed(agent, 2);
@@ -480,11 +485,11 @@ describe("Manut's chat box (item 80)", () => {
 
     it("says in the thread that a pick was refused, and its first message still goes at the agent's own settings", async () => {
       const { store, agent } = await started();
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
-      expect(thread).toBeTruthy();
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: { approval: "bypassPermissions" } });
+      expect(made).toMatchObject({ refused: null });
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
-      const items = store.getState().chats[`fold:buddy:${thread}`].items;
+      const items = store.getState().chats[`fold:buddy:${made!.thread}`].items;
       expect(items.some((i) => i.kind === "system" && /^Not changed: .*only from this chat's own approval menu/.test(i.text))).toBe(true);
       // a new chat starts in Ask (item 356): its agent was started without Bypass
       expect(agent.starts[1]).not.toHaveProperty("mode");
@@ -492,11 +497,11 @@ describe("Manut's chat box (item 80)", () => {
 
     it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
       const { store, agent, sets } = await started();
-      const thread = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
+      const made = await store.actions.newThreadWith("buddy", "plan my sale", true, { choice: {} });
       await vi.advanceTimersByTimeAsync(10);
       expect(sets()).toBe(0);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
-      expect(store.getState().chats[`fold:buddy:${thread}`].items.some((i) => i.kind === "system")).toBe(false);
+      expect(store.getState().chats[`fold:buddy:${made!.thread}`].items.some((i) => i.kind === "system")).toBe(false);
     });
   });
 
@@ -563,7 +568,7 @@ describe("Manut's chat box (item 80)", () => {
       expect(storage.data.get(PICKS_KEY)).not.toMatch(/Somchai|4471/);
       // the app starts anew: a new Buddy over the same storage, and an agent that has listed nothing
       const again = await start(storage);
-      expect(await box(again.rt)).toMatchObject({ models: [], model: "haiku", effort: "low", approval: "plan", running: "" });
+      expect(await box(again.rt)).toMatchObject({ models: [], model: "haiku", effort: "low", effortPicked: true, approval: "plan", running: "" });
       await again.rt.request("chat.send", { bot: "buddy", text: "next" });
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(again.agent, 1)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"low"}']);
@@ -583,6 +588,7 @@ describe("Manut's chat box (item 80)", () => {
       await vi.advanceTimersByTimeAsync(0);
       // the box shows what the agent runs, not a name it does not offer; the level that was kept stays
       expect(await box(run.rt)).toMatchObject({ model: "", effort: "high", approval: "plan" });
+      expect((await box(run.rt)).effortPicked).toBeUndefined();
       expect(kept(storage)).toEqual({ v: 1, picks: [["buddy", { approval: "plan" }]] });
       expect(run.agent.inputs.filter((x) => x.input.kind === "model")).toEqual([]);
     });

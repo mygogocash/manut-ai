@@ -10,7 +10,7 @@
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { Icon } from "../ui/icons";
-import { shopItems } from "./ShopSwitcher";
+import { shopItems, twinRole } from "./ShopSwitcher";
 import { SidePop } from "./SidePop";
 
 export interface WorkspaceMenuProps {
@@ -37,14 +37,16 @@ export function workspaceInitial(name: string): string {
 export function WorkspaceMenu(p: WorkspaceMenuProps) {
   const shown = p.name.trim() || t("shops.yourShop");
   const items = shopItems(p.list, p.current);
+  const twin = twinRole(items);
+  const told = twin ? `${shown} · ${twin}` : shown;
   return (
     <SidePop
       className="sb-ws"
       // the switcher's own test ids (the button and list ShopSwitcher.tsx drew), so what pressed it there presses it here
       testId="shop-switch"
-      label={t("menu.wsLabel", { name: shown })}
+      label={t("menu.wsLabel", { name: told })}
       // the whole name, for one the top row cuts
-      title={shown}
+      title={told}
       menuLabel={t("shops.menu")}
       menuTestId="shop-menu"
       side="down"
@@ -55,10 +57,11 @@ export function WorkspaceMenu(p: WorkspaceMenuProps) {
             {workspaceInitial(p.name)}
           </span>
           <span className="sb-ws-n">{shown}</span>
-          {/* A shop the person only helps at is marked so where it is named, as the list marks it. */}
-          {p.helping && (
+          {/* A shop the person only helps at is marked so where it is named, as the list marks it, and so is one that shares its name with
+              another of theirs. */}
+          {(twin || p.helping) && (
             <span className="acct-role" data-testid="acct-role">
-              {t("shops.helper")}
+              {twin ?? t("shops.helper")}
             </span>
           )}
           <Icon name="chevron-down" />

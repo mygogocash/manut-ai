@@ -43,6 +43,9 @@ export interface RuntimeCapabilities {
    *  Connected too since item 238h, which sends the name to the API (`POST /v1/team/name`); a runtime that cannot rename
    *  members has it off, and the editor then shows the name as it is, says why, and still keeps a look. */
   rename: boolean;
+  /** A message for any member of the team, in a new chat of its own (`thread.create` and `chat.send` with the member's id): whom Home's box
+   *  may name beside Manut (item 382b, pages/home.ts `recipients`). Off for Connected, whose API has a chat with Manut and nobody else. */
+  memberChats: boolean;
 }
 
 /** A capability by name, for `can()`. */
@@ -65,9 +68,9 @@ export interface RuntimeAdapter {
   onStatus(handler: (s: RuntimeStatus) => void): () => void;
 }
 
-export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true };
-export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false };
+export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true, memberChats: true };
+export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false, memberChats: false };
 /** What the Practice runtime can do beyond chat: none of the optional feature groups (it answers their reads empty),
- *  but it names models for its members and renames them, as a runtime on this computer does. Kept here so `runtime/index.ts`
- *  can read capabilities without statically pulling `runtime/mock/*` into the first-load bundle. */
-export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true, rename: true };
+ *  but it names models for its members, renames them and answers in a chat with each, as a runtime on this computer does. Kept here so
+ *  `runtime/index.ts` can read capabilities without statically pulling `runtime/mock/*` into the first-load bundle. */
+export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true, rename: true, memberChats: true };

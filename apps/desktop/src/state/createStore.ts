@@ -131,6 +131,11 @@ export type FirstRunAskResult =
 /** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
 export type BoxChange = { model?: string; effort?: string; approval?: string };
 
+/** What became of a message handed to the runtime: null when it went, or waits its turn in its chat, else what went wrong, in the runtime's own
+ *  words. The words stand in that chat either way, and a message that did not go has its own way to go again there (chat/parts/Bubble.tsx), so
+ *  whoever sent it must not keep them to be sent a second time. */
+export type Refusal = string | null;
+
 export interface Actions {
   init(): Promise<void>;
   /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
@@ -146,8 +151,9 @@ export interface Actions {
   sendRefusal(shop?: string): Error | null;
   /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
    *  "Reply there" chip stays where it is, for that box's own next message. With `files`, they are attached first, as
-   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). `shop`: the workspace the box was opened in, as for `sendWithFiles`. */
-  sendAway(bot: string, text: string, files?: OutFile[], shop?: string): Promise<void>;
+   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). `shop`: the workspace the box was opened in, as for `sendWithFiles`.
+   *  It answers what became of the message (`Refusal`), which the person, who is not in that chat, cannot see there. */
+  sendAway(bot: string, text: string, files?: OutFile[], shop?: string): Promise<Refusal>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. `shop`: the workspace the box was
@@ -322,10 +328,10 @@ export interface Actions {
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
-  /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
+  /** Open `bot`'s main chat and send `text` there (what Home sends to Manut, the pages' "say it in words" box, Run now): to `bot`
    *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
-   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. */
-  sendTo(bot: string, text: string, files?: OutFile[], shop?: string): Promise<void>;
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. It answers as `sendAway` does. */
+  sendTo(bot: string, text: string, files?: OutFile[], shop?: string): Promise<Refusal>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
   automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
@@ -495,22 +501,24 @@ export interface Actions {
    *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. `shop`: as for
    *  `sendWithFiles`, and no thread is made once it is refused. A thread made, or picks set, while another workspace was shown or may have
    *  been is neither shown, opened nor sent to, and it rejects. Once the first message has gone it resolves to the thread, as the message may
-   *  have reached it, and nothing more of it is said in a workspace shown since. */
-  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange; shop?: string }): Promise<string | null>;
+   *  have reached it, and nothing more of it is said in a workspace shown since. A thread whose first message the runtime did not take is still
+   *  there, with the words in it, so it resolves to that thread with the reason (`refused`), and never to null, which would have the words sent
+   *  a second time. Null when no thread was made. */
+  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange; shop?: string }): Promise<{ thread: string; refused: Refusal } | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
   /** Send in a thread; the first message names it. `how` as `send`'s. */
-  threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<void>;
+  threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<Refusal>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
    *  `key` (a bot's main chat, or a thread's `fold:` key), its bubble showing `shown`. `wire.text` is the message's words alone and is
    *  what names a conversation it starts; `wire.sentOnFrom`, when the words came from another conversation, is that conversation's
    *  title, sent as `chat.send`'s `sent_on_from` for the API to give the model as the mark (item 102l-5). It is never held, steered or
    *  sent again: a refusal, or a request that got no answer, marks the bubble not sent and is the reason this resolves with; null when
    *  it went. */
-  postFromCard(key: string, shown: string, wire: { text: string; sentOnFrom?: string }): Promise<string | null>;
+  postFromCard(key: string, shown: string, wire: { text: string; sentOnFrom?: string }): Promise<Refusal>;
   threadInterrupt(bot: string, thread: string): Promise<void>;
   /** Stops a thread's running turn before deleting the chat, rejecting on bridge failure so deletion does not proceed blindly (item 368). */
   stopThread(bot: string, thread: string): Promise<void>;
@@ -1123,13 +1131,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!head || !c.turn || c.steering) return;
     if (c.items.some((i) => i.kind === "user" && i.id === head && i.autoSteer)) void actions.queueSteer(head, key);
   };
+  /** Hands `message`, which row `id` of chat `key` shows already, to the runtime, and marks that row with what became of it. The answer says it
+   *  too (`Refusal`), for a sender who is not in that chat. */
+  const handOver = async (key: string, id: string, message: OpMap["chat.send"]["params"]): Promise<Refusal> => {
+    try {
+      await guardedSend(message);
+      dispatch({ type: "send.ok", bot: key, id, now: now() });
+      return null;
+    } catch (e) {
+      const error = errText(e);
+      dispatch({ type: "send.failed", bot: key, id, error });
+      return error;
+    }
+  };
   /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).
    *  `withChip`: whether the chat box's "Reply there" chip goes along (and is then cleared). Only the chat box's own Send
    *  takes it. A send from elsewhere (Home's ask box, a page's "say it in words" box) cannot show the chip, so it neither
    *  carries another conversation along unseen nor uses up the chip the person set for their next message there. */
-  const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true) => {
+  const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true): Promise<Refusal> => {
     const t = text.trim();
-    if (!bot || !t) return;
+    if (!bot || !t) return null;
     const id = `local-${++localSeq}`;
     const chip = withChip ? (state.replyTo[bot] ?? null) : null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
@@ -1137,16 +1158,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // a turn runs: manut holds it (steer queue) and sends it when the turn ends, or steers it in (`how`)
     if (holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, how)) {
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
-      return;
+      return null;
     }
     dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
     if (chip) dispatch({ type: "reply.set", bot, chip: null });
-    try {
-      await guardedSend(chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
-      dispatch({ type: "send.ok", bot, id, now: now() });
-    } catch (e) {
-      dispatch({ type: "send.failed", bot, id, error: errText(e) });
-    }
+    return handOver(bot, id, chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
@@ -1225,7 +1241,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  attaching them already gave, for a caller that did it first (`sendTo`); without it they are attached here. A message
    *  that must wait attaches its own files when it goes out, whatever was passed. `scope`: the workspace it is made in (`sendScope`), looked
    *  at again here, as its caller may have waited since it began, and after the last file is attached. */
-  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how: FollowUp | undefined, attached: AttachResult[] | undefined, scope: SendScope): Promise<void> => {
+  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how: FollowUp | undefined, attached: AttachResult[] | undefined, scope: SendScope): Promise<Refusal> => {
     scope.look();
     if (!files.length) return sendIn(bot, text, how);
     if (mustHold(state, bot)) {
@@ -1234,7 +1250,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const t = text.trim();
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) }, undefined, scope.shop);
-      return;
+      return null;
     }
     const results = attached ?? (await attachAll(bot, files, scope));
     // Nothing is awaited from this look to the request, so the bubble and the message are both of the workspace the send was made in.
@@ -1243,16 +1259,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
-    try {
-      await guardedSend({ bot, text: sent, ...heldFiles(results) });
-      dispatch({ type: "send.ok", bot, id, now: now() });
-    } catch (e) {
-      dispatch({ type: "send.failed", bot, id, error: errText(e) });
-    }
+    return handOver(bot, id, { bot, text: sent, ...heldFiles(results) });
   };
   /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
    *  its title, the send. `look` is its send's (`sendScope`), as attaching took a while, and nothing is awaited from it to the request. */
-  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[], look: () => void): Promise<void> => {
+  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[], look: () => void): Promise<Refusal> => {
     look();
     const key = threadRoute(bot, thread);
     const id = `local-${++localSeq}`;
@@ -1262,12 +1273,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
-    try {
-      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
-      dispatch({ type: "send.ok", bot: key, id, now: now() });
-    } catch (e) {
-      dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
-    }
+    return handOver(key, id, { bot, session: thread, text: sent, ...heldFiles(results) });
   };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
@@ -1744,7 +1750,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setChatRoute(key, {
       label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
-      send: (text) => actions.threadSend(bot, thread, text),
+      send: async (text) => {
+        await actions.threadSend(bot, thread, text);
+      },
       interrupt: () => actions.threadInterrupt(bot, thread),
       approve: async (request_id, choice) => {
         await bridge.request("approval.respond", { bot, session: thread, request_id, choice });
@@ -2001,17 +2009,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const place = navigation.move(step);
       if (place) dispatch({ type: "ui.navigate", place });
     },
-    send: (text, how) => sendIn(state.selectedBot, text, how),
+    async send(text, how) {
+      await sendIn(state.selectedBot, text, how);
+    },
     sendRefusal: (shop) => refusal(shop ?? draftShop()),
     async sendAway(bot, text, files, shop) {
-      if (!text.trim() && !files?.length) return;
+      if (!text.trim() && !files?.length) return null;
       // the workspace it is sent in, looked at again after each wait (item 375)
       const scope = scopeOf(files, shop);
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
       scope.look();
       // without the chat box's chip either way: a message with files never carries one (sendFilesIn)
-      await (files?.length ? sendFilesIn(bot, text, files, undefined, undefined, scope) : sendIn(bot, text, undefined, false));
+      return files?.length ? sendFilesIn(bot, text, files, undefined, undefined, scope) : sendIn(bot, text, undefined, false);
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -2023,7 +2033,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // too, for the same reason: a switch meanwhile must not send them to the member of the same name in the workspace shown by now (item 375).
       const bot = to ?? state.selectedBot;
       if (!bot) return;
-      return sendFilesIn(bot, text, files, how, undefined, sendScope(shop));
+      await sendFilesIn(bot, text, files, how, undefined, sendScope(shop));
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);
@@ -2452,7 +2462,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     async sendTo(bot, text, files, shop) {
-      if (!text.trim() && !files?.length) return;
+      if (!text.trim() && !files?.length) return null;
       // The workspace it is sent in, looked at again after each wait (item 375): a switch while the chat loads, a file is read or the chat
       // opens sends nothing, and opens nothing of the workspace shown by then.
       const scope = scopeOf(files, shop);
@@ -2477,14 +2487,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // Held in its workspace's chat, it is the queue's from here, which sends it only in that workspace (`flushQueues`): the chat opens
         // while that workspace is still the one shown, and nothing is said to the box, which must not give back what the queue holds.
         if (!shopLeft(scope.shop) && (state.selectedBot !== bot || state.ui.view !== "chat")) await selectBot(bot);
-        return;
+        return null;
       }
       scope.look();
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
       scope.look();
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
-      // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
-      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false));
+      // it loads, and the words were meant for this one (what Home sends to Manut, a page's box, Run now).
+      return files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false);
     },
     async automationDo(bot, job, action, approval) {
       await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
@@ -2684,7 +2694,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!bot) return;
       try {
         const current = await bridge.request("chat.set_model", { bot, ...change });
-        dispatch({ type: "model.set", bot, current });
+        dispatch({ type: "model.set", bot, current, change });
       } catch (e) {
         fail(e);
       }
@@ -2936,15 +2946,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         why = await setAgentBox(choice, bot, thread);
         scope.look();
       }
-      if (files.length) await sendThreadFiles(bot, thread, first, files, attached, scope.look);
+      let refused: Refusal = null;
+      if (files.length) refused = await sendThreadFiles(bot, thread, first, files, attached, scope.look);
       else if (first.trim()) {
         scope.look();
-        await actions.threadSend(bot, thread, first);
+        refused = await actions.threadSend(bot, thread, first);
       }
       // The first message has gone, so this resolves to the thread whatever happened since: a refusal now would give the words back to be sent
       // twice. A pick the agent refused is said in the thread only while its workspace is the one shown, never in another's chat of that name.
       if (why && !scope.gone()) dispatch({ type: "system.note", bot: threadRoute(bot, thread), text: tr("box.notChanged", { error: why }), now: now() });
-      return thread;
+      return { thread, refused };
     },
     async readThread(bot, thread) {
       const res = await threadReq("thread.open", { bot, thread });
@@ -2976,17 +2987,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const id = `local-${++localSeq}`;
       const t = text.trim();
       // typed while the thread's turn runs: the same steer queue as the main chat (held, ↵ ↓ × buttons, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return;
+      if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return null;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now() });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
-      try {
-        await guardedSend({ bot, session: thread, text: text.trim() });
-        dispatch({ type: "send.ok", bot: key, id, now: now() });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
-      }
+      return handOver(key, id, { bot, session: thread, text: text.trim() });
     },
     async postFromCard(key, shown, wire) {
       const to = chatTarget(key);
@@ -2998,21 +3004,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a conversation the card started reads its first words at once, as the API names it by them: the words alone, since the mark
       // and the note are fields of their own and never part of the text
       if (row && !row.title) dispatch({ type: "thread.upsert", bot: to.bot, row: { ...row, title: firstWords(bareText(wire.text)), last: now() / 1000 } });
-      try {
-        await guardedSend({ ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
-        dispatch({ type: "send.ok", bot: key, id, now: now() });
-        return null;
-      } catch (e) {
-        const error = errText(e);
-        dispatch({ type: "send.failed", bot: key, id, error });
-        return error;
-      }
+      return handOver(key, id, { ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
     },
     async threadSendWithFiles(bot, thread, text, files, how, shop) {
       // the workspace the thread's box was opened in, looked at before anything goes, and again before and after each file is read and
       // attached (item 375); words alone from a caller that names none go as they always did (`scopeOf`)
       const scope = scopeOf(files, shop);
-      if (!files.length) return actions.threadSend(bot, thread, text, how);
+      if (!files.length) {
+        await actions.threadSend(bot, thread, text, how);
+        return;
+      }
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();

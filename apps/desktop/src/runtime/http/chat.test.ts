@@ -17,7 +17,7 @@ import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISIO
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
 import { HttpHost } from "./host";
-import { HttpRuntime } from "./index";
+import { HTTP_CAPABILITIES, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
 import type { FetchLike } from "./shell";
 import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type ShopWorkJson } from "./testkit";
@@ -450,6 +450,8 @@ describe("a task and a conversation", () => {
     // a member has no chat on the API
     expect(await refusal(req("chat.send", { bot: "nam", text: "Hello" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(await refusal(req("thread.create", { bot: "nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+    // which the runtime says of itself, so Home's box names nobody it cannot ask (pages/home.ts `recipients`)
+    expect(HTTP_CAPABILITIES.memberChats).toBe(false);
     expect(chatCalls(api).filter(([method]) => method === "POST")).toEqual([]);
   });
 });

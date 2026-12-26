@@ -7,8 +7,8 @@
 // lane (laneOwner.ts) takes the hold before it publishes the first live ask to the window and gives it back after it has stopped,
 // so the old surface loses its buttons before the new one gains them and never the other way round.
 //
-// It is a leaf on purpose: the settlement entry, Home, the notification code and the cards all read it, and none of them may pull the
-// window machinery in with it.
+// It is a leaf on purpose: the settlement entry, the notification code and the cards all read it, and none of them may pull the window
+// machinery in with it.
 
 /** Where an ask's live buttons are: in this window ("main"), or in the window the lane was moved to ("elsewhere"). */
 export type Display = "main" | "elsewhere";
@@ -18,11 +18,7 @@ export type Display = "main" | "elsewhere";
 const held = new Map<string, Set<symbol>>();
 const listeners = new Set<() => void>();
 
-let version = 0;
-const changed = () => {
-  version += 1;
-  listeners.forEach((fn) => fn());
-};
+const changed = () => listeners.forEach((fn) => fn());
 
 /** Takes the live buttons of chat `chat`'s asks away from this window. Returns how they are given back, once. */
 export function holdAsks(chat: string): () => void {
@@ -42,11 +38,6 @@ export function holdAsks(chat: string): () => void {
 /** Where the live buttons of chat `chat`'s asks are now. */
 export function askDisplay(chat: string): Display {
   return held.has(chat) ? "elsewhere" : "main";
-}
-
-/** A number that moves whenever any lane's asks move to another window or come back, for a page that lists asks of every lane. */
-export function askDisplayVersion(): number {
-  return version;
 }
 
 /** Hears a lane's asks move to another window or come back. Returns how to stop hearing. */

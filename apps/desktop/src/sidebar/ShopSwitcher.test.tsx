@@ -16,7 +16,7 @@ import {
   workspaceSwitchRows,
 } from "../palette/workspaceSwitch";
 import { SideMenu, shopNotice } from "./Sidebar";
-import { moveIn, shopItems, shopLabel } from "./ShopSwitcher";
+import { moveIn, shopItems, shopLabel, twinRole } from "./ShopSwitcher";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 
 const A: ShopRow = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
@@ -104,6 +104,25 @@ describe("the shop switcher", () => {
     );
     expect(html).toContain("Owner · Fon");
     expect(html).toContain("Helper · Noi");
+  });
+
+  it("says at the top of the menu which of two workspaces of one name is shown, and nothing when the names differ (item 382a)", () => {
+    setLang("en");
+    const mine: ShopRow = { id: "pilot:1", name: "Ban Mali", owner: "Mali", role: "owner" };
+    const helped: ShopRow = { id: "pilot:2", name: "ban mali ", owner: "Som", role: "helper" };
+    const row = (list: ShopRow[], current: string) =>
+      renderToString(<WorkspaceMenu name={list.find((s) => s.id === current)!.name} helping={list.find((s) => s.id === current)!.role === "helper"} list={list} current={current} onSwitch={noop} onNew={noop} />);
+    const tag = (html: string) => /data-testid="acct-role">([^<]*)</.exec(html)?.[1] ?? null;
+    expect(twinRole(shopItems([mine, helped], mine.id))).toBe("Owner · Mali");
+    expect(tag(row([mine, helped], mine.id))).toBe("Owner · Mali");
+    expect(tag(row([mine, helped], helped.id))).toBe("Helper · Som");
+    // the button says it too, to a screen reader and to a pointer over a name the row cuts
+    expect(row([mine, helped], mine.id)).toMatch(/title="Ban Mali · Owner · Mali"/);
+    expect(row([mine, helped], mine.id)).toMatch(/aria-label="[^"]*Ban Mali · Owner · Mali[^"]*"/);
+    // of different names, only a helper's is marked, as before
+    expect(tag(row([mine, B], mine.id))).toBeNull();
+    expect(tag(row([mine, B], B.id))).toBe("Helper");
+    expect(row([mine, B], mine.id)).toMatch(/title="Ban Mali"/);
   });
 });
 

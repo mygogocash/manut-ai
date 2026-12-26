@@ -183,22 +183,32 @@ Built and merged on 26 Dec: 381a in #1308 and 381b in #1309.
 
 ### 3. Open with the team sentence (item 382)
 
-- **382a. The sentence.** It replaces the greeting, the tabs and the Current thread block. It is built from what Home
-  already reads (`pages/homeProjection.ts`) and says only what is known. Test: when the team cannot be read, it does not
-  say all is quiet.
-- **382b. One box.** Chat and Make go (`pages/home.ts:22`). A small chooser says who gets it, Manut unless changed.
-  Choosing Kit is what Make did (`askRoute`, `pages/home.ts:105`), on both of its roads: Kit on the team, or, where the
-  team has no Kit, Kit on this Mac with the coding agent the person chose (`MacKit`, `pages/home.ts:81`). Test:
-  connected to a team without Kit, choosing Kit still starts work on this Mac.
-- **382c. Needs you, then At work now,** under the box: a row for each thing that waits and for each member at work,
-  with what they are doing this moment and Watch. Home's own Approve goes: today it takes a yes while part of a long
-  reply is still out of sight, in a box that scrolls (`pages/HomePage.tsx:451`, `pages/home.css:353`). A row opens the
-  card, where all of it is shown first. Test: with a long reply waiting, nothing on Home sends it.
-- **382d. The quiet parts.** The connection line is hidden while all is well and unchanged when anything is wrong
-  (`chat/RouteStatusBar.tsx:121`). It keeps announcing changes to screen readers. In Practice it also carries a cost
-  note, which moves into the menu that picks the AI. That menu's button says "Any AI" and carries no maker's mark; Auto
-  is not used, because in the same box it already names a permission. The Ask setting stays in the box, in grey
-  (`chat/box/box.css:36`), and Bypass keeps its warning mark.
+- **382a. The sentence.** Built on 26 Dec. It replaces the greeting's question, the tabs and the Current thread block. It
+  is worked out from the rows My team and the side menu draw (`pages/teamNews.ts`) and says only what is known. Test:
+  when the team cannot be read, it does not say all is quiet. One thing is not as the canvas draws it: what is ready goes
+  by its job's own title, in quotes, and not by its kind ("a picture"), which a job does not tell
+  (`docs/decisions/382a-team-sentence.md`).
+- **382b. One box.** Built on 26 Dec. Chat and Make are gone, and so is the row of characters: a chip in the box says who
+  gets it, Manut unless changed (`pages/WhoGets.tsx`, `recipients` in `pages/home.ts`). Choosing Kit is what Make did, on
+  both of its roads: Kit on the team, or, where the team has no Kit, Kit on this Mac with the coding agent the person
+  chose (`MacKit`). Test: connected to a team without Kit, choosing Kit still starts work on this Mac. Two things are not
+  as the canvas draws them. Manut's line says "Ask anything", and the starters carry no faces, because Manut does not hand
+  work out yet; both change with 383c (`docs/decisions/382b-one-box.md`).
+- **382c. Needs you, then At work now,** under the box. Built on 26 Dec (`pages/HomeLists.tsx`): a row for each of the
+  three things that have waited longest, and for each member at work, with what they are doing this moment and Watch.
+  Home's own Approve is gone: it took a yes while part of a long reply was still out of sight, in a box that scrolled. A
+  row opens the card, where all of it is shown first. Test: with a long reply waiting, nothing on Home sends it. Two
+  things are not as the canvas draws them. Recent work stays under the lists, as the last thing on the page, with only
+  what neither list has. And Watch opens the job, or the chat the work goes on in, until there is a desk to open (384a)
+  (`docs/decisions/382c-needs-and-now.md`).
+- **382d. The quiet parts.** Built on 26 Dec. The connection line is hidden while all is well and unchanged when anything
+  is wrong (`chat/RouteStatusBar.tsx`). It keeps announcing changes to screen readers. In Practice it also carried a cost
+  note, which moved into the menu that picks the AI. That menu's button stands beside Send, says "Any AI" until the person
+  picks one, and carries no maker's mark (`chat/box/AgentBox.tsx`); Auto is not used, because in the same box it already
+  names a permission. The Ask setting stays in the box, in grey (`chat/box/box.css`), and Bypass keeps its warning mark.
+  Three things are not as the canvas draws them. The menu is the app's own card, with models and thinking levels, and not
+  a list of three services, which are chosen in Settings for every chat. On Connected and on a person's own gateway the
+  button names the model. And Home's box has no microphone (`docs/decisions/382d-quiet-box.md`).
 
 ### 4. Let Manut give out work (item 383)
 
@@ -308,8 +318,10 @@ These are on the canvas to show how a yes would look. No step above adds them, a
 
 | Earlier decision | Where | What the design does |
 | --- | --- | --- |
-| Home's modes are Chat and Make (the owner, 3 Dec) | `docs/decisions/2026-12-03-home-chat-make.md` | One box; choose Kit to make something |
-| A plain ask goes to Manut's one long chat (3 Dec) | the same file | Each request is a chat of its own, kept in Recents |
+| Home's modes are Chat and Make (the owner, 3 Dec), picked in a strip over the box (4 Dec) | `docs/decisions/2026-12-03-home-chat-make.md`, `docs/design/redesign/flows/chat.md`, `docs/decisions/324-redesign-chat.md` | One box; choose Kit to make something |
+| A plain ask goes to Manut's one long chat (3 Dec) | `docs/decisions/2026-12-03-home-chat-make.md` | Each request is a chat of its own, kept in Recents |
+| Under the brand mark, the greeting asks "What can I help with?" (4 Dec) | `docs/design/redesign/flows/chat.md`, `docs/decisions/324-redesign-chat.md` | The mark and the question go, and the team's news runs on after the greeting |
+| Home has tabs for Chat, Jobs, Results and Code, and a card with the last chat (22 Dec) | `docs/decisions/ux-1150-thai-home-chat.md` | Both go. The side menu has those ways, and Recents has the last chats |
 | Each ask is answered on its own, and two are never merged (4 Dec) | `docs/design/redesign/flows/approvals.md:37`, `:126` | One yes for up to three replies prepared together for different customers, each shown whole and settled by itself (383d). For the same customer, and for everything else, the rule stands |
 | Long text on the card is cut, with Show all (4 Dec) | `docs/design/redesign/flows/approvals.md` | While any of it is hidden the main button says "Read it all", opens it in place and sends nothing |
 | "Asks first" is amber in the box (4 Dec) | `docs/design/redesign/design-system/` | Grey; amber means something waits |
