@@ -6,8 +6,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { t } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
 
-/** The kinds that count as a new message under the pill. */
-const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
+/** The kinds that count as a new message under the pill: what people and the team said, and the line that says a member has the work
+ *  (item 383c3a), which is what came of a message. */
+const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant" || it.kind === "given";
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");

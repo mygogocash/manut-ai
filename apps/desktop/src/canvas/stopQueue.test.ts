@@ -17,6 +17,7 @@ import {
   takeQueuedStopAttempt,
   unqueueStop,
 } from "./stopQueue";
+import { STOP_MAX_RETRIES } from "./stopSender";
 
 afterEach(() => resetStopQueue());
 
@@ -95,6 +96,8 @@ describe("offline stop queue (item 325b)", () => {
       for (let i = 0; i < STOP_QUEUE_MAX; i++) setStopStatus("shop-a", `more-${i}`, { kind: "retrying" });
       expect(getStopStatus("shop-a", "retry-job")).toBeNull();
       expect(takeQueuedStopAttempt("shop-a", "retry-job")).toBe(1);
+      // the one retry there is: a retry handed back never starts the sequence again
+      expect(STOP_MAX_RETRIES).toBe(1);
       vi.advanceTimersByTime(100);
       expect(run).not.toHaveBeenCalled();
     } finally {

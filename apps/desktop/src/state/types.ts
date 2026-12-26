@@ -353,6 +353,11 @@ export type BriefNoticeItem = { kind: "briefNotice"; id: string; ts: number; bot
 /** One quiet line from manut itself (e.g. "Switched to Claude #2 (limit on #1)"); never sent to the bot. `detail`: a longer text
  *  the line can open, under its own label (the helpers' report the app sent the lead, item 102j: "Show what was sent"). */
 export type SystemItem = { kind: "system"; id: string; ts: number; text: string; detail?: { label: string; text: string } };
+/** The line where a message of the person's was given to a member of the team (item 383c3a, src/chat/given/GivenLine.tsx): `job` is the
+ *  job it became, `work` the kind of work and `member` who has it, by the codes the API knows them by. The API keeps it as a message of
+ *  Manut's with no words, and it holds that message's place, id and time. How the job stands is never kept here: the jobs are read for
+ *  that, so a chat opened a week later says how it ended and not how it began. */
+export type GivenItem = { kind: "given"; id: string; ts: number; job: MsgJob; work: string; member: string };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
@@ -423,6 +428,7 @@ export type ChatItem =
   | RoutineAddedItem
   | PluginAddedItem
   | SystemItem
+  | GivenItem
   | BriefNoticeItem
   | ThreadLinkItem
   | ThreadRouteItem
@@ -432,7 +438,7 @@ export type ChatItem =
 export type TimelineItem = ChatItem;
 
 export interface Chat {
-  /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
+  /** user / assistant / given / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
   /** The user/assistant subset of `items`, as plain messages. */
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];

@@ -133,6 +133,15 @@ export interface Msg {
   /** assistant rows about one of the team's jobs (item 325): the job (a `jobs.list` id), and whether the row is the draft that
    *  job wrote. The answer then carries a card that opens the draft, or the job's steps, in the canvas beside the chat. */
   job?: MsgJob;
+  /** assistant rows that are no answer (item 383c3a): the message before this one was given to a member of the team as a job. The row
+   *  has no words of its own and `job` says which job it is; the chat draws it as one quiet line that shows the member at work. */
+  given?: MsgGiven;
+}
+
+/** What a request was given out as: the kind of work and the member who has it, by the codes the API knows them by. */
+export interface MsgGiven {
+  kind: string;
+  member: string;
 }
 
 export interface MsgJob {

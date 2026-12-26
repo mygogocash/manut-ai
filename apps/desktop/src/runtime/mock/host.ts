@@ -2420,7 +2420,7 @@ export class MockHost {
     "jobs.list": () => ({
       jobs: this.jobs
         .map((j) => this.jobView(j))
-        .map(({ id, title, bot, stage, at, rev }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}) }))
+        .map(({ id, title, bot, stage, at, rev, tookSeconds }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}), ...(tookSeconds !== null ? { tookSeconds } : {}) }))
         .sort((x, y) => y.at - x.at),
     }),
     "jobs.get": (p) => {

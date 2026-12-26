@@ -7,8 +7,8 @@
 // ("unavailable") reports trouble immediately instead of blaming the person's own connection.
 import { useEffect, useState } from "react";
 import type { LinkState } from "../runtime/http";
-import { useLinkState, useShowingCache } from "../runtime/link";
-import { useStore } from "../state/store";
+import { linkNow, showingCacheNow, useLinkState, useShowingCache } from "../runtime/link";
+import { getStore, useStore } from "../state/store";
 
 /** How long without a connection before the app says it is offline. */
 export const OFFLINE_AFTER_MS = 1_500;
@@ -34,6 +34,15 @@ export function connectionOf(open: boolean, showing: boolean, lasting: boolean, 
   const offline = !trouble && (showing || (!open && lasting));
   const away: Away = trouble ? "trouble" : offline ? "offline" : open ? false : "connecting";
   return { open, offline, trouble, away };
+}
+
+/** Whether something that changes the workspace can be sent: the runtime answers, and the screens do not show a kept copy because nothing or
+ *  nobody answers behind it, when the runtime refuses every change at once. */
+export const reaches = (c: Connection): boolean => c.open && !c.offline && !c.trouble;
+
+/** `reaches`, read at the moment it is asked: for a press, a timer or a late answer, which must not go by what a screen last drew. */
+export function reachesNow(): boolean {
+  return reaches(connectionOf(getStore().getState().conn === "open", showingCacheNow(), false, linkNow()));
 }
 
 export function useConnection(): Connection {

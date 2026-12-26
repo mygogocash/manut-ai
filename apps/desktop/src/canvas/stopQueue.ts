@@ -52,7 +52,7 @@ export const currentStopEpoch = (): number => stopEpoch;
 export const isStopEpoch = (epoch: number): boolean => epoch === stopEpoch;
 
 // The attempt number a retry carries: the one automatic retry is attempt 1, so a retry handed back to the queue is sent once and
-// never restarts the sequence (`STOP_MAX_RETRIES` in JobCanvas.tsx is 1; stopQueue.test.ts pins the two together).
+// never restarts the sequence (`STOP_MAX_RETRIES` in stopSender.ts is 1; stopQueue.test.ts pins the two together).
 const RETRY_ATTEMPT = 1;
 
 /**
@@ -65,8 +65,11 @@ export function claimStopFlight(shop: string | null, jobId: string): (() => void
   if (flights.has(key)) return null;
   const epoch = stopEpoch;
   flights.set(key, epoch);
+  notify();
   return () => {
-    if (flights.get(key) === epoch) flights.delete(key);
+    if (flights.get(key) !== epoch) return;
+    flights.delete(key);
+    notify();
   };
 }
 
@@ -265,7 +268,7 @@ export function getStoppedFence(shop: string | null, jobId: string): StoppedJobF
 export function resetStopQueue(): void {
   // A Stop request still on its way from the closed session answers nobody: its holder compares this epoch after the await.
   stopEpoch += 1;
-  let changed = queued.size > 0 || statuses.size > 0;
+  const changed = queued.size > 0 || statuses.size > 0 || flights.size > 0;
   for (const timer of bgTimers.values()) clearTimeout(timer);
   bgTimers.clear();
   flights.clear();
@@ -284,6 +287,15 @@ export function useStopQueued(shop: string | null, jobId: string): boolean {
   );
 }
 
+/** Subscribes a line in a chat to whether a Stop for `(shop, jobId)` is on its way, whoever sent it. */
+export function useStopInFlight(shop: string | null, jobId: string): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => isStopInFlight(shop, jobId),
+    () => isStopInFlight(shop, jobId),
+  );
+}
+
 /** Subscribes a canvas to any background stop status held for `(shop, jobId)`. */
 export function useStopStatus(shop: string | null, jobId: string): BackgroundStopStatus | null {
   return useSyncExternalStore(
@@ -293,7 +305,7 @@ export function useStopStatus(shop: string | null, jobId: string): BackgroundSto
   );
 }
 
-/** Subscribes CanvasHost to changes in background stop statuses for the active runtime. */
+/** Subscribes the sender of kept Stops (stopSender.ts) and CanvasHost to every change of what is kept, on its way or said here. */
 export function useStopQueueVersion(): number {
   return useSyncExternalStore(
     subscribe,

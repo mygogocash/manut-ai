@@ -10,8 +10,9 @@ export function answered(items: TimelineItem[], at: number): MessageItem[] {
     const it = items[k];
     // the bot spoke since. A SESSIONS agent (Claude Code, Codex)
     // sends each text block of one turn as its own bubble, so only the first bubble after the person's messages
-    // carries the quote: the ones after it break here.
-    if (it.kind === "assistant") break;
+    // carries the quote: the ones after it break here. A message that was given to a member of the team (item 383c3a) has
+    // had its answer too: the line that says who has the work.
+    if (it.kind === "assistant" || it.kind === "given") break;
     // a held message (steer queue) was never sent, and a queued or steer-unknown one was not taken by the agent
     // yet, so no answer replies to them
     if (it.kind === "user" && !it.error && it.wait !== "dropped" && it.wait !== "queued" && !it.held && !it.steerUnknown) out.unshift(it);
