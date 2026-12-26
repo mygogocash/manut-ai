@@ -14,7 +14,7 @@ import { RemoveAsk } from "../../threads/removeAsk";
 import { createStore } from "../../state/store";
 import { pendingMachineInputs } from "../../remote/updateGate";
 import { ShopCache } from "./cache";
-import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, CHAT_RENAME_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
+import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, CHAT_RENAME_PATH, CHAT_TITLE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
 import { CHAT_JOBS_PATH, GIVE_UP_MS, MAX_REQUEST_CHARS, OFF_MS } from "./chatAsk";
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
@@ -695,6 +695,35 @@ describe("an answer that comes late (item 383c3b)", () => {
     expect(after.unread).toEqual(before.unread);
     expect(after.threads).toEqual(before.threads);
     expect(JSON.stringify(after.chats)).not.toContain("Northlight Studio");
+  });
+
+  it("still gets its conversation a name, as any new one gets, though no turn of it is told; and none is asked for twice", async () => {
+    const { api, shops, rt } = await opened();
+    shops.chatTitle = (c) => `A name for ${c.id}`;
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const named = () => api.to("POST", CHAT_TITLE_PATH).map((c) => [c.bearer, c.body]);
+    const titles = () => (store.getState().threads.buddy ?? []).filter((r) => r.kind === "chat").map((r) => r.title);
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = store.actions.send("How were sales today?");
+    await settle();
+    await store.actions.switchShop(SHOP_C.id);
+    await store.actions.switchShop(SHOP_A.id);
+    await settle();
+    held.release();
+    await sent;
+    await settle();
+    expect(named()).toEqual([[OWNER_A, { id: chatId(1), expectedShop: SHOP_A.id }]]);
+    expect(titles()).toEqual([`A name for ${chatId(1)}`]);
+    // a chat of its own is told to be answered and to be new, one after the other
+    await store.actions.newThreadWith("buddy", "Prices for March", true);
+    await settle();
+    expect(named().slice(1)).toEqual([[OWNER_A, { id: chatId(2), expectedShop: SHOP_A.id }]]);
+    expect(titles().sort()).toEqual([`A name for ${chatId(1)}`, `A name for ${chatId(2)}`]);
   });
 
   it("leaves nothing that an update of this computer would wait for, wherever it was asked and whatever was asked and answered since", async () => {
