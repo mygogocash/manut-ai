@@ -7,7 +7,8 @@
 /// (`bai.f.*`), where Settings shows the month's spend by feature.
 
 export const MODEL_FEATURES = [
-  /// The owner's chat with Manut (chat.ts, `POST /v1/chat`).
+  /// The owner's chat with Manut: an answer and a chat's title (chat.ts, `POST /v1/chat/messages` and `/v1/chat/threads/title`),
+  /// and what they asked for read into a job (chat-jobs.ts, `POST /v1/chat/jobs`).
   "manut_chat",
   /// A worker of the team doing a job (job-flow.ts, the worker port's `callModel`).
   "team_work",

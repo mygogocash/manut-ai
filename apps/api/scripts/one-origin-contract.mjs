@@ -115,6 +115,9 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
       assert.equal(vars[name], undefined, `${where}: ${name} stays unset until the owner turns real answers on here`);
     }
   }
+  // Jobs asked for in the chat (item 383a; src/chat-jobs.ts) are a second model call for one press of Send, which the owner has
+  // turned on nowhere, dev included. The operator's `chatJobs` switch turns them on without a deploy.
+  assert.equal(vars.CHAT_JOBS, undefined, `${where}: CHAT_JOBS stays unset until the owner turns jobs asked for in the chat on here`);
   for (const name of ["ANTHROPIC_API_KEY", "MODEL_PROVIDER"]) {
     assert.equal(vars[name], undefined, `${where}: ${name} is never a var (the key is a Wrangler secret, the stand-in is for local runs)`);
   }

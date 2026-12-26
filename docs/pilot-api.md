@@ -4902,7 +4902,8 @@ and a way for someone who is not the owner to report a link.
 
 Buddy's chat with the shop's owner (item 102l-1; `docs/connected-chat.md`, A; `apps/api/src/chat.ts`, `chat-store.ts`). Each
 message is one model call through the model gateway (`docs/model-gateway.md`), priced, held against the shop's monthly cap and
-settled at what the provider bills, exactly as a worker's call is. It is the one route that makes a model call: only the shop's
+settled at what the provider bills, exactly as a worker's call is. Two smaller routes of the chat make a model call too, a chat's
+title (`POST /v1/chat/threads/title`) and a job asked for in the chat (`POST /v1/chat/jobs`, below), and all three keep one rule: only the shop's
 owner spends, from their own session, on their own shop, inside its own cap, and every other credential is refused before the
 gateway is asked. Built switched off: `POST /v1/chat/messages` answers 403 `feature_disabled` until the operator turns
 `buddyChat` on with `PUT /v1/admin/flags` (its default is the var `BUDDY_CHAT`, which only dev sets, to `"1"`, since the owner's
@@ -4913,7 +4914,8 @@ decision of 3 Dec 2026, item 102l-4). Until the owner's `ANTHROPIC_API_KEY` is s
 or deletes anything on the model's word. A message writes only chat records and the gateway's ledger; conversation removal is the owner's separate approval flow below. A message saying "Approve the
 reply" is words to Buddy; the request stays pending until it is decided where requests are decided ("Deciding from a
 session", above). Buddy may suggest that the team do something; the owner starts it and approves it in the app, through
-approval-core, as before.
+approval-core, as before. What the owner asks for here can be read into one of the team's jobs by a route of its own, which starts
+nothing either ("A job asked for in the chat", below).
 
 **Who.** An owner session of the account linked to the shop, or the shop's own session (as for `/v1/memory`). A helper's
 session answers 403 `owner_only` on every chat route: a helper's message would spend the owner's money. A person's own
@@ -4945,6 +4947,7 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
 | `POST /v1/chat/threads/rename` | `{ id, title }` (and optional `expectedShop`), `title` 1 to 80 code points on one line | `{ thread: Thread }`: masks secrets before cutting at 80 code points, marks `titleCustom: true`, preserves `updatedAt` and list order, and writes `chat.thread_renamed` naming `threadId` only. 400 `invalid_title` / `title_too_long` (`maxChars: 80`), 404 `thread_not_found`, 409 `not_renamable` (companion) / `shop_mismatch`. Open with the switch off |
 | `POST /v1/chat/threads/title` | `{ id }` (and optional `expectedShop`) | `{ thread: Thread, generated: boolean, costSatang? }`: writes a one-time model-generated short title (at most 60 code points) in place of the initial first-words title via `manut_chat` metering, claiming the thread in-flight with an expiring nonce before calling the model. Never overwrites `titleCustom`, settles without calling the model when `messageCount > 2`, and keeps the initial title when `stopReason === "max_tokens"` or output is unusable. 402 `budget_exceeded`, 403 `feature_disabled` / `consent_required`, 404 `thread_not_found`, 409 `not_renamable` / `not_ready` / `shop_mismatch` |
+| `POST /v1/chat/jobs` | exactly `{ requestId, expectedShop, words }` | `{ job, costSatang }` or `{ unclear, costSatang }` (item 383a): the one job of the team's that the owner's words ask for, or why it could not tell. It starts nothing. Behind its own switch, `chatJobs`: "A job asked for in the chat", below |
 | `GET /v1/chat/model` | none | `{ model, models: { id, inputMicrosUsd, outputMicrosUsd, inputSatangPerMillion, outputSatangPerMillion }[] }` (item 238i): the team's choice (Haiku until the owner picks) and the gateway's price table, every number whole, satang rounded up at the meter's rate. 503 `not_configured` when the rate is missing. Open with the switch off |
 | `POST /v1/chat/model` | exactly `{ model }`, a key of the price table | `{ model }`; 400 `unknown_model` for any other. Owner only, asks nothing (every message is still held against the cap), audited as `chat.model_changed` naming the model, in the export (`chat.model`) and gone with the wipe. `POST /v1/chat/messages` then calls that model through the gateway inside the cap. Open with the switch off |
 
@@ -5155,7 +5158,7 @@ meanwhile; `stopReason === "max_tokens"` or unusable output settles `titleGenera
 title.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
-(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:
+(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's two counts (messages, and presses read as a job):
 the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
 owner's deletion of their own account, all of which run the same wipe (`tenantDelete`).
 
@@ -5180,6 +5183,76 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
+
+### A job asked for in the chat (item 383a)
+
+The owner's yes of 25 Dec 2026: a request in the chat lets the team read and prepare, and what is sent, posted, paid or deleted still
+asks (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md`; `apps/api/src/chat-jobs.ts`).
+This route is the first half. It reads the owner's words into one job the team can do, or says that it could not tell. **It starts
+nothing**: no task, draft or schedule is made, and no member is told. Starting the job is item 383b, and no app asks for a reading
+yet.
+
+**`POST /v1/chat/jobs`** with exactly `{ requestId, expectedShop, words }`: `requestId` one for each press of Send (16 to 64 letters,
+digits, `-` or `_`, never used again), `expectedShop` the workspace the person was in when they pressed, and `words` what they wrote,
+at most 500 characters (code points) once trimmed and masked, which is the longest topic the team takes. The body is at most 8 KiB.
+It answers 200, `cache-control: no-store`, with `costSatang` and one of:
+
+| Answer | When |
+| --- | --- |
+| `job: { kind, member }` | One job: `post` or `page` (`pim`), `price_sheet` or `daily_summary` (`ton`). `member` is who holds that job's power on the roster. What the job is about is the owner's own words, so nothing of the model's is in the answer |
+| `job: { kind: "reply", member: "nam", customer: { name, messageId } }` | A reply to that customer's newest message. `name` is their name on record, `null` when LINE has not told it |
+| `unclear: "none"` | The words ask for none of these jobs: a question, a greeting, other work, or anything that asks to pay, refund or delete |
+| `unclear: "several"` | They ask for two or more |
+| `unclear: "about"` | They ask for a post or a page and name no subject |
+| `unclear: "later"` | They ask for the work at a later time, or again and again, which is a routine's |
+| `unclear: "customer"`, `found`, and `name` when one was read | They ask for a reply, and `found` customers fit instead of one: none, or several to choose from. `name` is whom the owner named |
+| `unclear: "answer"` | The model said something else, or named somebody the owner's words do not |
+
+**The model sorts, and decides nothing else.** It is given an instruction the route holds and the owner's masked words as the one
+turn, and nothing of a customer's: no name on record, no message, no fact and no earlier turn. So a customer who writes "refund me"
+starts nothing by being in the inbox. If the owner pastes such a message in, it can be read as one of the five jobs at most, and
+each of those only reads and prepares. What the model says is read by a strict reader: one JSON object of the listed shapes, at most
+400 characters, with nothing but white space around it. The one word of its own it may choose is the customer's name, and that must stand
+whole in the owner's words. It is always `claude-haiku-5-5`, whatever the owner chose for the chat, with at most 220 output tokens,
+and it is metered as `manut_chat`.
+
+**Which customer** is decided from the messages the workspace holds, the newest 500 of the last seven days. A customer is one LINE
+account on one connection. With no name, it is the only one whose newest message has no reply prepared. With a name, it is the one
+whose name on record is the same (width, case and spaces aside), whether or not they have their reply; if there is none, the one
+whose name has the asked one as a whole word, or is a whole word of it. So "Khun Ploy" finds Ploy, and พลอย finds น้องพลอย, while Ann
+does not find Anna, nor เอ find เอก. When that is not exactly one, the answer is `customer`. A name written in other letters than on
+LINE (Ploy for พลอย) is not matched, since the model is never shown the customers' names.
+
+**Who and when.** The chat's own rules, in the chat's order: the door, the owner's session alone, and the shop's consent to cloud
+work, which is read again just before the words leave. The switch is `chatJobs`, on top of `buddyChat` (`PUT /v1/admin/flags`; its default is the
+var `CHAT_JOBS`, exactly `"1"`, which no environment sets, dev included). When the reading is a reply, the owner's session is checked
+again before a customer is named, since the model can take a while: one that ended meanwhile gets its 401 and no name.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 429, 503, 401, 403, 405 | as for `POST /v1/chat/messages` | The door, who is asking, `owner_only` and the method |
+| 400, 413 | `invalid_request`, `invalid_json`, `body_too_large` | Any query; a body that is not exactly the three fields, a `requestId` or a workspace of another shape; no JSON; over 8 KiB |
+| 409 | `shop_mismatch` | `expectedShop` is not the session's workspace: the person switched before the press arrived |
+| 400 | `invalid_text`, `text_too_long` with `maxChars: 500` | `words` is not text or has nothing a person can see; it is over 500 characters |
+| 403 | `feature_disabled` with `feature` | `buddyChat` or `chatJobs` is off, the chat's named first |
+| 404, 403 | `not_found`, `consent_required` | A person's own sign-in: no shop; no consent |
+| 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop has had 60 presses read in the last hour |
+| 409 | `already_sent` | This press was read before: nothing is asked, held or counted for it again |
+| 402, 403, 502, 503 | the gateway's, as for a message | `budget_exceeded`, `not_counted_in`, `not_configured`, `meter_unavailable`, `provider_error` |
+| 503 | `chat_unavailable` | The shop's object could not be read or written. It carries the call's `callId` when the customers' messages could not be read after the call |
+
+**One press is read once.** The meter claims the `requestId` with the hold, for the rest of that Bangkok month and a day at least. A
+call that failed keeps its claim, so trying again is a new `requestId`. A refusal for the cap, for a shop not counted in or for a
+missing key holds nothing, and the same press may go again. The hour is counted apart from the chat's 60 messages and before the
+model is asked, each press once, so a press the gateway then refuses has been counted.
+
+**What is kept.** Nothing of the words or of the answer is kept or logged. The shop's object keeps which presses of the last hour were
+let through, each by its id and its time; one more than an hour old goes when the next press is counted, and all of them with the
+shop. The gateway's ledger has its record of the call, as of any other. The hour's count is not in the export.
+
+**Left out, and not built yet.** A month of the books (`books_sheet`) is not one of the answers: the first time, that job makes a
+spreadsheet in the owner's Drive before anything is asked, and the owner has not said whether Manut may. The web app's proxy has no
+route for this one yet (383c). The instruction has been tested with a scripted model only, never on a live one.
 
 ## Search
 
