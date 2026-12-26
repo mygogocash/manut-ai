@@ -122,8 +122,9 @@ export function Chat() {
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
           // words alone go only while the box's own workspace is shown: during a switch, or once another is shown, the box keeps them and
-          // says why (item 375)
-          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}
+          // says why (item 375). A person typed them for whoever the chat is with, so Manut may give what they ask for to the team (item 383c3c);
+          // words sent again, and words the app writes, say nothing of the kind
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how, true))}
           // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
           // member of the same name in the workspace shown by then (item 375)
           onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}
@@ -132,7 +133,7 @@ export function Chat() {
           onStop={() => void s.interrupt()}
           reply={s.replyTo[bot.name] ?? null}
           onClearReply={() => s.setReplyTo(null, bot.name)}
-          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
+          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first, false, { mayGive: true })}
           // a member with no box of its own (once the runtime said so, so Buddy's box does not flash a second model first),
           // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
           tools={box ? <AgentBoxLevel bot={bot.name} box={box} /> : undefined}

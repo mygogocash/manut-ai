@@ -158,6 +158,25 @@ describe("a Home send that ends after another workspace is shown", () => {
     expect(order).toEqual(["settle", "opened"]);
   });
 
+  // Item 383c3c: what a person types on Home may be a request for the team, whichever key sends it. The store says so to the runtime only
+  // where the runtime reads requests, and never of a message with a file (state/sendGiven.test.ts).
+  it("says that a person typed the words, whichever key sends them", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    for (const key of ["enter", "cmd"] as const) {
+      let result: Promise<boolean> = Promise.resolve(false);
+      await act(async () => {
+        result = composer.props!.onSend("Write a post about our rain jackets", "send", key, "shop-a", settle);
+      });
+      expect(asked.sendAsk.mock.lastCall?.[2], key).toBe("Write a post about our rain jackets");
+      expect(asked.sendAsk.mock.lastCall?.[4], key).toEqual({ files: [], choice: undefined, shop: "shop-a", mayGive: true });
+      await act(async () => {
+        asked.end!(sentTo);
+        expect(await result).toBe(true);
+      });
+    }
+  });
+
   // Item 375: the store's actions send only while the workspace the box was opened in is the one shown (state/sendWorkspace.test.tsx), so
   // Home hands that workspace on with words alone and with files, whichever workspace is shown when the box's send reaches it.
   it("hands the send the workspace its box was opened in, with words alone and with files", async () => {

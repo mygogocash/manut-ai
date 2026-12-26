@@ -110,11 +110,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offlineText={conn.trouble ? t("states.trouble.say") : away ? t("chat.connecting") : undefined}
           away={conn.away}
           maxChars={boxLimit()}
-          // words alone go only while the box's own workspace is shown, as a main chat's (item 375)
-          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how))}
+          // words alone go only while the box's own workspace is shown, as a main chat's (item 375), and may be given out as those (item 383c3c)
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how, true))}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
-          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
+          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first, false, { mayGive: true })}
           // with the workspace the box was opened in, as a main chat's (item 375)
           onSendFiles={box ? (text, files, how, _key, _taken, shop) => s.threadSendWithFiles(bot.name, thread, text, files, how, shop) : undefined}
           // a thread answering through the person's own coding agent takes no message mid-answer, as its main chat

@@ -300,6 +300,23 @@ describe("the job canvas, mounted", () => {
     }
   });
 
+  // Item 383c3c: the words name a job already done. Read as a request, "write it again" could start that job a second time.
+  it("sends a question about a job as it is, never as a request that Manut may give to a member", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue({ thread: "t1", refused: null });
+    refresh();
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
+    await settle();
+    const box = host.querySelector("textarea")!;
+    type(box, "Write it again");
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(thread.mock.calls).toEqual([["nam", `About “${job.title}”: Write it again`, false, {}]]);
+  });
+
   it("gives the focus back to the canvas when Do this whenever closes with Esc", async () => {
     await mount(await demoJob("late-parcels"));
     act(() => q("job-again")!.click());

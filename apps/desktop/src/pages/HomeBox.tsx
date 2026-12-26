@@ -178,7 +178,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
       const choice = fresh && box ? liveChoice(box, picks) : undefined;
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
-      const gone = await sendAsk(s, route, sent, stay, { files, choice, shop }, (p) => startNextLane(getSessions(), p));
+      const gone = await sendAsk(s, route, sent, stay, { files, choice, shop, mayGive: true }, (p) => startNextLane(getSessions(), p));
       if (!gone) {
         if (pickedNow.current === toKey) setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
