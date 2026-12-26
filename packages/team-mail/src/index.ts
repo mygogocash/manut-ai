@@ -5,9 +5,9 @@
 ///
 /// What it promises, with the test that holds each:
 ///
-/// - A message the same sender sends twice under one key is one message for as long as it is kept, which is until its talk
-///   is over and room is needed (`MAX_DELIVERIES`); after that the key is new again. One message is worked on once
-///   (`test/mail-contract.ts`, `test/limits.test.ts`).
+/// - A message the same sender sends twice under one key is one message for as long as it is kept. It goes only with its whole
+///   talk, once that talk is over and is the one that goes to make room (`MAX_DELIVERIES`); then its key is new again. One
+///   message is worked on once (`test/mail-contract.ts`, `test/limits.test.ts`).
 /// - Whoever asks hears back exactly once from each member asked, when that member's work is done, failed or was
 ///   cancelled. While that member waits for others the answer waits too (`test/answers.test.ts`).
 /// - Members stop after `MAX_UNATTENDED` messages in one talk until a person writes in it, so no talk goes round for
