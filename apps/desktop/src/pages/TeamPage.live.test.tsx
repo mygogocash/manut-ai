@@ -88,7 +88,7 @@ vi.mock("../runtime", async (original) => ({
 }));
 vi.mock("../ui", async (original) => ({ ...(await original<typeof import("../ui")>()), Avatar: () => null }));
 vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
-vi.mock("./RecentWork", async (original) => ({ ...(await original<typeof import("./RecentWork")>()), useJobs: () => [] }));
+vi.mock("./jobList", async (original) => ({ ...(await original<typeof import("./jobList")>()), useJobList: () => ({ jobs: [], older: undefined, read: "ready", reload: () => undefined }), useJobs: () => [] }));
 vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
 const { TeamPage } = await import("./TeamPage");

@@ -9,7 +9,9 @@ import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, typ
 import { riskOf } from "../chat/cards/risk";
 import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
-import { asksOf, memberStatus } from "./team";
+import type { JobRow } from "../runtime/mission";
+import type { JobsRead } from "./jobList";
+import { asksOf, memberStatus, runningJobOf } from "./team";
 
 export type HomeMode = "chat" | "make";
 
@@ -305,22 +307,23 @@ export interface Working {
   name: string;
   displayName: string;
   description: string;
-  /** what the running turn says it is doing ("Drafting the post"); "" when its main chat has no turn to say it */
+  /** what the running turn says it is doing ("Drafting the post"), or the title of the job that runs; "" when neither says it */
   status: string;
   /** when that turn started (ms), or null */
   since: number | null;
 }
 
-/** The listed members who are working, by the Team page's own rule (team.ts `memberStatus`): a member whose ask waits
- *  is under Needs you instead, and one the runtime cannot reach is not working. Each with what its running turn says
- *  and when the turn started, when its main chat has one. */
-export function workingMembers(listed: readonly Bot[], chats: Readonly<Record<string, Chat>>, asks: readonly Ask[]): Working[] {
-  return listed
-    .filter((b) => memberStatus(b, chats[b.name], asksOf(asks, b.name).length) === "working")
-    .map((b) => {
-      const turn = chats[b.name]?.turn ?? null;
-      return { name: b.name, displayName: b.display_name, description: b.description, status: turn?.status ?? "", since: turn?.startedAt ?? null };
-    });
+/** The listed members who are working, by the Team page's own rule (team.ts `memberStatus`): a member whose ask waits in the
+ *  workspace shown (`shop`) is under Needs you instead, and one the runtime cannot reach is not working. Each with what its
+ *  running turn says and when the turn started, when its main chat has one, else the title of the job of theirs that runs. `jobs` are
+ *  the runtime's and `read` is how the read of them stands, so Home, My team and the side menu name the same members (item 381a). */
+export function workingMembers(listed: readonly Bot[], chats: Readonly<Record<string, Chat>>, asks: readonly Ask[], shop: string | null, jobs: readonly JobRow[] = [], read: JobsRead = "ready"): Working[] {
+  return listed.flatMap((b) => {
+    const theirs = read === "ready" ? jobs.filter((j) => j.bot === b.name) : [];
+    if (memberStatus(b, chats[b.name], asksOf(asks, b.name, shop).length, theirs, read) !== "working") return [];
+    const turn = chats[b.name]?.turn ?? null;
+    return [{ name: b.name, displayName: b.display_name, description: b.description, status: turn?.status || runningJobOf(theirs)?.title || "", since: turn?.startedAt ?? null }];
+  });
 }
 
 /** How long a turn has run: "38s", "3m", "2h". */

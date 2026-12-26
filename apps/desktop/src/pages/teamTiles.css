@@ -1015,6 +1015,14 @@
   font-size: var(--fs-13);
   line-height: 1.5;
 }
+.mpage .tc-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-block: 8px;
+}
 .mpage .tc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

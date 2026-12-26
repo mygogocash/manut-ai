@@ -27,6 +27,11 @@ describe("the job that says why a member needs a look", () => {
     expect(failedJobOf([row("old", "failed", 5), row("new", "working", 9)])).toBeNull();
   });
 
+  it("is none that Show older read, which the member's status does not go by either (CodeRabbit on #1308)", () => {
+    expect(failedJobOf([{ ...row("then", "failed", 9), older: true }])).toBeNull();
+    expect(failedJobOf([{ ...row("then", "checked", 9), older: true }, row("new", "failed", 5)])?.id).toBe("new");
+  });
+
   it("is none for a job that stopped another way, and for no jobs at all", () => {
     for (const stage of ["cancelled", "partly", "paused", "drafted", "sent", "proposed", "approved"] as const) expect(failedJobOf([row("a", stage, 1)]), stage).toBeNull();
     expect(failedJobOf([])).toBeNull();

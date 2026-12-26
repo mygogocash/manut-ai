@@ -1370,8 +1370,10 @@ undo toast, the picked time, the Working group and a quiet chat settling, in lig
 The redesign the owner approved on 4 Dec 2026 (`docs/design/redesign/flows/chat.md`, `more.md` and `account.md`). The calls it made,
 and where the flows and the code disagreed, are in `docs/decisions/323-redesign-sidebar.md`; `e2e/sidebar-redesign.spec.ts` presses it.
 
-- **Its order.** The workspace's name at the top opens the switcher. Then five links: New chat, Manut (the lead's own chat), Search
-  (⌘K), Needs you with its count, and My team. Then the chats, and at the foot More, Code and the person's name.
+- **Its order.** The workspace's name at the top opens the switcher. Then three links: New chat, Search (⌘K) and Needs you with its
+  count. Then the team under My team's heading, which opens that page: Manut, each member and each character as a row (item 381a,
+  `docs/decisions/381a-team-rows.md`). Then the chats, and at the foot More, Code and the person's name. In the code mode the lanes
+  take the chats' place and come before the team.
 - **The chats by day.** What the sections above call Recent is now the chats under Pinned and Working, then Today, Yesterday, This
   week and Earlier (by calendar midnights), 50 at a time; Show more hands the focus to the first chat it draws. The marks, Undo,
   the select-several and settling by itself are unchanged.

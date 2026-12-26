@@ -1,10 +1,11 @@
 // The side menu as the chat-first redesign draws it (item 323; docs/design/redesign: the SidebarRow component, screens P3 and
 // P13, and the flows chat.md, more.md and account.md): at the top the workspace's name, which opens the switcher
-// (WorkspaceMenu.tsx), and the button that hides the menu; then New chat, Manut, Search, Needs you (with the count of open asks)
-// and My team; then every chat, grouped by day (ChatList.tsx; while the code mode is open, the lanes in their place,
-// MenuLanes.tsx, item 167a); and at the foot what the runtime and this computer add, More (MoreMenu.tsx: Artifacts, Customize,
-// Activity, Automations, Machines), Code and the person's name, which opens the account menu (AccountMenu.tsx: Settings,
-// Language, Help, Sign out).
+// (WorkspaceMenu.tsx), and the button that hides the menu; then New chat, Search and Needs you (with the count of open asks);
+// then, scrolling together, the team (TeamList.tsx, item 381a: Manut, each member and each character as a row, under a heading
+// that opens My team) and every chat, grouped by day (ChatList.tsx; while the code mode is open, the lanes in place of the chats
+// and before the team, MenuLanes.tsx, item 167a); and at the foot what the runtime and this computer add, More (MoreMenu.tsx:
+// Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account menu
+// (AccountMenu.tsx: Settings, Language, Help, Sign out).
 //
 // Nothing that was here leaves the app: Artifacts and Customize moved into More; History, which listed every chat, is the chat
 // list itself now, and its page, with its Archive, kinds and search, opens from ⌘K's Search; the account row's one press to
@@ -15,7 +16,7 @@
 // menu.ts decides which row is lit. `SideMenu` draws whatever it is given, so tests can draw any state, and `Sidebar` feeds it
 // from the app's store.
 import { LaterWatcher } from "../chat/box/LaterRows";
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 // sidebar.css still styles what the menu's foot carries (the disk chip, the update control), the usage meters the Code
 // page shows, and .vh, and sessions.css styles the terminal view and the Code page's list.
 import "./sidebar.css";
@@ -24,6 +25,7 @@ import "./menu.css";
 import { t, type Key, type Lang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
+import { useMemberShown } from "../pages/memberShown";
 import { can } from "../runtime";
 import { startedOrigin, useShowingCache, useSignIn } from "../runtime/link";
 import { chatLinkUrl } from "../chat/chatLink";
@@ -34,6 +36,7 @@ import { AccountsWatcher } from "../settings/accounts/useAccounts";
 import { isDesktop } from "../settings/accounts/native";
 import { accountLabel, EMPTY_SHOP } from "../onboarding/shop";
 import { currentMore, currentRow, homeBot, recentParts, rowPage, TOP_ROWS, type MoreEntry, type RecentThread, type SideRow } from "./menu";
+import { TeamList } from "./TeamList";
 import { rowStatus } from "../threads/ThreadTree";
 import { settledWhy } from "./RowMenu";
 import { threadRowKey, useRowMarks } from "./rows";
@@ -43,7 +46,7 @@ import { canRemove, canRename } from "../threads/types";
 import { togglePalette } from "../palette/state";
 import { useWorkspaceSwitchPlace } from "../palette/workspaceSwitch";
 import { openKeySheet } from "../keysheet/state";
-import { BrandMark, MenuIcon, SearchGlyph } from "./menuIcons";
+import { MenuIcon, SearchGlyph } from "./menuIcons";
 import { Icon } from "../ui/icons";
 import { DiskChip } from "./DiskChip";
 import { ModeLine } from "./ModeLine";
@@ -59,15 +62,15 @@ import { ChatList, type RecentItem } from "./ChatList";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
-import { lookOf } from "@manut/faces";
-import { DrawnFace } from "../ui";
-import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
+import { useActiveCharacter } from "../runtime/characters";
 import { spentKey, useBudget } from "./budget";
 
 export type { RecentItem } from "./ChatList";
 
-/** A row that opens a place (Search opens ⌘K and More its menu, so they are not among these). */
-export type PlaceRow = Exclude<SideRow, "search" | "more">;
+/** A link of the menu: the three at the top, and Code at its foot. */
+type LinkRow = (typeof TOP_ROWS)[number] | "code";
+/** A link that opens a place (Search opens ⌘K, so it is not among these). The team's rows open their own places (TeamList.tsx). */
+export type PlaceRow = Exclude<LinkRow, "search">;
 
 /** Highest visible number drawn in the Needs you pill (matches the Dock badge cap); higher counts show "99+" while the
  *  button's accessible name keeps the exact count (item 237v). */
@@ -76,17 +79,15 @@ const NEEDS_CAP = 99;
 /** Visible text of the Needs you count pill: exact up to 99, then "99+". */
 const needsCountText = (n: number): string => (n > NEEDS_CAP ? `${NEEDS_CAP}+` : String(n));
 
-const WORDS: Record<Exclude<SideRow, "more">, Key> = {
+const WORDS: Record<LinkRow, Key> = {
   new: "menu.newChat",
-  manut: "menu.manut",
   search: "nav.search",
   needs: "menu.needs",
-  team: "menu.myTeam",
   code: "menu.code",
 };
 
 /** The key of a row's action, shown in its tooltip (item 167d). */
-const ROW_KEY: Partial<Record<SideRow, KeyAction>> = { search: "search" };
+const ROW_KEY: Partial<Record<LinkRow, KeyAction>> = { search: "search" };
 
 export interface SideMenuProps {
   /** the row lit, or none (a thread, a job, History, Settings) */
@@ -115,8 +116,8 @@ export interface SideMenuProps {
   shops?: { list: readonly ShopRow[]; current: string | null; onSwitch: (id: string) => void };
   /** that the person's place in a shop ended, said above the account row until dismissed */
   notice?: { text: string; dismiss: () => void } | null;
-  /** optional compact custom characters roster rendered above chats */
-  characters?: ReactNode;
+  /** the team under its heading (TeamList.tsx), above the chats, or under the lanes in the code mode */
+  team?: ReactNode;
   onRow: (row: PlaceRow) => void;
   onMore?: (entry: MoreEntry) => void;
   onSearch: () => void;
@@ -181,13 +182,13 @@ export function SideMenu({
   budget = null,
   lanes,
   machines,
-  characters,
+  team,
 }: SideMenuProps) {
   const showLanes = current === "code" && !!lanes && lanes.groups.length > 0;
   // the person's keys for the buttons that have one, in their tooltips (item 167d)
   const keys = useKeys();
   const keyed = (label: string, a: KeyAction) => keyedProps(label, keyShown(keys, a, isMacHere()));
-  const row = (r: Exclude<SideRow, "more">) => {
+  const row = (r: LinkRow) => {
     const words = t(WORDS[r]);
     const key = ROW_KEY[r];
     const needsLabel = r === "needs" && needs > 0 ? t(needs === 1 ? "menu.needsAriaOne" : "menu.needsAria", { label: words, n: needs }) : undefined;
@@ -202,8 +203,8 @@ export function SideMenu({
         onClick={() => (r === "search" ? onSearch() : onRow(r))}
         data-testid={`menu-${r}`}
       >
-        {/* each row's drawing (menuIcons.tsx); Manut's row has Manut's own mark */}
-        {r === "manut" ? <BrandMark size={16} /> : r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
+        {/* each row's drawing (menuIcons.tsx) */}
+        {r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
         <span className="nav-t">{words}</span>
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">
@@ -223,15 +224,18 @@ export function SideMenu({
           </button>
         )}
       </div>
-      <div className="sb-links">{TOP_ROWS.map((r) => row(r as Exclude<SideRow, "more">))}</div>
-      {characters}
+      <div className="sb-links">{TOP_ROWS.map(row)}</div>
       <div className="sb-chats" data-testid="menu-chats">
+        {/* the code mode is about the lanes, so there they come first. The key keeps the team one list in both places: what the person
+            unfolded in it, and the keyboard, go with it */}
+        {!showLanes && <Fragment key="team">{team}</Fragment>}
         {!showLanes && !loading && recent.length === 0 && working.length === 0 && (
           <div className="sb-h" id="menu-recents-h">
             {t("menu.recents")}
           </div>
         )}
         {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
+        {showLanes && <Fragment key="team">{team}</Fragment>}
         {machines}
       </div>
       <div className="sb-foot">
@@ -325,16 +329,9 @@ export function Sidebar() {
     return url ? { copyLink: url } : {};
   };
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
-  // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet (the list read, and no lead in it), New chat's Home
-  const go = (row: PlaceRow) => {
-    if (row === "manut") {
-      // the store decides: a press before the members list has arrived waits for it (state/createStore.ts `openManut`)
-      s.openManut();
-      return;
-    }
-    s.openPage(rowPage(row));
-  };
-  const current = currentRow(s.ui, s.selectedBot, lead);
+  const character = useActiveCharacter(s.shops.current ?? "");
+  const member = useMemberShown(s.shops.current);
+  const current = currentRow(s.ui, s.selectedBot, lead, { member, character: character?.id });
   // the lanes are read only while the code mode is open, where they are drawn
   const lanes = useMenuLanes(current === "code", !side.hidden);
   // the month's AI spend and cap of the workspace shown, on Connected only, read again after a turn reports a cost (item 247b)
@@ -352,54 +349,6 @@ export function Sidebar() {
     [namedShops, s.shops.current],
   );
   useWorkspaceSwitchPlace(workspaceSwitchPlace);
-  const currentShopId = s.shops.current ?? "";
-  const customChars = useCharacters(currentShopId);
-  const activeChar = useActiveCharacter(currentShopId);
-  const isHelper = !!helpedShop(s.shops);
-  const charactersSection =
-    customChars.length > 0 || !isHelper ? (
-      <section className="sb-chars" aria-label={t("char.section")} data-testid="sidebar-characters">
-        <div className="sb-chars-head">
-          <span className="sb-chars-h">{t("char.section")}</span>
-          {!isHelper && (
-            <button
-              type="button"
-              className="ib"
-              aria-label={t("char.new")}
-              title={t("char.new")}
-              onClick={() => {
-                requestOpenStudio(null);
-                s.openPage("team");
-              }}
-              data-testid="sidebar-char-add"
-            >
-              <Icon name="plus" />
-            </button>
-          )}
-        </div>
-        {customChars.length > 0 && (
-          <ul className="sb-chars-list">
-            {customChars.map((c) => (
-              <li key={c.id}>
-                <button
-                  type="button"
-                  className="sb-char-row"
-                  aria-current={activeChar?.id === c.id ? "true" : undefined}
-                  onClick={() => {
-                    setActiveCharacterId(currentShopId, c.id);
-                    s.openManut();
-                  }}
-                  data-testid={`sidebar-char-${c.id}`}
-                >
-                  <DrawnFace look={lookOf(c.look)} size={18} label="" />
-                  <span className="sb-char-name">{c.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    ) : null;
   return (
     <>
       <RowsWatcher />
@@ -416,11 +365,11 @@ export function Sidebar() {
         settings={s.ui.view === "settings"}
         account={accountLabel({ person: s.ui.shop.person, shop: "" })}
         workspace={viewedShopName(s)}
-        helping={isHelper}
+        helping={!!helpedShop(s.shops)}
         shops={{ list: namedShops, current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
         notice={shopNotice(s.shops, s.dismissShopNotice)}
-        characters={charactersSection}
-        onRow={go}
+        team={<TeamList current={current} lead={lead} />}
+        onRow={(row) => s.openPage(rowPage(row))}
         onMore={(entry) => openMore(s, entry)}
         onSearch={() => togglePalette()}
         onHide={() => setSideHidden(true)}

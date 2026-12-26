@@ -1157,12 +1157,14 @@ export class MockHost {
     return { job: shown, already: false };
   }
 
-  /** A job reaches `stage` at `at`, as its timeline says, advancing `rev` monotonically. */
+  /** A job reaches `stage` at `at`, as its timeline says, advancing `rev` monotonically. The app is told that its member changed, as the
+   *  connected runtime tells it: My team and the side menu say what the member's jobs come to (item 381a). */
   private moveJob(job: Job, stage: JobStage, at: number): void {
     job.stage = stage;
     job.at = at;
     job.rev = (job.rev ?? 1) + 1;
     job.steps.push({ stage, at });
+    this.broadcast({ event: "bots.update", bot: job.bot });
   }
 
   /** A step that sends asks the owner again, with a new request of its own (flows/approvals.md: never an earlier answer). */
@@ -2476,12 +2478,9 @@ export class MockHost {
       if (!job) throw new OpError("not_found", `no job ${id}`);
       if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
-      job.stage = "cancelled";
       delete job.plannedSteps;
-      job.at = at;
-      job.rev = (job.rev ?? 1) + 1;
-      job.steps.push({ stage: "cancelled", at });
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
+      this.moveJob(job, "cancelled", at);
       return { job: id, already: false };
     },
     "team.resume": (p) => {

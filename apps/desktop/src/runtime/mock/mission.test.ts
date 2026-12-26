@@ -336,6 +336,16 @@ describe("Stop on one job", () => {
     expect((await rt.request("team.state", {})).running.map((j) => j.id)).not.toContain("weekend-replies");
   });
 
+  it("tells the app of the member whose job ended, who is not working any more, and of nobody when nothing did (item 381a)", async () => {
+    const { rt, events } = await open();
+    events.length = 0;
+    await rt.request("jobs.stop", { job: "weekend-replies" });
+    expect(events).toEqual([{ event: "bots.update", bot: "nam" }]);
+    events.length = 0;
+    expect(await rt.request("jobs.stop", { job: "weekend-replies" })).toMatchObject({ already: true });
+    expect(events).toEqual([]);
+  });
+
   it("answers `already` for a job that is not running, a job Pause everyone holds included, and refuses a job it has not got", async () => {
     const { rt } = await open();
     expect(await rt.request("jobs.stop", { job: "late-parcels" })).toEqual({ job: "late-parcels", already: true });

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
-import { jobOf, redoRefusal, stageOf, teamStateOf } from "./work";
+import { jobOf, jobRows, jobsTold, redoRefusal, stageOf, teamStateOf } from "./work";
 
 const T = Date.UTC(2026, 10, 24, 3, 0, 0);
 
@@ -52,6 +52,43 @@ describe("a task's member", () => {
     expect(taskRunning(task({ attempts: [{ ...live, deadline: T - 1 }] }), T)).toBe(false);
     expect(taskRunning(task({ attempts: [{ ...live, leaseUntil: T - 1 }] }), T)).toBe(false);
     expect(taskRunning(task({ attempts: [], state: "running" }), T)).toBe(true);
+  });
+});
+
+describe("the jobs of the newest read, by which a read that moved one is told from a read that did not", () => {
+  const by = (id: string, executor: string, finishedAt: number, over: Partial<ShopAttempt> = {}) => task({ id, title: id, updatedAt: finishedAt, attempts: [attempt({ id: `run-${id}`, executor, claimedAt: finishedAt - 4_000, finishedAt, ...over })] });
+
+  it("are each told with whose it is, where it stands and when it moved, the last to move first", () => {
+    const got = jobsTold(snap([by("old", "nam", T - 9_000), by("new", "nam", T - 2_000, { outcome: "failed" }), by("post", "pim", T - 5_000)]));
+    expect(got).toEqual([
+      ["nam", "new", "new", "failed", (T - 2_000) / 1000],
+      ["pim", "post", "post", "checked", (T - 5_000) / 1000],
+      ["nam", "old", "old", "checked", (T - 9_000) / 1000],
+    ]);
+    expect(jobsTold(snap([]))).toEqual([]);
+  });
+
+  // CodeRabbit on #1308: the job that runs names what a member does, and it need not be their newest.
+  it("tell a job that stopped from one that runs, though a newer one of the same member stands still", () => {
+    const runs = by("old", "nam", T - 9_000, { status: "active", outcome: "", finishedAt: null, leaseUntil: T + 5_000 });
+    const newer = by("new", "nam", T - 2_000);
+    const was = jobsTold(snap([runs, newer]));
+    const now = jobsTold(snap([runs, newer], { readAt: T + 60_000 }));
+    expect(was.map((j) => [j[1], j[3]])).toEqual([["new", "checked"], ["old", "working"]]);
+    expect(now.map((j) => [j[1], j[3]])).toEqual([["new", "checked"], ["old", "failed"]]);
+    expect(JSON.stringify(now)).not.toBe(JSON.stringify(was));
+  });
+
+  it("leave out what Show older read, which is never read again, and the list marks it as older", () => {
+    const older = { tasks: [by("then", "nam", T - 90_000)], next: null };
+    expect(jobsTold(snap([by("new", "nam", T - 2_000)], { older })).map((j) => j[1])).toEqual(["new"]);
+    expect(jobRows(snap([by("new", "nam", T - 2_000)], { older })).map((j) => [j.id, j.older])).toEqual([["new", undefined], ["then", true]]);
+  });
+
+  it("give no time to a job the read has none for, so the read's own time does not make it a new one at every read", () => {
+    const untimed = task({ id: "bare", createdAt: null, updatedAt: null, attempts: [attempt({ claimedAt: null, finishedAt: null })] });
+    expect(jobsTold(snap([untimed]))).toEqual([["nam", "bare", "A reply to a customer", "checked", null]]);
+    expect(jobsTold(snap([untimed], { readAt: T + 60_000 }))).toEqual(jobsTold(snap([untimed])));
   });
 });
 

@@ -48,7 +48,8 @@ import { lookOf } from "@manut/faces";
 import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
 import { Avatar, DrawnFace } from "../ui";
 import { useMacKit } from "./macKit";
-import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
+import { useJobList, type JobList } from "./jobList";
+import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
@@ -107,7 +108,7 @@ export interface WorkingRow {
   name: string;
   displayName: string;
   description: string;
-  /** what the running turn says it is doing; "" before it says anything */
+  /** what the running turn says it is doing, or the title of the job that runs; "" when neither says anything */
   status: string;
   /** how long that turn has run ("38s"), when the member's main chat has one */
   elapsed: string | null;
@@ -480,7 +481,7 @@ export function HomeView(p: HomeViewProps) {
                 {p.working.map((w) => (
                   <li key={w.name}>
                     <button type="button" className="rowl" onClick={w.open} data-testid="home-worker">
-                      <Avatar bot={w.name} size={32} live />
+                      <Avatar bot={w.name} size={32} state="work" />
                       <span className="grow">
                         <span className="l1">{w.displayName}</span>
                         {w.description && <span className="l2">{w.description}</span>}
@@ -562,9 +563,12 @@ export function needsYouRows(
   });
 }
 
-/** The Working now rows: the listed members at work, each opening that member's chat, which is their page. */
-export function workingRows(s: AppState & Actions, nowMs: number): WorkingRow[] {
-  return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s)).map((w) => ({
+/** The Working now rows: the listed members at work, each opening that member's chat, which is their page. `list` is the runtime's jobs
+ *  and how the read of them stands (jobList.ts). `live` is false while the connection is gone or a kept copy is on show: who works at this
+ *  moment is not known then, so nobody is listed (item 381a). */
+export function workingRows(s: AppState & Actions, nowMs: number, list?: Pick<JobList, "jobs" | "read">, live = true): WorkingRow[] {
+  if (!live) return [];
+  return workingMembers(selectSidebarBots(s), s.chats, selectAsks(s), s.shops.current, list?.jobs, list?.read).map((w) => ({
     name: w.name,
     displayName: w.displayName,
     description: w.description,
@@ -642,7 +646,8 @@ export function HomePage() {
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
   const route = askRoute(mode, home, kit, mac);
-  const jobs = useJobs();
+  const jobList = useJobList();
+  const jobs = jobList.jobs;
   const helped = helpedShop(s.shops);
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
   // The name is read as it stands, so a name the first-run setup takes shows at once.
@@ -802,7 +807,7 @@ export function HomePage() {
         rememberHomeFocus(currentShopId, "home-review-route");
         s.openPage("needs");
       }}
-      working={workingRows(s, now)}
+      working={workingRows(s, now, jobList, !offline && !conn.trouble)}
       onSeeTeam={() => s.openPage("team")}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}

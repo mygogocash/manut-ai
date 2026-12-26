@@ -1,37 +1,61 @@
 // The Team page's status for each member, decided from what the store already holds: the member as the runtime lists
-// it, its main chat, and the asks waiting on the person. The words are the design canvas's (StatesFaces.dc.html):
-// Needs you, Working, Could not finish and Idle, plus Not connected for a member the runtime cannot reach.
+// it, its main chat, the asks waiting on the person, and the runtime's jobs. The words are the design canvas's
+// (StatesFaces.dc.html): Needs you, Working, Could not finish and Idle, plus Not connected for a member the runtime cannot
+// reach. My team, the side menu, Home and the faces all read it here, so a member never has two statuses at once.
 import type { Bot } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { chatTarget, type Ask, type Chat } from "../state/store";
+import type { JobsRead } from "./jobList";
 import { failedJobOf } from "./memberWhy";
 
-export type MemberStatus = "paused" | "needs" | "offline" | "checking" | "working" | "stuck" | "idle";
+export type MemberStatus = "paused" | "needs" | "offline" | "checking" | "working" | "stuck" | "idle" | "unread";
 
 /** Paused wins over everything, as on the canvas's pause board: a member Pause everyone holds does nothing, even when an ask
  *  of theirs waits (it keeps waiting, and Needs you still lists it). Then Needs you, because it is the one status that waits
  *  on the person. A member who cannot be reached is not working, whatever its last turn says. A member whose agent is still
  *  starting is Checking: its status is not known yet, and the page never guesses it (the team flow's Partial state: "its
- *  line reads Checking… and never guesses"). A member whose last turn ended in an error or whose newest job failed or is
- *  unconfirmed (`failedJobOf`, item 359b) is stuck ("Needs a look"); a turn or job the person stopped is not a failure. */
+ *  line reads Checking… and never guesses"). A member works while a turn of theirs or a job of theirs runs. The lead's list also
+ *  holds the tasks nobody has taken up, which the live service calls working for as long as they lie there, so for the lead only
+ *  the runtime's own word (`running`) counts. A member whose last turn ended in an error or whose newest job failed or is
+ *  unconfirmed (`failedJobOf`, item 359b) is stuck ("Needs a look"); a turn or job the person stopped is not a failure.
+ *
+ *  Free says that nothing of theirs runs and nothing failed, so it waits for the jobs to say so (item 381a): `read` is how the read
+ *  of them stands. While the first is on its way the member is Checking, and when it failed the status is `unread` ("Couldn't check").
+ *  The jobs an earlier read left say how things stood then, so they are not heard, and neither are the ones Show older read (`older`).
+ *  A caller that knows nothing of the jobs leaves both out and is told what the chat and the asks say. */
 export function memberStatus(
-  bot: Pick<Bot, "status" | "running" | "paused">,
+  bot: Pick<Bot, "status" | "running" | "paused"> & Partial<Pick<Bot, "is_default">>,
   chat: Pick<Chat, "turn" | "lastTurn"> | undefined,
   asks: number,
-  jobs?: readonly Pick<JobRow, "stage" | "at">[],
+  jobs: readonly Pick<JobRow, "stage" | "at" | "older">[] = [],
+  read: JobsRead = "ready",
 ): MemberStatus {
   if (bot.paused) return "paused";
   if (asks > 0) return "needs";
   if (bot.status === "offline") return "offline";
   if (bot.status === "starting") return "checking";
-  if (bot.running || chat?.turn) return "working";
-  if (chat?.lastTurn?.outcome === "error" || (jobs !== undefined && failedJobOf(jobs) !== null)) return "stuck";
-  return "idle";
+  const known = read === "ready" ? jobs : [];
+  if (bot.running || chat?.turn || (!bot.is_default && runningJobOf(known))) return "working";
+  if (chat?.lastTurn?.outcome === "error" || failedJobOf(known) !== null) return "stuck";
+  return read === "loading" ? "checking" : read === "failed" ? "unread" : "idle";
 }
 
-/** The asks of one member: those in its main chat and in its threads and folder chats (`fold:<member>:<id>`). */
-export function asksOf(asks: readonly Ask[], member: string): Ask[] {
-  return asks.filter((a) => chatTarget(a.bot).bot === member);
+/** The newest of a member's jobs that runs, whose title says what they do while their turn says nothing; undefined when none runs. One that
+ *  Show older read ran when it was read, and may have ended since. */
+export const runningJobOf = <T extends Pick<JobRow, "stage" | "at" | "older">>(jobs: readonly T[]): T | undefined =>
+  jobs.filter((j) => j.stage === "working" && !j.older).sort((a, b) => b.at - a.at)[0];
+
+/** The member whose ask it is: the one it says is asking, as the live service raises every request in Manut's chat (item 381a), else the
+ *  one whose main chat, thread or folder chat (`fold:<member>:<id>`) it waits in. */
+export const askerOf = (a: Ask): string => (a.item.kind === "approval" && a.item.memberId) || chatTarget(a.bot).bot;
+
+/** The asks of one member of the workspace shown (`shop`). An ask that names another workspace is nobody's here: the two teams have
+ *  members of the same id, and a member of this one never asked it. Needs you lists it all the same. */
+export function asksOf(asks: readonly Ask[], member: string, shop: string | null): Ask[] {
+  return asks.filter((a) => {
+    const about = a.item.kind === "approval" ? a.item.shop?.id : a.item.shopId;
+    return askerOf(a) === member && (about === undefined || about === shop);
+  });
 }
 
 /** What a member's menu on the Team page can do, in the order it lists them. These are the actions the sidebar's member rows

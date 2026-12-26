@@ -19,7 +19,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.working": "进行中",
   // the lanes listed in Recent's place while the code mode is open (item 167a): each project's list, for a screen reader
   "menu.lanesIn": "{project} 的泳道",
-  // the chat-first sidebar (item 323): the five links, More and its entries (more.md "Open More"; Machines is named as
+  // the chat-first sidebar (item 323): the links, More and its entries (more.md "Open More"; Machines is named as
   // Settings names its page, which keeps the word in English in every language)
   "menu.newChat": "新聊天",
   "menu.manut": "Manut",
@@ -41,6 +41,13 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.noChats": "还没有聊天。用“新聊天”开始一个。",
   "menu.moreChats": "更多聊天",
   "menu.showMore": "再显示 {n} 个",
+  // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is
+  // the time of a member at work; and Show more as a screen reader names it, beside the chats' own
+  "menu.team.waiting": "等你处理：{what}",
+  "menu.team.look": "需要查看：{why}",
+  "menu.team.now": "现在",
+  "menu.team.more": "再显示 {n} 个团队成员",
+  "menu.team.jobsFailed": "无法确认团队正在做什么",
   // the workspace's name at the top of the sidebar, which opens the switcher (account.md "Switch workspace")
   "menu.wsLabel": "工作区：{name}",
   "menu.wsNew": "新建工作区…",

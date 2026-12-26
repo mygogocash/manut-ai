@@ -69,6 +69,7 @@ export const char = {
   "char.readOnly": "Only the owner can edit characters in this workspace.",
   "char.count": "{used} / {max}",
   "char.empty": "No custom characters yet. Create one tailored to your work.",
+  "char.loadFailed": "Couldn't load your characters",
   "char.selector": "Character",
   "char.selectorDefault": "Manut (default)",
   "char.inspectorTitle": "Active character",

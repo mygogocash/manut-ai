@@ -32,18 +32,24 @@ export function askActFields(ev: Pick<EventOf<"approval.request">, "how" | "amou
   };
 }
 
+/** Who an ask's event says is asking: the name the card shows and, while the team lists them, the member's id (item 381a). One function
+ *  for the three ways an ask reaches a card, so none of them keeps a member the runtime no longer says. */
+export function askerFields(ev: Pick<EventOf<"approval.request">, "member" | "member_id">): Pick<ApprovalItem, "member" | "memberId"> {
+  return { ...(ev.member ? { member: ev.member } : {}), ...(ev.member_id ? { memberId: ev.member_id } : {}) };
+}
+
 /** An ask card with how an ask of one of several shops shows: its shop, and what the person's role there lets them do (its
  *  choices, passing it on) with any note passed on. An ask with no shop is left as it is. */
 export function shopAskFields(item: ApprovalItem, ev: EventOf<"approval.request">): ApprovalItem {
   if (!ev.shop) return item;
-  const { passOn: _p, passedOn: _n, outdated: _o, member: _m, recipient: _r, copyText: _c, how: _h, amountSatang: _a, ...rest } = item;
+  const { passOn: _p, passedOn: _n, outdated: _o, member: _m, memberId: _i, recipient: _r, copyText: _c, how: _h, amountSatang: _a, ...rest } = item;
   return {
     ...rest,
     choices: ev.choices,
     shop: ev.shop,
     outside: true,
     ...(ev.kind ? { approvalKind: ev.kind } : {}),
-    ...(ev.member ? { member: ev.member } : {}),
+    ...askerFields(ev),
     ...(ev.recipient ? { recipient: ev.recipient } : {}),
     ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
     ...askActFields(ev),

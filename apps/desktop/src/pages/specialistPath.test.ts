@@ -333,21 +333,28 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
     ];
 
     // Owner can answer both
-    const ownerQs = resolveUnansweredQuestions({ asks, memberId: "nam", access: ownerSnap });
+    const ownerQs = resolveUnansweredQuestions({ asks, memberId: "nam", shop: "shop-a", access: ownerSnap });
     expect(ownerQs.every((q) => q.canOpen && q.actorKind === "you")).toBe(true);
 
     // Restricted helper inside hours: can answer reply, but money ask explicitly names Fon
-    const helperQs = resolveUnansweredQuestions({ asks, memberId: "nam", access: helperInsideSnap });
+    const helperQs = resolveUnansweredQuestions({ asks, memberId: "nam", shop: "shop-a", access: helperInsideSnap });
     expect(helperQs[0]).toMatchObject({ askId: "ask-money", actorKind: "owner_only", canOpen: false, actorLabel: "Only Fon can answer this question." });
     expect(helperQs[1]).toMatchObject({ askId: "ask-reply", actorKind: "you", canOpen: true });
 
     // Helper outside hours: neither ask is openable, both name Fon
-    const outsideQs = resolveUnansweredQuestions({ asks, memberId: "nam", access: helperOutsideSnap });
+    const outsideQs = resolveUnansweredQuestions({ asks, memberId: "nam", shop: "shop-a", access: helperOutsideSnap });
     expect(outsideQs.every((q) => !q.canOpen && q.actorKind === "outside_hours" && q.actorLabel.includes("Fon"))).toBe(true);
 
     // Helper whose chats visibility was revoked or who was removed: questions vanish immediately
-    expect(resolveUnansweredQuestions({ asks, memberId: "nam", access: helperRevokedChatsSnap })).toEqual([]);
-    expect(resolveUnansweredQuestions({ asks, memberId: "nam", access: removedHelperSnap })).toEqual([]);
+    expect(resolveUnansweredQuestions({ asks, memberId: "nam", shop: "shop-a", access: helperRevokedChatsSnap })).toEqual([]);
+    expect(resolveUnansweredQuestions({ asks, memberId: "nam", shop: "shop-a", access: removedHelperSnap })).toEqual([]);
+
+    // Item 381a: a request the live service raised in Manut's chat is listed for the member who asks, by id; one of another workspace, or
+    // of another member who goes by the same name, never is.
+    const from = (id: string, over: Record<string, unknown>): Ask => ({ ...asks[1], bot: "buddy", item: { ...asks[1].item, id, ...over } });
+    const elsewhere = { id: "shop-b", name: "Second Studio", role: "owner" as const, owner: "Fon" };
+    const raised = [from("ask-nam", { memberId: "nam" }), from("ask-namesake", { memberId: "nok" }), from("ask-elsewhere", { memberId: "nam", shop: elsewhere })];
+    expect(resolveUnansweredQuestions({ asks: raised, memberId: "nam", shop: "shop-a", access: ownerSnap }).map((q) => q.askId)).toEqual(["ask-nam"]);
 
     // Job filtering & controls immediately strip unavailable details and invalid actions
     const jobsList = [job("j-nam", "Customer reply", "nam"), job("j-ton", "Daily sales ledger", "ton")];

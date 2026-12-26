@@ -8,7 +8,7 @@ import { setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
 import { createStore } from "../../state/store";
 import { ShopCache, decodeCached } from "./cache";
-import { HttpHost } from "./host";
+import { HttpHost, POLL_MS } from "./host";
 import { HttpRuntime } from "./index";
 import { PROPOSE_WAIT_MS } from "./routineWords";
 import { ApiSession } from "./session";
@@ -395,6 +395,31 @@ describe("choosing the team (item 237e)", () => {
     expect(await refusal(req("team.add", { member: "pim", addId: "attempt-9999" }))).toMatchObject({ code: "already_on" });
     // Adding a second distinct member hits member_limit.
     expect(await refusal(req("team.add", { member: "nam", addId: "attempt-nam1" }))).toMatchObject({ code: "member_limit" });
+  });
+});
+
+// Item 381a: a request is raised in Manut's chat and says which member asks, so it can wait on that member's row. The id goes with the team.
+describe("who asks", () => {
+  it("names the member by id while the team lists them, and tells the ask again without it once they are gone", async () => {
+    const { shops, rt } = await opened({ tasks: [workerTaskJson({ id: "task-reply", member: "nam" })] });
+    const seen: { event: string; request_id?: string; member?: string; member_id?: string }[] = [];
+    rt.onAny((ev) => seen.push(ev));
+    await rt.request("chat.open", { bot: "buddy" });
+    await vi.advanceTimersByTimeAsync(5);
+    const mine = () => seen.filter((e) => e.event === "approval.request" && e.request_id?.endsWith("/a-reply@1"));
+    expect(mine()).toEqual([expect.objectContaining({ member: "Nam", member_id: "nam" })]);
+    // the shop the person helps at lists no team here, so its request names nobody
+    expect(seen.find((e) => e.request_id?.endsWith("/b-reply@1"))).not.toHaveProperty("member_id");
+    seen.length = 0;
+    shops.work[SHOP_A.id].team = { paused: false, since: null, members: ["ton", "pim"] };
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(mine()).toHaveLength(1);
+    expect(mine()[0]).toMatchObject({ member: "Nam" });
+    expect(mine()[0]).not.toHaveProperty("member_id");
+    // nothing moved since, so nothing is told again
+    seen.length = 0;
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(mine()).toEqual([]);
   });
 });
 

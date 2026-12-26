@@ -51,14 +51,19 @@ export const weekdayName = (d: Date, long = false) => formatLocalDate(d, locale(
 /** "Nov 2" / "11月2日". */
 export const monthDay = (d: Date) => formatLocalDate(d, locale(), "md");
 
-/** Sidebar time: "now" (<1 min), "14:02" (today), "Mon" (this week), "Nov 2" (older). */
-export function shortTime(ts: number, nowMs = Date.now()): string {
+/** When something was, for a narrow column: "14:02" (today), "Mon" (this week), "Nov 2" (older). It has no word for the first minute,
+ *  for a place where "Now" already says that someone is at work (the side menu's team, item 381a). */
+export function clockOrDay(ts: number, nowMs = Date.now()): string {
   const d = new Date(ts * 1000);
-  if (nowMs - d.getTime() < 60_000) return t("time.nowShort");
   const days = Math.round((startOfDay(new Date(nowMs)) - startOfDay(d)) / 86_400_000);
   if (days <= 0) return hhmm(d);
   if (days < 7) return weekdayName(d);
   return monthDay(d);
+}
+
+/** Sidebar time: "now" (<1 min), then as `clockOrDay` says it. */
+export function shortTime(ts: number, nowMs = Date.now()): string {
+  return nowMs - ts * 1000 < 60_000 ? t("time.nowShort") : clockOrDay(ts, nowMs);
 }
 
 /** Day divider label: "Today", "Yesterday", "Monday", "Nov 2". */

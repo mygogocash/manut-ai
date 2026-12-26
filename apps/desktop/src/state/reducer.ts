@@ -59,6 +59,7 @@ import { hasShareBlock, type ShareGone } from "../jobs/shareBlocks";
 import {
   emptyChat,
   askActFields,
+  askerFields,
   shopAskFields,
   withItems,
   rewind,
@@ -596,22 +597,22 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       if (ev.shop && !known.resolved && !known.expired) {
         return withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i)));
       }
-      const nextMember = ev.member || undefined;
+      const nextAsker = askerFields(ev);
       const nextRecipient = ev.recipient || undefined;
       const nextCopyText = ev.copy_text;
       const nextAct = askActFields(ev);
       const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
-      if (!known.resolved && !known.expired && (actChanged || nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
         return withItems(
           c,
           c.items.map((i) => {
             if (i !== known) return i;
             // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
-            const { member: _member, recipient: _recipient, copyText: _copyText, how: _how, amountSatang: _amount, ...baseKnown } = known;
+            const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
               ...nextAct,
-              ...(nextMember ? { member: nextMember } : {}),
+              ...nextAsker,
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
               ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
             };
@@ -634,7 +635,7 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         ...(ev.whole ? { whole: true } : {}),
         choices: ev.choices,
         ...(ev.kind ? { approvalKind: ev.kind } : {}),
-        ...(ev.member ? { member: ev.member } : {}),
+        ...askerFields(ev),
         ...(ev.recipient ? { recipient: ev.recipient } : {}),
         ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
         ...askActFields(ev),
@@ -683,6 +684,7 @@ function onClarifyRequest(state: AppState, ev: Ev<"clarify.request">, now: numbe
       question: ev.question || qs[0]?.question || "",
       choices: ev.choices,
       ...(ev.multi_select ? { multi: true } : {}),
+      ...(ev.shop_id ? { shopId: ev.shop_id } : {}),
       ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
       ...(qs.length > 1 ? { questions: qs } : {}),
       ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),

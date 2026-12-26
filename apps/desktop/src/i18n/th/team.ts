@@ -47,6 +47,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.s.offline": "ยังไม่ได้เชื่อม",
   "team.s.checking": "กำลังตรวจ…",
   "team.s.free": "ว่าง",
+  "team.s.unread": "ตรวจไม่ได้",
   "team.s.joined": "เพิ่งเข้าร่วม",
   "team.join": ", ",
   "team.offline.last": "ออฟไลน์อยู่ แสดงข้อมูลทีมล่าสุดที่มี",

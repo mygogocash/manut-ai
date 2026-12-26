@@ -16,7 +16,8 @@ import { pauseWords } from "./pause";
 import type { TeamState } from "../runtime/mission";
 import type { MemberAction } from "./team";
 import { columnsOf, memberAsOfLine, nextTile, MANY_MEMBERS, nameKey, TILE_TONE, tileName, tileSentence, tileWord, tileDetail, type TileDetail } from "./teamTiles";
-import type { TeamAddProps, TeamPauseProps, TeamRow } from "./TeamPage";
+import type { TeamAddProps, TeamPauseProps } from "./TeamPage";
+import type { TeamRow } from "./teamRows";
 
 /** The three dots of the More button. */
 function MoreGlyph() {
