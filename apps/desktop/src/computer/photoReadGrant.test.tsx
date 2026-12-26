@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { setLang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
-import { askLines, canApproveHere } from "../pages/home";
+import { askInShort, askLines } from "../pages/home";
 import { blankState } from "../state/blank";
 import { askText } from "../state/selectors";
 import type { AppState, ApprovalItem } from "../state/store";
@@ -398,7 +398,7 @@ describe("PhotoReadCard UI (#1161 UX I01)", () => {
     expect(adapter.stats.previewCount).toBe(0);
   });
 
-  it("blocks cross-surface Decline -> Allow split on same requestId, blocks Home 1-click approve, and strips raw paths from askLines/askText", async () => {
+  it("blocks cross-surface Decline -> Allow split on same requestId, and strips raw paths from askInShort/askLines/askText", async () => {
     const adapter = createSyntheticPhotoReadAdapter({
       supported: true,
       folders: { [FOLDER]: ["pad-thai.jpg"] },
@@ -420,7 +420,7 @@ describe("PhotoReadCard UI (#1161 UX I01)", () => {
     announceDraftGen();
     expect(revokeSpy).toHaveBeenCalledWith({ revokeAll: true });
 
-    // 3. HomePage 1-click bypass blocked and Home/Needs/Sidebar lines never leak raw JSON or full folderPath.
+    // 3. Home/Needs/Sidebar lines never leak raw JSON or full folderPath.
     const item: ApprovalItem = {
       kind: "approval",
       id: "approval-photo-home",
@@ -433,7 +433,7 @@ describe("PhotoReadCard UI (#1161 UX I01)", () => {
       choices: ["once", "deny"],
       member: "Pim",
     };
-    expect(canApproveHere(item)).toBe(false);
+    expect(askInShort(item)).toEqual({ title: "Pick menu photo", how: "" });
     const lines = askLines(item);
     expect(lines.title).toBe("Pick menu photo");
     expect(lines.action).toBe("Inspect photos once (photo_read) · menu-photos");

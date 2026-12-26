@@ -54,7 +54,7 @@ describe("the app on its default runtime", () => {
     expect(text).toContain("Library More Code");
     expect(html).toMatch(/class="nav" aria-current="page"[^>]*data-testid="menu-new"/);
     expect(html.split('aria-current="page"').length - 1).toBe(1);
-    // Nothing waits on the person yet, so Needs you has no count, and the new chat shows no Needs you or Working now (item 324).
+    // Nothing waits on the person yet, so Needs you has no count, and Home has no list of what waits or who is at work (item 382c).
     expect(html).not.toContain('class="cnt"');
     expect(html).not.toContain('data-testid="home-needs"');
     expect(html).not.toContain('data-testid="home-working"');

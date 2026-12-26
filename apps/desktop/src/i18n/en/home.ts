@@ -1,7 +1,7 @@
 export const home = {
-  // Home (src/pages/HomePage.tsx), the page New opens. The suggestions and the empty Needs you are the design canvas's own (Main.dc.html and
-  // HomeEmpty.dc.html): `chip.chat` are Manut's and `chip.make` Kit's, since whom the box names decides which are offered (item 382b,
-  // src/pages/home.ts `startersOf`). `mode.chat` is History's word for the chats' tab.
+  // Home (src/pages/HomePage.tsx), the page New opens. The suggestions are the design canvas's own (Main.dc.html): `chip.chat` are Manut's and
+  // `chip.make` Kit's, since whom the box names decides which are offered (item 382b, src/pages/home.ts `startersOf`). `mode.chat` is
+  // History's word for the chats' tab. `look` opens an ask's card, on every page that lists one, and `watch` what a member is doing.
   "home.title": "Home",
   "home.mode.chat": "Chat",
   "home.chip.chat1": "Reply to waiting customers",
@@ -11,14 +11,10 @@ export const home = {
   "home.chip.make2": "Fix the stock sync",
   "home.chip.make3": "Make a booking form",
   "home.seeAll": "See all {n}",
-  "home.nothingWaiting": "Nothing waiting",
-  "home.needsEmptyTitle": "Nothing needs you yet",
-  "home.needsEmptyText": "When the team wants to send, post or pay, the request waits here for your approval.",
-  "home.approve": "Approve",
-  "home.look": "Look first",
-  "home.working": "Working now",
+  "home.look": "Look",
+  "home.watch": "Watch",
+  "home.working": "At work now",
   "home.seeTeam": "See the team",
-  "home.idle": "Nothing is running right now.",
   "home.forHelped": "Helping {owner} at {shop}",
   "home.recent": "Recent work",
   "home.seeHistory": "See history",

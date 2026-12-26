@@ -120,6 +120,24 @@ const ask = (page: Page, action: Record<string, unknown>) => page.evaluate((a) =
 const display = (page: Page, call: "open" | "giveBack" | "dismissNote", ...args: unknown[]) => page.evaluate(([name, rest]) => (window as any).__manutDisplay[name as string](...(rest as unknown[])), [call, args] as const);
 const view = (page: Page, key: string, value: string) => page.evaluate(([k, v]) => ((window as any).__standIn[k] = v), [key, value]);
 
+/** The part of src/windows/askDisplay.ts this spec reads, from the page's own copy of it. */
+type AskDisplay = { askDisplay(chat: string): "main" | "elsewhere"; onAskDisplay(fn: () => void): () => void };
+/** Which window has the live buttons of the lane's asks: this one ("main"), or the one the lane was moved to ("elsewhere"). */
+const buttonsIn = (page: Page, id: string) =>
+  page.evaluate(async (lane) => {
+    const { askDisplay } = (await import(/* @vite-ignore */ "/src/windows/askDisplay.ts" as string)) as AskDisplay;
+    return askDisplay((window as any).__manutSessions.chatKey(lane) as string);
+  }, id);
+/** Counts, from now on, each time any lane's buttons go to another window or come back. Returns how to read the count. */
+async function buttonMoves(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(async () => {
+    const { onAskDisplay } = (await import(/* @vite-ignore */ "/src/windows/askDisplay.ts" as string)) as AskDisplay;
+    (window as any).__buttonMoves = 0;
+    onAskDisplay(() => ((window as any).__buttonMoves += 1));
+  });
+  return () => page.evaluate(() => (window as any).__buttonMoves as number);
+}
+
 async function startLane(page: Page, first = "Add a PromptPay QR to the checkout."): Promise<string> {
   return page.evaluate(
     async ([root, text]) => {
@@ -162,6 +180,7 @@ async function laneWithDraft(page: Page, draft = "half typed, not sent") {
 
 test("a window that could not be made leaves the lane in main, with its box and its draft, and says why", async ({ page }) => {
   const id = await laneWithDraft(page);
+  const moves = await buttonMoves(page);
   await page.evaluate(() => ((window as any).__standIn.openMode = "fail"));
   expect(await display(page, "open", id)).toEqual({ ok: false, reason: "not_available" });
   // the lane never left: its chat, its box and the words typed in it are as they were, and nothing moved
@@ -171,10 +190,11 @@ test("a window that could not be made leaves the lane in main, with its box and 
   await expect(page.getByTestId("session-moved-note")).toContainText("This lane could not be opened in its own window, so it stays here.");
   const seen = await stood(page);
   expect(seen.opened).toEqual([{ kind: "lane", laneId: id }]);
-  // nothing was bound to a window that is not there: no snapshot published, nothing to close
+  // nothing was bound to a window that is not there: no snapshot published, nothing to close, and the asks' buttons never left main
   expect(seen.published).toEqual([]);
   expect(seen.closed).toBe(0);
-  expect(await page.evaluate(async () => (await import(/* @vite-ignore */ "/src/windows/askDisplay.ts" as string)).askDisplayVersion())).toBe(0);
+  expect(await moves()).toBe(0);
+  expect(await buttonsIn(page, id)).toBe("main");
   // the note says its piece once, and the next try is made: the shell can make the window now
   await page.getByTestId("session-moved-dismiss").click();
   await expect(page.getByTestId("session-moved-note")).toHaveCount(0);
@@ -270,6 +290,7 @@ test("a window that is closed brings the lane back with what was typed, and says
   const id = await laneWithDraft(page);
   await display(page, "open", id);
   await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  expect(await buttonsIn(page, id)).toBe("elsewhere");
   await ask(page, { kind: "draft", text: "typed before the window was closed" });
   await expect.poll(async () => (await stood(page)).completed.length).toBe(1);
   // the person closes the window with its red button: the shell revokes its registration and tells main
@@ -280,7 +301,7 @@ test("a window that is closed brings the lane back with what was typed, and says
   await expect(composer(page)).toHaveValue("typed before the window was closed");
   await expect(page.getByTestId("session-moved-note")).toContainText("The window was closed. The lane is back here, with what you typed.");
   // and the asks' buttons are main's again
-  expect(await page.evaluate(async () => (await import(/* @vite-ignore */ "/src/windows/askDisplay.ts" as string)).askDisplayVersion())).toBeGreaterThan(0);
+  expect(await buttonsIn(page, id)).toBe("main");
 });
 
 test("a window that never comes up is taken back with the lane intact", async ({ page }) => {

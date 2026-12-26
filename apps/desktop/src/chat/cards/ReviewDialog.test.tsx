@@ -134,6 +134,13 @@ afterEach(() => {
 });
 
 describe("ReviewDialog focused approval review (#1152)", () => {
+  it("calls an ask that does not say its kind a workspace action, and is never without a word for it", async () => {
+    const { words: _words, ...ask } = makeAsk({ approvalKind: "refund_partial", command: "Refund part of order 1042" });
+    seed(ask);
+    await act(async () => root.render(<ReviewDialog bot="nam" item={ask} returnFocusTo={trigger} onClose={() => {}} />));
+    expect(text(q("review-source"))).toBe("Workspace action");
+  });
+
   it("shows member, workspace, recipient, source, effect, and Thai exact text; edits 17.00 -> 17.30, disarms prior confirmation, and settles once at revision 2", async () => {
     const ask = makeAsk();
     seed(ask);
@@ -146,7 +153,7 @@ describe("ReviewDialog focused approval review (#1152)", () => {
     expect(text(q("review-member"))).toContain("Nam");
     expect(text(q("review-workspace"))).toContain("Northlight Studio");
     expect(text(q("review-recipient"))).toContain("คุณพลอย (LINE)");
-    expect(text(q("review-source"))).toBeTruthy();
+    expect(text(q("review-source"))).toBe("Customer reply");
     expect(text(q("review-effect"))).toBeTruthy();
     expect(text(q("review-words"))).toBe("รับของได้เวลา 17.00 น. ที่หน้าร้าน");
     expect(q("review-words")?.getAttribute("lang")).toBe("th");

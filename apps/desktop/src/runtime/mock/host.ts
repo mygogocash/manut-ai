@@ -1730,8 +1730,8 @@ export class MockHost {
 
   private scriptThread(key: string, text: string): void {
     this.schedule(key, [
-      ...this.tool(key, this.nextId("tool"), "read_notes", "this thread", 80, 300),
-      [360, () => this.say(key, `Here is a sample answer in this thread. You said: ${text}`)],
+      ...this.tool(key, this.nextId("tool"), "read_notes", "this chat", 80, 300),
+      [360, () => this.say(key, `Here is a sample answer in this chat. You said: ${text}`)],
       [460, () => this.endTurn(key, "done")],
     ]);
   }

@@ -1,6 +1,6 @@
 // A session opened in a collapsed folder opens the folder (folders.ts `revealFolder`), so its row is there when the person
 // looks at the Code page. This ran in the list's own effect, and the list is drawn only on the Code page: a session
-// opened from Recent, from Needs you's Look first, with ⌘⇧] or as a new terminal starts has its terminal in view and no
+// opened from Recent, from Needs you's Look, with ⌘⇧] or as a new terminal starts has its terminal in view and no
 // list drawn, so its folder stayed shut. It is watched here instead, from the two stores the open session and its row
 // live in, and started once with the shared sessions store (sessions.ts `getSessions`).
 import type { Store } from "../state/store";

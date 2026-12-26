@@ -1,19 +1,16 @@
 // Home's rules, kept apart from its markup so they can be tested without a page, as menu.ts and team.ts are. Home is
-// one box to say what needs doing, with who gets it named in the box (docs/design/team-first, step 3), a few of the asks
-// waiting on the person, and who is working now. Everything here reads what the store already holds, so nothing on Home is
-// a made-up number.
+// one box to say what needs doing, with who gets it named in the box (docs/design/team-first, step 3), what waits for the
+// person, and who is at work now. Everything here reads what the store already holds, so nothing on Home is a made-up number.
 import type { FacePick } from "@manut/faces";
 import { t, type Key } from "../i18n";
 import type { AgentBox, Bot } from "../lib/protocol";
 import type { CharacterProfile } from "../runtime/characters";
-import type { AgentId } from "../sessions/agents";
-import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, type Chat, type ClarifyItem, type OutFile } from "../state/store";
-import { riskOf } from "../chat/cards/risk";
-import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
-import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
 import type { JobRow } from "../runtime/mission";
-import type { JobsRead } from "./jobList";
-import { asksOf, memberStatus, runningJobOf } from "./team";
+import type { AgentId } from "../sessions/agents";
+import { askText, type Actions, type ApprovalItem, type BoxChange, type ClarifyItem, type OutFile } from "../state/store";
+import { isTeamAsk, kindText } from "../chat/cards/teamAsk";
+import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
+import { maskCommand, maskSecrets, revealHidden } from "../lib/secrets";
 
 /** The key Home's box keeps its words under, as a chat's box keeps its own under the chat's key (app/drafts.ts). It is also what
  *  a draft put aside from Home's box is marked as written in (app/stash.ts `from`), so Drafts puts it back here. */
@@ -205,34 +202,6 @@ export function isPhotoReadApproval(item: ApprovalItem): boolean {
   );
 }
 
-/** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more
- *  than Home does: one that offers Allow once (the choice Approve sends) and names its exact action (the command), with
- *  no plan to read, no folder it runs in, no risk warning, no subagent asking, and a command its card shows with no note
- *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
- *  settled on its card, after Look first.
- *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
-export function canApproveHere(item: ApprovalItem | ClarifyItem): item is ApprovalItem {
-  return (
-    item.kind === "approval" &&
-    !isPhotoReadApproval(item) &&
-    item.choices.includes("once") &&
-    item.command.trim() !== "" &&
-    !item.plan &&
-    !item.cwd &&
-    !item.subagent &&
-    riskOf(item.command).length === 0 &&
-    plainCommand(item)
-  );
-}
-
-/** Whether an approval's card shows its command with no note: not one shown as it is because it may hold a key, nor one
- *  that holds characters that do not show (item 121). */
-function plainCommand(item: ApprovalItem): boolean {
-  if (item.whole) return revealHidden(item.command) === item.command;
-  const shown = showCommand(item.command);
-  return !shown.unmasked && !shown.hidden;
-}
-
 /** An ask in the words of its chat card: an approval's title (or the card's own words for an untitled one, or for one
  *  that starts on a plan) over the exact action it names, and whether that action must be shown whole (a browser write's
  *  sentence, never cut or scrolled away, as its card shows it); a question as asked, or an interview's count and first
@@ -272,71 +241,28 @@ export function actClass(action: string, whole?: boolean): string {
   return ["act", whole ? "whole" : "", isQuote(action, whole) ? "quote" : ""].filter(Boolean).join(" ");
 }
 
-/** How many open asks Home lists; the rest are a press away on Needs you. Three two-line rows fit, as they did in the
- *  sidebar's old Needs-you list. */
-const HOME_ASKS = 3;
-
-/** An ask as Home lists it: still open, or settled here. */
-export interface HomeAsk extends Ask {
-  settled: boolean;
-}
-
-/** The asks Home lists under Needs you: the `n` newest open ones, and the ones approved here since Home opened, each
- *  in its place by when it was asked, newest first. An ask approved here stays as its settled line instead of
- *  jumping out of the list; one that is open again (its approval was not taken) is listed once, open. */
-export function homeAsks(open: readonly Ask[], settled: readonly Ask[], n = HOME_ASKS): HomeAsk[] {
-  const key = (a: Ask) => `${a.bot}\n${a.item.id}`;
-  const isOpen = new Set(open.map(key));
-  const newest = [...open].sort((a, b) => b.ts - a.ts).slice(0, n);
-  const rows = [...newest.map((a) => ({ ...a, settled: false })), ...settled.filter((a) => !isOpen.has(key(a))).map((a) => ({ ...a, settled: true }))];
-  // The sort is stable, so asks of the same moment keep the order above.
-  return rows.sort((a, b) => b.ts - a.ts);
-}
-
-/** An ask Home approved: the chat it was asked in and its card's id. */
-export interface DoneHere {
-  bot: string;
-  id: string;
-}
-
-/** The asks approved from Home that the store now shows settled, read from the chats they were asked in, each once. One
- *  that is gone, one that was not taken after all and anything that is not an approval are left out. */
-export function settledAsks(chats: Readonly<Record<string, Pick<Chat, "items">>>, done: readonly DoneHere[]): Ask[] {
-  const out: Ask[] = [];
-  const seen = new Set<string>();
-  for (const { bot, id } of done) {
-    const key = `${bot}\n${id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const it = chats[bot]?.items.find((i) => i.id === id);
-    if (it?.kind === "approval" && it.resolved) out.push({ bot, item: it, ts: it.ts });
+/** An ask in the few words Home's list has for it (item 382c): what is asked, and how its words go out where the ask says. An ask of a team
+ *  member, or one that is somebody's words, goes by its card's title, so that no part of a message stands in the list to be taken for all of
+ *  it; anything else goes by what the side menu says of it, a coding agent's with the command it wants to run. Keys are masked: nothing is
+ *  answered here. */
+export function askInShort(item: ApprovalItem | ClarifyItem): { readonly title: string; readonly how: string } {
+  if (item.kind === "approval") {
+    // a plan's command, when it has one, says less than that work is about to start on it, and a photo read says what it is for
+    if (item.plan || isPhotoReadApproval(item)) return { title: maskSecrets(askLines(item).title), how: "" };
+    if (isTeamAsk(item) || isQuote(item.command, item.whole)) {
+      const [title, how] = [item.title, item.how ?? ""].map((words) => revealHidden(maskSecrets(words)).trim());
+      // the live service gives most of its asks no title: how it goes out says it then, else what kind of act it is
+      return title ? { title, how } : { title: how || kindText(item) || t("card.approvalNeeded"), how: "" };
+    }
   }
-  return out;
+  return { title: maskSecrets(askText(item)), how: "" };
 }
 
-/** A member at work, as Working now lists it. */
-export interface Working {
-  name: string;
-  displayName: string;
-  description: string;
-  /** what the running turn says it is doing ("Drafting the post"), or the title of the job that runs; "" when neither says it */
-  status: string;
-  /** when that turn started (ms), or null */
-  since: number | null;
-}
-
-/** The listed members who are working, by the Team page's own rule (team.ts `memberStatus`): a member whose ask waits in the
- *  workspace shown (`shop`) is under Needs you instead, and one the runtime cannot reach is not working. Each with what its
- *  running turn says and when the turn started, when its main chat has one, else the title of the job of theirs that runs. `jobs` are
- *  the runtime's and `read` is how the read of them stands, so Home, My team and the side menu name the same members (item 381a). */
-export function workingMembers(listed: readonly Bot[], chats: Readonly<Record<string, Chat>>, asks: readonly Ask[], shop: string | null, jobs: readonly JobRow[] = [], read: JobsRead = "ready"): Working[] {
-  return listed.flatMap((b) => {
-    const theirs = read === "ready" ? jobs.filter((j) => j.bot === b.name) : [];
-    if (memberStatus(b, chats[b.name], asksOf(asks, b.name, shop).length, theirs, read) !== "working") return [];
-    const turn = chats[b.name]?.turn ?? null;
-    return [{ name: b.name, displayName: b.display_name, description: b.description, status: turn?.status || runningJobOf(theirs)?.title || "", since: turn?.startedAt ?? null }];
-  });
-}
+/** The jobs that Home's Recent work lists: not one that runs, which is under At work now, nor one that waits for the person, which is under
+ *  Needs you, so nothing stands on the page twice. A person who only helps in the workspace (`helping`) is not told who is at work there, so
+ *  their list keeps every job the runtime shows them. */
+export const recentWork = (jobs: readonly JobRow[], helping: boolean): readonly JobRow[] =>
+  helping ? jobs : jobs.filter((j) => j.stage !== "working" && j.stage !== "proposed");
 
 /** How long a turn has run: "38s", "3m", "2h". */
 export function elapsed(since: number, nowMs: number): string {

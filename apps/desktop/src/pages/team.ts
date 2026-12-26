@@ -4,7 +4,7 @@
 // reach. My team, the side menu, Home and the faces all read it here, so a member never has two statuses at once.
 import type { Bot } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
-import { chatTarget, type Ask, type Chat } from "../state/store";
+import { chatTarget, folderKey, selectAsks, type AppState, type Ask, type Chat, type Turn } from "../state/store";
 import type { JobsRead } from "./jobList";
 import { failedJobOf } from "./memberWhy";
 
@@ -38,6 +38,36 @@ export function memberStatus(
   if (bot.running || chat?.turn || (!bot.is_default && runningJobOf(known))) return "working";
   if (chat?.lastTurn?.outcome === "error" || failedJobOf(known) !== null) return "stuck";
   return read === "loading" ? "checking" : read === "failed" ? "unread" : "idle";
+}
+
+/** Where a member's turn runs. */
+export interface TurnAt {
+  /** the chat's key: the member's main chat, or one they were asked one thing in (`fold:<member>:<thread>`) */
+  readonly chat: string;
+  /** null where only the runtime's list says that the chat runs, since it was not read yet */
+  readonly turn: Turn | null;
+}
+
+type Chats = Pick<AppState, "chats"> & Partial<Pick<AppState, "threads">>;
+
+/** The turn a member is at, the one that started last when several run; null when none does. What the runtime says of a member (`running`)
+ *  is about their main chat alone, and since item 382b each thing asked of a member from Home has a chat of its own, so without this one who
+ *  works there would be called free. A chat that was not read yet goes by the runtime's list, as its own row in the side menu does
+ *  (threads/ThreadTree.tsx `rowStatus`), but for the live service's tasks: Manut's list holds every member's, and those nobody has taken up. */
+export function turnOf(s: Chats, member: string): TurnAt | null {
+  const own = folderKey(member, "");
+  let at: { chat: string; turn: Turn } | null = null;
+  for (const [chat, { turn }] of Object.entries(s.chats))
+    if (turn && (chat === member || chat.startsWith(own)) && (at === null || turn.startedAt > at.turn.startedAt)) at = { chat, turn };
+  if (at) return at;
+  const listed = s.threads?.[member]?.find((r) => r.running && r.kind !== "task" && !s.chats[folderKey(member, r.thread)]);
+  return listed ? { chat: folderKey(member, listed.thread), turn: null } : null;
+}
+
+/** A member's status from what the store holds: what the rows, the faces and the list behind @ all show of them. */
+export function statusIn(s: Chats & Pick<AppState, "shops">, bot: Bot, jobs?: readonly Pick<JobRow, "stage" | "at" | "older">[], read?: JobsRead): MemberStatus {
+  const asks = asksOf(selectAsks(s), bot.name, s.shops.current);
+  return memberStatus({ ...bot, running: bot.running || turnOf(s, bot.name) !== null }, s.chats[bot.name], asks.length, jobs, read);
 }
 
 /** The newest of a member's jobs that runs, whose title says what they do while their turn says nothing; undefined when none runs. One that

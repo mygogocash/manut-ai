@@ -4571,7 +4571,7 @@ Without a personal status line, the override contains hooks only and reserves no
   grey. A finished turn not opened yet uses the sessions store's own unread mark, title weight 600 and the lane's
   finished-time line. Looking clears that finish mark; a new turn puts it behind. A permission wait stays until a
   later hook changes state, even if the terminal is opened. No terminal completion claims tests passed.
-- Needs you lists a waiting terminal, and its menu count includes it. Look first opens that terminal. It sends no
+- Needs you lists a waiting terminal, and its menu count includes it. Look opens that terminal. It sends no
   input, chooses no permission, and settles no approval. Answer in the CLI's own prompt. Kit's terminal dial (item 30)
   is unchanged. A restart or exit clears page state; a new run never reads an older run's file.
 

@@ -1,5 +1,5 @@
 // Which window holds a lane or a terminal, for the places that move the person to it (item 163l, docs/second-window.md "Focus, keys, menus
-// and closing"): Needs you, Home's Look first, the ask key, a notification's click, a row in a list, the palette, a terminal link. A lane
+// and closing"): Needs you, Home's Look, the ask key, a notification's click, a row in a list, the palette, a terminal link. A lane
 // or a terminal has one interactive display, so asking to be taken to one that is shown in the second window brings that window forward
 // and does not move main, and a lane main shows is taken to as it always was.
 //

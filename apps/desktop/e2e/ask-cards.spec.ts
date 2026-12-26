@@ -66,9 +66,10 @@ interface Look {
   height: number;
 }
 
-/** Each button of `root` as it is drawn, with what it is filled with: null for a quiet one. A filled one's words are that fill's own. */
-const looks = (root: Locator): Promise<Look[]> =>
-  root.locator("button").evaluateAll((bs) => {
+/** Each button of `root` as it is drawn, with what it is filled with: null for a quiet one. A filled one's words are that fill's own. `what` is
+ *  where its look is, when that is not the button itself. */
+const looks = (root: Locator, what = "button"): Promise<Look[]> =>
+  root.locator(what).evaluateAll((bs) => {
     const of = (token: string) => {
       const probe = document.body.appendChild(document.createElement("span"));
       probe.style.color = `var(${token})`;
@@ -343,9 +344,9 @@ for (const theme of THEMES) {
     await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeFocused();
   });
 
-  test(`${theme}: Home's Needs you is the board's compact rows, Approve the one black button where Home may settle the ask`, async ({ page }) => {
+  test(`${theme}: Home's Needs you is quiet rows with one button each, and no yes to give there`, async ({ page }) => {
     await open(page, theme);
-    // a plain command Home may approve, and a risky one it may not (its card in the chat is the one place for that)
+    // a plain command and a risky one: neither is answered from a list (item 382c), only on its card
     await mock("mock.emit", {
       events: [
         { event: "turn.start", bot: "omh-tui" },
@@ -356,15 +357,15 @@ for (const theme of THEMES) {
     await page.getByTestId("menu-new").click();
     const rows = page.getByTestId("home-need");
     await expect(rows).toHaveCount(2);
-    const plain = rows.filter({ hasText: "git status --short" });
-    const risky = rows.filter({ hasText: "rm -rf build/" });
-    expect((await looks(plain)).map((l) => [l.text, l.fill])).toEqual([
-      ["Approve", "black"],
-      ["Look first", null],
-    ]);
-    expect((await looks(risky)).map((l) => [l.text, l.fill])).toEqual([["Look first", null]]);
-    for (const l of [...(await looks(plain)), ...(await looks(risky))]) expect(l.height).toBeGreaterThanOrEqual(34);
-    expect(await plain.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    for (const command of ["git status --short", "rm -rf build/"]) {
+      const row = rows.filter({ hasText: command });
+      await expect(row.getByRole("button"), command).toHaveText(["Look"]);
+      // what looks like a button is drawn inside the one that takes the whole row
+      const drawn = await looks(row, ".btn");
+      expect(drawn.map((l) => [l.text, l.fill]), command).toEqual([["Look", null]]);
+      expect(drawn[0]!.height, command).toBeGreaterThanOrEqual(34);
+      expect(await row.evaluate((el) => el.getBoundingClientRect().height), command).toBeGreaterThanOrEqual(44);
+    }
     await shot(page.getByTestId("home-needs"), theme, "home-needs");
   });
 

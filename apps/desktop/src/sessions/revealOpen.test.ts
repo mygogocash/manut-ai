@@ -1,6 +1,6 @@
 // Opening a session reveals its folder in the Code page's list (folders.ts `revealFolder`: a collapsed folder opens). The
 // reveal used to run in the list's own effect, and the list is drawn only on the Code page, so a session opened from
-// anywhere else (a Recent thread, Needs you's Look first, ⌘⇧], a new terminal) left its folder collapsed, and the Code
+// anywhere else (a Recent thread, Needs you's Look, ⌘⇧], a new terminal) left its folder collapsed, and the Code
 // page then listed nothing of the session in view. It now runs wherever the app is, from the two stores.
 import { describe, expect, it } from "vitest";
 import { createStore, getStore, type BridgeLike } from "../state/store";
