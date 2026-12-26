@@ -56,7 +56,8 @@ describe("the one way round approvals (item 302)", () => {
     expect(timeline).toMatch(/const regenerateAnswer = [^]*?onRegenerate\?\.\(r\.text\);/);
     expect(timeline).toContain("onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined}");
     const store = readFileSync(new URL("../../state/createStore.ts", import.meta.url), "utf8");
-    expect(store).toContain("send: (text, how) => sendIn(state.selectedBot, text, how),");
+    // the typed message's send is that `sendIn` and nothing more; what became of the message is for a sender who is not in the chat (item 382b)
+    expect(store).toMatch(/\n {4}async send\(text, how\) \{\n {6}await sendIn\(state\.selectedBot, text, how\);\n {4}\},\n/);
     const away = store.slice(store.indexOf("async sendAway("), store.indexOf("setReplyTo(chip, bot) {"));
     expect(away).toContain("sendIn(bot, text, undefined, false)");
     expect(away).not.toMatch(/guardedSend|bridge|approv\w*\(/);

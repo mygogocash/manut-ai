@@ -598,7 +598,7 @@ describe("a new thread made across a workspace switch (item 375)", () => {
 
   it("puts the picks the runtime set on the new thread's box when no switch comes", async () => {
     const { store } = await shownA();
-    await expect(store.actions.newThreadWith("kami", "hello", false, { shop: "a", choice: { model: "m2" } })).resolves.toBe("t1");
+    await expect(store.actions.newThreadWith("kami", "hello", false, { shop: "a", choice: { model: "m2" } })).resolves.toEqual({ thread: "t1", refused: null });
     expect(store.getState().agentBox[threadKey("kami", "t1")]).toMatchObject({ model: "m2" });
   });
 
@@ -648,7 +648,7 @@ describe("a new thread made across a workspace switch (item 375)", () => {
     const making = store.actions.newThreadWith("kami", "hello", false, { shop: "a" });
     await tick();
     held.open();
-    await expect(making).resolves.toBe("t1");
+    await expect(making).resolves.toEqual({ thread: "t1", refused: null });
     expect(held.calls).toHaveLength(1);
     expect(w.writes).toEqual([
       ["thread.create", "a"],
@@ -680,7 +680,7 @@ describe("a new thread made across a workspace switch (item 375)", () => {
     await sent.arrived;
     await store.actions.switchShop("b");
     sent.open();
-    await expect(making).resolves.toBe("t1");
+    await expect(making).resolves.toEqual({ thread: "t1", refused: null });
     expect(w.writes).toEqual([
       ["thread.create", "a"],
       ["agent.set", "a"],
@@ -692,7 +692,7 @@ describe("a new thread made across a workspace switch (item 375)", () => {
   it("says a refused pick in the thread when no switch comes", async () => {
     const { w, store } = await shownA();
     w.hold("agent.set", true).open();
-    await expect(store.actions.newThreadWith("kami", "hello", false, { shop: "a", choice: { model: "m2" } })).resolves.toBe("t1");
+    await expect(store.actions.newThreadWith("kami", "hello", false, { shop: "a", choice: { model: "m2" } })).resolves.toEqual({ thread: "t1", refused: null });
     expect((store.getState().chats[threadKey("kami", "t1")]?.items ?? []).filter((i) => i.kind === "system")).toHaveLength(1);
   });
 });

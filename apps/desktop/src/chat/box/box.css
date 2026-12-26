@@ -20,6 +20,7 @@
    approval level reads "Asks first" on the amber-tinted ground while it asks first (.ask), and as a plain chip at any level
    that goes ahead (.set). A fill on hover and while open. */
 .composer-row .mp.bx-pick,
+.composer-row .ss-pick.bx-to,
 .composer-row .ss-pick.bx-approval {
   height: 28px;
   min-height: 28px;
@@ -40,6 +41,8 @@
 }
 .composer-row .mp.bx-pick:hover,
 .composer-row .mp.bx-pick.on,
+.composer-row .ss-pick.bx-to:not(.ro):hover,
+.composer-row .ss-pick.bx-to[aria-expanded="true"],
 .composer-row .ss-pick.bx-approval:not(:disabled):hover,
 .composer-row .ss-pick.bx-approval[aria-expanded="true"] {
   background: var(--hov);
@@ -48,6 +51,19 @@
 .composer-row .ss-pick.bx-approval:not(.set, .own):not(:disabled):hover,
 .composer-row .ss-pick.bx-approval:not(.set, .own)[aria-expanded="true"] {
   background: color-mix(in srgb, var(--warnbg) 80%, var(--aui-ink) 8%);
+}
+/* Who gets it, the first chip in Home's box (pages/WhoGets.tsx): a face before the words, so it starts nearer its left edge, and in a box
+   narrower than its chips it keeps its words longer than the model's name does. */
+.composer-row .ss-pick.bx-to {
+  max-width: 240px;
+  padding-left: 4px;
+  font-weight: 500;
+}
+.composer-row .ss-pick.bx-to > svg {
+  flex: none;
+}
+.composer-row .k-menu-wrap:has(> .bx-to) {
+  min-width: 0;
 }
 /* No connection (Composer `away`): typed words are kept, and Send waits; the chip says so in the same pill. */
 .bx-away {

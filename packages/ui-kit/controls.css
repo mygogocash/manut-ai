@@ -718,6 +718,52 @@ textarea.k-in {
 .k-mi[data-danger] {
   color: var(--aui-danger);
 }
+/* a menu that picks one of several: a name over a quiet line, and a tick at the end of the one picked */
+.k-mi:has(> .k-mi-two) {
+  min-height: 48px;
+}
+/* one that cannot be picked is greyed but for its line, which says why */
+.k-mi[aria-disabled="true"]:has(> .k-mi-two) {
+  opacity: 1;
+}
+.k-mi[aria-disabled="true"]:has(> .k-mi-two) > :not(.k-mi-two),
+.k-mi[aria-disabled="true"] > .k-mi-two > :first-child {
+  opacity: 0.45;
+}
+.k-mi-two {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.k-mi-two > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-mi-two > :first-child {
+  font-weight: 500;
+}
+.k-mi-line {
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+.k-mi-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+}
+.k-mi-tick > svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .k-mi > kbd {
   margin-left: auto;
   padding-left: 16px;

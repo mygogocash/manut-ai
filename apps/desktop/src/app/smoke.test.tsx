@@ -58,12 +58,12 @@ describe("the app on its default runtime", () => {
     expect(html).not.toContain('class="cnt"');
     expect(html).not.toContain('data-testid="home-needs"');
     expect(html).not.toContain('data-testid="home-working"');
-    // Home is the new chat: the greeting, and the strip on Chat (the owner, 3 Dec 2026); the demo team has Kit, so Make with Kit
-    // is offered beside it
+    // Home is the new chat: the greeting, and one box, whose first chip says Manut gets it unless changed (item 382b)
     expect(html).toContain('data-testid="page-home"');
     expect(html).toContain('data-testid="nc-greeting"');
-    expect(html).toMatch(/role="radio" aria-checked="true" class="ui-mode">Chat</);
-    expect(text).toContain("Make with Kit");
+    expect(html).toMatch(/<button type="button" class="ss-pick bx-to" title="Who gets this" aria-haspopup="menu" aria-expanded="false" data-testid="nc-to">/);
+    expect(text).toContain("To Manut");
+    expect(html).not.toContain('role="radiogroup"');
 
     // Buddy's greeting is in Buddy's chat, a press away: it says Buddy answers through the person's own coding agent, which
     // the chat's model line names (the stand-in Claude Code of a page outside the app here)

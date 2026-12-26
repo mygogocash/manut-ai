@@ -1,9 +1,10 @@
-// Kit on this Mac, for Home's Make on Connected (item 251f; docs/code-editor.md, "The owner's view of Kit's work", open question 3,
-// which the owner answered yes on 3 Dec 2026). Connected's team has no Kit, so Make was left out there. Where this Mac has a project
-// and a signed-in agent that the person chose on Code's first visit, Make is offered again and starts a lane here, on their own coding
-// plan and never the shop's AI budget. This file says when a Mac has them (`macKit`, pure) and reads what that rule needs from the
-// stores (`useMacKit`). It is kept apart from home.ts because it reaches the Code page (the agents its box offers), and the Code
-// page reaches home.ts back through the chat box, so home.ts holds only the rules that need none of it.
+// Kit on this Mac, for Home's box on Connected (item 251f; docs/code-editor.md, "The owner's view of Kit's work", open question 3,
+// which the owner answered yes on 3 Dec 2026). Connected's team has no Kit, so nobody there makes pages and tools. Where this Mac has
+// a project and a signed-in agent that the person chose on Code's first visit, the box's menu lists Kit all the same (item 382b), and
+// what is asked starts a lane here, on their own coding plan and never the shop's AI budget. This file says when a Mac has them
+// (`macKit`, pure) and reads what that rule needs from the stores (`useMacKit`). It is kept apart from home.ts because it reaches the
+// Code page (the agents its box offers), and the Code page reaches home.ts back through the chat box, so home.ts holds only the rules
+// that need none of it.
 import { useEffect } from "react";
 import { nextAgents } from "../code/NextStep";
 import { useCodePreferences } from "../code/codeVisitState";
@@ -34,11 +35,11 @@ export interface MacKitSources {
 }
 
 /**
- * The Kit this Mac has for Home's Make, or null. It has one while the team is listed, the project is chosen and has not been found
+ * The Kit this Mac has for Home's box, or null. It has one while the team is listed, the project is chosen and has not been found
  * gone, and the agent chosen is one the Code page's own box offers (installed, turned on, and one that asks before a tool runs) and
  * is signed in. Signed in means read as signed in, or an agent whose sign-in the app cannot read at all (it counts as signed in, as
  * the first visit's agent step and the + menu count it, which offer such an agent with no word against it); never "read as signed
- * out", and never "not read yet", so Make does not show for a moment and then go. The first visit keeps an agent that is signed out
+ * out", and never "not read yet", so Kit is not listed for a moment and then gone. The first visit keeps an agent that is signed out
  * as a preference all the same, which is why the sign-in is read again here, when the choice is used.
  *
  * The app looks nothing up on disk for its folder list (`folders.ts`), so "this Mac has the project" is that the choice is kept

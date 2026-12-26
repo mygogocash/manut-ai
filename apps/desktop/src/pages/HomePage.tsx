@@ -1,16 +1,16 @@
 // Home is the new-chat screen (item 324, the chat-first redesign the owner approved on 4 Dec 2026;
 // docs/design/redesign/flows/chat.md, "Start a new chat"): the page the menu's New chat row and ⌘N open, and the place the app
 // starts. One column: a greeting by the part of the day and the person's name (the page's h1), which runs on into one or two
-// sentences of what the team is doing and what needs the person (HomeNews.tsx, item 382a), the strip that picks between
-// talking (Chat) and making something (Make with Kit), the box, and three starter cards. Under them, only while there is
-// something to show: the drafts kept for later, the asks waiting on the person with Approve where Home may settle one, who is
-// working now, and recent work. Its rules are in home.ts; this file draws them.
+// sentences of what the team is doing and what needs the person (HomeNews.tsx, item 382a), one box, whose first chip says who
+// gets it (item 382b), and a few starters. Under them, only while there is something to show: the drafts kept for later, the asks
+// waiting on the person with Approve where Home may settle one, who is working now, and recent work. Its rules are in home.ts; this
+// file draws them.
 //
 // Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
 // names the model as a chat's does. The side menu has the ways to the other pages and the workspace's name; a person who helps
 // still reads whose shop they are in, under the greeting.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Banner, EmptyState, Segmented } from "@manut/ui-kit";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Banner, EmptyState } from "@manut/ui-kit";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
 import { bareText } from "../chat/box/carry";
@@ -35,9 +35,9 @@ import { HomeNews } from "./HomeNews";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { SessionFace } from "../sessions/SessionFace";
-import { lookOf } from "@manut/faces";
-import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
-import { Avatar, DrawnFace } from "../ui";
+import { can } from "../runtime";
+import { setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
+import { Avatar } from "../ui";
 import { useMacKit } from "./macKit";
 import { useJobList, type JobList } from "./jobList";
 import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
@@ -46,23 +46,20 @@ import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
 import {
   askLines,
-  askRoute,
   canApproveHere,
   elapsed,
-  FIRST_MODE,
   actClass,
   HOME_BOX,
   homeAsks,
-  kitOf,
-  MODE_WORDS,
-  modeLabel,
-  offeredModes,
+  recipientOf,
+  recipients,
   settledAsks,
   startedHere,
+  startersOf,
   type Started,
   workingMembers,
   type DoneHere,
-  type HomeMode,
+  type RecipientKey,
 } from "./home";
 import { Icon } from "../ui/icons";
 
@@ -115,18 +112,9 @@ export interface HomeViewProps {
   news?: ReactNode;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
-  /** Optional compact custom character selector pills rendered above the composer box. */
-  characterBar?: ReactNode;
   /** In-chat chip card directly under `hint` when the person skipped the setup's chip questions (item 329b). */
   firstRunAsk?: ReactNode;
-  mode: HomeMode;
-  /** the modes the team can take (home.ts `offeredModes`): the strip shows only when there is a choice */
-  modes: readonly HomeMode[];
-  onMode: (mode: HomeMode) => void;
-  /** Kit's name as the team calls Kit, for the strip's "Make with Kit" */
-  kit?: string;
-  /** The connection is down: a banner above the greeting says what waits, and Make, which needs the connection, is off with the
-   *  reason. The box still takes words (HomeBox.tsx). */
+  /** The connection is down: a banner above the greeting says what waits. The box still takes words, and its Send waits (HomeBox.tsx). */
   offline?: boolean;
   /** The server itself is answering with errors (account.md "Server trouble", item 237v): told apart from offline so the
    *  person knows the problem is on Manut AI's side and their team's work is safe. */
@@ -136,15 +124,16 @@ export interface HomeViewProps {
   /** Chat is switched off for this person: one sentence and who to ask, in place of the box (the flow's "No permission").
    *  No runtime says so yet, so the app never sets it; the screen is drawn for when one does. */
   chatOff?: { owner: string } | null;
-  /** The box (HomeBox.tsx): the chat's own box, with its words, files, model and Send, and the reason an ask did not go. */
+  /** The box (HomeBox.tsx): the chat's own box, with who gets it, its words, files, model and Send, and the reason an ask did not go. */
   box: ReactNode;
-  /** The last send that left the person here: one quiet line that says it went, and opens it. */
-  started?: { name: string; words: string; open: () => void } | null;
-  /** The starter cards (StarterCards.tsx): their words, "loading" while they are written, null when there are none. */
+  /** The last send that left the person here: one quiet line that says it went, and opens it. With `refused`, what went wrong, the line says
+   *  that the words did not go, and opens the chat they stand in. */
+  started?: { name: string; words: string; refused?: string; open: () => void } | null;
+  /** The starters (StarterCards.tsx): their words, "loading" while they are written, null when there are none. */
   starters: Starters;
-  /** a starter card was picked: its words go into the box, and nothing is sent until Send */
+  /** a starter was picked: its words go into the box, and nothing is sent until Send */
   onStarter: (words: string) => void;
-  /** The drafts kept for later (HomeDrafts.tsx), under the cards; it draws nothing while there are none. */
+  /** The drafts kept for later (HomeDrafts.tsx), under the starters; it draws nothing while there are none. */
   drafts?: ReactNode;
   asks: HomeAskRow[];
   /** every open ask, as the menu counts them */
@@ -166,16 +155,6 @@ function TickGlyph() {
 }
 
 export function HomeView(p: HomeViewProps) {
-  // the strip's segments, Make off with the reason while there is no connection or the server is having trouble
-  const options = useMemo(
-    () =>
-      p.modes.map((m) => ({
-        value: m,
-        label: modeLabel(m, p.kit ?? "Kit"),
-        ...(m === "make" && (p.offline || p.trouble) ? { disabled: true, why: p.trouble ? t("nc.troubleWait") : t("nc.needsNet") } : {}),
-      })),
-    [p.modes, p.kit, p.offline, p.trouble],
-  );
   return (
     <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
       <div className="mpage-body" data-arrive-body="home">
@@ -226,17 +205,18 @@ export function HomeView(p: HomeViewProps) {
               </div>
             ) : (
               <>
-                {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
-                {p.modes.length > 1 && (
-                  <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
-                )}
-                {p.characterBar}
-                {/* The chat's own box (item 248); its words say who takes the ask. */}
+                {/* The chat's own box (item 248); its first chip says who gets the ask (item 382b). */}
                 {p.box}
-                {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
+                {/* A send that left the person here says it went, once, and opens what it started (item 95). One that the runtime did not take
+                    says so in the chat's own words for it, with the reason first, since that is what is read. The words stand in the chat that
+                    Open shows, with Try again. */}
                 {p.started && (
-                  <p className="started mo-rise" role="status" data-testid="home-started">
-                    <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
+                  <p className={p.started.refused === undefined ? "started mo-rise" : "started err"} role={p.started.refused === undefined ? "status" : "alert"} data-testid="home-started">
+                    <span className="grow">
+                      {p.started.refused === undefined
+                        ? t("home.started", { name: p.started.name, words: p.started.words })
+                        : [t("ans.didntSend"), p.started.refused, p.started.words].join(" · ")}
+                    </span>
                     <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
                       {t("home.open")}
                     </button>
@@ -428,14 +408,25 @@ export function HomePage() {
   const listed = selectSidebarBots(s);
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
-  const kit = kitOf(names);
-  // Where the team has no Kit (Connected's), this Mac's own Kit may take Make instead: a lane here, in the project and with the
-  // agent chosen on Code's first visit (item 251f). A team's Kit is asked first, so Practice's Make is as it was.
+  const homeShopId = s.shops.current ?? "";
+  const homeChars = useCharacters(homeShopId);
+  const homeActiveChar = useActiveCharacter(homeShopId);
+  // Where the team has no Kit (Connected's), this Mac's own Kit may be asked instead: a lane here, in the project and with the agent
+  // chosen on Code's first visit (item 251f).
   const mac = useMacKit(names.length > 0);
-  const modes = offeredModes(kit, mac);
-  const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
-  // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
-  const mode = modes.includes(picked) ? picked : FIRST_MODE;
+  const everyone = recipients({ lead: s.bots.find((b) => b.name === home) ?? null, listed, characters: homeChars, mac, memberChats: can("memberChats") });
+  // Who was picked, in each workspace this visit has shown: another workspace has a team of its own, and its box keeps its own words, so
+  // whom they are for is kept with them. The next new chat starts with Manut, or with the character Manut still talks as.
+  const [picked, setPicked] = useState<Readonly<Record<string, RecipientKey | null>>>({});
+  const to = recipientOf(everyone, picked[homeShopId] ?? null, homeActiveChar?.id ?? null);
+  /** Manut and the characters share Manut's own chat, so picking one of them is what that chat goes by (runtime/characters.ts), here as in the side
+   *  menu. Anyone else is asked in a chat of their own, and Manut's stays as it is. */
+  const pickTo = (key: RecipientKey) => {
+    const character = key.startsWith("character:") ? key.slice("character:".length) : null;
+    const manuts = key === "manut" || character !== null;
+    if (manuts) setActiveCharacterId(homeShopId, character);
+    setPicked((cur) => ({ ...cur, [homeShopId]: manuts ? null : key }));
+  };
   // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went. The line is the
   // workspace's it was sent in (item 375): it is never drawn on another workspace's Home (`startedHere`), and a switch lets it go.
   const [started, setStarted] = useState<Started | null>(null);
@@ -445,50 +436,11 @@ export function HomePage() {
   }, [started, startedShown]);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
-  const homeShopId = s.shops.current ?? "";
-  const homeChars = useCharacters(homeShopId);
-  const homeActiveChar = useActiveCharacter(homeShopId);
-  const characterBar =
-    homeChars.length > 0 ? (
-      <div className="home-char-bar" data-testid="home-char-pill">
-        <button
-          type="button"
-          className="home-char-pill"
-          aria-pressed={!homeActiveChar}
-          onClick={() => setActiveCharacterId(homeShopId, null)}
-        >
-          <span>{t("char.selectorDefault")}</span>
-        </button>
-        {homeChars.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            className="home-char-pill"
-            aria-pressed={homeActiveChar?.id === c.id}
-            onClick={() => setActiveCharacterId(homeShopId, c.id)}
-          >
-            <DrawnFace look={lookOf(c.look)} size={16} label="" />
-            <span>{c.name}</span>
-          </button>
-        ))}
-        <button
-          type="button"
-          className="home-char-pill"
-          onClick={() => {
-            requestOpenStudio(homeActiveChar?.id ?? null);
-            s.openPage("team");
-          }}
-        >
-          <span>{t("char.new")}</span>
-        </button>
-      </div>
-    ) : undefined;
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
   const inFlight = useRef(new Set<string>());
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
-  const route = askRoute(mode, home, kit, mac);
   const jobList = useJobList();
   const jobs = jobList.jobs;
   const helped = helpedShop(s.shops);
@@ -510,12 +462,6 @@ export function HomePage() {
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
-  const charStarters = homeActiveChar?.soul.starterPrompts ?? [];
-  const starterList = hello
-    ? helloStarters(s.ui.shop)
-    : charStarters.length > 0
-      ? charStarters.slice(0, 3)
-      : MODE_WORDS[mode].starters.map((k) => t(k));
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -534,20 +480,14 @@ export function HomePage() {
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
       news={hello ? undefined : s.shops.switching !== null ? null : <HomeNews key={homeShopId} lead={home} list={jobList} helping={!!helped} />}
-      mode={mode}
-      modes={modes}
-      // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
-      // in the box, takes the focus there instead.
-      onMode={setPicked}
-      kit={kit ? nameOf(kit) : undefined}
       offline={offline}
       trouble={conn.trouble}
-      characterBar={characterBar}
       notifyPrompt={<HomeNotifyPrompt />}
       box={
         <HomeBox
-          mode={mode}
-          route={route}
+          to={to}
+          recipients={everyone}
+          onTo={pickTo}
           after={after}
           away={conn.away}
           onBegin={() => {
@@ -558,7 +498,8 @@ export function HomePage() {
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
           // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words), shop: getStore().getState().shops.current ?? null });
+            if (stay && sent.to !== "lane")
+              setStarted({ sent, name: to?.name ?? nameOf(sent.bot), words: firstWords(bareText(words) || words), shop: getStore().getState().shops.current ?? null });
           }}
         />
       }
@@ -566,15 +507,16 @@ export function HomePage() {
       drafts={<HomeDrafts s={s} nowMs={now} here={(e) => intoChat(getStore(), HOME_BOX, e)} />}
       started={
         startedShown && {
-          name: nameOf(startedShown.sent.bot),
+          name: startedShown.name,
           words: startedShown.words,
+          ...(startedShown.sent.refused === undefined ? {} : { refused: startedShown.sent.refused }),
           open: () => {
             const to = startedShown.sent;
             void (to.to === "thread" ? s.openThread(to.bot, to.thread) : s.selectBot(to.bot));
           },
         }
       }
-      starters={starterList}
+      starters={startersOf(to, { hello: hello ? helloStarters(s.ui.shop) : null, character: homeActiveChar?.soul.starterPrompts ?? [] })}
       // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}

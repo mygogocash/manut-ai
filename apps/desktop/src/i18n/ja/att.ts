@@ -20,6 +20,7 @@ export const att: Record<keyof typeof en, string> = {
   "att.maskNote": "Manut は画像と PDF をそのまま読みます。中に書かれたものは隠されません。",
   "att.cantRead": "このファイルを読み込めません",
   "att.stuck": "{name} を読み込めないため、メッセージは待機中です。外すと送信できます。",
+  "att.notHere": "ここでは {name} にファイルを渡せません。外すと送信できます。",
   "att.many": "{n} 個のファイル · {size}",
   "att.manyShow": "{n} 個のファイル、{size}。1 つずつ表示",
   "att.manyHide": "{n} 個のファイル、{size}。一覧を閉じる",

@@ -42,7 +42,7 @@ test("asks one question, then the chips, then says hello with two cards drawn fr
   await page.getByRole("checkbox", { name: "LINE" }).click();
   await shot(page, "about");
   await page.getByTestId("frun-next").click();
-  // Home, the first chat: Manut's hello and two cards
+  // Home, the first chat: Manut's hello and two starters
   await expect(page.getByTestId("nc-greeting")).toHaveText("Hi, I'm Manut. Where shall we start with Northlight Studio?");
   // which stands alone: the team's news comes with the usual greeting (item 382a)
   await expect(page.getByTestId("home-news")).toHaveCount(0);
@@ -51,7 +51,7 @@ test("asks one question, then the chips, then says hello with two cards drawn fr
   await expect(page.getByTestId("nc-starter").nth(1)).toHaveText("Plan this week's menu post");
   await expect(page.getByTestId("nc-hello-asks")).toHaveCount(0);
   await shot(page, "hello");
-  // a card puts its words in the box, unsent
+  // a starter puts its words in the box, unsent
   await page.getByTestId("nc-starter").nth(1).click();
   await expect(page.getByTestId("composer")).toHaveValue("Plan this week's menu post");
   // the setup does not come back, and the usual greeting does after a restart

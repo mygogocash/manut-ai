@@ -188,10 +188,12 @@ message in code lettering, and a main button that says Approve.
   when the team cannot be read, it does not say all is quiet. One thing is not as the canvas draws it: what is ready goes
   by its job's own title, in quotes, and not by its kind ("a picture"), which a job does not tell
   (`docs/decisions/382a-team-sentence.md`).
-- **382b. One box.** Chat and Make go (`pages/home.ts:22`). A small chooser says who gets it, Manut unless changed.
-  Choosing Kit is what Make did (`askRoute`, `pages/home.ts:105`), on both of its roads: Kit on the team, or, where the
-  team has no Kit, Kit on this Mac with the coding agent the person chose (`MacKit`, `pages/home.ts:81`). Test:
-  connected to a team without Kit, choosing Kit still starts work on this Mac.
+- **382b. One box.** Built on 26 Dec. Chat and Make are gone, and so is the row of characters: a chip in the box says who
+  gets it, Manut unless changed (`pages/WhoGets.tsx`, `recipients` in `pages/home.ts`). Choosing Kit is what Make did, on
+  both of its roads: Kit on the team, or, where the team has no Kit, Kit on this Mac with the coding agent the person
+  chose (`MacKit`). Test: connected to a team without Kit, choosing Kit still starts work on this Mac. Two things are not
+  as the canvas draws them. Manut's line says "Ask anything", and the starters carry no faces, because Manut does not hand
+  work out yet; both change with 383c (`docs/decisions/382b-one-box.md`).
 - **382c. Needs you, then At work now,** under the box: a row for each thing that waits and for each member at work,
   with what they are doing this moment and Watch. Home's own Approve goes: today it takes a yes while part of a long
   reply is still out of sight, in a box that scrolls (`pages/HomePage.tsx:451`, `pages/home.css:353`). A row opens the
@@ -309,8 +311,8 @@ These are on the canvas to show how a yes would look. No step above adds them, a
 
 | Earlier decision | Where | What the design does |
 | --- | --- | --- |
-| Home's modes are Chat and Make (the owner, 3 Dec) | `docs/decisions/2026-12-03-home-chat-make.md` | One box; choose Kit to make something |
-| A plain ask goes to Manut's one long chat (3 Dec) | the same file | Each request is a chat of its own, kept in Recents |
+| Home's modes are Chat and Make (the owner, 3 Dec), picked in a strip over the box (4 Dec) | `docs/decisions/2026-12-03-home-chat-make.md`, `docs/design/redesign/flows/chat.md`, `docs/decisions/324-redesign-chat.md` | One box; choose Kit to make something |
+| A plain ask goes to Manut's one long chat (3 Dec) | `docs/decisions/2026-12-03-home-chat-make.md` | Each request is a chat of its own, kept in Recents |
 | Under the brand mark, the greeting asks "What can I help with?" (4 Dec) | `docs/design/redesign/flows/chat.md`, `docs/decisions/324-redesign-chat.md` | The mark and the question go, and the team's news runs on after the greeting |
 | Home has tabs for Chat, Jobs, Results and Code, and a card with the last chat (22 Dec) | `docs/decisions/ux-1150-thai-home-chat.md` | Both go. The side menu has those ways, and Recents has the last chats |
 | Each ask is answered on its own, and two are never merged (4 Dec) | `docs/design/redesign/flows/approvals.md:37`, `:126` | One yes for up to three replies prepared together for different customers, each shown whole and settled by itself (383d). For the same customer, and for everything else, the rule stands |
