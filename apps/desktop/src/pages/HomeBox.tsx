@@ -6,13 +6,14 @@
 // (chat/box/promptLog.ts), and sending.
 //
 // What is Home's own. Where a message goes is who gets it (item 382b, home.ts `recipients`), whom the first chip in the bar names and
-// changes (WhoGets.tsx): Manut's main chat unless changed, and a new chat for any other member. Enter does what Settings says (open the
-// chat it started, or stay here) and Cmd+Enter the other (chat/box/keys.ts `staysHome`); the box tells which key sent. A chat that does not
-// exist yet, under a member whose box the runtime lists, has its model, effort and approval level picked in the box before it exists: those
-// picks are held here, for that member alone, and go with the first message (the store's `newThreadWith` sets them before that message
-// goes). Words left unsent when the person leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from
-// an empty box. A workspace's box keeps its own words while another workspace is shown (item 361, app/draftScope.ts): switching back finds
-// them where they were left.
+// changes (WhoGets.tsx): Manut unless changed. Each thing asked starts a chat of its own (item 383c4b), Manut's too but on a gateway of
+// one's own, where it goes to his main chat. Enter does what Settings says (open the chat it started, or stay here) and Cmd+Enter the other
+// (chat/box/keys.ts `staysHome`); the box tells which key sent. A chat that does not exist yet, with a member whose box the runtime lists
+// (Manut's, in Practice), goes on with the AI picked for them, so one picked here is set in their main chat, which it goes on from. How much
+// is asked before anything acts does not go on: a level picked here is held for the next chat with that member, in the workspace shown,
+// and goes with its first message (the store's `newThreadWith` sets it before that message goes). Words left unsent when the person leaves
+// Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box. A workspace's box keeps its own
+// words while another workspace is shown (item 361, app/draftScope.ts): switching back finds them where they were left.
 //
 // Kit on this Mac (item 251f): where the team has no Kit to ask, Kit may be asked as a lane here instead (`route.to === "lane"`).
 // That send is the Code page's own start (`startNextLane`) and reaches nothing of the team's, so the box shows no member's
@@ -27,7 +28,7 @@ import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
-import { shopOf } from "../app/draftScope";
+import { shopOf, useDraftGen } from "../app/draftScope";
 import type { Away } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
@@ -36,7 +37,7 @@ import { getStore, useStore, type BoxChange, type OutFile } from "../state/store
 import { folderName } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { startNextLane } from "../code/NextStep";
-import { HOME_BOX, liveChoice, newChatBox, sendAsk, type Recipient, type RecipientKey, type Sent } from "./home";
+import { HOME_BOX, liveLevel, newChatBox, sendAsk, type Recipient, type RecipientKey, type Sent } from "./home";
 import { WhoGets } from "./WhoGets";
 
 export interface HomeBoxProps {
@@ -66,6 +67,10 @@ let mountedBoxes = 0;
  *  and drops it, so two boxes never both answer a close for the one draft (CodeRabbit, 6 Dec 2026, on #506). */
 let retained: (() => void) | null = null;
 
+/** Pending approval pick held for a chat not made yet, keyed by workspace and member. */
+type HeldPick = { readonly level: string; readonly token: object };
+const heldKey = (shop: string, bot: string) => `${shop}\u0000${bot}`;
+
 export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const route = to?.route ?? null;
@@ -79,11 +84,17 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   // Buddy's box (the model, its effort and the approval level), read from its main chat; none for a member whose chat answers
   // through no coding agent of the person's (Kit), which shows no controls here as its own chat shows none
   const box = useAgentBox(team);
-  // a new thread has no choices of its own yet: its box is what the agent lists with the picks made here, which are the member's they were
-  // made for: an approval level picked for one member is never given to the next
+  // a chat not made yet has no box of its own, so the level picked for it waits here, keyed by workspace and member: a yes to one chat
+  // with one member of one workspace's team, never given to another and never lost when another workspace or member picks its own
   const fresh = route?.to === "thread";
-  const [picked, setPicked] = useState<{ bot: string | null; change: BoxChange }>({ bot: null, change: {} });
-  const picks = picked.bot === team ? picked.change : {};
+  const here = s.shops.current ?? "";
+  const [held, setHeld] = useState<Readonly<Record<string, HeldPick>>>({});
+  const signOutGen = useDraftGen();
+  // A deliberate sign-out clears every workspace's pending approval pick so the next signed-in person starts fresh.
+  useEffect(() => setHeld({}), [signOutGen]);
+  const pickKey = team ? heldKey(here, team) : null;
+  const pick = pickKey ? held[pickKey] : undefined;
+  const level = pick?.level;
   const [sendError, setSendError] = useState<string | null>(null);
   // a send is on its way: its words are going, not left, so leaving Home meanwhile keeps nothing of them as a draft
   const going = useRef(false);
@@ -176,8 +187,9 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
     // The store reports a failed request only through lastError: clear it, then look after the call, as the model picker does.
     store.dispatch({ type: "error", message: null });
     try {
-      // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
-      const choice = fresh && box ? liveChoice(box, picks) : undefined;
+      // the level picked for a chat not made yet goes with its first message, checked again against what the agent lists now
+      const approval = fresh && box ? liveLevel(box, level) : undefined;
+      const choice = approval === undefined ? undefined : { approval };
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
       const gone = await sendAsk(s, route, sent, stay, { files, choice, shop, mayGive: typed }, (p) => startNextLane(getSessions(), p));
       if (!gone) {
@@ -191,8 +203,14 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       // and not the one shown by now (item 361). A write of the draft made here instead, which the box cannot tell from another's, would
       // leave a box that opened again showing the words that went.
       settle?.();
-      // the picks that went with it, and none made since, which are for the next chat
-      setPicked((cur) => (cur === picked ? { bot: null, change: {} } : cur));
+      // let go only of the pick used by this chat, keeping any newer pick for the next one and every other workspace's or member's
+      if (pickKey && pick) {
+        setHeld((cur) => {
+          if (cur[pickKey] !== pick) return cur;
+          const { [pickKey]: _used, ...rest } = cur;
+          return rest;
+        });
+      }
       // A switch since Send was pressed (item 375): the send went in the workspace the box was opened in, and what it started is that
       // workspace's, so this Home neither says where it went nor offers to open it. The words went all the same, and are settled above.
       const moved = shop !== undefined && (store.getState().shops.switching !== null || shopOf(shop) !== shopOf());
@@ -210,7 +228,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
   useEffect(() => onNewChat(toField), []);
 
   const bot: Bot = { name: HOME_BOX, display_name: who, is_default: false, model: "", provider: "", description: "", status: "online", running: false };
-  const shown = box && fresh ? newChatBox(box, picks) : box;
+  const shown = box && fresh ? newChatBox(box, level) : box;
   // Buddy's controls: how much it asks stands beside who gets it, and which AI answers beside Send
   const controls = shown &&
     team && {
@@ -218,11 +236,15 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
       box: shown,
       // the box sits high on the page: its menus open below it, where a chat's open above its box
       side: "bottom" as const,
-      // for a chat not made yet the pick is kept here; for Buddy's main chat it is set there, as in the chat itself
+      // For a chat not made yet the level is held here, and the AI is set in the main chat that it goes on from (the file's head). For the
+      // main chat itself both are set there, as in the chat.
       onChoose: fresh
-        ? async (change: BoxChange) => {
-            setPicked((cur) => ({ bot: team, change: { ...(cur.bot === team ? cur.change : {}), ...change } }));
-            return null;
+        ? async ({ approval, ...ai }: BoxChange) => {
+            if (approval !== undefined) {
+              const k = heldKey(here, team);
+              setHeld((cur) => ({ ...cur, [k]: { level: approval, token: {} } }));
+            }
+            return Object.keys(ai).length ? s.setAgentBox(ai, team) : null;
           }
         : undefined,
     };

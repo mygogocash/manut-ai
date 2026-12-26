@@ -188,13 +188,13 @@ export function HomePage() {
   // Where the team has no Kit (Connected's), this Mac's own Kit may be asked instead: a lane here, in the project and with the agent
   // chosen on Code's first visit (item 251f).
   const mac = useMacKit(names.length > 0);
-  const everyone = recipients({ lead: s.bots.find((b) => b.name === home) ?? null, listed, characters: homeChars, mac, memberChats: can("memberChats") });
+  const everyone = recipients({ lead: s.bots.find((b) => b.name === home) ?? null, listed, characters: homeChars, mac, memberChats: can("memberChats"), ownChats: can("threadFiles") });
   // Who was picked, in each workspace this visit has shown: another workspace has a team of its own, and its box keeps its own words, so
   // whom they are for is kept with them. The next new chat starts with Manut, or with the character Manut still talks as.
   const [picked, setPicked] = useState<Readonly<Record<string, RecipientKey | null>>>({});
   const to = recipientOf(everyone, picked[homeShopId] ?? null, homeActiveChar?.id ?? null);
-  /** Manut and the characters share Manut's own chat, so picking one of them is what that chat goes by (runtime/characters.ts), here as in the side
-   *  menu. Anyone else is asked in a chat of their own, and Manut's stays as it is. */
+  /** Whom Manut talks as is one thing for the whole workspace, in every chat with him (runtime/characters.ts), so picking Manut or a character
+   *  changes that, here as in the side menu. Picking anyone else leaves it as it is. */
   const pickTo = (key: RecipientKey) => {
     const character = key.startsWith("character:") ? key.slice("character:".length) : null;
     const manuts = key === "manut" || character !== null;

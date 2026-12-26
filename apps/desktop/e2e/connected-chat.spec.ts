@@ -7,6 +7,7 @@
 // Item 383c3c: words typed in any of Manut's boxes are read as a request for the team first (`POST /v1/chat/jobs`, where the API has that on),
 // and the line that says who has the work comes under them. A message with anything the box brought in beside them is not.
 // Item 383c4a: a chat of Manut's own has what his main chat has: the character he talks as, the team's AI and a picture with a message.
+// Item 383c4b: each thing asked of him on Home opens such a chat, made by its first message, and the main chat is not told of it.
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -14,13 +15,13 @@
 // for good): Cancel keeps it and settles no, Remove settles yes and sends `POST /v1/chat/threads/remove` once with exactly `{ id, approval }` and the owner's
 // session, a refusal is said in the question and leaves the row. And a conversation of 120 messages opens with the newest 50 and
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
-// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,own,own-character,own-narrow,thread,remove-menu,remove,remove-refused,older}.png
-import { expect, test, type Page } from "@playwright/test";
+// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,home-chat,own,own-character,own-narrow,thread,remove-menu,remove,remove-refused,older}.png
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inLanguage, LANGS, type Lang } from "./home-news";
-import { homeAsk, openChat, openHistory } from "./start";
+import { homeAsk, openChat, openHistory, ownChatOpen } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -386,26 +387,23 @@ test("a request typed to Manut goes to a member, whose line comes under it; what
 
 test("a request may be typed in any of Manut's boxes: on Home with either key, after ./chat, and in the chat that opened (item 383c3c)", async ({ page }) => {
   await openWithRequests(page);
-  // staying on Home: the words go to the main chat, and Open shows them there
+  // staying on Home: the words open a chat of their own (item 383c4b), and Open shows it
   await homeAsk(page).fill("Write a post about umbrellas");
   await homeAsk(page).press("ControlOrMeta+Enter");
   await expect(page.getByTestId("home-started")).toContainText("Sent to Manut: Write a post about umbrellas");
   if (SHOTS) await page.waitForTimeout(500);
   await shot(page, "given-home");
   await page.getByTestId("home-started-open").click();
-  await expect(page.getByTestId("given-to")).toHaveCount(1);
+  await expect.poll(() => read(page)).toEqual(["Write a post about umbrellas", "Manut gave this to Pim"]);
   // going to the chat with what was typed
   await page.getByTestId("menu-new").click();
   await homeAsk(page).fill("Write a post about boots");
   await homeAsk(page).press("Enter");
-  await expect(page.getByTestId("given-to")).toHaveCount(2);
-  expect(await read(page)).toEqual(["Write a post about umbrellas", "Manut gave this to Pim", "Write a post about boots", "Manut gave this to Pim"]);
-  // a chat of its own, from the chat's box
+  await expect.poll(() => read(page)).toEqual(["Write a post about boots", "Manut gave this to Pim"]);
+  // another chat of its own, from the chat's box
   await page.getByTestId("composer").fill("./chat Write a post about scarves");
   await page.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("thread-chat")).toBeVisible();
-  await expect(page.getByTestId("given-to")).toHaveCount(1);
-  expect(await read(page)).toEqual(["Write a post about scarves", "Manut gave this to Pim"]);
+  await expect.poll(() => read(page)).toEqual(["Write a post about scarves", "Manut gave this to Pim"]);
   // and from the box of the chat that opened
   await page.getByTestId("composer").fill("Write a post about gloves");
   await page.getByTestId("composer").press("Enter");
@@ -423,15 +421,15 @@ test("a request may be typed in any of Manut's boxes: on Home with either key, a
   const asked = await requests(page);
   expect(asked.map((r) => [r.words, r.thread])).toEqual([
     ["Write a post about umbrellas", undefined],
-    ["Write a post about boots", CHAT_ID],
+    ["Write a post about boots", undefined],
     ["Write a post about scarves", undefined],
-    ["Write a post about gloves", `${CHAT_ID}-2`],
-    ["How were sales today?", `${CHAT_ID}-2`],
+    ["Write a post about gloves", `${CHAT_ID}-3`],
+    ["How were sales today?", `${CHAT_ID}-3`],
     ["Write a post about hats", undefined],
   ]);
   expect(await messages(page)).toEqual([
-    { thread: `${CHAT_ID}-2`, text: "How were sales today?", press: asked[4].requestId },
-    { thread: `${CHAT_ID}-2`, text: "How were sales today?" },
+    { thread: `${CHAT_ID}-3`, text: "How were sales today?", press: asked[4].requestId },
+    { thread: `${CHAT_ID}-3`, text: "How were sales today?" },
   ]);
 });
 
@@ -470,14 +468,65 @@ test("what a box brings in beside the typed words is never read as a request, in
   });
   await homeAsk(page).fill("Is this right?");
   await homeAsk(page).press("Enter");
-  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+  await expect(page.getByTestId("bubble-user")).toContainText("Is this right?");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
 
   expect((await requests(page)).map((r) => r.words)).toEqual(["Write a post about umbrellas", "Write a post about scarves"]);
   expect(await messages(page)).toEqual([
     { thread: CHAT_ID, text: "> Write a post about umbrellas\n\nWho did this?" },
     { thread: `${CHAT_ID}-2`, text: "> Write a post about scarves\n\nAnd this?" },
-    { thread: CHAT_ID, text: "> Write a post about boots\nNote: Ton said so\n\nIs this right?" },
+    { text: "> Write a post about boots\nNote: Ton said so\n\nIs this right?" },
   ]);
+});
+
+test("each thing asked of Manut on Home is a chat of its own: named in Recents, open with the keyboard in its box, kept by the service from its first message, and none of them in his main chat (item 383c4b)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  /** How a row is drawn, once a change of its colour is over. */
+  const look = (row: Locator) =>
+    row.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined)));
+      const { backgroundColor, fontWeight } = getComputedStyle(el);
+      return { backgroundColor, fontWeight };
+    });
+  const lit = await look(page.getByTestId("menu-new"));
+  const open = page.locator('[data-testid="menu-recent"][aria-current="page"]');
+  const asks = ["How were sales today?", "Which of these sold best this week?"];
+  for (const words of asks) {
+    await homeAsk(page).fill(words);
+    await homeAsk(page).press("Enter");
+    const chat = await ownChatOpen(page, words);
+    await expect(chat.getByTestId("bubble-user")).toContainText(words);
+    await expect(chat.getByTestId("bubble-bot")).toHaveCount(1);
+    await expect(open).toHaveText(words);
+    await expect(page.getByTestId("composer")).toBeFocused();
+    if (words === asks[1]) {
+      // its row looks as the row of an open page does, and no other row does, with the mouse on none of them
+      await page.mouse.move(640, 500);
+      expect(await look(open)).toEqual(lit);
+      expect(await look(page.getByTestId("menu-recent").filter({ hasText: asks[0] }))).not.toEqual(lit);
+      if (SHOTS) await page.waitForTimeout(500);
+      await shot(page, "home-chat");
+      // what is typed next goes to the chat that is open
+      await page.getByTestId("composer").fill("And last week?");
+      await page.getByTestId("composer").press("Enter");
+      await expect(chat.getByTestId("bubble-bot")).toHaveCount(2);
+    }
+    await page.getByTestId("menu-new").click();
+    await expect(open).toHaveCount(0);
+  }
+  expect(await messages(page)).toEqual([{ text: asks[0] }, { text: asks[1] }, { thread: `${CHAT_ID}-2`, text: "And last week?" }]);
+
+  // his main chat holds none of it, and is one press away
+  await page.getByTestId("menu-manut").click();
+  await expect(page.getByTestId("header")).toBeVisible();
+  await expect(page.getByTestId("composer")).toBeFocused();
+  await expect(page.getByTestId("bubble-user")).toHaveCount(0);
+  // a chat is where it was left
+  await page.getByTestId("sidebar").getByTestId("menu-recent").filter({ hasText: asks[0] }).click();
+  await ownChatOpen(page, asks[0]);
+  await expect.poll(() => read(page)).toEqual([asks[0], expect.stringContaining("Sales were ฿4,250 from 12 orders today.")]);
 });
 
 /** Makes a character of the workspace and presses their row in the side menu: Manut's main chat opens, and he talks as them from then on. */

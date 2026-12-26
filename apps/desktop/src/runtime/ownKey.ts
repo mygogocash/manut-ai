@@ -589,6 +589,10 @@ export class ChoosingBuddy implements BuddyMind {
   set(key: string, choice: BuddyChoice): AgentBox {
     return this.road.set(key, choice);
   }
+  /** The agent's own picks, on whichever road the chat starts: the agent may be the one that answers in it later. */
+  begin(key: string, like: string): void {
+    this.agent.begin?.(key, like);
+  }
   onBox(fn: () => void): () => void {
     this.boxListeners.add(fn);
     return () => this.boxListeners.delete(fn);

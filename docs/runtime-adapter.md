@@ -68,8 +68,10 @@ technical, that in Practice the shop is a sample one, and the facts the team may
 `~/.manut/buddy/prompts` so no page text becomes an argument. It runs in `~/.manut/buddy/chat`, an empty folder of its own,
 never in a project. Buddy's chats are their own list in the shell (`buddy_start`, `buddy_input`, `buddy_close`,
 `buddy_close_all`, `buddy_file_save`): the page sends only a message, Stop, an answer and the chat box's three choices (below),
-and a coding session's reset never stops one. Each conversation has its own process, at most two at once; a conversation that
-comes back starts a new one that is first told what was said.
+and a coding session's reset never stops one. Each conversation has its own process: once `LIVE` (two) are open, a new
+start closes the idle one used longest ago, except while every open process is answering, when another process still
+starts and more than two run for a while (`spare()` in `src/runtime/mock/buddy.ts`); a conversation that comes back
+starts a new one that is first told what was said.
 
 The chat box (item 80): Buddy's box, in its main chat and each thread, is the coding chat's box (`src/chat/box/`), in two rows as
 the design canvas draws its ask box: the text, then a + for Add context, the model with its effort, the approval level and Send.
@@ -77,9 +79,10 @@ the design canvas draws its ask box: the text, then a + for Add context, the mod
 - **Model and effort.** What the person's Claude Code itself listed (`session.models`, `session.efforts`), never a list of ours.
   Before Claude Code has started once since the app opened there is none, and the button names the agent; after, the button
   names the model the chat picked, else the one Claude Code says it runs. Each conversation keeps its own choice
-  (`AgentBuddy.box` and `set` in `src/runtime/mock/buddy.ts`, read through the runtime's `agent.box` and `agent.set`). A running
-  agent takes a choice at once; a new process is set to it before the conversation's next message, the model once that process
-  has listed its models.
+  (`AgentBuddy.box` and `set` in `src/runtime/mock/buddy.ts`, read through the runtime's `agent.box` and `agent.set`). A new one
+  starts with the model and the effort picked in Manut's main chat (`begin`, item 383c4b), and never with that chat's approval
+  level. A running agent takes a choice at once; a new process is set to it before the conversation's next message, the model once
+  that process has listed its models.
 - **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there), Plan
   (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole),
   and, since item 356 on item 355's rules (`docs/decisions/356-buddy-auto-bypass.md`), Auto (`auto`: Claude Code runs the tool
@@ -221,7 +224,8 @@ this Mac, whose work goes to no runtime (item 382b).
 `threadFiles` says whether a file may go with a message in a chat of its own (item 383c4a). `chat.attach` names no chat. Connected
 answers with an id for the message to name, and Practice with a line for the message to carry, so with either the file goes with the
 message it was picked for, whichever chat that is. A gateway keeps the file for the main chat's next message instead, so there a chat of
-its own offers none.
+its own offers none, and what is typed to Manut on Home goes to his main chat, since Home's box takes files. With the other two each
+thing asked there is a chat of its own (item 383c4b).
 
 While anyone is connected the shop is read again every minute, and a list asked for more than 15 seconds after the
 last read is read again first. What changed between two reads becomes the events the store already follows: a new
@@ -740,13 +744,13 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
 - **A message.** Buddy's main chat, and each conversation, sends one message at a time to `POST /v1/chat/messages`: exactly `{ text }`
   when it makes a new conversation, `{ thread, text }` after, trimmed, with the owner session of the shop the chat is of. Buddy's main
   chat is the shop the switcher showed when the chat was opened (`chat.open`), whichever it shows by the time the person presses Send;
-  a chat sent to without being opened (Home's ask box) is the shop shown. A conversation is the shop it was made or listed for. The
-  main chat's first message makes a conversation, which is then listed with the others (`thread.added`), and its next messages go to it
-  until the chat is opened again (a restart, a switch of shop, a reconnect), when the next message starts another: the chat the person
-  sees then holds none of the earlier one, which stays in the list. Two messages sent at once go one after the other, so a message
-  sent while the first is making a conversation goes to that conversation, never to a second new one. A message sent while the chat is
-  still opening (its `chat.open` waits for the shop's read) belongs to the chat being opened: the opening keeps the conversation it made
-  (item 102l-3, which found the race).
+  a chat sent to without being opened is the shop shown. A conversation is the shop it was made or listed for, and Home's ask box makes
+  one for each thing asked (`thread.create`, then its first message; item 383c4b). The main chat's first message makes a conversation,
+  which is then listed with the others (`thread.added`), and its next messages go to it until the chat is opened again (a restart, a
+  switch of shop, a reconnect), when the next message starts another: the chat the person sees then holds none of the earlier one,
+  which stays in the list. Two messages sent at once go one after the other, so a message sent while the first is making a conversation
+  goes to that conversation, never to a second new one. A message sent while the chat is still opening (its `chat.open` waits for the
+  shop's read) belongs to the chat being opened: the opening keeps the conversation it made (item 102l-3, which found the race).
 - **An answer that comes late** (item 383c3b) is shown only while the shop its message was sent in is the one shown, and in the main chat
   only while that is still the same chat. The main chat starts empty once its shop is shown again, so there only the conversation is told
   (`thread.added`), and the list has the answer. After a sign-out nothing of it is shown or remembered, and a message that waited behind

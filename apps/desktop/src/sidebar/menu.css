@@ -241,8 +241,13 @@
 }
 .sb .rec:hover,
 .sb .rec:focus-visible,
+.sb .rec[aria-current="page"],
 .sb .rec-li.menu-open > .rec {
   background: var(--hov);
+}
+/* The chat that is open, as the row of the page open is. */
+.sb .rec[aria-current="page"] {
+  font-weight: 500;
 }
 /* The title, cut with an ellipsis (its whole in the row's tooltip), leaving room on the right for the dot or "···". */
 .sb .rec .rec-t {

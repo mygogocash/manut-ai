@@ -10,10 +10,12 @@
 // the agent. Nothing here answers an ask.
 //
 // One agent process per conversation (Buddy's main chat, or one of its threads), kept for that conversation's next
-// message, and at most `LIVE` at once: a new one closes the idle one used longest ago. A conversation whose process was
-// closed starts a new one, which is handed what was said before so it can go on.
+// message. Once `LIVE` processes are open, a new start closes the idle one used longest ago; a process that is answering
+// is never closed for another (`spare()`), so more than `LIVE` can run concurrently while they answer. A conversation
+// whose process was closed starts a new one, which is handed what was said before so it can go on.
 //
-// The chat box's choices (item 80): each conversation keeps its own model, effort and approval level (`box`, `set`).
+// The chat box's choices (item 80): each conversation keeps its own model, effort and approval level (`box`, `set`). A thread
+// starts with the model and the effort picked in Buddy's main chat, and always asks first (`begin`, item 383c4b).
 // The models and efforts are the ones the agent itself listed (any of Buddy's processes: the same agent, account and
 // settings list the same), never a list of ours; the approval levels are `BUDDY_MODES`. A choice reaches a running
 // process at once, and a process that starts later is set to it before the conversation's next message goes. The shell
@@ -216,6 +218,9 @@ export interface BuddyMind {
   box(key: string): AgentBox;
   /** A choice in conversation `key`'s box. Throws for anything the agent did not offer. */
   set(key: string, choice: BuddyChoice): AgentBox;
+  /** Conversation `key` has just been made: it goes on with the model and the effort picked in `like`, and with no more of it (`AgentBuddy`).
+   *  Missing where the box has nothing to pick. */
+  begin?(key: string, like: string): void;
   /** `fn` runs whenever a box may have changed (a choice, or what the agent listed or runs). */
   onBox(fn: () => void): () => void;
   /** The commands and skills the agent listed (its `session.commands`), for the `/` menu. */
@@ -528,6 +533,14 @@ export class AgentBuddy implements BuddyMind {
     if (chat && !chat.dead) void this.apply(key, chat, choice);
     this.changed();
     return this.box(key);
+  }
+
+  /** A chat of its own goes on with the AI picked in `like`, Manut's main chat (item 383c4b): Home makes one for each thing asked, and an AI
+   *  picked for Manut would have to be picked again in every one of them. The approval level stays behind, since it is a yes to one
+   *  conversation: a new one asks first. From here on what is picked in either is that one's alone. */
+  begin(key: string, like: string): void {
+    const { model, effort } = this.picks.get(like) ?? {};
+    this.choose(key, { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) });
   }
 
   /** Conversation `key`'s process `chat` went (closed, ended or refused). A process started in Bypass takes the conversation's

@@ -4,10 +4,11 @@
 // (when the person turned it on) under it, then the days, and the chats put away as Done for now last, small and quiet. Snoozed
 // chats are away until their time and archived ones are in History's Archive, which ⌘K opens.
 //
-// A row is the chat's title, cut with an ellipsis and whole in its tooltip. A blue live dot says a member is working in it now, an
-// amber one that it waits for the person; each dot has its word for a screen reader, since colour is never the only signal. On
-// hover or keyboard focus the row fills and its "···" takes the dot's place, opening the row's menu (RowMenu.tsx). ⌘⌫ on a focused
-// row that can be deleted opens the one removal question, as Delete… in its menu does.
+// A row is the chat's title, cut with an ellipsis and whole in its tooltip, and the row of the chat that is open is lit as a
+// page's row is. A blue live dot says a member is working in it now, an amber one that it waits for the person; each dot has its
+// word for a screen reader, since colour is never the only signal. On hover or keyboard focus the row fills and its "···" takes
+// the dot's place, opening the row's menu (RowMenu.tsx). ⌘⌫ on a focused row that can be deleted opens the one removal question,
+// as Delete… in its menu does.
 //
 // Hundreds of chats are drawn fifty at a time: the list draws more when its end scrolls into view, and a "Show more" button at the
 // end does the same for the keyboard, handing the focus to the first chat it draws. The chats put away as Done for now are in the
@@ -47,6 +48,8 @@ export interface RecentItem {
   ts?: number;
   /** The row's key for its menu (rows.ts); a row without one has no menu. */
   rowKey?: string;
+  /** It is the chat open in the main column: its row is lit as a page's is (item 383c4b). */
+  current?: boolean;
   /** Its turn runs: the live dot, and Snooze also offers "Until it finishes" (item 94). */
   working?: boolean;
   /** It waits for the person: the amber dot. */
@@ -341,6 +344,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
             type="button"
             className="rec"
             title={item.title}
+            aria-current={item.current ? "page" : undefined}
             onClick={(e) => select.click(e, item.rowKey, item.open)}
             onKeyDown={onKeyDown}
             // the drag that copies the chat into a box is also, from a pinned row, the one that moves it among the pinned

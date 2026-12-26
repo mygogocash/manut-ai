@@ -10,7 +10,7 @@ import {
   askInShort,
   askLines,
   elapsed,
-  liveChoice,
+  liveLevel,
   type MacKit,
   newChatBox,
   type Recipient,
@@ -64,9 +64,9 @@ const TON = member("ton", "Ton", "Invoices");
 const KIT = member("kit", "Kit", "Engineer");
 const LUNA = { id: "luna", name: "Luna", role: "Social posts", look: { colour: "lilac", accessory: "none" } } as const;
 
-/** Who can be asked on Home, for a team that takes a message for every member, as Practice does. */
+/** Who can be asked on Home, for a team that takes a message for every member, each in a chat of its own, as Practice does. */
 const askable = (over: Partial<Parameters<typeof recipients>[0]> = {}) =>
-  recipients({ lead: MANUT, listed: [MANUT, NAM, TON, KIT], characters: [], mac: null, memberChats: true, ...over });
+  recipients({ lead: MANUT, listed: [MANUT, NAM, TON, KIT], characters: [], mac: null, memberChats: true, ownChats: true, ...over });
 const keys = (list: readonly Recipient[]) => list.map((r) => r.key);
 
 describe("who can get what is typed on Home (item 382b)", () => {
@@ -75,9 +75,8 @@ describe("who can get what is typed on Home (item 382b)", () => {
   it("is Manut, then each member in the team's own order: their name, what they do, and where words for them go", () => {
     setLang("en");
     expect(askable()).toEqual([
-      // a question and a job reach one place, Manut's main chat, where Manut answers or hands the work on
-      { key: "manut", name: "Manut", line: "Ask anything", face: { bot: "buddy" }, route: { to: "main", bot: "buddy" } },
-      // anyone else gets a chat of its own
+      // whoever it is for, each thing asked is a chat of its own (item 383c4b)
+      { key: "manut", name: "Manut", line: "Ask anything", face: { bot: "buddy" }, route: { to: "thread", bot: "buddy" } },
       { key: "member:nam", name: "Nam", line: "Customer messages", face: { bot: "nam" }, route: { to: "thread", bot: "nam" } },
       { key: "member:ton", name: "Ton", line: "Invoices", face: { bot: "ton" }, route: { to: "thread", bot: "ton" } },
       { key: "member:kit", name: "Kit", line: "Engineer", face: { bot: "kit" }, route: { to: "thread", bot: "kit" } },
@@ -86,6 +85,19 @@ describe("who can get what is typed on Home (item 382b)", () => {
 
   it("is Manut alone where a message goes to nobody else, as on Connected", () => {
     expect(keys(askable({ memberChats: false }))).toEqual(["manut"]);
+  });
+
+  // Item 383c4b: the box offers a file with the words, so what is asked goes only where both are taken.
+  it("keeps Manut's words, and a character's, for his main chat where a chat of its own takes no file, as on a gateway of one's own", () => {
+    const list = askable({ ownChats: false, characters: [LUNA] });
+    const route = (key: RecipientKey) => list.find((r) => r.key === key)!.route;
+    expect(route("manut")).toEqual({ to: "main", bot: "buddy" });
+    expect(route("character:luna")).toEqual({ to: "main", bot: "buddy" });
+    // a member's, which was always a chat of its own, is left as it was
+    expect(route("member:nam")).toEqual({ to: "thread", bot: "nam" });
+    // nothing else of the list goes by it
+    const words = (all: readonly Recipient[]) => all.map(({ route: _to, ...rest }) => rest);
+    expect(words(list)).toEqual(words(askable({ characters: [LUNA] })));
   });
 
   it("names Manut first when the team's list leaves Manut out, and nobody while the team is not known", () => {
@@ -109,9 +121,9 @@ describe("who can get what is typed on Home (item 382b)", () => {
     expect(keys(askable({ mac: MAC, memberChats: false }))).toEqual(["manut", "mac"]);
   });
 
-  it("has each character Manut can talk as, whose words go to Manut's own chat", () => {
+  it("has each character Manut can talk as, whose words go to a chat with Manut", () => {
     const list = askable({ characters: [LUNA], memberChats: false });
-    expect(list.at(-1)).toEqual({ key: "character:luna", name: "Luna", line: "Social posts", face: { look: LUNA.look }, route: { to: "main", bot: "buddy" } });
+    expect(list.at(-1)).toEqual({ key: "character:luna", name: "Luna", line: "Social posts", face: { look: LUNA.look }, route: { to: "thread", bot: "buddy" } });
     expect(keys(askable({ characters: [LUNA] }))).toEqual(["manut", "member:nam", "member:ton", "member:kit", "character:luna"]);
   });
 
@@ -308,11 +320,10 @@ describe("a send whose message the runtime does not take (item 382b)", () => {
   });
 });
 
-// The model, effort and approval level picked in Home's box for a chat that does not exist yet (item 248): a member's, whose box the
-// runtime lists. In Practice only Manut has such a box, and Manut's words go to the main chat, so these rules are pinned here, apart from
-// the box, and `newThreadWith` setting them before the first message is pinned in runtime/mock/buddy.test.ts.
-describe("the picks Home holds for a chat it has not made yet", () => {
-  /** A box as the agent lists it: two models, two effort levels and Buddy's two approval levels, with the main chat's own picks. */
+// What Home's box shows of a chat that does not exist yet (items 248 and 383c4b): Manut's in Practice, the one member whose box a runtime
+// lists. That a new chat then starts so is runtime/mock/buddy.test.ts's.
+describe("the box of a chat Home has not made yet", () => {
+  /** A box as the agent lists it: two models, two effort levels and two approval levels, with the main chat's own picks. */
   const BOX: AgentBox = {
     agent: "claude",
     label: "Claude Code",
@@ -324,23 +335,33 @@ describe("the picks Home holds for a chat it has not made yet", () => {
     running: "Opus 5.5",
     efforts: ["low", "high"],
     effort: "high",
+    effortPicked: true,
     approvals: ["default", "plan"],
     approval: "plan",
   };
 
-  it("keeps only what the agent still lists, each pick judged alone, so a stale pick is never sent with the first message", () => {
-    expect(liveChoice(BOX, { model: "opus", effort: "low", approval: "plan" })).toEqual({ model: "opus", effort: "low", approval: "plan" });
-    expect(liveChoice(BOX, { model: "opus-9", effort: "ultra", approval: "bypassPermissions" })).toEqual({});
-    expect(liveChoice(BOX, { model: "gone", effort: "high" })).toEqual({ effort: "high" });
-    // a pick never made stays unmade
-    expect(liveChoice(BOX, {})).toEqual({});
+  it("has the model and the effort picked for Manut, as his main chat has them, and nothing of what that chat runs", () => {
+    expect(newChatBox(BOX, undefined)).toMatchObject({ label: "Claude Code", model: "opus", effort: "high", effortPicked: true, running: "" });
+    // with none picked, the agent's own: what the main chat happens to run is no pick
+    const { effortPicked: _picked, ...unpicked } = BOX;
+    expect(newChatBox({ ...unpicked, model: "" }, undefined)).toMatchObject({ model: "", running: "", effort: "" });
+    expect(newChatBox({ ...unpicked, model: "" }, undefined)).not.toHaveProperty("effortPicked");
   });
 
-  it("shows the chat as it will start: the agent's own model and effort, its first approval level, the live picks over them and nothing of the main chat's own", () => {
-    expect(newChatBox(BOX, {})).toMatchObject({ label: "Claude Code", model: "", running: "", effort: "", approval: "default" });
-    expect(newChatBox(BOX, { model: "opus", effort: "low", approval: "plan" })).toMatchObject({ model: "opus", running: "", effort: "low", approval: "plan" });
-    // a pick the agent no longer lists is not shown as if it would be set
-    expect(newChatBox(BOX, { model: "gone", approval: "bypassPermissions" })).toMatchObject({ model: "", approval: "default" });
+  it("asks first unless a level is picked for this very chat, whatever the main chat's is", () => {
+    expect(newChatBox(BOX, undefined).approval).toBe("default");
+    expect(newChatBox({ ...BOX, approval: "default" }, "plan").approval).toBe("plan");
+    // a level the agent no longer lists is not shown as if it would be set
+    expect(newChatBox(BOX, "bypassPermissions").approval).toBe("default");
+    // and an agent with no levels has none to say
+    expect(newChatBox({ ...BOX, approvals: [] }, undefined).approval).toBe("");
+  });
+
+  it("sends the level with the first message only while the agent lists it, so a stale one is never sent", () => {
+    expect(liveLevel(BOX, "plan")).toBe("plan");
+    expect(liveLevel(BOX, "bypassPermissions")).toBeUndefined();
+    // one never picked stays unpicked
+    expect(liveLevel(BOX, undefined)).toBeUndefined();
   });
 });
 
@@ -462,19 +483,44 @@ describe("sending from the ask box, on the demo runtime", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-  /** Where Home sends words for `key`, of the team this store lists. */
-  const routeTo = (store: Awaited<ReturnType<typeof demoStore>>, key: RecipientKey) => {
+  /** Where Home sends words for `key`, of the team this store lists; `ownChats`: whether a chat of its own takes a file. */
+  const routeTo = (store: Awaited<ReturnType<typeof demoStore>>, key: RecipientKey, ownChats = true) => {
     const bots = store.getState().bots;
-    const list = recipients({ lead: bots.find((b) => b.is_default) ?? null, listed: bots, characters: [], mac: MAC, memberChats: true });
+    const list = recipients({ lead: bots.find((b) => b.is_default) ?? null, listed: bots, characters: [], mac: MAC, memberChats: true, ownChats });
     return list.find((r) => r.key === key)!.route;
   };
+  type Items = ReturnType<Awaited<ReturnType<typeof demoStore>>["getState"]>["chats"][string]["items"];
+  const saidIn = (items: Items | undefined) => (items ?? []).filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
 
-  it("sends Manut a question or a job in the main chat, and starts no thread of its own", async () => {
+  it("starts a chat of its own for each thing asked of Manut, named by its words, and none of it is in his main chat (item 383c4b)", async () => {
+    vi.useFakeTimers();
+    const store = await demoStore();
+    store.actions.openPage("home");
+    const before = saidIn(store.getState().chats.buddy?.items);
+    const asks = ["Explain yesterday’s sales", "Reply to waiting customers"];
+    const threads: string[] = [];
+    for (const words of asks) {
+      const sent = await sendAsk(store.actions, routeTo(store, "manut"), words);
+      expect(sent).toEqual({ to: "thread", bot: "buddy", thread: expect.any(String) });
+      const { thread } = sent as { thread: string };
+      threads.push(thread);
+      // the chat is open, on those words alone
+      const s = store.getState();
+      expect(s.ui).toMatchObject({ view: "chat", thread });
+      expect(s.selectedBot).toBe("buddy");
+      expect(saidIn(s.chats[threadKey("buddy", thread)].items)).toEqual([words]);
+      expect(s.threads.buddy.find((r) => r.thread === thread)?.title).toBe(words);
+    }
+    expect(new Set(threads).size).toBe(2);
+    expect(saidIn(store.getState().chats.buddy?.items)).toEqual(before);
+  });
+
+  it("sends Manut a question or a job in the main chat where a chat of its own takes no file, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
     const threadsBefore = store.getState().threads.buddy?.length ?? 0;
-    const chat = routeTo(store, "manut");
+    const chat = routeTo(store, "manut", false);
     expect(await sendAsk(store.actions, chat, "Explain yesterday’s sales")).toEqual({ to: "main", bot: "buddy" });
     expect(await sendAsk(store.actions, chat, "Reply to waiting customers")).toEqual({ to: "main", bot: "buddy" });
     const s = store.getState();
@@ -512,12 +558,25 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a client portal page"]);
   });
 
-  it("Cmd+Enter (stay): sends to Manut's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): starts Manut's chat with the words and leaves Home open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");
     const before = store.getState().selectedBot;
-    expect(await sendAsk(store.actions, routeTo(store, "manut"), "Reply to waiting customers", true)).toEqual({ to: "main", bot: "buddy" });
+    const sent = await sendAsk(store.actions, routeTo(store, "manut"), "Reply to waiting customers", true);
+    expect(sent).toEqual({ to: "thread", bot: "buddy", thread: expect.any(String) });
+    const s = store.getState();
+    expect(s.ui).toMatchObject({ view: "home", thread: null });
+    expect(s.selectedBot).toBe(before);
+    expect(saidIn(s.chats[threadKey("buddy", (sent as { thread: string }).thread)].items)).toEqual(["Reply to waiting customers"]);
+  });
+
+  it("Cmd+Enter (stay): sends to Manut's main chat once where that is where his words go, and Home stays open", async () => {
+    vi.useFakeTimers();
+    const store = await demoStore();
+    store.actions.openPage("home");
+    const before = store.getState().selectedBot;
+    expect(await sendAsk(store.actions, routeTo(store, "manut", false), "Reply to waiting customers", true)).toEqual({ to: "main", bot: "buddy" });
     const s = store.getState();
     expect(s.ui.view).toBe("home");
     expect(s.selectedBot).toBe(before);
