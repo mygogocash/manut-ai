@@ -1,11 +1,12 @@
-/// What an owner asks for in Manut's chat, read into one job the team can do (item 383a; docs/pilot-api.md, "A job asked for in
-/// the chat"). It is the first half of Manut giving out work: this route says which job the words ask for and whose it is, and
-/// it starts nothing. Starting the job is item 383b's.
+/// What an owner asks for in Manut's chat, read into one job the team can do and started (items 383a and 383b; docs/pilot-api.md,
+/// "A job asked for in the chat"). This is how Manut gives out work: this route says which job the words ask for and whose it is,
+/// and starts it on a task of its own.
 ///
 /// `POST /v1/chat/jobs` with exactly `{ requestId, expectedShop, words }`, from the workspace's owner alone: one `requestId` for
-/// each press of Send, the workspace the person was in, and their words. It answers `{ job: { kind, member, customer? } }`, or
-/// `{ unclear }` with why it could not tell, and with what the reading cost. Its own switch (`chatJobs`) is off by default and
-/// needs the chat's (`buddyChat`) on too.
+/// each press of Send, the workspace the person was in, and their words. It answers once the job has started, with
+/// `{ job: { kind, member, customer? }, taskId }`, while the member goes on working (job-run-object.ts); or with `{ unclear }` and
+/// why it could not tell which job; or with a refusal. Its own switch (`chatJobs`) is off by default, and it needs the chat's
+/// (`buddyChat`) and the team's cloud work (`officeCloud`) on too.
 ///
 /// What keeps the model from deciding anything:
 ///
@@ -13,30 +14,47 @@
 ///   customer who writes "refund me" cannot start a job by being in the inbox. If the owner pastes such a message in, it can
 ///   become one of the jobs below at most, and each of those only reads and prepares.
 /// - Its answer is one of nine short ones, five jobs and four reasons, or it is no answer (`readJobAnswer`). No text of its own
-///   goes on to a person, to a member or into a record: a job is about the owner's own words.
+///   goes on to a person, to a member or into a record: a job is about the owner's own words, and keeps them as its goal.
 /// - The one thing it may point at is the name of the customer a reply is for, which must stand in the owner's words. Which
 ///   customer that is, is decided here, from the messages the workspace holds (`messageToAnswer`): exactly one, or it asks.
 ///
-/// One press is read once. The meter claims the `requestId` with the hold (model-meter.ts, `already_sent`) for the rest of that
-/// Bangkok month and a day at least, and a failed call keeps its claim, so a second delivery never pays or answers twice, and
-/// trying again is a new press.
+/// What keeps a job from starting that should not: once the model has answered, everything the start rests on is looked at again,
+/// that the person is still the owner, the switches, the consent, and Pause everyone, a member paused alone or off the team
+/// (`heldFor`); and the run looks at the same itself before its first step, as every run does (workers.ts). A press that is held
+/// is not kept for later: the person is told why, and presses again.
+///
+/// One press starts one job at most, however often it is delivered. The meter claims the `requestId` with the hold
+/// (model-meter.ts, `already_sent`) for the rest of that Bangkok month and a day at least, and a failed call keeps its claim, so a
+/// second delivery never pays or reads twice. The job's task is named by the press (`jobTaskId`) and made only once, so it could
+/// not make another even after that. The second delivery is told what the first one came to: the job from its task, or, for the
+/// hour the press is counted in, why none was started (chat-store.ts, `JobEnd`). Trying again is a new press.
 ///
 /// A month of the books (`books_sheet`) is left out: the first time, that job makes a spreadsheet in the owner's Drive before
 /// anything is asked, and the owner has not said whether Manut may (docs/design/team-first/README.md, section 4).
 
 import { maskSecrets } from "@manut/mask-secrets";
+import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_MODEL, chatWrite, expectedShopRefusal, gatewayRefusal, shopConsented, shopOf, type ChatEnv, type ChatOptions } from "./chat";
+import type { JobEnd } from "./chat-store";
+import { startRun, within } from "./job-run-object";
 import { madeNameOf } from "./made-jobs";
 import { callModelNamed } from "./model-gateway";
 import { isRequestKey } from "./model-meter";
-import { callerOf, hasExactly } from "./people";
+import { callerOf, hasExactly, ownerActor } from "./people";
 import type { InboundMessage } from "./pilot-store";
+import { readRoutines } from "./routine-setup";
+import { heldFor } from "./routine-store";
 import { foldQuery } from "./search-match";
-import { tenantCall } from "./tenant-data";
-import { MAX_TOPIC, memberFor } from "./workers";
+import { tenantCall, type TenantDataEnv } from "./tenant-data";
+import { MAX_TOPIC, memberFor, readJob, type WorkerJob } from "./workers";
 
-export type ChatJobsFlags = () => Promise<{ buddyChat: boolean; chatJobs: boolean }>;
+export type ChatJobsEnv = ChatEnv & Pick<TenantDataEnv, "TASK"> & { JOB_RUN: DurableObjectNamespace };
+/// The switches this needs: the chat's, its own, and the team's cloud work.
+const SWITCHES = ["buddyChat", "chatJobs", "officeCloud"] as const;
+export type ChatJobsFlags = () => Promise<Record<(typeof SWITCHES)[number], boolean>>;
+/// `waitUntil` is the request's own, so a press goes on when the person's app has closed. The two limits are for tests.
+export type ChatJobsOptions = ChatOptions & { waitUntil?: (work: Promise<unknown>) => void; readMs?: number; startMs?: number };
 
 export const CHAT_JOBS_PATH = "/v1/chat/jobs";
 
@@ -52,6 +70,9 @@ export const JOB_MAX_OUTPUT_TOKENS = 220;
 export const MAX_JOB_ANSWER_CHARS = 400;
 /// The longest name a customer may be asked for by, in characters.
 export const MAX_JOB_NAME_CHARS = 64;
+/// How long the reading is waited for: the person is looking at an empty chat meanwhile, and with the start's own limit
+/// (job-run-object.ts, `START_MS`) it fits in the 30 seconds Cloudflare gives a request whose app has gone.
+const READ_MS = 15_000;
 
 /// The jobs the model may answer, and why it may say it cannot tell. `books_sheet` is left out on purpose (see above).
 const JOBS = ["reply", "post", "page", "price_sheet", "daily_summary"] as const;
@@ -226,71 +247,155 @@ async function pressOf(request: Request, shop: string): Promise<Press | Response
   return { requestId: body.requestId, words };
 }
 
-/// The route, or null for any other path. The order is the chat's (chat.ts, `chatRoute`): the door's limit (429, in the Worker's
-/// gate, before this runs), who is asking (401 or 503), the role (403 `owner_only`), the method (405), the query and the body
-/// (400, 409 or 413), the switches (403 `feature_disabled`), the workspace's record (404) and its consent, and then the hour
-/// (429), so nothing is counted, read or sent for a request any of those refuse.
-export async function chatJobsRoute(request: Request, url: URL, env: ChatEnv, flags: ChatJobsFlags, options: ChatOptions = {}):
+/// The task of the job a press starts, named by the press and the workspace together, so a second delivery can only find this one.
+export async function jobTaskId(tenant: string, requestId: string): Promise<string> {
+  const hex = await sha256Hex(JSON.stringify([tenant, requestId]));
+  return `worker-task-${[hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-")}`;
+}
+
+/// What a press that started no job is told, on its first answer and on every later one.
+function toldOf(end: JobEnd): Record<string, unknown> {
+  if ("unclear" in end) return { ...end };
+  const { status: _status, kind, ...refusal } = end;
+  return { ...refusal, ...(oneOf(JOBS, kind) ? { job: { kind, member: memberFor(kind) } } : {}) };
+}
+const statusOf = (end: JobEnd): number => ("unclear" in end ? 200 : end.status);
+
+/// Keeps how a press ended that started no job. When that cannot be written, a second delivery is only told that the press was sent
+/// before (`cameTo`), and the first answer is the same either way.
+async function keepEnd(env: ChatEnv, tenant: string, requestId: string, end: JobEnd): Promise<void> {
+  const response = await chatWrite(env, tenant, "/chat/jobs/end", { requestId, end }).catch(() => null);
+  await response?.body?.cancel();
+}
+
+/// What a press the meter had already taken came to: the job it started, read from its task, or 409 `already_sent` when it has none.
+/// That one is still being read or started, or it started none and the hour has let go of why.
+async function cameTo(env: ChatJobsEnv, tenant: string, taskId: string): Promise<Response> {
+  const found = await readJob(env, tenant, taskId, Date.now());
+  if (found === undefined) return json({ error: "chat_unavailable" }, 503);
+  if (found === null) return json({ error: "already_sent" }, 409);
+  return json({ job: { kind: found.job, member: memberFor(found.job) }, taskId, already: true });
+}
+
+/// The route, or null for any other path.
+export async function chatJobsRoute(request: Request, url: URL, env: ChatJobsEnv, flags: ChatJobsFlags, options: ChatJobsOptions = {}):
   Promise<Response | null> {
   if (url.pathname !== CHAT_JOBS_PATH) return null;
+  const answer = answerPress(request, url, env, flags, options);
+  // The person asked, so what they asked for is done even when their app closes before it hears.
+  options.waitUntil?.(answer.catch(() => undefined));
+  return answer;
+}
+
+/// The order is the chat's (chat.ts, `chatRoute`): the door's limit (429, in the Worker's gate, before this runs), who is asking
+/// (401 or 503), the role (403 `owner_only`), the method (405), the query and the body (400, 409 or 413), the switches (403
+/// `feature_disabled`), the workspace's record (404) and its consent, and then the hour (429), so nothing is counted, read or
+/// sent for a request any of those refuse.
+async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: ChatJobsFlags, options: ChatJobsOptions): Promise<Response> {
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
-  // A helper's request would spend the owner's money, as on the chat.
+  // A helper's request would spend the owner's money, as on the chat, and it is the owner who gives out work.
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
   const press = await pressOf(request, caller.shop);
   if (press instanceof Response) return press;
-  const on = await flags();
-  for (const feature of ["buddyChat", "chatJobs"] as const) {
-    if (!on[feature]) return json({ error: "feature_disabled", feature }, 403);
-  }
-  const shop = await shopOf(env, caller.shop);
+  const tenant = caller.shop;
+  const off = await switchedOff(flags);
+  if (off) return json({ error: "feature_disabled", feature: off }, 403);
+  const shop = await shopOf(env, tenant);
   if (shop instanceof Response) return shop;
   if (!shop) return json({ error: "not_found" }, 404);
-  const refused = await consentRefusal(env, caller.shop);
+  const refused = await consentRefusal(env, tenant);
   if (refused) return refused;
 
   const now = options.now ?? Date.now;
-  const admitted = await chatWrite(env, caller.shop, "/chat/jobs/admit", { requestId: press.requestId, nowMs: now() }).catch(() => null);
+  const admitted = await chatWrite(env, tenant, "/chat/jobs/admit", { requestId: press.requestId, nowMs: now() }).catch(() => null);
   if (!admitted || (admitted.status !== 200 && admitted.status !== 429)) {
     await admitted?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
   }
   if (admitted.status === 429) return json(await admitted.json(), 429, { "retry-after": admitted.headers.get("retry-after") ?? "1" });
-  await admitted.body?.cancel();
+  const { end } = await admitted.json<{ end?: JobEnd }>();
+  if (end) return json({ ...toldOf(end), already: true }, statusOf(end));
   // The owner may have taken the consent back while the press was counted, and the next step sends their words to a model.
-  const withdrawn = await consentRefusal(env, caller.shop);
+  const withdrawn = await consentRefusal(env, tenant);
   if (withdrawn) return withdrawn;
 
   // The chat's cheapest model whatever the owner chose for their chat: sorting a request needs no better one, and it is paid for
   // on top of the answer.
-  const answered = await callModelNamed(env, caller.shop, "manut_chat", {
+  const call = callModelNamed(env, tenant, "manut_chat", {
     model: CHAT_MODEL,
     system: JOB_INSTRUCTION,
     messages: [{ role: "user", content: press.words }],
     maxOutputTokens: JOB_MAX_OUTPUT_TOKENS,
-  }, { ...options, requestKey: press.requestId });
-  if (!answered.ok) return answered.status === 409 ? json({ error: "already_sent" }, 409) : gatewayRefusal(answered);
+  }, { ...(options.provider ? { provider: options.provider } : {}), now, requestKey: press.requestId });
+  // A call that outlasts the wait is still let end, so what it cost is settled rather than left held.
+  options.waitUntil?.(call.catch(() => undefined));
+  const answered = await within(options.readMs ?? READ_MS, call);
+  const keep = (how: JobEnd) => keepEnd(env, tenant, press.requestId, how);
+  if (answered === null) {
+    // Nothing looks at an answer that comes after this, so it starts nothing.
+    await keep({ error: "provider_error", status: 503 });
+    return json({ error: "provider_error", retryable: true }, 503);
+  }
+  const taskId = await jobTaskId(tenant, press.requestId);
+  if (!answered.ok) {
+    if (answered.status === 409) return cameTo(env, tenant, taskId);
+    // The gateway's other refusals claim nothing, so the same press may still be read once they are put right.
+    if (answered.error === "provider_error") await keep({ error: answered.error, status: answered.status });
+    return gatewayRefusal(answered);
+  }
 
   const cost = { costSatang: answered.costSatang };
+  const noJob = async (how: JobEnd, more: Record<string, unknown> = {}): Promise<Response> => {
+    await keep(how);
+    return json({ ...toldOf(how), ...more, ...cost }, statusOf(how));
+  };
   const reading = readJobAnswer(answered.text);
-  if (reading === null) return json({ unclear: "answer", ...cost });
-  if ("unclear" in reading) return json({ unclear: reading.unclear, ...cost });
-  const job = { kind: reading.job, member: memberFor(reading.job) };
-  if (reading.job !== "reply") return json({ job, ...cost });
-
+  if (reading === null) return noJob({ unclear: "answer" });
+  if ("unclear" in reading) return noJob({ unclear: reading.unclear });
+  const kind = reading.job;
   const name = reading.to ?? null;
-  if (name !== null && !saidBy(press.words, name)) return json({ unclear: "answer", ...cost });
-  // The model took its time, and what comes next tells the person who their customers are: they must still be the owner.
-  const still = await callerOf(request, env);
+  if (name !== null && !saidBy(press.words, name)) return noJob({ unclear: "answer" });
+
+  // The model took its time, and what comes next starts work and can name a customer, so all of what that rests on is looked at
+  // again, at once.
+  const [still, offNow, consented, routines, messages] = await Promise.all([callerOf(request, env), switchedOff(flags),
+    shopConsented(env, tenant), readRoutines(env, tenant), kind === "reply" ? customersMessages(env, tenant) : null]);
   if (still instanceof Response) return still;
-  const messages = await customersMessages(env, caller.shop);
-  // The reading was made and paid for, so its call is named, as the chat names one whose answer it could not keep.
-  if (messages === null) return json({ error: "chat_unavailable", callId: answered.callId }, 503);
-  const chosen = messageToAnswer(messages, name);
-  // The name goes back too, so the app can say whom it could not find. It stands in the owner's own words.
-  if ("found" in chosen) return json({ unclear: "customer", found: chosen.found, ...(name === null ? {} : { name }), ...cost });
-  const { id: messageId, displayName } = chosen.message;
-  return json({ job: { ...job, customer: { name: displayName ?? null, messageId } }, ...cost });
+  if (offNow) return noJob({ error: "feature_disabled", status: 403, feature: offNow, kind });
+  if (consented === null) return noJob({ error: "chat_unavailable", status: 503, kind });
+  if (!consented) return noJob({ error: "consent_required", status: 403, kind });
+  if (!routines) return noJob({ error: "team_unavailable", status: 503, kind });
+  const member = memberFor(kind);
+  const held = heldFor(routines.team, member);
+  if (held) return noJob({ error: held, status: 409, kind });
+
+  let job: WorkerJob;
+  let customer: { customer?: { name: string | null; messageId: string } } = {};
+  if (kind === "reply") {
+    // The reading was made and paid for, so its call is named, as the chat names one whose answer it could not keep.
+    if (messages === null) return noJob({ error: "chat_unavailable", status: 503, kind }, { callId: answered.callId });
+    const chosen = messageToAnswer(messages, name);
+    // The name goes back too, so the app can say whom it could not find. It stands in the owner's own words.
+    if ("found" in chosen) return noJob({ unclear: "customer", found: chosen.found }, name === null ? {} : { name });
+    const { id: messageId, displayName } = chosen.message;
+    job = { kind, messageId };
+    customer = { customer: { name: displayName ?? null, messageId } };
+  } else {
+    job = kind === "daily_summary" ? { kind } : { kind, topic: press.words };
+  }
+  const started = await startRun(env, { tenant, member, job, startedBy: ownerActor(caller), fresh: { taskId }, asked: { words: press.words } },
+    options.startMs);
+  if (started.ok) return json({ job: { kind, member, ...customer }, taskId, ...cost });
+  // It may have started all the same, so nothing is kept of it: a second delivery reads the job's task.
+  if (started.error === "start_unconfirmed") return json({ error: started.error, job: { kind, member }, taskId, ...cost }, started.status);
+  return noJob({ error: started.error, status: started.status, ...(started.feature ? { feature: started.feature } : {}), kind });
+}
+
+/// The first of the switches that is off, or null when every one is on.
+async function switchedOff(flags: ChatJobsFlags): Promise<(typeof SWITCHES)[number] | null> {
+  const on = await flags();
+  return SWITCHES.find((feature) => !on[feature]) ?? null;
 }

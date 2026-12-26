@@ -831,12 +831,13 @@ async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<stri
 // ---------------------------------------------------------------------------
 
 /// The switches a run reads: the same rule as index.ts's `featureFlags`, a dynamic record over the environment's
-/// default, for the three this needs. The clocks run inside the schedule object, where index.ts is not.
+/// default, for the three this needs. The clocks run inside the schedule object, and a job asked for in the chat inside its own
+/// (job-run-object.ts), where index.ts is not.
 /// `ownerLine` is read only for a night reply the allowance leaves for the owner, whose card goes to the owner on LINE as
 /// any proposed reply's does; left out, no card is sent.
 type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean; ownerLine?: boolean };
 
-async function runFlags(env: RoutineEnv): Promise<RunFlags> {
+export async function runFlags(env: RoutineEnv): Promise<RunFlags> {
   const defaults: Required<RunFlags> = {
     officeCloud: env.OFFICE_CLOUD === "1",
     officeRoutines: env.OFFICE_ROUTINES === "1",

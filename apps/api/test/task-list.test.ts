@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 type Listed = {
-  task: { id: string; state: string; title: string };
+  task: { id: string; state: string; title: string; objective: string };
   events: TaskEventJSON[];
   actions: { id: string }[];
   attempts: Record<string, unknown>[];
@@ -59,12 +59,12 @@ function page(headers: { authorization?: string }, query = "") {
 /// A task of `tenant` in `state`, made and indexed as `POST /v1/tasks` leaves one (without its consent and switches,
 /// which are not what this file is about). A task reaches running, verifying or completed only on the trusted path, so
 /// the state is set on the stored document.
-async function taskIn(tenant: string, state: string, title = `A task in ${state}`): Promise<string> {
-  const taskId = `list-task-${crypto.randomUUID()}`;
+async function taskIn(tenant: string, state: string, title = `A task in ${state}`,
+  taskId = `list-task-${crypto.randomUUID()}`, more: { asked?: { messageId?: string } } = {}): Promise<string> {
   expect((await tenantCall(bindings, tenant, "/index", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenant, taskId }) })).status).toBe(200);
   expect((await trustedTaskPut(taskId, { id: taskId, title, objective: "Something for the shop", state: "draft",
-    location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString() }, tenant)).status)
+    location: "cloud", funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), ...more }, tenant)).status)
     .toBe(200);
   if (state !== "draft") {
     await runInDurableObject(taskStub(taskId), async (_instance, stored) => {
@@ -265,6 +265,30 @@ describe("the shop's tasks, from the owner's session", () => {
     for (const state of ["", "Running", "done", "proposed", "running,failed"]) {
       expect(await page(owner.headers, `state=${enc(state)}`)).toEqual({ status: 400, body: { error: "invalid_state" } });
     }
+  });
+
+  it("passes over a member's job that no run has started, which nobody is working on, until one has", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    // A task that is no member's job is listed with no run, as ever.
+    const other = await taskIn(shop.tenant, "draft", "Restock the jasmine");
+    const job = await taskIn(shop.tenant, "draft", "A post", `worker-task-${crypto.randomUUID()}`);
+    expect((await page(owner.headers)).body.tasks.map((one) => one.task.id)).toEqual([other]);
+    expect((await page(owner.headers, "limit=1")).body).toEqual({ tasks: [], next: job });
+    await plantRuns(job);
+    expect((await page(owner.headers)).body.tasks.map((one) => one.task.id)).toEqual([job, other]);
+  });
+
+  it("leaves out for a helper only the goals that are the owner's own words to Manut", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const helper = await joinHelper(shop);
+    expect((await asSession(owner.headers, "POST", "/v1/people/access", { helperId: helper.id, access: "chats", on: true })).status).toBe(200);
+    const asked = await taskIn(shop.tenant, "draft", "A post", undefined, { asked: {} });
+    const other = await taskIn(shop.tenant, "draft", "A post");
+    const goals = async (headers: { authorization: string }) => (await page(headers)).body.tasks.map((one) => [one.task.id, one.task.objective]);
+    expect(await goals(helper.headers)).toEqual([[other, "Something for the shop"], [asked, ""]]);
+    expect(await goals(owner.headers)).toEqual([[other, "Something for the shop"], [asked, "Something for the shop"]]);
   });
 
   it("shows a shop's session its own shop's tasks and never another shop's", async () => {

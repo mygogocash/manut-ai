@@ -37,6 +37,16 @@ export function pageFromAnswer(text: string, cut: boolean): MadeBody | null {
   return { format: "markdown", text: `${cutToBytes(trimmed, MAX_PAGE_BYTES - notice).trimEnd()}${PAGE_CUT_NOTICE}` };
 }
 
+/// How much of a page's first line is read for its title, in UTF-16 units: well past the longest name with its marks.
+const MAX_TITLE_LINE = 4 * MAX_MADE_NAME;
+
+/// A page's own title as an item's name: its first line when that is a Markdown heading, as Pim is asked to start a page with one
+/// (@manut/agent-prompts), without the marks. Null for any other first line, or a heading with nothing in it.
+export function titleOfPage(text: string): string | null {
+  const heading = /^#{1,6}[ \t]+(.*)$/.exec(text.slice(0, MAX_TITLE_LINE).split(/\r?\n/, 1)[0]!);
+  return heading ? madeNameOf(heading[1]!.replace(/[ \t]#+[ \t]*$/, "")) : null;
+}
+
 /// The longest start of `text` whose UTF-8 is at most `max` bytes, never splitting a character.
 export function cutToBytes(text: string, max: number): string {
   let bytes = 0;

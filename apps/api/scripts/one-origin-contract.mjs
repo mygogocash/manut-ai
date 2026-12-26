@@ -22,7 +22,9 @@ import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 //   6. webhook addresses (items 109 and 192): dev alone turns them on, with the relay on beside them, and staging and
 //      production leave HOOKS_ENABLED unset until the owner turns them on there;
 //   7. real answers (item 102l-4): dev alone turns Buddy's chat on and caps each shop's month at the owner's $100, staging and
-//      production set neither, and no environment holds the model key or the stand-in provider as a var.
+//      production set neither, and no environment holds the model key or the stand-in provider as a var;
+//   8. every environment, and the test Worker's own config, binds the same Durable Objects, and a migration makes each one's class
+//      (item 383b).
 // Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
 // script answers as Resend's API would; Miniflare's cf.json download is off, the only env file but part 5's made-up
 // secrets is an empty one, and no Cloudflare or Resend account is used. It is not evidence of a deployed Worker.
@@ -151,6 +153,25 @@ for (const [where, limiters] of limiterSets) {
   // Stripe's webhook counts 300 deliveries a minute per source address, as LINE's and Linear's do.
   assert.deepEqual(limiters.find((limiter) => limiter.name === "STRIPE_INBOUND_LIMITER")?.simple, { limit: 300, period: 60 },
     `${where}: STRIPE_INBOUND_LIMITER is bound at 300 a minute`);
+  checked++;
+}
+
+// 8. The Durable Objects. Environments inherit no binding, so one that lacks an object fails there alone, and only when a route
+// first reaches for it: without JOB_RUN every job asked for in the chat would be paid for and answered `start_unconfirmed`
+// (src/job-run-object.ts). So each environment and the test Worker's own config binds what the top level binds, and the
+// migrations, which every environment shares, make exactly those classes.
+const objectSets = [undefined, "dev", "staging", "prod"].map((env) => {
+  const config = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
+  return [env ?? "top level", config.durable_objects.bindings, config.migrations];
+});
+const testWorker = JSON.parse(readFileSync(new URL("../wrangler.test.json", import.meta.url), "utf8"));
+objectSets.push(["wrangler.test.json", testWorker.durable_objects.bindings, testWorker.migrations]);
+const classesByName = (bindings) => Object.fromEntries(bindings.map(({ name, class_name }) => [name, class_name]));
+const topObjects = classesByName(objectSets[0][1]);
+for (const [where, bindings, migrations] of objectSets) {
+  assert.deepEqual(classesByName(bindings), topObjects, `${where}: binds the objects the top level binds`);
+  assert.deepEqual(migrations.flatMap((step) => step.new_sqlite_classes ?? []).sort(), Object.values(topObjects).sort(),
+    `${where}: a migration makes each bound class, once`);
   checked++;
 }
 
