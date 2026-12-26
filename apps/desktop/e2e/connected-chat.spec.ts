@@ -640,8 +640,15 @@ test("a chat of Manut's own has what his main chat has: who he talks as, the tea
   await expect(page.getByTestId("model-label")).toHaveText("claude-sonnet-5-5");
   expect((await posted(page, "/v1/chat/model")).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { model: "claude-sonnet-5-5" }]]);
 
-  // what the team did is listed beside the chats, and takes no message: nothing that goes with one is offered there
-  await page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "Reply to Khun Mali" }).getByRole("button").first().click();
+  // The team's work is listed beside the chats only where the person had pinned it (item 383c4c). It opens there as it did, and takes no
+  // message: nothing that goes with one is offered.
+  const job = page.getByTestId("sidebar").getByTestId("menu-recent").filter({ hasText: "Reply to Khun Mali" });
+  await expect(job).toHaveCount(0);
+  await page.evaluate(async () => {
+    const rows = (await import(/* @vite-ignore */ "/src/sidebar/rows.ts" as string)) as { markRow(key: string, action: { do: "pin" }): void; threadRowKey(bot: string, thread: string): string };
+    rows.markRow(rows.threadRowKey("buddy", "task-1"), { do: "pin" });
+  });
+  await job.click();
   await expect(page.getByTestId("thread-kind")).toHaveText("Team's work");
   for (const id of ["head-char-badge", "model-pill", "attach"]) await expect(page.getByTestId(id), id).toHaveCount(0);
 });
