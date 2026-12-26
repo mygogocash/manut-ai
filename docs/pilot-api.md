@@ -5254,7 +5254,9 @@ The owner's masked words are the task's `objective`, so the job says what they a
 page or a price list is about (the job's topic), and Nam and Ton are given them beside the customer's message or the day's numbers, as
 the owner's words and never as the customer's (`@manut/agent-prompts`, `ownerAsk`). A summary is of yesterday, and with the owner's
 words it goes to the model on a day with no sales too. Doing the job again with a note, Try this step again and Start it again all keep the
-words, and a reply keeps the message it answers (`asked` on the task).
+words, and a reply keeps the message it answers (`asked` on the task). No later write of the task changes the words, its title or
+`asked`, not even one by the workspace's own session, which may write a whole task over (`PUT /v1/tasks/:id`, which no app calls) and
+cannot set `asked` itself.
 
 **Who reads the words.** The owner, as they read the rest of the chat with Manut, and the member at work on them. A helper the owner
 lets see customer chats and orders reads the job in `GET /v1/tasks` with an empty `objective`. The Library's names are read by such a

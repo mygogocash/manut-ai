@@ -14,6 +14,7 @@ import { routineWrite } from "../src/routine-setup";
 import { routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantDelete, tenantPrune } from "../src/tenant-data";
 import type { WorkerRunInput } from "../src/workers";
+import { tenantSession } from "./authenticated-fixtures";
 import {
   after,
   ANN,
@@ -234,8 +235,10 @@ describe("one press starts one job", () => {
   it("finds the job however long ago it was, with nothing counted, read or paid for", async () => {
     const one = await askingShop();
     const start = Date.parse("2026-12-26T02:00:00.000Z");
+    // The run's own times are the clock's and not the route's, and the sweep below goes by when the run ended.
+    vi.spyOn(Date, "now").mockReturnValue(start);
     const writes = scripted("A post.");
-    const { sent, taskId } = await done(one, POST_WORDS, { job: "post" }, writes, { now: () => start });
+    const { sent, taskId } = await done(one, POST_WORDS, { job: "post" }, writes);
     const [spent, counted] = [await usage(one.shop.tenant), await kept(one.shop.tenant, "chat-job-hour:")];
     // Months on, the hour and the meter have both forgotten the press, and the retention sweep has deleted the job's one run.
     const later = start + 100 * DAY_MS;
@@ -620,6 +623,50 @@ describe("the owner's words", () => {
       "Write a page about the midnight candles"]);
     expect(owners.tasks[2]!.task.id).toBe(page.taskId);
     expect(owners.made).toEqual(theirs.made);
+  });
+
+  it("stay as they were asked in when the whole task is written over, and so do its job and who may read them", async () => {
+    const one = await askingShop();
+    const helper = await joinHelper(one.shop);
+    expect((await asSession(one.headers, "POST", "/v1/people/access", { helperId: helper.id, access: "chats", on: true })).status).toBe(200);
+    await named(one.shop, PLOY, "Ploy");
+    const [messageId] = await write(one.shop, [[PLOY, "Is the blue one back?"]]);
+    const words = "Answer Ploy: it is back at midnight";
+    const { taskId, job } = await done(one, words, { job: "reply", to: "Ploy" });
+    // The workspace's own session, which is no person's and which no app uses, is the one that may write a whole task over.
+    const own = await tenantSession(one.shop.tenant);
+    const { asked: _asked, ...rest } = job.task;
+    const criteria = [{ id: "kind", text: "It is kind", satisfied: false }];
+    const same = { title: "A reply to a customer", objective: words, asked: { messageId }, criteria };
+    for (const asked of [{}, { asked: {} }, { asked: { messageId: "another" } }]) {
+      const written = await asSession<TaskDocJSON>(own, "PUT", `/v1/tasks/${taskId}`,
+        { ...rest, ...asked, title: "A post", objective: "Post about noon", criteria });
+      expect([written.status, written.body]).toEqual([200, expect.objectContaining(same)]);
+    }
+    // The older record beside it, which only a Worker from before the task document reads, says the same.
+    expect(await runInDurableObject(taskStub(taskId), (_instance, state) => state.storage.get("record")))
+      .toMatchObject({ title: same.title, objective: words });
+    // A task taken into a company is written once more when that company is deleted.
+    const task = (method: string, path: string, headers: Record<string, string>, body?: object) => taskStub(taskId).fetch(
+      new Request(`https://task${path}`, { method, headers: { "content-type": "application/json", "x-tenant": one.shop.tenant, ...headers },
+        ...(body ? { body: JSON.stringify(body) } : {}) }));
+    expect((await task("PUT", "/", { "x-company-verified": "candles" }, { ...rest, criteria })).status).toBe(200);
+    expect(await (await task("POST", "/detach-company", { "x-company-detach": "candles" })).json()).toMatchObject({ detached: true });
+    expect((await jobRead(one.shop.tenant, taskId))!.task).toMatchObject(same);
+    const { tasks } = (await asSession<{ tasks: { task: TaskDocJSON }[] }>(helper.headers, "GET", "/v1/tasks")).body;
+    expect(tasks.map(({ task }) => [task.title, task.objective])).toEqual([["A reply to a customer", ""]]);
+  });
+
+  it("are a job's own to mark so: a task the workspace's session makes or writes is never one asked for here", async () => {
+    const one = await askingShop();
+    const own = await tenantSession(one.shop.tenant);
+    const creating = { ...own, "idempotency-key": crypto.randomUUID() };
+    const task = { id: `task-${crypto.randomUUID()}`, title: "A post", objective: "Post about noon", state: "draft", location: "cloud",
+      funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), asked: { messageId: "one" } };
+    const made = await asSession<TaskDocJSON>(creating, "POST", "/v1/tasks", task);
+    const written = await asSession<TaskDocJSON>(own, "PUT", `/v1/tasks/${task.id}`, { ...task, objective: "Post about one" });
+    expect([made.status, made.body.objective, written.status, written.body.objective]).toEqual([200, "Post about noon", 200, "Post about one"]);
+    for (const { body } of [made, written]) expect(body).not.toHaveProperty("asked");
   });
 
   it("leave with the workspace, as every task does", async () => {
