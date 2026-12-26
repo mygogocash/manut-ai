@@ -1,0 +1,309 @@
+/* Seller dispute cases and deadline clock in Artifacts / Library (item 390, S4). */
+
+.mpage .dispute-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mpage .dispute-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mpage .dispute-head > .band {
+  background: transparent;
+  min-height: 26px;
+  padding: 0 2px;
+  border-radius: 0;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+
+.mpage .dispute-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .mpage .dispute-split.open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+}
+
+.mpage .dispute-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mpage .dispute-rows {
+  max-height: none;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  overflow: hidden;
+}
+
+.mpage .dispute-rows > li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.mpage .dispute-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 54px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-radius: 0;
+  min-width: 0;
+}
+
+.mpage .dispute-row.on {
+  background: var(--aui-subtle);
+}
+
+@media (hover: hover) {
+  .mpage .dispute-row:hover {
+    background: var(--soft);
+  }
+}
+
+.mpage .dispute-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.mpage .dispute-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.mpage .dispute-order {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-sub {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.mpage .dispute-sec .k-tag {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.3;
+  padding-block: 3px;
+}
+
+.mpage .dispute-card {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--aui-border, var(--line));
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpage .dispute-card-title {
+  margin: 0;
+  font-size: var(--fs-15, 15px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-deadline-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+
+.mpage .dispute-deadline-value {
+  font-size: var(--fs-14, 14px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-source {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-warn {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-warning);
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-dl {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+@media (max-width: 480px) {
+  .mpage .dispute-dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .mpage .dispute-dl dd {
+    margin-bottom: 6px;
+  }
+}
+
+.mpage .dispute-dl dt {
+  color: var(--aui-muted);
+}
+
+.mpage .dispute-dl dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mpage .dispute-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mpage .dispute-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mpage .dispute-field label {
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.mpage .dispute-field input,
+.mpage .dispute-field select,
+.mpage .dispute-field textarea {
+  font: inherit;
+  font-size: var(--fs-13);
+  padding: 6px 8px;
+  border: 1px solid var(--aui-border, var(--line));
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.mpage .dispute-field textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.mpage .dispute-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 600px) {
+  .mpage .dispute-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mpage .dispute-damaged-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mpage .dispute-damaged-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--aui-danger);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  font-size: var(--fs-13);
+}
+
+.mpage .dispute-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+
+.mpage .dispute-empty h3 {
+  margin: 0;
+  font-size: var(--fs-14, 14px);
+}
+
+.mpage .dispute-empty p {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}

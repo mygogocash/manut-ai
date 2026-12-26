@@ -45,6 +45,7 @@ import { daemon } from "./th/daemon";
 import { dev } from "./th/dev";
 import { diff } from "./th/diff";
 import { disk } from "./th/disk";
+import { dispute } from "./th/dispute";
 import { dock } from "./th/dock";
 import { draftGate } from "./th/draftGate";
 import { drafts } from "./th/drafts";
@@ -258,6 +259,7 @@ export const th: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,

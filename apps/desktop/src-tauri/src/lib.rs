@@ -22,6 +22,7 @@ mod csv_save;
 mod computer;
 mod custom_agents;
 mod disk;
+mod disputes;
 mod design_mode;
 mod dsh_chat;
 mod fg;
@@ -4187,6 +4188,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         photo_read_grant::photo_read_grant_issue,
         photo_read_grant::photo_read_grant_consume,
         photo_read_grant::photo_read_grant_revoke,
+        disputes::dispute_sync_roles,
+        disputes::dispute_list,
+        disputes::dispute_save,
+        disputes::dispute_mark_reminded,
+        disputes::dispute_delete,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,

@@ -74,6 +74,7 @@ import {
   type MadeLinksState,
 } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
+import { DisputesSection } from "../disputes/DisputesSection";
 import {
   applySalesRefreshResult,
   createSyntheticSalesSnapshot,
@@ -141,6 +142,8 @@ export interface ArtifactsViewProps {
   onRetry: () => void;
   /** what the team made (item 237q), drawn above the links; absent where a surface has none */
   made?: ReactNode;
+  /** seller dispute cases and deadline clock (item 390, S4), beside the sales report in Library */
+  disputes?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
   picking?: SkillPick | null;
   skills?: SkillsReview;
@@ -353,6 +356,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
           </p>
         )}
         {p.made}
+        {p.disputes}
         {ready && p.links.length === 0 && (
           <Empty
             icon={<MenuIcon row="artifacts" />}
@@ -1353,6 +1357,7 @@ export function ArtifactsPage() {
           setState({ kind: "reading" });
           void load();
         }}
+        disputes={<DisputesSection />}
         made={
           <MadeView
             state={made}
