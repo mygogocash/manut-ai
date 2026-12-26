@@ -335,10 +335,10 @@ export interface Actions {
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
-  /** Open `bot`'s main chat and send `text` there (what Home sends to Manut, the pages' "say it in words" box, Run now): to `bot`
-   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
-   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. It answers as `sendAway` does.
-   *  `mayGive` as `send`'s: Home's box says so, and a page whose button writes the words does not. */
+  /** Open `bot`'s main chat and send `text` there (the pages' "say it in words" box, Run now, and what Home sends to Manut where a chat of its
+   *  own takes no file): to `bot` even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. It answers as `sendAway`
+   *  does. `mayGive` as `send`'s: Home's box says so, and a page whose button writes the words does not. */
   sendTo(bot: string, text: string, files?: OutFile[], shop?: string, mayGive?: boolean): Promise<Refusal>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */

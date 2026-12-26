@@ -117,7 +117,8 @@ owner (`docs/decisions/102l-connected-chat.md`). Where it differs from the desig
   hour whatever the gateway answers.
 - **Full is refused.** At 500 threads (50 until item 383c1) a new one is refused (409 `threads_full`); a thread that cannot take two
   more messages is refused the next (409 `thread_full`), and so is every one of them once they hold 50,000 messages together (409
-  `chats_full`). Nothing is dropped to make room.
+  `chats_full`). Nothing is dropped to make room. Each thing asked on the desktop's Home is one (item 383c4b), so 500 last 25 days at
+  twenty a day.
 - **Threads, as A needs them.** A message without a thread makes one, titled with its first words; the owner lists threads,
   reads one a page at a time and removes one (`POST /v1/chat/threads/remove`, a POST as the owner's other changes are).
   There is no `POST /v1/chat/threads` to make an empty one, and nothing in the Connected runtime yet: that is 102l-2.
@@ -137,7 +138,8 @@ and their refusals are in `docs/runtime-adapter.md`, "Buddy's chat on Connected"
   The prepared conversation keeps the id the screens gave it for the rest of the run.
 - **Buddy's main chat is a conversation too.** A message typed in Buddy's main chat on Connected goes to the API's chat: its first
   message makes a conversation, listed with the others, and the next ones go to it until the chat is opened again. The design spoke of
-  `chat.send` posting to a chat thread; the main chat is where an owner types first, so it had to answer too.
+  `chat.send` posting to a chat thread; the main chat is where an owner typed first, so it had to answer too. Since item 383c4b what is
+  typed to Buddy on Home makes a conversation of its own instead, and the main chat is the one under Manut's name in the side menu.
 - **The shop is the chat's.** The main chat's messages go with the owner session of the shop it was opened for, a conversation's with
   that of the shop it was made for, never the shop the switcher shows by then, as the owner's other changes go.
 - **The turn comes with the answer.** The API answers a message whole, after the model call, so the answer is shown as one turn once the

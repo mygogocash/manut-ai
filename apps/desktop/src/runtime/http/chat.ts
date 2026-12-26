@@ -349,8 +349,8 @@ interface Conversation {
 }
 
 /** Buddy's main chat: the shop it was opened for (null while the person was in none) and the conversation its messages go to, which
- *  its first message makes. `opened` is false for a chat the person sent to without opening it (Home's ask box), which follows the shop
- *  the switcher shows until it is opened. */
+ *  its first message makes. `opened` is false for a chat sent to without being opened, which follows the shop the switcher shows until it
+ *  is opened. */
 interface MainChat {
   shop: string | null;
   api: string | null;

@@ -25,7 +25,7 @@ const MAC: MacKit = { agent: "claude", agentWord: "Claude Code", folder: PROJECT
 function kitRoute(mac: MacKit = MAC) {
   const bot = (name: string, display_name: string) => ({ name, display_name, is_default: name === "buddy", model: "", provider: "", description: "", status: "online" as const, running: false });
   const listed = [bot("buddy", "Manut"), bot("nam", "Nam"), bot("pim", "Pim"), bot("ton", "Ton")];
-  const list = recipients({ lead: listed[0], listed, characters: [], mac, memberChats: false });
+  const list = recipients({ lead: listed[0], listed, characters: [], mac, memberChats: false, ownChats: true });
   const kit = list.find((r) => r.name === "Kit")!;
   return recipientOf(list, kit.key, null)!.route;
 }
