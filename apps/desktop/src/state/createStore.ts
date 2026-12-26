@@ -1926,7 +1926,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           // prepared chat whose first message just gave it an id to be linked by (item 331b)
           else {
             if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
-            if (tev.event === "thread.added" && !tev.session && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
+            // A new conversation gets a name. The end of its first turn asks for one as well, and one is asked for once; a conversation whose
+            // answer came after its main chat was left is told of here alone (runtime/http/chat.ts `placeOf`).
+            if (tev.event === "thread.added" && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
           }
         } else {
           const row = threadOf(ev);
