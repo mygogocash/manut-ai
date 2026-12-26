@@ -52,12 +52,12 @@ test("the keyboard walks the sentence in reading order, then the box", async ({ 
   await openHome(page);
   await page.getByTestId("news-member-nam").focus();
   const stops: (string | null)[] = [];
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     await page.keyboard.press("Tab");
     stops.push(await page.evaluate(() => document.activeElement?.closest("[data-testid]")?.getAttribute("data-testid") ?? null));
   }
-  // between the sentence and the box stands the connection line's one button
-  expect(stops).toEqual(["news-member-pim", "news-member-ton", "news-job", "route-act-setup-ai", "composer"]);
+  // nothing stands between the sentence and the box while the AI answers as it should (item 382d)
+  expect(stops).toEqual(["news-member-pim", "news-member-ton", "news-job", "composer"]);
   // Space opens as Enter does, and does not scroll the page under it
   await page.getByTestId("news-member-pim").focus();
   await page.keyboard.press("Space");

@@ -16,7 +16,10 @@ export const box = {
   "box.folderFailed": "Couldn't pick a folder · {error}",
   // the chip's name for a screen reader reads its value after it, the flow's "Approval level: asks first" (item 324)
   "box.approval": "Approval level",
-  "box.appliesChat": "Applies to this chat",
+  // the button beside Send, which says "Any AI" until the person picks one, and its menu's way to the setting (item 382d)
+  "box.anyAi": "Any AI",
+  "box.aiTitle": "Which AI answers",
+  "box.aiSettings": "Change in Settings",
   "box.modelsLater": "{agent} lists its models once it has started. Send a message, then pick one here.",
   "box.noModels": "No coding agent can answer yet, so there is no model to pick.",
   "box.hint.ask": "Asks you before it changes, sends or runs anything",

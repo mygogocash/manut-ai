@@ -24,8 +24,8 @@ import type { UltrathinkRow } from "./ultrathink";
 export interface EffortCardProps {
   /** The model's name under the title. */
   modelName: string;
-  /** What the model's mark is drawn from (`ModelIcon`). */
-  mark: { model: string; provider: string };
+  /** What the model's mark is drawn from (`ModelIcon`); without it no mark is drawn. */
+  mark?: { model: string; provider: string };
   /** The levels the agent reported, lowest first; empty while it reported none. */
   levels: readonly string[];
   /** The level in force, or the one just picked ("" when the agent has not said). */
@@ -64,7 +64,7 @@ export function EffortCard(p: EffortCardProps) {
             <ChevronRight size={12} />
           </span>
           <span className="ef-m" data-testid="effort-model">
-            <ModelIcon model={p.mark.model} provider={p.mark.provider} size={12} />
+            {p.mark && <ModelIcon model={p.mark.model} provider={p.mark.provider} size={12} />}
             <span className="ef-mn">{p.modelName}</span>
           </span>
         </button>

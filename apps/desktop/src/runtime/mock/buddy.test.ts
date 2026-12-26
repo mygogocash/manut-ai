@@ -316,7 +316,11 @@ describe("Manut's chat box (item 80)", () => {
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(10);
     listed(agent);
+    // the level the agent runs at of its own accord is nobody's pick
+    expect(await box(rt)).toMatchObject({ effort: "high" });
+    expect((await box(rt)).effortPicked).toBeUndefined();
     await rt.request("agent.set", { bot: "buddy", model: "haiku" });
+    expect((await box(rt)).effortPicked).toBeUndefined();
     await rt.request("agent.set", { bot: "buddy", effort: "low" });
     await rt.request("agent.set", { bot: "buddy", approval: "plan" });
     await vi.advanceTimersByTimeAsync(0);
@@ -324,12 +328,13 @@ describe("Manut's chat box (item 80)", () => {
     expect(sent).toHaveLength(3);
     expect(sent).toEqual(expect.arrayContaining([{ kind: "model", model: "haiku" }, { kind: "effort", effort: "low" }, { kind: "mode", mode: "plan" }]));
     // until the agent says it took the level, the box shows the choice; then what the agent says
-    expect(await box(rt)).toMatchObject({ model: "haiku", effort: "low", approval: "plan" });
+    expect(await box(rt)).toMatchObject({ model: "haiku", effort: "low", effortPicked: true, approval: "plan" });
     agent.emit(1, { event: "session.info", mode: "plan" });
     expect((await box(rt)).approval).toBe("plan");
     // a thread is a conversation of its own: it keeps the agent's own choices
     const { thread } = await raw("thread.create", { bot: "buddy", key: "t1" });
     expect(await box(rt, thread as string)).toMatchObject({ model: "", effort: "", approval: "default" });
+    expect((await box(rt, thread as string)).effortPicked).toBeUndefined();
   });
 
   it("refuses a level Buddy does not offer, and anything the agent did not list, and sends the agent nothing", async () => {
@@ -563,7 +568,7 @@ describe("Manut's chat box (item 80)", () => {
       expect(storage.data.get(PICKS_KEY)).not.toMatch(/Somchai|4471/);
       // the app starts anew: a new Buddy over the same storage, and an agent that has listed nothing
       const again = await start(storage);
-      expect(await box(again.rt)).toMatchObject({ models: [], model: "haiku", effort: "low", approval: "plan", running: "" });
+      expect(await box(again.rt)).toMatchObject({ models: [], model: "haiku", effort: "low", effortPicked: true, approval: "plan", running: "" });
       await again.rt.request("chat.send", { bot: "buddy", text: "next" });
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(again.agent, 1)).toEqual(['{"kind":"mode","mode":"plan"}', '{"kind":"effort","effort":"low"}']);
@@ -583,6 +588,7 @@ describe("Manut's chat box (item 80)", () => {
       await vi.advanceTimersByTimeAsync(0);
       // the box shows what the agent runs, not a name it does not offer; the level that was kept stays
       expect(await box(run.rt)).toMatchObject({ model: "", effort: "high", approval: "plan" });
+      expect((await box(run.rt)).effortPicked).toBeUndefined();
       expect(kept(storage)).toEqual({ v: 1, picks: [["buddy", { approval: "plan" }]] });
       expect(run.agent.inputs.filter((x) => x.input.kind === "model")).toEqual([]);
     });
