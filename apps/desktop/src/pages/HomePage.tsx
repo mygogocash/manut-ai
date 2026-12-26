@@ -1,13 +1,14 @@
 // Home is the new-chat screen (item 324, the chat-first redesign the owner approved on 4 Dec 2026;
 // docs/design/redesign/flows/chat.md, "Start a new chat"): the page the menu's New chat row and ⌘N open, and the place the app
-// starts. One centred column: a greeting by the part of the day and the person's name (the page's h1), the strip that picks
-// between talking (Chat) and making something (Make with Kit), the box, and three starter cards. Under them, only while there
-// is something to show: the drafts kept for later, the asks waiting on the person with Approve where Home may settle one, who
-// is working now, and recent work. Its rules are in home.ts; this file draws them.
+// starts. One column: a greeting by the part of the day and the person's name (the page's h1), which runs on into one or two
+// sentences of what the team is doing and what needs the person (HomeNews.tsx, item 382a), the strip that picks between
+// talking (Chat) and making something (Make with Kit), the box, and three starter cards. Under them, only while there is
+// something to show: the drafts kept for later, the asks waiting on the person with Approve where Home may settle one, who is
+// working now, and recent work. Its rules are in home.ts; this file draws them.
 //
 // Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
-// names the model as a chat's does. Automations moved under More in the menu (item 323), so Home no longer offers them, and the
-// shop's name is the menu's (its workspace row); a helper still reads whose shop they are in, under the greeting.
+// names the model as a chat's does. The side menu has the ways to the other pages and the workspace's name; a person who helps
+// still reads whose shop they are in, under the greeting.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Banner, EmptyState, Segmented } from "@manut/ui-kit";
 import { firstWords } from "../threads/types";
@@ -29,20 +30,10 @@ import { askDisplay, type Display } from "../windows/askDisplay";
 import { useAskDisplays } from "../windows/useAskDisplay";
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
-import { useCacheView } from "../runtime/link";
-import {
-  buildHomeProjection,
-  formatRetainedAge,
-  keepHomeSurface,
-  rememberHomeFocus,
-  takeHomeFocus,
-  type HomeChatSurface,
-  type HomeNextAction,
-  type SourceReturnTarget,
-} from "./homeProjection";
+import { rememberHomeFocus } from "./homeFocus";
+import { HomeNews } from "./HomeNews";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
-import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
 import { lookOf } from "@manut/faces";
 import { requestOpenStudio, setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
@@ -119,6 +110,9 @@ export interface HomeViewProps {
   /** The page's h1: the part of the day and the person's name (greeting.ts), worked out when the screen opens, so it does
    *  not change mid-session. */
   greeting: string;
+  /** What runs on after the greeting in the same lines: what the team is doing and what needs the person (HomeNews.tsx). Left out on the first
+   *  chat's hello, which asks its own question; null while another workspace is on its way, when it says nothing and keeps its room. */
+  news?: ReactNode;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
   /** Optional compact custom character selector pills rendered above the composer box. */
@@ -164,18 +158,6 @@ export interface HomeViewProps {
   /** The shop shown, when the person only helps there: one quiet line under the greeting says whose shop it is, and who is
    *  working is left out (the team is the owner's, and a helper's session is not told). */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
-  /** Thai-first workspace chat surface (UX H01, #1150): visible current shop, แชต / งาน / ผลงาน + Code destinations,
-   *  empty vs returning shop context, and offline/failed retained context age. Null during workspace switch. */
-  surface?: HomeChatSurface | null;
-  /** Clock timestamp (ms) used to format retained context age; defaults to Date.now() when omitted. */
-  nowMs?: number;
-  onOpenThread?: (target: SourceReturnTarget) => void;
-  onOpenJobs?: () => void;
-  onOpenResults?: () => void;
-  onOpenCode?: () => void;
-  onNextAction?: (action: HomeNextAction) => void;
-  /** Latest saved result link for read-only reopening from Home (UX X01, #1125). */
-  latestResult?: { id: string; title: string; open: () => void } | null;
 }
 
 /** The canvas's settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
@@ -194,11 +176,6 @@ export function HomeView(p: HomeViewProps) {
       })),
     [p.modes, p.kit, p.offline, p.trouble],
   );
-  const hasBelow =
-    Boolean(p.surface && p.surface.kind === "returning") ||
-    p.asks.length > 0 ||
-    (!p.helped && p.working.length > 0) ||
-    Boolean(p.recent && p.recent.length > 0);
   return (
     <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
       <div className="mpage-body" data-arrive-body="home">
@@ -221,85 +198,15 @@ export function HomeView(p: HomeViewProps) {
             </div>
           )}
           {p.notifyPrompt}
-          {p.surface && (
-            <div
-              className="hc-surface"
-              role="region"
-              aria-label={t("hchat.region")}
-              data-testid="home-chat-surface"
-              data-shop-id={p.surface.scope.shopId}
-              data-surface-kind={p.surface.kind}
-              data-freshness={p.surface.scope.status}
-            >
-              <div className="hc-top">
-                <span className="hc-shop" data-testid="home-current-shop" aria-label={t("hchat.shop", { name: p.surface.scope.shopName || t("shops.aShop") })}>
-                  <span className="hc-shop-name">{p.surface.scope.shopName || t("shops.aShop")}</span>
-                  {p.surface.scope.disambiguator && (
-                    <span className="hc-shop-tag" data-testid="home-shop-disambiguator">
-                      {p.surface.scope.disambiguator}
-                    </span>
-                  )}
-                  {p.surface.scope.role === "helper" && (
-                    <span className="hc-shop-tag" data-testid="home-shop-role">
-                      {t("hchat.helperBadge")}
-                    </span>
-                  )}
-                </span>
-                <nav className="hc-nav" aria-label={t("hchat.nav")} data-testid="home-destinations">
-                  <button type="button" className="hc-dest active" aria-pressed="true" data-active="true" data-testid="dest-chat">
-                    {t("hchat.dest.chat")}
-                  </button>
-                  <button
-                    type="button"
-                    className="hc-dest"
-                    onClick={p.onOpenJobs ?? p.onSeeHistory}
-                    aria-label={p.surface.counts.waitingJobs > 0 ? t("hchat.dest.jobsAria", { n: p.surface.counts.waitingJobs }) : undefined}
-                    data-testid="dest-jobs"
-                  >
-                    <span>{t("hchat.dest.jobs")}</span>
-                    {p.surface.counts.waitingJobs > 0 && (
-                      <span className="hc-count" data-testid="dest-jobs-count">
-                        {p.surface.counts.waitingJobs}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="hc-dest"
-                    onClick={p.onOpenResults}
-                    aria-label={p.surface.counts.unreadResults > 0 ? t("hchat.dest.resultsAria", { n: p.surface.counts.unreadResults }) : undefined}
-                    data-testid="dest-results"
-                  >
-                    <span>{t("hchat.dest.results")}</span>
-                    {p.surface.counts.unreadResults > 0 && (
-                      <span className="hc-count" data-testid="dest-results-count">
-                        {p.surface.counts.unreadResults}
-                      </span>
-                    )}
-                  </button>
-                  {p.surface.codeReachable && (
-                    <button type="button" className="hc-dest hc-dest-code" onClick={p.onOpenCode} data-testid="dest-code">
-                      {t("hchat.dest.code")}
-                    </button>
-                  )}
-                </nav>
-              </div>
-              {p.surface.retainedAgeAt !== null && (
-                <p className="hc-retained" role="status" data-testid="home-retained-age">
-                  {t(p.surface.scope.status === "failed" ? "hchat.retainedFailed" : "hchat.retained", {
-                    time: formatRetainedAge(p.surface.retainedAgeAt, p.nowMs ?? Date.now()),
-                  })}
-                </p>
-              )}
+          <div className="nc-hero">
+            {/* The greeting is the heading and the news a paragraph, drawn as one running text. The news comes and goes, so its room is kept
+                (home.css) and the box under it stays where the hand is. */}
+            <div className="nc-say" data-room={p.news !== undefined && !p.helped ? "true" : undefined}>
+              <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
+                {p.greeting}
+              </h1>
+              {p.news}
             </div>
-          )}
-          <div className="nc-hero" data-centered={hasBelow ? undefined : "true"}>
-            <span className="nc-mark" aria-hidden="true">
-              <BrandMark size={44} />
-            </span>
-            <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
-              {p.greeting}
-            </h1>
             {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
             {p.hint && (
               <p className="nc-for" data-testid="nc-hello-asks">
@@ -339,75 +246,11 @@ export function HomeView(p: HomeViewProps) {
               </>
             )}
           </div>
-          {p.surface &&
-            (p.surface.kind === "returning" ? (
-              <div className="hc-returning wide" data-testid="home-returning">
-                <div className="hc-returning-head">
-                  {p.surface.currentThread && (
-                    <button
-                      type="button"
-                      className="hc-thread"
-                      onClick={() => p.surface?.currentThread && p.onOpenThread?.(p.surface.currentThread.target)}
-                      data-testid="home-current-thread"
-                    >
-                      <span className="hc-kicker">{t("hchat.currentThread")}</span>
-                      <span className="hc-thread-title">{p.surface.currentThread.title}</span>
-                    </button>
-                  )}
-                  <div className="hc-acts">
-                    {p.surface.nextAction.kind !== "start" && (
-                      <button
-                        type="button"
-                        className="btn dark hc-btn-primary"
-                        onClick={() => p.surface && p.onNextAction?.(p.surface.nextAction)}
-                        data-testid="home-next-action"
-                      >
-                        {p.surface.nextAction.kind === "review" ? t("hchat.nextReview") : t("hchat.nextContinue")}
-                      </button>
-                    )}
-                    <button type="button" className="btn hc-btn-quiet" onClick={p.onSeeAll} data-testid="home-review-route">
-                      {p.surface.reviewRoute.hasWaiting ? t("hchat.reviewRoute", { n: p.surface.reviewRoute.waitingCount }) : t("hchat.reviewClear")}
-                    </button>
-                    {p.latestResult && (
-                      <button
-                        type="button"
-                        className="btn hc-btn-quiet"
-                        onClick={p.latestResult.open}
-                        title={p.latestResult.title}
-                        data-testid="home-reopen-result"
-                      >
-                        {t("history.res.reopen")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {p.surface.signedReply && (
-                  <div className="hc-reply" data-testid="home-signed-reply">
-                    <span className="hc-reply-by">{t("hchat.signedBy", { name: p.surface.signedReply.senderName })}</span>
-                    <span className="hc-reply-text">{p.surface.signedReply.excerpt}</span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              p.surface.primaryStarter && (
-                <div className="hc-empty wide" data-testid="home-empty-prompt">
-                  <button
-                    type="button"
-                    className="hc-starter-one"
-                    onClick={() => p.surface?.primaryStarter && p.onStarter(p.surface.primaryStarter)}
-                    data-testid="home-empty-starter"
-                  >
-                    <span className="hc-kicker">{t("hchat.emptyStarter")}</span>
-                    <span className="hc-starter-text">{p.surface.primaryStarter}</span>
-                  </button>
-                </div>
-              )
-            ))}
           {p.drafts}
 
           {/* The asks waiting on the person, only while one does, with Approve where Home may settle it (item 95). */}
           {p.asks.length > 0 && (
-            <section className="wide part" aria-labelledby="home-needs-h" data-testid="home-needs">
+            <section className="part" aria-labelledby="home-needs-h" data-testid="home-needs">
             <div className="band">
               <h2 id="home-needs-h">{t("menu.needs")}</h2>
               {p.waiting > 0 ? (
@@ -470,7 +313,7 @@ export function HomeView(p: HomeViewProps) {
 
           {/* Who is working now, only while someone is, and never for a helper (the team is the owner's). */}
           {!p.helped && p.working.length > 0 && (
-            <section className="wide part" aria-labelledby="home-working-h" data-testid="home-working">
+            <section className="part" aria-labelledby="home-working-h" data-testid="home-working">
               <div className="band">
                 <h2 id="home-working-h">{t("home.working")}</h2>
                 <button type="button" className="lk" onClick={p.onSeeTeam} data-testid="home-see-team">
@@ -502,7 +345,7 @@ export function HomeView(p: HomeViewProps) {
 
           {/* The flow's Empty: a new workspace has no Recent work row. */}
           {p.recent && p.recent.length > 0 && (
-            <section className="wide part" aria-labelledby="home-recent-h" data-testid="home-recent">
+            <section className="part" aria-labelledby="home-recent-h" data-testid="home-recent">
               <div className="band">
                 <h2 id="home-recent-h">{t("home.recent")}</h2>
                 {p.onSeeHistory && (
@@ -656,7 +499,6 @@ export function HomePage() {
   // between retries, is not offline yet, though the box's Send waits for it
   const conn = useConnection();
   const offline = conn.offline;
-  const cacheView = useCacheView();
 
   // The first chat after a first run says hello once (firstHello.ts). It is read when the page opens, so a send, or leaving Home,
   // can end it without the page changing under the person's eyes before then.
@@ -668,74 +510,12 @@ export function HomePage() {
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
-  const currentShopName = viewedShopName(s) || s.ui.shop.shop || t("shops.aShop");
   const charStarters = homeActiveChar?.soul.starterPrompts ?? [];
   const starterList = hello
     ? helloStarters(s.ui.shop)
     : charStarters.length > 0
       ? charStarters.slice(0, 3)
       : MODE_WORDS[mode].starters.map((k) => t(k));
-  const primaryStarter = starterList[0] ?? null;
-
-  const surface = useMemo(
-    () =>
-      buildHomeProjection({
-        shopId: currentShopId,
-        shopName: currentShopName,
-        shops: s.shops.list,
-        role: helped ? "helper" : "owner",
-        switching: s.shops.switching !== null,
-        offline,
-        refreshFailed: conn.trouble || s.botsRead === "failed",
-        cachedAt: cacheView?.kind === "showing" ? cacheView.at : null,
-        nowMs: now,
-        chats: s.chats,
-        threads: s.threads,
-        asks,
-        jobs,
-        nameOf: (bot) => memberName(s.bots, bot),
-        primaryStarter,
-        codeReachable: true,
-        persist: false,
-      }),
-    [currentShopId, currentShopName, s.shops.list, helped, s.shops.switching, offline, conn.trouble, s.botsRead, cacheView, now, s.chats, s.threads, asks, jobs, primaryStarter, s.bots],
-  );
-
-  // Persist live returning workspace context outside the render phase so useMemo stays pure.
-  useEffect(() => {
-    keepHomeSurface(surface);
-  }, [surface]);
-
-  // Restore focus within this workspace when returning to Home after switching views (UX H01, #1150).
-  useEffect(() => {
-    if (s.shops.switching !== null) return;
-    const saved = takeHomeFocus(currentShopId);
-    if (!saved) return;
-    const node = document.querySelector<HTMLElement>(`[data-testid="${saved}"]`);
-    node?.focus({ preventScroll: true });
-  }, [currentShopId, s.shops.switching]);
-
-  const openThreadTarget = (target: SourceReturnTarget) => {
-    rememberHomeFocus(currentShopId, "home-current-thread");
-    if (target.threadId) {
-      const rest = target.chatKey.startsWith("fold:") ? target.chatKey.slice(5) : target.chatKey;
-      const bot = rest.includes(":") ? rest.slice(0, rest.indexOf(":")) : rest;
-      void s.openThread(bot, target.threadId);
-    } else {
-      void s.selectBot(target.chatKey);
-    }
-  };
-
-  const runNextAction = (action: HomeNextAction) => {
-    rememberHomeFocus(currentShopId, "home-next-action");
-    if (action.kind === "review" && action.target && action.askId) {
-      void s.jumpToAsk(action.target.chatKey, action.askId);
-    } else if (action.kind === "review") {
-      s.openPage("needs");
-    } else if (action.kind === "continue" && action.target) {
-      openThreadTarget(action.target);
-    }
-  };
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -750,14 +530,10 @@ export function HomePage() {
     if (!error) setDone((cur) => [...cur, { bot: a.bot, id: a.item.id }]);
   };
 
-  const latestResult = useMemo(() => {
-    const done = jobs.find((j) => j.stage === "drafted" || j.stage === "sent" || j.stage === "checked" || j.stage === "partly");
-    return done ? { id: done.id, title: done.title, open: () => s.openJob(done.id) } : null;
-  }, [jobs, s]);
-
   return (
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
+      news={hello ? undefined : s.shops.switching !== null ? null : <HomeNews key={homeShopId} lead={home} list={jobList} helping={!!helped} />}
       mode={mode}
       modes={modes}
       // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
@@ -804,7 +580,7 @@ export function HomePage() {
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}
       waiting={asks.length}
       onSeeAll={() => {
-        rememberHomeFocus(currentShopId, "home-review-route");
+        rememberHomeFocus(currentShopId, "home-see-all");
         s.openPage("needs");
       }}
       working={workingRows(s, now, jobList, !offline && !conn.trouble)}
@@ -812,26 +588,9 @@ export function HomePage() {
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => {
-        rememberHomeFocus(currentShopId, "dest-jobs");
+        rememberHomeFocus(currentShopId, "home-see-history");
         s.openPage("history");
       }}
-      surface={surface}
-      nowMs={now}
-      onOpenThread={openThreadTarget}
-      onOpenJobs={() => {
-        rememberHomeFocus(currentShopId, "dest-jobs");
-        s.openPage("history");
-      }}
-      onOpenResults={() => {
-        rememberHomeFocus(currentShopId, "dest-results");
-        s.openPage("artifacts");
-      }}
-      onOpenCode={() => {
-        rememberHomeFocus(currentShopId, "dest-code");
-        s.openPage("code");
-      }}
-      onNextAction={runNextAction}
-      latestResult={latestResult}
     />
   );
 }

@@ -2,12 +2,12 @@ import type { nc as en } from "../en/nc";
 
 export const nc: Record<keyof typeof en, string> = {
   // The new-chat screen (item 324)
-  "nc.hi.morning": "좋은 아침이에요, {name}님. 무엇을 도와드릴까요?",
-  "nc.hi.afternoon": "좋은 오후예요, {name}님. 무엇을 도와드릴까요?",
-  "nc.hi.evening": "좋은 저녁이에요, {name}님. 무엇을 도와드릴까요?",
-  "nc.hi.morning0": "좋은 아침이에요. 무엇을 도와드릴까요?",
-  "nc.hi.afternoon0": "좋은 오후예요. 무엇을 도와드릴까요?",
-  "nc.hi.evening0": "좋은 저녁이에요. 무엇을 도와드릴까요?",
+  "nc.hi.morning": "좋은 아침이에요, {name}님.",
+  "nc.hi.afternoon": "좋은 오후예요, {name}님.",
+  "nc.hi.evening": "좋은 저녁이에요, {name}님.",
+  "nc.hi.morning0": "좋은 아침이에요.",
+  "nc.hi.afternoon0": "좋은 오후예요.",
+  "nc.hi.evening0": "좋은 저녁이에요.",
   "nc.strip": "이 채팅의 용도",
   "nc.chat": "채팅",
   "nc.make": "{kit}와 만들기",

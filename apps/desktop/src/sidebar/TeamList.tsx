@@ -14,7 +14,6 @@
 // member would never be quiet.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { lookOf } from "@manut/faces";
-import { useConnection } from "../app/connection";
 import { dayTime } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -23,16 +22,13 @@ import { helpedShop } from "../lib/shops";
 import { useFocusBack } from "../pages/focusBack";
 import { useJobList } from "../pages/jobList";
 import { showMember } from "../pages/memberShown";
-import { useSharedPause } from "../pages/pauseShared";
-import { clearSpecialistOrigin } from "../pages/specialistPath";
-import { teamRows } from "../pages/teamRows";
+import { openMember, useTeamNow } from "../pages/teamNow";
 import { tileWord } from "../pages/teamTiles";
-import { memberRoute } from "../palette/registry";
 import { runtimeKind } from "../runtime";
 import { requestOpenStudio, setActiveCharacterId, useCharacterList } from "../runtime/characters";
 import { useCacheView } from "../runtime/link";
 import { folderKey } from "../state/chatKeys";
-import { selectSidebarBots, useStore } from "../state/store";
+import { useStore } from "../state/store";
 import { Avatar, DrawnFace } from "../ui";
 import { Icon } from "../ui/icons";
 import type { SideRow } from "./menu";
@@ -88,34 +84,17 @@ export function TeamList({ current, lead }: { current: SideRow | null; lead: str
 function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideRow | null; lead: string | null }) {
   const s = useStore();
   const now = useNow(true, 60_000);
-  const conn = useConnection();
   const cache = useCacheView();
-  const pause = useSharedPause(shop);
-  const { jobs, read: jobsRead, trying: tryingJobs, reload: reloadJobs } = useJobList();
+  const jobList = useJobList();
+  // The members were read and what they are doing was not (`jobsFailed`) is a line of its own here. Without a connection that is what the
+  // line above the rows says already, and there is nothing to try.
+  const { members, read, jobsFailed, lost, live, pause } = useTeamNow(lead, jobList);
   const { characters, failed: charactersFailed, reload: reloadCharacters } = useCharacterList(shop ?? "");
   const [all, setAll] = useState(false);
   const [trying, setTrying] = useState(false);
   const helping = !!helpedShop(s.shops);
 
-  // The connection has been gone for more than a moment (app/connection.ts), so a read still on its way is one that will not come.
-  const lost = conn.offline || conn.trouble;
-  const live = conn.open && !lost;
-  const read = s.botsRead === "pending" && lost ? "failed" : s.botsRead;
   const failed = read === "failed";
-  // The members were read and what they are doing was not. Without a connection that is what the line above the rows says already, and
-  // there is nothing to try.
-  const jobsFailed = read === "read" && jobsRead === "failed" && live;
-
-  // Manut has a row whoever the list names: it is the way to the lead's chat.
-  const listed = selectSidebarBots(s);
-  const unlisted = listed.some((b) => b.name === lead) ? undefined : s.bots.find((b) => b.name === lead);
-  const members = teamRows(s, {
-    members: unlisted ? [unlisted, ...listed] : listed,
-    jobs,
-    jobsRead,
-    pausedSince: pause?.paused ? pause.since : null,
-    pausedMembers: pause?.pausedMembers,
-  });
   const { rows, folded } = teamMenu({ read, members, lead, characters, nowMs: now, live, all });
   const lit = litRow(current, rows);
 
@@ -166,13 +145,7 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
       m.look();
       return;
     }
-    if (r.kind === "lead") {
-      // a press before the team was read waits for it, and one after a failed read asks for it again (state/createStore.ts `openManut`)
-      s.openManut();
-      return;
-    }
-    clearSpecialistOrigin(shop);
-    memberRoute(helping, { page: s.openMemberPage, chat: (bot) => void s.selectBot(bot) })(r.id);
+    openMember(s, { id: r.id, lead: r.kind === "lead" });
   };
 
   // Adding is the owner's. Where the runtime lets them choose the team, + adds a member, and a character starts from that same dialog;
@@ -254,7 +227,7 @@ function ShopTeam({ shop, current, lead }: { shop: string | null; current: SideR
           }}
         />
       )}
-      {jobsFailed && <Failed id="menu-jobs-failed" say={t("menu.team.jobsFailed")} trying={tryingJobs} onRetry={reloadJobs} />}
+      {jobsFailed && <Failed id="menu-jobs-failed" say={t("menu.team.jobsFailed")} trying={jobList.trying} onRetry={jobList.reload} />}
       {charactersFailed && <Failed id="menu-characters-failed" say={t("char.loadFailed")} onRetry={reloadCharacters} />}
       {folded > 0 && (
         <button

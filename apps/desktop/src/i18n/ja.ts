@@ -106,6 +106,7 @@ import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
+import { news } from "./ja/news";
 import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
 import { older } from "./ja/older";
@@ -319,6 +320,7 @@ export const ja: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

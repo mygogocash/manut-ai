@@ -59,6 +59,13 @@ export function shopItems(list: readonly ShopRow[], current: string | null): { i
   });
 }
 
+/** What tells the workspace shown from another of the same name, in the list's own words ("Owner · Fon #1"); null while no other has its name.
+ *  The top of the side menu says it, since that is the one place that names the workspace on every page. */
+export function twinRole(items: ReturnType<typeof shopItems>): string | null {
+  const shown = items.find((i) => i.current);
+  return shown && items.some((i) => i !== shown && nameKey(i.name) === nameKey(shown.name)) ? shown.role : null;
+}
+
 /** Where a key moves the focus in a list of `n` items from `at`, or null for a key the list does not take: Up and Down go
  *  round at the ends, Home and End jump (SidePop.tsx's menus). */
 export function moveIn(key: string, at: number, n: number): number | null {

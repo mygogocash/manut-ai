@@ -183,9 +183,11 @@ message in code lettering, and a main button that says Approve.
 
 ### 3. Open with the team sentence (item 382)
 
-- **382a. The sentence.** It replaces the greeting, the tabs and the Current thread block. It is built from what Home
-  already reads (`pages/homeProjection.ts`) and says only what is known. Test: when the team cannot be read, it does not
-  say all is quiet.
+- **382a. The sentence.** Built on 26 Dec. It replaces the greeting's question, the tabs and the Current thread block. It
+  is worked out from the rows My team and the side menu draw (`pages/teamNews.ts`) and says only what is known. Test:
+  when the team cannot be read, it does not say all is quiet. One thing is not as the canvas draws it: what is ready goes
+  by its job's own title, in quotes, and not by its kind ("a picture"), which a job does not tell
+  (`docs/decisions/382a-team-sentence.md`).
 - **382b. One box.** Chat and Make go (`pages/home.ts:22`). A small chooser says who gets it, Manut unless changed.
   Choosing Kit is what Make did (`askRoute`, `pages/home.ts:105`), on both of its roads: Kit on the team, or, where the
   team has no Kit, Kit on this Mac with the coding agent the person chose (`MacKit`, `pages/home.ts:81`). Test:
@@ -309,6 +311,8 @@ These are on the canvas to show how a yes would look. No step above adds them, a
 | --- | --- | --- |
 | Home's modes are Chat and Make (the owner, 3 Dec) | `docs/decisions/2026-12-03-home-chat-make.md` | One box; choose Kit to make something |
 | A plain ask goes to Manut's one long chat (3 Dec) | the same file | Each request is a chat of its own, kept in Recents |
+| Under the brand mark, the greeting asks "What can I help with?" (4 Dec) | `docs/design/redesign/flows/chat.md`, `docs/decisions/324-redesign-chat.md` | The mark and the question go, and the team's news runs on after the greeting |
+| Home has tabs for Chat, Jobs, Results and Code, and a card with the last chat (22 Dec) | `docs/decisions/ux-1150-thai-home-chat.md` | Both go. The side menu has those ways, and Recents has the last chats |
 | Each ask is answered on its own, and two are never merged (4 Dec) | `docs/design/redesign/flows/approvals.md:37`, `:126` | One yes for up to three replies prepared together for different customers, each shown whole and settled by itself (383d). For the same customer, and for everything else, the rule stands |
 | Long text on the card is cut, with Show all (4 Dec) | `docs/design/redesign/flows/approvals.md` | While any of it is hidden the main button says "Read it all", opens it in place and sends nothing |
 | "Asks first" is amber in the box (4 Dec) | `docs/design/redesign/design-system/` | Grey; amber means something waits |

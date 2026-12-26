@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isValidElement, type ReactElement } from "react";
-import { detectLang, DICT, LANG_KEY, LANGS, listText, readLang, setLang, t, tx, type Key } from "./index";
+import { createElement, isValidElement, type ReactElement } from "react";
+import { detectLang, DICT, LANG_KEY, LANGS, listNodes, listText, readLang, sentenceGap, setLang, t, tx, type Key } from "./index";
 
 const slots = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 const keys = Object.keys(DICT.en) as Key[];
@@ -106,6 +106,23 @@ describe("i18n", () => {
   it("joins a list the way each language does", () => {
     expect(listText(["Slack", "Discord", "Telegram"], "en")).toBe("Slack, Discord and Telegram");
     expect(listText(["Slack", "Discord"], "zh")).toBe("Slack和Discord");
+  });
+
+  it("joins a list of elements in the very words it joins a list of names, with Thai's and set apart (item 382a)", () => {
+    const flat = (n: unknown): string =>
+      Array.isArray(n) ? n.map(flat).join("") : isValidElement(n) ? flat((n.props as { children?: unknown }).children) : String(n ?? "");
+    const names = ["Kit", "Nam", "Pim", "Ton"];
+    for (const l of LANGS) {
+      for (const n of [1, 2, 3, 4]) {
+        const some = names.slice(0, n);
+        const words = listText(some, l);
+        expect(flat(listNodes(some.map((name) => createElement("b", null, name)), l)), `${l} ${n}`).toBe(l === "th" ? words.replace(/ ?และ/, " และ ") : words);
+      }
+    }
+  });
+
+  it("puts a space between two sentences, and none in Japanese and Chinese", () => {
+    expect(LANGS.map((l) => sentenceGap(l))).toEqual([" ", " ", " ", "", ""]);
   });
 
   it("keeps brand, model and command names in Latin in every language", () => {
