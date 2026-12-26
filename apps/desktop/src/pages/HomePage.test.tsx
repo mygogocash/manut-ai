@@ -55,7 +55,7 @@ function draw(over: Partial<HomeViewProps> = {}) {
   setLang("en");
   return renderToString(
     <HomeView
-      greeting="Afternoon, Fronk. What can I help with?"
+      greeting="Afternoon, Fronk."
       mode="chat"
       modes={["chat", "make"]}
       kit="Kit"
@@ -78,7 +78,7 @@ describe("the new-chat screen (item 324)", () => {
     const html = draw();
     expect(html).toContain('data-testid="page-home"');
     expect(html).toMatch(/<section class="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">/);
-    expect(html).toMatch(/<h1 id="page-home-title" class="nc-hi" data-testid="nc-greeting">Afternoon, Fronk. What can I help with\?<\/h1>/);
+    expect(html).toMatch(/<h1 id="page-home-title" class="nc-hi" data-testid="nc-greeting">Afternoon, Fronk\.<\/h1>/);
     // the order the flow gives, which is the Tab order too: strip, box, cards
     const at = (needle: string) => html.indexOf(needle);
     expect(at('data-testid="nc-greeting"')).toBeLessThan(at('data-testid="nc-strip"'));
@@ -88,6 +88,22 @@ describe("the new-chat screen (item 324)", () => {
     for (const gone of ['class="top"', "lockup", "home-mode-pick", "home-automations", "home-chip"]) expect(html, gone).not.toContain(gone);
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<input");
+  });
+
+  it("runs the team's news on after the greeting, which stays the page's heading alone, and keeps the news's room (item 382a)", () => {
+    const news = <p data-testid="the-news"> Everyone is free.</p>;
+    const html = draw({ news });
+    expect(html).toMatch(/<div class="nc-say" data-room="true"><h1 [^>]*>Afternoon, Fronk\.<\/h1><p data-testid="the-news"> Everyone is free\.<\/p><\/div>/);
+    expect(words(html)).toContain("Afternoon, Fronk. Everyone is free.");
+    // no news yet, as on the first chat's hello: no empty room under the greeting
+    expect(draw()).toMatch(/<div class="nc-say"><h1 /);
+    // a helper is told a few words at the most, and whose shop it is right under them
+    expect(draw({ news, helped: { name: "Noi Photography", owner: "Noi" } })).toMatch(/<div class="nc-say"><h1 /);
+  });
+
+  it("repeats none of the side menu's ways: no mark, no tabs, no workspace's name (item 382a)", () => {
+    const html = draw({ news: <p />, asks: [need()], waiting: 1, working: [worker()], recent: [] });
+    for (const gone of ["nc-mark", "hc-surface", "home-destinations", "dest-chat", "home-current-shop", "home-returning", "home-empty-starter"]) expect(html, gone).not.toContain(gone);
   });
 
   it("draws the strip as a radio group, Chat and Make with Kit, the mode in use checked", () => {

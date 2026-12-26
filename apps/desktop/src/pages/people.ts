@@ -14,15 +14,15 @@
 import { mayDecide, type ApprovalKind } from "@manut/approval-core";
 import { sameIdentity } from "@manut/people-rules";
 import { hhmm, sameDay } from "../app/time";
-import { lang, locale, t, type Key } from "../i18n";
+import { lang, locale, sentenceGap, t, type Key } from "../i18n";
 import { isBridgeError, type ShopRow } from "../lib/protocol";
 import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, hoursOk, identityOk, type HelperAccess, type HelperDevice, type HelperDeviceKind, type HelperSees, type InviteApproval, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval, type UsualHours } from "../runtime/people";
 import { dayText } from "./memory";
 
 // ---- what the page says -----------------------------------------------------------------------------------------------------
 
-/** Sentences joined as the language writes them: Japanese and Chinese run on after their own full stop. */
-const sentences = (parts: string[]): string => parts.join(lang() === "ja" || lang() === "zh" ? "" : " ");
+/** Sentences joined as the language writes them. */
+const sentences = (parts: string[]): string => parts.join(sentenceGap());
 
 /** "Friday 27 November", with the year when it is not this year: a day with its weekday, as the canvas writes "until Sunday 29
  *  November". English writes the day first, as everywhere in the app (memory.ts `dayText`). */

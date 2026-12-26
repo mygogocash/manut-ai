@@ -9,7 +9,7 @@
 import { draftGen, onDraftGen } from "../app/draftScope";
 import { maskSecrets } from "../lib/secrets";
 import type { JobRow, JobStage } from "../runtime/mission";
-import type { SourceReturnTarget } from "../pages/homeProjection";
+import type { SourceReturnTarget } from "../pages/tasksProjection";
 
 export type ResultLinkKind = "draft" | "artifact" | "build" | "outcome";
 

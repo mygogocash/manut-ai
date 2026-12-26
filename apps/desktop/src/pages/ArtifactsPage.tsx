@@ -37,7 +37,7 @@ import { shareRefusal } from "../runtime/artifacts";
 import { MadeLoader, type MadeChip, type MadeState } from "./made";
 import { focusIfLost } from "../lib/focusLost";
 import { madeFocusAfterDelete, madeFocusFallback, MadeView } from "./MadeList";
-import { isResultUnread, markResultRead, useUnreadVersion } from "./unreadResults";
+import { isResultUnread, jobResult, markResultRead, useUnreadVersion } from "./unreadResults";
 import { helpedShop } from "../lib/shops";
 import type { ResultRevisionNotice } from "./ResultRevisionCompare";
 import {
@@ -1382,6 +1382,9 @@ export function ArtifactsPage() {
               copyGen.current += 1;
               // Opening a result clears its unread marker only (UX C01, #1155), never mutating job or decision counts.
               if (id) markResultRead(unreadShopId, id);
+              // The job it came from counts as opened with it (item 382a), unless the item is still being made.
+              const item = made.kind === "ready" ? made.items.find((i) => i.id === id) : undefined;
+              if (item?.chat?.job && item.status !== "making") markResultRead(unreadShopId, jobResult(item.chat.job));
               // Opening another item closes a rename form or a removal ask of the one before, which changes nothing.
               const open = changes.current?.state;
               if (open && open.kind !== "idle" && open.id !== id) void changes.current?.cancel();

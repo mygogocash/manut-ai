@@ -106,6 +106,7 @@ import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
+import { news } from "./zh/news";
 import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
 import { older } from "./zh/older";
@@ -319,6 +320,7 @@ export const zh: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

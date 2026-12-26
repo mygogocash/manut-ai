@@ -107,6 +107,7 @@ import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
 import { needs } from "./en/needs";
+import { news } from "./en/news";
 import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
 import { older } from "./en/older";
@@ -320,6 +321,7 @@ export const en = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

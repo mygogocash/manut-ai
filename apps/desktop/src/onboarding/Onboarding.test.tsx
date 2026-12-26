@@ -235,7 +235,9 @@ describe("the setup on the app's store", () => {
     expect(home).toContain("Hi, I'm Manut. Where shall we start with Northlight Studio?");
     expect(home).toContain("Help me answer customers who write to me on LINE");
     expect(home).toContain("Write a post about something I sell this week");
-    expect(home).not.toContain("What can I help with?");
+    // the hello stands alone: neither the greeting nor the team's news (item 382a)
+    expect(home).not.toMatch(/(Morning|Afternoon|Evening)[.,]/);
+    expect(renderToString(<HomePage />)).not.toContain('data-testid="home-news"');
     expect(count(renderToString(<HomePage />), 'data-testid="nc-starter"')).toBe(2);
     expect(count(renderToString(<HomePage />), "nc-hello-asks")).toBe(0);
   });

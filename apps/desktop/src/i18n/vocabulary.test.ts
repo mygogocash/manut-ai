@@ -8,7 +8,7 @@ import { en } from "./en";
 
 /** The key prefixes whose English is said to everyone. A prefix that is not here is a developer area or not yet swept. */
 const EVERYDAY = [
-  "ab", "ask", "auto", "box", "card", "chat", "cmp", "conn", "hchat", "history", "id", "look", "member", "mode", "nav", "outpost", "outposts", "pn", "reach", "row",
+  "ab", "ask", "auto", "box", "card", "chat", "cmp", "conn", "hchat", "history", "id", "look", "member", "mode", "nav", "news", "outpost", "outposts", "pn", "reach", "row",
   "rt", "set", "side", "signin", "sounds", "thread", "tl", "update", "vault", "watch",
 ];
 
