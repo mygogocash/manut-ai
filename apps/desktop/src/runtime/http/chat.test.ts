@@ -12,6 +12,7 @@ import type { BridgeError, BridgeEvent } from "../../lib/protocol";
 import type { ThreadRow } from "../../threads/types";
 import { RemoveAsk } from "../../threads/removeAsk";
 import { createStore } from "../../state/store";
+import { pendingMachineInputs } from "../../remote/updateGate";
 import { ShopCache } from "./cache";
 import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, CHAT_RENAME_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
@@ -694,6 +695,47 @@ describe("an answer that comes late (item 383c3b)", () => {
     expect(after.unread).toEqual(before.unread);
     expect(after.threads).toEqual(before.threads);
     expect(JSON.stringify(after.chats)).not.toContain("Northlight Studio");
+  });
+
+  it("leaves nothing that an update of this computer would wait for, wherever it was asked and whatever was asked and answered since", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const chat = (await store.actions.newThreadWith("buddy", "Prices for March", true))!.thread;
+    await settle();
+    const waits = () => pendingMachineInputs(store.actions);
+    expect(waits()).toEqual([]);
+    const asks: [string, string, () => Promise<unknown>][] = [
+      ["the main chat", "buddy", () => store.actions.send("For Northlight Studio")],
+      ["a chat of its own", `fold:buddy:${chat}`, () => store.actions.threadSend("buddy", chat, "For Northlight Studio")],
+    ];
+    for (const [where, key, ask] of asks) {
+      for (const shown of [SHOP_C.id, SHOP_A.id]) {
+        const at = `${where}, answered with ${shown} shown`;
+        const held = api.hold("POST", CHAT_MESSAGES_PATH);
+        const sent = ask();
+        await settle();
+        await store.actions.switchShop(SHOP_C.id);
+        if (shown === SHOP_A.id) await store.actions.switchShop(SHOP_A.id);
+        await settle();
+        // still on its way, so a quit now could lose it
+        expect(waits(), at).toEqual([key]);
+        // the main chat of the workspace shown by now is another chat of the same name, and its turn takes the place of nothing asked before it
+        await store.actions.send("And here?");
+        await settle();
+        expect(waits(), at).toEqual([key]);
+        held.release();
+        await sent;
+        await settle();
+        expect(waits(), at).toEqual([]);
+        await store.actions.switchShop(SHOP_A.id);
+        await settle();
+      }
+    }
   });
 });
 

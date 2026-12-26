@@ -15,6 +15,8 @@ export function beginMachineInput(owner: object, key: string, id?: string): () =
     if (!pending.size && byChat.get(key) === pending) byChat.delete(key);
   };
 }
+/** The key of a chat's inputs, told apart (`of`) from those of an earlier chat that had the same name: a turn takes only its own chat's. */
+export const inputKey = (chat: string, of: number): string => `${chat}\u0000${of}`;
 /** Each turn consumes one input, never every message that may still be queued for a later turn. */
 export function clearMachineInputs(owner: object, key: string, id?: string): void {
   const byChat = inputs.get(owner), pending = byChat?.get(key);
@@ -23,7 +25,8 @@ export function clearMachineInputs(owner: object, key: string, id?: string): voi
   if (token !== undefined) pending.delete(token);
   if (!pending.size) byChat?.delete(key);
 }
-export function pendingMachineInputs(owner: object): string[] { return [...(inputs.get(owner)?.keys() ?? [])]; }
+/** The chats with an input whose turn has not begun, by the names the store calls them. */
+export function pendingMachineInputs(owner: object): string[] { return [...new Set([...(inputs.get(owner)?.keys() ?? [])].map((key) => key.split("\u0000", 1)[0]))]; }
 export const machineUpdateHeld = (): boolean => held;
 export function reserveMachineUpdate(): (() => void) | null {
   if (held) return null;

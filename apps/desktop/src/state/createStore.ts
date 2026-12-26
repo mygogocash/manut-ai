@@ -1,4 +1,4 @@
-import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../remote/updateGate";
+import { beginMachineInput, clearMachineInputs, inputKey, machineUpdateHeld } from "../remote/updateGate";
 // The store: the state, its actions and the bridge, as one object a view subscribes to. Split out of store.ts
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
@@ -96,6 +96,7 @@ import {
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, removeStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
+import { isCodingKey } from "./chatKeys";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, isChatActiveForFollowUp, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted, shopName } from "./selectors";
@@ -637,13 +638,20 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? (() => Date.now());
+  /** What is on its way in chat `key`, for the updater: in the chat of that name in the workspace shown. The same name in another workspace is
+   *  another chat, whose turns begin with nothing that was sent here. A coding chat belongs to no workspace. */
+  const inputsOf = (key: string) => (isCodingKey(key) ? key : inputKey(key, shopSwitches));
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
   const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
     if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-    const key = params.session ? folderKey(params.bot, params.session) : params.bot;
-    const release = beginMachineInput(actions, key);
+    const switches = shopSwitches;
+    const release = beginMachineInput(actions, inputsOf(params.session ? folderKey(params.bot, params.session) : params.bot));
     try {
-      return await bridge.request("chat.send", params);
+      const sent = await bridge.request("chat.send", params);
+      // The turn it starts takes the reservation, which may be a while after this. Once another workspace was shown, its chat has gone from every
+      // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request.
+      if (shopSwitches !== switches) release();
+      return sent;
     } catch (error) { release(); throw error; }
   };
   let state = initialState();
@@ -960,13 +968,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     if (a.type === "event" && a.ev.event === "turn.start") {
-      clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
+      clearMachineInputs(actions, inputsOf(a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot));
     }
     if (a.type === "event" && (a.ev.event === "message.taken" || a.ev.event === "message.dropped")) {
       const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
       // A queued input is taken just before its next turn starts. Only an input joining an existing turn can be
       // released here; otherwise that following turn.start would accidentally consume a second queued message.
-      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, key, a.ev.id);
+      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, inputsOf(key), a.ev.id);
     }
     snapshot = null;
     listeners.emitSnapshot();
