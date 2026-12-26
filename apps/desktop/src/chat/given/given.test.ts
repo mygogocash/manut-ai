@@ -151,7 +151,7 @@ describe("how a Stop of the person's stands", () => {
 });
 
 describe("what is said aloud", () => {
-  const told = (over: Partial<GivenTold> = {}): GivenTold => ({ id: "m1", mark: "goes", stop: null, quiet: false, ...over });
+  const told = (over: Partial<GivenTold> = {}): GivenTold => ({ id: "m1", fresh: false, mark: "goes", stop: null, quiet: false, ...over });
   /** What is said as the lines of one chat go through these states, one list for each. */
   const heard = (...states: GivenTold[][]) => {
     let was = startGiven("fold:buddy:1");
@@ -165,6 +165,29 @@ describe("what is said aloud", () => {
   it("is each change once, and never how things stood when the chat was opened", () => {
     expect(heard([told({ mark: "drafted" })], [told({ mark: "drafted" })])).toEqual([[], []]);
     expect(heard([told()], [told({ mark: "proposed" })], [told({ mark: "proposed" })], [told()], [told({ mark: "sent" })])).toEqual([[], [{ id: "m1", of: "now" }], [], [{ id: "m1", of: "now" }], [{ id: "m1", of: "now" }]]);
+  });
+
+  it("is whom a request went to, once, when that comes as the answer to what the person just sent", () => {
+    const fresh = (over: Partial<GivenTold> = {}) => told({ fresh: true, mark: null, ...over });
+    const to = { id: "m1", of: "to" };
+    // and no more once the chat is read again, when the line is one of the chat's like any other
+    expect(heard([], [fresh()], [fresh()], [told()])).toEqual([[], [to], [], []]);
+    // how things stood when it came is not said beside it, what changes after is
+    expect(heard([], [fresh({ mark: "goes" })], [fresh({ mark: "drafted" })])).toEqual([[], [to], [{ id: "m1", of: "now" }]]);
+    // each of two that came at one moment
+    expect(heard([], [fresh(), fresh({ id: "m2" })])).toEqual([[], [to, { id: "m2", of: "to" }]]);
+    // a line that was in the chat before, read with it or with older messages, is no answer to anything now
+    expect(heard([], [told()])).toEqual([[], []]);
+  });
+
+  it("is nothing of a request that was answered while the person was not in the chat: its line is there to read", () => {
+    const fresh = told({ fresh: true });
+    expect(heard([fresh], [fresh])).toEqual([[], []]);
+    // the same view of the app going from one chat to another
+    const there = hearGiven(startGiven("a"), "a", []);
+    const here = hearGiven(there.heard, "b", [fresh]);
+    expect(here.say).toEqual([]);
+    expect(hearGiven(here.heard, "b", [fresh, told({ id: "m2", fresh: true })]).say).toEqual([{ id: "m2", of: "to" }]);
   });
 
   it("is nothing of a job nobody can see, nor of its being seen again as it was", () => {

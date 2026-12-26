@@ -406,6 +406,9 @@ export function givenRow(m: Pick<Msg, "id" | "role" | "text" | "ts" | "job" | "g
   return { kind: "given", id: m.id, ts: m.ts, job: { id: m.job.id, draft: m.job.draft }, work: m.given.kind, member: m.given.member };
 }
 
+/** The id of the note beside a line (`SentGiven.note`): what the chat could not keep of it. */
+export const givenNoteId = (line: string): string => `${line}-note`;
+
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {

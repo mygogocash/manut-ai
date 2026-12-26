@@ -65,6 +65,7 @@ import {
   askActFields,
   askerFields,
   shopAskFields,
+  givenNoteId,
   givenRow,
   withItems,
   rewind,
@@ -584,7 +585,7 @@ function onGiven(state: AppState, bot: string, id: string, { line, note, cost_sa
     if (!puts) return counted;
     // two clocks: the message has this computer's time and the line the service's, and a line is never older than its message
     const ts = Math.max(row.ts, items[at].ts);
-    const said: SystemItem[] = note ? [{ kind: "system", id: `${own}-note`, ts, text: note }] : [];
+    const said: SystemItem[] = note ? [{ kind: "system", id: givenNoteId(own), ts, text: note }] : [];
     return withItems(counted, [...items.slice(0, at + 1), { ...row, id: own, ts, fresh: true }, ...said, ...items.slice(at + 1)]);
   });
   return puts ? bumpUnread(next, bot) : next;

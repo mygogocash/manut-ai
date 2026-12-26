@@ -487,6 +487,30 @@ describe("Stop", () => {
 });
 
 describe("what is said aloud", () => {
+  // Item 383c3c: nobody answers a request in words, so without this a person who listens would hear nothing at all of what they sent.
+  it("is whom a request went to, with what the chat could not keep of it, once and as soon as that is known", async () => {
+    lists();
+    open([asked(1, "Good morning")]);
+    await draw();
+    act(() => dispatch({ type: "local.user", bot: CHAT, id: "local-1", text: "Reply to Mali", now: NOW }));
+    await settle();
+    expect(words("answer-said")).toBe("");
+    const line = { id: "cht-1/m3", role: "assistant" as const, text: "", ts: S, job: { id: JOB, draft: false }, given: { kind: "reply" as const, member: "nam" } };
+    act(() => dispatch({ type: "send.ok", bot: CHAT, id: "local-1", now: NOW, given: { line, note: "My team shows the work." } }));
+    await settle();
+    expect(heard()).toEqual(["Manut gave this to Nam", "My team shows the work."]);
+    // the job is listed a moment later, which is no news beside that
+    const said = el("answer-said")!.querySelector("p");
+    lists(row("working"));
+    await changes();
+    expect(el("answer-said")!.querySelector("p")).toBe(said);
+    // left and opened again, the chat shows the line and says nothing of it
+    await draw(false);
+    await draw();
+    expect(words("given-to")).toBe("Manut gave this to Nam");
+    expect(heard()).toEqual([]);
+  });
+
   it("is what changes while the person is there, all of one moment together, and nothing as the chat opens", async () => {
     lists(row("working"), row("working", { id: "j4", bot: "ton" }));
     open([asked(1, "Reply"), given(2), asked(3, "And the prices"), given(4, "j4", "ton")]);
