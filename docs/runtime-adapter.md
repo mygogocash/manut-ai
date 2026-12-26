@@ -810,12 +810,12 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
     Manut, but for the words of a press whose end is not known, which are still asked about. No environment has `chatJobs` on
     (`docs/turning-on.md`).
 - **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
-  conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work"
-  (`src/threads/kind.ts`). History already lists each task once, as its job (Team), so a conversation is the one listed under
-  Chat. The side menu's Recents and Search's Recent leave the tasks out, since a request would stand there twice, as its
-  conversation and as its job (item 383c4c). A conversation's list is read each time the list is asked for; a read that fails
-  lists what this run last knew of them, and nothing is listed while only a kept read is shown. A conversation's second line is
-  its title, the owner's first words, until its messages are read.
+  conversation, `kind: "task"` for the team's work. A task's header says `"Team's work"` (`src/threads/kind.ts`), while a
+  conversation needs no kind pill since Recents holds chats alone (item 383c4d). History already lists each task once, as its
+  job (Team), so a conversation is the one listed under Chat. The side menu's Recents and Search's Recent leave the tasks out,
+  since a request would stand there twice, as its conversation and as its job (item 383c4c). A conversation's list is read
+  each time the list is asked for; a read that fails lists what this run last knew of them, and nothing is listed while only
+  a kept read is shown. A conversation's second line is its title, the owner's first words, until its messages are read.
 - **A new conversation** (`thread.create`) is prepared here, with nothing sent: the API makes a conversation only with a message (it
   has no route that makes an empty one, and a model call needs a message), and the store asks for the conversation before the person
   has typed anything. Its first message makes it. It keeps the id the screens gave it (`chat-new-…`) for the rest of the run, and is

@@ -15,7 +15,7 @@
 // (docs/decisions/323-redesign-sidebar.md). Share… opens the share dialog for a conversation with Manut the API keeps, while
 // Settings › Library › Allow sharing chats by link is on and the API can be reached, and is drawn unavailable with why otherwise
 // (gap-share-chat, ShareChat.tsx).
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { t, type Key } from "../i18n";
 import { MenuIcon } from "../ui/MenuIcon";
 import type { IconName } from "../ui/icons";
@@ -334,10 +334,23 @@ export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark
   return { open, menu, onContextMenu, isOpen: at !== null };
 }
 
-/** The quiet "more" button a row ends with: shown on hover and focus by the row's own style, it opens the row's menu under it. */
-export function MoreButton({ name, onOpen, className = "row-more" }: { name: string; onOpen: (x: number, y: number, from?: HTMLElement) => void; className?: string }) {
+/** The quiet "more" button a row or chat header ends with: it opens the row's menu under it and takes focus back on dismiss. */
+export function MoreButton({
+  name,
+  onOpen,
+  className = "row-more",
+  testId = "row-more",
+  buttonRef,
+}: {
+  name: string;
+  onOpen: (x: number, y: number, from?: HTMLElement) => void;
+  className?: string;
+  testId?: string;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+}) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={className}
       aria-label={t("row.more", { name })}
@@ -348,7 +361,7 @@ export function MoreButton({ name, onOpen, className = "row-more" }: { name: str
         // the button itself is where the focus goes back (a click does not focus a button in WebKit)
         onOpen(r.left, r.bottom + 2, e.currentTarget);
       }}
-      data-testid="row-more"
+      data-testid={testId}
     >
       <span aria-hidden="true">⋯</span>
     </button>

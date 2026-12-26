@@ -27,11 +27,12 @@ import { askRemoval, removeEntry } from "../threads/RemoveConversation";
 import { CopyChatLink } from "../chat/ChatLinkEntry";
 import { shareLine } from "./ShareChat";
 import type { ConversationRef } from "../threads/removeAsk";
-import { chatTitleProblemWords, chatTitleToSend } from "../threads/title";
+import { renameLineFor } from "./chatActions";
 import { byChatDay, CHAT_PAGE, type ChatDay } from "./menu";
 import { acceptsPinned, announce, dropPinned, keyMovePinned, startPinnedDrag } from "./pinnedDrag";
-import { MoreButton, useRowMenu, type RenameLine } from "./RowMenu";
+import { MoreButton, useRowMenu } from "./RowMenu";
 import { useRowMarks } from "./rows";
+import { useChatRename } from "./useChatRename";
 import { useRowSelect, useSelectionEscape, type RowSelect } from "./useRowSelect";
 
 /** No pinned chats to move among: what a row that is not in the pinned group is given. */
@@ -105,7 +106,7 @@ const DAY_WORDS: Record<ChatDay, Key> = {
 
 /** What a chat's menu adds after its choices: Copy link for a chat that has one (item 331b), then Delete… for a conversation
  *  with Manut. None for a row with neither. */
-export function rowExtra(item: RecentItem, offline: boolean): ((done: () => void) => ReactNode) | undefined {
+export function rowExtra(item: Pick<RecentItem, "remove" | "copyLink" | "working">, offline: boolean): ((done: () => void) => ReactNode) | undefined {
   const remove = item.remove ? removeEntry(item.remove, { offline, running: item.working }) : null;
   const link = item.copyLink;
   if (!remove && !link) return undefined;
@@ -122,114 +123,23 @@ export function rowExtra(item: RecentItem, offline: boolean): ((done: () => void
 export function ChatRow({ item, select, offline = false, workspace = null, arriving, pinned = NO_KEYS, titleOf }: { item: RecentItem; select: RowSelect; offline?: boolean; workspace?: string | null; arriving?: RefObject<string | null>; pinned?: readonly string[]; titleOf?: (key: string) => string | undefined }) {
   const marks = useRowMarks();
   const button = useRef<HTMLButtonElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const genRef = useRef(0);
-  const mountedRef = useRef(true);
-  const focusBackRef = useRef(false);
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      genRef.current += 1;
-    };
-  }, []);
-  // Switching workspaces or changing rows invalidates any in-flight rename and closes the inline input (Rules 1 & 5).
-  useEffect(() => {
-    genRef.current += 1;
-    focusBackRef.current = false;
-    setRenaming(false);
-    setSaving(false);
-    setError(null);
-  }, [workspace, item.key]);
-  useEffect(() => {
-    if (renaming) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    } else if (focusBackRef.current) {
-      focusBackRef.current = false;
-      button.current?.focus();
-    }
-  }, [renaming]);
+  const rename = useChatRename({
+    key: item.key,
+    title: item.title,
+    rename: item.rename,
+    offline,
+    workspace,
+    returnFocusTo: button,
+  });
   // the first chat "Show more" drew while it had the focus takes the focus as it is drawn, and only then (ChatList's drawMore)
   useEffect(() => {
     if (!arriving || arriving.current !== item.key) return;
     arriving.current = null;
     button.current?.focus();
   }, [arriving, item.key]);
-  const startRename = useCallback(() => {
-    if (!item.rename || offline) return;
-    setDraft(item.title);
-    setError(null);
-    setSaving(false);
-    setRenaming(true);
-  }, [item.rename, item.title, offline]);
-  const cancelRename = useCallback((restoreFocus = true) => {
-    genRef.current += 1;
-    focusBackRef.current = restoreFocus;
-    setRenaming(false);
-    setSaving(false);
-    setError(null);
-  }, []);
-  const commitRename = useCallback(
-    async (fromBlur = false) => {
-      if (saving || !item.rename) return;
-      const checked = chatTitleToSend(draft);
-      if (!checked.ok) {
-        if (fromBlur && checked.code === "empty") {
-          cancelRename(false);
-          return;
-        }
-        const msg = chatTitleProblemWords(checked.code);
-        setError(msg);
-        announce(msg);
-        inputRef.current?.focus();
-        return;
-      }
-      if (checked.title === item.title) {
-        cancelRename(!fromBlur);
-        return;
-      }
-      const myGen = ++genRef.current;
-      const myWorkspace = workspace;
-      setSaving(true);
-      setError(null);
-      try {
-        const saved = await item.rename(checked.title);
-        if (!mountedRef.current || genRef.current !== myGen || myWorkspace !== workspace) return;
-        focusBackRef.current = !fromBlur;
-        setRenaming(false);
-        setError(null);
-        announce(t("row.renamed", { name: typeof saved === "string" && saved ? saved : checked.title }));
-      } catch (err) {
-        if (!mountedRef.current || genRef.current !== myGen || myWorkspace !== workspace) return;
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : typeof err === "object" && err && "message" in err && typeof (err).message === "string" && (err as { message: string }).message
-              ? (err as { message: string }).message
-              : t("row.renameInvalid");
-        setError(msg);
-        announce(msg);
-        inputRef.current?.focus();
-      } finally {
-        if (mountedRef.current && genRef.current === myGen) setSaving(false);
-      }
-    },
-    [saving, item, draft, workspace, cancelRename],
-  );
   const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
   const many = keys.length > 1;
-  const renameLine: RenameLine | undefined = item.rename
-    ? offline
-      ? { why: t("row.needsConnection") }
-      : { open: startRename }
-    : item.renameWhy
-      ? { why: item.renameWhy }
-      : undefined;
+  const renameLine = renameLineFor(item.rename, item.renameWhy, offline, rename.start);
   const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: rowExtra(item, offline), rename: renameLine, share: shareLine(item.remove, offline) });
   const selected = select.selected(item.rowKey);
   const dot = item.needs ? "wait" : item.working ? "live" : null;
@@ -242,7 +152,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
     // bare F2 on a focused chat row starts in-place rename (item 366)
     if (item.rename && !offline && isRenameKey(e)) {
       e.preventDefault();
-      startRename();
+      rename.start();
       return;
     }
     // the one removal question, as the menu's Delete… opens it; it is the menu's to refuse while offline
@@ -258,18 +168,17 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
     }
     select.keyDown(e, item.rowKey);
   };
-  const errId = `rec-rename-err-${item.key}`;
   return (
     <li
-      className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}${dot ? ` has-dot` : ""}${renaming ? " renaming" : ""}`}
+      className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}${dot ? ` has-dot` : ""}${rename.renaming ? " renaming" : ""}`}
       data-place={item.place}
       data-flip={item.key}
       data-row-key={item.rowKey}
       data-sel={selected || undefined}
-      onContextMenu={item.rowKey && !renaming ? menu.onContextMenu : undefined}
+      onContextMenu={item.rowKey && !rename.renaming ? menu.onContextMenu : undefined}
       // a move dropped here takes this row's place; anything else dragged over it (a chat on its way to a box) is left alone
       onDragOver={
-        movable && !renaming
+        movable && !rename.renaming
           ? (e) => {
               if (!acceptsPinned(e.dataTransfer)) return;
               e.preventDefault();
@@ -278,7 +187,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
           : undefined
       }
       onDrop={
-        movable && !renaming
+        movable && !rename.renaming
           ? (e) => {
               if (!acceptsPinned(e.dataTransfer)) return;
               e.preventDefault();
@@ -287,53 +196,12 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
           : undefined
       }
     >
-      {renaming ? (
+      {rename.renaming ? (
         <div className="rec-rename-wrap">
-          <input
-            ref={inputRef}
-            type="text"
-            className="rec-rename"
-            value={draft}
-            readOnly={saving}
-            aria-busy={saving || undefined}
-            aria-label={t("row.renameLabel")}
-            aria-invalid={error ? "true" : undefined}
-            aria-describedby={error ? errId : undefined}
-            spellCheck={false}
-            data-testid="row-rename-input"
-            onChange={(e) => {
-              if (saving) return;
-              setDraft(e.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (composing(e)) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void commitRename(false);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                cancelRename(true);
-              }
-            }}
-            onBlur={() => {
-              if (saving) return;
-              if (error) {
-                cancelRename(false);
-                return;
-              }
-              const trimmed = draft.trim();
-              if (!trimmed || trimmed === item.title) {
-                cancelRename(false);
-                return;
-              }
-              void commitRename(true);
-            }}
-          />
-          {error && (
-            <span id={errId} className="rec-rename-err" data-testid="row-rename-error">
-              {error}
+          <input ref={rename.inputRef} className="rec-rename" {...rename.inputProps} />
+          {rename.error && (
+            <span id={rename.errId} className="rec-rename-err" data-testid="row-rename-error">
+              {rename.error}
             </span>
           )}
         </div>
