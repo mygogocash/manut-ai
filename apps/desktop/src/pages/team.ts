@@ -5,6 +5,7 @@
 import type { Bot } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { chatTarget, folderKey, selectAsks, type AppState, type Ask, type Chat, type Turn } from "../state/store";
+import { turnRuns } from "../threads/status";
 import type { JobsRead } from "./jobList";
 import { failedJobOf } from "./memberWhy";
 
@@ -52,15 +53,15 @@ type Chats = Pick<AppState, "chats"> & Partial<Pick<AppState, "threads">>;
 
 /** The turn a member is at, the one that started last when several run; null when none does. What the runtime says of a member (`running`)
  *  is about their main chat alone, and since item 382b each thing asked of a member from Home has a chat of its own, so without this one who
- *  works there would be called free. A chat that was not read yet goes by the runtime's list, as its own row in the side menu does
- *  (threads/ThreadTree.tsx `rowStatus`), but for the live service's tasks: Manut's list holds every member's, and those nobody has taken up. */
+ *  works there would be called free. A chat that was not read goes by the runtime's list, as its own row in the side menu does
+ *  (threads/status.ts `turnRuns`), but for the live service's tasks: Manut's list holds every member's, and those nobody has taken up. */
 export function turnOf(s: Chats, member: string): TurnAt | null {
   const own = folderKey(member, "");
   let at: { chat: string; turn: Turn } | null = null;
   for (const [chat, { turn }] of Object.entries(s.chats))
     if (turn && (chat === member || chat.startsWith(own)) && (at === null || turn.startedAt > at.turn.startedAt)) at = { chat, turn };
   if (at) return at;
-  const listed = s.threads?.[member]?.find((r) => r.running && r.kind !== "task" && !s.chats[folderKey(member, r.thread)]);
+  const listed = s.threads?.[member]?.find((r) => r.kind !== "task" && turnRuns(s.chats[folderKey(member, r.thread)], r.running));
   return listed ? { chat: folderKey(member, listed.thread), turn: null } : null;
 }
 

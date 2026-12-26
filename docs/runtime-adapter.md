@@ -866,7 +866,7 @@ newest 50 tasks showed only those, and an owner could not reach older ones.
   sets the dates from the day of the oldest event the log holds to today, so the older work shows (`widenFor`, `src/pages/activity.ts`).
   A range of the person's own dates stays, and so do the other filters; going back to the last 7 days is a press of its chip. Mission
   Control's jobs are listed in History (a job for each task, with the threads that are not jobs); Home's and a member's Recent work
-  show the newest three by design and say nothing of more (Home's, of those that neither run nor wait: item 382c).
+  show the newest three by design and say nothing of more (Home's, of those that its two lists over it do not speak of: item 382c).
 - **Practice.** The demo's lists never say there is more (its sample shop has 6 jobs), so no screen draws Show older there. Its
   `jobs.older` answers `end`, and its sample data is as it was.
 - **Tests.** `older.test.ts` (the rules, and the random walk), `older.host.test.ts` (the runtime end to end over a fake API that pages

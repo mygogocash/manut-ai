@@ -38,7 +38,7 @@ const { clearHomeFocus, takeHomeFocus } = await import("./homeFocus");
 const { sharedPause } = await import("./pauseShared");
 const { clearUnreadResults } = await import("./unreadResults");
 const { sendAsk } = await import("./home");
-const { HomeLists } = await import("./HomeLists");
+const { HomeLists, useRecentWork } = await import("./HomeLists");
 const { HomePage } = await import("./HomePage");
 
 const OPEN: Connection = { open: true, offline: false, trouble: false, away: false };
@@ -370,18 +370,74 @@ describe("both lists", () => {
 });
 
 describe("Recent work, under them", () => {
-  const job = (id: string, stage: JobRow["stage"], at: number): JobRow => ({ id, bot: "nam", title: id, stage, at });
-  const jobs = [job("runs", "working", 9), job("waits", "proposed", 8), job("held", "paused", 7), job("sent", "sent", 6), job("failed", "failed", 5), job("older", "checked", 4)];
+  const job = (id: string, stage: JobRow["stage"], at: number, bot = "nam"): JobRow => ({ id, bot, title: id, stage, at });
+  const jobs = [job("runs", "working", 9), job("waits", "proposed", 8, "pim"), job("held", "paused", 7), job("sent", "sent", 6), job("failed", "failed", 5), job("older", "checked", 4)];
   const recent = () => all("recent-row").map((r) => r.querySelector(".l1")!.textContent);
+  /** Home with `list` as the runtime's jobs. */
+  const withJobs = async (...list: JobRow[]) => {
+    app.jobs = list;
+    await draw(`with ${list.map((j) => j.id).join()}`);
+  };
+  /** What the runtime says of `bot` changes. */
+  const told = (bot: string, over: object) => dispatch({ type: "bots", bots: store().getState().bots.map((b) => (b.name === bot ? { ...b, ...over } : b)) });
 
-  it("has neither what runs nor what waits for the person, which the lists over it have, and the next jobs in their place", async () => {
-    app.jobs = jobs;
-    await draw("with jobs");
+  it("has neither the job that At work now names nor the one that an ask is about, and the next jobs in their place", async () => {
+    await withJobs(...jobs);
+    await ask("pim", "a1");
     expect(rows("home-worker")).toEqual([["runs", "Nam"]]);
     expect(recent()).toEqual(["held", "sent", "failed"]);
   });
 
+  it("keeps a job that waits while no ask of its member's is there to say so, as in Practice's sample", async () => {
+    await withJobs(...jobs);
+    expect(at("home-needs")).toBeNull();
+    expect(recent()).toEqual(["waits", "held", "sent"]);
+    // another member's ask says nothing of it
+    await ask("ton", "a1");
+    expect(recent()).toEqual(["waits", "held", "sent"]);
+    // nor does one of a member with the same id on another team
+    await ask("pim", "a2", { shop: { id: "b", name: "Baan Coffee", owner: "Fon", role: "owner" } });
+    expect(recent()).toEqual(["waits", "held", "sent"]);
+  });
+
+  it("keeps a job that runs while At work now does not speak of it", async () => {
+    await withJobs(job("runs", "working", 9), job("second", "working", 8), job("Manut's", "working", 7, "buddy"));
+    // one row a member, with the newest job of theirs, and never a job's title for Manut
+    expect(rows("home-worker")).toEqual([["runs", "Nam"]]);
+    expect(recent()).toEqual(["second", "Manut's"]);
+    // a turn of theirs is what the row speaks of now
+    await works("nam", "Reading this chat");
+    expect(rows("home-worker")).toEqual([["Reading this chat", "Nam · 38s"]]);
+    expect(recent()).toEqual(["runs", "second", "Manut's"]);
+  });
+
+  it("keeps it while its member is paused, out of reach or waiting for an answer, and once the connection is gone", async () => {
+    await withJobs(job("runs", "working", 9));
+    expect(recent()).toEqual([]);
+    for (const over of [{ paused: true }, { status: "offline" }]) {
+      await told("nam", { paused: false, status: "online", ...over });
+      expect([at("home-working"), recent()], JSON.stringify(over)).toEqual([null, ["runs"]]);
+    }
+    await told("nam", { paused: false, status: "online" });
+    expect(recent()).toEqual([]);
+    await ask("nam", "a1");
+    expect([at("home-working"), recent()]).toEqual([null, ["runs"]]);
+    await settle("nam", "a1");
+    expect(recent()).toEqual([]);
+    app.conn = { ...OPEN, open: false, offline: true };
+    await draw("offline");
+    expect([at("home-working"), recent()]).toEqual([null, ["runs"]]);
+  });
+
   it("has them all for a person who only helps, whose Home does not say who is at work", async () => {
+    const Left = (p: Parameters<typeof useRecentWork>[0]) => useRecentWork(p).map((j) => j.id).join(" ");
+    const left = async (helping: boolean) => {
+      await act(async () => root.render(<Left lead="buddy" list={{ jobs, read: "ready" }} helping={helping} />));
+      return host.textContent;
+    };
+    expect(await left(false)).toBe("waits held sent failed older");
+    expect(await left(true)).toBe("runs waits held sent failed older");
+    // Home knows by itself where that is
     app.jobs = jobs;
     await act(async () => store().actions.switchShop(HELPED_SHOP));
     await draw("helping");

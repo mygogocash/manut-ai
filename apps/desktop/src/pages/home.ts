@@ -258,11 +258,12 @@ export function askInShort(item: ApprovalItem | ClarifyItem): { readonly title: 
   return { title: maskSecrets(askText(item)), how: "" };
 }
 
-/** The jobs that Home's Recent work lists: not one that runs, which is under At work now, nor one that waits for the person, which is under
- *  Needs you, so nothing stands on the page twice. A person who only helps in the workspace (`helping`) is not told who is at work there, so
- *  their list keeps every job the runtime shows them. */
-export const recentWork = (jobs: readonly JobRow[], helping: boolean): readonly JobRow[] =>
-  helping ? jobs : jobs.filter((j) => j.stage !== "working" && j.stage !== "proposed");
+/** The jobs that Home's Recent work lists: all but those the lists over it speak of, so that none stands on the page twice and none is missing
+ *  from it. `named` are the jobs that rows of At work now name. A job that waits for the person is told of in Needs you while its member has an
+ *  ask there (`asking`), since an ask does not say which job it is for. A job's stage alone would not do: one that runs is in neither list while
+ *  its member is paused, out of reach or waiting for an answer, or when it is the second of theirs. */
+export const recentWork = (jobs: readonly JobRow[], named: ReadonlySet<string>, asking: (member: string) => boolean): readonly JobRow[] =>
+  jobs.filter((j) => !named.has(j.id) && !(j.stage === "proposed" && asking(j.bot)));
 
 /** How long a turn has run: "38s", "3m", "2h". */
 export function elapsed(since: number, nowMs: number): string {
