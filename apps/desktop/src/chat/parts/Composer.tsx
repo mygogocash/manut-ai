@@ -1183,9 +1183,9 @@ function ComposerBox({
   });
   useEffect(() => listenForDraft(bot.name, (h) => takeDraftFiles.current(h), home), [bot.name, home, takeDraftFiles]);
   // The files of a send that did not go, after a switch of workspace took the box that began it or when Try again restores a refused
-  // message's files (boxWords.ts `handReturned`): they join the box as files that are chosen do, only when this box accepts files.
+  // message's files (boxWords.ts `handReturned`): they join the box as files that are chosen do.
   const takeReturned = useCommittedRef((files: readonly File[], focus: boolean) => {
-    if (!cleared() && onSendFiles) add([...files], focus);
+    if (!cleared()) add([...files], focus);
   });
   useEffect(() => listenForReturned(bot.name, (files, focus) => takeReturned.current(files, focus), home), [bot.name, home, takeReturned]);
   const draftN = store.ui.draft?.n;

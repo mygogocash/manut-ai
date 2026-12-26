@@ -35,7 +35,8 @@ import { forgetStash } from "./stash";
  *     this page took before is settled not sent.
  *  2. Every place that keeps part of a message not sent is emptied: each chat's draft, its mark and its unsent files' words (app/drafts.ts);
  *     the Drafts list of every workspace with the saved copies of its files, the draft whose Undo is offered, the drafts handed to a chat,
- *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts), the reply
+ *     the files that wait in memory for a box (app/stash.ts), and the files kept for Try again after a refused send
+ *     (chat/parts/retryFiles.ts); the chips each box carries (chat/box/carry.ts), the reply
  *     destinations carried from Find (chat/box/replyDestination.ts), and the notes on a pull request that wait for its lane's
  *     box (tasks/pullNotes.ts); the messages each chat holds to send after its running answer, and the
  *     words waiting for a box (the store, `drafts.cleared`); the messages coding chats keep to send when a limit resets (chat/box/later.ts);
