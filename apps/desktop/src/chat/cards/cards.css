@@ -34,11 +34,23 @@
 .card.team .card-title {
   font-family: var(--font-read);
 }
+/* On Needs you a card stands outside its chat, so its head says whose it is (item 380d): the face, what is asked beside it, and under that
+   who asks and since when. A long title grows downwards, and the face stays at its top. */
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.card-head-words {
+  flex: 1 1 0;
+  min-width: 0;
+}
 /* Who asks (a subagent or team member), the recipient, and whose shop it is: the kit's second line (.mut, 13px). */
 .card-who,
 .card-shop,
 .card-member,
-.card-recipient {
+.card-recipient,
+.card-since {
   color: var(--aui-muted);
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
@@ -321,6 +333,14 @@
 .card-acts.team > .card-note,
 .card-acts.team > .card-err {
   flex-basis: 100%;
+}
+/* Open the chat, on Needs you's cards (item 380d): at the card's right, before the menu where there is one. */
+.card-open,
+.card-acts.team > .card-open + .k-menu-wrap {
+  margin-left: auto;
+}
+.card-acts.team > .card-open + .k-menu-wrap {
+  margin-left: 0;
 }
 /* The main choice the board names is the one black button (.btn.dark): Allow once on an approval (a terminal's Resume
    and send is its Allow once), Send to the owner in a note being passed on, Submit and Answer on a question, Send there

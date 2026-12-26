@@ -3,14 +3,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
-import { NeedsView, needRows, newestFirst, type NeedRow } from "./NeedsPage";
+import { NeedsView, needRows, type NeedRow } from "./NeedsPage";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
 import { HistoryView, historyDays, type HistoryDayView } from "./HistoryPage";
 import { CustomizePage } from "./CustomizePage";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { CodePage } from "./CodePage";
 import { resetCodeView, setCodeView } from "../code/codeView";
-import { createStore, getStore, selectAsks, type Ask } from "../state/store";
+import { createStore, getStore, selectAsks } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import { withoutTags } from "../withoutTags";
@@ -31,7 +31,7 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 describe("Needs you", () => {
   const row = (over: Partial<NeedRow>): NeedRow => ({ key: "k", who: "Nam", kind: "approval", text: "Allow this?", age: "3m", face: null, open: () => {}, ...over });
 
-  it("lists every open ask in the order given, each with who asks, what, what kind and how long ago", () => {
+  it("lists what it can only open in the order given, each with who asks, what, what kind and how long ago", () => {
     const html = draw(
       <NeedsView
         rows={[
@@ -59,11 +59,6 @@ describe("Needs you", () => {
     const text = words(draw(<NeedsView rows={[]} />));
     expect(text).toContain("Nothing needs you");
     expect(text).toContain("When the team wants to send, spend or publish, it asks here first.");
-  });
-
-  it("puts the newest ask first; asks of the same moment keep their order", () => {
-    const ask = (id: string, ts: number) => ({ bot: "nam", ts, item: { id } }) as unknown as Ask;
-    expect(newestFirst([ask("a", 1), ask("b", 3), ask("c", 2), ask("d", 3)]).map((a) => a.item.id)).toEqual(["b", "d", "c", "a"]);
   });
 });
 
@@ -241,7 +236,7 @@ describe("the pages on the demo runtime", () => {
     expect(html).toContain('data-testid="tasks-bar"');
   });
 
-  it("Needs you lists the demo team's real ask, and its row opens that member's chat with the ask focused", async () => {
+  it("Needs you lists the demo team's real ask as its card, whose Open the chat opens that member's chat with the ask focused", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     await store.actions.selectBot("nam");
@@ -254,8 +249,11 @@ describe("the pages on the demo runtime", () => {
     const text = words(html);
     expect(count(html, 'data-testid="needs-row"')).toBe(1);
     expect(text).toContain("Nam");
-    expect(text).toContain(APPROVAL_SEED.command);
-    // The row focuses that ask in Nam's chat, as the sidebar's strip did.
+    // the words that would be sent, whole, and the act that sends them
+    expect(text).toContain(APPROVAL_SEED.title);
+    expect(text).toContain("Your logo files will arrive tomorrow morning.");
+    expect(html).toContain('data-choice="once"');
+    // Open the chat focuses that ask in Nam's chat, as the sidebar's strip did.
     store.actions.openPage("needs");
     const [row] = needRows(store.getSnapshot(), Date.now());
     expect(row).toMatchObject({ who: "Nam", kind: "approval" });

@@ -9,7 +9,7 @@ import { setLang } from "../../i18n";
 import type { ApprovalChoice, ShopRow } from "../../lib/protocol";
 import { blankState } from "../../state/blank";
 import type { AppState, ApprovalItem } from "../../state/store";
-import { clearHelperPlaceCache, rememberHelperPlace } from "../../pages/helperAccess";
+import { clearHelperPlaceCache, deriveStoreAccessSnapshot, rememberHelperPlace } from "../../pages/helperAccess";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -240,6 +240,39 @@ describe("ReviewDialog focused approval review (#1152)", () => {
     });
     expect(q("review-confirm-step1")).toBeNull();
     expect(text(q("review-ended"))).toContain("Timed out");
+  });
+
+  it("gives its heading the focus when the button that had it goes, so Escape still closes it", async () => {
+    const onClose = vi.fn();
+    const ask = makeAsk();
+    seed(ask);
+    await act(async () => root.render(<ReviewDialog bot="nam" item={ask} returnFocusTo={trigger} onClose={onClose} />));
+    q("review-decline")!.focus();
+    await act(async () => seed({ ...ask, expired: "timeout" }));
+    expect(q("review-decline")).toBeNull();
+    const heading = q("review-dialog")!.querySelector("h2")!;
+    expect(document.activeElement).toBe(heading);
+    await act(async () => void heading.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("goes by the access its card was given, where that is known better than the store can tell", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(bkk(12, 0));
+    const ask = makeAsk({ shop: { id: SHOP_HELPER.id, name: SHOP_HELPER.name, owner: SHOP_HELPER.owner, role: "helper" } });
+    seed(ask, [SHOP_HELPER], SHOP_HELPER.id);
+    const known = deriveStoreAccessSnapshot((storeBox.state as AppState).shops, SHOP_HELPER.id, { nowMs: Date.now() })!;
+    const drawn = (failed: boolean) =>
+      act(async () => root.render(<ReviewDialog bot="nam" item={ask} {...(failed ? { access: { ...known, refreshFailed: true } } : {})} returnFocusTo={trigger} onClose={() => {}} />));
+    await drawn(false);
+    expect(q("review-confirm-step1")).not.toBeNull();
+    await drawn(true);
+    expect(q("review-confirm-step1")).toBeNull();
+    expect(q("review-decline")).toBeNull();
+    expect(text(q("review-blocked"))).toContain("Confirm your access before acting.");
+    await drawn(false);
+    expect(q("review-decline")).not.toBeNull();
+    expect(respondApproval).not.toHaveBeenCalled();
   });
 
   it("synchronously rechecks helper usual hours at Date.now() between 5s ticks and disarms on recipient change", async () => {

@@ -1,7 +1,8 @@
-// The Needs you list as the design canvas's ask (Approvals.dc.html) draws it: one card an ask, with who asks and what they
-// do, since when it waits (one time), which kind as its amber mark, what is asked with the exact action under it, and Look
-// first. Drawn with react-dom/server from the rows it is
-// given; the last test builds the rows from the app's own store on the demo runtime.
+// The rows of Needs you that only open their place (a terminal's own prompt, a workflow's step, a request to read photos), as the design
+// canvas's ask (Approvals.dc.html) draws them: who asks and what they do, since when it waits (one time), which kind as its amber mark, what
+// is asked with the exact action under it, and Look first. Drawn with react-dom/server from the rows it is given. Then the rows as they are
+// built: from the app's own store on the demo runtime, where an ask brings itself to be drawn as its whole card (item 380d; answering it
+// there is NeedsPage.answer.test.tsx), and from terminals and workflows.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -10,7 +11,6 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import { createStore, selectAsks } from "../state/store";
 import { getSessions } from "../sessions/sessions";
-import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { NeedsView, needRows, terminalNeedRows, workflowNeedRows, type NeedRow } from "./NeedsPage";
 import type { LiveRun } from "../workflows/runner";
 import type { RunRec } from "../workflows/history";
@@ -38,7 +38,7 @@ const row = (over: Partial<NeedRow> = {}): NeedRow => ({ key: "k", who: "Nam", k
 
 afterEach(() => setLang("en"));
 
-describe("an ask on Needs you", () => {
+describe("a row that opens its place", () => {
   const full = row({
     role: "Customer messages",
     title: "Send a reply to a client",
@@ -57,7 +57,7 @@ describe("an ask on Needs you", () => {
     expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Manut", role: undefined, shop: "Noi Photography" }]} />))).toContain("Manut · Noi Photography · Waiting since 09:14");
     // one time: when it was asked, not also how long ago
     expect(text).not.toContain("3m");
-    // the kind is the card's amber mark, not a button
+    // the kind is the row's amber mark, not a button
     // the kind as a noun on its tag, as the Approvals board tags a card (item 85i)
     expect(html).toMatch(/<span class="tag warn">Approval<\/span>/);
     expect(html.match(/<button/g)).toHaveLength(2);
@@ -90,7 +90,7 @@ describe("an ask on Needs you", () => {
 describe("the rows built from the store", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("carry who asks and what they do, the card's title and exact action, and when the ask was made", async () => {
+  async function demoAsk() {
     vi.useFakeTimers();
     const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await store.actions.init();
@@ -98,42 +98,32 @@ describe("the rows built from the store", () => {
     const sent = store.actions.send("/approve");
     await vi.advanceTimersByTimeAsync(2_000);
     await sent;
-    expect(selectAsks(store.getState())).toHaveLength(1);
+    return { store, asks: selectAsks(store.getState()) };
+  }
+
+  it("bring the ask itself, who asks and when it was made, and the card says what is asked and the words that would be sent", async () => {
+    const { store, asks } = await demoAsk();
+    expect(asks).toHaveLength(1);
     const [r] = needRows(store.getSnapshot(), Date.now());
-    expect(r).toMatchObject({ who: "Nam", role: "Customer messages", kind: "approval", title: APPROVAL_SEED.title, action: APPROVAL_SEED.command });
+    expect(r).toMatchObject({ key: `nam:${asks[0].item.id}`, who: "Nam", by: "nam", kind: "approval", at: asks[0].ts * 1000, ask: { bot: "nam", item: asks[0].item } });
     expect(r.asked).toMatch(/^\d{2}:\d{2}$/);
+    // what a row that only opens its place says is not worked out for a card, which says it itself
+    for (const only of ["title", "action", "whole", "role"]) expect(r).not.toHaveProperty(only);
     const html = renderToString(<NeedsView rows={[r]} />);
-    expect(words(html)).toContain(`Nam · Customer messages · Waiting since ${r.asked}`);
-  });
-});
-
-describe("an ask whose lane is shown in a window of its own", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    resetAskDisplay();
+    expect(words(html)).toContain(`${APPROVAL_SEED.title} Nam · Waiting since ${r.asked}`);
+    expect(words(html)).toContain("Your logo files will arrive tomorrow morning.");
   });
 
-  it("is still one summary here, with Look first and no control that settles it, so the ask is listed once and answered where its card is", async () => {
-    vi.useFakeTimers();
-    setLang("en");
-    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
-    await store.actions.init();
-    await store.actions.selectBot("nam");
-    const sent = store.actions.send("/approve");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await sent;
-    const here = needRows(store.getSnapshot(), Date.now());
-    const release = holdAsks("nam");
-    const away = needRows(store.getSnapshot(), Date.now());
-    // the same one row, with the same words: the ask neither appears twice nor disappears from the list that counts it
-    expect(away).toHaveLength(1);
-    expect(away.map((r) => [r.key, r.title, r.action, r.kind])).toEqual(here.map((r) => [r.key, r.title, r.action, r.kind]));
-    const html = renderToString(<NeedsView rows={away} />);
-    expect(words(html)).toContain(APPROVAL_SEED.title);
-    expect(byId(NeedsView({ rows: away }), "needs-row")).toHaveLength(1);
-    expect(html).not.toContain("Approve</button>");
-    expect(html).not.toMatch(/data-choice/);
-    release();
+  it("keep an ask that is over only while it is asked for, and never put it back among those that wait", async () => {
+    const { store, asks } = await demoAsk();
+    const [{ key }] = needRows(store.getSnapshot(), Date.now());
+    store.dispatch({ type: "approval.resolved", bot: "nam", request_id: asks[0].item.request_id, choice: "deny" });
+    expect(needRows(store.getSnapshot(), Date.now())).toEqual([]);
+    const kept = needRows(store.getSnapshot(), Date.now(), null, [key]);
+    expect(kept.map((r) => [r.key, r.ended])).toEqual([[key, true]]);
+    const view = NeedsView({ rows: kept });
+    expect(byId(view, "needs-row")).toHaveLength(0);
+    expect(byId(view, "needs-ended")).toHaveLength(1);
   });
 });
 

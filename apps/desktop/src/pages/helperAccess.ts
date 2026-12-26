@@ -12,7 +12,7 @@ import { changes } from "../lib/changes";
 import type { ShopLeft, ShopRole, ShopRow } from "../lib/protocol";
 import { workspaceZone } from "../lib/zone";
 import type { HelperPlace, HelperSees, UsualHours } from "../runtime/people";
-import type { ApprovalItem } from "../state/store";
+import type { ApprovalItem, AppState } from "../state/store";
 
 /** Upper bound on remembered transition keys and cached helper places so long-running sessions never grow unboundedly. */
 export const MAX_NOTIFIED_TRANSITIONS = 64;
@@ -238,6 +238,15 @@ export function deriveStoreAccessSnapshot(
   });
 }
 
+/** The person's access, at `nowMs`, to the workspace an ask is of: its own when it names one, else the one in view. It is worked out from the
+ *  store and from what is kept of a helper's usual hours, which are read for a workspace while it is in view. Until then they are not known, and
+ *  only the service judges them. Null when there is no workspace to read. */
+export function accessFor(shops: AppState["shops"] | undefined, item: Pick<ApprovalItem, "shop">, nowMs: number): HelperAccessSnapshot | null {
+  const shop = item.shop?.id ?? shops?.current;
+  if (!shops || !shop) return null;
+  return deriveStoreAccessSnapshot(shops, shop, { place: cachedHelperPlace(shop), nowMs, fallbackShop: item.shop });
+}
+
 /** Detects a mid-task access restriction on the same workspace.
  *  Returns null on workspace switch (`prev.shop !== next.shop`), on failed refresh (honest error, never fake removal),
  *  or when an owner remains owner. */
@@ -412,6 +421,15 @@ export function accessChangeMessage(transition: AccessTransition): { readonly ti
       return { title, body };
     }
   }
+}
+
+/** Why the person may not answer `item` with this access, in the words its card says, or null when they may. What only the owner may decide is
+ *  no bar: its card says so itself and offers to ask them, which is that ask's own way and not a change of access. */
+export function barredWords(access: HelperAccessSnapshot | null, item: Parameters<typeof canActOnApproval>[1]): string | null {
+  if (access === null || (access.role === "owner" && !access.refreshFailed)) return null;
+  const decision = canActOnApproval(access, item);
+  if (decision.allowed || (item.passOn && decision.reason === "role_not_permitted")) return null;
+  return denialMessage(decision.reason, access);
 }
 
 /** Short localized explanation shown on a restricted approval card or cancelled editor. */

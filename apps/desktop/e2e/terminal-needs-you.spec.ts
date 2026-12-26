@@ -1,6 +1,6 @@
 // Item 152 uses only the mock host's lifecycle records. Opening a wait never writes to its PTY.
 import { expect, test, type Page } from "@playwright/test";
-import { codeTab, openCode as openCodePage, startDone } from "./start";
+import { codeTab, needsStill, openCode as openCodePage, startDone } from "./start";
 /** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
 async function openCode(page: Page): Promise<void> {
   await openCodePage(page);
@@ -57,6 +57,7 @@ test("a terminal's row and open header use the lane's one mark, and Needs you on
   await expect(page.getByTestId("needs-row")).toHaveCount(1);
   await expect(page.getByTestId("needs-row")).toContainText("Claude Code is waiting for you in its terminal");
   const before = await writes(page);
+  await needsStill(page);
   await page.getByTestId("needs-look").click();
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
   await expect(page.getByTestId("session-status").locator('.lane-dot[data-status="needs_you"]')).toHaveCount(1);

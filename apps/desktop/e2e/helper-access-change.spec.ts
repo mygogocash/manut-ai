@@ -5,7 +5,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { settingsFromMenu } from "./start";
+import { needsStill, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.HELPER_ACCESS_SHOTS || "";
@@ -288,6 +288,23 @@ test("Needs you leaves owner view unaffected, restricts helper cards fail-closed
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByTestId("access-changed-notice")).toHaveCount(0);
   await expect(page.getByTestId("needs-row").filter({ hasText: "We open at nine tomorrow." }).getByTestId("needs-open")).toBeVisible();
+
+  // A Review that is open goes by the same check: while it fails, Review has no way to answer and says why; once it works, it can answer again.
+  await needsStill(page);
+  await page.getByTestId("needs-row").filter({ hasText: "We open at nine tomorrow." }).getByTestId("card-more").click();
+  await page.getByTestId("card-review").click();
+  const review = page.getByTestId("review-dialog");
+  await expect(review.getByTestId("review-confirm-step1")).toBeVisible();
+  await setMineScenario(page, { mode: "offline" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(review.getByTestId("review-blocked")).toContainText("Confirm your access before acting.");
+  for (const id of ["review-confirm-step1", "review-confirm-hold", "review-decline", "review-edit"]) await expect(review.getByTestId(id)).toHaveCount(0);
+  await shot(page, "needs-review-refresh-failed-light");
+  await setMineScenario(page, { mode: "ok", hours: { from: "09:00", to: "17:00" }, mayHours: true, sees: { sales: true, chats: true } });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(review.getByTestId("review-confirm-step1")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
 
   // Owner narrows helper hours to 18:00..22:00 (fixed clock is 10:00 Bangkok -> outside hours).
   await setMineScenario(page, { mode: "ok", hours: { from: "18:00", to: "22:00" }, mayHours: true, sees: { sales: true, chats: true } });

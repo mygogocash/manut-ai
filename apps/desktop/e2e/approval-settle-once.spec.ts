@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, startDone } from "./start";
+import { chatOpen, needsStill, startDone } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.SETTLE_ONCE_SHOTS || "test-results";
@@ -90,6 +90,8 @@ test("two independent browser contexts race stale rev 1 vs edited rev 2 (17.30 �
     await expect(mobilePage.getByTestId("needs-row")).toHaveCount(3);
 
     // Open Kami's คุณเมย์ reply ask directly from Needs you in BOTH independent contexts.
+    await needsStill(desktopPage);
+    await needsStill(mobilePage);
     await desktopPage.getByTestId("needs-row").filter({ hasText: "Your order ships tomorrow." }).getByTestId("needs-open").click();
     await chatOpen(desktopPage, "kami");
     await mobilePage.getByTestId("needs-row").filter({ hasText: "Your order ships tomorrow." }).getByTestId("needs-open").click();

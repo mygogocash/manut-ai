@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { LANGS, setLang } from "../i18n";
 import type { ShopLeft, ShopRow } from "../lib/protocol";
+import { pinComputerZone } from "../lib/zone";
 import type { ApprovalItem } from "../state/store";
 import {
   accessChangeMessage,
+  accessFor,
+  barredWords,
   buildAccessSnapshot,
   cachedHelperPlace,
   canActOnApproval,
@@ -63,10 +66,12 @@ function snap(over: Partial<HelperAccessSnapshot> = {}): HelperAccessSnapshot {
 
 beforeEach(() => {
   setLang("en");
+  pinComputerZone("Asia/Bangkok");
   clearHelperPlaceCache();
 });
 afterEach(() => {
   setLang("en");
+  pinComputerZone(null);
   clearHelperPlaceCache();
 });
 
@@ -270,6 +275,38 @@ describe("fail-closed approval authority recomputation", () => {
     const failed = buildAccessSnapshot({ shop: SHOP_A.id, row: SHOP_A, refreshFailed: true });
     expect(canEditApproval(failed, ask({ approvalKind: "reply" }))).toEqual({ allowed: false, reason: "refresh_failed" });
     expect(shouldDismissReview(failed, ask({ approvalKind: "reply" }))).toEqual({ dismiss: false, reason: "refresh_failed" });
+  });
+
+  it("reads the access to the ask's own workspace, else to the one in view, at the moment it is asked", () => {
+    const shops = { list: [OWNER_A, SHOP_B], current: OWNER_A.id, left: [], dismissed: [], loaded: true, switching: null };
+    const of = (row: ShopRow) => ask({ shop: { id: row.id, name: row.name, owner: row.owner, role: row.role } });
+    rememberHelperPlace({ shop: SHOP_B.id, hours: { from: "09:00", to: "17:00" }, mayHours: true });
+    expect(accessFor(shops, of(SHOP_B), Date.now())).toMatchObject({ shop: SHOP_B.id, role: "helper", hours: { from: "09:00", to: "17:00" } });
+    expect(accessFor(shops, ask({ shop: undefined }), Date.now())).toMatchObject({ shop: OWNER_A.id, role: "owner" });
+    // the hours are judged by the moment it is asked for, not by the clock here
+    expect([bkk(8, 59), bkk(9, 0), bkk(16, 59), bkk(17, 0)].map((at) => accessFor(shops, of(SHOP_B), at)?.outsideHours)).toEqual([true, false, false, true]);
+    // one that is no longer in the list is over
+    expect(accessFor({ ...shops, list: [OWNER_A] }, of(SHOP_B), Date.now())).toMatchObject({ role: null, left: { why: "gone" } });
+    // no workspace to read, and a store that has none
+    expect(accessFor({ ...shops, current: null }, ask({ shop: undefined }), Date.now())).toBeNull();
+    expect(accessFor(undefined, of(SHOP_B), Date.now())).toBeNull();
+  });
+
+  it("says why the person may not answer, and nothing for an owner or for what the ask itself leaves to the owner", () => {
+    const reply = ask({ approvalKind: "reply" });
+    const owner = buildAccessSnapshot({ shop: SHOP_A.id, row: OWNER_A });
+    const after = buildAccessSnapshot({ shop: SHOP_A.id, row: SHOP_A, place: { hours: { from: "09:00", to: "17:00" }, mayHours: true }, nowMs: bkk(17, 0), timeZone: "Asia/Bangkok" });
+    expect(barredWords(null, reply)).toBeNull();
+    expect(barredWords(snap(), reply)).toBeNull();
+    expect(barredWords(after, reply)).toBe("Your access changed. Outside your usual hours (09:00 to 17:00), this workspace is read-only.");
+    // an owner may answer whatever the ask is, unless their access could not be checked
+    expect(barredWords(owner, ask({ choices: [] }))).toBeNull();
+    expect(barredWords({ ...owner, refreshFailed: true }, reply)).toBe("Confirm your access before acting.");
+    // what only the owner may decide offers to ask them, until something else stands in the way
+    const refund = ask({ approvalKind: "money", choices: [], passOn: true });
+    expect(barredWords(snap(), refund)).toBeNull();
+    expect(barredWords(after, refund)).toBe("Your access changed. Outside your usual hours (09:00 to 17:00), this workspace is read-only.");
+    expect(barredWords(snap(), ask({ approvalKind: "money", choices: [] }))).toBe("Only Fon can approve this.");
   });
 
   it("derives live workspace snapshots from store shops slice and speaks all four locales cleanly", () => {

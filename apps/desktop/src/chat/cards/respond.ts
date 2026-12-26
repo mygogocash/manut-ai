@@ -84,6 +84,8 @@ type Refused =
   | "stale_view"
   /** the lane's asks are answered in another window, not on this surface */
   | "held_elsewhere"
+  /** the person may not answer it now (a helper's hours ended, their access changed or could not be checked), as the caller knows */
+  | "not_allowed"
   /** the runtime did not take it, or this app could not tell it to */
   | "not_taken";
 
@@ -112,6 +114,9 @@ export interface SettleOptions {
   /** What the caller saw of the ask, checked against the store's own item before anything is sent: null while it still holds, otherwise
    *  why not. A second window gives the render receipt's check here. */
   readonly seen?: (canonical: ApprovalItem) => string | null;
+  /** Why the person may not answer the ask at this moment, in words, or null when they may. It is read each time the ask is judged, so also
+   *  after a wait for another answer, and between Change's new words and their answer (Needs you, item 380d). */
+  readonly barred?: (canonical: ApprovalItem) => string | null;
   /** Runs once the ask is reserved and before anything is sent. A second window publishes "pending" here, so every view shows the
    *  answer on its way before it goes. The ask is judged again after it. If it throws, nothing is sent. */
   readonly beforeSend?: () => Promise<void>;
@@ -201,6 +206,8 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   // An ask of a shop where the person's role may not decide it offers no answer, and its card says who may in words of its own
   // (the runtime says the same when asked): those words are the reason, in place of a plain "not offered".
   if (!now.choices.includes(choice)) return { kind: "refused", why: "not_offered", words: shopAskLines(now).only ?? t("rt.ask.notOffered") };
+  const barred = opts.barred?.(now) ?? null;
+  if (barred !== null) return { kind: "refused", why: "not_allowed", words: barred };
   // a stand-in store with no shops has no shop to be current
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };

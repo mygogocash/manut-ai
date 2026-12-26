@@ -201,17 +201,17 @@ describe("every surface that can approve a browser write shows its whole text", 
     expect(homeHtml).toContain('data-testid="home-approve"');
     expect(homeHtml).toContain(`<code class="act whole quote">${escaped(TEXT)}</code>`);
 
-    // Needs you: the whole sentence under what is asked
+    // Needs you: the chat's own card, with its answers under the whole sentence (item 380d)
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
-    const needs = needRows(store.getSnapshot(), NOW);
-    expect(needs[0]).toMatchObject({ action: TEXT, whole: true });
-    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole quote">${escaped(TEXT)}</code>`);
+    const needsHtml = renderToString(<NeedsView rows={needRows(store.getSnapshot(), NOW)} />);
+    expect(needsHtml).toMatch(/data-choice="once"/);
+    expect(needsHtml).toContain(`<pre class="card-cmd whole">${escaped(TEXT)}</pre>`);
 
     // A block marked whole grows with its words: no height it is cut at, nothing scrolled out of sight.
     for (const [file, selector] of [
       ["../../chat/cards/cards.css", ".card-cmd.whole"],
       ["../../pages/home.css", ".home .act.whole"],
-      // Needs you's card has a stylesheet of its own since item 85g
+      // a row of Needs you that only opens its place says what it opens whole as well
       ["../../pages/needs.css", ".mpage .need code.act.whole"],
     ]) {
       const body = rules(file, selector);

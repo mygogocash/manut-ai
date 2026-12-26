@@ -18,6 +18,8 @@ export const needs = {
   "needs.loadError": "Couldn't load what's waiting.",
   "needs.retrying": "Trying again…",
   "needs.waiting": "{n} waiting",
+  "needs.waitingOldest": "{n} waiting, oldest first",
+  "needs.openChat": "Open the chat",
   "needs.groupName": "{who}, {n} waiting",
   "needs.deletedChat": "From a deleted chat",
   "needs.answeredToday": "You answered {n} today.",

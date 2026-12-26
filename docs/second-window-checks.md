@@ -49,7 +49,7 @@ back to the lead; a fail keeps the switch off for everyone.
 | 3.1 | ⌘Tab to another app and back; click between the two windows. | The window you left has the keyboard when you come back; ⌘W acts in the window that has it. | |
 | 3.2 | Open the Window menu. | Both windows are listed, main as "Manut AI" and the second by the lane's title (a terminal's window as "Manut AI"); choosing one brings it forward. | |
 | 3.3 | Open a native dialog from main (Settings › a folder picker) and press ⌘W. | Nothing closes in either window. | |
-| 3.4 | Click a lane's row, Needs you's Look first, a notification, or a terminal link for what is in the window. | The window comes forward, main does not move. | |
+| 3.4 | Click a lane's row, Needs you's Open the chat, a notification, or a terminal link for what is in the window. | The window comes forward, main does not move. | |
 | 3.5 | Let the lane ring or finish a turn while you look at it in the window; then while you are in main. | No notification while you are in the window; one while you are in main. | |
 
 ## 4. VoiceOver, input methods and Reduce Motion

@@ -10,12 +10,16 @@
 // message (MessageBox.tsx), a main button that names the act, then Change and Not now, and one menu for the rest. While any of a long
 // message is out of sight that button only shows it. A coding agent's ask keeps its own buttons, order, words and printed keys.
 //
+// Needs you draws these same cards (item 380d, pages/NeedsPage.tsx), so an ask is answered there by the one way it is answered here. A card
+// there is given its `place`: the face and name of who asks and since when, a way to its chat, and the next card for the focus once it is over.
+// A chat's card has no place, and nothing of this changes it.
+//
 // An ask from one of several shops (docs/several-shops.md) names its shop at the top, and offers what the person's role
 // there allows: where a helper may not decide (money, a public post, a payment, a command) the card says who may, and
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Menu, Spinner, type MenuItem } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
@@ -30,7 +34,7 @@ import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { helpedShop, shopAskLines } from "../../lib/shops";
-import { cachedHelperPlace, deriveStoreAccessSnapshot } from "../../pages/helperAccess";
+import { accessFor, barredWords, cachedHelperPlace, deriveStoreAccessSnapshot, type HelperAccessSnapshot } from "../../pages/helperAccess";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -71,16 +75,38 @@ export function clipMiddle(text: string, max = 36): string {
   return `${head}…${tail}`;
 }
 
+/** Where a card stands when it is not in its chat (item 380d): on Needs you each card is alone, so it says whose it is and since when. */
+export interface AskPlace {
+  /** the face of who asks, beside the title */
+  readonly face: ReactNode;
+  /** who asks: the line of a card that is over begins with it */
+  readonly who: string;
+  /** who asks, their shop where there are several, and since when it waits: the line under the title */
+  readonly line: string;
+  /** opens the chat it was asked in */
+  readonly open: () => void;
+  /** Why the person may not answer it now (a helper's access changed, or could not be confirmed): the card keeps its words and has no answers. */
+  readonly barred?: string;
+  /** The access `barred` was read from, which an open Change editor or Review goes by as well. Left out where there is none to read. */
+  readonly access?: HelperAccessSnapshot | null;
+}
+
 /** Selector matching any open waiting card in the timeline for post-settlement focus handoff (item 363). */
 const WAITING_CARD_SELECTOR = '[data-testid="card-approval"], [data-testid="card-clarify"], [data-testid="card-interview"]';
+
+const comesAfter = (anchor: Element, el: Element): boolean => (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 /** Finds the next waiting card after `anchor` in DOM order, wrapping to the first remaining waiting card in the same container. */
 function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
   if (!anchor) return null;
+  // On Needs you it is the next place J stops at below this one, and it never goes round to the top: a number key answers the card that has
+  // the focus, and the first card may be out of sight there.
+  const list = anchor.closest("[data-ask-list]");
+  if (list) return [...list.querySelectorAll<HTMLElement>("[data-need-stop]")].find((el) => comesAfter(anchor, el)) ?? null;
   const scope = anchor.closest('[data-testid="timeline"]') ?? anchor.closest(".pane") ?? anchor.ownerDocument;
   const openCards = [...scope.querySelectorAll<HTMLElement>(WAITING_CARD_SELECTOR)].filter((el) => el !== anchor);
   if (!openCards.length) return null;
-  const following = openCards.find((el) => (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  const following = openCards.find((el) => comesAfter(anchor, el));
   return following ?? openCards[0] ?? null;
 }
 
@@ -91,6 +117,55 @@ function enabledComposer(anchor: HTMLElement | null): HTMLElement | null {
   return (
     pane?.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)') ??
     doc.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)')
+  );
+}
+
+/** On Needs you, gives the focus that a card had when it closed to the next card below, else to the card's own line. The next card is brought
+ *  into view after the person's own answer (`own`) only: an ask that ended by itself never moves the page under someone who has read on. */
+function focusNextOnPage(line: HTMLElement | null, own: boolean): void {
+  const next = nextWaitingCard(line);
+  if (focusIfLost(next ?? line) && own) next?.scrollIntoView?.({ block: "nearest" });
+}
+
+/** Whether this blur took the focus out of its card: to another control or, on Needs you, to nothing, as a press on blank space does. A window
+ *  that is left keeps its focus, and of a control that goes with the card's own change React tells no blur. */
+function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean {
+  return !e.currentTarget.contains(e.relatedTarget ?? (onPage ? document.activeElement : e.currentTarget));
+}
+
+/** What a card is about: its title, and on Needs you the face of who asks beside it, with who and since when under it. */
+function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids: { readonly ask: string; readonly since: string } }) {
+  if (!place) return <div className="card-title">{title}</div>;
+  return (
+    <div className="card-head">
+      {place.face}
+      <div className="card-head-words">
+        <div className="card-title" id={ids.ask}>
+          {title}
+        </div>
+        <div className="card-since" id={ids.since} data-testid="card-since">
+          {place.line}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The ids of what a card asks and of the line under it, for what describes the card and its way to the chat. */
+function useHeadIds(): { readonly ask: string; readonly since: string } {
+  const id = useId();
+  return { ask: `${id}-ask`, since: `${id}-since` };
+}
+
+/** The way from a card on Needs you to the chat it was asked in, for what came before it. A card the person may not answer has none: its
+ *  chat's card reads no access of its own (item 1134). */
+function OpenChat({ place, askId }: { place?: AskPlace; askId: string }) {
+  if (!place || place.barred !== undefined) return null;
+  return (
+    <button type="button" className="card-btn soft quiet card-open" onClick={place.open} aria-describedby={askId} data-testid="needs-open">
+      <Icon name="message" />
+      {t("needs.openChat")}
+    </button>
   );
 }
 
@@ -127,12 +202,15 @@ function RefusedSendCard({
   title,
   shop,
   cardRef,
+  place,
 }: {
   item: ApprovalItem;
   title: string;
   shop: string;
   cardRef: RefObject<HTMLDivElement | null>;
+  place?: AskPlace;
 }) {
+  const ids = useHeadIds();
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyGen = useRef(0);
@@ -178,12 +256,13 @@ function RefusedSendCard({
   return (
     <div ref={cardRef} tabIndex={-1} className="card card-failed" data-testid="card-send-failed" role="group" aria-label={title}>
       <AskedBy who={item.subagent} />
-      {shop && (
+      {place && <CardHead title={title} place={place} ids={ids} />}
+      {shop && !place && (
         <div className="card-shop" data-testid="card-shop">
           {shop}
         </div>
       )}
-      {safeMember && (
+      {safeMember && !place && (
         <div className="card-member" data-testid="card-member">
           {t("card.fromMember", { member: safeMember })}
         </div>
@@ -193,16 +272,19 @@ function RefusedSendCard({
           {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
         </div>
       )}
-      <div className="card-title">{title}</div>
+      {!place && <CardHead title={title} ids={ids} />}
       <div className="card-err card-failed-reason" role="alert" data-testid="card-send-failed-reason">
         {reasonLine}
       </div>
       {shownUnsent && (messageOf(item) === null ? <CommandBlock text={shownUnsent} /> : <MessageBox text={shownUnsent} />)}
-      {unsentText && (
+      {(unsentText || place) && (
         <div className="card-acts">
-          <button type="button" className="card-btn soft" data-testid="card-copy-text" onClick={copyText}>
-            {copyLabel}
-          </button>
+          {unsentText && (
+            <button type="button" className="card-btn soft" data-testid="card-copy-text" onClick={copyText}>
+              {copyLabel}
+            </button>
+          )}
+          <OpenChat place={place} askId={ids.ask} />
         </div>
       )}
     </div>
@@ -380,22 +462,35 @@ function useOpen(bot: string, item: ApprovalItem | ClarifyItem): boolean {
   return askOpen(items, item);
 }
 
-function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
+function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place?: AskPlace }) {
   const open = useOpen(bot, item);
+  const onPage = place !== undefined;
+  const barred = place?.barred;
+  const ids = useHeadIds();
   const state = useStore();
   const shop = item.shop ? shopName(state, item.shop) : "";
   // The runtime can show only a kept read of the shop while the API cannot be reached: the ask is there to read, but
   // answering needs the live record, so no answer is offered (the runtime refuses one too).
   const kept = useShowingCache();
   // A lane shown in a window of its own has its ask cards there: this card keeps what it says and loses its buttons, so an ask
-  // never has two sets (item 163e; the settlement entry refuses a press from here too, respond.ts).
-  const elsewhere = useAskDisplay(bot) === "elsewhere";
+  // never has two sets (item 163e; the settlement entry refuses a press from here too, respond.ts). One the person may not answer now
+  // loses them the same way (`barred`), and keeps an editor that is open with the words in it.
+  const elsewhere = useAskDisplay(bot) === "elsewhere" || barred !== undefined;
+  // The page reads the clock every few seconds, and a helper's hours can end in between, so on Needs you each answer asks again as it goes:
+  // what the page last said, else what the store says at this moment. A chat's card asks nothing here, and the service judges (item 1134).
+  const lastBarred = useRef(barred);
+  useLayoutEffect(() => {
+    lastBarred.current = barred;
+  }, [barred]);
+  const barredNow = onPage ? (live: ApprovalItem) => lastBarred.current ?? barredWords(accessFor(getStore().getState().shops, live, Date.now()), live) : undefined;
   // An ask this version cannot answer (a kind or a state it does not know) offers no answer at all, connected or not:
   // the runtime sends nothing for it, and the card says to update the app.
   const outdated = !!item.outdated;
   const [busy, setBusy] = useState<{ choice: ApprovalChoice; keep: boolean } | null>(null);
   const stillSending = useStillSending(busy !== null);
   const [err, setErr] = useState<string | null>(null);
+  // An answer that was refused says why until the person's access changes. From then on the card says why they may not, or offers the answers.
+  useEffect(() => setErr(null), [barred]);
   // Attempt generation fences late async responses after unmount so nothing calls setState on a removed card.
   const pickGen = useRef(0);
   useEffect(() => {
@@ -438,6 +533,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       if (pickGen.current === mine) setCheckingStatus(false);
     }
   };
+  const answering = (on: boolean) => {
+    answeredHereRef.current = on;
+  };
   const closeChange = () => {
     setChanging(false);
     // the editor is gone after this render; its Change button is back and takes the focus
@@ -455,7 +553,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const words = team ? messageOf(item) : null;
   const message = words === null ? null : shownMessage(words);
   const whole = useWholeMessage(message ? message.text : null, item.choices.includes("once") && !elsewhere);
-  useFocusRequest(bot, item.id, ref, open, team);
+  // a request to show an ask is for the card in its chat: this one would use it up as Open the chat is pressed on it (item 380d)
+  useFocusRequest(bot, item.id, ref, open && !onPage, team);
   // a closed card's line names the shop too, so a list of them from several shops still says whose each was; a key in
   // the command is never shown there (maskCommand), as on a coding session's ask
   // a computer use card (item 82) is drawn in the person's language from what the shell named (computerCard.ts)
@@ -464,6 +563,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const photoAsk = parsePhotoReadAsk(item);
   // every character that does not show, or reorders what does, is a visible mark there too (item 121)
   const detail = [
+    place?.who,
     shop,
     photoAsk
       ? `${t("folderPerm.photo.operationValue")} · ${photoAsk.folderName}`
@@ -496,7 +596,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [liveMsg, setLiveMsg] = useState("");
   const announcedArrival = useRef(false);
   useEffect(() => {
-    if (announcedArrival.current || !isOpen) return;
+    // Needs you says how many wait, so its cards do not each say that they came (item 380d)
+    if (announcedArrival.current || !isOpen || onPage) return;
     announcedArrival.current = true;
     const msg =
       safeMember && safeRecipient
@@ -505,7 +606,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           ? t("card.liveArrivedFrom", { member: safeMember, title })
           : t("card.liveArrived", { title });
     setLiveMsg(msg);
-  }, [isOpen, safeMember, safeRecipient, title]);
+  }, [isOpen, onPage, safeMember, safeRecipient, title]);
 
   // Move focus before paint when an active card closes, and announce the settlement politely.
   useLayoutEffect(() => {
@@ -523,13 +624,21 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         : t("card.notAnswered");
     setLiveMsg(announcement);
 
-    const hadCardFocus = inCardRef.current || answeredHereRef.current || (resolved && changing);
+    // an editor that closes as its ask is settled was the person's Save and send, in a chat; on Needs you the editor says so (`answering`),
+    // since the phone may have answered it meanwhile
+    const own = answeredHereRef.current || (!onPage && resolved && changing);
+    const hadCardFocus = inCardRef.current || own;
     inCardRef.current = false;
     answeredHereRef.current = false;
     if (reviewing || !hadCardFocus || !focusLost()) return;
 
     if (item.resolved && item.sendFailed) {
       focusIfLost(failedCardRef.current);
+      return;
+    }
+    if (onPage) {
+      // an editor whose ask ended under it stays open with the person's words, and takes the focus itself (AskChange.tsx)
+      if (resolved || !changing) focusNextOnPage(resolvedLine.current, own);
       return;
     }
     const anchor = resolvedLine.current ?? liveRef.current;
@@ -549,7 +658,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       return;
     }
     focusIfLost(resolvedLine.current);
-  }, [isOpen, item, bot, resolved, changing, reviewing, safeRecipient]);
+  }, [isOpen, item, bot, resolved, changing, reviewing, safeRecipient, onPage]);
 
   const liveRegion = (
     <span ref={liveRef} className="card-vh" role="status" aria-live="polite" aria-atomic="true" data-testid="card-live">
@@ -561,6 +670,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     <ReviewDialog
       bot={bot}
       item={item}
+      access={place?.access}
+      barredNow={barredNow}
       returnFocusTo={reviewOpener.current}
       onClose={() => {
         setReviewing(false);
@@ -575,7 +686,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (item.sendFailed) {
       return (
         <>
-          <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} />
+          <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} place={place} />
           {reviewDialog}
           {liveRegion}
         </>
@@ -725,11 +836,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     try {
       // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
       // approval is answered.
-      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card" });
+      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
       const rule = keep && !e ? kit?.always : null;
       if (kit && rule) updateKitProjects((p) => addRule(p, kit.root, rule));
+      // an answer that was not taken did not close this card: if the ask ends later, it ends by itself
+      if (e && onPage) answeredHereRef.current = false;
       setErr(e);
     } finally {
       if (pickGen.current === mine) setBusy(null);
@@ -753,7 +866,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const { only, passed } = shopAskLines(item);
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
-    if (passing || kept || note === null || !note.trim()) return;
+    if (passing || kept || barred !== undefined || note === null || !note.trim()) return;
+    const why = barredNow?.(item) ?? null;
+    if (why !== null) return setErr(why);
     setPassing(true);
     setErr(null);
     const e = await passOn(getStore(), bot, item, note);
@@ -828,8 +943,10 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         tabIndex={-1}
         className={`card${team ? " team" : ""}${risks.length ? " risky" : ""}`}
         data-testid="card-approval"
+        data-need-stop={onPage ? "" : undefined}
         role="group"
         aria-label={title}
+        aria-describedby={onPage ? ids.since : undefined}
         aria-keyshortcuts={kept || outdated || elsewhere ? undefined : shown.map((b) => b.key).join(" ")}
         onKeyDown={onKey}
         onFocus={() => {
@@ -837,16 +954,17 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         }}
         onBlur={(e) => {
           // Clear card-focus tracking only when focus intentionally moves to another control outside the card.
-          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) inCardRef.current = false;
+          if (focusLeft(e, onPage)) inCardRef.current = false;
         }}
       >
         <AskedBy who={item.subagent} />
-        {shop && (
+        {place && <CardHead title={title} place={place} ids={ids} />}
+        {shop && !place && (
           <div className="card-shop" data-testid="card-shop">
             {shop}
           </div>
         )}
-        {safeMember && (
+        {safeMember && !place && (
           <div className="card-member" data-testid="card-member">
             {t("card.fromMember", { member: safeMember })}
           </div>
@@ -856,7 +974,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
           </div>
         )}
-        <div className="card-title">{title}</div>
+        {!place && <CardHead title={title} ids={ids} />}
       {risks.length > 0 && (
         <div className="card-risk" data-testid="card-risk" role="note">
           {risks.join(" · ")}
@@ -930,7 +1048,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             rows={2}
             maxLength={500}
             autoFocus
-            disabled={passing || kept}
+            disabled={passing || kept || barred !== undefined}
             aria-label={t("card.passNote", { owner })}
             placeholder={t("card.passNote", { owner })}
             onChange={(e) => setNote(e.target.value)}
@@ -942,7 +1060,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             data-testid="card-pass-note"
           />
           <div className="card-acts">
-            <button type="submit" className="card-btn soft once" disabled={passing || kept || !note.trim()} data-testid="card-pass-send">
+            <button type="submit" className="card-btn soft once" disabled={passing || kept || barred !== undefined || !note.trim()} data-testid="card-pass-send">
               {t("card.passSend", { owner })}
             </button>
             <button type="button" className="card-btn soft" disabled={passing} onClick={() => setNote(null)}>
@@ -957,6 +1075,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           item={item}
           draft={draft}
           setDraft={setDraft}
+          access={place?.access}
+          barredNow={barredNow}
+          answering={onPage ? answering : undefined}
           onClose={closeChange}
         />
       )}
@@ -1023,7 +1144,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         )}
         {/* Change: only where the runtime can revise this ask */}
         {!team && changeButton}
-        {uncertainOp && (
+        {uncertainOp && barred === undefined && (
           <button
             type="button"
             className="card-btn soft"
@@ -1040,12 +1161,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {t("card.askOwner", { owner })}
           </button>
         )}
+        {team && <OpenChat place={place} askId={ids.ask} />}
         {more.length > 0 && (
           <Menu label={t("card.more")} items={more} side="top" align="right" testId="card-more">
             <Icon name="dots" />
           </Menu>
         )}
-        {uncertainOp && (
+        {uncertainOp && barred === undefined && (
           <span className="card-note" role="status" data-testid="card-unconfirmed-op">
             {reconcileNote ?? t("card.stage.unconfirmed")}
           </span>
@@ -1055,7 +1177,11 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {t("card.stillSending")}
           </span>
         )}
-        {elsewhere ? (
+        {barred !== undefined ? (
+          <span className="card-note" data-testid="needs-restricted">
+            {barred}
+          </span>
+        ) : elsewhere ? (
           <span className="card-note" data-testid="card-elsewhere">
             {t("card.heldElsewhere")}
           </span>
@@ -1076,6 +1202,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           )
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
+        {!team && <OpenChat place={place} askId={ids.ask} />}
       </div>}
       {/* under the answers, so an answer stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
@@ -1236,10 +1363,29 @@ function QuestionInput({
 /** Several questions at once (Hermes' clarify with 2-5 questions): numbered, all answered with one Submit.
  *  Questions left blank go back as skipped. When another window holds this lane's interactive asks (item 265b),
  *  the controls are hidden here until the window gives the lane back. */
-function Interview({ bot, item, cardRef, elsewhere }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null>; elsewhere: boolean }) {
+function Interview({
+  bot,
+  item,
+  cardRef,
+  elsewhere,
+  place,
+  held,
+  busy,
+  setBusy,
+}: {
+  bot: string;
+  item: ClarifyItem;
+  cardRef: RefObject<HTMLFormElement | null>;
+  elsewhere: boolean;
+  place?: AskPlace;
+  held: HeldFocus;
+  /** The person's answer is on its way. `Clarify` keeps it, since it draws an ask that ended meanwhile as over only once that is known. */
+  busy: boolean;
+  setBusy: (on: boolean) => void;
+}) {
+  const ids = useHeadIds();
   const qs = item.questions ?? [];
   const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const answers = (): ClarifyAnswers =>
     Object.fromEntries(qs.map((q) => [q.qid, answerOf(picks[q.qid] ?? EMPTY, !!q.multi_select && !!q.choices?.length)]));
@@ -1247,10 +1393,12 @@ function Interview({ bot, item, cardRef, elsewhere }: { bot: string; item: Clari
 
   const submit = async () => {
     if (busy || elsewhere) return;
+    held.answering(true);
     setBusy(true);
     setErr(null);
     const a = answers();
     const e = await settleQuestion(getStore(), bot, item, a, { from: "card" });
+    if (e) held.answering(false);
     setErr(e);
     setBusy(false);
   };
@@ -1262,15 +1410,19 @@ function Interview({ bot, item, cardRef, elsewhere }: { bot: string; item: Clari
       className="card iv"
       onKeyDown={holdImeEnter}
       data-testid="card-interview"
+      data-need-stop={place ? "" : undefined}
       role="group"
       aria-label={t("card.questions", { n: qs.length })}
+      aria-describedby={place ? ids.since : undefined}
+      onFocus={held.onFocus}
+      onBlur={held.onBlur}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
       <AskedBy who={item.subagent} />
-      <div className="card-title">{t("card.questions", { n: qs.length })}</div>
+      <CardHead title={t("card.questions", { n: qs.length })} place={place} ids={ids} />
       <ol className="iv-list">
         {qs.map((q, i) => (
           <li key={q.qid} className="iv-q" data-testid="iv-question">
@@ -1308,6 +1460,7 @@ function Interview({ bot, item, cardRef, elsewhere }: { bot: string; item: Clari
           </>
         )}
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
+        <OpenChat place={place} askId={ids.ask} />
       </div>
     </form>
   );
@@ -1323,8 +1476,47 @@ function AskedBy({ who }: { who?: AskSubagent }) {
   );
 }
 
-function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
+/** Whether the person is at a question: the focus is in it, or they answered it (a browser may leave a pressed button without the focus). */
+interface HeldFocus {
+  /** Their answer is on its way, or (`false`) it was not taken. */
+  readonly answering: (on: boolean) => void;
+  readonly onFocus: () => void;
+  readonly onBlur: (e: FocusEvent<HTMLElement>) => void;
+}
+
+/** On Needs you, hands the focus on when the question the person is at closes, as an approval's card does. `line` is the question's own line
+ *  there. In a chat it is empty, and a question hands nothing on, as before. */
+function useHeldFocus(over: boolean, line: RefObject<HTMLElement | null>): HeldFocus {
+  const here = useRef(false);
+  const answered = useRef(false);
+  const was = useRef(over);
+  useLayoutEffect(() => {
+    const closed = over && !was.current;
+    was.current = over;
+    if (!closed) return;
+    const own = answered.current;
+    const had = here.current || own;
+    here.current = false;
+    answered.current = false;
+    if (had && focusLost()) focusNextOnPage(line.current, own);
+  }, [over, line]);
+  return {
+    answering: (on) => {
+      answered.current = on;
+    },
+    onFocus: () => {
+      here.current = true;
+    },
+    onBlur: (e) => {
+      if (focusLeft(e, true)) here.current = false;
+    },
+  };
+}
+
+function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?: AskPlace }) {
   const open = useOpen(bot, item);
+  const onPage = place !== undefined;
+  const ids = useHeadIds();
   // While another window holds this lane's interactive asks, main hides its controls for every question the window draws interactively
   // (single-pick, multi-pick, and bounded interviews, item 265b) and keeps controls only for questions that stay words there: over a limit,
   // or with an id the protocol cannot carry. `windowQuestionParts` is the window's own test, so the two never disagree.
@@ -1337,7 +1529,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const interview = (item.questions?.length ?? 0) > 1;
-  useFocusRequest(bot, item.id, interview ? formRef : ref, open);
+  useFocusRequest(bot, item.id, interview ? formRef : ref, open && !onPage);
   // When the window takes this question's controls (item 265b), the control that held the focus is gone with them: the card takes it,
   // before the browser paints, so a keyboard user stays on the question and is not sent back to the top of the page (ui rule: focus goes
   // somewhere on every close). Only that change does it, as `hadPane` in windows/LaneView.tsx: a card drawn while the window already holds
@@ -1349,18 +1541,23 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
     if (taken) focusIfLost(interview ? formRef.current : ref.current);
   }, [elsewhere, interview]);
 
-  const detail = interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question);
+  const line = useRef<HTMLDivElement>(null);
+  const held = useHeldFocus(item.answer !== undefined || (!busy && (!!item.expired || !open)), line);
+  const detail = [place?.who, interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question)].filter(Boolean).join(" · ");
   const landed = useLanded(item.answer !== undefined);
-  if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={landed} ok />;
-  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
-  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
-  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} />;
+  const lineRef = onPage ? line : undefined;
+  if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={landed} ok lineRef={lineRef} />;
+  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" lineRef={lineRef} />;
+  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={lineRef} />;
+  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} place={place} held={held} busy={busy} setBusy={setBusy} />;
 
   const answer = async (a: string) => {
     if (!a.trim() || busy || elsewhere) return;
+    held.answering(true);
     setBusy(true);
     setErr(null);
     const e = await settleQuestion(getStore(), bot, item, a.trim(), { from: "card" });
+    if (e) held.answering(false);
     setErr(e);
     setBusy(false);
   };
@@ -1375,12 +1572,16 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
       tabIndex={-1}
       className="card"
       data-testid="card-clarify"
+      data-need-stop={onPage ? "" : undefined}
       role="group"
       aria-label={t("card.question")}
+      aria-describedby={onPage ? `${ids.ask} ${ids.since}` : undefined}
       onKeyDown={!elsewhere && choices.length ? (e) => keys.current?.key(e) : undefined}
+      onFocus={held.onFocus}
+      onBlur={held.onBlur}
     >
       <AskedBy who={item.subagent} />
-      <div className="card-title">{revealHidden(item.question)}</div>
+      <CardHead title={revealHidden(item.question)} place={place} ids={ids} />
       {!elsewhere && choices.length > 0 && (
         <QuestionInput
           q={q}
@@ -1428,15 +1629,17 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
           </form>
         )}
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
+        <OpenChat place={place} askId={ids.ask} />
       </div>
     </div>
   );
 }
 
-export default function Cards({ bot, item }: SlotProps["cards"]) {
+/** An ask's card: in its chat, and with a `place` on Needs you (item 380d). */
+export default function Cards({ bot, item, place }: SlotProps["cards"] & { place?: AskPlace }) {
   // The card is keyed by the ask's generation as well as its request id: a question the core opened again keeps its item id, so React
   // would keep the old question's selections and draft under the new one, and Submit could send them with the new stamp. The same
   // generation, or none, keeps its state across a replay (CodeRabbit, PR 428).
   const key = `${item.request_id}:${item.ask_gen ?? ""}`;
-  return item.kind === "approval" ? <Approval key={key} bot={bot} item={item} /> : <Clarify key={key} bot={bot} item={item} />;
+  return item.kind === "approval" ? <Approval key={key} bot={bot} item={item} place={place} /> : <Clarify key={key} bot={bot} item={item} place={place} />;
 }
