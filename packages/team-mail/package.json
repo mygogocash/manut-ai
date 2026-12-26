@@ -1,0 +1,19 @@
+{
+  "name": "@manut/team-mail",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Messages between team members: one queue for each, sent once however often it is asked, an answer that goes back to whoever asked, and a limit on talk with no person in between.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "fast-check": "4.11.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
