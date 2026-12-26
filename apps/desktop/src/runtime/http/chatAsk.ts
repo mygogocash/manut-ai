@@ -1,0 +1,243 @@
+// The owner's words read as a request for the team before they go to Manut as a message (item 383c3c; the route is docs/pilot-api.md, "A job
+// asked for in the chat"). `POST /v1/chat/jobs` starts the one job the words ask for, or says why it started none. This asks it about one
+// press of Send, reads what became of that press, and says whether the words are still Manut's to answer. What is shown, and the message
+// itself, are chat.ts's.
+//
+// Rules this module keeps:
+// - One press starts one job at most. Every press has an id of its own, the API makes one job of an id however often it comes, and nothing
+//   here ever asks about the same press under another.
+// - Nothing is said of a press that is not known. An answer that was lost, or that says only that the press was sent, may stand for a job that
+//   has started: the same press is sent again until the API says what it came to, for a little longer than the API can take over one. If
+//   nothing does by then its end is not known, and the words do not go on as a message, which could ask for the work a second time.
+// - A refusal is read by what it says of the press. The first delivery's, but for the few that say so, means that nothing was started. A later
+//   one's means that only where the API could not have given it to a press it had taken before.
+// - The words of a press whose end is not known are held in memory with its id for as long as the API keeps how it ended, so sending them
+//   again asks about the same press. Nothing is kept on disk, and a sign-out forgets it all (`forget`).
+import { isObj } from "../../lib/guards";
+import type { ShopAnswer } from "./shops";
+
+export const CHAT_JOBS_PATH = "/v1/chat/jobs";
+
+/** An id of the API's, to send back: short and plain. */
+export const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/** A name the API gives a kind of work or a member of the team, as its own store checks one. */
+const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/** The longest request the route takes, once trimmed. Longer words are a message like any other. */
+export const MAX_REQUEST_CHARS = 500;
+/** How long is waited before each further delivery of a press nobody heard about, one after the other. */
+export const AGAIN_MS = [1_000, 3_000, 6_000, 10_000, 10_000] as const;
+/** How long after the first lost answer a press is still asked about. The API waits 15 seconds for the reading and 10 for the start, and a
+ *  request whose app has gone is given 30 at most, so whatever became of the press is kept by then. */
+export const GIVE_UP_MS = 32_000;
+/** How many deliveries one after the other may fail to get through before this computer is taken to be away from the API. */
+export const AWAY_TRIES = 3;
+/** The waits before asking again about a job that has started and whose chat could not be written: the same press writes it when it can. */
+export const KEEP_MS = [1_000, 3_000] as const;
+/** How long a workspace whose API said that this is not on is left alone. */
+export const OFF_MS = 600_000;
+/** How long the API keeps why a press started nothing, and so how long its id says anything. */
+export const OPEN_MS = 3_600_000;
+/** The most presses held whose end is not known. The oldest goes first. */
+export const MAX_OPEN = 20;
+
+/** A job by its kind and the member who has it, in the API's names. */
+export interface JobGiven {
+  kind: string;
+  member: string;
+}
+
+/** An answer of the API's that is not a success. */
+export type Refused = Exclude<ShopAnswer, { kind: "ok" }>;
+
+type Given = {
+  kind: "given";
+  job: JobGiven;
+  /** the job's task */
+  taskId: string;
+  /** why its chat does not have it, in the API's word, or null when `json` has the chat */
+  notKept: string | null;
+  /** the whole answer, which has the chat as a message's answer does */
+  json: unknown;
+  costSatang?: number;
+};
+/** The API would not start the job. Which it was is there but for the press of a workspace the app is not in any more. */
+type Held = { kind: "refused"; code: string; job: JobGiven | null };
+/** Nothing was started, and nothing can go now: the person's place or session ended, or the press never left this computer. */
+type Stopped = { kind: "stopped"; answer: Refused };
+
+/** What one delivery of a press says. `talk`: nothing was started, so the words are Manut's to answer, and `read` says that they were read as
+ *  a request first. `unknown`: it does not say what the press came to; `retry` is whether asking again may, `away` that it never got through. */
+export type PressEnd =
+  | Given
+  | { kind: "talk"; read: boolean; off?: true; costSatang?: number }
+  | Held
+  | Stopped
+  | { kind: "unknown"; retry: boolean; away: boolean };
+
+/** What a press came to in the end. `press` names it for the message that follows, when its words were read (docs/pilot-api.md, `press`). */
+export type Asked = Given | { kind: "talk"; press: string | null; costSatang?: number } | Held | Stopped | { kind: "unknown" };
+
+/** How many characters `s` has as the API counts them: by code point, so Thai counts as any other and an emoji as one. */
+export function characters(s: string): number {
+  let n = 0;
+  for (const _ of s) n += 1;
+  return n;
+}
+
+/** A kind of work and a member as the API names them, or null when `v` is not that. A field this build does not know is not taken along. */
+export function jobGiven(v: unknown): JobGiven | null {
+  return isObj(v) && typeof v.kind === "string" && CODE.test(v.kind) && typeof v.member === "string" && CODE.test(v.member) ? { kind: v.kind, member: v.member } : null;
+}
+
+/** A failure of the API's that comes before anything is started, by its code. Any other failure may have come after. */
+const BEFORE_ANYTHING = new Set(["rate_limit_unavailable", "people_unavailable", "not_configured", "meter_unavailable", "provider_error", "chat_unavailable"]);
+/** The refusals of a later delivery that settle the press. The words alone decide the first five, so the first delivery was refused for them
+ *  too. A chat that is gone or full, the cap and a workspace not counted in are said only of a press that was not taken before, and a failed
+ *  reading is this delivery's own. */
+const SETTLES = new Set([
+  "invalid_request", "invalid_json", "body_too_large", "invalid_text", "text_too_long",
+  "thread_not_found", "thread_full", "threads_full", "chats_full", "companion_full",
+  "budget_exceeded", "not_counted_in", "provider_error",
+]);
+
+const OPEN = { kind: "unknown", retry: true, away: false } as const satisfies PressEnd;
+const TALK = { kind: "talk", read: false } as const satisfies PressEnd;
+
+/** What an answer to a press says of it. `again`: it is not the first delivery, so the press may have been taken by one before it. */
+export function readPress(answer: ShopAnswer, again: boolean): PressEnd {
+  switch (answer.kind) {
+    case "ok":
+      return readSuccess(answer.json);
+    case "signed_out":
+    case "left":
+      return { kind: "stopped", answer };
+    case "offline":
+      return answer.unsent && !again ? { kind: "stopped", answer } : { ...OPEN, away: true };
+    case "unavailable":
+      if (answer.unsent && !again) return { kind: "stopped", answer };
+      return answer.code === undefined ? OPEN : readRefusal(answer.code, answer.json, again, BEFORE_ANYTHING.has(answer.code));
+    case "refused":
+      return readRefusal(answer.code, answer.json, again, true);
+  }
+}
+
+function readSuccess(json: unknown): PressEnd {
+  if (isObj(json)) {
+    const cost = typeof json.costSatang === "number" && Number.isSafeInteger(json.costSatang) && json.costSatang >= 0 ? { costSatang: json.costSatang } : {};
+    const job = jobGiven(json.job);
+    if (job && typeof json.taskId === "string" && API_ID.test(json.taskId)) {
+      return { kind: "given", job, taskId: json.taskId, notKept: typeof json.notKept === "string" ? json.notKept : null, json, ...cost };
+    }
+    if (json.job === undefined && typeof json.unclear === "string") return { kind: "talk", read: true, ...cost };
+  }
+  // It worked, and this build cannot tell what it did. The same press would be answered the same.
+  return { kind: "unknown", retry: false, away: false };
+}
+
+/** `first`: whether a first delivery refused so has started nothing. */
+function readRefusal(code: string, json: unknown, again: boolean, first: boolean): PressEnd {
+  // The job was handed over and did not say that it began, or the press is still being read: asking again says.
+  if (code === "start_unconfirmed" || code === "already_sent") return OPEN;
+  const said = isObj(json) ? json : {};
+  const job = jobGiven(said.job);
+  if (job) return { kind: "refused", code, job };
+  if (code === "shop_mismatch") return { kind: "refused", code, job: null };
+  // The API kept how this press ended, and tells it.
+  if (said.already === true) return TALK;
+  if (again) return SETTLES.has(code) || (code === "rate_limited" && said.perHour !== undefined) ? TALK : OPEN;
+  if (!first) return OPEN;
+  return code === "feature_disabled" || code === "not_found" ? { ...TALK, off: true } : TALK;
+}
+
+/** What this needs of the chat: a request with the workspace's own session, a wait, and the clock. */
+export interface PressLink {
+  write(shop: string, path: string, body: unknown): Promise<ShopAnswer>;
+  wait(ms: number): Promise<void>;
+  now(): number;
+}
+
+/** The presses of Send whose words are read as a request, one instance for each chat module. */
+export class ChatPresses {
+  /** The presses whose end is not known, by workspace and words: the id each went under, and when it first did. */
+  private readonly open = new Map<string, { id: string; at: number }>();
+  /** The workspaces whose API said that this is not on, and when. */
+  private readonly off = new Map<string, number>();
+
+  constructor(private readonly link: PressLink) {}
+
+  /** Whether the route would take these words, and is worth asking at `shop` now. */
+  takes(shop: string, words: string): boolean {
+    const since = this.off.get(shop);
+    return (since === undefined || this.link.now() - since >= OFF_MS) && characters(words) <= MAX_REQUEST_CHARS;
+  }
+
+  /** The person signed out: nothing they sent is asked about again, and nothing learned under their sign-in is kept. */
+  forget(): void {
+    this.open.clear();
+    this.off.clear();
+  }
+
+  /** Asks about one press of Send with `words`, for the chat `thread` (null: a new one), until its end is known or nothing more can be learned.
+   *  `look` is called after every answer and every wait: it throws when the press is nobody's any more, and says whether another delivery
+   *  may go. Words whose press is still open are asked about under that press's id, whatever chat they are sent in now. */
+  async ask(p: { shop: string; words: string; thread: string | null; look: () => boolean }): Promise<Asked> {
+    const key = JSON.stringify([p.shop, p.words]);
+    const started = this.link.now();
+    const was = this.open.get(key);
+    const press = was && started - was.at < OPEN_MS ? was : { id: crypto.randomUUID(), at: started };
+    const body = { requestId: press.id, expectedShop: p.shop, words: p.words, ...(p.thread === null ? {} : { thread: p.thread }) };
+    const deliver = async (again: boolean) => {
+      const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);
+      p.look();
+      return end;
+    };
+    let lost: number | null = null;
+    let away = 0;
+    for (let n = 0; ; n += 1) {
+      const end = await deliver(n > 0 || press === was);
+      if (end.kind !== "unknown") {
+        this.open.delete(key);
+        return this.settle(p, press.id, end, deliver);
+      }
+      this.hold(key, press);
+      lost ??= this.link.now();
+      away = end.away ? away + 1 : 0;
+      const wait = AGAIN_MS[n];
+      if (!end.retry || away >= AWAY_TRIES || wait === undefined || this.link.now() + wait - lost > GIVE_UP_MS) return { kind: "unknown" };
+      await this.link.wait(wait);
+      if (!p.look()) return { kind: "unknown" };
+    }
+  }
+
+  private async settle(p: { shop: string; look: () => boolean }, id: string, end: Exclude<PressEnd, { kind: "unknown" }>, deliver: (again: boolean) => Promise<PressEnd>): Promise<Asked> {
+    if (end.kind === "given") return this.keep(end, p.look, deliver);
+    if (end.kind !== "talk") return end;
+    if (end.off) this.off.set(p.shop, this.link.now());
+    return { kind: "talk", press: end.read ? id : null, ...(end.costSatang === undefined ? {} : { costSatang: end.costSatang }) };
+  }
+
+  /** The job has started, whatever is said from here. When its chat could not be written the same press is sent a few times more, since the
+   *  API then writes it if it can, and says when the chat has it or never will. */
+  private async keep(given: Given, look: () => boolean, deliver: (again: boolean) => Promise<PressEnd>): Promise<Given> {
+    let last = given;
+    for (const wait of KEEP_MS) {
+      if (last.notKept !== "chat_unavailable") break;
+      await this.link.wait(wait);
+      if (!look()) break;
+      const next = await deliver(true);
+      // only the first delivery was paid for, so only its answer says a cost
+      if (next.kind === "given") last = { ...next, ...(given.costSatang === undefined ? {} : { costSatang: given.costSatang }) };
+    }
+    return last;
+  }
+
+  private hold(key: string, press: { id: string; at: number }): void {
+    this.open.delete(key);
+    this.open.set(key, press);
+    for (const oldest of this.open.keys()) {
+      if (this.open.size <= MAX_OPEN) break;
+      this.open.delete(oldest);
+    }
+  }
+}

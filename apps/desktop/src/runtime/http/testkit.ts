@@ -98,6 +98,9 @@ export interface FakeApi {
   /** Holds back the answer of the next request to `method path` that `when` accepts (any, without it): the API handles it on arrival, as
    *  it would, and only its answer waits until `release` is called. For a test about answers that arrive out of order. */
   hold(method: string, path: string, when?: (req: Recorded) => boolean): { release(): void };
+  /** Loses the answers of the next `times` requests to `method path`: the API handles each on arrival, as it would, and the connection drops
+   *  before its answer. For a test about something that was done and not heard of. */
+  lose(method: string, path: string, times?: number): void;
   /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
   replyTo(req: Recorded): string | undefined;
 }
@@ -107,6 +110,7 @@ export function fakeApi(): FakeApi {
   const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
   const holds: { key: string; when: (req: Recorded) => boolean; gate: Promise<void> }[] = [];
+  const losses = new Map<string, number>();
   const api: FakeApi = {
     calls,
     hold(method, path, when = () => true) {
@@ -114,6 +118,9 @@ export function fakeApi(): FakeApi {
       const gate = new Promise<void>((resolve) => (release = resolve));
       holds.push({ key: `${method} ${path}`, when, gate });
       return { release };
+    },
+    lose(method, path, times = 1) {
+      losses.set(`${method} ${path}`, times);
     },
     replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
@@ -138,8 +145,14 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (typeof answer === "string") throw answer === "unsent" ? new LinkDown("offline", true) : new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
-      const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
+      const key = `${req.method} ${req.path}`;
+      const held = holds.findIndex((h) => h.key === key && h.when(req));
       if (held >= 0) await holds.splice(held, 1)[0].gate;
+      const lost = losses.get(key) ?? 0;
+      if (lost > 0) {
+        losses.set(key, lost - 1);
+        throw new LinkDown("offline");
+      }
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
@@ -685,6 +698,9 @@ export interface ServedShops {
   chat: Record<string, FakeChatThread[]>;
   /** what every message is answered with instead of Buddy's answer, keeping nothing, as apps/api refuses one; null to answer */
   chatRefusal: FakeAnswer | null;
+  /** How `POST /v1/chat/jobs` reads the owner's words (item 383c3c): the job it starts for them, why it starts none, or the answer to give
+   *  instead. Null, as every test begins, is the API with this switched off, which refuses it. */
+  chatJobs: ((words: string) => FakeJobReading) | null;
   /** what every removal of a conversation is answered with instead of deleting it (item 102l-6), as apps/api refuses one; null to delete */
   chatRemoval: FakeAnswer | null;
   /** The model each shop chose for Buddy (`POST /v1/chat/model`, item 238i), by shop id; a shop with none is on the cheap one. */
@@ -701,6 +717,10 @@ export interface ServedShops {
   /** Optional short title returned by `POST /v1/chat/threads/title` (null returns `{ generated: false }`). */
   chatTitle: ((thread: FakeChatThread) => string | null) | null;
 }
+
+/** What the owner's words are read as (apps/api chat-jobs.ts): a member's job, which starts, with why its chat does not have it when it could not
+ *  be kept there; or why none could be told; or a refusal, or an answer that never arrives. */
+export type FakeJobReading = { kind: string; member: string; notKept?: string } | { unclear: string; found?: number; name?: string } | FakeAnswer;
 
 /** One conversation as apps/api's chat keeps it (chat-store.ts), its times as the API answers them. */
 export interface FakeChatThread {
@@ -850,6 +870,7 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     memory: {},
     chat: {},
     chatRefusal: null,
+    chatJobs: null,
     chatRemoval: null,
     chatModel: {},
     chatModelRefusal: null,
@@ -1245,7 +1266,12 @@ export const chatId = (n: number) => `cht-${String(n).padStart(9, "0")}-abc-${n.
  *  id and `?limit=` the page before that message, and `next`, the id of the oldest message in the page when there are older ones, else null,
  *  as chat-store.ts `readThread` answers). Removal opens and settles an approval before `{ id, approval }` consumes it, deleting it and
  *  every message in it, or with `served.chatRemoval` is answered that instead and keeps it. A conversation of another shop is
- *  404 `thread_not_found`; a helper's session is 403 `owner_only`. */
+ *  404 `thread_not_found`; a helper's session is 403 `owner_only`.
+ *
+ *  A request for the team (`POST /v1/chat/jobs`: exactly `{ requestId, expectedShop, words }`, with `thread` for a conversation there is) is
+ *  read by `served.chatJobs`. A job starts a task on the shop's list and is kept in its conversation as the owner's words and a message of
+ *  Buddy's with no words and `job`. Each press is remembered by its `requestId`: sent again it is told the same end with `already: true`,
+ *  and nothing starts a second time. A message may name the press its words were read for (`press`). */
 function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
   let made = 0;
   // The API's own checks of the two fields (apps/api chat.ts `isWholeNote` and `sentOnFromOf`), written out again here so a desktop that posts
@@ -1265,6 +1291,8 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     const n = [...title].length;
     return n >= 1 && n <= 120 && !/[\p{Cc}\p{Zl}\p{Zp}"]/u.test(title);
   };
+  /** A press's id as the API takes it (apps/api model-meter.ts `isRequestKey`). */
+  const isPress = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(v);
   const view = (c: FakeChatThread) => ({ id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, messageCount: c.messages.length });
   // The API's paging (chat-store.ts `readThread`): a query of `before` (a message id) and `limit` (1 to 200, 50 by default) and nothing
   // else, each once; the newest `limit` messages, or the `limit` before the message `before` names, oldest first; `next` is the id of the
@@ -1316,12 +1344,14 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
   );
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
-      const KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId"];
+      const KEYS = ["thread", "text", "note", "sentOnFrom", "file", "characterId", "press"];
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || !("text" in req.body) || !Object.keys(req.body).every((k) => KEYS.includes(k))) {
         return { status: 400, json: { error: "invalid_request" } };
       }
-      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown; characterId?: unknown };
+      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown; characterId?: unknown; press?: unknown };
       if (body.characterId !== undefined && !isCharacterId(body.characterId)) return { status: 400, json: { error: "invalid_request" } };
+      // only words the owner wrote for this chat are read as a request, so a press never comes with others' words or with a file
+      if (body.press !== undefined && (!isPress(body.press) || body.sentOnFrom !== undefined || body.file !== undefined)) return { status: 400, json: { error: "invalid_request" } };
       if (body.note !== undefined && !wholeNote(body.note)) return { status: 400, json: { error: "invalid_request" } };
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
@@ -1361,6 +1391,57 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       c.messages.push(message, answer);
       c.updatedAt = at;
       return { status: 200, json: { thread: view(c), message, answer, costSatang: 3 } };
+    }),
+  );
+  // Each press by its shop and id, as the API's object and the job's own task remember it: what it is told from now on.
+  const presses = new Map<string, () => FakeAnswer>();
+  let started = 0;
+  api.on("POST", "/v1/chat/jobs", (req) =>
+    owned(req, (shop) => {
+      const { thread = null, ...body } = (req.body ?? {}) as Record<string, unknown>;
+      if (Object.keys(body).sort().join() !== "expectedShop,requestId,words" || !isPress(body.requestId) || (thread !== null && typeof thread !== "string")) return { status: 400, json: { error: "invalid_request" } };
+      if (body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+      const words = typeof body.words === "string" ? body.words.trim() : "";
+      if (!words) return { status: 400, json: { error: "invalid_text" } };
+      if ([...words].length > 500) return { status: 400, json: { error: "text_too_long", maxChars: 500 } };
+      if (!served.chatJobs) return { status: 403, json: { error: "feature_disabled", feature: "chatJobs" } };
+      const press = `${shop}\n${body.requestId}`;
+      const before = presses.get(press);
+      if (before) return before();
+      const threads = (served.chat[shop] ??= []);
+      let c = thread === null ? undefined : threads.find((x) => x.id === thread);
+      if (thread !== null && !c) return { status: 404, json: { error: "thread_not_found" } };
+      const read = served.chatJobs(words);
+      if (typeof read === "string" || "status" in read) return read;
+      if ("unclear" in read) {
+        presses.set(press, () => ({ status: 200, json: { ...read, already: true } }));
+        return { status: 200, json: { ...read, costSatang: 2 } };
+      }
+      started += 1;
+      const { notKept, ...job } = read;
+      const taskId = `worker-task-00000000-0000-4000-8000-${String(started).padStart(12, "0")}`;
+      const at = iso(now());
+      (served.work[shop] ??= emptyWork()).tasks.push(workerTaskJson({ id: taskId, member: job.member, job: job.kind, title: words, claimedAt: now(), finishedAt: null, draft: null }));
+      if (notKept !== undefined) {
+        presses.set(press, () => ({ status: 200, json: { job, taskId, notKept, already: true } }));
+        return { status: 200, json: { job, taskId, notKept, costSatang: 2 } };
+      }
+      if (!c) {
+        made += 1;
+        c = { id: chatId(made), title: words.split(/\s+/).join(" ").slice(0, 60), createdAt: at, updatedAt: at, messages: [] };
+        threads.push(c);
+        threadRoute(c.id);
+      }
+      const kept = c;
+      const message = { id: `m${kept.messages.length + 1}`, from: "owner" as const, text: words, at };
+      const answer = { id: `m${kept.messages.length + 2}`, from: "buddy" as const, text: "", at, job: { ...job, taskId } };
+      kept.messages.push(message, answer);
+      kept.updatedAt = at;
+      presses.set(press, () =>
+        threads.includes(kept)
+          ? { status: 200, json: { job, taskId, thread: view(kept), message, answer, already: true } }
+          : { status: 200, json: { job, taskId, notKept: "thread_not_found", already: true } });
+      return { status: 200, json: { job, taskId, thread: view(kept), message, answer, costSatang: 2 } };
     }),
   );
   api.on("GET", "/v1/chat/threads", (req) =>

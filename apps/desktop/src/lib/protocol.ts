@@ -144,6 +144,19 @@ export interface MsgGiven {
   member: string;
 }
 
+/** How the id of a line begins that the chat it stands in does not keep: no read of the chat has it, so it stays where it was put. */
+export const UNKEPT_LINE = "given-";
+
+/** What a message of the person's came to when a member of the team has the work now (`chat.send`'s `given`, item 383c3c). */
+export interface SentGiven {
+  /** The line that stands where the message was given out, as a read of the chat gives it: no words, with its `job` and `given`. */
+  line: Msg;
+  /** What else the person should know, in words, when there is something. */
+  note?: string;
+  /** What reading the request cost, in whole satang, when that is known. */
+  cost_satang?: number;
+}
+
 export interface MsgJob {
   id: string;
   draft: boolean;
@@ -462,8 +475,14 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  for the API to give the model as the mark, now and in every later turn; every other runtime has no reach cards on Connected's
    *  conversations, and nothing sends it there. `files`: on the Connected runtime, the ids `chat.attach` answered for the text files
    *  this message carries (at most one), posted as the message's `file`, never inside `text` (item 238d); other runtimes stage their
-   *  files and ignore it. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[] }; result: { input_id: string } };
+   *  files and ignore it. `may_give`: on the Connected runtime, the person typed these words for Manut themselves, so Manut may give what
+   *  they ask for to a member of the team, whose work then starts (item 383c3c). The store sets it only on words a person sent from a box,
+   *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
+   *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
+  "chat.send": {
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true };
+    result: { input_id: string; given?: SentGiven };
+  };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
