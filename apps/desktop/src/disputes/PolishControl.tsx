@@ -1,0 +1,283 @@
+// "Improve the wording" button + explicit confirmation dialog through the person's own AI key (item 391, S5).
+//
+// Rules:
+// - Completely hidden when no own API key is saved in the shell (`ownKeyStatus()`) or when no facts are ticked.
+// - Has its own confirmation dialog naming the AI company (OpenAI or Anthropic) and exactly what is sent (only the
+//   ticked facts; never files, order numbers, notes, or names).
+// - Calls `getHost().ownKeyChat` directly as it stands (zero edits to `own_key.rs` or `ownKey.ts`), and re-appends
+//   the deterministic attached-file lines unchanged after validation.
+// - Cancels any in-flight call immediately if facts change, the case switches, Stop is clicked, the component unmounts,
+//   or the person signs out, so a late reply can never re-insert an unticked fact or stale weight.
+import { Button } from "@manut/ui-kit";
+import { useEffect, useId, useRef, useState } from "react";
+import { t } from "../i18n";
+import { focusIfLost } from "../lib/focusLost";
+import {
+  aiChoice,
+  classifyKeyStatusError,
+  failureSaid,
+  onAiChoice,
+  PROVIDER_NAME,
+  type KeyFailure,
+  type OwnKeyHost,
+  type Provider,
+} from "../runtime/ownKey";
+import { getHost } from "../sessions/host";
+import type { PolishSlotArgs } from "./EvidencePanel";
+import {
+  buildPolishPayload,
+  resolveOwnKeyProvider,
+  startOwnKeyPolish,
+  type RunningPolish,
+} from "./polish";
+import { onDisputeSignOut } from "./reminders";
+
+export type DisputeOwnKeyHost = Pick<OwnKeyHost, "ownKeyStatus" | "ownKeyChat" | "ownKeyStop">;
+
+export interface PolishControlProps extends PolishSlotArgs {
+  ownKeyHost?: DisputeOwnKeyHost;
+}
+
+const KEY_FAILURES: readonly string[] = [
+  "bad_key",
+  "no_credit",
+  "busy",
+  "model",
+  "offline",
+  "failed",
+  "none",
+  "refused",
+  "locked",
+  "unavailable",
+];
+
+function providerErrorWords(reason: string, provider: Provider): string {
+  const statusKind = classifyKeyStatusError(reason);
+  if (statusKind === "locked" || statusKind === "unavailable") {
+    return failureSaid(statusKind, provider);
+  }
+  if (KEY_FAILURES.includes(reason)) {
+    return failureSaid(reason as KeyFailure | "none" | "refused" | "locked" | "unavailable", provider);
+  }
+  return failureSaid("failed", provider);
+}
+
+export function PolishControl({
+  item,
+  factSentences,
+  fileSentences,
+  hasContent,
+  polishedText,
+  onApplyPolished,
+  onResetPolished,
+  ownKeyHost: providedHost,
+}: PolishControlProps) {
+  const host = providedHost ?? getHost();
+  const [provider, setProvider] = useState<Provider | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const titleId = useId();
+  const bodyId = useId();
+  const activeRunRef = useRef<RunningPolish | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const wasAskingRef = useRef(false);
+
+  const factKey = factSentences.join("\n");
+  const latestFactKeyRef = useRef(factKey);
+  latestFactKeyRef.current = factKey;
+  const latestFilesRef = useRef(fileSentences);
+  latestFilesRef.current = fileSentences;
+
+  // Probe whether an own API key is saved; re-check whenever Settings > AI changes.
+  useEffect(() => {
+    let alive = true;
+    const probe = () => {
+      void host
+        .ownKeyStatus()
+        .then((st) => {
+          if (!alive) return;
+          setProvider(resolveOwnKeyProvider(st, aiChoice().provider));
+        })
+        .catch(() => {
+          if (!alive) return;
+          setProvider(null);
+        });
+    };
+    probe();
+    const offChoice = onAiChoice(probe);
+    return () => {
+      alive = false;
+      offChoice();
+    };
+  }, [host]);
+
+  // Cancel any in-flight call immediately on case switch, fact/number edit, unmount, or deliberate sign-out so a late
+  // reply written from stale facts can never overwrite the current statement.
+  useEffect(() => {
+    const cancelAll = () => {
+      activeRunRef.current?.stop();
+      activeRunRef.current = null;
+      setRunning(false);
+      setAsking(false);
+      setError(null);
+    };
+    const offSignOut = onDisputeSignOut(cancelAll);
+    return () => {
+      offSignOut();
+      cancelAll();
+    };
+  }, [item.id, factKey]);
+
+  // Focus Cancel when confirm dialog opens, and restore focus to trigger button when closed.
+  useEffect(() => {
+    if (asking) {
+      cancelBtnRef.current?.focus();
+    } else if (wasAskingRef.current) {
+      focusIfLost(triggerBtnRef.current);
+    }
+    wasAskingRef.current = asking;
+  }, [asking]);
+
+  // With no own key set or no ticked facts to rewrite, do NOT show the button.
+  if (provider === null || !hasContent || factSentences.length === 0) return null;
+
+  const company = PROVIDER_NAME[provider];
+
+  const handleConfirmSend = async () => {
+    if (running) return;
+    setAsking(false);
+    setError(null);
+    const capturedFactKey = latestFactKeyRef.current;
+    let payload;
+    try {
+      payload = buildPolishPayload(factSentences, item.orderNumber);
+    } catch {
+      setError(t("dispute.polish.err.blocked"));
+      return;
+    }
+
+    setRunning(true);
+    const run = startOwnKeyPolish(host, provider, payload);
+    activeRunRef.current = run;
+    const res = await run.promise;
+    if (activeRunRef.current !== run || latestFactKeyRef.current !== capturedFactKey) return;
+    activeRunRef.current = null;
+    setRunning(false);
+
+    if (res.ok) {
+      // Re-append the deterministic attached-file lines unchanged so the model never touches file metadata.
+      const combined = [...(res.text ? [res.text] : []), ...latestFilesRef.current].join("\n");
+      onApplyPolished(combined);
+      return;
+    }
+    if (res.kind === "cancelled") return;
+    if (res.kind === "validation") {
+      if (res.reason === "invented_number_or_date") {
+        setError(t("dispute.polish.err.invented"));
+      } else {
+        setError(t("dispute.polish.err.rejected"));
+      }
+      return;
+    }
+    setError(providerErrorWords(res.reason, provider));
+  };
+
+  const handleStop = () => {
+    activeRunRef.current?.stop();
+    activeRunRef.current = null;
+    setRunning(false);
+  };
+
+  return (
+    <div className="dispute-col" data-testid="dispute-polish-area">
+      {error && (
+        <p className="art-msg err" role="alert" data-testid="dispute-polish-error">
+          {error}
+        </p>
+      )}
+
+      {!asking ? (
+        <div className="art-btns">
+          <button
+            ref={triggerBtnRef}
+            type="button"
+            className="btn ghost"
+            disabled={running}
+            onClick={() => {
+              setError(null);
+              setAsking(true);
+            }}
+            data-testid="dispute-polish-btn"
+          >
+            {running ? t("dispute.polish.running", { provider: company }) : t("dispute.polish.button")}
+          </button>
+          {running && (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={handleStop}
+              data-testid="dispute-polish-stop"
+            >
+              {t("dispute.polish.stop")}
+            </button>
+          )}
+          {polishedText && !running && (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                setError(null);
+                onResetPolished();
+              }}
+              data-testid="dispute-polish-reset"
+            >
+              {t("dispute.polish.reset")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div
+          tabIndex={-1}
+          className="art-ask"
+          role="alertdialog"
+          aria-modal="false"
+          aria-labelledby={titleId}
+          aria-describedby={bodyId}
+          data-testid="dispute-polish-ask"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            setAsking(false);
+          }}
+        >
+          <b id={titleId}>{t("dispute.polish.askTitle", { provider: company })}</b>
+          <p id={bodyId} className="art-warn" data-testid="dispute-polish-ask-body">
+            {t("dispute.polish.askBody", { provider: company })}
+          </p>
+          <div className="art-btns">
+            <Button
+              kind="primary"
+              onClick={() => void handleConfirmSend()}
+              testId="dispute-polish-yes"
+            >
+              {t("dispute.polish.askYes", { provider: company })}
+            </Button>
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              className="btn ghost"
+              onClick={() => setAsking(false)}
+              data-testid="dispute-polish-no"
+            >
+              {t("dispute.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

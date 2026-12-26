@@ -1,0 +1,308 @@
+// @vitest-environment jsdom
+// UI tests for S5 PolishControl ("Improve the wording" via own API key): visibility, confirmation, hallucination
+// refusal, mid-flight fact-change cancellation, Stop, unmount, case switch, sign-out, and locked keychain (item 391).
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearHalfDone } from "../app/signOutClear";
+import { setLang } from "../i18n";
+import type { KeyEvent, Provider } from "../runtime/ownKey";
+import { getStore } from "../state/store";
+import { PolishControl, type DisputeOwnKeyHost } from "./PolishControl";
+import type { DisputeCase } from "./types";
+
+function sampleCase(id = "dc-p1"): DisputeCase {
+  return {
+    version: 1,
+    id,
+    marketplace: "shopee",
+    step: "shopee_return_decision",
+    orderNumber: "SHP-SECRET-8888",
+    reason: "wrong_item",
+    requestAt: "2026-12-26T09:00",
+    noticeAt: null,
+    refundAt: null,
+    returnSentAt: null,
+    returnArrivedAt: "2026-12-26T10:00",
+    staffAskedAt: null,
+    manualDeadline: null,
+    outcome: "open",
+    outcomeAt: null,
+    amountSatang: 50_000,
+    notes: "Somchai 089-555-0199 private note",
+    reminded: { deadlineIso: null, buckets: [] },
+    evidence: [],
+    tickedFacts: ["returned_item_differs_from_sent"],
+    factValues: {},
+    retentionDismissedAt: null,
+    createdAt: "2026-12-26T02:00:00Z",
+    updatedAt: "2026-12-26T02:00:00Z",
+  };
+}
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+function mount(node: React.ReactNode): HTMLDivElement {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => {
+    root!.render(node);
+  });
+  return container;
+}
+
+beforeEach(() => {
+  setLang("en");
+  localStorage.clear();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(() => {
+  if (root) {
+    act(() => {
+      root!.unmount();
+    });
+    root = null;
+  }
+  if (container) {
+    container.remove();
+    container = null;
+  }
+  vi.restoreAllMocks();
+});
+
+describe("PolishControl", () => {
+  it("hides the button completely when no own key is set", async () => {
+    const noKeyHost: DisputeOwnKeyHost = {
+      async ownKeyStatus() {
+        return { openai: false, anthropic: false };
+      },
+      async ownKeyChat() {
+        throw new Error("must not be called");
+      },
+      async ownKeyStop() {},
+    };
+    const el = mount(
+      <PolishControl
+        item={sampleCase()}
+        baseStatement="สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"
+        factSentences={["สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"]}
+        fileSentences={[]}
+        hasContent={true}
+        polishedText={null}
+        onApplyPolished={() => {}}
+        onResetPolished={() => {}}
+        ownKeyHost={noKeyHost}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="dispute-polish-btn"]')).toBeNull();
+  });
+
+  it("shows confirmation naming the AI company, re-appends file lines unchanged, rejects invented numbers, and maps locked keychain errors", async () => {
+    let nextReply = "สินค้าคืนไม่ตรงและหายไป 7 ชิ้น";
+    let rejectWith: string | null = null;
+    const calls: { provider: Provider; text: string }[] = [];
+    const ownHost: DisputeOwnKeyHost = {
+      async ownKeyStatus() {
+        return { openai: false, anthropic: true };
+      },
+      async ownKeyChat(provider, _system, lines, onEvent: (ev: KeyEvent) => void) {
+        if (rejectWith) throw new Error(rejectWith);
+        calls.push({ provider, text: lines.map((l) => l.text).join("\n") });
+        const reply = nextReply;
+        queueMicrotask(() => {
+          onEvent({ event: "delta", text: reply });
+          onEvent({ event: "done" });
+        });
+        return 1;
+      },
+      async ownKeyStop() {},
+    };
+
+    const applied: string[] = [];
+    const fact = "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป";
+    const fileLine = "แนบหลักฐานที่ 1: ภาพสินค้าที่ได้รับคืน (ขนาด 1.2 MB)";
+    const el = mount(
+      <PolishControl
+        item={sampleCase()}
+        baseStatement={`${fact}\n${fileLine}`}
+        factSentences={[fact]}
+        fileSentences={[fileLine]}
+        hasContent={true}
+        polishedText={null}
+        onApplyPolished={(t) => applied.push(t)}
+        onResetPolished={() => {}}
+        ownKeyHost={ownHost}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const btn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!;
+    expect(btn).toBeTruthy();
+
+    // Clicking opens confirm dialog naming Anthropic, with Cancel focused; Escape closes with zero send.
+    act(() => {
+      btn.click();
+    });
+    const ask = el.querySelector('[data-testid="dispute-polish-ask"]')!;
+    expect(ask.textContent).toContain("Anthropic");
+    expect(ask.textContent).toContain("No files, file metadata, order number or names are sent");
+    const cancelBtn = el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-no"]')!;
+    expect(document.activeElement).toBe(cancelBtn);
+    act(() => {
+      cancelBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(calls).toHaveLength(0);
+    expect(document.activeElement).toBe(el.querySelector('[data-testid="dispute-polish-btn"]'));
+
+    // Confirm with fabricated number -> rejected, template kept, and file lines/order number/notes were NEVER sent!
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].provider).toBe("anthropic");
+    expect(calls[0].text).not.toContain("SHP-SECRET-8888");
+    expect(calls[0].text).not.toContain("Somchai");
+    expect(calls[0].text).not.toContain("แนบหลักฐาน");
+    expect(applied).toEqual([]);
+    expect(el.querySelector('[data-testid="dispute-polish-error"]')?.textContent).toContain("number or date");
+
+    // Confirm with faithful rewrite -> accepted and deterministic file lines are appended unchanged!
+    nextReply = "สินค้าที่ได้รับส่งคืนไม่ตรงกับรายการที่จัดส่ง";
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(applied).toEqual([`${nextReply}\n${fileLine}`]);
+
+    // Locked keychain error ("keychain") maps to the locked-keychain message instead of generic failure.
+    rejectWith = "keychain";
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="dispute-polish-error"]')?.textContent?.toLowerCase()).toContain("keychain");
+  });
+
+  it("cancels and discards a late reply when facts change mid-flight, on Stop, on case switch, and on sign-out", async () => {
+    const emitters: ((ev: KeyEvent) => void)[] = [];
+    const stopped: number[] = [];
+    let nextId = 10;
+    const slowHost: DisputeOwnKeyHost = {
+      async ownKeyStatus() {
+        return { openai: true, anthropic: false };
+      },
+      async ownKeyChat(_p, _s, _l, onEvent) {
+        emitters.push(onEvent);
+        return ++nextId;
+      },
+      async ownKeyStop(id) {
+        stopped.push(id);
+      },
+    };
+
+    const applied: string[] = [];
+    const oldFact = "น้ำหนักพัสดุตอนจัดส่ง 520 กรัม และน้ำหนักพัสดุที่ได้รับคืน 110 กรัม";
+    const newFact = "น้ำหนักพัสดุตอนจัดส่ง 250 กรัม และน้ำหนักพัสดุที่ได้รับคืน 110 กรัม";
+
+    const renderWith = (c: DisputeCase, facts: string[]) => (
+      <PolishControl
+        item={c}
+        baseStatement={facts.join("\n")}
+        factSentences={facts}
+        fileSentences={[]}
+        hasContent={true}
+        polishedText={null}
+        onApplyPolished={(t) => applied.push(t)}
+        onResetPolished={() => {}}
+        ownKeyHost={slowHost}
+      />
+    );
+
+    const el = mount(renderWith(sampleCase("dc-1"), [oldFact]));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Mid-flight weight edit cancels run and ignores late reply carrying old 520g!
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+    });
+    expect(emitters).toHaveLength(1);
+    act(() => {
+      root!.render(renderWith(sampleCase("dc-1"), [newFact]));
+    });
+    await act(async () => {
+      emitters[0]({ event: "delta", text: oldFact });
+      emitters[0]({ event: "done" });
+      await Promise.resolve();
+    });
+    expect(stopped).toContain(11);
+    expect(applied).toEqual([]);
+
+    // 2. Stop button stops active run.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-stop"]')!.click();
+    });
+    expect(stopped).toContain(12);
+
+    // 3. Sign-out cancels active run immediately.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      clearHalfDone(getStore());
+      await Promise.resolve();
+    });
+    expect(stopped).toContain(13);
+
+    // 4. Case switch cancels active run immediately.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      root!.render(renderWith(sampleCase("dc-2"), [newFact]));
+    });
+    expect(stopped).toContain(14);
+    expect(applied).toEqual([]);
+  });
+});

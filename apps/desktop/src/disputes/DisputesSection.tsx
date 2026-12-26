@@ -33,6 +33,7 @@ import {
 import { getDisputesHost, resolveDisputeScope, syncDisputeRoles, type DisputesHost } from "./host";
 import { needsRetentionPrompt } from "./evidence";
 import { EvidencePanel, type PolishSlotArgs } from "./EvidencePanel";
+import { PolishControl } from "./PolishControl";
 import {
   consumeNotificationCaseSelection,
   formatDurationText,
@@ -1454,6 +1455,11 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
     );
   }, []);
 
+  const defaultRenderPolishSlot = useCallback(
+    (args: PolishSlotArgs) => <PolishControl {...args} />,
+    [],
+  );
+
   const defaultRenderCaseExtra = useCallback(
     (item: DisputeCase) => (
       <EvidencePanel
@@ -1462,10 +1468,10 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
         host={host}
         nowMs={nowMs}
         onCaseUpdated={handleCaseUpdated}
-        renderPolishSlot={renderPolishSlot}
+        renderPolishSlot={renderPolishSlot ?? defaultRenderPolishSlot}
       />
     ),
-    [scope.workspace, host, nowMs, handleCaseUpdated, renderPolishSlot],
+    [scope.workspace, host, nowMs, handleCaseUpdated, renderPolishSlot, defaultRenderPolishSlot],
   );
 
   return (

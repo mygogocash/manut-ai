@@ -199,4 +199,15 @@ export const dispute = {
   "dispute.ret.confirmYes": "Delete evidence files",
   "dispute.ret.confirmNo": "Keep files",
   "dispute.ret.deleted": "Evidence files deleted from this case folder.",
+  // Optional own-key wording polish (item 391, S5)
+  "dispute.polish.button": "Improve the wording",
+  "dispute.polish.running": "Asking {provider}...",
+  "dispute.polish.stop": "Stop",
+  "dispute.polish.reset": "Use original wording",
+  "dispute.polish.askTitle": "Send statement to {provider}?",
+  "dispute.polish.askBody": "Only your ticked facts are sent to {provider} using your own API key (never through Manut's servers). No files, file metadata, order number or names are sent.",
+  "dispute.polish.askYes": "Send to {provider}",
+  "dispute.polish.err.invented": "The wording from the model was rejected because it changed or added a number or date not in your ticked facts. Your template statement was kept.",
+  "dispute.polish.err.rejected": "The wording from the model could not be used. Your template statement was kept.",
+  "dispute.polish.err.blocked": "Could not send because the draft contained a protected field.",
 };
