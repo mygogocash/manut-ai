@@ -7,7 +7,7 @@ export const menu = {
   "menu.needsAria": "{label}, {n} waiting",
   "menu.team": "Team",
   "menu.code": "Code",
-  "menu.artifacts": "Artifacts",
+  "menu.artifacts": "Library",
   "menu.customize": "Customize",
   "menu.history": "History",
   "menu.budget": "{spent} of {cap}",

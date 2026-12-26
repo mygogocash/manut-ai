@@ -135,7 +135,7 @@ describe("Pim's and Ton's requests", () => {
     expect(request.messages[0]?.content).toContain("Sales: ฿6,320");
   });
 
-  // Item 237q3: the first jobs that make something Artifacts keeps.
+  // Item 237q3: the first jobs that make something the Library keeps.
   it("asks Pim for a page in Markdown about the topic, and never for HTML", () => {
     const { request } = built(nam({ job: { member: "pim", page: "our opening hours and how to book" } }));
     expect(request.system).toContain("Your one job: write a page about the owner's work.");

@@ -4,8 +4,9 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 
-/** The canvas's width, and how narrow and how wide the menu may be dragged. */
-export const SIDE_DEFAULT = 196;
+/** The canvas's width (item 381b: 196 before the menu held the team, too narrow for a name, a time and a line), and how narrow and how
+ *  wide the menu may be dragged. No wider: the smallest window, 900px, then still shows a result beside the chat (canvas/width.ts). */
+export const SIDE_DEFAULT = 260;
 export const SIDE_MIN = 176;
 export const SIDE_MAX = 360;
 

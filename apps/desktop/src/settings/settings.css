@@ -545,7 +545,7 @@
   max-width: 696px;
 }
 
-/* At a narrow main column (under the side menu's 196 and the 560 a page needs, BrandLayout's rule for a list beside a
+/* At a narrow main column (under the list's own 196 and the 560 a page needs, BrandLayout's rule for a list beside a
    page) the list stops being a column: it stacks above the page as rows that wrap, and the page takes the full width.
    So at 900 wide Settings is two columns (the side menu and the page), not three with 485px left for the page. The
    bands' words step aside there, since the rows wrap in one run, and the hood's pages join the run after its entry. */

@@ -135,6 +135,21 @@ describe("the card, Home and a member's page in every language (item 380a)", () 
   });
 });
 
+describe("Library, the page of what the team made (item 381b)", () => {
+  it("is called by its own name in every sentence that sends a person there, in each language, and never by the names it had", async () => {
+    const { DICT } = await import("./index");
+    const sentences = Object.entries(DICT.en).filter(([, v]) => /\bLibrary\b/.test(v)).map(([k]) => k as keyof typeof DICT.en);
+    // the menu's row, Settings' page, the published links, shared chats and skills, a post kept for later
+    for (const key of ["menu.artifacts", "set.artifacts", "ashare.yes", "shr.off", "skl.in.off", "made.promo.boundary"] as const) expect(sentences, key).toContain(key);
+    for (const l of ["en", "th", "ja", "ko", "zh"] as const) {
+      // "Made by" and "Made {name}" are English sentences of their own; the page is the word after "in"
+      const old = l === "en" ? /\bArtifacts?\b|\bin Made\b/ : /\b(Artifacts?|Made)\b/;
+      expect(Object.entries(DICT[l]).filter(([, v]) => old.test(v)).map(([k]) => k), l).toEqual([]);
+      for (const key of sentences) expect(DICT[l][key], `${l} ${key}`).toContain(DICT[l]["menu.artifacts"]);
+    }
+  });
+});
+
 describe("review fixes on the other languages (item 308)", () => {
   it("writes Korean particles that agree with chat, work computer, and saved sign-in", async () => {
     const { DICT } = await import("./index");

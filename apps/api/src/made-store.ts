@@ -54,7 +54,7 @@ export const MAX_MADE_BYTES = 128 * 1024;
 /// The most items one workspace keeps at a time. A keep past it is refused `too_many`, and the member's job says so; nothing
 /// older is dropped to make room, since every item is the owner's to delete. With the size above, at most 12.5 MiB.
 export const MAX_MADE = 100;
-/// The most items one list answers: the Artifacts board's "50 at a time" (the desktop's `MADE_PAGE`).
+/// The most items one list answers: the canvas's Artifacts board's "50 at a time" (the desktop's `MADE_PAGE`).
 export const MADE_PAGE = 50;
 /// The most body bytes one list answers. A page stops before the item that would pass it (and always holds at least one item),
 /// so a page is at most 1 MiB and one item, well inside what the desktop's shell reads in one answer (16 MiB).

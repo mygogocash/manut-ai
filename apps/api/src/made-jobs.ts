@@ -1,4 +1,4 @@
-/// What a member's job that makes something for Artifacts turns the model's answer into (item 237q3;
+/// What a member's job that makes something for the Library turns the model's answer into (item 237q3;
 /// docs/decisions/237q3-made-by-members.md): Pim's page, kept as Markdown, and Ton's price list, kept as a sheet. Pure
 /// functions, so each limit is tested one past without a model or a store. The worker (workers.ts) keeps what these answer
 /// through its port's `keepMade` (job-flow.ts), once per attempt.

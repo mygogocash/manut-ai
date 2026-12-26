@@ -144,7 +144,7 @@ export interface JobSeed {
   /** the steps a still-working job will take next, in plain words (`Job.plannedSteps`, item 325c); Practice takes them one at a
    *  time and each becomes a real trace step as it is reached */
   planned?: readonly string[];
-  /** what the job made that the Artifacts page lists (item 237q): each post, page, sheet or file, with what it holds, or no body
+  /** what the job made that the Library page lists (item 237q): each post, page, sheet or file, with what it holds, or no body
    *  while the job is still making it. Its status and time are the job's own, read when listed. */
   made?: readonly MadeSeed[];
 }
@@ -265,23 +265,23 @@ export const JOB_SEED: readonly JobSeed[] = [
     ],
   },
   // Item 237q3: Ton's price list, as Connected's `price_sheet` job makes one (apps/api/src/workers.ts): a sheet kept privately in
-  // Artifacts, with the job's short draft naming it, so the Artifacts page shows on Practice what a member's job makes there.
+  // the Library, with the job's short draft naming it, so the Library page shows on Practice what a member's job makes there.
   {
     id: "price-list",
     title: "A price list",
-    goal: "Make a price list of the design packages, kept privately in Artifacts.",
+    goal: "Make a price list of the design packages, kept privately in the Library.",
     again: null,
     bot: "ton",
     steps: [
       ["working", 22 * HOUR + 2 * MIN],
       ["drafted", 22 * HOUR],
     ],
-    summary: "Ton made a price list of the design packages from the prices you confirmed. It is kept privately in Artifacts; nothing was published or sent.",
+    summary: "Ton made a price list of the design packages from the prices you confirmed. It is kept privately in the Library; nothing was published or sent.",
     recipients: [],
     costSatang: 22,
     tookSeconds: 14,
     trace: [step("write_price_list", `${CAREFUL}, 402 tokens`, 13_000, { costSatang: 22, tokens: 402 })],
-    draft: "The price list \"design packages\" is kept privately in Artifacts. Nothing was published or sent.",
+    draft: "The price list \"design packages\" is kept privately in the Library. Nothing was published or sent.",
     made: [
       {
         kind: "sheet",

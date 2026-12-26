@@ -39,7 +39,7 @@ the side menu's one-line rows have no room for. It is the IDE's agent overview, 
 
 ## The layout
 
-At 1440 x 900 (the side menu at its default 196px):
+At 1440 x 900 (the side menu at 196px, its default until item 381b made it 260px):
 
 ```
 +--------------+----------------------------------------------------------------------------+
@@ -80,7 +80,7 @@ rather than wrap where a language's words are longer.
 
 | Region | Default | Minimum | Maximum | Kept |
 | --- | --- | --- | --- | --- |
-| Side menu (left) | 196px (`SIDE_DEFAULT`) | `SIDE_MIN` 176 | `SIDE_MAX` 360 | for this Mac, as before |
+| Side menu (left) | 260px (`SIDE_DEFAULT`; 196px until item 381b) | `SIDE_MIN` 176 | `SIDE_MAX` 360 | for this Mac, as before |
 | Chat (centre) | the rest | 360px (the pane's container rule) | the rest | not kept: it is what is left |
 | Pane (right) | the CSS basis, 380px (520px on a wide view) | `PANE_MIN` 240 | `PANE_MAX` 880 | per workspace and project |
 | Terminals (bottom) | `PANEL_H_DEFAULT` 260px | `PANEL_H_MIN` 120 | `PANEL_H_MAX` 1600, and never more than the window less `ABOVE_MIN` 160 | per workspace and project |

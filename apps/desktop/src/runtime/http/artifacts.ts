@@ -2,7 +2,7 @@
 // page published as a link and a link removed, each only after its ask settled with a yes (src/runtime/artifactAsks.ts).
 //
 // Rules this module keeps:
-// - While Settings › Artifacts › Allow publishing public artifact links is off, nothing here is sent, a read included: every op is
+// - While Settings › Library › Allow publishing public links is off, nothing here is sent, a read included: every op is
 //   refused `switched_off` first.
 // - Publishing consumes its local core ask once. Removing opens and settles the server's exact command instead; a local
 //   publishing or removal ask grants no server permission. Its consume sends that same request id and exact link id.
@@ -16,7 +16,7 @@
 // - What the API answers is read field by field. A link this build cannot read whole makes the list unreadable, rather than leave
 //   it out; a link with no `source` (any made before item 1132a) is whole without one. Nothing the person published is kept here:
 //   the page holds the list, and no text, title or link reaches the saved read of the shop, an event or a log.
-// - A bundle of skills (item 84) also needs Settings › Artifacts › Allow sharing skills by link (`skills_off` otherwise, nothing
+// - A bundle of skills (item 84) also needs Settings › Library › Allow sharing skills by link (`skills_off` otherwise, nothing
 //   sent). It is held to the bundle rules again before it is sent, a key in any file included (src/runtime/skillBundle.ts), and
 //   sent as exactly `{ title, kind: "skills", skills }`. Publishing one is on the Artifacts page, so it needs both switches; the
 //   list alone is also read with only the skills switch on, since installing skills from a link needs the artifact origin it names.

@@ -15,7 +15,7 @@
 //   asks nothing. The asks live in memory, so an app that closes takes them all, and a card is never saved.
 // - The text shown is the text published: the shell masks what it reads, so a file in which the masker hides anything (a key) is
 //   refused before anything is asked, and the card shows the rest as the app shows any text (masked, hidden characters revealed).
-// - Offered only where the Mac's switch (Settings › Artifacts › Allow publishing public artifact links, off by default) is on, on the
+// - Offered only where the Mac's switch (Settings › Library › Allow publishing public links, off by default) is on, on the
 //   Connected runtime, and only in a chat the app runs as its own (`sessionMode` "chat": Claude Code, Codex, DSH, oh-my-pi, Grok,
 //   OpenCode and the ACP agents added in Settings), whose answers come through this store and whose card it can draw. Not in a
 //   terminal (OmO, pi, the Shell, or any agent opened in its own terminal), an oh-my-hermes folder chat, a draft, a workflow's lane
@@ -46,7 +46,7 @@ export interface ShareDeps {
   chatKey(id: string): string | undefined;
   store(): { getState(): Pick<AppState, "chats">; dispatch(a: Action): void };
   agents(): readonly AgentInfo[] | null;
-  /** Settings › Artifacts › Allow publishing public artifact links, read at the moment it is asked */
+  /** Settings › Library › Allow publishing public links, read at the moment it is asked */
   allowed(): boolean;
   /** the Connected runtime, the only one that makes links */
   connected(): boolean;
@@ -368,7 +368,7 @@ export function createShare(deps: ShareDeps) {
       closeOpen(id, "chat_ended");
       said.delete(id);
     },
-    /** Settings › Artifacts changed. With publishing off now, every open card in every chat is taken back, its ask withdrawn, so
+    /** Settings › Library changed. With publishing off now, every open card in every chat is taken back, its ask withdrawn, so
      *  turning publishing on again makes none of them answerable, and a file still being read asks nothing; each agent hears it
      *  with its next message. A card being pressed is left to its press, whose publish the runtime refuses while the switch is off
      *  (`artifacts.publish`). */

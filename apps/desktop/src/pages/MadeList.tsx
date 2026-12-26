@@ -1,6 +1,6 @@
-// The Artifacts page's list of what the team made (item 237q; flows/more.md "Artifacts"): filter chips, the list newest first, and
-// the item opened in a canvas beside it with Open chat, Copy and Share…. `MadeView` draws a given state so a test can draw each
-// one; the page (ArtifactsPage.tsx) reads and acts.
+// Library's list of what the team made (item 237q; flows/more.md "Artifacts", the page's name before item 381b): filter chips for who
+// made it and for its kind, the list newest first, and the item opened in a canvas beside it with Open chat, Copy and Share….
+// `MadeView` draws a given state so a test can draw each one; the page (ArtifactsPage.tsx) reads and acts.
 //
 // Nothing here publishes: Share… hands the item to the page, which opens the publish ask (src/runtime/artifactAsks.ts) showing
 // exactly what would be published. Copy copies what the canvas shows. An HTML page is shown as its code, never drawn, so
@@ -11,15 +11,17 @@
 // person may change (`changeable`); Delete… shows the removal ask in the canvas (madeChanges.ts does the work).
 import { Button, Tag, TextLink } from "@manut/ui-kit";
 import type { Role } from "@manut/approval-core";
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { ArtifactLink } from "../runtime/artifacts";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem, type PromoAudience, type PromoChannel } from "../runtime/made";
+import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { sizeText } from "./artifacts";
-import { filterMade, latestEvent, type MadeChip, type MadeState } from "./made";
+import { useFocusBack } from "./focusBack";
+import { filterMade, latestEvent, makersOf, type MadeChip, type MadeState } from "./made";
 import type { ChangeNote, ChangeState } from "./madeChanges";
 import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
 import { ResultRevisionCompare, type ResultRevisionNotice } from "./ResultRevisionCompare";
@@ -39,6 +41,10 @@ export const chipText = (c: MadeChip): string => t(`made.chip.${c}` as Key);
 export interface MadeViewProps {
   state: MadeState;
   chip: MadeChip;
+  /** whose work the list shows, by bot name, or null for everyone's (item 381b) */
+  who: string | null;
+  /** the team's bot names in My team's order, which the people's chips keep */
+  team: readonly string[];
   /** the id of the item open in the canvas, or null */
   open: string | null;
   nowMs: number;
@@ -51,6 +57,9 @@ export interface MadeViewProps {
   /** a member's name as the person reads it */
   nameOf: (bot: string) => string;
   onChip: (c: MadeChip) => void;
+  onWho: (who: string | null) => void;
+  /** Show all, where the chips leave nothing: every kind, by everyone */
+  onShowAll: () => void;
   onOpen: (id: string | null) => void;
   onRetry: () => void;
   onMore: () => void;
@@ -313,26 +322,62 @@ function DeleteAsk({ s, c, practice }: { s: Extract<ChangeState, { kind: "deleti
   );
 }
 
-function Chips({ chip, onChip }: Pick<MadeViewProps, "chip" | "onChip">) {
+interface ChipRowProps<T extends string | null> {
+  label: string;
+  /** the row's test id, each chip's, and the attribute that holds a chip's value ("" for null) */
+  ids: { row: string; chip: string; value: "data-chip" | "data-who" };
+  choices: readonly { value: T; words: string; mark?: ReactNode }[];
+  chosen: T;
+  onChoose: (value: T) => void;
+}
+
+/** A row of filter chips: one is always chosen, and the arrow keys move the choice and the focus together, round both ends. */
+function ChipRow<T extends string | null>({ label, ids, choices, chosen, onChoose }: ChipRowProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
     e.preventDefault();
-    const to = (i + step + CHIPS.length) % CHIPS.length;
-    onChip(CHIPS[to]);
+    const to = (i + step + choices.length) % choices.length;
+    onChoose(choices[to].value);
     refs.current[to]?.focus();
   };
   return (
-    <div className="made-chips" role="radiogroup" aria-label={t("made.chips")} data-testid="made-chips">
-      {CHIPS.map((c, i) => (
-        <button key={c} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={chip === c} tabIndex={chip === c ? 0 : -1}
-          className={`chip${chip === c ? " on" : ""}`} onClick={() => onChip(c)} onKeyDown={(e) => onKey(e, i)} data-testid="made-chip" data-chip={c}>
-          {chipText(c)}
+    <div className="made-chips" role="radiogroup" aria-label={label} data-testid={ids.row}>
+      {choices.map(({ value, words, mark }, i) => (
+        <button key={value ?? ""} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={chosen === value} tabIndex={chosen === value ? 0 : -1}
+          className={`chip${chosen === value ? " on" : ""}${mark ? " marked" : ""}`} onClick={() => onChoose(value)} onKeyDown={(e) => onKey(e, i)}
+          data-testid={ids.chip} {...{ [ids.value]: value ?? "" }}>
+          {mark}
+          {words}
         </button>
       ))}
     </div>
   );
+}
+
+/** The two filters over the list: who made it (item 381b), drawn as Activity's Who row draws people, and its kind. */
+function Filters({ makers, p }: { makers: readonly string[]; p: MadeViewProps }) {
+  return (
+    <>
+      {makers.length > 0 && (
+        <ChipRow label={t("made.who")} ids={{ row: "made-people", chip: "made-person", value: "data-who" }} chosen={p.who} onChoose={p.onWho}
+          choices={[
+            { value: null, words: t("act.everyone"), mark: <Icon name="users" /> },
+            ...makers.map((bot) => ({ value: bot, words: p.nameOf(bot), mark: <Avatar bot={bot} size={20} /> })),
+          ]} />
+      )}
+      <ChipRow label={t("made.chips")} ids={{ row: "made-chips", chip: "made-chip", value: "data-chip" }} chosen={p.chip} onChoose={p.onChip}
+        choices={CHIPS.map((c) => ({ value: c, words: chipText(c) }))} />
+    </>
+  );
+}
+
+/** Why the list is empty while there is work in it: the chips that are chosen leave none, said in their own words. */
+function nothingHere(p: Pick<MadeViewProps, "chip" | "who" | "nameOf">): string {
+  if (p.who === null) return t("made.noMatch", { chip: chipText(p.chip) });
+  if (p.chip === "all") return t("made.noMatchWho", { who: p.nameOf(p.who) });
+  return t("made.noMatchBoth", { chip: chipText(p.chip), who: p.nameOf(p.who) });
 }
 
 function Body({ item }: { item: MadeItem }) {
@@ -760,7 +805,7 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
             <span className="made-kind" aria-hidden="true">{t(`made.kind.${item.kind}` as Key)}</span>
             <span className="grow">
               <span className="l1 made-title" title={item.title}>{item.title}</span>
-              <span className="l2">{t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })}</span>
+              <span className="l2 made-by"><Avatar bot={item.who} size={16} />{t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })}</span>
               {itemLinks.length > 0 && (
                 <span className="made-link-mark-wrap">
                   <Tag
@@ -784,16 +829,18 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
                 );
               })()}
             </span>
-            {p.unreadIds?.has(item.id) && (
-              <span className="tag run" data-testid="made-unread">
-                {t("hchat.tasks.unreadTag")}
-              </span>
-            )}
-            {item.status === "making" ? (
-              <span className="made-ring" role="img" aria-label={t("made.status.making")} data-testid="made-tag" data-status="making" />
-            ) : (
-              <span className={`made-tag ${item.status}`} data-testid="made-tag" data-status={item.status}>{t(`made.status.${item.status}` as Key)}</span>
-            )}
+            <span className="made-tags">
+              {p.unreadIds?.has(item.id) && (
+                <span className="tag run" data-testid="made-unread">
+                  {t("hchat.tasks.unreadTag")}
+                </span>
+              )}
+              {item.status === "making" ? (
+                <span className="made-ring" role="img" aria-label={t("made.status.making")} data-testid="made-tag" data-status="making" />
+              ) : (
+                <span className={`made-tag ${item.status}`} data-testid="made-tag" data-status={item.status}>{t(`made.status.${item.status}` as Key)}</span>
+              )}
+            </span>
           </li>
         );
       })}
@@ -817,7 +864,11 @@ function useSaid(events: Record<string, string | null>): string | null {
 
 export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   const s = p.state;
-  const items = s.kind === "ready" ? filterMade(s.items, p.chip) : [];
+  const items = s.kind === "ready" ? filterMade(s.items, p.chip, p.who) : [];
+  const makers = s.kind === "ready" ? makersOf(s.items, p.team, p.who) : [];
+  const nothing = s.kind === "ready" && s.items.length > 0 && items.length === 0;
+  // Show all goes as it is pressed: the keyboard goes on to the first of what it brought back.
+  useFocusBack(nothing, madeFocusFallback);
   const open = s.kind === "ready" ? (s.items.find((i) => i.id === p.open) ?? null) : null;
   // Links are matched onto made items only when both belong to the same workspace (CodeRabbit rule 5).
   const readyLinks =
@@ -934,13 +985,13 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
       )}
       {s.kind === "ready" && s.items.length > 0 && (
         <>
-          <Chips chip={p.chip} onChip={p.onChip} />
+          <Filters makers={makers} p={p} />
           <div className={`made-split${open ? " open" : ""}`}>
             <div className="made-col">
-              {items.length === 0 ? (
+              {nothing ? (
                 <div className="art-why" data-testid="made-nomatch">
-                  <span>{t("made.noMatch", { chip: chipText(p.chip) })}</span>
-                  <button type="button" className="btn ghost" onClick={() => p.onChip("all")} data-testid="made-showall">{t("made.showAll")}</button>
+                  <span>{nothingHere(p)}</span>
+                  <button type="button" className="btn ghost" onClick={p.onShowAll} data-testid="made-showall">{t("made.showAll")}</button>
                 </div>
               ) : (
                 <Rows items={items} p={p} readyLinks={readyLinks} />

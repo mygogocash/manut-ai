@@ -48,8 +48,8 @@ export function shownPanelWidth(max: boolean, saved: number | undefined, windowW
  *
  *  `pressed` is the width drawn at the press, `asked` the width the pointer's travel since asked for, before the limits
  *  (`pressed` plus the horizontal travel; null: the pointer never moved), and `dragged` the width the drag drew (`asked`
- *  held to the limits; null: no drag). The limits are not the pointer's choice: a press mid-slide at 1244px, which a
- *  1440px window does not allow (884px), followed by a move straight down, asks for 1244px and draws 884px, and that
+ *  held to the limits; null: no drag). The limits are not the pointer's choice: a press mid-slide at 1180px, which a
+ *  1440px window does not allow (820px), followed by a move straight down, asks for 1180px and draws 820px, and that
  *  keeps nothing. A drag that asked for more than the limit and ended on it is the person's, so `dragged` is never
  *  compared with the limits applied to `pressed`. */
 export function widthToKeep(pressed: number, asked: number | null, dragged: number | null): number | null {

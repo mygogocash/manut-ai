@@ -41,7 +41,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("why Share cannot be used yet", () => {
   it("says it in plain words for the switch, Practice, no sign-in, and the API's own reasons, with Share off", () => {
     const cases: [ArtifactsViewProps["state"], string][] = [
-      [{ kind: "switched_off" }, "Publishing public links is off on this Mac. Turn it on in Settings › Artifacts."],
+      [{ kind: "switched_off" }, "Publishing public links is off on this Mac. Turn it on in Settings › Library."],
       [{ kind: "practice" }, "Public links can be made once Manut AI is connected to your workspace."],
       [{ kind: "signed_out" }, "Sign in to your workspace first: a link belongs to your workspace's account."],
       [{ kind: "ready", shop: "s", publishing: "feature_disabled" }, "Public links are not turned on for Manut AI yet."],
@@ -255,7 +255,7 @@ describe("sharing skills as a link (item 84)", () => {
 
   it("says why skills cannot be chosen yet, with Settings when the switch is off", () => {
     const html = draw({ picking: { step: "blocked", why: t("skl.why.switchedOff"), settings: true }, onShareSkills: () => {} });
-    expect(words(html)).toContain("Sharing skills by link is off on this Mac. Turn it on in Settings › Artifacts.");
+    expect(words(html)).toContain("Sharing skills by link is off on this Mac. Turn it on in Settings › Library.");
     expect(html).toContain('data-testid="skl-pick-settings"');
     // while the picker is open, neither share button can start another
     expect(/<button[^>]*disabled=""[^>]*data-testid="art-share-skills"/.test(html)).toBe(true);

@@ -2,7 +2,7 @@
 // owner-only `public_post` review with `#1152` accessible confirmation (`TwoStepConfirm`), draft-edit invalidation,
 // decline preserving private draft, and single-heading `made-canvas` guardrail.
 import { expect, test, type Page } from "@playwright/test";
-import { openMore } from "./start";
+import { openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOT_DIR = process.env.MANUT_SHOT_DIR || "";
@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
 
 async function openPromoPost(page: Page) {
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   await expect(page.getByTestId("made-list")).toBeVisible();
   const postRow = page.locator('[data-testid="made-item"][data-kind="post"]').first();
   await expect(postRow).toBeVisible();

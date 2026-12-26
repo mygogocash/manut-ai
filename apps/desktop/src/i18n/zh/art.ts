@@ -55,7 +55,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.unreadable": "返回的链接格式是这个版本无法读取的。",
   "art.err.practice": "Manut AI 连接到你的工作区后才能创建公开链接。",
   "art.err.askRefused": "那个确认已经关闭。请重新选择文件。",
-  // Settings › Artifacts: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
+  // Settings › Library: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
   "art.set.intro": "与团队分享 HTML 和 Markdown 文件，并管理它们的公开链接。",
   "art.set.publish": "允许发布公开成果链接",
   "art.set.publishHint": "把 HTML 和 Markdown 文件发布为任何拿到网址的人都能打开的链接。每次都会先确认。关闭期间不会发布或发送任何内容；之前创建的链接在你删除前仍可打开。",

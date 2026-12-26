@@ -15,16 +15,16 @@ describe("panel width", () => {
   });
 
   it("keeps the chat column its room and the panel its minimum", () => {
-    expect(panelMax(1280, 196)).toBe(1280 - 196 - CHAT_MIN);
-    expect(clampPanel(2000, 1280, 196)).toBe(1280 - 196 - CHAT_MIN);
-    expect(clampPanel(100, 1280, 196)).toBe(PANEL_MIN);
-    expect(clampPanel(431.6, 1280, 196)).toBe(432);
+    expect(panelMax(1280, 260)).toBe(1280 - 260 - CHAT_MIN);
+    expect(clampPanel(2000, 1280, 260)).toBe(1280 - 260 - CHAT_MIN);
+    expect(clampPanel(100, 1280, 260)).toBe(PANEL_MIN);
+    expect(clampPanel(431.6, 1280, 260)).toBe(432);
     // a window too small for both: the panel keeps its minimum
     expect(clampPanel(500, 1100, 900)).toBe(PANEL_MIN);
     // under 1100px the panel slides over the chat: it may grow up to the window less 300px (the sidebar and a strip
     // of chat stay in sight)
-    expect(panelMax(900, 196)).toBe(600);
-    expect(clampPanel(610, 900, 196)).toBe(600);
+    expect(panelMax(900, 260)).toBe(600);
+    expect(clampPanel(610, 900, 260)).toBe(600);
   });
 
   it("saves per kind, forgets one on reset, and ignores junk", () => {
@@ -40,12 +40,12 @@ describe("panel width", () => {
   });
 
   it("maximised takes every pixel right of the sidebar, in a wide window and in the overlay", () => {
-    expect(maxedPanel(1440, 196)).toBe(1244);
-    expect(maxedPanel(1280, 196.4)).toBe(1084);
-    expect(maxedPanel(900, 196)).toBe(704); // under 1100px: the overlay, full width minus the sidebar
+    expect(maxedPanel(1440, 260)).toBe(1180);
+    expect(maxedPanel(1280, 260.4)).toBe(1020);
+    expect(maxedPanel(900, 260)).toBe(640); // under 1100px: the overlay, full width minus the sidebar
     expect(maxedPanel(400, 300)).toBe(PANEL_MIN);
-    expect(shownPanelWidth(true, 500, 1440, 196)).toBe(1244);
-    expect(shownPanelWidth(true, undefined, 1440, 196)).toBe(1244);
+    expect(shownPanelWidth(true, 500, 1440, 260)).toBe(1180);
+    expect(shownPanelWidth(true, undefined, 1440, 260)).toBe(1180);
   });
 
   it("keeps a dragged width only when the pointer asked for it: a press on the sliding handle, let go without a move, keeps nothing", () => {
@@ -63,30 +63,30 @@ describe("panel width", () => {
   });
 
   it("the limits are not the pointer's choice: a press past them and a move the limits turn into another width keeps nothing", () => {
-    // What PanelResizer does between the press and the release, in a 1440px window with a 196px sidebar (the panel may be
-    // 260 to 884px): the press draws the panel's width as it is, a move asks for that width plus the pointer's travel
+    // What PanelResizer does between the press and the release, in a 1440px window with a 260px sidebar (the panel may be
+    // 260 to 820px): the press draws the panel's width as it is, a move asks for that width plus the pointer's travel
     // (leftwards, negative, is wider), and the drag draws what was asked held to the limits.
     const release = (pressed: number, travel: number | null) => {
       const asked = travel === null ? null : pressed - travel;
-      const dragged = asked === null ? Math.round(pressed) : clampPanel(asked, 1440, 196);
+      const dragged = asked === null ? Math.round(pressed) : clampPanel(asked, 1440, 260);
       return widthToKeep(pressed, asked, dragged);
     };
-    // restore slide, just begun: the panel is still 1244px wide, 360px past what a drag may make it. A move straight down
-    // asks for the same 1244px, and only the limit turns that into 884px (CodeRabbit on #289)
-    expect(clampPanel(1244, 1440, 196)).toBe(884);
-    expect(release(1244, 0)).toBeNull();
+    // restore slide, just begun: the panel is still 1180px wide, 360px past what a drag may make it. A move straight down
+    // asks for the same 1180px, and only the limit turns that into 820px (CodeRabbit on #289)
+    expect(clampPanel(1180, 1440, 260)).toBe(820);
+    expect(release(1180, 0)).toBeNull();
     // the same from below: a press on the panel as it opens, at 100px of its 560, and a move straight down
-    expect(clampPanel(100, 1440, 196)).toBe(PANEL_MIN);
+    expect(clampPanel(100, 1440, 260)).toBe(PANEL_MIN);
     expect(release(100, 0)).toBeNull();
     // inside the limits a move straight down changes nothing either
     expect(release(560, 0)).toBeNull();
     // a drag that asked for more than the limit, or for less than the lower one, and ended on it is the person's
-    expect(release(1244, -100)).toBe(884);
-    expect(release(560, -400)).toBe(884);
-    expect(release(884, -100)).toBe(884); // pressed on the limit and dragged further
+    expect(release(1180, -100)).toBe(820);
+    expect(release(560, -400)).toBe(820);
+    expect(release(820, -100)).toBe(820); // pressed on the limit and dragged further
     expect(release(300, 100)).toBe(PANEL_MIN);
     // and one that asked for a width inside the limits keeps it
-    expect(release(1244, 400)).toBe(844);
+    expect(release(1180, 400)).toBe(780);
     expect(release(586.4, 166)).toBe(420);
   });
 
@@ -96,14 +96,14 @@ describe("panel width", () => {
     const before = readPanelWidths();
     for (const tab of ["details", "runs", "terminal"]) {
       const saved = before[panelKind(tab)];
-      const prior = shownPanelWidth(false, saved, 1440, 196);
-      expect(shownPanelWidth(true, saved, 1440, 196)).toBe(1244);
-      expect(shownPanelWidth(false, saved, 1440, 196)).toBe(prior);
+      const prior = shownPanelWidth(false, saved, 1440, 260);
+      expect(shownPanelWidth(true, saved, 1440, 260)).toBe(1180);
+      expect(shownPanelWidth(false, saved, 1440, 260)).toBe(prior);
     }
-    expect(shownPanelWidth(false, before.runs, 1440, 196)).toBe(640);
-    expect(shownPanelWidth(false, before.details, 1440, 196)).toBe(352);
+    expect(shownPanelWidth(false, before.runs, 1440, 260)).toBe(640);
+    expect(shownPanelWidth(false, before.details, 1440, 260)).toBe(352);
     // a tab with no saved width goes back to the stylesheet's own
-    expect(shownPanelWidth(false, before.tools, 1440, 196)).toBeNull();
+    expect(shownPanelWidth(false, before.tools, 1440, 260)).toBeNull();
     expect(readPanelWidths()).toEqual(before);
   });
 });

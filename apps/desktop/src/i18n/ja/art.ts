@@ -55,7 +55,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.err.unreadable": "リンクがこのバージョンでは読めない形で返ってきました。",
   "art.err.practice": "公開リンクは Manut AI がワークスペースに接続されてから作れます。",
   "art.err.askRefused": "その確認はもう開いていません。ファイルを選び直してください。",
-  // Settings › Artifacts: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
+  // Settings › Library: the one switch for publishing public links, and how it works (src/settings/ArtifactLinksPage.tsx)
   "art.set.intro": "HTML と Markdown ファイルをチームと共有し、公開リンクを管理します。",
   "art.set.publish": "公開成果物リンクの公開を許可",
   "art.set.publishHint": "HTML と Markdown ファイルを、URL を知っている人なら誰でも開けるリンクとして公開します。毎回先に確認します。オフの間は何も公開・送信しません。作成済みのリンクは削除するまで開いたままです。",

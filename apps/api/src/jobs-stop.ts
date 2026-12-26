@@ -84,7 +84,7 @@ export async function jobsStopRoute(request: Request, url: URL, env: JobsStopEnv
     return json({ error: "task_unavailable" }, 503);
   }
   // `keep` says what is known of a page or a sheet the job was keeping as it stopped: `fenced` (none landed, and none will),
-  // `kept` (it landed first and stays in Artifacts), or `unknown` (the store did not answer in time; the job stopped anyway).
+  // `kept` (it landed first and stays in the Library), or `unknown` (the store did not answer in time; the job stopped anyway).
   return json({ taskId, attemptId: stopped.attempt.id, superseded: stopped.superseded.length, keep: stopped.keep });
 }
 

@@ -304,7 +304,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     outbox: cardOutbox("reach"),
   });
   /** An agent asking to share a file of its lane as a public link (item 246, src/jobs/shareChats.ts): offered only while Settings ›
-   *  Artifacts › Allow publishing public artifact links is on, on the Connected runtime, in a chat the app runs as its own. Its card
+   *  Library › Allow publishing public links is on, on the Connected runtime, in a chat the app runs as its own. Its card
    *  is the Artifacts page's own ask, and nothing is published but by the person's yes on it. */
   const share = createShare({
     rec,

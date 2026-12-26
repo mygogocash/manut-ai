@@ -1145,9 +1145,9 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
     first ("Google Sheets for Ton's books", below). The owner starts the same job from their session
     (`POST /v1/google/books`).
   - `{ kind: "page", topic }`: a page about the topic, 1 to 500 characters once trimmed, which Pim writes in Markdown and keeps
-    privately in the workspace's Artifacts ("What the team made", below; item 237q3).
+    privately in the workspace's Library ("What the team made", below; item 237q3).
   - `{ kind: "price_sheet", topic }`: a price list of what the topic names, 1 to 500 characters once trimmed, which Ton writes as
-    a sheet from the topic and the facts the owner confirmed, and keeps privately in Artifacts the same way.
+    a sheet from the topic and the facts the owner confirmed, and keeps privately in the Library the same way.
 
 A reply is Nam's job, a post and a page Pim's, and a summary, an append and a price list Ton's. A job asked of another member is passed to the member whose job
 it is, and the answer says who did it.
@@ -3040,12 +3040,12 @@ log and its state stay as they were, so the job can run again.
 
 **A page or a sheet the job was keeping** (CodeRabbit on #929; `docs/decisions/crkeep-keep-stop-fence.md`). The keep is checked
 in the task object and written in the workspace's store, so before it ends the attempt, Stop fences the attempt's keep in that
-store (`POST /made/fence`, "What the team made" below). Either the keep landed first, stays in Artifacts, and `keep` is `kept`;
+store (`POST /made/fence`, "What the team made" below). Either the keep landed first, stays in the Library, and `keep` is `kept`;
 or the fence is first, `keep` is `fenced`, and the worker's keep, however late or however often delivered, is refused 409
 `stopped_before_kept` with `ended`, so nothing lands for the stopped attempt. Stop waits on the store at most 2 seconds a call
 (`KEEP_FENCE_MS`, `made.ts`) for at most 2 calls (`KEEP_FENCE_TRIES`); a store that does not answer in that time leaves `keep`
 `unknown`, and the attempt is ended all the same, since a Stop always stops. In that one case a keep already on its way could
-still land after the end, and it would be listed in Artifacts as any kept item is. A fence whose end then fails (503
+still land after the end, and it would be listed in the Library as any kept item is. A fence whose end then fails (503
 `task_unavailable`) leaves the attempt running for the owner to stop again, and refuses its keeps as stopped meanwhile.
 
 No approval is asked: it ends work and sends, posts, pays and deletes nothing, and what was approved and sent stays sent.
@@ -4765,7 +4765,7 @@ listing a browser shows: its title, what it holds and what a skill is, then ever
 the desktop installs from. No HTML is ever made from a bundle. Every answer carries 83's `PUBLIC_HEADERS` and cache rules;
 `.json` after a page's link, every bundle while either switch is off, and every unknown or removed link answer the same 404.
 
-**The desktop.** Publishing: the Artifacts page's Share skills as a link, behind Settings › Artifacts › Allow sharing skills by
+**The desktop.** Publishing: the Library page's Share skills as a link, behind Settings › Library › Allow sharing skills by
 link (off by default). The person picks their own skills (never a plugin's or a project's); the shell reads each folder without
 following any link; a link, a binary file, a file in which the app's key masker finds a key, or a skill an agent would act on
 by itself (below) stops the publish, named and never shown (since item 117 the masker also finds `name = value` keys as
@@ -4809,7 +4809,7 @@ A frozen, read-only copy of one of Buddy's chats with the shop's owner, shared a
 days (gap-share-chat; `apps/api/src/chat-links.ts`, `chat-link-store.ts`; docs/design/redesign/flows/account.md, "Sharing a
 chat or an artifact"). Built switched off: until the operator turns `chatLinks` on with `PUT /v1/admin/flags` (its default is
 the var `CHAT_LINKS`, which no environment sets), making a link is refused and no copy is served. A link is drawn on the web
-app's origin, so `WEB_ORIGIN` must be set too. On each Mac, Settings › Artifacts › Allow sharing chats by link is off by
+app's origin, so `WEB_ORIGIN` must be set too. On each Mac, Settings › Library › Allow sharing chats by link is off by
 default, and while it is off the desktop sends nothing, a read included.
 
 **The owner's routes.** Each takes the shop's session as the owner's other routes do (`callerOf`). The order is who is asking

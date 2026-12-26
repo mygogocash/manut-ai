@@ -323,22 +323,22 @@ test("a press on the panel's edge during the restore slide, let go without a mov
   expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();
 });
 
-// A drag holds the panel to the limits (a 1440px window with a 196px sidebar allows 260 to 884px), and a restore slide
-// just begun is still about 1244px wide. A press on the handle then and a move straight down asks for no width at all,
-// and only the limit turns the panel's 1000-odd pixels into 884: nobody chose that width, so letting go keeps nothing
+// A drag holds the panel to the limits (a 1440px window with a 260px side menu allows 260 to 820px), and a restore slide
+// just begun is still about 1180px wide. A press on the handle then and a move straight down asks for no width at all,
+// and only the limit turns the panel's 900-odd pixels into 820: nobody chose that width, so letting go keeps nothing
 // (CodeRabbit on #289). The slide is held 5 s into its 100 s, where the panel is about 1080px wide.
 test("a press on the panel's edge while the slide has it wider than a drag allows, moved straight down and let go, saves no width", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openPanel(page, "runs");
   const own = await panelW(page);
   const held = await holdRestoreSlide(page, 5_000);
-  expect(held.panel, "held wider than the 884px a drag may make the panel").toBeGreaterThan(900);
+  expect(held.panel, "held wider than the 820px a drag may make the panel").toBeGreaterThan(840);
   await page.mouse.move(held.x, held.y);
   await page.mouse.down();
   const [hit] = await presses(page);
   expect(hit, "the press landed on the handle while the slide ran").toMatchObject({ id: "panel-resizer", sliding: true });
   await page.mouse.move(held.x, held.y + 20);
-  await expect.poll(() => panelW(page), { message: "the move held the drag to the limit" }).toBe(884);
+  await expect.poll(() => panelW(page), { message: "the move held the drag to the limit" }).toBe(820);
   await page.mouse.up();
   await expect.poll(() => panelW(page), { message: "the slide finishes at the panel's own width" }).toBe(own);
   expect(await page.evaluate(() => localStorage.getItem("manut.panelWidth")), "no width saved").toBeNull();

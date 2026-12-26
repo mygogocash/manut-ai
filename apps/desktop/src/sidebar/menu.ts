@@ -1,14 +1,15 @@
 // The side menu's rules, kept apart from its markup so they can be tested without a page. The menu is the chat-first
 // redesign's sidebar (item 323, docs/design/redesign: the SidebarRow component and screens P3 and P13): the workspace's
 // name, which opens the switcher; New chat, Search and Needs you; the team, each member a row under My team's heading
-// (item 381a, docs/design/team-first: teamMenu.ts says what a row says); the chats, grouped by day; and at the foot More
-// (Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account menu.
+// (item 381a, docs/design/team-first: teamMenu.ts says what a row says); the chats, grouped by day; and at the foot
+// Library, which is what the team made (item 381b), More (Customize, Activity, Automations, Machines), Code and the person's
+// name, which opens the account menu. Library is the name people read; the code, its page and its store keep "artifacts".
 // History is no longer a row: ⌘K's Search finds every chat and lists History among the pages, where it still opens.
 //
 // Which row is lit: Home marks New chat, the lead's own chat marks Manut (it is Manut's place: its first-week questions and
 // its updates arrive there) or the character Manut talks as there, any other member's main chat and their page on My team
-// mark that member, My team itself marks its heading, the Code page and its places mark Code, and More's five pages mark
-// More. A thread, a job, History and Settings mark none.
+// mark that member, My team itself marks its heading, the Code page and its places mark Code, Library marks its own row, and
+// More's pages mark More. A thread, a job, History and Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
@@ -29,8 +30,8 @@ export function rowPage(row: MenuRow): MenuPage {
 /** Someone's own row under My team's heading: Manut's, which opens the lead's chat; a member's; or a character's. */
 export type TeamSideRow = "manut" | `member:${string}` | `character:${string}`;
 
-/** A row the sidebar draws and can light. Search opens ⌘K, More opens its menu, and "team" is My team's heading. */
-export type SideRow = "new" | "search" | "needs" | "team" | "more" | "code" | TeamSideRow;
+/** A row the sidebar draws and can light. Search opens ⌘K, More opens its menu, "team" is My team's heading and "artifacts" is Library. */
+export type SideRow = "new" | "search" | "needs" | "team" | "artifacts" | "more" | "code" | TeamSideRow;
 
 /** The three links at the top. Manut and My team, which stood among them, are the first row and the heading of the team below. */
 export const TOP_ROWS = ["new", "search", "needs"] as const satisfies readonly SideRow[];
@@ -39,8 +40,8 @@ export const TOP_ROWS = ["new", "search", "needs"] as const satisfies readonly S
 export const isTeamRow = (row: SideRow): row is TeamSideRow => row === "manut" || row.startsWith("member:") || row.startsWith("character:");
 
 /** What More's menu offers, in its order (flows/more.md, "Open More"). */
-export type MoreEntry = "artifacts" | "customize" | "activity" | "automations" | "machines";
-export const MORE_ENTRIES: readonly MoreEntry[] = ["artifacts", "customize", "activity", "automations", "machines"];
+export type MoreEntry = "customize" | "activity" | "automations" | "machines";
+export const MORE_ENTRIES: readonly MoreEntry[] = ["customize", "activity", "automations", "machines"];
 
 /** More's entries for a person who owns the shop, or only helps at it (`helper`): a helper's menu leaves out the pages that
  *  are the owner's alone, the activity log and the routines (docs/pilot-api.md, "A helper's own routes"), rather than open
@@ -74,12 +75,12 @@ export function currentRow(
       return open.member ? rowOf(open.member, lead) : "team";
     case "needs":
     case "code":
+    case "artifacts":
       return ui.view;
     // Manut's update feed is part of the Manut page (item 333a), so it lights Manut's row.
     case "updates":
       return "manut";
     // More's pages light More, the row their menu opens from; Plugins is an entry of Customize.
-    case "artifacts":
     case "customize":
     case "activity":
     case "automations":
@@ -101,7 +102,6 @@ export function currentRow(
  *  Settings. */
 export function currentMore(ui: Pick<Ui, "view" | "settingsPage">): MoreEntry | null {
   switch (ui.view) {
-    case "artifacts":
     case "customize":
     case "activity":
     case "automations":

@@ -37,14 +37,14 @@ function menu(over: Partial<SideMenuProps> & { current?: SideRow | null; budget?
 const currentOf = (html: string) => [...html.matchAll(/aria-current="page"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the side menu", () => {
-  it("has the approved order: the workspace, New chat, Search, Needs you, the team, the chats, then More, Code and the person", () => {
+  it("has the approved order: the workspace, New chat, Search, Needs you, the team, the chats, then Library, More, Code and the person", () => {
     const html = menu({ team: <p>The team</p> });
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your workspace New chat Search Needs you The team Recents No chats yet\..* More Code Y You $/);
+    expect(words(html)).toMatch(/Your workspace New chat Search Needs you The team Recents No chats yet\..* Library More Code Y You $/);
     // the team and the chats scroll as one list, under the links that stay
     expect(html.slice(html.indexOf('data-testid="menu-chats"'))).toContain("The team");
-    // the old brand button, and the rows that moved into More, are not rows any more
-    for (const gone of ["menu-home", "menu-artifacts", "menu-customize", "menu-history"]) expect(html, gone).not.toContain(`data-testid="${gone}"`);
+    // the old brand button, and the rows that moved into More or left, are not rows any more
+    for (const gone of ["menu-home", "menu-customize", "menu-history"]) expect(html, gone).not.toContain(`data-testid="${gone}"`);
   });
 
   it("has Hide beside the workspace's name, and a hidden menu takes no focus and no clicks (the owner's ask of 27 Nov 2026)", () => {
@@ -160,8 +160,9 @@ describe("the side menu", () => {
     expect(menu()).not.toContain("acct-role");
   });
 
-  it("ends on More, Code and the person's name, each a menu button but Code", () => {
+  it("ends on Library, More, Code and the person's name, the second and the last menu buttons", () => {
     const html = menu({ account: { name: "Fon", initial: "F" } });
+    expect(html).toMatch(/<button type="button" class="nav" data-testid="menu-artifacts">/);
     expect(html).toMatch(/<button type="button" class="nav" aria-haspopup="menu" aria-expanded="false" aria-label="More" data-testid="menu-more">/);
     expect(html).toMatch(/<button type="button" class="nav"[^>]*data-testid="menu-code">/);
     expect(html).toMatch(/<button type="button" class="acct" aria-haspopup="menu" aria-expanded="false" aria-label="Account: Fon" data-testid="nav-settings"><span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon<\/span>/);
@@ -178,17 +179,17 @@ describe("the side menu", () => {
     expect(menu({ budget: { spentSatang: -1, capSatang: 30000 } })).not.toContain("planp");
   });
 
-  it("keeps the canvas's budget pill in the foot, above More, Code and the person (item 85i)", () => {
+  it("keeps the canvas's budget pill in the foot, above Library, More, Code and the person (item 85i)", () => {
     const html = menu({ budget: { spentSatang: 18600, capSatang: 30000 }, account: { name: "Fon", initial: "F" } });
     expect(html).toMatch(/<span class="planp" role="img" aria-label="AI budget this month: ฿186 of ฿300" data-testid="menu-budget">฿186 of ฿300<\/span>/);
-    expect(words(html)).toMatch(/฿186 of ฿300 More Code F Fon $/);
+    expect(words(html)).toMatch(/฿186 of ฿300 Library More Code F Fon $/);
     // the coding tools' marks are not in the menu's foot: they are on the Code page
     expect(html).not.toContain('data-testid="usage"');
   });
 });
 
 describe("the menu on the app's store", () => {
-  it("lights New chat on Home, Manut on the lead's chat, a member on their own, My team on its page, More on its pages, and nothing in Settings", async () => {
+  it("lights New chat on Home, Manut on the lead's chat, a member on their own, My team and Library on their pages, More on its own, and nothing in Settings", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
@@ -214,6 +215,8 @@ describe("the menu on the app's store", () => {
     store.actions.openPage("history");
     expect(lit()).toEqual([]);
     store.actions.openPage("artifacts");
+    expect(lit()).toEqual(["menu-artifacts"]);
+    store.actions.openPage("customize");
     expect(lit()).toEqual(["menu-more"]);
     store.actions.openAutomations();
     expect(lit()).toEqual(["menu-more"]);
@@ -222,8 +225,8 @@ describe("the menu on the app's store", () => {
     store.actions.openSettings();
     const html = renderToString(<Sidebar />);
     expect(currentOf(html)).toEqual(["nav-settings"]);
-    // the three links, More and Code
-    expect(count(html, 'class="nav"')).toBe(5);
+    // the three links, Library, More and Code
+    expect(count(html, 'class="nav"')).toBe(6);
   });
 
   it("shows the workspace the first run kept at the top as soon as the name's Continue keeps it, and the account row says You, which the setup no longer asks for", async () => {

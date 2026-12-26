@@ -6,7 +6,7 @@
 /// the rest. The console reads the jobs back through `GET /v1/admin/workers/drafts` (`readJobs`, below): a read of the
 /// tasks the runner made, which writes nothing.
 ///
-/// Pim also writes a page, and Ton a price list as a sheet (item 237q3), each kept privately in the workspace's Artifacts
+/// Pim also writes a page, and Ton a price list as a sheet (item 237q3), each kept privately in the workspace's Library
 /// through the port's `keepMade` once per attempt (made-jobs.ts, made-store.ts), with a short draft on the task naming it.
 ///
 /// Every other result is a draft, kept on the job's own task for the owner to read (task-object.ts, `DraftJSON`).
@@ -81,7 +81,7 @@ export type WorkerJob =
   /// Ton appends one month (`YYYY-MM`) of the shop's books to the owner's Google Sheet, once the owner approves the
   /// exact rows (books-sheet.ts). The job names only the month: the rows are the shop's own.
   | { kind: "books_sheet"; month: string }
-  /// The first jobs that make something Artifacts keeps (item 237q3; docs/decisions/237q3-made-by-members.md): Pim writes a
+  /// The first jobs that make something the Library keeps (item 237q3; docs/decisions/237q3-made-by-members.md): Pim writes a
   /// page about the topic, and Ton a price list as a sheet from what the person asked and the facts the owner confirmed.
   /// Each keeps it privately in the workspace through the port's `keepMade`, once per attempt; nothing is published.
   | { kind: "page"; topic: string }
@@ -438,7 +438,7 @@ export function characterContextForWorker(
   };
 }
 
-/// Pim's page or Ton's price list, kept privately in the workspace's Artifacts through the port, once per attempt
+/// Pim's page or Ton's price list, kept privately in the workspace's Library through the port, once per attempt
 /// (job-flow.ts `keepMade`), then a short draft on the job's task naming it, and the attempt's end. The page is cut to its
 /// limit with a notice; a price list that is not one, or is past its limits, keeps nothing and fails the job with the
 /// reason as a code (made-jobs.ts). The draft is the control plane's own words and the item's name, never the page or the
@@ -465,8 +465,8 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
   if (!kept.ok) return steps.fail(kept.error, kept);
   const what = job.kind === "page" ? "page" : "price list";
   // A second keep from the same attempt whose item the owner deleted since answers no item: it stays deleted.
-  if (!kept.value.item) return steps.keep(`The ${what} this job made was deleted from Artifacts.`, {});
-  return steps.keep(`The ${what} "${name}" is kept privately in Artifacts. Nothing was published or sent.`,
+  if (!kept.value.item) return steps.keep(`The ${what} this job made was deleted from the Library.`, {});
+  return steps.keep(`The ${what} "${name}" is kept privately in the Library. Nothing was published or sent.`,
     { about: { madeId: kept.value.item.id } });
 }
 
@@ -636,10 +636,12 @@ export function taskTitle(job: WorkerJob, day: string): string {
 /// task keeps the topic nowhere else. The same two pieces write it and read it.
 const POST_GOAL_HEAD = "Draft a post about ";
 const POST_GOAL_TAIL = ", for the owner to read.";
-/// A page's and a price list's objectives keep their topic the same way, for a job done again.
+/// A page's and a price list's objectives keep their topic the same way, for a job done again. The Library was called Artifacts
+/// before item 381b, and a task made then says so still: it is read by both endings, and written with the new one only.
 const PAGE_GOAL_HEAD = "Write a page about ";
 const PRICES_GOAL_HEAD = "Make a price list of ";
-const MADE_GOAL_TAIL = ", kept privately in Artifacts.";
+const MADE_GOAL_TAIL = ", kept privately in the Library.";
+const MADE_GOAL_TAIL_BEFORE = ", kept privately in Artifacts.";
 
 /// The topic between an objective's two fixed pieces, or "" when the objective is not exactly that sentence.
 function topicOf(objective: string, head: string, tail: string): string {
@@ -842,7 +844,8 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
     case "page":
     case "price_sheet": {
       const head = entry.job === "post" ? POST_GOAL_HEAD : entry.job === "page" ? PAGE_GOAL_HEAD : PRICES_GOAL_HEAD;
-      const topic = topicOf(objective, head, entry.job === "post" ? POST_GOAL_TAIL : MADE_GOAL_TAIL);
+      const tails = entry.job === "post" ? [POST_GOAL_TAIL] : [MADE_GOAL_TAIL, MADE_GOAL_TAIL_BEFORE];
+      const topic = tails.map((tail) => topicOf(objective, head, tail)).find((kept) => kept.length > 0) ?? "";
       job = topic.length > 0 && [...topic].length <= MAX_TOPIC && madeNameOf(topic) !== null
         ? { kind: entry.job, topic } : null;
       break;

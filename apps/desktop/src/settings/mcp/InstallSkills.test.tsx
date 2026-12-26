@@ -1,5 +1,5 @@
 // Settings › MCP and Skills › Install skills from a link (InstallSkills.tsx, item 84), drawn from the state it is given: off until
-// Settings › Artifacts allows sharing skills; the bundle read, every file with its size and scripts marked, with the skills and the
+// Settings › Library allows sharing skills; the bundle read, every file with its size and scripts marked, with the skills and the
 // agent to choose; and the ask, which says what a skill is and that nothing runs now, and holds Yes back until every file was
 // looked at.
 import { beforeEach, describe, expect, it } from "vitest";
@@ -28,7 +28,7 @@ function draw(over: Partial<InstallSkillsViewProps>): string {
 beforeEach(() => setLang("en"));
 
 describe("Install skills from a link", () => {
-  it("is off until Settings › Artifacts allows sharing skills, with no field to paste a link in", () => {
+  it("is off until Settings › Library allows sharing skills, with no field to paste a link in", () => {
     const html = draw({ state: { step: "off" } });
     expect(words(html)).toContain(t("skl.in.off"));
     expect(html).toContain('data-testid="skl-install-settings"');

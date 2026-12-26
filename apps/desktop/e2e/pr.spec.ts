@@ -8,6 +8,10 @@ import { motionDone } from "./motion";
 import { chatOpen } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
+// The smallest window that gives the Plans panel its full 560px (runs.css: what is left beside the 260px side menu and a 480px chat). In a
+// narrower one a box keeps its status word and lets the number go, and in a font as wide as Linux's that starts at 1280px.
+test.use({ viewport: { width: 1300, height: 820 } });
+
 const MOCK = MOCK_PORT;
 const DEMO = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 const WANT: Record<string, [number, string, string] | null> = {

@@ -1,11 +1,11 @@
-// The Artifacts page and Settings › Artifacts (item 83; src/pages/ArtifactsPage.tsx, src/settings/ArtifactLinksPage.tsx): publishing
+// The Artifacts page and Settings › Library (item 83; src/pages/ArtifactsPage.tsx, src/settings/ArtifactLinksPage.tsx): publishing
 // public links is off until the person turns it on, and while it is off the page says so and offers nothing; on, in Practice, Share
 // still says why it cannot be used, since a link needs a shop's account on the API. No request reaches an API path either way. The
 // page asks for the app's own runtime (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts), as memory-routines.spec.ts does: the suite's server
 // is built for the mock bridge. What is published, and the ask before it, are tested against the connected runtime in
 // src/runtime/http/artifacts.test.ts.
 import { expect, test } from "@playwright/test";
-import { openHood, settingsFromMenu, openMore } from "./start";
+import { openHood, openMenuPage, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -37,13 +37,13 @@ test("publishing links is off until turned on in Settings, and Practice says why
     if (/\/v1\//.test(r.url())) api.push(`${r.method()} ${r.url()}`);
   });
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   await expect(page.getByTestId("page-artifacts")).toBeVisible();
   await expect(page.getByTestId("art-why")).toHaveAttribute("data-state", "switched_off");
   await expect(page.getByTestId("art-why")).toContainText("Publishing public links is off on this Mac.");
   await expect(page.getByTestId("art-share")).toBeDisabled();
 
-  // the note's button opens Settings › Artifacts, where the switch is off
+  // the note's button opens Settings › Library, where the switch is off
   await page.getByTestId("art-open-settings").click();
   await expect(page.getByTestId("artifact-links-page")).toBeVisible();
   const toggle = page.getByTestId("art-set-publish");
@@ -72,7 +72,7 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.addInitScript(() => localStorage.setItem("manut.artifacts", JSON.stringify({ publish: true })));
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   const list = page.getByTestId("made-list");
   await expect(list).toBeVisible();
   for (const kind of ["post", "page", "sheet", "file"]) await expect(list.locator(`[data-kind="${kind}"]`).first()).toBeVisible();
@@ -124,6 +124,63 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   expect(api).toEqual([]);
 });
 
+// Item 381b: Library's row in the side menu, and the people who made something above the kinds. One person's chip keeps their work, on
+// top of the kind; the arrows move along the row; where the two leave nothing, Show all undoes both and the focus goes on to the list.
+test("shows one person's work, with the kind on top, and Show all undoes both", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("menu-artifacts").click();
+  await expect(page.getByTestId("page-artifacts")).toBeVisible();
+  const person = (who: string) => page.locator(`[data-testid="made-person"][data-who="${who}"]`);
+  const kind = (chip: string) => page.locator(`[data-testid="made-chip"][data-chip="${chip}"]`);
+  const rows = page.getByTestId("made-item");
+  // Everyone, then who made something, in My team's order: Nam and Kit have made nothing here
+  await expect(page.getByTestId("made-person")).toHaveText(["Everyone", "Pim", "Ton"]);
+  const all = await rows.count();
+  await person("ton").click();
+  await expect(person("ton")).toHaveAttribute("aria-checked", "true");
+  await expect(rows.locator(".l2")).toHaveText([/^Ton · /, /^Ton · /]);
+  await kind("sheet").click();
+  await expect(rows).toHaveCount(1);
+  // the arrow moves the choice and the focus: Pim has made no sheet, which is said of both choices
+  await person("ton").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(person("pim")).toBeFocused();
+  await expect(person("pim")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("made-nomatch")).toContainText("Nothing by Pim in Sheets.");
+  await page.getByTestId("made-showall").focus();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(all);
+  await expect(person("")).toHaveAttribute("aria-checked", "true");
+  await expect(kind("all")).toHaveAttribute("aria-checked", "true");
+  await expect(rows.first()).toBeFocused();
+});
+
+// Item 381b: the wider side menu leaves a list beside an open item 268px in the smallest window (900px, tauri.conf.json), too little for a
+// title, a maker and two tags on one line. The tags stand below the words, so who made it and when still read on one line.
+test("beside an open item, in the smallest window, a row's tags stand below its words and never over them", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 860 });
+  await page.goto("/");
+  await page.getByTestId("menu-artifacts").click();
+  const rows = page.getByTestId("made-item");
+  await rows.nth(2).click();
+  await expect(page.getByTestId("made-canvas")).toBeVisible();
+  const boxes = await rows.evaluateAll((els) =>
+    els.map((el) => {
+      const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+      const tags = [...el.querySelectorAll('[data-testid="made-unread"], [data-testid="made-tag"]')].map((tag) => tag.getBoundingClientRect());
+      return { title: box(".made-title").width, by: box(".made-by"), top: Math.min(...tags.map((r) => r.top)), right: Math.max(...tags.map((r) => r.right)), row: el.getBoundingClientRect().right };
+    }),
+  );
+  expect(boxes).toHaveLength(5);
+  for (const b of boxes) {
+    expect(b.title).toBeGreaterThanOrEqual(170);
+    // one line of 13px words beside a 16px face
+    expect(b.by.height).toBeLessThan(24);
+    expect(b.top).toBeGreaterThanOrEqual(b.by.bottom);
+    expect(b.right).toBeLessThanOrEqual(b.row);
+  }
+});
+
 // CodeRabbit on #863: a filter that hides the row an open item came from leaves Close, and Esc, a place to give the focus to; Copy's
 // feedback belongs to the item it was pressed on; and what happens on the list is said through one polite region.
 test("closing an item whose row the filter hides keeps the focus on the list, and a late Copy never shows on another item", async ({ page }) => {
@@ -135,7 +192,7 @@ test("closing an item whose row the filter hides keeps the focus on the list, an
     Object.defineProperty(navigator, "clipboard", { value: { writeText: () => new Promise<void>((res) => held.push(res)) }, configurable: true });
   });
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   const row = (kind: string) => page.locator(`[data-testid="made-item"][data-kind="${kind}"]`).first();
   const onBody = () => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
 
@@ -250,7 +307,7 @@ test("sharing skills is a second switch, off by default, and Install skills from
   await expect(page.getByTestId("skl-install-off")).toContainText("Installing skills from a link is off on this Mac.");
   await expect(page.getByTestId("skl-install-link")).toHaveCount(0);
 
-  // its button opens Settings › Artifacts; turning skills on leaves pages off
+  // its button opens Settings › Library; turning skills on leaves pages off
   await page.getByTestId("skl-install-settings").click();
   await expect(page.getByTestId("artifact-links-page")).toBeVisible();
   await page.getByTestId("art-set-skills").click();
@@ -281,7 +338,7 @@ test("Settings › Sharing says where to turn sharing on, and the chats' switch 
   await settingsFromMenu(page);
   await page.getByTestId("settings-nav-sharing").click();
   await expect(page.getByTestId("sharing-page")).toBeVisible();
-  await expect(page.getByTestId("sharing-off")).toContainText("Sharing chats and artifacts by link is off. Turn it on in Settings › Artifacts.");
+  await expect(page.getByTestId("sharing-off")).toContainText("Sharing chats and files by link is off. Turn it on in Settings › Library.");
   await expect(page.getByTestId("sharing-list")).toHaveCount(0);
 
   await page.getByTestId("sharing-settings").click();
@@ -468,7 +525,7 @@ for (const theme of ["dark", "light"] as const) {
     await stubConnectedArtifacts(page, { theme, mode: "owner" });
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
 
     const row = page.locator('[data-testid="made-item"][data-id="made-page-1"]');
     await expect(row).toBeVisible();
@@ -518,7 +575,7 @@ for (const theme of ["dark", "light"] as const) {
 test("UX #1132b: helper owner_only shows no mark and failed links read shows Couldn't check sharing", async ({ page }) => {
   await stubConnectedArtifacts(page, { theme: "dark", mode: "helper" });
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   await expect(page.locator('[data-testid="made-item"][data-id="made-page-1"]')).toBeVisible();
   await expect(page.getByTestId("made-link-mark")).toHaveCount(0);
   await expect(page.getByTestId("made-links-failed")).toHaveCount(0);
@@ -526,7 +583,7 @@ test("UX #1132b: helper owner_only shows no mark and failed links read shows Cou
 
   await stubConnectedArtifacts(page, { theme: "light", mode: "failed" });
   await page.goto("/");
-  await openMore(page, "artifacts");
+  await openMenuPage(page, "artifacts");
   await expect(page.getByTestId("made-links-failed")).toContainText("Couldn't check sharing");
   await expect(page.getByTestId("artifacts-empty")).toHaveCount(0);
 });
