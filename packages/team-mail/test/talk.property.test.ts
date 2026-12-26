@@ -25,6 +25,11 @@ type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
 /// on. A long run tests more than several short ones and takes as long, so there are fewer of them.
 const RUN = { maxLength: 80, size: "max" } as const;
 const options = { ...propertyOptions, numRuns: propertyOptions.numRuns / 4 };
+/// How long a test of random teams may take, by how many teams it runs, so a deep run gets its time too. Nearly all of it is
+/// the mail being copied on every read and write, as a real store copies it: 12 ms a team on a fast computer, and 120 on
+/// GitHub's while it tests every package at once, where the five seconds vitest gives were too few. It is not what stops a
+/// talk that goes round for ever: `settle` counts the messages and throws.
+const LIMIT = options.numRuns * 600;
 
 /// A team at work in one workspace. It does each step if it can be done then, and nothing otherwise, as people and programs
 /// that act at the wrong moment would.
@@ -176,7 +181,7 @@ describe("whatever a team does", () => {
       checkEveryStep(team.record);
       checkWhenQuiet(team);
     }), options);
-  });
+  }, LIMIT);
 
   it("a team that asks everyone else about everything it reads stops by itself", () => {
     const team = new Team(memoryMailStorage(), "ws-1");
@@ -198,5 +203,5 @@ describe("whatever a team does", () => {
       }
       expect(one.record).toEqual(alone.record);
     }), options);
-  });
+  }, LIMIT);
 });
