@@ -60,6 +60,7 @@ import { find } from "./th/find";
 import { folderPerm } from "./th/folderPerm";
 import { gate } from "./th/gate";
 import { gathered } from "./th/gathered";
+import { given } from "./th/given";
 import { google } from "./th/google";
 import { gpt } from "./th/gpt";
 import { gptoffer } from "./th/gptoffer";
@@ -274,6 +275,7 @@ export const th: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,

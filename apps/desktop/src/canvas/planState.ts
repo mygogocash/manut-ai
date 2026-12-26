@@ -32,7 +32,7 @@ import {
   type WorkspaceSurfaceScope,
 } from "../pages/tasksProjection";
 import { canvasSteps, isExternalStepTool, jobEnded, preservedStepEvidence, type PreservedStepEvidence } from "./steps";
-import type { StoppedJobFence } from "./stopQueue";
+import { readBeforeStop, type StoppedJobFence } from "./stopQueue";
 
 export type { JobBucket, JobTransitionGuard, ProjectedJob, SourceReturnTarget, WorkspaceSurfaceScope };
 
@@ -716,11 +716,7 @@ export function applyMonotonicJobUpdate(
   // from a stale poll or reopened read (restarting a stopped job creates a new job id). Versioned payloads compare `rev`
   // directly (immune to clock skew); unversioned payloads fence any active state at or before `stoppedFence.at`.
   if (opts.stoppedFence && ACTIVE_STAGES.has(next.stage)) {
-    const fencedOut =
-      opts.stoppedFence.rev !== null && next.rev !== undefined
-        ? next.rev <= opts.stoppedFence.rev
-        : next.at <= opts.stoppedFence.at;
-    if (fencedOut) {
+    if (readBeforeStop(opts.stoppedFence, next)) {
       const fenced: Job =
         prev && prev.id === next.id && prev.stage === "cancelled"
           ? prev

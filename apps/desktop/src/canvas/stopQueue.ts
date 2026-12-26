@@ -264,6 +264,11 @@ export function getStoppedFence(shop: string | null, jobId: string): StoppedJobF
   return stoppedFences.get(keyOf(runtimeKind(), shop, jobId))?.fence ?? null;
 }
 
+/** Whether `job` was read before the confirmed Stop that `fence` records, so what it says of the work is out of date. Its revision decides,
+ *  which no clock moves; its time does only where one of the two has no revision. */
+export const readBeforeStop = (fence: StoppedJobFence, job: { readonly at: number; readonly rev?: number }): boolean =>
+  fence.rev !== null && job.rev !== undefined ? job.rev <= fence.rev : job.at <= fence.at;
+
 /** Clears every queued stop, held background status, stop fence, and pending background retry timer (sign-out and test teardown). */
 export function resetStopQueue(): void {
   // A Stop request still on its way from the closed session answers nobody: its holder compares this epoch after the await.
@@ -287,15 +292,6 @@ export function useStopQueued(shop: string | null, jobId: string): boolean {
   );
 }
 
-/** Subscribes a line in a chat to whether a Stop for `(shop, jobId)` is on its way, whoever sent it. */
-export function useStopInFlight(shop: string | null, jobId: string): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => isStopInFlight(shop, jobId),
-    () => isStopInFlight(shop, jobId),
-  );
-}
-
 /** Subscribes a canvas to any background stop status held for `(shop, jobId)`. */
 export function useStopStatus(shop: string | null, jobId: string): BackgroundStopStatus | null {
   return useSyncExternalStore(
@@ -305,7 +301,8 @@ export function useStopStatus(shop: string | null, jobId: string): BackgroundSto
   );
 }
 
-/** Subscribes the sender of kept Stops (stopSender.ts) and CanvasHost to every change of what is kept, on its way or said here. */
+/** Subscribes the sender of kept Stops (stopSender.ts), CanvasHost and the lines of a chat (chat/given/useGiven.tsx) to every change of what is
+ *  kept, on its way or said here. */
 export function useStopQueueVersion(): number {
   return useSyncExternalStore(
     subscribe,

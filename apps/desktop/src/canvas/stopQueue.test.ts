@@ -8,6 +8,7 @@ import {
   isStopQueued,
   queuedStopsForShop,
   queueStop,
+  readBeforeStop,
   recordStoppedFence,
   resetStopQueue,
   scheduleBackgroundStopTimer,
@@ -152,5 +153,15 @@ describe("offline stop queue (item 325b)", () => {
     await forgetShop();
     expect(getStoppedFence("shop-a", `job-${STOP_QUEUE_MAX}`)).toBeNull();
     expect(getStoppedFence("shop-b", "other-job")).toBeNull();
+  });
+
+  it("tells a read of a job from before its confirmed Stop by the revision, and by the time only where one of them has none (item 383c3a)", () => {
+    // the revision decides, whatever the clocks say
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 500, rev: 4 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 50, rev: 5 })).toBe(false);
+    expect(readBeforeStop({ at: 100, rev: null }, { at: 100, rev: 9 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: null }, { at: 101, rev: 1 })).toBe(false);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 100 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 101 })).toBe(false);
   });
 });

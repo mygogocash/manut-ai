@@ -8,8 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import * as link from "../runtime/link";
 import { getStore } from "../state/store";
+import { clearToasts, toastNotes } from "../ui/toasts";
 import { STOP_MAX_RETRIES, STOP_RETRY_MS, StopSender, askStop, onStopSettled } from "./stopSender";
-import { claimStopFlight, getStopStatus, isStopInFlight, isStopQueued, queueStop, resetStopQueue, setStopStatus, useStopInFlight } from "./stopQueue";
+import { claimStopFlight, getStopStatus, isStopInFlight, isStopQueued, queueStop, resetStopQueue, setStopStatus, useStopQueueVersion } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +39,10 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   resetStopQueue();
+  clearToasts();
   getStore().actions.closeCanvas();
+  for (const bot of ["buddy", "fold:buddy:own"]) getStore().dispatch({ type: "chat.forget", bot });
+  getStore().dispatch({ type: "ui.page", page: "home" });
   getStore().dispatch({ type: "shops", list: [], current: null, left: [] });
   getStore().dispatch({ type: "conn", status: "open" });
   vi.restoreAllMocks();
@@ -58,7 +62,7 @@ it("sends a Stop once, however often it is pressed while it is on its way, and s
   await settle();
   expect(getStopStatus(null, JOB)).toEqual({ kind: "note", note: "stopped" });
   expect(isStopInFlight(null, JOB)).toBe(false);
-  expect(heard.mock.calls).toEqual([[null]]);
+  expect(heard.mock.calls).toEqual([[null, JOB]]);
   off();
   // a listener that left hears nothing more
   stopWith(stopped(true));
@@ -170,7 +174,8 @@ it("sends no kept Stop for a person who only helps at the workspace", async () =
 it("tells a screen that draws a job's Stop when a request for it goes out and when it is answered", async () => {
   const shown: boolean[] = [];
   function Probe() {
-    shown.push(useStopInFlight(null, JOB));
+    useStopQueueVersion();
+    shown.push(isStopInFlight(null, JOB));
     return null;
   }
   act(() => root.render(<Probe />));
@@ -178,4 +183,84 @@ it("tells a screen that draws a job's Stop when a request for it goes out and wh
   act(() => void (release = claimStopFlight(null, JOB)));
   act(() => release?.());
   expect(shown).toEqual([false, true, false]);
+});
+
+/** Asks for a Stop that is refused both times, with `meanwhile` between the two. */
+async function refusedTwice(meanwhile: () => void = () => {}) {
+  stopWith(async () => Promise.reject(Object.assign(new Error("The team could not be reached."), { code: "unavailable" })));
+  act(() => askStop(null, JOB));
+  await settle();
+  act(meanwhile);
+  await act(async () => void vi.advanceTimersByTime(STOP_RETRY_MS));
+  await settle();
+}
+/** Shows a chat with Manut that has a job's line: the main one, or one of its own. */
+const openChat = (thread: string | null = null, job = JOB) => {
+  getStore().dispatch({
+    type: "chat.opened",
+    bot: thread ? `fold:buddy:${thread}` : "buddy",
+    now: Date.now(),
+    res: { session_id: "s", running: false, model: "", provider: "", reasoning: "", messages: [{ id: "given", role: "assistant", text: "", ts: 1, job: { id: job, draft: false }, given: { kind: "reply", member: "nam" } }] },
+  });
+  getStore().dispatch({ type: "ui.thread", bot: "buddy", thread });
+};
+
+it("says a refusal wherever the person went, once, with the way to the job, where the refusal and Pause everyone are", async () => {
+  openChat();
+  await refusedTwice(() => getStore().dispatch({ type: "ui.page", page: "home" }));
+  expect(toastNotes()).toMatchObject([{ text: "Couldn't stop it. The team could not be reached.", action: { label: "Watch" } }]);
+  toastNotes()[0].action!.run();
+  expect(getStore().getState().ui.canvas).toMatchObject({ job: JOB });
+  expect(getStopStatus(null, JOB)).toMatchObject({ kind: "error" });
+});
+
+it.each([null, "own"])("leaves the refusal to the line of the job when the chat with it is shown (a chat of its own: %s)", async (thread) => {
+  openChat(thread);
+  await refusedTwice();
+  expect(getStopStatus(null, JOB)).toMatchObject({ kind: "error" });
+  expect(toastNotes()).toEqual([]);
+});
+
+it("says a refusal in a chat that has another job's line, and leaves it to a canvas that is open", async () => {
+  openChat();
+  await refusedTwice(() => openChat("own", "another"));
+  expect(toastNotes()).toHaveLength(1);
+  clearToasts();
+  act(() => getStore().actions.openJob("another"));
+  await refusedTwice();
+  expect(getStopStatus(null, JOB)).toMatchObject({ kind: "error" });
+  expect(toastNotes()).toEqual([]);
+});
+
+it("says nothing of it in another workspace, and opens none of its jobs there", async () => {
+  const other = () => getStore().dispatch({ type: "shops", list: [{ id: "mine", name: "Mine", owner: "Praew", role: "owner" }], current: "mine", left: [] });
+  await refusedTwice();
+  expect(toastNotes()).toHaveLength(1);
+  const { action } = toastNotes()[0];
+  act(other);
+  action!.run();
+  expect(getStore().getState().ui.canvas).toBeNull();
+  // refused only once the person is in the other one
+  act(() => getStore().dispatch({ type: "shops", list: [], current: null, left: [] }));
+  clearToasts();
+  const refuse: ((e: Error) => void)[] = [];
+  stopWith(() => new Promise((_, no) => refuse.push(no)));
+  act(() => askStop(null, JOB));
+  refuse[0](new Error("down"));
+  await settle();
+  await act(async () => void vi.advanceTimersByTime(STOP_RETRY_MS));
+  act(other);
+  refuse[1](new Error("down"));
+  await settle();
+  expect(toastNotes()).toEqual([]);
+  // it stays with the workspace it was asked for in
+  expect(getStopStatus("mine", JOB)).toBeNull();
+  expect(getStopStatus(null, JOB)).toMatchObject({ kind: "error" });
+});
+
+it("takes the news of a refusal back when the person presses Stop again", async () => {
+  await refusedTwice();
+  expect(toastNotes()).toHaveLength(1);
+  act(() => askStop(null, JOB));
+  expect(toastNotes()).toEqual([]);
 });

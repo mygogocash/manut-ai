@@ -11,10 +11,9 @@ import { Fragment, useRef, type ReactNode } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { listNodes, sentenceGap, t, tx } from "../i18n";
 import { selectAsks, useStore } from "../state/store";
-import { Avatar } from "../ui";
 import { faceState } from "../ui/face";
 import { useFocusBack } from "./focusBack";
-import { MAX_MEMBER_NAME } from "./addMemberRules";
+import { FaceName } from "./FaceName";
 import { rememberHomeFocus, useHomeFocusBack } from "./homeFocus";
 import { teamNews, type Named, type NewsPart } from "./teamNews";
 import type { useJobList } from "./jobList";
@@ -24,13 +23,6 @@ import { tileWord } from "./teamTiles";
 import { isResultUnread, jobResult, useUnreadVersion } from "./unreadResults";
 
 const FACE = 30;
-
-/** The word of a name that stays on the line of the face before it, and the rest of the name. A first word longer than a name the app takes
- *  is not held: it would stand out of a narrow column. */
-function held(name: string): readonly [string, string] {
-  const [word] = name.split(/\s/, 1);
-  return [...word].length > MAX_MEMBER_NAME ? ["", name] : [word, name.slice(word.length)];
-}
 
 /** What a press in the sentence opens. Each is given the test id of what was pressed, which is where the keyboard comes back to. */
 export interface NewsWays {
@@ -76,14 +68,9 @@ function Way({ id, onOpen, className, off = false, children }: { id: string; onO
 }
 
 function Person({ who, onOpen }: { who: Named; onOpen: (from: string) => void }) {
-  const [word, rest] = held(who.name);
   return (
     <Way id={`news-member-${who.id}`} onOpen={onOpen}>
-      <span className="nc-held">
-        <Avatar bot={who.id} size={FACE} state={faceState(who.status) ?? undefined} />
-        {word}
-      </span>
-      {rest}
+      <FaceName id={who.id} name={who.name} size={FACE} state={faceState(who.status) ?? undefined} className="nc-held" />
     </Way>
   );
 }

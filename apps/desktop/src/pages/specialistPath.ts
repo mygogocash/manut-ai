@@ -4,14 +4,14 @@
 // Keeps Manut as the main conversation (never creates a second agent inbox, never auto-reassigns work, and never widens
 // helper permissions). Reuses #1134's `helperAccess.ts` for fail-closed helper filtering and live mid-session refresh.
 // Bounded in-memory path state clears on deliberate sign-out (`onDraftGen`) and workspace switch (`onShopMoved`).
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type RefObject } from "react";
 import { draftGen, onDraftGen, onShopMoved } from "../app/draftScope";
 import { t } from "../i18n";
 import { changes } from "../lib/changes";
 import type { Bot, MsgJob } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { jumpTo } from "../chat/parts/jump";
-import type { Ask } from "../state/store";
+import { chatRoute, getStore, type Ask } from "../state/store";
 import { canActOnApproval, denialMessage, type HelperAccessSnapshot } from "./helperAccess";
 import { lastJobs } from "./memberJobs";
 import { asksOf } from "./team";
@@ -193,6 +193,29 @@ export function takeReturnRestore(
   if (p.messageId !== null && messageId !== null && p.messageId !== messageId) return null;
   pendingRestore = null;
   return { scrollTop: p.scrollTop, returnFocusSelector: p.returnFocusSelector };
+}
+
+/** Goes back to the chat a member's page was opened from. A chat of its own knows how it is opened (its key names no member); a member's
+ *  main chat is opened by their name, with `openMain`. */
+export function returnToSource(origin: SpecialistPathOrigin, openMain: (bot: string) => void): void {
+  armReturnToSource(origin);
+  clearSpecialistOrigin(origin.shopId);
+  const own = chatRoute(origin.sourceChat);
+  if (own) own.open();
+  else openMain(origin.sourceChat);
+}
+
+/** Puts the keyboard back on the control of a chat's row that a member's page was opened from, and the column where it stood, once the person
+ *  has come back from there. `chat` is the chat's key, and undefined for a row that has no such control. */
+export function useReturnFocus(chat: string | undefined, messageId: string | null, control: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    if (!chat) return;
+    const restore = takeReturnRestore(getStore().getState().shops.current, chat, messageId);
+    if (!restore) return;
+    const scroller = control.current?.closest<HTMLElement>(".thread");
+    if (scroller && restore.scrollTop !== null) scroller.scrollTop = restore.scrollTop;
+    control.current?.focus();
+  }, [chat, messageId, control]);
 }
 
 /** Clears all stored specialist origins and pending return restorations (wired to sign-out and workspace switch). */

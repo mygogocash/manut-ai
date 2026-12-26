@@ -69,8 +69,10 @@ it("takes an answer that names a job for the answer it is, and the person's own 
     // and a member with no job is nothing to open or stop
     m(5),
     { ...m(6), text: "", given: { kind: "reply", member: "nam" } },
+    // a file sent without a word is the person's own message still
+    { ...m(7), text: "", files: [{ name: "prices.txt", chars: 12 }], job: { id: task(7), draft: false }, given: { kind: "reply", member: "nam" } },
   ]));
-  expect(kinds(s)).toEqual(["user", "assistant", "user", "assistant", "user", "assistant"]);
+  expect(kinds(s)).toEqual(["user", "assistant", "user", "assistant", "user", "assistant", "user"]);
   expect((items(s)[1] as MessageItem).job).toEqual({ id: task(2), draft: true, who: "Nam" });
   expect((items(s)[3] as MessageItem).text).toBe("Answer 2");
 });

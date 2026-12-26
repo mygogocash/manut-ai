@@ -1,10 +1,12 @@
 // Where Watch leads (item 382c): to what a member at work is on, which is the job their line names or the chat their turn runs in. What each
-// row says and what it is on is teamRows.test.tsx's; the lists and the menu that press these are tested on their own.
+// row says and what it is on is teamRows.test.tsx's; the lists and the menu that press these are tested on their own. And what a member's page
+// is told of the chat it was opened from (item 383c3a).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearCharactersCache, draftFromPreset, getActiveCharacterId, saveCharacter, setActiveCharacterId } from "../runtime/characters";
 import { setChatRoute, type Actions, type AppState } from "../state/store";
 import type { TeamRow } from "./teamRows";
-import { watchMember } from "./teamNow";
+import { activeSpecialistOrigin, clearAllSpecialistPaths } from "./specialistPath";
+import { openMember, watchMember } from "./teamNow";
 
 const CHAT = "fold:nam:t1";
 const actions = { openJob: vi.fn(), selectBot: vi.fn(), openManut: vi.fn(), openMemberPage: vi.fn() };
@@ -59,5 +61,28 @@ describe("Watch", () => {
 
   it("opens the member, as their name does everywhere, when only the runtime says that they work", () => {
     expect(watch()).toEqual([["openMemberPage", "nam"]]);
+  });
+});
+
+describe("a member opened from a line of a chat", () => {
+  const FROM = { sourceChat: CHAT, sourceLabel: "Manut", messageId: "m1", jobId: "j1", signedMemberId: "nam", signedMemberName: "Nam", scrollTop: 120, draftText: "", returnFocusSelector: null };
+  afterEach(clearAllSpecialistPaths);
+
+  it("is told which chat, for the way back, in the workspace shown", () => {
+    openMember(s, { id: "nam", lead: false }, FROM);
+    expect(did()).toEqual([["openMemberPage", "nam"]]);
+    expect(activeSpecialistOrigin("a")).toMatchObject({ ...FROM, shopId: "a" });
+    expect(activeSpecialistOrigin("b")).toBeNull();
+  });
+
+  it("is told of none when opened from anywhere else since, or by a person who only helps, whom it opens a chat for", () => {
+    openMember(s, { id: "nam", lead: false }, FROM);
+    openMember(s, { id: "nam", lead: false });
+    expect(activeSpecialistOrigin("a")).toBeNull();
+    vi.clearAllMocks();
+    const helping = { ...s, shops: { ...s.shops, list: [{ id: "a", name: "Shop A", owner: "Fon", role: "helper" }] } } as unknown as AppState & Actions;
+    openMember(helping, { id: "nam", lead: false }, FROM);
+    expect(did()).toEqual([["selectBot", "nam"]]);
+    expect(activeSpecialistOrigin("a")).toBeNull();
   });
 });

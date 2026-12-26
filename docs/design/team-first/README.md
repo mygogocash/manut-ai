@@ -233,7 +233,9 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   with what they had asked for (383c2). Each request is a chat of its own, kept in Recents. A workspace kept 50 of those
   and was refused the next new one, which a chat for every request soon fills, so 383c1 raised it to 500, with at most
   50,000 messages in all of them together (`MAX_THREADS` and `MAX_TASK_MESSAGES` in `chat-store.ts`). Manut's one long
-  chat is counted apart, in at most ten parts (`MAX_COMPANION_SEGMENTS`).
+  chat is counted apart, in at most ten parts (`MAX_COMPANION_SEGMENTS`). The window draws the line (383c3a): who was asked,
+  and under it how the work stands now, with one way on and Stop while it goes. The chat keeps only which job it is and whom
+  it went to; how it stands is read from the team's jobs, so a chat opened a week later says how it ended.
 - **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a

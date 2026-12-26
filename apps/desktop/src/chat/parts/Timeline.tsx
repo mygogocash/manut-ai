@@ -46,6 +46,8 @@ import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { useArrivals } from "./arrival";
 import { ChatFind } from "../find/ChatFind";
+import { GivenLine } from "../given/GivenLine";
+import { useGiven } from "../given/useGiven";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -180,7 +182,7 @@ export function Timeline({
   const working = !!chat?.turn || typing;
   const sayable = lastAnswerOf(items.filter((i) => !(i.kind === "assistant" && i.partial))).id;
   const watch = useRef(startWatch(bot.name, sayable, working));
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState<ReactNode>("");
   useEffect(() => {
     const next = watchAnswers(watch.current, bot.name, sayable, working);
     watch.current = next.watch;
@@ -216,6 +218,8 @@ export function Timeline({
     heard.current = next.heard;
     for (const end of next.say) setSaid(endWords(end, member));
   }, [bot.name, ends, member, loaded]);
+  // the lines where a request was given to a member of the team: one read of the jobs for all of them, and what changes in them is said here
+  const given = useGiven(bot.name, items, setSaid);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -262,8 +266,9 @@ export function Timeline({
     // or the window does. Its scrollTop stays as it was then, so without this the newest lines of a column at its bottom went
     // under the box, and no scroll event came to say so.
     ro.observe(el);
-    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
-    for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
+    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back. A line where a request was given
+    // out grows when its job is read, and as the work goes on.
+    for (const row of el.querySelectorAll(".row-assistant, .row-activity, .row-given")) ro.observe(row);
     return () => ro.disconnect();
   }, [bot.name, items]);
 
@@ -350,6 +355,8 @@ export function Timeline({
         const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, -1) } }); }, onNext: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, 1) } }); } } : undefined;
         return <Bubble item={body} flip={flip} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       }
+      case "given":
+        return <GivenLine item={it} chat={bot.name} view={given(it)} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;

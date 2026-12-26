@@ -118,10 +118,10 @@ function lastMsOf(task: ShopTask, readAt: number): number {
   return times.length ? Math.max(...times) : readAt;
 }
 
-/** How long the task's runs took, each from its claim to its end, in seconds; null while one still runs or a time is missing. */
-function tookOf(task: ShopTask, nowMs: number): number | null {
+/** How long the task's runs took, each from its claim to its end, in seconds; null while one has no end yet, or a time is missing. */
+function tookOf(task: ShopTask): number | null {
   const spans = task.attempts.map((a) => (a.claimedAt !== null && a.finishedAt !== null && a.finishedAt >= a.claimedAt ? a.finishedAt - a.claimedAt : null));
-  if (!spans.length || spans.includes(null) || task.attempts.some((a) => attemptLive(a, nowMs))) return null;
+  if (!spans.length || spans.includes(null)) return null;
   return Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000);
 }
 
@@ -135,7 +135,7 @@ function noneLeft(task: ShopTask): boolean {
 function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow & { steps: JobStep[] } {
   const stage = stageOf(task, waiting.has(task.id), s.readAt);
   const steps = stepsOf(task, stage, lastMsOf(task, s.readAt));
-  const took = tookOf(task, s.readAt);
+  const took = tookOf(task);
   return {
     id: task.id,
     title: titleOf(task),
@@ -203,7 +203,7 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     summary: task.draft?.text ?? "",
     recipients: [],
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
-    tookSeconds: tookOf(task, s.readAt),
+    tookSeconds: tookOf(task),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
     ...(task.draft?.text ? { draft: task.draft.text } : {}),
     ...nextField(task, s.readAt),

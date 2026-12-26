@@ -59,6 +59,7 @@ import { find } from "./ja/find";
 import { folderPerm } from "./ja/folderPerm";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
+import { given } from "./ja/given";
 import { google } from "./ja/google";
 import { gpt } from "./ja/gpt";
 import { gptoffer } from "./ja/gptoffer";
@@ -273,6 +274,7 @@ export const ja: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,

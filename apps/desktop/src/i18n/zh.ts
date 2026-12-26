@@ -59,6 +59,7 @@ import { find } from "./zh/find";
 import { folderPerm } from "./zh/folderPerm";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
+import { given } from "./zh/given";
 import { google } from "./zh/google";
 import { gpt } from "./zh/gpt";
 import { gptoffer } from "./zh/gptoffer";
@@ -273,6 +274,7 @@ export const zh: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,

@@ -53,8 +53,9 @@ const reads = () => fixture.reads as Read[];
 let host: HTMLDivElement;
 let root: Root;
 let shown: ReturnType<typeof useJobList>;
+let wanted = true;
 function Reader() {
-  const list = useJobList();
+  const list = useJobList(wanted);
   useLayoutEffect(() => {
     shown = list;
   });
@@ -78,6 +79,7 @@ const connect = (conn: string) => {
 };
 
 beforeEach(() => {
+  wanted = true;
   fixture.st = { conn: "open", shops: { current: "a", switching: null }, bots: [] };
   fixture.reads.length = 0;
   host = document.createElement("div");
@@ -140,6 +142,27 @@ describe("the jobs of the workspace shown", () => {
   it("are none, and read, where the runtime has none to give and would say so again", async () => {
     // the bridge has no such list, and a person who only helps is not shown the owner's
     for (const code of ["unknown_op", "owner_only", "not_yet"]) expect(jobsAfter({ ...UNREAD, jobs: [job("old")] }, { kind: "unavailable", code, message: "" }), code).toEqual({ jobs: [], older: undefined, read: "ready" });
+  });
+});
+
+describe("a place that has no use for the jobs yet (item 383c3a)", () => {
+  it("asks for nothing, whatever changes, and reads them once it has", async () => {
+    wanted = false;
+    await draw();
+    await membersChange();
+    expect(reads()).toHaveLength(0);
+    expect(shown).toMatchObject({ jobs: [], read: "loading" });
+    wanted = true;
+    await draw();
+    expect(reads()).toHaveLength(1);
+    await reads()[0].answer({ jobs: [job("a1")] });
+    expect(shown).toMatchObject({ jobs: [job("a1")], read: "ready" });
+    // what it held stays when it has none again, and nothing more is asked
+    wanted = false;
+    await draw();
+    await membersChange();
+    expect(reads()).toHaveLength(1);
+    expect(ids()).toEqual(["a1"]);
   });
 });
 

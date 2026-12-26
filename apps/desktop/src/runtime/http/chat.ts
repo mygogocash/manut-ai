@@ -1024,7 +1024,7 @@ function shownMessages(api: string, messages: ChatMessageView[]): ThreadOpenResu
     const text = noted ? hideReachBlocks(answerText(m)) : answerText(m);
     noted = false;
     if (text.trim()) out.push({ id, role: "assistant", text, ts });
-    else if (m.job && !m.text.trim()) out.push({ id, role: "assistant", text: "", ts, job: { id: m.job.taskId, draft: false }, given: { kind: m.job.kind, member: m.job.member } });
+    else if (m.job) out.push({ id, role: "assistant", text: "", ts, job: { id: m.job.taskId, draft: false }, given: { kind: m.job.kind, member: m.job.member } });
   }
   return out;
 }

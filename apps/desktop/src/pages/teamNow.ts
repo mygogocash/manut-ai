@@ -9,7 +9,7 @@ import { setActiveCharacterId } from "../runtime/characters";
 import { chatRoute, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import type { JobList } from "./jobList";
 import { useSharedPause } from "./pauseShared";
-import { clearSpecialistOrigin } from "./specialistPath";
+import { clearSpecialistOrigin, openSpecialistPath, type SpecialistPathOrigin } from "./specialistPath";
 import { teamRows, type TeamRow } from "./teamRows";
 
 export interface TeamNow {
@@ -50,8 +50,9 @@ export function useTeamNow(lead: string | null, list: Pick<JobList, "jobs" | "re
 }
 
 /** Opens a member: Manut's own chat, with Manut answering as Manut, and anyone else's page on My team, or their chat for a person who only
- *  helps here and has no such page to open (palette/registry.ts `memberRoute`). */
-export function openMember(s: AppState & Actions, who: { readonly id: string; readonly lead: boolean }): void {
+ *  helps here and has no such page to open (palette/registry.ts `memberRoute`). `from` is the line of a chat that named them, which their page
+ *  then offers the way back to. */
+export function openMember(s: AppState & Actions, who: { readonly id: string; readonly lead: boolean }, from?: Omit<SpecialistPathOrigin, "gen" | "shopId">): void {
   const shop = s.shops.current;
   if (who.lead) {
     setActiveCharacterId(shop ?? "", null);
@@ -59,8 +60,10 @@ export function openMember(s: AppState & Actions, who: { readonly id: string; re
     s.openManut();
     return;
   }
-  clearSpecialistOrigin(shop);
-  memberRoute(!!helpedShop(s.shops), { page: s.openMemberPage, chat: (bot) => void s.selectBot(bot) })(who.id);
+  const helping = !!helpedShop(s.shops);
+  if (from && !helping) openSpecialistPath({ ...from, shopId: shop });
+  else clearSpecialistOrigin(shop);
+  memberRoute(helping, { page: s.openMemberPage, chat: (bot) => void s.selectBot(bot) })(who.id);
 }
 
 /** Opens what a member at work is on: the job their line names, beside the page shown, or the chat their turn runs in. With only the runtime's
