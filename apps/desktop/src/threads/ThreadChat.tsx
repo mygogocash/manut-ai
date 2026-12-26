@@ -1,10 +1,12 @@
-// A thread of a bot in the main column: the bot's own header, timeline and composer, fed by the thread's chat
-// (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs.
+// A thread of a bot in the main column: the chat's own header (title, Bypass/workspace/character marks, Team's work
+// when it is a task, and on the right the cost, overlapping faces and "..." menu with in-place rename; item 383c4d),
+// timeline and composer, fed by the thread's chat (`fold:<bot>:<thread>`).
+import { useRef } from "react";
 import { Banner } from "@manut/ui-kit";
 import { asksIn, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import type { Bot } from "../lib/protocol";
-import { CostLine } from "../chat/parts/Header";
+import { CostLine, WorkspaceModeBadge } from "../chat/parts/Header";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
 import { promptsOf } from "../chat/parts/promptHistory";
@@ -13,13 +15,14 @@ import { t } from "../i18n";
 import { threadKey } from "./types";
 import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
-import { StatusGlyph } from "./StatusGlyph";
+import { ThreadFaces } from "./ThreadFaces";
 import { AgentBoxAi, AgentBoxLevel, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { sendWords } from "../chat/box/sendWords";
 import { slots } from "../features";
 import { answersOnSend, can, runtimeKind } from "../runtime";
 import { useCharacters } from "../runtime/characters";
+import { startedOrigin, useShowingCache } from "../runtime/link";
 import { CharacterPill } from "../chat/parts/CharacterPill";
 import { picksTeamModel } from "../chat/model/teamModel";
 import { BuddyMayReach } from "../jobs/MayReach";
@@ -30,7 +33,12 @@ import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
-import { WorkspaceModeBadge } from "../chat/parts/Header";
+import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
+import { rowExtra } from "../sidebar/ChatList";
+import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
+import { threadRowKey, useRowMarks } from "../sidebar/rows";
+import { shareLine } from "../sidebar/ShareChat";
+import { useChatRename } from "../sidebar/useChatRename";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -48,38 +56,69 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const talks = row?.kind !== "task";
   const Picker = slots.modelPicker;
   const characters = useCharacters(s.shops.current ?? "");
+  const marks = useRowMarks();
+  const offline = useShowingCache();
+  const origin = startedOrigin();
+  const moreBtn = useRef<HTMLButtonElement>(null);
+  const rowKey = threadRowKey(bot.name, thread);
+  const working = row ? rowStatus(s, bot.name, row) === "running" : !!chat?.turn;
+  const actions = row
+    ? chatRowActions({ bot: bot.name, thread, title, kind: row.kind, link: row.link, origin, renameThread: s.renameThread })
+    : {};
+  const rename = useChatRename({
+    key: `${bot.name}:${thread}`,
+    title,
+    rename: actions.rename,
+    offline,
+    workspace: s.shops.current,
+    returnFocusTo: moreBtn,
+  });
+  const menu = useRowMenu({
+    rowKey,
+    kind: "chat",
+    mark: marks[rowKey],
+    name: title,
+    working,
+    extra: rowExtra({ ...actions, working }, offline),
+    rename: renameLineFor(actions.rename, actions.renameWhy, offline, rename.start),
+    share: shareLine(actions.remove, offline),
+  });
+  const kindLabel = row ? kindWord(row.kind) : null;
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
   const as: Bot = { ...bot, name: key, model: chat?.model || bot.model, running: !!chat?.turn };
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
-        <button type="button" className="who-btn" onClick={() => void s.openThread(bot.name, null)} title={bot.display_name} data-testid="thread-back">
-          <Avatar bot={bot.name} size={26} />
-          <span className="head-title th-head-bot">{bot.display_name}</span>
-        </button>
-        <span className="th-head-sep" aria-hidden="true">
-          /
-        </span>
-        {row && <StatusGlyph status={rowStatus(s, bot.name, row)} />}
-        <span className="head-title th-head-title" data-testid="thread-title" title={title}>
-          {title}
-        </span>
-        {bot.is_default && talks && <CharacterPill />}
+        {rename.renaming ? (
+          <div className="th-rename-wrap">
+            <input ref={rename.inputRef} className="th-rename" {...rename.inputProps} />
+            {rename.error && (
+              <span id={rename.errId} className="th-rename-err" role="alert" data-testid="row-rename-error">
+                {rename.error}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="head-title th-head-title" data-testid="thread-title" title={title}>
+            {title}
+          </span>
+        )}
         {/* Bypass on in this thread (item 356), as its main chat's header marks it */}
         <BuddySkipMark box={box} />
         <WorkspaceModeBadge />
-        {/* a conversation with Buddy or the team's work, where the runtime lists both (Connected), so neither is taken for the other */}
-        {row && kindWord(row.kind) && (
+        {bot.is_default && talks && <CharacterPill />}
+        {/* only the team's work keeps its kind pill now that Recents holds chats alone (item 383c4d) */}
+        {row && kindLabel && (
           <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>
-            {kindWord(row.kind)}
+            {kindLabel}
           </span>
         )}
-        {/* what this conversation's answers used, as the runtime reported it: the main chat's header says it, so a thread does too */}
-        {chat?.spent && (
-          <div className="head-right" data-testid="thread-head-right">
-            <CostLine spent={chat.spent} />
-          </div>
-        )}
+        <div className="head-right th-head-right" data-testid="thread-head-right">
+          {chat?.spent && <CostLine spent={chat.spent} />}
+          <ThreadFaces bot={bot} chatKey={key} sourceLabel={row?.title || bot.display_name} items={chat?.items} />
+          <MoreButton name={title} onOpen={menu.open} className="th-more" testId="thread-more" buttonRef={moreBtn} />
+          {menu.menu}
+        </div>
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         {conn.trouble && !conn.offline && (

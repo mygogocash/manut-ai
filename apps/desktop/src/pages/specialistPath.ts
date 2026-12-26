@@ -177,11 +177,13 @@ export function armReturnToSource(origin: SpecialistPathOrigin): void {
   };
 }
 
-/** Consumes a pending Back restoration for `(shopId, sourceChat, messageId)` once. */
+/** Consumes a pending Back restoration for `(shopId, sourceChat, messageId)` once. When `returnFocusSelector` is
+ *  given, only the matching control consumes the restore so header faces and timeline rows never steal each other's focus. */
 export function takeReturnRestore(
   shopId: string | null,
   sourceChat: string,
   messageId: string | null,
+  returnFocusSelector?: string | null,
 ): { readonly scrollTop: number | null; readonly returnFocusSelector: string | null } | null {
   const p = pendingRestore;
   if (!p) return null;
@@ -190,7 +192,8 @@ export function takeReturnRestore(
     return null;
   }
   if (p.shopId !== shopId || p.sourceChat !== sourceChat) return null;
-  if (p.messageId !== null && messageId !== null && p.messageId !== messageId) return null;
+  if (p.messageId !== messageId) return null;
+  if (returnFocusSelector !== undefined && p.returnFocusSelector !== returnFocusSelector) return null;
   pendingRestore = null;
   return { scrollTop: p.scrollTop, returnFocusSelector: p.returnFocusSelector };
 }
@@ -205,17 +208,33 @@ export function returnToSource(origin: SpecialistPathOrigin, openMain: (bot: str
   else openMain(origin.sourceChat);
 }
 
-/** Puts the keyboard back on the control of a chat's row that a member's page was opened from, and the column where it stood, once the person
- *  has come back from there. `chat` is the chat's key, and undefined for a row that has no such control. */
-export function useReturnFocus(chat: string | undefined, messageId: string | null, control: RefObject<HTMLElement | null>): void {
+/** Finds the timeline scroller for `control`, falling back to the open chat's pane when the control lives in the header. */
+function timelineScroller(chat: string, control: HTMLElement | null): HTMLElement | null {
+  const inside = control?.closest<HTMLElement>(".thread");
+  if (inside) return inside;
+  if (typeof document === "undefined") return null;
+  for (const pane of document.querySelectorAll<HTMLElement>("[data-pane]")) {
+    if (pane.dataset.pane === chat) return pane.querySelector<HTMLElement>(".thread");
+  }
+  return null;
+}
+
+/** Puts the keyboard back on the control of a chat's row or header face that a member's page was opened from, and the column where it stood,
+ *  once the person has come back from there. `chat` is the chat's key, and undefined for a row that has no such control. */
+export function useReturnFocus(
+  chat: string | undefined,
+  messageId: string | null,
+  control: RefObject<HTMLElement | null>,
+  returnFocusSelector?: string | null,
+): void {
   useEffect(() => {
     if (!chat) return;
-    const restore = takeReturnRestore(getStore().getState().shops.current, chat, messageId);
+    const restore = takeReturnRestore(getStore().getState().shops.current, chat, messageId, returnFocusSelector);
     if (!restore) return;
-    const scroller = control.current?.closest<HTMLElement>(".thread");
+    const scroller = timelineScroller(chat, control.current);
     if (scroller && restore.scrollTop !== null) scroller.scrollTop = restore.scrollTop;
     control.current?.focus();
-  }, [chat, messageId, control]);
+  }, [chat, messageId, control, returnFocusSelector]);
 }
 
 /** Clears all stored specialist origins and pending return restorations (wired to sign-out and workspace switch). */
