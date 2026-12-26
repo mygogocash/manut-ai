@@ -210,6 +210,10 @@
       {
         "name": "APNS_TOKEN",
         "class_name": "ApnsTokenObject"
+      },
+      {
+        "name": "JOB_RUN",
+        "class_name": "JobRunObject"
       }
     ]
   },
@@ -253,6 +257,10 @@
     {
       "tag": "v10",
       "new_sqlite_classes": ["ApnsTokenObject"]
+    },
+    {
+      "tag": "v11",
+      "new_sqlite_classes": ["JobRunObject"]
     }
   ]
 }

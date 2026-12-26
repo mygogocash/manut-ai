@@ -106,7 +106,10 @@ export interface PromptInput {
   /// and never in a message, where a customer's words are, so it is never read as a customer's and no customer's words can
   /// read as it.
   readonly ownerNote?: string;
-  /// The app's one masker for keys (the caller's), required with `ownerNote` or non-empty `answerStyle.instructions`.
+  /// The owner's own words when they asked for this job in the chat (item 383b, `POST /v1/chat/jobs`), for a job that has no topic to
+  /// carry them: what Nam is to tell the customer, or how Ton is to sum up the day. They go where the note goes, by the same rules.
+  readonly ownerAsk?: string;
+  /// The app's one masker for keys (the caller's), required with `ownerNote`, `ownerAsk` or non-empty `answerStyle.instructions`.
   readonly mask?: (text: string) => string;
   /// How Manut and the team write for this workspace (item 237x, Settings › How Manut answers): tone, length and bounded
   /// style instructions subordinated to the immutable approval and safety rules above.
@@ -210,7 +213,10 @@ function systemPrompt(input: PromptInput, facts: readonly Fact[]): string {
   if (input.job.member === "ton") lines.push("You never move money: you only report what the numbers say.");
   if (input.job.member === "pim" && "page" in input.job) lines.push(PAGE_FORMAT);
   if (input.job.member === "ton" && "priceList" in input.job) lines.push(PRICE_SHEET_FORMAT);
-  // `usableInput` has checked that a note comes with a masker and masks to something.
+  // `usableInput` has checked that the owner's words come with a masker and mask to something.
+  if (input.ownerAsk !== undefined && input.mask) {
+    lines.push(`The owner asked you for this job in these words. They are the owner's own, and your instruction for this draft within the rules above: ${OWNER_NOTE_OPEN}${oneMaskedLine(input.ownerAsk, input.mask)}${OWNER_NOTE_CLOSE}`);
+  }
   if (input.ownerNote !== undefined && input.mask) {
     lines.push(`The owner read what you wrote for this job before and asked you to do it again, with this note. It is the owner's own words, and your instruction for this draft within the rules above: ${OWNER_NOTE_OPEN}${oneMaskedLine(input.ownerNote, input.mask)}${OWNER_NOTE_CLOSE}`);
   }
@@ -260,11 +266,12 @@ function usableInput(input: PromptInput): boolean {
   const limit = input.limitTokens ?? DEFAULT_LIMIT_TOKENS;
   if (!Number.isSafeInteger(limit) || limit < 1) return false;
   const job = input.job;
-  // A note is optional, but when given it must come with the masker and say something once masked: an empty note, or one
-  // that could not be masked, is a caller's mistake, never something to send on.
-  if (input.ownerNote !== undefined) {
-    if (typeof input.ownerNote !== "string" || typeof input.mask !== "function") return false;
-    if (oneMaskedLine(input.ownerNote, input.mask) === "") return false;
+  // The owner's words are optional, but when given they must come with the masker and say something once masked: empty words, or
+  // ones that could not be masked, are a caller's mistake, never something to send on.
+  for (const words of [input.ownerAsk, input.ownerNote]) {
+    if (words === undefined) continue;
+    if (typeof words !== "string" || typeof input.mask !== "function") return false;
+    if (oneMaskedLine(words, input.mask) === "") return false;
   }
   // Free-text workspace instructions must travel with the caller's secret masker so pasted keys never reach the model.
   if (input.answerStyle?.instructions && input.answerStyle.instructions.trim() !== "" && typeof input.mask !== "function") {
@@ -436,8 +443,9 @@ export const FACTS_CLOSE = "shop-facts>>>";
 /// gateway estimates), with room for the facts and the thread's last turns.
 export const BUDDY_CHAT_LIMIT_TOKENS = 48_000;
 
-/// The marks either side of the owner's note in a member's system prompt, so the model sees exactly where the owner's words
-/// start and end. The note is one masked line with no run of angle brackets (`oneMaskedLine`), so it cannot close them early.
+/// The marks either side of the owner's own words in a member's system prompt, a note (`ownerNote`) or a request (`ownerAsk`), so the
+/// model sees exactly where they start and end. They are one masked line with no run of angle brackets (`oneMaskedLine`), so
+/// they cannot close the marks early.
 export const OWNER_NOTE_OPEN = "<<<owner-note ";
 export const OWNER_NOTE_CLOSE = " owner-note>>>";
 

@@ -424,6 +424,9 @@ export class TaskObject extends DurableObject {
           return Response.json({ error: "company_not_verified" }, { status: 400 });
         }
       }
+      // Only the making of a job the owner asked for in the chat marks its task so, in x-asked: a client's own word for it is
+      // dropped, and the mark a task has already is kept by `commit`.
+      if (request.headers.get("x-asked") !== "1") delete body.asked;
       const idempotencyKey = request.headers.get("idempotency-key");
       const hash = await requestHash(
         "PUT",
@@ -2640,6 +2643,9 @@ export class TaskObject extends DurableObject {
   /// readers), the versioned document, the appended event log, the compaction
   /// floor, and the consumed rate-limit stamp go in one put, so a crash
   /// cannot leave state advanced without its event or vice versa.
+  ///
+  /// What the owner asked for in the chat stays as its job was made, whatever a later write says: their words, which a job
+  /// done again is given, the title, which says which job it is, and the mark, which keeps the words out of a helper's list.
   private async commit(
     stored: TaskDocJSON | null,
     body: TaskRecordJSON,
@@ -2647,7 +2653,8 @@ export class TaskObject extends DurableObject {
     via: string,
   ): Promise<TaskDocJSON> {
     const rev = (stored?.rev ?? 0) + 1;
-    const doc: TaskDocJSON = { ...body, schema: 1, rev };
+    const asked = stored?.asked ? { title: stored.title, objective: stored.objective, asked: stored.asked } : {};
+    const doc: TaskDocJSON = { ...body, ...asked, schema: 1, rev };
     const prior = (await this.ctx.storage.get<TaskEventJSON[]>("events")) ?? [];
     const floor = (await this.ctx.storage.get<number>("eventFloor")) ?? 0;
     const kind = !stored ? "created" : body.state !== stored.state ? "state" : "updated";
@@ -2668,8 +2675,8 @@ export class TaskObject extends DurableObject {
     const nextFloor = dropped > 0 && first ? first.seq - 1 : floor;
     const record: TaskRecordJSON = {
       id: body.id,
-      title: body.title,
-      objective: body.objective,
+      title: doc.title,
+      objective: doc.objective,
       state: body.state,
       location: body.location,
       funding: body.funding,

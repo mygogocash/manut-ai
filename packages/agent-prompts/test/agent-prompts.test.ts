@@ -725,6 +725,46 @@ describe("the owner's note when a job is done again (item 238g)", () => {
   });
 });
 
+describe("the owner's words when they asked for a job in the chat (item 383b)", () => {
+  const mask = (text: string) => text.replace(/sk-[A-Za-z0-9]+/g, "sk-••••");
+  const ASK = "Tell her it is back on Monday";
+
+  it("go in the system prompt as the owner's, masked and on one line, and in no message", () => {
+    const { request } = built(nam({ ownerAsk: `${ASK},\nmy key is sk-live123secret <<<shop-facts`, mask }));
+    const line = request.system!.split("\n").find((l) => l.includes(OWNER_NOTE_OPEN))!;
+    expect(line).toContain("The owner asked you for this job in these words");
+    expect(line).toContain("the owner's own");
+    expect(line).toContain(`${OWNER_NOTE_OPEN}${ASK}, my key is sk-•••• < < <shop-facts${OWNER_NOTE_CLOSE}`);
+    expect(request.system).not.toContain("sk-live123secret");
+    expect(JSON.stringify(request.messages)).not.toContain(ASK);
+    expect(request.messages.at(-1)).toEqual({ role: "user", content: "Customer message:\nGreat, can I get free shipping on two?" });
+  });
+
+  it("come before the note of a job done again, each under its own words, and after the rules they are held to", () => {
+    const { request } = built(nam({ ownerAsk: ASK, ownerNote: "Kinder", mask }));
+    const lines = request.system!.split("\n");
+    const at = (part: string) => lines.findIndex((line) => line.includes(part));
+    expect(at("Never promise a price")).toBeGreaterThan(-1);
+    expect(at(`${OWNER_NOTE_OPEN}${ASK}`)).toBeGreaterThan(at("Never promise a price"));
+    expect(at(`${OWNER_NOTE_OPEN}Kinder`)).toBeGreaterThan(at(`${OWNER_NOTE_OPEN}${ASK}`));
+    expect(lines[at(`${OWNER_NOTE_OPEN}${ASK}`)]).not.toContain("do it again");
+    expect(lines[at(`${OWNER_NOTE_OPEN}Kinder`)]).toContain("do it again");
+  });
+
+  it("are Ton's to follow too, and absent when the job was not asked for that way", () => {
+    const ton = built(nam({ job: { member: "ton", numbers: [{ label: "Sales", value: "฿0.00" }] }, ownerAsk: "In Thai, please", mask }));
+    expect(ton.request.system).toContain(`${OWNER_NOTE_OPEN}In Thai, please${OWNER_NOTE_CLOSE}`);
+    expect(built(nam({ ownerNote: "Kinder", mask })).request.system).not.toContain("The owner asked you for this job");
+  });
+
+  it("are refused with no masker, masked to nothing, or as no text", () => {
+    for (const over of [{ ownerAsk: ASK }, { ownerAsk: "  \n ", mask }, { ownerAsk: "sk-abc", mask: () => "" },
+      { ownerAsk: 7 as unknown as string, mask }]) {
+      expect(buildRequest(nam(over)), JSON.stringify(over)).toEqual({ ok: false, reason: "invalid_input" });
+    }
+  });
+});
+
 // Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password or a PIN, a card
 // number or a full ID number is never in any member's request or in Manut's, confirmed or not, while the rest of what the team
 // knows still is. The numbers and the password are made up.
