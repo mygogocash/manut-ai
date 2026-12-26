@@ -490,11 +490,11 @@ const EXCHANGE_PATHS: ReadonlySet<string> = new Set(["/chat/admit", "/chat/commi
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
 /// - `GET /chat/model?tenant=` and `POST /chat/model` with `{ model }`: the shop's choice of Buddy's model (item 238i);
 /// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
-/// - `POST /chat/jobs/admit` with `{ requestId, thread, nowMs }`: whether one more press may be read as a job (item 383a), or how one
-///   that came before ended (`admitJobRead`);
+/// - `POST /chat/jobs/admit` with `{ requestId, thread, nowMs }`, and `made: true` for a press that has its task: whether one more
+///   press may be read as a job (item 383a), or how one that came before ended (`admitJobRead`);
 /// - `POST /chat/jobs/end` with `{ requestId, end }`: keeps how a press ended that started no job, once (item 383b, `JobEnd`);
 /// - `POST /chat/jobs/keep` with `{ requestId, thread, owner, job, nowMs }`: keeps a request the app gave to the team, once for
-///   each job (item 383c1, `keepJob`);
+///   each job (item 383c1, `keepJob`): 201 when it is written, and 200 with the same two messages when it was there;
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
@@ -547,13 +547,14 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       break;
     }
     case "/chat/jobs/admit": {
-      // Exactly the tenant, the press, the chat and the time: nothing of what was asked is written here.
-      if (!isRequestKey(body.requestId) || !isTime(body.nowMs) ||
-          !Object.keys(body).every((key) => ["tenant", "requestId", "thread", "nowMs"].includes(key))) {
+      // Exactly the tenant, the press, the chat, the time and whether the press has its task: nothing of what was asked is written here.
+      if (!isRequestKey(body.requestId) || !isTime(body.nowMs) || (body.made !== undefined && body.made !== true) ||
+          !Object.keys(body).every((key) => ["tenant", "requestId", "thread", "nowMs", "made"].includes(key))) {
         return json({ error: "invalid_request" }, 400);
       }
       const { requestId, nowMs } = body as { requestId: string; nowMs: number };
-      answer = storage.transactionSync(() => admitJobRead(storage.kv, tenant, requestId, thread, nowMs));
+      const made = body.made === true;
+      answer = storage.transactionSync(() => admitJobRead(storage.kv, tenant, { requestId, thread, made }, nowMs));
       break;
     }
     case "/chat/jobs/keep": {
@@ -710,14 +711,19 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
 /// Whether one more press of Send may be read as a job, which is then counted in the hour. A press is counted once: its second
 /// delivery is let through uncounted, with how the first one ended when that is kept, and otherwise the meter refuses it by the
 /// same id before anything is held or sent (model-meter.ts, `already_sent`).
-/// A press that was not delivered before needs a chat that can take it (`targetOf`), so a request for one that is gone or full is
-/// refused before it is read, and the owner pays for nothing. A press refused here never reaches the gateway and is not counted.
-function admitJobRead(kv: SyncKvStorage, tenant: string, requestId: string, id: string | null, nowMs: number): Answer {
+/// A press is read only for a chat that can take it (`targetOf`), so the owner pays for nothing that would not be shown. A new one is
+/// refused here with what is wrong with its chat, and is not counted. One the hour knows may be the second delivery of a press that
+/// is still being read, so it is never told that nothing was done: `sentBefore`, and the route then says what is known of it. That is
+/// also all there is to say of a press whose task was made (`made`), since its words were read once and are not read again.
+function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: string; thread: string | null; made: boolean }, nowMs: number): Answer {
+  const { requestId, thread, made } = press;
   const hour = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
   const known = hour.find((one) => one.id === requestId);
-  if (known) return { status: 200, body: { counted: false, ...(known.end ? { end: known.end } : {}) } };
-  const target = targetOf(readThreads(kv, tenant), id, false);
+  if (known?.end) return { status: 200, body: { counted: false, end: known.end } };
+  const target = made ? null : targetOf(readThreads(kv, tenant), thread, false);
+  if (target === null || (known && "refused" in target)) return { status: 200, body: { counted: false, sentBefore: true } };
   if ("refused" in target) return target.refused;
+  if (known) return { status: 200, body: { counted: false } };
   if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
   kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
   return { status: 200, body: { counted: true } };
@@ -734,8 +740,8 @@ function endJobRead(kv: SyncKvStorage, tenant: string, requestId: string, end: J
 }
 
 /// Keeps a request the app gave to the team, in the chat it was asked in or a new one: the owner's words, and the line that says who
-/// has the job (`commit`), with the record of where they are. Once for each job: when that record is there the answer is the two
-/// messages it names, whatever this call says, or 404 `thread_not_found` when the owner removed their chat since.
+/// has the job (`commit`), with the record of where they are. Once for each job, answered 201: when that record is there the answer is
+/// 200 with the two messages it names, whatever this call says, or 404 `thread_not_found` when the owner removed their chat since.
 /// A workspace that was wiped while the job was starting has no record of its own any more, and gets nothing back (403
 /// `workspace_gone`). The words were sent, and given to the model that read them, when the press was let through, which the hour
 /// keeps. A line written once the hour has let go of the press is dated when it is written, and says nothing of when the words were
@@ -753,7 +759,8 @@ function keepJob(kv: SyncKvStorage, tenant: string, requestId: string, id: strin
   if (kv.get(pilotShopKey(tenant)) === undefined) return { status: 403, body: { error: "workspace_gone" } };
   const press = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).find((one) => one.id === requestId);
   const at = Math.min(press?.at ?? kept.nowMs, kept.nowMs);
-  return commit(kv, tenant, id, { ...kept, sentAtMs: at, ...(press ? { seenAtMs: at } : {}), answer: "" }, actor);
+  const written = commit(kv, tenant, id, { ...kept, sentAtMs: at, ...(press ? { seenAtMs: at } : {}), answer: "" }, actor);
+  return written.status === 200 ? { ...written, status: 201 } : written;
 }
 
 /// The job a line is about, checked: exactly its kind and its member as codes and its task's id, so nothing a person wrote can be

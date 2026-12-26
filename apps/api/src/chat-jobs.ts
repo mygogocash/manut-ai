@@ -300,7 +300,7 @@ async function keptIn(env: ChatEnv, press: OwnedPress, words: string, job: { kin
   const { tenant, requestId, thread, taskId, actor, now } = press;
   const kept = await chatWrite(env, tenant, "/chat/jobs/keep", { requestId, thread, owner: words, job: { ...job, taskId }, nowMs: now(), actor })
     .then(async (response) => ({ status: response.status, body: await response.json<Record<string, unknown>>() })).catch(() => null);
-  if (kept?.status === 200) return kept.body;
+  if (kept?.status === 201 || kept?.status === 200) return kept.body;
   return { notKept: kept?.status === 404 || kept?.status === 409 ? kept.body.error : "chat_unavailable" };
 }
 
@@ -366,13 +366,13 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   if (made?.kind) return startedBefore(env, press, made.kind, made.words);
 
   const admitted = await chatWrite(env, tenant, "/chat/jobs/admit",
-    { requestId: press.requestId, thread: press.thread, nowMs: now() }).catch(() => null);
+    { requestId: press.requestId, thread: press.thread, nowMs: now(), ...(made ? { made: true } : {}) }).catch(() => null);
   const turnedAway = await admitRefusal(admitted);
   if (turnedAway) return turnedAway;
-  const { end } = await admitted!.json<{ end?: JobEnd }>();
+  const { end, sentBefore: known } = await admitted!.json<{ end?: JobEnd; sentBefore?: true }>();
   if (end) return json({ ...toldOf(end), already: true }, statusOf(end));
-  // Its words were read once, or it would have no task, and that task can be made only once: another reading would be paid for nothing.
-  if (made) return sentBefore(env, press);
+  // It has its task, which can be made only once, or its chat can take nothing more: another reading would be paid for nothing.
+  if (known) return sentBefore(env, press);
   // The owner may have taken the consent back while the press was counted, and the next step sends their words to a model.
   const withdrawn = await consentRefusal(env, tenant);
   if (withdrawn) return withdrawn;

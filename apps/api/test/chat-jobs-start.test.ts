@@ -15,6 +15,7 @@ import { routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantDelete, tenantPrune } from "../src/tenant-data";
 import type { WorkerRunInput } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
+import { plantedId } from "./chat-fixtures";
 import {
   after,
   ANN,
@@ -282,9 +283,14 @@ describe("one press starts one job", () => {
     expect((await post(one.headers, sent, scripted({ job: "post" }), { env, now: () => start })).body.error).toBe("team_paused");
     await holds(one, "team_paused", "pim", false);
     const provider = scripted({ job: "post" });
-    const later = await post(one.headers, sent, provider, { now: () => start + 100 * DAY_MS });
-    expect([later.status, later.body]).toEqual([409, { error: "already_sent" }]);
+    const counted = await kept(one.shop.tenant, "chat-job-hour:");
+    // Nor is the hour spent on it, and what became of its chat changes nothing: a chat that is gone is not why.
+    for (const thread of [null, plantedId(9)]) {
+      const later = await post(one.headers, { ...sent, thread }, provider, { now: () => start + 100 * DAY_MS });
+      expect([later.status, later.body]).toEqual([409, { error: "already_sent" }]);
+    }
     expect(provider.asked).toEqual([]);
+    expect(await kept(one.shop.tenant, "chat-job-hour:")).toEqual(counted);
     expect(await asSession(one.headers, "GET", "/v1/tasks")).toEqual({ status: 200, body: { tasks: [], next: null } });
   });
 

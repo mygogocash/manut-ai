@@ -396,7 +396,7 @@ describe("making a link", () => {
     const kept = await tenantCall(bindings, shop.tenant, "/chat/jobs/keep", { method: "POST",
       headers: { "content-type": "application/json", "x-chat": "1" }, body: JSON.stringify({ tenant: shop.tenant, requestId, thread: null,
         owner: "Post that umbrellas are ฿250", job: { kind: "post", member: "pim", taskId }, nowMs: Date.now() }) });
-    expect(kept.status).toBe(200);
+    expect(kept.status).toBe(201);
     const { thread } = (await kept.json()) as { thread: { id: string } };
     for (const details of [false, true]) {
       const link = (await create(owner, thread.id, details)).body.link as Link;

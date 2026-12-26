@@ -307,12 +307,13 @@ export class TenantObject extends DurableObject {
     // given to the team among them (item 383c1), and a removed thread ping the live feed (item 342a), so a phone shows Manut's
     // answer, sent from another device, without waiting for its minute's read. The chat lives in this object, so the ping is
     // this object's own, costs no call, and happens only once the write committed: a refusal, an admit or an approval step
-    // pings nothing. A pin set or cleared pings too (item 343), so the person's other device moves the chat in or out of its
-    // Pinned section.
+    // pings nothing, nor does a job whose line was there already (200, where one just written is 201). A pin set or cleared
+    // pings too (item 343), so the person's other device moves the chat in or out of its Pinned section.
     if (url.pathname.startsWith("/chat/")) {
       const response = await chatTenantRoute(this.ctx.storage, request, url);
-      const shown = ["/chat/commit", "/chat/jobs/keep", "/chat/delete", "/chat/pin"].includes(url.pathname);
-      if (request.method === "POST" && response.ok && shown) this.feed.touch();
+      const shown = url.pathname === "/chat/jobs/keep" ? response.status === 201
+        : response.ok && ["/chat/commit", "/chat/delete", "/chat/pin"].includes(url.pathname);
+      if (request.method === "POST" && shown) this.feed.touch();
       return response;
     }
     // The people around the shop: the owner's helpers, invites, cover and notes passed on (people-store.ts). A change to
