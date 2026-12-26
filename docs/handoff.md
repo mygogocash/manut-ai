@@ -4,6 +4,27 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (26 Dec 2026): the team-first redesign, steps 1 and 2, merged
+
+Newer than every section below; where they differ, this one holds.
+
+- **Merged into `alpha` at the owner's word on 26 Dec 2026**, each through its own pull request and merge commit, in one
+  push (`2920568be`). CI was green on each head, and the last one held all eight, so its run checked the tree alpha has.
+  - #1302: the design as approved, the owner's answers, and items `380` to `387` (`docs/design/team-first/README.md`).
+  - #1303 (`380a`) plain words, #1304 (`380b`) the approval card, #1306 (`380c`) the colour that means yes, #1308 (`381a`)
+    the team in the side menu, #1309 (`381b`) Library and the wider menu, #1310 (`380d`) answering on Needs you.
+  - #1307 (`385a`): messages between members, lifted from OpenBot's last Apache-2.0 copy. Nothing uses them yet.
+- **Alpha's own run is green** (CI run 51879103463, on its second try: the first had one macOS job that no machine took).
+  The Promote alpha workflow then merged #1313 into `main` (`39948f076`), with #1296, #1300 and #1301, which were on
+  `alpha` before. Nothing deploys from `main`.
+- **Open drafts, each waiting for the owner's word to merge:** #1311 (a follow-up to `385a`: a question between members is
+  answered once), #1312 (`382a`, Home opens with the team's news) and #1314 (`382b`, one box that says who gets it), which
+  stacks on #1312.
+- **Next:** the rest of step 3 (`382c`, Needs you and At work now under the box, where Home's own Approve goes; `382d`, the
+  quiet parts) and step 4 (`383a` to `383e`, Manut gives out work).
+- **Needs the owner:** a look at the canvas page "Watch them work" before the desk (`384a`); whether Manut asks before it
+  makes the first spreadsheet in their Drive (`383a`); and someone to read the 55 new Thai lines (`387b`).
+
 ## Now (24 Dec 2026): Phase 3 product, privacy (`332b`) and settings (`326b`) calls complete
 
 Newer than every section below; where they differ, this one holds.

@@ -129,9 +129,9 @@ word is needed in the app's five languages.
 
 ### 1. Go back to what is already approved (item 380)
 
-Built on 25 and 26 Dec, each part waiting for its merge: 380a in #1303, 380b in #1304, 380c in #1306, in that order, and
-380d in #1310, after 381a. Today's card has drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons, the
-message in code lettering, and a main button that says Approve.
+Built on 25 and 26 Dec and merged on 26 Dec: 380a in #1303, 380b in #1304, 380c in #1306 and 380d in #1310. Until then
+the card had drifted from `docs/design/redesign/flows/approvals.md`: up to five buttons, the message in code lettering,
+and a main button that said Approve.
 
 - **380a. The words.** `hchat`, `card` and `member` join `EVERYDAY` (`apps/desktop/src/i18n/vocabulary.test.ts:10`), and
   the 24 strings that still said thread, agent or conversation are reworded: six each in English, Japanese, Korean and
@@ -160,7 +160,7 @@ message in code lettering, and a main button that says Approve.
 
 ### 2. Put the team in the side menu (item 381)
 
-381a was built on 26 Dec in #1308 and 381b in #1309. They wait for their merge after #1306, in that order.
+Built and merged on 26 Dec: 381a in #1308 and 381b in #1309.
 
 - **381a. Team rows.** Manut and each member as a row with a face, a name, a time and a live line, in place of the Manut
   and My team links (`sidebar/menu.ts:31`). The line is the one the My team page already works out
@@ -263,7 +263,7 @@ After step 3 and the owner's look at the desk. The rules are above.
 After steps 4 and 5, except 385a, which stands alone and can be built at any time. This is where OpenBot's work helps
 most.
 
-- **385a. The mailbox,** lifted as above, as a package with no service behind it (built on 25 Dec, #1307). Tests: the
+- **385a. The mailbox,** lifted as above, as a package with no service behind it (merged on 26 Dec, #1307). Tests: the
   lifted ones, two workspaces that never see each other's messages, and the limit plus one.
 - **385b. One member asks another** on the live service. The one who is asked answers under their own powers, so a
   member never gets something done that it may not do itself, and a member's message never counts as the owner's yes.
