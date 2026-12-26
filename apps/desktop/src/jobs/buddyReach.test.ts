@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import { createStore, selectAsks, type ReachAskItem } from "../state/store";
 import { appReader } from "../chat/box/contextReader";
-import { setCarryStorage, throughOf, type Scope } from "../chat/box/carry";
+import { setCarryStorage, type Scope } from "../chat/box/carry";
 import { HISTORY_KEY, learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ContextReader } from "../chat/box/threadContext";
 import { threadKey } from "../threads/types";
@@ -341,18 +341,24 @@ describe("a message sent on (R10 on Connected)", () => {
     }
   });
 
-  it("a read whose answer was lost may have reached the asking chat, so that chat counts as holding the other's words; a refused one does not (item 383c3b)", async () => {
-    for (const [refusal, holds] of [["offline", [SHOP_A.id]], [{ status: 429, json: { error: "rate_limited", retryAfter: 600, perHour: 60 } }, []]] as const) {
+  it("a chat read in one workspace does not close Manut's main chat of another one to that one's own chats, whether an answer came or not (item 383c3b)", async () => {
+    for (const lost of [false, true]) {
       resetReachAsks();
-      setCarryStorage({ getItem: () => null, setItem: () => undefined });
+      const kept = new Map<string, string>();
+      setCarryStorage({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) });
       const r = await rig();
       const prices = await r.conversation("Price list for March");
       r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
       r.buddy.next = block("read", { chat: "1" });
       await r.say("Which prices changed?");
-      r.shops.chatRefusal = refusal;
+      if (lost) r.shops.chatRefusal = "offline";
       expect(await r.reach.answer("buddy", r.cards()[0].id, true)).toEqual({ ok: true });
-      expect(throughOf("buddy"), JSON.stringify(refusal)).toEqual(holds);
+      r.shops.chatRefusal = null;
+      await r.store.actions.switchShop(SHOP_C.id);
+      await settle();
+      const hours = await r.conversation("Opening hours");
+      expect(r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: hours }), `lost: ${lost}`).toBeNull();
+      expect(r.reach.listOf("buddy").map((e) => e.title)).toEqual(["Opening hours"]);
     }
   });
 
