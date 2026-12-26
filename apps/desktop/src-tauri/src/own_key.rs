@@ -38,14 +38,15 @@ pub const PROVIDERS: [&str; 2] = ["openai", "anthropic"];
 /// waits for the model menu (docs/buddy-ai.md, "Left").
 pub fn model_of(provider: &str) -> Option<&'static str> {
     match provider {
-        "openai" => Some("gpt-4.1-mini"),
-        "anthropic" => Some("claude-sonnet-5-5"),
+        "openai" => Some("gpt-6.1-terra"),
+        "anthropic" => Some("claude-sonnet-5-6"),
         _ => None,
     }
 }
 
-/// The longest answer asked for, in the provider's tokens.
-const MAX_TOKENS: u32 = 2048;
+/// The longest answer asked for, in the provider's tokens. Both models think by default and thinking counts against this
+/// limit, so 8,000 leaves room for reasoning before the visible answer begins.
+const MAX_TOKENS: u32 = 8000;
 /// The most a conversation sent may weigh, as JSON: the page keeps the newest lines that fit.
 const MAX_BODY: usize = 200 * 1024;
 /// The most of a non-stream answer (an error) read, to tell why it failed.
@@ -54,7 +55,7 @@ const MIN_KEY: usize = 20;
 const MAX_KEY: usize = 512;
 const STATUS_MARK: &str = "__manut_status__:";
 
-/// Why a key could not answer, in the words the page turns into plain sentences (src/runtime/ownKey.ts).
+/// Why a key could not answer, or why an answer ended early, in the words the page turns into plain sentences (src/runtime/ownKey.ts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     /// The provider refused the key: wrong, revoked, or for another provider.
@@ -67,6 +68,10 @@ pub enum Failure {
     Model,
     /// No network, or the provider did not answer in time.
     Offline,
+    /// The provider's AI declined to answer this message (Anthropic `refusal`, OpenAI `content_filter` or model refusal).
+    Declined,
+    /// The answer reached the output token limit (Anthropic `max_tokens`, OpenAI `length`).
+    Cut,
     /// Anything else. The reason stays in the shell.
     Failed,
 }
@@ -79,6 +84,8 @@ impl Failure {
             Failure::Busy => "busy",
             Failure::Model => "model",
             Failure::Offline => "offline",
+            Failure::Declined => "declined",
+            Failure::Cut => "cut",
             Failure::Failed => "failed",
         }
     }
@@ -138,11 +145,26 @@ pub fn chat_body(provider: &str, system: &str, lines: &[Line]) -> Result<String,
         "openai" => {
             let mut messages = vec![json!({"role": "system", "content": system})];
             messages.extend(lines.iter().map(|l| json!({"role": l.role, "content": l.text})));
-            json!({"model": model, "stream": true, "max_tokens": MAX_TOKENS, "messages": messages})
+            json!({
+                "model": model,
+                "stream": true,
+                "max_completion_tokens": MAX_TOKENS,
+                "reasoning_effort": "medium",
+                "store": false,
+                "messages": messages,
+            })
         }
         _ => {
             let messages: Vec<Value> = lines.iter().map(|l| json!({"role": l.role, "content": l.text})).collect();
-            json!({"model": model, "stream": true, "max_tokens": MAX_TOKENS, "system": system, "messages": messages})
+            // API version 2026-10-21 refuses temperature, top_p and top_k on every model, so none are sent.
+            json!({
+                "model": model,
+                "stream": true,
+                "max_tokens": MAX_TOKENS,
+                "output_config": {"effort": "medium"},
+                "system": system,
+                "messages": messages,
+            })
         }
     };
     let text = body.to_string();
@@ -168,7 +190,7 @@ pub fn curl_config(provider: &str, url: &str, key: &str, body: Option<&str>) -> 
             config.push_str("header = \"x-api-key: ");
             config.push_str(key);
             config.push_str("\"\n");
-            crate::api_link::config_line(&mut config, "header", "anthropic-version: 2023-06-01");
+            crate::api_link::config_line(&mut config, "header", "anthropic-version: 2026-10-21");
         }
     }
     if let Some(body) = body {
@@ -204,6 +226,8 @@ fn curl_args() -> Vec<&'static str> {
 pub fn failure_of(status: u16, body: &str) -> Failure {
     let lower = body.to_ascii_lowercase();
     match status {
+        // OpenAI policy blocks can arrive as HTTP 403 (`misalignment_policy_violation`) rather than a bad key.
+        403 if lower.contains("misalignment_policy_violation") || lower.contains("content_policy_violation") => Failure::Declined,
         401 | 403 => Failure::BadKey,
         402 => Failure::NoCredit,
         // OpenAI says `insufficient_quota` with a 429 when the account has no credit left.
@@ -211,6 +235,8 @@ pub fn failure_of(status: u16, body: &str) -> Failure {
         429 | 500..=599 => Failure::Busy,
         // Anthropic answers a 400 `invalid_request_error` whose message speaks of the credit balance.
         400 if lower.contains("credit balance") => Failure::NoCredit,
+        // OpenAI prompt-level safety blocks can arrive as HTTP 400 (`invalid_prompt` / `content_policy_violation`).
+        400 if lower.contains("invalid_prompt") || lower.contains("content_policy_violation") => Failure::Declined,
         404 => Failure::Model,
         400 if lower.contains("model") => Failure::Model,
         _ => Failure::Failed,
@@ -221,6 +247,8 @@ pub fn failure_of(status: u16, body: &str) -> Failure {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
+    /// Final visible text accompanied by an early stop reason on the same chunk.
+    TextAndError(String, Failure),
     End,
     Error(Failure),
     Nothing,
@@ -236,16 +264,37 @@ pub fn piece_of(provider: &str, line: &str) -> Piece {
     match provider {
         "openai" => {
             if v.get("error").is_some() {
-                return Piece::Error(failure_of(500, &data.to_string()));
+                return Piece::Error(failure_of(500, data));
             }
-            match v.pointer("/choices/0/delta/content").and_then(Value::as_str) {
-                Some(text) if !text.is_empty() => Piece::Text(text.to_owned()),
-                _ => Piece::Nothing,
+            let text = v.pointer("/choices/0/delta/content").and_then(Value::as_str).filter(|s| !s.is_empty());
+            // Never forward the provider's own refusal text; map both content filters and model refusals to Declined.
+            let stop = match v.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
+                Some("content_filter") => Some(Failure::Declined),
+                Some("length") => Some(Failure::Cut),
+                _ => match v.pointer("/choices/0/delta/refusal").and_then(Value::as_str) {
+                    Some(r) if !r.is_empty() => Some(Failure::Declined),
+                    _ => None,
+                },
+            };
+            match (text, stop) {
+                (Some(t), Some(f)) => Piece::TextAndError(t.to_owned(), f),
+                (Some(t), None) => Piece::Text(t.to_owned()),
+                (None, Some(f)) => Piece::Error(f),
+                (None, None) => Piece::Nothing,
             }
         }
         _ => match v.get("type").and_then(Value::as_str) {
-            Some("content_block_delta") => match v.pointer("/delta/text").and_then(Value::as_str) {
-                Some(text) if !text.is_empty() => Piece::Text(text.to_owned()),
+            Some("content_block_delta") => match v.pointer("/delta/type").and_then(Value::as_str) {
+                Some("text_delta") => match v.pointer("/delta/text").and_then(Value::as_str) {
+                    Some(text) if !text.is_empty() => Piece::Text(text.to_owned()),
+                    _ => Piece::Nothing,
+                },
+                // Adaptive thinking emits thinking_delta and signature_delta before visible text; never show them.
+                _ => Piece::Nothing,
+            },
+            Some("message_delta") => match v.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                Some("refusal") => Piece::Error(Failure::Declined),
+                Some("max_tokens") => Piece::Error(Failure::Cut),
                 _ => Piece::Nothing,
             },
             Some("message_stop") => Piece::End,
@@ -418,6 +467,10 @@ impl Child2 {
             match piece_of(provider, &line) {
                 Piece::Text(text) => {
                     sink(Out::Delta(text));
+                }
+                Piece::TextAndError(text, f) => {
+                    sink(Out::Delta(text));
+                    ended = Some(Out::Error(f));
                 }
                 Piece::End => ended = Some(Out::Done),
                 Piece::Error(f) => ended = Some(Out::Error(f)),
@@ -637,7 +690,7 @@ mod tests {
         assert!(c.contains(&format!("header = \"Authorization: Bearer {OPENAI_KEY}\"\n")));
         let a = curl_config("anthropic", endpoint("anthropic", "chat").unwrap(), ANTHROPIC_KEY, None);
         assert!(a.contains(&format!("header = \"x-api-key: {ANTHROPIC_KEY}\"\n")));
-        assert!(a.contains("anthropic-version: 2023-06-01"));
+        assert!(a.contains("anthropic-version: 2026-10-21"));
         assert!(!a.contains("request ="), "a test of the key is a GET");
         assert!(curl_args().iter().all(|x| !x.contains("sk-")));
         // every address is the provider's own, over https
@@ -653,13 +706,22 @@ mod tests {
     #[test]
     fn the_body_is_the_providers_own_shape_with_a_fixed_model_and_no_tools() {
         let o: Value = serde_json::from_str(&chat_body("openai", "You are Buddy.", &hello()).unwrap()).unwrap();
-        assert_eq!(o["model"], "gpt-4.1-mini");
+        assert_eq!(o["model"], "gpt-6.1-terra");
         assert_eq!(o["stream"], true);
+        assert_eq!(o["max_completion_tokens"], 8000);
+        assert!(o.get("max_tokens").is_none());
+        assert_eq!(o["reasoning_effort"], "medium");
+        assert_eq!(o["store"], false);
         assert_eq!(o["messages"][0], json!({"role": "system", "content": "You are Buddy."}));
         assert_eq!(o["messages"][1], json!({"role": "user", "content": "สวัสดี"}));
         let a: Value = serde_json::from_str(&chat_body("anthropic", "You are Buddy.", &hello()).unwrap()).unwrap();
-        assert_eq!(a["model"], "claude-sonnet-5-5");
+        assert_eq!(a["model"], "claude-sonnet-5-6");
+        assert_eq!(a["stream"], true);
+        assert_eq!(a["max_tokens"], 8000);
+        assert_eq!(a["output_config"], json!({"effort": "medium"}));
         assert_eq!(a["system"], "You are Buddy.");
+        // API version 2026-10-21 refuses sampling parameters on every model
+        assert!(a.get("temperature").is_none() && a.get("top_p").is_none() && a.get("top_k").is_none());
         // words only: no tool is ever offered, so nothing the model says can act
         assert!(o.get("tools").is_none() && a.get("tools").is_none());
         // a conversation that does not end with the person, or names another role, is refused
@@ -672,6 +734,10 @@ mod tests {
     #[test]
     fn a_refusal_is_read_as_plain_reasons_never_the_providers_words() {
         assert_eq!(failure_of(401, r#"{"error":{"message":"Incorrect API key provided: sk-test***0000"}}"#), Failure::BadKey);
+        assert_eq!(failure_of(403, r#"{"error":{"message":"Forbidden"}}"#), Failure::BadKey);
+        assert_eq!(failure_of(403, r#"{"error":{"code":"misalignment_policy_violation"}}"#), Failure::Declined);
+        assert_eq!(failure_of(400, r#"{"error":{"code":"invalid_prompt"}}"#), Failure::Declined);
+        assert_eq!(failure_of(400, r#"{"error":{"code":"content_policy_violation"}}"#), Failure::Declined);
         assert_eq!(failure_of(429, r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota"}}"#), Failure::NoCredit);
         assert_eq!(failure_of(429, r#"{"error":{"type":"rate_limit_exceeded"}}"#), Failure::Busy);
         assert_eq!(
@@ -682,14 +748,30 @@ mod tests {
         assert_eq!(failure_of(529, "{}"), Failure::Busy);
         assert_eq!(failure_of(418, "{}"), Failure::Failed);
         assert_eq!(Out::Error(Failure::BadKey).wire(), json!({"event": "error", "kind": "bad_key"}));
+        assert_eq!(Out::Error(Failure::Declined).wire(), json!({"event": "error", "kind": "declined"}));
+        assert_eq!(Out::Error(Failure::Cut).wire(), json!({"event": "error", "kind": "cut"}));
     }
 
     #[test]
     fn each_providers_stream_is_read_piece_by_piece() {
         assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#), Piece::Text("Hi".into()));
+        assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#), Piece::Nothing);
+        assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#), Piece::Nothing);
+        assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}"#), Piece::Error(Failure::Declined));
+        assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#), Piece::Error(Failure::Cut));
+        assert_eq!(
+            piece_of("openai", r#"data: {"choices":[{"delta":{"content":"last"},"finish_reason":"length"}]}"#),
+            Piece::TextAndError("last".into(), Failure::Cut)
+        );
+        assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{"refusal":"Cannot help"}}]}"#), Piece::Error(Failure::Declined));
         assert_eq!(piece_of("openai", "data: [DONE]"), Piece::End);
         assert_eq!(piece_of("openai", r#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#), Piece::Nothing);
+        assert_eq!(piece_of("anthropic", r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step 1"}}"#), Piece::Nothing);
+        assert_eq!(piece_of("anthropic", r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}"#), Piece::Nothing);
         assert_eq!(piece_of("anthropic", r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#), Piece::Text("Hi".into()));
+        assert_eq!(piece_of("anthropic", r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#), Piece::Nothing);
+        assert_eq!(piece_of("anthropic", r#"data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"explanation":"no"}}}"#), Piece::Error(Failure::Declined));
+        assert_eq!(piece_of("anthropic", r#"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#), Piece::Error(Failure::Cut));
         assert_eq!(piece_of("anthropic", r#"data: {"type":"message_stop"}"#), Piece::End);
         assert_eq!(piece_of("anthropic", r#"data: {"type":"error","error":{"type":"overloaded_error","message":"x"}}"#), Piece::Error(Failure::Busy));
         assert_eq!(piece_of("anthropic", "event: ping"), Piece::Nothing);
@@ -714,6 +796,7 @@ mod tests {
         assert_eq!(out, vec![Out::Delta("สวัส".into()), Out::Delta("ดี".into()), Out::Done]);
         let seen = server.join().unwrap();
         assert!(seen.contains(&format!("\r\nx-api-key: {ANTHROPIC_KEY}\r\n")), "{seen}");
+        assert!(seen.contains("\r\nanthropic-version: 2026-10-21\r\n"), "{seen}");
         assert!(!seen.contains("Authorization:"), "{seen}");
     }
 
@@ -783,6 +866,96 @@ mod tests {
         assert_eq!(save("gemini", OPENAI_KEY), Err("refused".to_string()));
         assert!(clear("gemini").is_err());
         assert!(read("../session").is_err(), "only the providers' own items, never the API's session");
+    }
+
+    #[test]
+    fn thinking_before_text_is_ignored_for_both_providers() {
+        let openai_sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"working it out\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", openai_sse.into());
+        assert_eq!(collect("openai", &format!("{origin}/v1/chat/completions"), OPENAI_KEY), vec![Out::Delta("Answer".into()), Out::Done]);
+        server.join().unwrap();
+
+        let anthropic_sse = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\"}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"working it out\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig123\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ตอบแล้ว\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", anthropic_sse.into());
+        assert_eq!(collect("anthropic", &format!("{origin}/v1/messages"), ANTHROPIC_KEY), vec![Out::Delta("ตอบแล้ว".into()), Out::Done]);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn declined_and_cut_endings_stream_distinctly_for_both_providers() {
+        // OpenAI content_filter -> Declined
+        let openai_declined = concat!(
+            "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", openai_declined.into());
+        assert_eq!(collect("openai", &format!("{origin}/v1/chat/completions"), OPENAI_KEY), vec![Out::Error(Failure::Declined)]);
+        server.join().unwrap();
+
+        // OpenAI length -> keeps partial text (including text on the final chunk) and ends Cut
+        let openai_cut = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Part 1\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" part 2\"},\"finish_reason\":\"length\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", openai_cut.into());
+        assert_eq!(
+            collect("openai", &format!("{origin}/v1/chat/completions"), OPENAI_KEY),
+            vec![Out::Delta("Part 1".into()), Out::Delta(" part 2".into()), Out::Error(Failure::Cut)]
+        );
+        server.join().unwrap();
+
+        // Anthropic refusal -> Declined (provider stop_details are never passed on)
+        let anthropic_declined = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\"}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\",\"category\":\"policy\",\"explanation\":\"internal\"}}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", anthropic_declined.into());
+        assert_eq!(collect("anthropic", &format!("{origin}/v1/messages"), ANTHROPIC_KEY), vec![Out::Error(Failure::Declined)]);
+        server.join().unwrap();
+
+        // Anthropic max_tokens -> keeps partial text and ends Cut
+        let anthropic_cut = concat!(
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Half\"}}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", anthropic_cut.into());
+        assert_eq!(
+            collect("anthropic", &format!("{origin}/v1/messages"), ANTHROPIC_KEY),
+            vec![Out::Delta("Half".into()), Out::Error(Failure::Cut)]
+        );
+        server.join().unwrap();
+
+        // Thinking that exhausts the token limit before any visible text still ends Cut
+        let anthropic_thinking_cut = concat!(
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"long thought\"}}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let (origin, server) = serve_once(200, "text/event-stream", anthropic_thinking_cut.into());
+        assert_eq!(collect("anthropic", &format!("{origin}/v1/messages"), ANTHROPIC_KEY), vec![Out::Error(Failure::Cut)]);
+        server.join().unwrap();
     }
 
     #[cfg(target_os = "macos")]

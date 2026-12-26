@@ -51,14 +51,21 @@ or choose a compatible agent before sending.
   addresses are fixed per provider in `own_key.rs` (`endpoint`), over https. The shell runs the system's curl with the
   request as a config on its standard input, as `api_link` reaches apps/api, so the key travels in the provider's own header
   (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
-- **Fixed models.** OpenAI answers with `gpt-4.1-mini`, Anthropic with `claude-sonnet-5-5`, at most 2,048 output tokens.
-  The page cannot ask for a costlier one; a model menu is "Left".
+- **Fixed models.** OpenAI answers with `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`),
+  Anthropic with `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`, no sampling
+  parameters), at most 8,000 output tokens (which includes thinking tokens). The page cannot ask for a costlier one; a
+  model menu is "Left".
 - **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.
 - **Streaming.** The provider's server-sent events are read line by line and reach the page as `delta` events on a Tauri
   channel, then one `done` or `error`. Stop kills the request.
-- **Plain-words errors.** A refusal is read into one of six words (`bad_key`, `no_credit`, `busy`, `model`, `offline`,
-  `failed`), and the page says each in plain words with what to do (`bai.err.*`). The provider's own error text is never
-  passed on, since OpenAI's answer to a wrong key repeats part of it.
+- **Plain-words errors and early endings.** A refusal or early end is read into one of eight words (`bad_key`, `no_credit`,
+  `busy`, `model`, `offline`, `declined`, `cut`, `failed`), and the page says each in plain words (`bai.err.*`). `declined`
+  covers Anthropic `stop_reason: "refusal"` and OpenAI `finish_reason: "content_filter"` (plus model refusal deltas and
+  policy-violation HTTP refusals): any partial streamed text is replaced by the plain notice, and the refused turn is
+  omitted from later model context so subsequent messages are not repeatedly refused. `cut` covers Anthropic
+  `stop_reason: "max_tokens"` and OpenAI `finish_reason: "length"`, keeping any text that arrived (closing any open code
+  fence before the notice), or saying when the limit was reached before any visible words were written. The provider's own
+  error or refusal text is never passed on, since OpenAI's answer to a wrong key repeats part of it.
 
 ## The hosted allowance
 
