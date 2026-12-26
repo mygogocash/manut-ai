@@ -30,6 +30,7 @@
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import type { BridgeEvent, OpParams, Op } from "../lib/protocol";
+import { isConversationId } from "../runtime/http/chat";
 import { TEAM } from "../runtime/http/view";
 import { tookIn, type Carried, type Scope } from "../chat/box/carry";
 import { gatherContext, refKey, type ContextReader, type ThreadRef } from "../chat/box/threadContext";
@@ -302,7 +303,12 @@ export function createBuddyReach(deps: BuddyReachDeps) {
      *  out of the bubble), and what it says is kept for its end to read. */
     incoming(ev: BridgeEvent): BridgeEvent {
       if (ev.bot !== TEAM) return ev;
-      if (ev.event === ("thread.added" as string) && !ev.session) mainConv = (ev as unknown as { thread: string }).thread;
+      // The conversation the main chat's first message made. Every new job of the team is announced the same way (runtime/http/host.ts
+      // `emitChanges`), and a job is no conversation: taken for one, the list would offer the main chat to itself.
+      if (ev.event === ("thread.added" as string) && !ev.session) {
+        const { thread } = ev as unknown as { thread: string };
+        if (isConversationId(thread)) mainConv = thread;
+      }
       const key = keyOf(ev.bot, ev.session);
       if (ev.event === "turn.start") {
         // a new turn: an older card no longer answers what is going on
