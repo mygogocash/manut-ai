@@ -20,7 +20,7 @@ import { HttpHost } from "./host";
 import { HTTP_CAPABILITIES, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
 import type { FetchLike } from "./shell";
-import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type ShopWorkJson } from "./testkit";
+import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, tokens, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type ShopWorkJson } from "./testkit";
 
 /** A character outside the basic plane (an ideograph in Japanese names): two UTF-16 units, one character as the API counts them. */
 const ASTRAL = String.fromCodePoint(0x20bb7);
@@ -496,6 +496,140 @@ describe("the shop a chat is of", () => {
     // opening the first reads it with its own shop's session
     await req("thread.open", { bot: "buddy", thread: atA.thread });
     expect(api.calls.filter((c) => c.path.startsWith("/v1/chat/threads/")).map((c) => c.bearer)).toEqual([OWNER_A]);
+  });
+});
+
+describe("an answer that comes late (item 383c3b)", () => {
+  /** Everything the screens were told but the workspaces' own list and the team's: what a chat or a list of chats could show. */
+  const told = (events: BridgeEvent[]) => events.filter((e) => !["shops.update", "bots.update", "routines.update"].includes(e.event));
+
+  it("shows nothing once another workspace is shown: not in that one's chat with Manut, nor in its list; the message was sent all the same", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "For Northlight Studio" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    expect(await sent).toEqual({ input_id: `${chatId(1)}/m1` });
+    expect(told(events)).toEqual([]);
+    // the chat open there starts a conversation of its own, in its own workspace
+    await req("chat.send", { bot: "buddy", text: "For Baan Suk" });
+    expect(posts(api)[1]).toEqual([OWNER_C, { text: "For Baan Suk" }]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.title)).toEqual(["For Baan Suk"]);
+    // and the one the late answer made is found in the workspace it is of
+    await req("shops.switch", { shop: SHOP_A.id });
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.title)).toEqual(["For Northlight Studio"]);
+  });
+
+  it("is not put in the main chat opened again after a switch there and back, which starts empty: its conversation is told, so the list has it", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("shops.switch", { shop: SHOP_A.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await sent;
+    // under its own name (`session`): one with none would be read as the conversation of the main chat that is open now
+    expect(told(events)).toEqual([{ event: "thread.added", bot: "buddy", session: chatId(1), thread: chatId(1), title: "How were sales today?" }]);
+    await req("chat.send", { bot: "buddy", text: "New day" });
+    expect(posts(api)[1]).toEqual([OWNER_A, { text: "New day" }]);
+  });
+
+  it("is shown in the main chat opened again in the same workspace, as after a lost connection: it is the same chat", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await sent;
+    expect(turn(events).map((e) => [e.event, e.session])).toEqual([["turn.start", undefined], ["message", undefined], ["turn.end", undefined], ["thread.added", undefined]]);
+  });
+
+  it("of a conversation is shown only while its own workspace is, wherever the switcher has been meanwhile", async () => {
+    const { api, req, events } = await opened();
+    const row = await req("thread.create", { bot: "buddy", key: "late" });
+    const first = api.hold("POST", CHAT_MESSAGES_PATH);
+    const one = req("chat.send", { bot: "buddy", session: row.thread, text: "One" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    events.length = 0;
+    first.release();
+    await one;
+    expect(told(events)).toEqual([]);
+    await req("shops.switch", { shop: SHOP_A.id });
+    const second = api.hold("POST", CHAT_MESSAGES_PATH);
+    const two = req("chat.send", { bot: "buddy", session: row.thread, text: "Two" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("shops.switch", { shop: SHOP_A.id });
+    events.length = 0;
+    second.release();
+    await two;
+    expect(turn(events)).toEqual([
+      { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
+      { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m4`, text: answerTo("Two") },
+      { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
+    ]);
+  });
+
+  it("is dropped after a sign-out: nothing is shown or remembered, and the message behind it never goes, not even with the next person's sign-in", async () => {
+    const { api, host, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const first = refusal(req("chat.send", { bot: "buddy", text: "Our supplier Somchai" }));
+    const second = refusal(req("chat.send", { bot: "buddy", text: "And his price" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    // the next person owns the same workspace here, the hardest case: what was asked before they signed in is not theirs
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    expect(await first).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(await second).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(posts(api)).toHaveLength(1);
+    expect(told(events)).toEqual([]);
+    expect(await refusal(host.handle("chat.send", { bot: "buddy", session: chatId(1), text: "Hello" }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("under the app's own store: asked in one workspace, answered in another, and nothing of it is on the other's screen", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = store.actions.send("For Northlight Studio");
+    await settle();
+    await store.actions.switchShop(SHOP_C.id);
+    await settle();
+    expect(store.getState().shops.current).toBe(SHOP_C.id);
+    const before = { items: store.getState().chats.buddy.items, unread: store.getState().unread, threads: store.getState().threads };
+    held.release();
+    await sent;
+    await settle();
+    const after = store.getState();
+    expect(after.chats.buddy.items).toEqual(before.items);
+    expect(after.chats.buddy.turn).toBeNull();
+    expect(after.unread).toEqual(before.unread);
+    expect(after.threads).toEqual(before.threads);
+    expect(JSON.stringify(after.chats)).not.toContain("Northlight Studio");
   });
 });
 

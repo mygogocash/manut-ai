@@ -677,7 +677,7 @@ export class HttpHost {
     }
     const was = this.snapshot;
     // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
-    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.dropFiles();
+    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.shopMoved();
     for (const { shop, departure } of left) {
       const row = partOf(was, shop)?.shop ?? listed.find((r) => r.id === shop) ?? { id: shop, name: "", owner: "", role: "helper" as const };
       this.departed = [{ shop: row, departure }, ...this.departed.filter((d) => d.shop.id !== shop)];
@@ -1218,7 +1218,7 @@ export class HttpHost {
     if (!snapshot?.shops || !part) throw notFound();
     if (snapshot.viewing === shop) return {};
     // a file held for Manut's next message was attached at the shop shown until now, and never goes to another's chat
-    this.chat.dropFiles();
+    this.chat.shopMoved();
     this.viewing = shop;
     this.snapshot = this.atShops(snapshot.shops, snapshot.unreadable, snapshot.readAt);
     this.emit({ event: "shops.update", bot: TEAM });
@@ -1239,7 +1239,7 @@ export class HttpHost {
     const made = await this.shopSessions.make({ name, ownerName, template: p.template });
     if (made.kind === "made") {
       // the made shop is shown from now on, so a file held at the shop shown until now never goes to its chat
-      this.chat.dropFiles();
+      this.chat.shopMoved();
       this.viewing = made.shop.id;
       await this.refresh().catch(() => undefined);
       return { shop: made.shop, ...(made.teamWaits ? { teamWaits: true as const } : {}) };

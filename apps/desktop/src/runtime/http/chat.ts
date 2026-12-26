@@ -20,6 +20,10 @@
 // - Buddy's answer is shown as one turn of the chat (`turn.start`, its `message`, `turn.end`), and only once the API answered. A turn
 //   that started before the API let the message through would end Failed for a refusal (a Failed line, a sound, a notification),
 //   where a refused message is a message not sent.
+// - An answer that comes late changes nothing it is not part of (item 383c3b). It is shown only while the workspace the message was sent
+//   in is shown, and in Buddy's main chat only while that is the same chat: the main chat of a workspace shown again after another starts
+//   empty. After a sign-out it is dropped, and so is every message still waiting behind it: whoever signs in next, those words are not
+//   theirs to send.
 // - Buddy only talks: the only writes here are a message to Buddy and the removal of one of Buddy's own conversations. Nothing here
 //   starts, sends, posts, pays or decides anything of the shop's, and nothing else of the shop's is deleted; approvals still settle only
 //   through the decide route (CLAUDE.md).
@@ -351,6 +355,10 @@ interface MainChat {
 /** Where a message goes: Buddy's main chat, or one conversation. */
 type Target = { main: MainChat; conv?: undefined } | { conv: Conversation; main?: undefined };
 
+/** What a message was sent under, for every wait after that to be compared with: how often this run had forgotten its chats (a sign-out),
+ *  and how often another workspace had been shown. */
+type Sent = { forgotten: number; moves: number };
+
 type Refused = Exclude<ShopAnswer, { kind: "ok" }>;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 /** How many characters `s` has as the API counts them: by code point, so Thai counts as any other and an emoji as one. */
@@ -381,8 +389,10 @@ export class BuddyChat {
   private readonly gone = new Set<string>();
   /** Monotonic counter incremented on every title change so stale list reads do not overwrite newer renames (Rule 1). */
   private titleGen = 0;
-  /** Monotonic counter incremented on `forget()` (sign-out or stop) so in-flight renames or title calls drop cleanly. */
+  /** Monotonic counter incremented on `forget()` (sign-out or stop) so in-flight messages, renames or title calls drop cleanly. */
   private forgottenGen = 0;
+  /** How often the switcher has moved to another workspace: the main chat an answer was asked in is no longer the one shown after it. */
+  private moves = 0;
 
   constructor(private readonly link: ChatLink) {}
 
@@ -447,7 +457,12 @@ export class BuddyChat {
       ...(file ? { file: isMedia(file) ? { name: file.name, mediaType: file.mediaType, data: file.data } : { name: file.name, text: file.text } } : {}) };
     const text = this.words(p.text);
     if (target.main) this.mainSent += 1;
-    return this.inTurn(target.main ?? target.conv, () => this.post(shop, target, text, lines)).finally(() => spent(file, lines));
+    const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
+    return this.inTurn(target.main ?? target.conv, () => {
+      // It may have waited for the answers before it, and the person may have signed out, gone offline or lost the workspace meanwhile.
+      this.stillTheirs(sent, shop.id);
+      return this.post(shop, target, text, lines, sent);
+    }).finally(() => spent(file, lines));
   }
 
   /** `chat.attach` for Manut on Connected (items 238d and 238j4): a file held in memory for the chat's next message, and its id, which that
@@ -493,8 +508,10 @@ export class BuddyChat {
     return { kind, name: file.name, text: file.name, ref_text: "", id };
   }
 
-  /** Drops every held file: the person switched shops, so none of them goes to a chat they were not attached for. */
-  dropFiles(): void {
+  /** Another workspace is shown from now on. Every held file is dropped, so none of them goes to a chat it was not attached for, and an
+   *  answer still on its way to the main chat no longer has that chat to be shown in (`placeOf`), even once its workspace is back. */
+  shopMoved(): void {
+    this.moves += 1;
     this.held.clear();
   }
 
@@ -775,9 +792,32 @@ export class BuddyChat {
     return mine;
   }
 
+  /** Refused (`signed_out`) once the person who sent it has signed out, whoever is signed in by now: nothing that waited is sent, shown or
+   *  remembered after that. */
+  private notForgotten(sent: Sent): void {
+    if (this.forgottenGen !== sent.forgotten) throw new OpError("signed_out", t("rt.signedOut"));
+  }
+
+  /** Looks again, right before a message goes, at what was looked at when it was sent: the same sign-in, a live read, and `shop` still
+   *  theirs. */
+  private stillTheirs(sent: Sent, shop: string): void {
+    this.notForgotten(sent);
+    this.link.live();
+    this.owned(shop);
+  }
+
+  /** Where the answer to a message of `target` is shown now, or null for nowhere: another workspace is shown, whose chats and lists have
+   *  nothing to do with it. `turn` is false when only the conversation itself is still news: the main chat it was asked in went with a
+   *  switch and the one shown since starts empty, so the answer has no question there, while the list may have been read without it. */
+  private placeOf(shop: string, target: Target, conv: Conversation, sent: Sent): { at: { bot: string; session?: string }; turn: boolean } | null {
+    if (this.link.viewing() !== shop) return null;
+    if (target.conv) return { at: { bot: TEAM, session: target.conv.id }, turn: true };
+    return this.moves === sent.moves ? { at: { bot: TEAM }, turn: true } : { at: { bot: TEAM, session: conv.id }, turn: false };
+  }
+
   /** Posts the words once, with `note` and `sentOnFrom` beside them when there are any: the body is `{ text }` or `{ thread, text }`, and
    *  those two fields only when present, as the API takes them. */
-  private async post(shop: ShopRow, target: Target, text: string, lines: Lines):
+  private async post(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent):
     Promise<{ input_id: string }> {
     const api = target.main ? target.main.api : target.conv.api;
     const asked = this.link.now();
@@ -788,6 +828,7 @@ export class BuddyChat {
       ...(characterId ? { characterId } : {}),
       ...lines,
     });
+    this.notForgotten(sent);
     if (answer.kind !== "ok") {
       // a conversation removed elsewhere: the next message to the main chat starts a new one
       if (answer.kind === "refused" && answer.code === "thread_not_found" && target.main) target.main.api = null;
@@ -802,9 +843,9 @@ export class BuddyChat {
     if (customTitleBefore) {
       // The person renamed a prepared chat before sending its first message: await syncing it to the API thread so
       // `titleCustom` is persisted before any list read or auto-title runs, and revert honestly if the write fails.
-      const forgot = this.forgottenGen;
       const synced = await this.link.write(shop.id, CHAT_RENAME_PATH, { id: exchange.thread.id, title: customTitleBefore, expectedShop: shop.id });
-      if (this.forgottenGen === forgot && this.convs.get(conv.id) === conv) {
+      this.notForgotten(sent);
+      if (this.convs.get(conv.id) === conv) {
         const updated = synced.kind === "ok" && isObj(synced.json) ? decodeChatThread(synced.json.thread) : null;
         if (updated) {
           conv.title = updated.title;
@@ -822,12 +863,17 @@ export class BuddyChat {
       }
     }
     if (target.main) target.main.api = exchange.thread.id;
-    const at = { bot: TEAM, ...(target.conv ? { session: target.conv.id } : {}) };
-    // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
-    this.link.emit({ event: "turn.start", ...at, since: asked });
-    this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
-    // what the answer cost, as the API priced it (item 247); an answer whose cost cannot be read says none rather than nothing
-    this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(exchange.costSatang === undefined ? {} : { usage: { cost_satang: exchange.costSatang } }) });
+    const input = { input_id: `${exchange.thread.id}/${exchange.message.id}` };
+    const place = this.placeOf(shop.id, target, conv, sent);
+    if (!place) return input;
+    const { at } = place;
+    if (place.turn) {
+      // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
+      this.link.emit({ event: "turn.start", ...at, since: asked });
+      this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
+      // what the answer cost, as the API priced it (item 247); an answer whose cost cannot be read says none rather than nothing
+      this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(exchange.costSatang === undefined ? {} : { usage: { cost_satang: exchange.costSatang } }) });
+    }
     // The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
     // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement carries the
     // conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one.
@@ -841,7 +887,7 @@ export class BuddyChat {
         ...(renameSyncError ? { error: renameSyncError } : {}),
       });
     }
-    return { input_id: `${exchange.thread.id}/${exchange.message.id}` };
+    return input;
   }
 
   /** The removal itself, once the conversation's own messages are done: the shop is checked again (the person may have stopped owning it
