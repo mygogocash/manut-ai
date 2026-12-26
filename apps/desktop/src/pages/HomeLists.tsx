@@ -10,16 +10,19 @@ import { useId, useLayoutEffect, useRef, type FocusEvent, type ReactNode } from 
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
+import type { JobRow } from "../runtime/mission";
 import { AskLine, age } from "../sidebar/Needs";
 import { selectAsks, shopName, useStore } from "../state/store";
 import { Avatar } from "../ui";
 import { askedBy, askerFace } from "./asker";
-import { askInShort } from "./home";
+import { askInShort, recentWork } from "./home";
 import { rememberHomeFocus } from "./homeFocus";
 import type { JobList } from "./jobList";
 import { askRowKey } from "./needsStates";
+import { asksOf } from "./team";
 import { lineWords } from "./teamLine";
-import { useTeamNow, watchMember } from "./teamNow";
+import { useTeamNow, watchMember, type TeamNow } from "./teamNow";
+import type { TeamRow } from "./teamRows";
 import { sameNames, tileName } from "./teamTiles";
 
 /** The most rows each list has; the rest are a press away, on Needs you and on My team. */
@@ -117,15 +120,32 @@ function useHeldRow() {
   };
 }
 
-/** Both lists for the workspace shown. `lead` is the member whose chat is Manut's, `list` the runtime's jobs as Home read them, and `helping`
- *  whether the person only helps here: the team is its owner's then, and nobody of it is listed. */
-export function HomeLists({ lead, list, helping }: { lead: string | null; list: Pick<JobList, "jobs" | "read">; helping: boolean }) {
+/** What the lists are made from: `lead` is the member whose chat is Manut's, `list` the runtime's jobs as Home read them, and `helping` whether
+ *  the person only helps here: the team is its owner's then, and nobody of it is listed. */
+interface Lists {
+  lead: string | null;
+  list: Pick<JobList, "jobs" | "read">;
+  helping: boolean;
+}
+
+/** Who At work now lists. Who works at this moment is known only of a team that was read, over a connection that holds. */
+const atWork = (team: TeamNow, helping: boolean): TeamRow[] => (helping || team.lost || team.read !== "read" ? [] : team.members.filter((r) => r.status === "working"));
+
+/** The jobs that neither list speaks of, for Recent work under them. */
+export function useRecentWork({ lead, list, helping }: Lists): readonly JobRow[] {
+  const s = useStore();
+  const named = atWork(useTeamNow(lead, list), helping).flatMap((r) => (r.doing && "job" in r.doing ? [r.doing.job] : []));
+  const asks = selectAsks(s);
+  return recentWork(list.jobs, new Set(named), (member) => asksOf(asks, member, s.shops.current).length > 0);
+}
+
+/** Both lists for the workspace shown. */
+export function HomeLists({ lead, list, helping }: Lists) {
   const s = useStore();
   const team = useTeamNow(lead, list);
   const hold = useHeldRow();
   const asks = selectAsks(s);
-  // Who works at this moment is known only of a team that was read, over a connection that holds.
-  const working = helping || team.lost || team.read !== "read" ? [] : team.members.filter((r) => r.status === "working");
+  const working = atWork(team, helping);
   const now = useNow(asks.length + working.length > 0, 5_000);
   const twice = sameNames(team.members);
   const leave = (from: string, open: () => void) => {

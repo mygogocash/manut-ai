@@ -123,7 +123,7 @@ describe("a member's status", () => {
 // chat alone, so who worked in such a chat was called free.
 describe("the turn a member is at (item 382c)", () => {
   const running = (startedAt: number, over: Partial<Chat> = {}) => ({ items: [], turn: { id: `t${startedAt}`, startedAt, status: "" }, lastTurn: null, ...over }) as unknown as Chat;
-  const still = { items: [], turn: null, lastTurn: null } as unknown as Chat;
+  const still = { items: [], turn: null, lastTurn: null, loaded: true } as unknown as Chat;
   const row = (thread: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ thread, title: "", cwd: "", started_at: 1, running: true, needs: false, message_count: 1, ...over });
   const at = (chats: AppState["chats"], threads?: AppState["threads"], member = "nam") => turnOf({ chats, ...(threads ? { threads } : {}) }, member)?.chat ?? null;
 
@@ -144,6 +144,8 @@ describe("the turn a member is at (item 382c)", () => {
     expect(turnOf({ chats: {}, threads: { nam: [row("t0", { running: false }), row("t1")] } }, "nam")).toEqual({ chat: "fold:nam:t1", turn: null });
     // a chat that was read says it itself, and a turn that is known comes before one that is only listed
     expect(at({ "fold:nam:t1": still }, { nam: [row("t1")] })).toBeNull();
+    // one that could not be read says nothing of it, though the store holds it
+    expect(at({ "fold:nam:t1": { ...still, openError: "The computer did not answer" } }, { nam: [row("t1")] })).toBe("fold:nam:t1");
     expect(at({ nam: running(5) }, { nam: [row("t1")] })).toBe("nam");
     expect(at({}, { pim: [row("t1")] })).toBeNull();
   });

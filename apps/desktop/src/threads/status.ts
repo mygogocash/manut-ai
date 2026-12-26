@@ -27,3 +27,12 @@ export function threadStatus(f: ThreadFacts): ThreadStatus {
   if (f.lastOutcome === "done" || f.lastOutcome === "ended") return "done";
   return "idle";
 }
+
+/** Whether a listed chat's turn runs. The chat says so itself once it was read. While it was not, what the store holds of it is empty or old: a
+ *  switch of workspace keeps it without its content, a read that failed marks it as loaded, and a lost connection leaves it stale. What the
+ *  runtime listed (`listed`) says it then. */
+export function turnRuns(chat: { readonly turn: unknown; readonly loaded: boolean; readonly stale?: boolean; readonly openError?: string | null } | undefined, listed: boolean): boolean {
+  if (chat?.turn) return true;
+  const tells = !!chat?.loaded && !chat.stale && typeof chat.openError !== "string";
+  return listed && !tells;
+}

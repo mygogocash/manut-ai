@@ -27,7 +27,7 @@ import { getStore, selectSidebarBots, useStore, viewedShopName } from "../state/
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
 import { rememberHomeFocus } from "./homeFocus";
-import { HomeLists } from "./HomeLists";
+import { HomeLists, useRecentWork } from "./HomeLists";
 import { HomeNews } from "./HomeNews";
 import { homeBot } from "../sidebar/menu";
 import { can } from "../runtime";
@@ -38,7 +38,7 @@ import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
-import { HOME_BOX, recentWork, recipientOf, recipients, startedHere, startersOf, type RecipientKey, type Started } from "./home";
+import { HOME_BOX, recipientOf, recipients, startedHere, startersOf, type RecipientKey, type Started } from "./home";
 import { Icon } from "../ui/icons";
 
 export interface HomeViewProps {
@@ -213,6 +213,7 @@ export function HomePage() {
   const now = useNow(true, 60_000);
   const jobList = useJobList();
   const helped = helpedShop(s.shops);
+  const recent = useRecentWork({ lead: home, list: jobList, helping: !!helped });
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
   // The name is read as it stands, so a name the first-run setup takes shows at once.
   const [hour] = useState(() => new Date().getHours());
@@ -277,7 +278,7 @@ export function HomePage() {
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       lists={s.shops.switching === null && <HomeLists lead={home} list={jobList} helping={!!helped} />}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
-      recent={recentRows(recentWork(jobList.jobs, !!helped), { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
+      recent={recentRows(recent, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => {
         rememberHomeFocus(currentShopId, "home-see-history");
         s.openPage("history");

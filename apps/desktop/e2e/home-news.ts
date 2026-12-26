@@ -33,6 +33,21 @@ export async function openHome(page: Page, lang = "en"): Promise<void> {
   await startDone(page);
 }
 
+/** The app's languages, as `<html lang>` names them once the app is in one. */
+export const LANGS = { en: "en", th: "th", ja: "ja", ko: "ko", zh: "zh-CN" } as const;
+export type Lang = keyof typeof LANGS;
+
+/** Puts the app in `lang` as Settings does, and waits until it is drawn in it. The words of a language are fetched when it is picked, so
+ *  i18n's own `setLang` changes nothing for one that was not picked before, and what is measured after it is English still. */
+export async function inLanguage(page: Page, lang: Lang): Promise<void> {
+  await page.evaluate(async (l) => {
+    const { getStore } = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { setLanguage(l: string): Promise<boolean> } } };
+    await getStore().actions.setLanguage(l);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, lang);
+  await expect(page.locator("html")).toHaveAttribute("lang", LANGS[lang]);
+}
+
 export const say = (page: Page) => page.locator(".nc-say");
 
 /** An ask of each of `bots`, as the runtime tells of one. */
@@ -51,14 +66,14 @@ export async function ask(page: Page, ...bots: string[]): Promise<void> {
 /** Goes over every width from a narrow window's column to the widest, in every language, and gives each line that ends where no reader would end
  *  it: between a face and the name after it, before a mark that closes, or after one that opens. */
 export async function badBreaks(page: Page): Promise<string[]> {
-  return page.evaluate(async () => {
-    const i18n = (await import(/* @vite-ignore */ "/src/i18n/index.ts" as string)) as { LANGS: readonly string[]; setLang(l: string): void };
-    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    const box = document.querySelector<HTMLElement>(".nc-say")!;
-    const wrong = new Set<string>();
-    for (const lang of i18n.LANGS) {
-      i18n.setLang(lang);
-      await frame();
+  const wrong: string[] = [];
+  const said = new Set<string>();
+  for (const lang of Object.keys(LANGS) as Lang[]) {
+    await inLanguage(page, lang);
+    said.add((await say(page).textContent())!);
+    const here = await page.evaluate(() => {
+      const box = document.querySelector<HTMLElement>(".nc-say")!;
+      const bad = new Set<string>();
       const chars: { node: Text; at: number; char: string }[] = [];
       const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
       for (let n = texts.nextNode() as Text | null; n; n = texts.nextNode() as Text | null) for (let i = 0; i < n.data.length; i += 1) if (n.data[i].trim()) chars.push({ node: n, at: i, char: n.data[i] });
@@ -74,18 +89,21 @@ export async function badBreaks(page: Page): Promise<string[]> {
       const around = (i: number) => chars.slice(Math.max(0, i - 8), i + 8).map((c) => c.char).join("");
       for (let width = 280; width <= 700; width += 4) {
         box.style.width = `${width}px`;
-        for (const held of box.querySelectorAll(".nc-held")) if (held.getClientRects().length > 1) wrong.add(`${lang}: a face is parted from ${held.textContent}`);
+        for (const held of box.querySelectorAll(".nc-held")) if (held.getClientRects().length > 1) bad.add(`a face is parted from ${held.textContent}`);
         chars.forEach((c, i) => {
-          if (i > 0 && ".,”。、，」".includes(c.char) && parted(i, i - 1)) wrong.add(`${lang}: a line starts with ${c.char} in ${around(i)}`);
-          if (i + 1 < chars.length && "“「".includes(c.char) && parted(i, i + 1)) wrong.add(`${lang}: a line ends with ${c.char} in ${around(i)}`);
+          if (i > 0 && ".,”。、，」".includes(c.char) && parted(i, i - 1)) bad.add(`a line starts with ${c.char} in ${around(i)}`);
+          if (i + 1 < chars.length && "“「".includes(c.char) && parted(i, i + 1)) bad.add(`a line ends with ${c.char} in ${around(i)}`);
         });
       }
       box.style.width = "";
-    }
-    i18n.setLang("en");
-    await frame();
-    return [...wrong];
-  });
+      return [...bad];
+    });
+    wrong.push(...here.map((what) => `${lang}: ${what}`));
+  }
+  await inLanguage(page, "en");
+  // the sentence was read in each language, and not in one of them five times
+  expect(said.size).toBe(Object.keys(LANGS).length);
+  return wrong;
 }
 
 /** The names, the titles and the counts of the sentence are its ways in, and coming back to Home puts the keyboard on the one that led away. */
