@@ -10,6 +10,8 @@
 // src/lib/bridge.ts), as connected-chat.spec.ts does.
 // A second test starts a conversation from a card: the brief is the first message's words and names the conversation, and the
 // conversation says where its first message came from.
+// The API here reads what the person types as a request for the team first (`POST /v1/chat/jobs`, item 383c3c) and finds none in it. What a
+// card sends is never read so, whoever pressed it: its words are Manut's, not the person's.
 // Shots: MANUT_SHOTS=<dir> -> connected-reach-{read,send,sent-on,start}.png
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -43,7 +45,7 @@ const MADE = "cht-000000002-abc-00000002";
 const STARTED = "cht-000000003-abc-00000003";
 const NOTE_HEAD = "[Manut AI: a note to Manut]";
 
-type Call = { method?: string; path?: string; bearer?: string | null; body?: { thread?: string; text?: string; note?: string; sentOnFrom?: string } | null };
+type Call = { method?: string; path?: string; bearer?: string | null; body?: { thread?: string; text?: string; note?: string; sentOnFrom?: string; press?: string; requestId?: string; words?: string } | null };
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -58,8 +60,8 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** The desktop shell stood in the page, with Northlight Studio's chat on and one conversation in it. The chat answers as apps/api's does: a body
- *  is `{ text }` or `{ thread, text }` with `note` and `sentOnFrom` if it has them and no other key; the words are kept alone, with the
- *  title and that a note went with them, and the note itself is kept nowhere. Buddy answers as the stand-in provider would: a message
+ *  is `{ text }` or `{ thread, text }` with `note`, `sentOnFrom` and `press` if it has them and no other key; the words are kept alone, with
+ *  the title and that a note went with them, and the note itself is kept nowhere. Buddy answers as the stand-in provider would: a message
  *  that comes with the note and asks about rice prices is answered with a read block, one that asks to tell the price list is answered
  *  with a send block, item 97's text of another conversation with what it says, and anything else with a plain line. */
 async function stubShell(page: Page) {
@@ -121,9 +123,15 @@ async function stubShell(page: Page) {
           if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
           if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
           if (key === "GET /v1/routines") return reply(200, { tenant: mali.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+          if (key === "POST /v1/chat/jobs") {
+            const { thread: _thread, ...rest } = body ?? {};
+            if (Object.keys(rest).sort().join() !== "expectedShop,requestId,words" || rest.expectedShop !== mali.id) return reply(400, { error: "invalid_request" });
+            // nothing here asks the team for a job, so every message is Manut's to answer
+            return reply(200, { unclear: "none", costSatang: 2 });
+          }
           if (key === "POST /v1/chat/messages") {
-            // exactly the keys the API takes: `text` always, and `thread`, `note` and `sentOnFrom` when there are any
-            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom"].includes(k))) return reply(400, { error: "invalid_request" });
+            // exactly the keys the API takes: `text` always, and `thread`, `note`, `sentOnFrom` and `press` when there are any
+            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "press"].includes(k))) return reply(400, { error: "invalid_request" });
             const text = String(body.text ?? "").trim();
             let c = threads.find((x) => x.id === body.thread);
             if (body.thread && !c) return reply(404, { error: "thread_not_found" });
@@ -155,9 +163,12 @@ async function stubShell(page: Page) {
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
-/** Every message write the app sent to the API's chat (excludes one-time auto-title requests; the live feed's ticket and the shop's session are reads). */
+/** Every message write the app sent to the API's chat (excludes one-time auto-title requests, and the words it asked about first, which
+ *  `asked` has; the live feed's ticket and the shop's session are reads). */
 const writes = async (page: Page) =>
-  (await calls(page)).filter((c) => c.method !== "GET" && !!c.path?.startsWith("/v1/chat") && c.path !== "/v1/chat/threads/title");
+  (await calls(page)).filter((c) => c.method !== "GET" && !!c.path?.startsWith("/v1/chat") && c.path !== "/v1/chat/threads/title" && c.path !== "/v1/chat/jobs");
+/** The words the app asked the API to read as a request for the team, in order. */
+const asked = async (page: Page) => (await calls(page)).filter((c) => c.path === "/v1/chat/jobs").map((c) => c.body?.words);
 
 test("a read card and a send card over Manut's conversations post nothing before their press, then exactly what they showed, once", async ({ page }) => {
   await stubShell(page);
@@ -173,6 +184,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   await expect(list.getByTestId("reach-chip")).toHaveText(/1\s*Price list for March/);
   await expect(list).toContainText("Manut may reach");
   expect(await writes(page)).toEqual([]);
+  expect(await asked(page)).toEqual([]);
 
   // Buddy, told the list after the owner's words, asks to read it: a card, and nothing more is posted
   await page.getByTestId("composer").fill("What did we say about rice prices?");
@@ -208,6 +220,8 @@ test("a read card and a send card over Manut's conversations post nothing before
   // the asking chat's list still holds the conversation, so the note goes beside item 97's text, apart from it
   expect(sent[1].body?.note?.startsWith(NOTE_HEAD)).toBe(true);
   expect(sent[1].body?.text).not.toContain(NOTE_HEAD);
+  // what the person typed was read as a request first, and what the card sent was not
+  expect(await asked(page)).toEqual(["What did we say about rice prices?"]);
 
   // Buddy asks to send the price list a message: the card shows it whole, and nothing more is posted until Send there
   await page.getByTestId("composer").fill("Tell the price list conversation that rice went up");
@@ -229,6 +243,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   expect(sent[3]).toMatchObject({ bearer: OWNER_MALI, path: "/v1/chat/messages" });
   // the words as the text, and the asking chat's name as its own field, for the API to give the model as the mark: no line of ours is in the text
   expect(sent[3].body).toEqual({ thread: PRICES, text: "Rice is now ฿48 a bag.", sentOnFrom: "What did we say about rice prices?" });
+  expect(await asked(page)).toEqual(["What did we say about rice prices?", "Tell the price list conversation that rice went up"]);
   // nothing reached an approval, and nothing was posted twice
   expect((await calls(page)).filter((c) => c.path?.startsWith("/v1/approvals") && c.method !== "GET")).toEqual([]);
 
@@ -268,6 +283,8 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   await expect.poll(async () => (await writes(page)).length).toBe(2);
   // the brief is the whole text, and the asking chat's name is the field beside it: nothing of ours is in the words, so nothing leaks into the name
   expect((await writes(page))[1].body).toEqual({ text: "Plan the Songkran sale", sentOnFrom: "Can we plan a sale?" });
+  // a brief Manut wrote is no request of the person's: only what they typed was read as one
+  expect(await asked(page)).toEqual(["Can we plan a sale?"]);
 
   // the API names the conversation by the words it was given, and a brief this short is all of them: no start of a mark follows it
   await openHistory(page);
