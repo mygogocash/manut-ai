@@ -2,7 +2,7 @@
 // ended, a subagent's event placed in its fan-out, and a chat read again merged with what it already shows. Split
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
-import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, Msg, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import { UNKEPT_LINE, type Away, type ClarifyAnswers, type EventOf, type ChatOpenResult, type Msg, type ReplyRef, type SubagentState, type TurnUsage } from "../lib/protocol";
 import type { Turn, SubagentRow, MessageItem, GivenItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
 import { addUsage } from "./usage";
@@ -437,6 +437,8 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant" && i.kind !== "given") return true;
+    // a line the chat could not keep is in no read of it, and neither is the message above it
+    if (i.kind === "given" && i.id.startsWith(UNKEPT_LINE)) return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     // On its way out and not handed over yet (`leaving`, item 377): no server row can be its twin either, though the history may hold the
     // same words sent earlier, and a deliberate sign-out must still find it to take it (`drafts.cleared`; CodeRabbit on #1180). Once handed

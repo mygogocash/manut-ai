@@ -6,6 +6,7 @@ import { t as tr, type Lang } from "../i18n";
 import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
+import { UNKEPT_LINE, type SentGiven } from "../lib/protocol";
 import type {
   Away,
   ApprovalChoice,
@@ -42,6 +43,7 @@ import {
   type HelpersRestartItem,
   type ReachAskItem,
   type ShareAskItem,
+  type SystemItem,
   type Turn,
   type Chat,
   type ChatItem,
@@ -171,8 +173,9 @@ export type Action =
   | QueueAction
   /** The runtime did not take the message, or (`unsure`) nobody knows whether it did (the row's `unsure`). */
   | { type: "send.failed"; bot: string; id: string; error: string; unsure?: true }
-  /** chat.send went through: the bot has the message (its "Read" mark). */
-  | { type: "send.ok"; bot: string; id: string; now: number }
+  /** chat.send went through: the bot has the message (its "Read" mark). `given`: a member of the team has the work it asked for, and nobody
+   *  answers it in words (item 383c3c). */
+  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven }
   | { type: "event"; ev: BridgeEvent; now: number }
   | {
       type: "approval.resolved";
@@ -562,6 +565,31 @@ function onMessage(state: AppState, ev: Ev<"message">, now: number): AppState {
   return existed || onlyBlocks ? next : bumpUnread(next, bot);
 }
 
+/** Message `id` came to work that a member of the team has now (item 383c3c). The line that says so goes right under the message, where a read of
+ *  the chat has it, and what else there is to know right under the line; what was typed since stays below both. It does what a turn does for a
+ *  message that is answered in words: the chat no longer waits for one, what it cost is counted, and it is unread in a chat that is not open.
+ *  A chat that does not have the message any more gets nothing of it (its workspace is not the one shown, it was closed), and one that was
+ *  read again meanwhile has both rows by now. */
+function onGiven(state: AppState, bot: string, id: string, { line, note, cost_satang }: SentGiven): AppState {
+  const row = givenRow(line);
+  const { items } = state.chats[bot];
+  const has = (of: string) => items.some((i) => i.id === of);
+  const at = items.findIndex((i) => i.kind === "user" && i.id === id);
+  // The same request sent again after its answer was lost is the same line, which the chat may show already: this message has one of its own.
+  const own = row && has(row.id) ? `${UNKEPT_LINE}${row.job.id}` : line.id;
+  const puts = row !== null && at >= 0 && !has(own);
+  const next = touchChat(state, bot, (c) => {
+    const free = c.pendingTurn === id ? { ...c, pendingTurn: null } : c;
+    const counted = cost_satang !== undefined && row && (puts || has(row.id)) ? { ...free, spent: addUsage(free.spent, { cost_satang }) } : free;
+    if (!puts) return counted;
+    // two clocks: the message has this computer's time and the line the service's, and a line is never older than its message
+    const ts = Math.max(row.ts, items[at].ts);
+    const said: SystemItem[] = note ? [{ kind: "system", id: `${own}-note`, ts, text: note }] : [];
+    return withItems(counted, [...items.slice(0, at + 1), { ...row, id: own, ts, fresh: true }, ...said, ...items.slice(at + 1)]);
+  });
+  return puts ? bumpUnread(next, bot) : next;
+}
+
 /** An ask's revision when it can be changed (item 237n): a whole revision of 1 or more together with words that are text. Anything
  *  else is an ask that offers no Change, so a broken event never shows an editor the runtime would refuse. */
 function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undefined {
@@ -930,8 +958,11 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
         : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
-    case "send.ok":
-      return state.chats[a.bot] ? touchChat(state, a.bot, (c) => markRead(c, a.id, a.now)) : state;
+    case "send.ok": {
+      if (!state.chats[a.bot]) return state;
+      const read = touchChat(state, a.bot, (c) => markRead(c, a.id, a.now));
+      return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
+    }
     case "send.failed":
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
