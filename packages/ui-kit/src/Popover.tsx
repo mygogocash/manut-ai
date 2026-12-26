@@ -51,7 +51,10 @@ export function Popover({ open, onClose, children, align = "right", side: wantSi
       if (el && anchor && !anchor.contains(e.target as Node)) onClose("outside");
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose("escape");
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Consume Escape before it reaches window shortcuts (such as Stop for a running answer).
+      e.preventDefault();
+      onClose("escape");
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);

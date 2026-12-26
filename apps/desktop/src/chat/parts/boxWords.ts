@@ -99,23 +99,26 @@ export function handDraft(key: string, draft: Stashed, shop?: string): boolean {
   return drafted.hand(key, draft, shop);
 }
 
-// The files of a send that did not go, when a switch of workspace took the box that began it (item 361). The leave of a box that a switch
-// made again hands on its unsent files, but not the ones a send has taken, which are the send's (Composer.tsx), so a send that then fails
-// gives them back itself: to the box open for the chat in the workspace the send began in, which opened again meanwhile and found none,
+// The files of a send that did not go, after a switch of workspace took the box that began it (item 361) or when Try again
+// puts a refused message's files back into the box (item 383c4a). The leave of a box that a switch made again hands on its
+// unsent files, but not the ones a send has taken, which are the send's (Composer.tsx), so a send that then fails gives them
+// back itself: to the box open for the chat in the workspace the send began in, which opened again meanwhile and found none,
 // and which takes them as it takes files that are chosen or pasted. With none open, the caller keeps them for the next box to open
 // (app/stash.ts `handLoose`).
-type Returned = (files: readonly File[]) => void;
-const returned = channel<Returned>();
+type ReturnedPayload = { readonly files: readonly File[]; readonly focus: boolean };
+type Returned = (files: readonly File[], focus: boolean) => void;
+const returned = channel<(payload: ReturnedPayload) => void>();
 
 /** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes the files of a send that did not go. */
 export function listenForReturned(key: string, take: Returned, shop: string = draftShop()): () => void {
-  return returned.listen(key, take, shop);
+  return returned.listen(key, ({ files, focus }) => take(files, focus), shop);
 }
 
-/** Hands the files of a send that did not go to the box open for chat `key` in workspace `shop` (the open one when none is named). False
- *  when there is none, and then nothing was taken. */
-export function handReturned(key: string, files: readonly File[], shop?: string): boolean {
-  return returned.hand(key, files, shop);
+/** Hands the files of a send that did not go to the box open for chat `key` in workspace `shop` (the open one when none is named).
+ *  `focus`: true when the box should also take focus (for example, Try again on a files-only refused message). False when there is
+ *  no open box, and then nothing was taken. */
+export function handReturned(key: string, files: readonly File[], shop?: string, focus = false): boolean {
+  return returned.hand(key, { files, focus }, shop);
 }
 
 // The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person

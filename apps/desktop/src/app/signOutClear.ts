@@ -11,6 +11,7 @@
 import { forgetCarried } from "../chat/box/carry";
 import { forgetWaiting } from "../chat/box/later";
 import { forgetReplyDestinations } from "../chat/box/replyDestination";
+import { forgetRetryFiles } from "../chat/parts/retryFiles";
 import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
@@ -53,6 +54,7 @@ export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): 
   store.dispatch({ type: "drafts.cleared" });
   forgetDrafts();
   forgetStash();
+  forgetRetryFiles();
   forgetCarried();
   forgetReplyDestinations();
   resetHeld();

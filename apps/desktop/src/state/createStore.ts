@@ -14,6 +14,7 @@ import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
+import { dropRetryFilesForChat, dropRetryFilesForWorkspace, forgetRetryFiles, keepRetryFiles } from "../chat/parts/retryFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
@@ -686,6 +687,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  with the workspace it was held in, even when that workspace is shown again by the time its files are read (item 375). A switch the
    *  runtime refused shows no other workspace, and counts nothing. */
   let shopSwitches = 0;
+  // Per-bot sequence for `models.options` reads, so a late answer never overwrites a newer read in the same workspace.
+  const modelReq = new Map<string, number>();
+  // Per-chat send sequence: drops older refused retry files once a newer send begins or completes in the same chat.
+  const chatSendSeq = new Map<string, number>();
   const interrupting = new Set<string>();
   // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
   const customTitleThreads = new Set<string>();
@@ -754,10 +759,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // nothing after it (`sendHeld` compares `shopSwitches`), so the same member's held message in the workspace shown now does not wait on it.
     if (a.type === "drafts.cleared" || a.type === "shop.switched") {
       pendingFirstRunRename = null;
-      if (a.type === "shop.switched") shopSwitches += 1;
+      if (a.type === "shop.switched") {
+        shopSwitches += 1;
+        dropRetryFilesForWorkspace();
+      } else {
+        forgetRetryFiles();
+      }
       held.clear();
       chatSnapshotSinceMs.clear();
       for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
+    } else if (a.type === "chat.forget") {
+      dropRetryFilesForChat(a.bot);
+    } else if (a.type === "thread.gone") {
+      dropRetryFilesForChat(threadKey(a.bot, a.thread));
+    } else if (a.type === "local.user") {
+      if (!a.held) chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      dropRetryFilesForChat(a.bot);
+    } else if (a.type === "local.handoff" || a.type === "send.ok") {
+      chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      dropRetryFilesForChat(a.bot);
     }
     const next = reduce(state, a);
     if (next === state) return;
@@ -1051,6 +1071,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // included (runtime/http/host.ts `switchTo`), and the message would name a file that is gone.
       let writeAt: number | null = null;
       const stop = () => ended() || shopLeft(p.shop) !== null || shopSwitches !== p.sw || (writeAt !== null && shopMoves !== writeAt);
+      let seq = (chatSendSeq.get(bot) ?? 0) + 1;
+      chatSendSeq.set(bot, seq);
+      dropRetryFilesForChat(bot);
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
@@ -1085,6 +1108,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
         mine.handed = true;
         dispatch({ type: "local.handoff", bot, id, now: now(), sent: wire });
+        seq = chatSendSeq.get(bot) ?? 0;
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         const sent = await guardedSend({ ...to, text: wire, ...(p.reply_to ? { reply_to: p.reply_to } : {}), queued: true, ...files, ...giving(p.mayGive) });
@@ -1096,7 +1120,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // sends it again by itself (CodeRabbit on #1180). One that failed after a switch is the same (item 375): no failure is said, or listed in
         // Report a problem, of a row the workspace shown now never had.
         if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
-        else dispatch({ type: "send.failed", bot, id, ...wrongWith(e) });
+        else {
+          const wrong = wrongWith(e);
+          dispatch({ type: "send.failed", bot, id, ...wrong });
+          if (
+            p.files?.length &&
+            !wrong.unsure &&
+            !ended() &&
+            shopSwitches === p.sw &&
+            shopLeft(p.shop) === null &&
+            !goneThreads.has(bot) &&
+            (chatSendSeq.get(bot) ?? 0) === seq &&
+            state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)
+          ) {
+            keepRetryFiles(bot, id, p.files, p.shop);
+          }
+        }
       }
     } finally {
       // only its own: a sign-out may have retired this drain's reservation, and the next person's drain may hold the chat now
@@ -1160,14 +1199,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (row) dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
   };
   /** Hands `message`, which row `id` of chat `key` shows already, to the runtime, and marks that row with what became of it. The answer says it
-   *  too (`Refusal`), for a sender who is not in that chat. */
-  const handOver = async (key: string, id: string, message: OpMap["chat.send"]["params"]): Promise<Refusal> => {
+   *  too (`Refusal`), for a sender who is not in that chat. When `files` went with it and the refusal is confirmed (never when `unsure` is
+   *  set), keep them in memory for Try again while the same session, workspace, chat and send remain current. */
+  const handOver = async (key: string, id: string, message: OpMap["chat.send"]["params"], files?: readonly OutFile[], shop?: string): Promise<Refusal> => {
+    const gen = draftGen();
+    const sw = shopSwitches;
+    const atShop = shop ?? draftShop();
+    const seq = chatSendSeq.get(key) ?? 0;
     try {
       sentOk(key, id, await guardedSend(message));
       return null;
     } catch (e) {
       const wrong = wrongWith(e);
       dispatch({ type: "send.failed", bot: key, id, ...wrong });
+      if (
+        files?.length &&
+        !wrong.unsure &&
+        draftGen() === gen &&
+        shopSwitches === sw &&
+        shopLeft(atShop) === null &&
+        !goneThreads.has(key) &&
+        (chatSendSeq.get(key) ?? 0) === seq &&
+        state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id)
+      ) {
+        keepRetryFiles(key, id, files, atShop);
+      }
       return wrong;
     }
   };
@@ -1286,12 +1342,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
-    return handOver(bot, id, { bot, text: sent, ...heldFiles(results) });
+    return handOver(bot, id, { bot, text: sent, ...heldFiles(results) }, files, scope.shop);
   };
   /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
-   *  its title, the send. `look` is its send's (`sendScope`), as attaching took a while, and nothing is awaited from it to the request. */
-  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[], look: () => void): Promise<Refusal> => {
-    look();
+   *  its title, the send. `scope` is its send's (`sendScope`), as attaching took a while, and nothing is awaited from it to the request. */
+  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[], scope: SendScope): Promise<Refusal> => {
+    scope.look();
     const key = threadRoute(bot, thread);
     const id = `local-${++localSeq}`;
     const t = text.trim();
@@ -1300,7 +1356,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
-    return handOver(key, id, { bot, session: thread, text: sent, ...heldFiles(results) });
+    return handOver(key, id, { bot, session: thread, text: sent, ...heldFiles(results) }, files, scope.shop);
   };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
@@ -1393,10 +1449,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadModels = async (bot?: string, quiet = false) => {
     const b = botArg(bot);
     if (!b) return;
+    // Capture workspace state and request sequence before waiting so a late answer or error from another workspace or an older read is dropped.
+    const movesAtSend = shopMoves;
+    const switchesAtSend = shopSwitches;
+    const shopAtSend = state.shops.current;
+    const req = (modelReq.get(b) ?? 0) + 1;
+    modelReq.set(b, req);
+    const stale = () =>
+      modelReq.get(b) !== req || shopChangedSince(movesAtSend, shopAtSend) || shopSwitches !== switchesAtSend || switching !== null;
     try {
-      dispatch({ type: "models", bot: b, options: await bridge.request("models.options", { bot: b }) });
+      const options = await bridge.request("models.options", { bot: b });
+      if (stale()) return;
+      dispatch({ type: "models", bot: b, options });
     } catch (e) {
-      if (!quiet) fail(e);
+      if (!quiet && !stale()) fail(e);
     }
   };
 
@@ -2721,11 +2787,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;
+      const movesAtSend = shopMoves;
+      const switchesAtSend = shopSwitches;
+      const shopAtSend = state.shops.current;
+      const stale = () => shopChangedSince(movesAtSend, shopAtSend) || shopSwitches !== switchesAtSend || switching !== null;
       try {
         const current = await bridge.request("chat.set_model", { bot, ...change });
+        if (stale()) return;
         dispatch({ type: "model.set", bot, current, change });
       } catch (e) {
-        fail(e);
+        if (!stale()) fail(e);
       }
     },
     botReady: (bot, provider) => bridge.request("bots.ready", provider ? { bot, provider } : { bot }),
@@ -2976,7 +3047,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         scope.look();
       }
       let refused: Refusal = null;
-      if (files.length) refused = await sendThreadFiles(bot, thread, first, files, attached, scope.look);
+      if (files.length) refused = await sendThreadFiles(bot, thread, first, files, attached, scope);
       else if (first.trim()) {
         scope.look();
         refused = await actions.threadSend(bot, thread, first, undefined, extra?.mayGive);
@@ -3050,7 +3121,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       // held with its files while the thread's turn runs: they are attached when it goes out (sendHeld)
       if (holdIfBusy(key, id, { text: t, wire: t, files }, { type: "local.user", bot: key, id, text: t, now: now(), files: shown }, undefined, scope.shop)) return;
-      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files, scope), scope.look);
+      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files, scope), scope);
     },
     async threadInterrupt(bot, thread) {
       try {

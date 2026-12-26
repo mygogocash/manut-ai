@@ -47,8 +47,24 @@ describe("Popover", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.mouseDown(screen.getByTestId("outside"));
     expect(onClose).toHaveBeenLastCalledWith("outside");
-    fireEvent.keyDown(document, { key: "Escape" });
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(esc);
     expect(onClose).toHaveBeenLastCalledWith("escape");
+    // closing consumes Escape so outer window shortcuts (such as Stop) do not also act on it
+    expect(esc.defaultPrevented).toBe(true);
+  });
+
+  it("leaves an Escape alone once something inside already handled it", () => {
+    const onClose = vi.fn();
+    render(
+      <Popover open onClose={onClose} label="Menu">
+        <button type="button">Pick</button>
+      </Popover>,
+    );
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    esc.preventDefault();
+    document.dispatchEvent(esc);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("stays drawn, inert and hidden, for the Leave move once closed, then goes", () => {
