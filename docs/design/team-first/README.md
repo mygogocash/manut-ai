@@ -192,8 +192,9 @@ Built and merged on 26 Dec: 381a in #1308 and 381b in #1309.
   gets it, Manut unless changed (`pages/WhoGets.tsx`, `recipients` in `pages/home.ts`). Choosing Kit is what Make did, on
   both of its roads: Kit on the team, or, where the team has no Kit, Kit on this Mac with the coding agent the person
   chose (`MacKit`). Test: connected to a team without Kit, choosing Kit still starts work on this Mac. Two things are not
-  as the canvas draws them. Manut's line says "Ask anything", and the starters carry no faces, because Manut does not hand
-  work out yet; both change with 383c (`docs/decisions/382b-one-box.md`).
+  as the canvas draws them. Manut's line says "Ask anything", and the starters carry no faces, because no service hands
+  work out yet: the switch for it is on nowhere (`docs/turning-on.md`). Both change once it is
+  (`docs/decisions/382b-one-box.md`).
 - **382c. Needs you, then At work now,** under the box. Built on 26 Dec (`pages/HomeLists.tsx`): a row for each of the
   three things that have waited longest, and for each member at work, with what they are doing this moment and Watch.
   Home's own Approve is gone: it took a yes while part of a long reply was still out of sight, in a box that scrolled. A
@@ -232,16 +233,19 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   the words could not be told to be one job, Manut asks for what is missing, and the owner's answer is read together
   with what they had asked for (383c2). Each request is a chat of its own, kept in Recents. A workspace kept 50 of those
   and was refused the next new one, which a chat for every request soon fills, so 383c1 raised it to 500, with at most
-  50,000 messages in all of them together (`MAX_THREADS` and `MAX_TASK_MESSAGES` in `chat-store.ts`). Manut's one long
-  chat is counted apart, in at most ten parts (`MAX_COMPANION_SEGMENTS`). The window draws the line (383c3a): who was asked,
-  and under it how the work stands now, with one way on and Stop while it goes. The chat keeps only which job it is and whom
-  it went to; how it stands is read from the team's jobs, so a chat opened a week later says how it ended. An answer of
-  Manut's that comes late is shown only where it was asked, and a message whose answer was lost says that nobody knows
-  whether it came, never that it did not go (383c3b), which a message that can start work needs first. What a person types
-  to Manut in the window, on Home or in a chat, is then read as a request before it is answered (383c3c): the line comes
-  under their words when a member has the work, the words go on to Manut when they ask for none, and they stay with the
-  reason when nobody could start. Before each request opens in a chat of its own, such a chat gets what Manut's main chat
-  has: a file with a message, the menu that picks the AI, and the character he talks as (383c4a).
+  50,000 messages in all of them together (`MAX_THREADS` and `MAX_TASK_MESSAGES` in `chat-store.ts`). Twenty requests a
+  day fill 500 in 25 days. More than that needs an item of its own: the list read in pages, and each chat a record of
+  its own. The one long chat with Manut that the phone and the web app have is counted apart, in at most ten parts
+  (`MAX_COMPANION_SEGMENTS`). The window draws the line (383c3a): who was asked, and under it how the work stands now,
+  with one way on and Stop while it goes. The chat keeps only which job it is and whom it went to; how it stands is read
+  from the team's jobs, so a chat opened a week later says how it ended. An answer of Manut's that comes late is shown
+  only where it was asked, and a message whose answer was lost says that nobody knows whether it came, never that it did
+  not go (383c3b), which a message that can start work needs first. What a person types to Manut in the window, on Home
+  or in a chat, is then read as a request before it is answered (383c3c): the line comes under their words when a member
+  has the work, the words go on to Manut when they ask for none, and they stay with the reason when nobody could start.
+  A chat of Manut's own has what his main chat has: a file with a message, the menu that picks the AI, and the character
+  he talks as (383c4a). So each thing asked of him on Home opens one, whose row in Recents is lit while it is open
+  (383c4b). His main chat stays under his name in the side menu.
 - **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a

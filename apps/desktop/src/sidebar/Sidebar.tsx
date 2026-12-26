@@ -315,6 +315,7 @@ export function Sidebar() {
     place,
     ts: r.ts,
     rowKey: threadRowKey(r.bot, r.thread),
+    current: s.ui.view === "chat" && s.selectedBot === r.bot && s.ui.thread === r.thread,
     working: r.working,
     needs: r.needs,
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,

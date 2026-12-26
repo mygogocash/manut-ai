@@ -7,13 +7,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, getDraft, setDraft } from "../app/drafts";
 import { setLang, t } from "../i18n";
-import type { Bot } from "../lib/protocol";
-import { keysChanged, setAiChoice, type Provider } from "../runtime/ownKey";
+import type { AgentBox, Bot } from "../lib/protocol";
+import type { BuddyMind } from "../runtime/mock/buddy";
+import { ChoosingBuddy, KeyBuddy, keysChanged, lastRoute, routeScope, setAiChoice, type OwnKeyHost, type Provider } from "../runtime/ownKey";
 import type { AgentInfo } from "../sessions/agents";
 import { getStore } from "../state/store";
 import * as runtime from "../runtime";
 import { threadKey } from "../threads/types";
 import { resolveRouteStatus } from "../runtime/providerRoute";
+import type { AskRoute } from "../pages/home";
 import { Composer } from "./parts/Composer";
 import { RouteStatusBar, RouteStatusView, SLOW_CHECK_MS, type RouteProbeHost } from "./RouteStatusBar";
 
@@ -336,6 +338,26 @@ describe("the line stands only while it has something to say (item 382d)", () =>
     expect(btn("route-act-setup-ai")?.textContent).toBe("Change route");
     await draw(null);
     expectQuiet("Practice sample");
+  });
+
+  it("on Home, says that who answers has changed only where the words go to a chat that has had an answer, not of one not made yet (item 383c4b)", async () => {
+    // Manut's main chat was answered through the person's own key, and Settings says the sample now
+    const nobody = { who: () => ({ model: "", provider: "" }), onWho: () => () => {}, onBox: () => () => {}, ready: async () => {}, close: () => {}, closeAll: () => {}, box: () => ({}) as AgentBox } as unknown as BuddyMind;
+    const keyed = { ownKeyStatus: async () => ({ openai: true, anthropic: false }), ownKeyChat: async () => 1, ownKeyStop: async () => {} } as unknown as OwnKeyHost;
+    const mind = new ChoosingBuddy(nobody, new KeyBuddy(() => keyed), { choice: () => ({ runtime: "own", provider: "openai" }), keys: async () => ({ openai: true, anthropic: false }), hosted: async () => false });
+    mind.send({ key: "buddy", text: "hi", before: [], prompt: "", routeScope: routeScope("ws-1", "buddy") }, { step: () => {}, say: () => {}, ask: () => {}, question: () => {}, withdrawn: () => {}, end: () => {} });
+    await vi.waitFor(() => expect(lastRoute(routeScope("ws-1", "buddy"))).toBe("openai"));
+    setAiChoice({ runtime: "sample", provider: "openai" });
+    const onHome = (homeRoute: AskRoute) => act(async () => root.render(<RouteStatusBar chatKey="home" bot={BUDDY_BOT} homeRoute={homeRoute} />));
+    try {
+      await onHome({ to: "main", bot: "buddy" });
+      expect(text("route-detail")).toBe("Responder changed from OpenAI (your key) to Practice sample. Review before sending.");
+      await onHome({ to: "thread", bot: "buddy" });
+      expectQuiet("Practice sample");
+    } finally {
+      // it forgets who answered, which every other test's chats start without
+      mind.closeAll();
+    }
   });
 
   it("says nothing of a check that is over in a moment, so a chat that opens does not make the box jump", async () => {

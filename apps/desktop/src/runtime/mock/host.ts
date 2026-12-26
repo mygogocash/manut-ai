@@ -2135,6 +2135,8 @@ export class MockHost {
         const title = p.title?.trim() ?? "";
         this.folders.set(thread, { bot: b.name, cwd: p.cwd ?? "", open: true, stored: thread, thread: true, title, ...(title ? { titleCustom: true } : {}), titleGen: 0, started: this.now(), archived: false, key: ownKey });
         this.threadHistory.set(thread, []);
+        // a chat of Manut's own goes on with the AI picked in his main chat (item 383c4b); no other member answers through an agent here
+        if (b.name === "buddy") this.mind.begin?.(turnKey(b.name, thread), b.name);
         this.soon(() => this.broadcast({ event: "thread.added", bot: b.name, thread, title }));
       }
       const f = this.folders.get(thread)!;

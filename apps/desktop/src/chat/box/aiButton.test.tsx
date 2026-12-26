@@ -436,13 +436,15 @@ describe("a level that was not taken is said in the box (item 382d)", () => {
 });
 
 describe("what a chat's box says was picked", () => {
-  it("gives a chat Home has not made yet its own picks and none of the main chat's", () => {
+  it("gives a chat Home has not made yet the AI picked for Manut, and not what his main chat happens to run (item 383c4b)", () => {
     const main: AgentBox = { ...BOX, model: "opus", effort: "high", effortPicked: true };
-    expect(says(newChatBox(main, {}), AUTO)).toBe("Any AI");
-    expect(newChatBox(main, {}).effortPicked).toBe(false);
-    expect(newChatBox(main, { effort: "low" })).toMatchObject({ effort: "low", effortPicked: true });
-    // an effort the agent no longer lists is no pick
-    expect(newChatBox(main, { effort: "gone" })).toMatchObject({ effort: "", effortPicked: false });
-    expect(boxLabel(newChatBox(main, {}))).toBe("Claude Code");
+    expect(says(newChatBox(main, undefined), AUTO)).toBe("Opus 5.5");
+    expect(newChatBox(main, undefined)).toMatchObject({ effort: "high", effortPicked: true });
+    const running: AgentBox = { ...BOX, running: "Opus 5.5", effort: "high" };
+    expect(says(newChatBox(running, undefined), AUTO)).toBe("Any AI");
+    expect(newChatBox(running, undefined).effort).toBe("");
+    expect(boxLabel(newChatBox(running, undefined))).toBe("Claude Code");
+    // the one model a key answers with is on without anyone choosing it, in a new chat as in the main one
+    expect(says(newChatBox(KEY, undefined), AUTO)).toBe(says(KEY, AUTO));
   });
 });

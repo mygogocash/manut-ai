@@ -240,6 +240,18 @@ describe("the choosing Buddy", () => {
     if (routeKind === "own_key" && picked !== null) expect(chooser.box("buddy").agent).toBe(state === "other" ? "anthropic" : "openai");
   });
 
+  it("has a chat of its own start with what was picked for Manut's agent, whichever road answers now (item 383c4b)", async () => {
+    for (const runtime of ["own", "sample", "agent"] as const) {
+      const began: string[][] = [];
+      const agent: BuddyMind = { ...agentMind(true), begin: (key, like) => void began.push([key, like]) };
+      const buddy = new ChoosingBuddy(agent, new KeyBuddy(() => shell([])), roads({ runtime, provider: "openai" }, { openai: true, anthropic: false }), null, new SampleBuddy());
+      await buddy.pick();
+      expect(buddy.who().provider, runtime).toBe(runtime === "own" ? "openai" : runtime === "sample" ? "sample" : "claude");
+      buddy.begin("buddy\u0000t1", "buddy");
+      expect(began, runtime).toEqual([["buddy\u0000t1", "buddy"]]);
+    }
+  });
+
   it("keeps only the latest 50 sent routes, isolated by workspace and conversation", async () => {
     const buddy = new ChoosingBuddy(agentMind(false), new KeyBuddy(() => shell([])), roads({ runtime: "sample", provider: "openai" }), null, new SampleBuddy());
     for (let i = 0; i <= MAX_TRACKED_SCOPES; i++) {

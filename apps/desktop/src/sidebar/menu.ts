@@ -9,7 +9,8 @@
 // Which row is lit: Home marks New chat, the lead's own chat marks Manut (it is Manut's place: its first-week questions and
 // its updates arrive there) or the character Manut talks as there, any other member's main chat and their page on My team
 // mark that member, My team itself marks its heading, the Code page and its places mark Code, Library marks its own row, and
-// More's pages mark More. A thread, a job, History and Settings mark none.
+// More's pages mark More. A chat of its own marks its row among the chats (Sidebar.tsx) and none of these. A job, History and
+// Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
@@ -53,7 +54,7 @@ export function moreEntries(helper: boolean): MoreEntry[] {
 /** Whose row a member's is: Manut's for the lead, else their own. */
 const rowOf = (member: string, lead: string | null): TeamSideRow => (member === lead ? "manut" : `member:${member}`);
 
-/** The row lit (`aria-current="page"`) for what the main column shows, or null when none is. `lead` is the member Manut's row
+/** The row lit (`aria-current="page"`) for what the main column shows, or null when none of these is. `lead` is the member Manut's row
  *  opens (`homeBot`). `open` is what the view alone does not say: the member whose page My team has open (pages/memberShown.ts), and the
  *  character Manut talks as in the lead's chat. */
 export function currentRow(
@@ -66,8 +67,8 @@ export function currentRow(
     case "home":
       return "new";
     case "chat":
-      // A thread is a conversation, not a place in the menu. Before any member is open the app is still starting,
-      // and it starts on Home.
+      // A chat of its own is lit among the chats, as a conversation and not a place in the menu. Before any member is open the app
+      // is still starting, and it starts on Home.
       if (ui.thread) return null;
       if (selectedBot === null) return "new";
       return selectedBot === lead && open.character ? `character:${open.character}` : rowOf(selectedBot, lead);
