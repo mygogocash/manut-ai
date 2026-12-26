@@ -245,6 +245,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       bot: st.selectedBot,
       bots: st.bots.map((b) => b.name),
       view,
+      thread: st.ui.thread,
       session: st.ui.session,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,
@@ -266,9 +267,9 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     },
     (atFloor = Math.max(Date.now(), atFloor + 1)),
   );
-  // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
+  // no bot list (the bridge is not up): keep the bot, own chat, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
-    const { bot, panelOpen, panelTab, runsFull, runId } = previous;
+    const { bot, thread, panelOpen, panelTab, runsFull, runId } = previous;
     // With no team to filter by, `buildResume` has left every member's words out (its `keep`), and `otherDrafts` does not write the open
     // workspace's, so what the last snapshot kept for this workspace is the only copy to write. It kept them under `drafts` when it was
     // written with this workspace open, or with none known (what is filed under none goes to the first workspace shown), and in its box
@@ -293,6 +294,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     return {
       ...snap,
       bot,
+      ...(snap.view === "chat" && bot && thread ? { thread } : {}),
       panelOpen,
       panelTab,
       runsFull,

@@ -416,4 +416,20 @@ it("resolves the place behind the Settings window in snapshot() for a live sessi
 
   // A transient page stored in `under` takes precedence over `back` (matching App.tsx) and collapses to chat.
   expect(boot.snapshot(withUi({ view: "settings", back: "home", under: "updates", session: null }))).toMatchObject({ view: "chat", session: null });
+
+  // Item 383c4e: a chat of its own is saved in snapshot(), including behind Settings, and stays out of Home.
+  expect(boot.snapshot(withUi({ view: "chat", thread: "cht-42", session: null }))).toMatchObject({ view: "chat", thread: "cht-42" });
+  expect(boot.snapshot(withUi({ view: "settings", back: "chat", under: "chat", thread: "cht-42", session: null }))).toMatchObject({ view: "chat", thread: "cht-42" });
+  expect(boot.snapshot(withUi({ view: "home", thread: "cht-42", session: null })).thread).toBeUndefined();
+});
+
+it("keeps the saved own chat while the team list is empty at boot (item 383c4e)", async () => {
+  values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "a" }, "shop-a"), thread: "cht-99" }));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ bot: "kami", view: "chat", thread: "cht-99" });
 });

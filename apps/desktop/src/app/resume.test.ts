@@ -639,3 +639,39 @@ describe("a job's lanes (Ask several agents, item 102a)", () => {
     expect(Object.getPrototypeOf(snap!.unsent)).toBe(Object.prototype);
   });
 });
+
+describe("a chat of its own across a restart (item 383c4e)", () => {
+  it("round-trips the open thread id on chat view, drops it on Home/session/missing bot/invalid values, and preserves own-chat drafts", () => {
+    const snap = buildResume(
+      input({
+        thread: "cht-123",
+        drafts: { kami: "main draft", "fold:kami:cht-123": "own chat draft", "fold:gone:cht-9": "drop me" },
+      }),
+      T,
+    );
+    expect(snap.thread).toBe("cht-123");
+    expect(snap.drafts).toEqual({ kami: "main draft", "fold:kami:cht-123": "own chat draft" });
+    expect(parseResume(JSON.stringify(snap))).toEqual(snap);
+
+    // Older snapshots with no thread field parse cleanly with thread undefined.
+    const { thread: _old, ...older } = snap;
+    const parsedOld = parseResume(JSON.stringify(older))!;
+    expect(parsedOld.thread).toBeUndefined();
+    expect("thread" in parsedOld).toBe(false);
+
+    // Non-chat views, missing bot, or malformed thread values omit thread.
+    expect(buildResume(input({ view: "home", thread: "cht-123" }), T).thread).toBeUndefined();
+    expect(buildResume(input({ view: "session", session: "s1", thread: "cht-123" }), T).thread).toBeUndefined();
+    expect(buildResume(input({ bot: null, thread: "cht-123" }), T).thread).toBeUndefined();
+    for (const bad of ["", "a\nb", "x".repeat(201), "__proto__", 7]) {
+      expect(parseResume(JSON.stringify({ ...snap, thread: bad }))?.thread, String(bad)).toBeUndefined();
+    }
+
+    // forBots keeps thread and own-chat drafts when the bot exists, and drops both when the bot is gone.
+    expect(forBots(snap, ["kami", "friren"])).toMatchObject({ bot: "kami", thread: "cht-123", drafts: { kami: "main draft", "fold:kami:cht-123": "own chat draft" } });
+    const gone = forBots(snap, ["friren"]);
+    expect(gone.bot).toBeNull();
+    expect(gone.thread).toBeUndefined();
+    expect(gone.drafts).toEqual({});
+  });
+});
