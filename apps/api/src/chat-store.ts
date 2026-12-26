@@ -15,7 +15,8 @@
 ///   MESSAGES_PER_HOUR times.
 /// - `chat-job-hour:<tenant>`: which presses of the last hour were let through to be read as a job (chat-jobs.ts, item 383a),
 ///   each by its id and its time, at most JOB_READS_PER_HOUR of them, and how one that started no job ended (item 383b), in codes
-///   (`JobEnd`), so a second delivery of it is told the same. Nothing of the words or of a customer is kept there.
+///   (`JobEnd`), so a second delivery of it is told the same, and Manut is told why when the words then come as a message (item
+///   383c2). Nothing of the words or of a customer is kept there.
 /// - `chat-job-line:<tenant>:<task>`: for each job a press started, where in the chat its line is (`JobLine`; item 383c1, below).
 ///
 /// Full is refused, never trimmed. A shop with MAX_THREADS threads is refused a new one (409 `threads_full`), a thread that
@@ -56,6 +57,12 @@
 /// language, the model reads a mark after the request instead (@manut/agent-prompts, `jobMark`), and a search finds nothing in it.
 /// It is written once for each job (`keepJob`), by the record that says where: a press delivered again, however late and after
 /// however many losses, is given the same two messages, and one whose chat the owner removed since is never written again.
+///
+/// A message the app started nothing for (item 383c2, docs/decisions/383c2-when-nothing-started.md). The words of a press that
+/// started no job then come as a message, which names the press: `admit` looks up how it ended, for the model to be told, and an
+/// owner's message with a reason the owner can do something about keeps it (`unstarted`), in codes. The model is told of it again in
+/// later turns, and the next request in that chat may go on from it: `admitJobRead` hands the owner's words of such messages back
+/// (`requestSoFar`), so an answer to Manut's question is read with what was asked for.
 ///
 /// Pins and Seen (item 343, docs/decisions/343-attach-pins-seen.md). A task thread may carry `pinned: true`, which the owner
 /// sets and clears (`/chat/pin`), so a chat pinned on one device is pinned on every device the owner signs in on; a companion
@@ -118,6 +125,8 @@ export const MAX_TEXT_CHARS = 8_000;
 export const MAX_ANSWER_CHARS = 32_000;
 /// The messages `admit` hands back for the model's context, the newest. The prompt keeps as many of them as its limit allows.
 const HISTORY_READ = 100;
+/// The most of the owner's earlier messages that a request is read together with (item 383c2): one asked for and two answers.
+export const MAX_BEFORE = 3;
 /// A page of a thread's messages: the default and the most.
 const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
@@ -208,6 +217,8 @@ type MessageRecord = {
   seenAt?: number;
   /// A message of Buddy's that has no words and says the request before it was given to the team as a job (item 383c1).
   job?: KeptJob;
+  /// An owner's message only: the app read it as a request for the team and started nothing for it, and why (item 383c2).
+  unstarted?: Unstarted;
 };
 /// The job a request was given to the team as: its kind and whose it is, in the API's codes, and its task.
 export type KeptJob = { kind: string; member: string; taskId: string };
@@ -229,15 +240,18 @@ export type MessageView = {
   file?: { name: string; chars: number } | KeptMediaFile;
   seenAt?: string;
   job?: KeptJob;
+  unstarted?: Unstarted;
 };
 /// A message as the tenant export carries it: as it is read back, but with a text file's words. A picture or a PDF is its
 /// name and measure, as it is read back, since nothing more of it was kept.
 type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
-/// How a press of Send that was read as a job ended when it started none (item 383b): why it could not be told, with how many
-/// customers there were to choose from, or the refusal, with the status it was answered with, the switch it named and the job it
-/// was for.
-export type JobEnd = { unclear: string; found?: number } | { error: string; status: number; feature?: string; kind?: string };
+/// Why no job could be told from what the owner wrote, with how many customers there were to choose from, and whether the words
+/// went on with the request before them (item 383c2, `requestSoFar`).
+export type Unstarted = { unclear: string; found?: number; before?: true };
+/// How a press of Send that was read as a job ended when it started none (item 383b): why it could not be told, or the refusal, with
+/// the status it was answered with, the switch it named and the job it was for.
+export type JobEnd = Unstarted | { error: string; status: number; feature?: string; kind?: string };
 type JobPress = { id: string; at: number; end?: JobEnd };
 
 const enc = encodeURIComponent;
@@ -287,7 +301,8 @@ function messageView(message: MessageRecord): MessageView {
     ...(message.noted === true ? { noted: true as const } : {}),
     ...(message.file !== undefined ? { file: fileView(message.file) } : {}),
     ...(message.seenAt !== undefined ? { seenAt: iso(message.seenAt) } : {}),
-    ...(message.job !== undefined ? { job: message.job } : {}) };
+    ...(message.job !== undefined ? { job: message.job } : {}),
+    ...(message.unstarted !== undefined ? { unstarted: message.unstarted } : {}) };
 }
 
 /// A kept file as a message read back names it: a text file by its name and length, a picture or a PDF by all that was kept.
@@ -404,6 +419,11 @@ function hourOf(kv: SyncKvStorage, tenant: string, nowMs: number): number[] {
   return (kv.get<number[]>(keys.hour(tenant)) ?? []).filter((at) => at > nowMs - HOUR_MS);
 }
 
+/// The shop's presses still inside the hour before `nowMs`, oldest first, each with how it ended when it started no job.
+function jobHourOf(kv: SyncKvStorage, tenant: string, nowMs: number): JobPress[] {
+  return (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
+}
+
 /// The newest `count` messages of a thread, oldest first.
 function lastMessages(kv: SyncKvStorage, tenant: string, id: string, count: number): MessageRecord[] {
   return [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), reverse: true, limit: count })]
@@ -456,17 +476,17 @@ function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean)
   return { thread: named, companion: false, previous: null };
 }
 
-/// The newest HISTORY_READ messages for the model, oldest first: the thread's own, and, for a companion segment with fewer,
+/// The newest `count` messages before the next exchange, oldest first: the thread's own, and, for a companion segment with fewer,
 /// the rest from the segments it continues, walked back one at a time until the read is full or the chain ends. A segment
 /// rolled over by its file cap holds as few as 20 messages, so one segment back is not always enough. A new segment's
 /// history is its predecessor's, and the predecessors before that when the predecessor is short.
-function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], target: Exclude<Target, { refused: Answer }>):
-  MessageRecord[] {
+function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], target: Exclude<Target, { refused: Answer }>,
+  count: number): MessageRecord[] {
   let at: ThreadRecord | null = target.thread ?? target.previous;
   const messages: MessageRecord[] = [];
   // The chain is at most MAX_COMPANION_SEGMENTS long; the guard keeps a corrupt `continues` loop from spinning.
-  for (let hops = 0; at && messages.length < HISTORY_READ && hops <= MAX_COMPANION_SEGMENTS; hops += 1) {
-    messages.unshift(...lastMessages(kv, tenant, at.id, HISTORY_READ - messages.length));
+  for (let hops = 0; at && messages.length < count && hops <= MAX_COMPANION_SEGMENTS; hops += 1) {
+    messages.unshift(...lastMessages(kv, tenant, at.id, count - messages.length));
     const next: string | undefined = at.continues;
     at = next === undefined ? null : threads.find((one) => one.id === next) ?? null;
   }
@@ -540,10 +560,12 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       return json(searchChat(storage.kv, tenant, foldQuery(body.q), limit, Date.now));
     }
     case "/chat/admit": {
-      if (!isTime(body.nowMs) || (body.withFile !== undefined && body.withFile !== true)) return json({ error: "invalid_request" }, 400);
-      const nowMs = body.nowMs;
+      const { nowMs, press } = body;
+      if (!isTime(nowMs) || (body.withFile !== undefined && body.withFile !== true) || (press !== undefined && !isRequestKey(press))) {
+        return json({ error: "invalid_request" }, 400);
+      }
       const withFile = body.withFile === true;
-      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile));
+      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile, press));
       break;
     }
     case "/chat/jobs/admit": {
@@ -694,18 +716,37 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
 /// comes back with its message, so the model reads it again in every later turn the budget holds.
 /// A message to the companion (`COMPANION`, or any segment's id) is let through when the live segment has room or another
 /// segment may be made (`targetOf`); nothing is made here, since the commit decides again.
-function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean): Answer {
+/// A message whose words were read as a request first names the `press` they were read for, and why it started no job comes back too
+/// (`unstarted`, item 383c2). Nothing does for a press the hour does not hold, or one that ended any other way.
+function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean, press: string | undefined): Answer {
   const threads = readThreads(kv, tenant);
   const target = targetOf(threads, id, withFile);
   if ("refused" in target) return target.refused;
   const hour = hourOf(kv, tenant, nowMs);
   if (hour.length >= MESSAGES_PER_HOUR) return hourFull(hour[0]!, nowMs, MESSAGES_PER_HOUR);
   kv.put(keys.hour(tenant), [...hour, nowMs]);
-  const history = historyOf(kv, tenant, threads, target);
+  const history = historyOf(kv, tenant, threads, target, HISTORY_READ);
+  const end = press === undefined ? undefined : jobHourOf(kv, tenant, nowMs).find((one) => one.id === press)?.end;
   return { status: 200, body: { history: history.map((message) => ({ from: message.from, text: message.text,
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.file !== undefined ? { file: message.file } : {}),
-    ...(message.job !== undefined ? { job: { kind: message.job.kind, member: message.job.member } } : {}) })) } };
+    ...(message.job !== undefined ? { job: { kind: message.job.kind, member: message.job.member } } : {}),
+    ...(message.unstarted !== undefined ? { unstarted: message.unstarted } : {}) })),
+    ...(end && "unclear" in end ? { unstarted: end } : {}) } };
+}
+
+/// What the owner has asked for so far at the end of a chat, when the app read it and started nothing for it: their words, oldest
+/// first (item 383c2). It starts at the newest message, goes back while each message is itself one that went on from the one before
+/// (`before`), and holds MAX_BEFORE at most, so a request of its own begins again, and one that was given to the team, or a message
+/// that asked for nothing, ends it.
+function requestSoFar(messages: MessageRecord[]): string[] {
+  const words: string[] = [];
+  for (const { text, unstarted } of messages.filter((one) => one.from === "owner").reverse()) {
+    if (!unstarted) break;
+    words.unshift(text);
+    if (!unstarted.before) break;
+  }
+  return words;
 }
 
 /// Whether one more press of Send may be read as a job, which is then counted in the hour. A press is counted once: its second
@@ -715,18 +756,24 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
 /// refused here with what is wrong with its chat, and is not counted. One the hour knows may be the second delivery of a press that
 /// is still being read, so it is never told that nothing was done: `sentBefore`, and the route then says what is known of it. That is
 /// also all there is to say of a press whose task was made (`made`), since its words were read once and are not read again.
+/// With one that may be read comes what the owner asked for just before it in that chat and nothing was started for (`before`,
+/// `requestSoFar`), since the new words may go on with it.
 function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: string; thread: string | null; made: boolean }, nowMs: number): Answer {
   const { requestId, thread, made } = press;
-  const hour = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
+  const hour = jobHourOf(kv, tenant, nowMs);
   const known = hour.find((one) => one.id === requestId);
   if (known?.end) return { status: 200, body: { counted: false, end: known.end } };
-  const target = made ? null : targetOf(readThreads(kv, tenant), thread, false);
+  const threads = readThreads(kv, tenant);
+  const target = made ? null : targetOf(threads, thread, false);
   if (target === null || (known && "refused" in target)) return { status: 200, body: { counted: false, sentBefore: true } };
   if ("refused" in target) return target.refused;
-  if (known) return { status: 200, body: { counted: false } };
-  if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
-  kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
-  return { status: 200, body: { counted: true } };
+  if (!known) {
+    if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
+    kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
+  }
+  // Each of the owner's messages has Manut's answer after it.
+  const before = requestSoFar(historyOf(kv, tenant, threads, target, 2 * MAX_BEFORE));
+  return { status: 200, body: { counted: !known, ...(before.length > 0 ? { before } : {}) } };
 }
 
 /// Keeps how a press ended, once: the first end stands. A press the hour has let go of, or whose workspace was wiped since, is
@@ -782,10 +829,10 @@ function jobEndOf(value: unknown): JobEnd | null {
   const only = (...names: string[]) => Object.keys(value).every((key) => names.includes(key));
   const code = (one: unknown): one is string => typeof one === "string" && END_CODE.test(one);
   if (value.unclear !== undefined) {
-    const { unclear, found } = value;
-    if (!only("unclear", "found") || !code(unclear)) return null;
-    if (found === undefined) return { unclear };
-    return typeof found === "number" && Number.isSafeInteger(found) && found >= 0 ? { unclear, found } : null;
+    const { unclear, found, before } = value;
+    if (!only("unclear", "found", "before") || !code(unclear) || (before !== undefined && before !== true)) return null;
+    if (found !== undefined && !isWhole(found, 0, Number.MAX_SAFE_INTEGER)) return null;
+    return { unclear, ...(found !== undefined ? { found } : {}), ...(before ? { before } : {}) };
   }
   const { error, status, feature, kind } = value;
   if (!only("error", "status", "feature", "kind") || !code(error)) return null;
@@ -813,6 +860,8 @@ type Exchange = {
   stopReason?: string;
   /// The job the owner's words were given to the team as, in place of an answer (item 383c1).
   job?: KeptJob;
+  /// Why the app started nothing for the owner's words, when it read them first (item 383c2).
+  unstarted?: Unstarted;
   nowMs: number;
 };
 
@@ -823,10 +872,13 @@ const isOwnerText = (text: unknown): text is string =>
 /// The exchange a commit keeps, checked: the owner's words (1 to MAX_TEXT_CHARS characters), the title of the conversation
 /// they were sent on from if they were (`isSentOnFrom`), whether the message went with a note (only `true`, never the note),
 /// Buddy's words (empty for a refusal that said nothing, up to MAX_ANSWER_CHARS), the stop reason as a code, and the two
-/// times, a file if the owner attached one (`isKeptFile`), and when the admit let the message through (`seenAtMs`, between the
-/// two times). Null for anything else.
+/// times, a file if the owner attached one (`isKeptFile`), when the admit let the message through (`seenAtMs`, between the two
+/// times), and why the app started nothing for the words if it read them first (`unstarted`, a press's end that is no refusal).
+/// Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
   const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, nowMs } = body;
+  const unstarted = body.unstarted === undefined ? undefined : jobEndOf(body.unstarted);
+  if (unstarted === null || (unstarted && !("unclear" in unstarted))) return null;
   if (!isOwnerText(owner)) return null;
   if (sentOnFrom !== undefined && !isSentOnFrom(sentOnFrom)) return null;
   if (noted !== undefined && noted !== true) return null;
@@ -837,7 +889,7 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
     ...(file !== undefined ? { file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } } : {}), sentAtMs,
-    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, nowMs };
+    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, ...(unstarted ? { unstarted } : {}), nowMs };
 }
 
 /// Keeps one exchange: the owner's message and Buddy's answer, in the thread named or a new one, with the thread's record
@@ -857,7 +909,8 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   };
   const mine: MessageRecord = { id: `m${thread.next}`, from: "owner", text: kept.owner, at: kept.sentAtMs,
     ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}),
-    ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}) };
+    ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}),
+    ...(kept.unstarted ? { unstarted: kept.unstarted } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
     ...(kept.stopReason !== undefined ? { stopReason: kept.stopReason } : {}), ...(kept.job ? { job: kept.job } : {}) };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
