@@ -22,8 +22,8 @@ const ready = (over: Partial<Extract<MadeState, { kind: "ready" }>> = {}): MadeS
 function draw(over: Partial<MadeViewProps> & { practice?: boolean }): string {
   const noop = () => {};
   return renderToString(
-    <MadeView state={ready()} chip="all" open={null} nowMs={NOW} copied={false} note={null} canShare nameOf={(b) => b.toUpperCase()}
-      onChip={noop} onOpen={noop} onRetry={noop} onMore={noop} onChat={noop} onCopy={noop} onShare={noop} onAsk={noop} {...over} />,
+    <MadeView state={ready()} chip="all" who={null} team={["pim", "ton"]} open={null} nowMs={NOW} copied={false} note={null} canShare nameOf={(b) => b.toUpperCase()}
+      onChip={noop} onWho={noop} onShowAll={noop} onOpen={noop} onRetry={noop} onMore={noop} onChat={noop} onCopy={noop} onShare={noop} onAsk={noop} {...over} />,
   );
 }
 const count = (html: string, id: string) => html.split(`data-testid="${id}"`).length - 1;
@@ -104,6 +104,54 @@ describe("the filter chips", () => {
     const html = draw({ chip: "file" });
     expect(words(html)).toContain("Nothing in Files yet.");
     expect(count(html, "made-showall")).toBe(1);
+  });
+});
+
+describe("the people who made it (item 381b)", () => {
+  const names = (html: string) => [...html.matchAll(/data-testid="made-person" data-who="([^"]*)"/g)].map((m) => m[1]);
+
+  it("are a radio group of their own above the kinds, Everyone first, each with the face and the name", () => {
+    const html = draw({});
+    expect(names(html)).toEqual(["", "pim", "ton"]);
+    expect(html).toMatch(/role="radiogroup" aria-label="Made by" data-testid="made-people"/);
+    expect(html.indexOf('data-testid="made-people"')).toBeLessThan(html.indexOf('data-testid="made-chips"'));
+    expect(html).toMatch(/aria-checked="true"[^>]*data-who=""/);
+    const people = html.slice(html.indexOf('data-testid="made-people"'), html.indexOf('data-testid="made-chips"'));
+    expect(words(people)).toMatch(/Everyone\s*PIM\s*TON/);
+    expect(people).toContain('data-face="pim"');
+    // everyone is nobody's face
+    expect(people.match(/data-face=/g)).toHaveLength(2);
+  });
+
+  it("filter the list to one person, on top of the kind", () => {
+    const one = draw({ who: "ton" });
+    expect(one).toMatch(/aria-checked="true"[^>]*data-who="ton"/);
+    expect(count(one, "made-item")).toBe(1);
+    expect(one).toContain('data-id="s1"');
+    expect(count(draw({ who: "ton", chip: "sheet" }), "made-item")).toBe(1);
+    expect(count(draw({ who: "ton", chip: "post" }), "made-item")).toBe(0);
+  });
+
+  it("wear their face in each row they made, just before their name", () => {
+    const rows = draw({}).split('data-testid="made-item"').slice(1);
+    expect(rows.map((row) => row.match(/class="l2 made-by"><span[^>]* data-face="([^"]*)"/)?.[1])).toEqual(["pim", "ton"]);
+    expect(rows.map((row) => words(row).match(/(PIM|TON) · /)?.[1])).toEqual(["PIM", "TON"]);
+  });
+
+  it("are not offered while one person made all of it", () => {
+    const html = draw({ state: ready({ items: [POST] }) });
+    expect(count(html, "made-people")).toBe(0);
+    // and the kinds still are
+    expect(count(html, "made-chips")).toBe(1);
+  });
+
+  it("say what is not here in the words of what was chosen, and only of what is listed", () => {
+    expect(words(draw({ who: "ton", chip: "post" }))).toContain("Nothing by TON in Posts.");
+    // the person's last item went while they were chosen
+    const gone = draw({ who: "ton", state: ready({ items: [POST] }) });
+    expect(words(gone)).toContain("Nothing by TON here.");
+    expect(names(gone)).toEqual(["", "pim", "ton"]);
+    expect(count(gone, "made-showall")).toBe(1);
   });
 });
 

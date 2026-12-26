@@ -1,4 +1,4 @@
-// Chat links on the connected runtime (chatLinks.ts; docs/pilot-api.md, "Chat links"): nothing is sent while Settings › Artifacts ›
+// Chat links on the connected runtime (chatLinks.ts; docs/pilot-api.md, "Chat links"): nothing is sent while Settings › Library ›
 // Allow sharing chats by link is off; a link is made only from an ask the person settled with a yes, once, through the API's own
 // ask (item 331f): opened with exactly `{ thread, includeDetails }` and the API's id of the conversation, then settled with that yes
 // only when the API's ask names the same conversation and details choice; a shop the person helps at and a chat the API does not keep are
@@ -171,7 +171,7 @@ describe("when the answer to the decision is lost", () => {
       expect(err).toEqual({ code: "unconfirmed", message: t("shr.err.unconfirmed") });
       expect(err?.message).toContain("Settings › Sharing");
       // The list shows chat links only while sharing chats is on, so the words say so (CodeRabbit on #847).
-      expect(err?.message).toContain("only while sharing chats is on in Settings › Artifacts");
+      expect(err?.message).toContain("only while sharing chats is on in Settings › Library");
       expect(err?.message).not.toBe(t("shr.err.create"));
       expect(calls.at(-1)).toMatchObject({ path: "/v1/chat-links/ask/decision", body: { approve: true } });
     });

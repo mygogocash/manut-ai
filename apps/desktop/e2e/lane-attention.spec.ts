@@ -73,6 +73,8 @@ async function seedParallelLanes(page: Page, theme: "dark" | "light" = "dark") {
   // Open the `stale` lane's Files pane and make a real unsaved edit in CodeMirror so local checks become stale while tests passed.
   await row(page, stale).getByTestId("lane-open").click();
   await page.getByTestId("lane-chip-files").click();
+  // Under 1,368px the pane is too narrow for the list beside the file, and folds it behind its Files button.
+  await page.getByTestId("lane-files-fold").click();
   const srcFolder = page.getByTestId("lane-files-list").locator('[data-path="src"]');
   if ((await srcFolder.getAttribute("aria-expanded")) === "false") await srcFolder.click();
   await page.getByTestId("lane-files-list").locator('[data-path="src/checkout.ts"]').click();

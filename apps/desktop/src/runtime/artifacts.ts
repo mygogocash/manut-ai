@@ -93,7 +93,7 @@ export interface ArtifactOps {
    *  ask, and for one already used. */
   "artifacts.publish": { params: { ask: string }; result: { link: ArtifactLink } };
   /** Publishes the bundle of skills ask `ask` showed (item 84), once it was settled with a yes after every file was looked at.
-   *  Refused `skills_off` while Settings › Artifacts › Allow sharing skills by link is off, and `not_settled` for any other ask. */
+   *  Refused `skills_off` while Settings › Library › Allow sharing skills by link is off, and `not_settled` for any other ask. */
   "artifacts.publishSkills": { params: { ask: string }; result: { link: ArtifactLink } };
   "artifacts.removal": { params: { plan: RemovePlan }; result: RemovalApproval };
   "artifacts.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };

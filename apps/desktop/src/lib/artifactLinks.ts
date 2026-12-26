@@ -1,4 +1,4 @@
-// Settings › Artifacts (item 83): whether this Mac offers publishing an HTML or Markdown page as a public link at all. Saved on this
+// Settings › Library (item 83): whether this Mac offers publishing an HTML or Markdown page as a public link at all. Saved on this
 // computer in `localStorage`, like Settings › Source control's choices (`lib/sourceControl.ts`).
 //
 // Off by default. A link can be opened by anyone who has it, so a person turns this on knowing that. While it is off, the Artifacts
@@ -16,7 +16,7 @@ import { useSyncExternalStore } from "react";
 import { changes } from "./changes";
 
 export interface ArtifactSettings {
-  /** Allow publishing public artifact links. */
+  /** Allow publishing public links. */
   publish: boolean;
   /** Allow sharing skills by link: publishing skills and installing skills from a link. */
   skills: boolean;

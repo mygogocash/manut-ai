@@ -2,7 +2,7 @@
 // shared as a read-only link for seven days, the shop's open links, and stopping one.
 //
 // Rules this module keeps:
-// - While Settings › Artifacts › Allow sharing chats by link is off, nothing here is sent, a read included: every op is refused
+// - While Settings › Library › Allow sharing chats by link is off, nothing here is sent, a read included: every op is refused
 //   `switched_off` first.
 // - A link is made only from an ask the person settled with a yes (src/runtime/artifactAsks.ts, `askToShareChat`), taken once. That
 //   one yes then goes through the API's own ask (item 331f, docs/decisions/331f-share-ask.md), the only way the API makes a link:

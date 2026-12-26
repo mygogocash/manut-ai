@@ -79,19 +79,20 @@ export async function codeTab(page: Page, tab: "lanes" | "terminals" | "phones" 
   await expect(page.getByTestId(`dev-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
 }
 
-/** A page of the sidebar's More (item 323): Artifacts and Customize were rows of their own before, and Activity and
- *  Automations were reached through History and Customize. More's button opens its menu, and the entry its page. */
-export async function openMore(page: Page, entry: "artifacts" | "customize" | "activity" | "automations" | "machines"): Promise<void> {
+/** A page of the sidebar's More (item 323): Customize was a row of its own before, and Activity and Automations were reached through
+ *  History and Customize. More's button opens its menu, and the entry its page. Library, which was in it as Artifacts, has a row of
+ *  its own since item 381b (`openMenuPage`). */
+export async function openMore(page: Page, entry: "customize" | "activity" | "automations" | "machines"): Promise<void> {
   // the Settings window stands over the sidebar, which a press cannot reach through its scrim (item 326)
   await leaveSettings(page);
   await page.getByTestId("menu-more").click();
   await page.getByTestId(`menu-${entry}`).click();
 }
 
-/** A page the old side menu had a row for (`new`, `needs`, `team`, `code`, `artifacts`, `customize`, `history`), reached as
- *  the sidebar reaches it since item 323: its own row, More's entry, or Search's Go to for History. */
+/** A page the old side menu had a row for (`new`, `needs`, `team`, `code`, `artifacts`, which is Library, `customize`, `history`),
+ *  reached as the sidebar reaches it since item 323: its own row, More's entry, or Search's Go to for History. */
 export async function openMenuPage(page: Page, row: string): Promise<void> {
-  if (row === "artifacts" || row === "customize") await openMore(page, row);
+  if (row === "customize") await openMore(page, row);
   else if (row === "history") await openHistory(page);
   else {
     await leaveSettings(page);

@@ -70,7 +70,7 @@ export const set = {
   "set.worktrees": "Worktrees",
   // Settings › Source control (item 75): git, gh and glab, each with its version and who is signed in (SourceControlPage.tsx)
   "set.source": "Source control",
-  "set.artifacts": "Artifacts",
+  "set.artifacts": "Library",
   "set.remote": "Sharing and access",
   "set.machines": "Machines",
   "set.mcp": "MCP and Skills",

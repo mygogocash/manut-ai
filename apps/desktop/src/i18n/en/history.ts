@@ -18,7 +18,7 @@ export const history = {
   "history.res.band": "Results from chats",
   "history.res.cardLabel": "Result link: {title}",
   "history.res.kind.draft": "Draft",
-  "history.res.kind.artifact": "Artifact",
+  "history.res.kind.artifact": "Library",
   "history.res.kind.build": "Build",
   "history.res.kind.outcome": "Outcome",
   "history.res.owner": "Owner: {owner}",

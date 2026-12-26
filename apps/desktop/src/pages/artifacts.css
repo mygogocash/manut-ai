@@ -66,8 +66,8 @@
   overflow-wrap: anywhere;
 }
 
-/* What the team made (item 237q, MadeList.tsx): chips over a list, and the item opened in a canvas beside it. On a narrow window
-   the canvas goes under the list, as the phone's full-screen item would. */
+/* What the team made (item 237q, MadeList.tsx): chips over a list, first who made it (item 381b) and then its kind, and the item opened
+   in a canvas beside it. On a narrow window the canvas goes under the list, as the phone's full-screen item would. */
 .mpage .made {
   display: flex;
   flex-direction: column;
@@ -111,6 +111,13 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* A person's chip leads with their face, and Everyone's with the drawing Activity's has. */
+.mpage .made-chips .chip.marked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 6px;
+}
 .mpage .made-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -150,6 +157,12 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* The maker's face before their name, as the chips above the list wear it (item 381b). */
+.mpage .made-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .mpage .made-kind {
   min-width: 48px;
@@ -225,13 +238,30 @@
 .mpage .made-more {
   align-self: flex-start;
 }
-/* A row keeps its kind, its title and its tag on one line: the menu pages' rows wrap, which put the tag under the kind. */
+/* A row keeps its kind, its title and its tags on one line: the menu pages' rows wrap, which put the tag under the kind. */
 .mpage .made-row {
   flex-wrap: nowrap;
 }
 .mpage .made-row .grow {
   flex: 1 1 auto;
   min-width: 0;
+}
+.mpage .made-tags {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+/* Beside an open item the list is about 270 to 320px wide, too little for a title and its tags on one line (item 381b), so there the tags
+   stand below the words. */
+@media (min-width: 900px) {
+  .mpage .made-split.open .made-row {
+    display: grid;
+    grid-template-columns: minmax(48px, auto) minmax(0, 1fr);
+  }
+  .mpage .made-split.open .made-tags {
+    grid-column: 2;
+  }
 }
 .mpage .made-rows {
   max-height: none;

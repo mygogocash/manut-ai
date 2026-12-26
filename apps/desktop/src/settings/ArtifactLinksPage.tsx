@@ -1,5 +1,5 @@
-// Settings › Artifacts (item 83), the page the owner showed from another app, in Manut AI's words: share HTML and Markdown files with
-// the team and manage their public links. One switch, Allow publishing public artifact links, off by default (lib/artifactLinks.ts
+// Settings › Library (item 83), the page the owner showed from another app, in Manut AI's words: share HTML and Markdown files with
+// the team and manage their public links. One switch, Allow publishing public links, off by default (lib/artifactLinks.ts
 // says what it stops), and the three steps: choose a file to share or ask an agent to share it, copy the public link, manage it.
 // Every link is still asked first on the Artifacts page; this switch only decides whether anything is offered or sent at all. A
 // second switch, Allow sharing skills by link (item 84), off by default too, decides the same for skills: publishing the person's

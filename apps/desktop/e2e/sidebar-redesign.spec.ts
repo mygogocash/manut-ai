@@ -64,13 +64,13 @@ test.afterAll(async () => {
   await mock("mock.reset");
 });
 
-test("reads as the flow draws it: the workspace, three links, the team, the chats by day, then More, Code and the person", async ({ page }) => {
+test("reads as the flow draws it: the workspace, three links, the team, the chats by day, then Library, More, Code and the person", async ({ page }) => {
   await begin(page);
   const side = page.getByTestId("sidebar");
   // the controls in the order Tab reaches them: the top, the links, and, after the chats, the foot
   const ids = await side.evaluate((nav) => [...nav.querySelectorAll<HTMLElement>("button")].map((e) => e.dataset.testid ?? ""));
   expect(ids.slice(0, 11)).toEqual(["shop-switch", "menu-hide", "menu-new", "menu-search", "menu-needs", "menu-team", "menu-team-add", "menu-member-kami", "menu-member-friren", "menu-manut", "menu-member-omh-tui"]);
-  expect(ids.slice(-3)).toEqual(["menu-more", "menu-code", "nav-settings"]);
+  expect(ids.slice(-4)).toEqual(["menu-artifacts", "menu-more", "menu-code", "nav-settings"]);
   await expect(side.locator(".sb-links .nav-t")).toHaveText(["New chat", "Search", "Needs you"]);
   // History left the sidebar: Search finds it
   await expect(page.getByTestId("menu-history")).toHaveCount(0);
@@ -154,7 +154,7 @@ test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divide
   await expect(menu.getByTestId("row-rename")).not.toHaveAttribute("aria-disabled", "true");
   // sharing chats by link is off until the person turns it on (gap-share-chat), so Share… offers nothing and says where
   await expect(menu.getByTestId("row-share")).toHaveAttribute("aria-disabled", "true");
-  await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Artifacts");
+  await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Library");
   // Delete… asks through the one removal question, naming the chat
   await menu.getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
@@ -344,25 +344,31 @@ test("More opens from the keyboard, its arrows move, Escape gives the focus back
   const menu = page.getByTestId("more-menu");
   await expect(menu).toBeVisible();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
-  await page.keyboard.press("ArrowDown");
   await expect(page.getByTestId("menu-customize")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("menu-activity")).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByTestId("menu-artifacts")).toBeFocused();
+  await expect(page.getByTestId("menu-customize")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(more).toBeFocused();
   // its words, in order
   await more.click();
-  await expect(menu.getByRole("menuitem")).toHaveText(["Artifacts", "Customize", "Activity", "Automations", "Machines"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Customize", "Activity", "Automations", "Machines"]);
   await page.keyboard.press("Escape");
-  for (const [entry, shown] of [["artifacts", "page-artifacts"], ["customize", "page-customize"], ["activity", "page-activity"], ["automations", "automations"]] as const) {
+  for (const [entry, shown] of [["customize", "page-customize"], ["activity", "page-activity"], ["automations", "automations"]] as const) {
     await more.click();
     await page.getByTestId(`menu-${entry}`).click();
     await expect(menu).toHaveCount(0);
     await expect(page.getByTestId(shown)).toBeVisible();
     await expect(more, entry).toHaveAttribute("aria-current", "page");
   }
+  // Library, which was More's first entry until item 381b, is a row of its own above it, and lights itself
+  await page.getByTestId("menu-artifacts").click();
+  await expect(page.getByTestId("page-artifacts")).toBeVisible();
+  await expect(page.getByTestId("menu-artifacts")).toHaveText("Library");
+  await expect(page.getByTestId("menu-artifacts")).toHaveAttribute("aria-current", "page");
+  await expect(more).not.toHaveAttribute("aria-current", "page");
   // Machines is Settings' page of them
   await more.click();
   await page.getByTestId("menu-machines").click();

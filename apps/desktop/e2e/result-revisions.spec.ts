@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { homeOpen, openHistory, openMore } from "./start";
+import { homeOpen, openHistory, openMenuPage } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOT_PATH = process.env.MANUT_UX1158_SHOT || "";
@@ -56,7 +56,7 @@ test.describe("UX D01 (#1158): Compare result revisions and reopen accepted vers
     await openPractice(page, { theme: "light", lang: "en" });
 
     // Open Artifacts -> open the price list sheet ("Design packages", linked to job "price-list").
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await expect(page.getByTestId("made-list")).toBeVisible();
     const sheetRow = page.locator('[data-testid="made-item"][data-kind="sheet"]').first();
     await expect(sheetRow).toBeVisible();
@@ -94,7 +94,7 @@ test.describe("UX D01 (#1158): Compare result revisions and reopen accepted vers
     await page.reload();
     await homeOpen(page);
 
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await expect(page.getByTestId("made-accepted-ver").first()).toContainText("v2");
     await page.locator('[data-testid="made-item"][data-kind="sheet"]').first().click();
     await expect(page.getByTestId("made-revisions")).toHaveAttribute("data-accepted-rev", "2");
@@ -114,7 +114,7 @@ test.describe("UX D01 (#1158): Compare result revisions and reopen accepted vers
     await openPractice(page, { theme: "dark", lang: "ja" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    await openMore(page, "artifacts");
+    await openMenuPage(page, "artifacts");
     await page.locator('[data-testid="made-item"][data-kind="sheet"]').first().click();
     await expect(page.getByTestId("made-revisions")).toBeVisible();
 

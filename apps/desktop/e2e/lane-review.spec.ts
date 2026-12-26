@@ -420,8 +420,9 @@ test("the Diff has a file column with M, A and D marks, keyboard navigation, res
   await expect(checkout(page).locator(".dv-l.ctx .dv-say")).toHaveCount(0);
   expect(await checkout(page).locator(".dv-l.add .dv-say").first().evaluate((el) => getComputedStyle(el).userSelect)).toBe("none");
 
-  // responsive layout: stacked when narrow (< 560px container), two columns when wide (>= 560px container)
-  await page.setViewportSize({ width: 1024, height: 760 });
+  // responsive layout: stacked when narrow (< 560px container), two columns when wide (>= 560px container). The narrow pane is one beside
+  // the chat: under 1,080px it stands under the chat, as wide as the page.
+  await page.setViewportSize({ width: 1100, height: 760 });
   const narrowFiles = (await tree.boundingBox())!;
   const narrowMain = (await pd(page).locator(".pd-main").boundingBox())!;
   expect(narrowMain.y).toBeGreaterThanOrEqual(narrowFiles.y + narrowFiles.height - 2);

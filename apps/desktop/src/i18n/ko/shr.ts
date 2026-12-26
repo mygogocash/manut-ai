@@ -25,7 +25,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.page": "공유",
   "shr.intro": "이 워크스페이스에서 링크로 공유한 모든 것. 공유를 중지하면 그 링크는 이후 중지되었다고 표시돼요.",
   "shr.empty": "공유한 것이 없어요.",
-  "shr.off": "채팅과 아티팩트의 링크 공유가 꺼져 있어요. 설정 › 결과물에서 켜세요.",
+  "shr.off": "채팅과 파일의 링크 공유가 꺼져 있어요. 설정 › 결과물에서 켜세요.",
   "shr.openSettings": "설정 › 결과물 열기",
   "shr.list": "공유 중인 링크",
   "shr.kind.chat": "채팅",

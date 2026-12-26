@@ -84,7 +84,7 @@ describe("Share… in a chat's menu", () => {
     renderToString(createElement(RowMenu, { rowKey: "t:buddy:conv-1", kind: "chat", mark: undefined, name: "Christmas post", at: { x: 0, y: 0 }, onDismiss: () => undefined, share }));
 
   it("is unavailable with why while sharing chats is off, offline, or for a chat that is not a conversation with Manut", () => {
-    expect(shareLine(REF, false)).toEqual({ why: "Turn on sharing chats in Settings › Artifacts" });
+    expect(shareLine(REF, false)).toEqual({ why: "Turn on sharing chats in Settings › Library" });
     setArtifactSettings({ chats: true });
     expect(shareLine(REF, true)).toEqual({ why: "Needs a connection" });
     expect(shareLine(undefined, false)).toEqual({ why: "Not available yet" });

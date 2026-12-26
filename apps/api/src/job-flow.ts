@@ -153,7 +153,7 @@ export interface WorkerPort {
   ask(action: ProposedAction): Promise<PortAnswer<AskAnswer>>;
   outcome(requestId: string): Promise<PortAnswer<RequestOutcome>>;
   draft(draft: NewDraft): Promise<PortAnswer<DraftJSON>>;
-  /// Keeps a page or a sheet this attempt made in the workspace's Artifacts (made.ts `keepMade`, made-store.ts), privately:
+  /// Keeps a page or a sheet this attempt made in the workspace's Library (made.ts `keepMade`, made-store.ts), privately:
   /// nothing is published, shared or sent, which stays the artifact links' publish ask. The member is the task object's
   /// record of the attempt and the item is keyed by this attempt's id, so a second call from the same attempt answers the
   /// item the first kept (`again`), or `item: null` once the owner deleted it, and never keeps a second one; it does so even

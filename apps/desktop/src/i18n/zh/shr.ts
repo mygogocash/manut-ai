@@ -25,7 +25,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.page": "分享",
   "shr.intro": "此工作区以链接分享的所有内容。停止分享后，该链接此后会显示已关闭。",
   "shr.empty": "没有分享任何内容。",
-  "shr.off": "聊天和制品的链接分享已关闭。请在设置 › 成果 中开启。",
+  "shr.off": "聊天和文件的链接分享已关闭。请在设置 › 成果 中开启。",
   "shr.openSettings": "打开设置 › 成果",
   "shr.list": "分享中的链接",
   "shr.kind.chat": "聊天",

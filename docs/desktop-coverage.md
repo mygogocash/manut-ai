@@ -745,7 +745,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | The palette groups typed results by source (Chats, Files and drafts, Members, Actions, Settings) and ranks within each group | done | `docs/paradev-ux.md:406`, `docs/design/redesign/flows/chat.md` | `src/palette/groups.ts`, `src/palette/rankCommands.ts`, `src/palette/sources.ts` | 167c, #1130 |  |
 | The preview frame has no way into the app's commands | done | `docs/code-editor.md:1750` | `src-tauri/src/lib.rs` (tests send every command from a preview's origin); `src-tauri/src/outpost/mod.rs` | 58 |  |
 | The registry is one pinned release, never fetched, with no "check for newer" | done | `docs/code-editor.md:1006` | `src-tauri/acp-registry/registry.json`; `src-tauri/acp-registry/pin.json` | 101c |  |
-| The side menu is 196px wide | done | `docs/design-audit.md:97` | `src/theme/tokens.css` (`--side-w` 196px) | 85i |  |
+| The side menu is 196px wide (260px since item 381b) | done | `docs/design-audit.md:97` | `src/theme/tokens.css` (`--side-w`) | 85i, 381b |  |
 | The team's Command+1 to 9 and the scripts' Control+1 to 9, one row each | done | `docs/keys.md:19-21` | `src/app/keys.ts` (`member`, `script`) | 99 |  |
 | Themes, imported | done | `docs/paradev-parity.md:230,` `docs/design-audit.md:12-14` | `src/theme/themes.ts`, `src/theme/vscode.ts` | 99b |  |
 | Titles and words setting, off until turned on, Claude Code only | done | `docs/code-editor.md:1236` | `src/lib/titleModel.ts` TITLE_AGENTS; `src-tauri/src/title_run.rs` | 96 |  |

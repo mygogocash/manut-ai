@@ -3,12 +3,12 @@
 // (WorkspaceMenu.tsx), and the button that hides the menu; then New chat, Search and Needs you (with the count of open asks);
 // then, scrolling together, the team (TeamList.tsx, item 381a: Manut, each member and each character as a row, under a heading
 // that opens My team) and every chat, grouped by day (ChatList.tsx; while the code mode is open, the lanes in place of the chats
-// and before the team, MenuLanes.tsx, item 167a); and at the foot what the runtime and this computer add, More (MoreMenu.tsx:
-// Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account menu
-// (AccountMenu.tsx: Settings, Language, Help, Sign out).
+// and before the team, MenuLanes.tsx, item 167a); and at the foot what the runtime and this computer add, Library (what the team
+// made, item 381b), More (MoreMenu.tsx: Customize, Activity, Automations, Machines), Code and the person's name, which opens the
+// account menu (AccountMenu.tsx: Settings, Language, Help, Sign out).
 //
-// Nothing that was here leaves the app: Artifacts and Customize moved into More; History, which listed every chat, is the chat
-// list itself now, and its page, with its Archive, kinds and search, opens from ⌘K's Search; the account row's one press to
+// Nothing that was here leaves the app: Customize moved into More; History, which listed every chat, is the chat list itself
+// now, and its page, with its Archive, kinds and search, opens from ⌘K's Search; the account row's one press to
 // Settings is the account menu's first item, and ⌘, still opens Settings anywhere; the shop switcher at the end of the account
 // row is the workspace's name at the top. The budget pill, the notice that a shop's place ended, the disk chip, an update and
 // the mode line stay at the foot.
@@ -67,8 +67,8 @@ import { spentKey, useBudget } from "./budget";
 
 export type { RecentItem } from "./ChatList";
 
-/** A link of the menu: the three at the top, and Code at its foot. */
-type LinkRow = (typeof TOP_ROWS)[number] | "code";
+/** A link of the menu: the three at the top, and Library and Code at its foot. */
+type LinkRow = (typeof TOP_ROWS)[number] | "artifacts" | "code";
 /** A link that opens a place (Search opens ⌘K, so it is not among these). The team's rows open their own places (TeamList.tsx). */
 export type PlaceRow = Exclude<LinkRow, "search">;
 
@@ -83,6 +83,7 @@ const WORDS: Record<LinkRow, Key> = {
   new: "menu.newChat",
   search: "nav.search",
   needs: "menu.needs",
+  artifacts: "menu.artifacts",
   code: "menu.code",
 };
 
@@ -252,6 +253,7 @@ export function SideMenu({
         {/* The canvas's plan pill: the AI budget this month, read and never guessed, so it shows only with the runtime's
             numbers. */}
         {budget && <BudgetPill budget={budget} />}
+        {row("artifacts")}
         <MoreMenu helper={helping} lit={current === "more"} current={more} onOpen={onMore} />
         {row("code")}
         <AccountMenu account={account} settings={settings} lang={lang} signedIn={signedIn} onSettings={onAccount} onLanguage={onLanguage} onKeySheet={onKeySheet} onReport={onReport} onSignOut={onSignOut} />
@@ -287,7 +289,7 @@ export function shopNotice(shops: Pick<ShopsState, "left" | "dismissed">, dismis
 
 /** What each of More's entries opens: its page in the main column, or Settings' page of the machines. */
 function openMore(s: ReturnType<typeof useStore>, entry: MoreEntry): void {
-  if (entry === "artifacts" || entry === "customize") s.openPage(entry);
+  if (entry === "customize") s.openPage(entry);
   else if (entry === "activity") s.openActivity();
   else if (entry === "automations") s.openAutomations();
   else s.openSettings("machines");

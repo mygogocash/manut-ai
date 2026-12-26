@@ -117,6 +117,13 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     ]);
   });
 
+  it("names what the team made Library, as the menu does, and finds it by the name it had and by its page's own title (item 381b)", () => {
+    const row = goRows(ctx({})).find((r) => r.id === "go:artifacts")!;
+    expect(row).toMatchObject({ label: "Library", icon: "folder", keywords: ["Artifacts", "What your team made"] });
+    row.run();
+    expect(calls.at(-1)).toBe("openPage(artifacts)");
+  });
+
   it("lists Settings › People only where Settings does", () => {
     expect(goRows(ctx({ people: false })).some((r) => r.id === "go:settings:people")).toBe(false);
     expect(goRows(ctx({ people: true })).some((r) => r.id === "go:settings:people")).toBe(true);

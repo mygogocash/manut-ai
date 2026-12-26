@@ -11,7 +11,7 @@ import type { AgentConfig } from "../settings/mcp/agentConfig";
 
 
 /** Where the page stands, from what this Mac knows before it sends anything, then from what the runtime said:
- *  - `switched_off`: Settings › Artifacts › Allow publishing public artifact links is off, so nothing is read or sent;
+ *  - `switched_off`: Settings › Library › Allow publishing public links is off, so nothing is read or sent;
  *  - `practice`: Practice keeps no links;
  *  - `signed_out`: Connected with nobody signed in, so there is no account for a link to belong to;
  *  - `reading`: the list is on its way;
