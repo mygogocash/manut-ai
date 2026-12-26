@@ -131,8 +131,8 @@ describe("Try again restores files on a confirmed refusal (main chat and thread)
 
     await pasteAndSend(new File(["rice,48\n"], "prices.csv", { type: "text/csv" }), "Check these prices");
     await vi.waitFor(() => expect(at("bubble-error")).not.toBeNull());
-    // Composer settled when the bubble entered the timeline.
-    expect(all("attach-chip")).toHaveLength(0);
+    // Composer settles asynchronously right after handOver resolves.
+    await vi.waitFor(() => expect(all("attach-chip")).toHaveLength(0));
 
     await act(async () => at("bubble-retry")!.click());
     expect((at("composer") as HTMLTextAreaElement).value).toBe("Check these prices");
@@ -145,7 +145,7 @@ describe("Try again restores files on a confirmed refusal (main chat and thread)
 
     await pasteAndSend(new File(["rice,48\n"], "only-file.csv", { type: "text/csv" }), "");
     await vi.waitFor(() => expect(at("bubble-error")).not.toBeNull());
-    expect(all("attach-chip")).toHaveLength(0);
+    await vi.waitFor(() => expect(all("attach-chip")).toHaveLength(0));
     expect(at("bubble-retry")).not.toBeNull();
 
     await act(async () => at("bubble-retry")!.click());
@@ -162,6 +162,7 @@ describe("Try again restores files on a confirmed refusal (main chat and thread)
 
     await pasteAndSend(new File(["rice,48\n"], "secret.csv", { type: "text/csv" }), "Check these prices");
     await vi.waitFor(() => expect(at("bubble-error")).not.toBeNull());
+    await vi.waitFor(() => expect(all("attach-chip")).toHaveLength(0));
 
     await act(async () => at("bubble-retry")!.click());
     expect((at("composer") as HTMLTextAreaElement).value).toBe("Check these prices");
@@ -174,6 +175,7 @@ describe("Try again restores files on a confirmed refusal (main chat and thread)
 
     await pasteAndSend(new File(["rice,48\n"], "prices.csv", { type: "text/csv" }), "First try");
     await vi.waitFor(() => expect(at("bubble-error")).not.toBeNull());
+    await vi.waitFor(() => expect(all("attach-chip")).toHaveLength(0));
 
     // A deliberate sign-out forgets kept retry files immediately.
     await act(async () => clearHalfDone(store));
@@ -183,6 +185,7 @@ describe("Try again restores files on a confirmed refusal (main chat and thread)
     // Try again with another confirmed refusal, then send a plain message that succeeds: prior retry files are dropped.
     await pasteAndSend(new File(["rice,48\n"], "second.csv", { type: "text/csv" }), "Second try");
     await vi.waitFor(() => expect(all("bubble-error")).toHaveLength(2));
+    await vi.waitFor(() => expect(all("attach-chip")).toHaveLength(0));
 
     sendOutcome = async () => ({ input_id: "ok-1" });
     await act(async () => {
