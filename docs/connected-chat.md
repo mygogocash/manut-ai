@@ -141,7 +141,8 @@ and their refusals are in `docs/runtime-adapter.md`, "Buddy's chat on Connected"
 - **The shop is the chat's.** The main chat's messages go with the owner session of the shop it was opened for, a conversation's with
   that of the shop it was made for, never the shop the switcher shows by then, as the owner's other changes go.
 - **The turn comes with the answer.** The API answers a message whole, after the model call, so the answer is shown as one turn once the
-  API answered, and a refusal starts no turn: the message is marked not sent with its reason, as other failed sends are.
+  API answered, and a refusal starts no turn: the message is marked not sent with its reason, as other failed sends are. Since item 383c3b
+  one whose answer was lost is marked as not known, and a late answer is shown only where it was asked.
 - **Which is which.** Every thread row says what it is (`kind`: `chat` or `task`). A conversation's header says "Conversation" and a
   task's "Team's work"; History already lists each task once, as its job.
 - **No removal from the desktop yet** (built in 102l-6, below). The API's `POST /v1/chat/threads/remove` was not called: no screen offered

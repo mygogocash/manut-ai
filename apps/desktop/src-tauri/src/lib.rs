@@ -745,8 +745,8 @@ fn host_name() -> String {
 }
 
 /// The connected runtime's one way to reach apps/api (api_link.rs): the page names the address, the method, the
-/// session token and the body, and gets back the status and the body, or `offline` / `failed`. The shell checks the
-/// address itself (https, or plain http on this computer; `/v1/` paths only), whatever the page sends.
+/// session token and the body, and gets back the status and the body, or `unsent` / `offline` / `failed` (`LinkError`).
+/// The shell checks the address itself (https, or plain http on this computer; `/v1/` paths only), whatever the page sends.
 #[tauri::command]
 async fn api_request(url: String, method: String, bearer: Option<String>, body: Option<String>) -> Result<api_link::ApiAnswer, String> {
     let bearer = bearer.map(Zeroizing::new);

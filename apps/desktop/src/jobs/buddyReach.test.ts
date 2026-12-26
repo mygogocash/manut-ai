@@ -308,6 +308,45 @@ describe("a message sent on (R10 on Connected)", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(r.api.to("POST", CHAT_MESSAGES_PATH)).toHaveLength(tries + 1);
     expect(r.cards()[1]).toMatchObject({ done: "yes", error: expect.stringContaining("Manut takes at most 60 messages an hour") });
+    expect(r.cards()[1]).not.toHaveProperty("unsure");
+  });
+
+  it("a post whose answer was lost is said as not known, for each kind of card, and is never sent again (item 383c3b)", async () => {
+    for (const [kind, body] of [["send", { chat: "1", message: "Please check the March prices." }], ["read", { chat: "1" }], ["open", { brief: "Check the March prices." }]] as const) {
+      resetReachAsks();
+      const r = await rig();
+      const prices = await r.conversation("Price list for March");
+      r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
+      r.buddy.next = block(kind, body);
+      await r.say("Ask the price list");
+      const tries = r.api.to("POST", CHAT_MESSAGES_PATH).length;
+      r.shops.chatRefusal = "offline";
+      expect(await r.reach.answer("buddy", r.cards()[0].id, true), kind).toEqual({ ok: true });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(r.api.to("POST", CHAT_MESSAGES_PATH), kind).toHaveLength(tries + 1);
+      expect(r.cards()[0], kind).toMatchObject({ done: "yes", error: t("rt.chat.noReply"), unsure: true });
+    }
+  });
+
+  it("a chat read in one workspace does not close Manut's main chat of another one to that one's own chats, whether an answer came or not (item 383c3b)", async () => {
+    for (const lost of [false, true]) {
+      resetReachAsks();
+      const kept = new Map<string, string>();
+      setCarryStorage({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) });
+      const r = await rig();
+      const prices = await r.conversation("Price list for March");
+      r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
+      r.buddy.next = block("read", { chat: "1" });
+      await r.say("Which prices changed?");
+      if (lost) r.shops.chatRefusal = "offline";
+      expect(await r.reach.answer("buddy", r.cards()[0].id, true)).toEqual({ ok: true });
+      r.shops.chatRefusal = null;
+      await r.store.actions.switchShop(SHOP_C.id);
+      await settle();
+      const hours = await r.conversation("Opening hours");
+      expect(r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: hours }), `lost: ${lost}`).toBeNull();
+      expect(r.reach.listOf("buddy").map((e) => e.title)).toEqual(["Opening hours"]);
+    }
   });
 
   it("names the asking chat on the wire as the bubble's mark names it, masked, on one line and with no quote, however the chat was titled", async () => {

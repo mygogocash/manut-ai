@@ -19,11 +19,11 @@
 // Kept on this computer by workspace and chat (`manut.box.carry`), beside that chat's unsent text (app/drafts.ts), so a restart keeps
 // them. Each chip carries the shop or the coding account it was made under (`Scope`): a chip made under one is refused, and
 // never sent, in a chat under another (`scopeRefusal`). Since item 121 a chip also carries every shop whose chat's context the
-// chat it came from took in (`through`, kept by chat as `manut.box.through` when a send takes chips), so a shop's context
+// coding chat it came from took in (`through`, kept by chat as `manut.box.through` when a send takes chips), so a shop's context
 // cannot reach another shop by way of a coding chat: it is refused anywhere one of those shops differs.
 import { useSyncExternalStore } from "react";
 import { SHOP_SEP } from "../../app/draftCut";
-import { isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "../../app/draftScope";
+import { isCodingKey, isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "../../app/draftScope";
 import { t } from "../../i18n";
 import { changes } from "../../lib/changes";
 import { isSafeKey, ownOf } from "../../lib/safeKey";
@@ -457,18 +457,23 @@ export function carry(key: string, chip: Carried): "notes" | "threads" | "same" 
 /** Take chip `id` out of chat `key`'s box. */
 export const dropCarried = (key: string, id: string): void => setCarried(key, getCarried(key).filter((c) => c.id !== id));
 
-// ---- the shops a chat took in (item 121) -----------------------------------------------------------------------------
+// ---- the shops a coding chat took in (item 121) ----------------------------------------------------------------------
+//
+// A team chat has no such record (item 383c3b). It belongs to one shop, which its scope names, and takes in nothing that passed through any
+// other (`scopeRefusal`), so there is nothing more to say of it. And its key is the same in every shop ("buddy"): kept under that, what one
+// shop's chat took in was said of the other's too, which then refused its own shop's chats.
 
 export const THROUGH_KEY = "manut.box.through";
 
-/** The record by chat, defensively: a chat's entry is the strings of its list, anything else is left out. */
+/** The record by coding chat, defensively: a chat's entry is the strings of its list, anything else is left out, and so is a team chat's,
+ *  which was kept too before item 383c3b. */
 function parseThrough(raw: string | null): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   try {
     const v: unknown = JSON.parse(raw ?? "{}");
     if (!v || typeof v !== "object" || Array.isArray(v)) return out;
     for (const [key, list] of Object.entries(v as Record<string, unknown>)) {
-      if (!isSafeKey(key)) continue;
+      if (!isSafeKey(key) || !isCodingKey(key)) continue;
       out[key] = Array.isArray(list) ? [...new Set(list.filter((x): x is string => typeof x === "string"))] : [];
     }
   } catch {
@@ -479,12 +484,12 @@ function parseThrough(raw: string | null): Record<string, string[]> {
 
 let through: Record<string, string[]> = parseThrough(storage()?.getItem(THROUGH_KEY) ?? null);
 
-/** Every shop whose chat's context chat `key` took in, by any chip a send took there. */
+/** Every shop whose chat's context coding chat `key` took in, by any chip a send took there; none for a team chat. */
 export const throughOf = (key: string): string[] => ownOf(through, key) ?? [];
 
-/** A send in chat `key` took `chips`: every shop they passed through is the chat's now, for the chips made of it later. */
+/** A send in chat `key` took `chips`: when it is a coding chat, every shop they passed through is the chat's now, for the chips made of it later. */
 export function tookIn(key: string, chips: readonly Carried[]): void {
-  if (!isSafeKey(key)) return;
+  if (!isSafeKey(key) || !isCodingKey(key)) return;
   const shops = [...new Set([...throughOf(key), ...chips.flatMap((c) => shopsOf(c.scope))])];
   if (shops.length === throughOf(key).length) return;
   through = { ...through, [key]: shops };

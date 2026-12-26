@@ -2,7 +2,8 @@
 // against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Northlight Studio. A message in
 // Buddy's main chat goes to `POST /v1/chat/messages` with the shop's owner session, exactly `{ text }` (a body with any key beyond
 // `thread`, `text`, `note` and `sentOnFrom` is refused, as the API refuses it), and Buddy's answer shows under it;
-// the next goes to the conversation the first made; a refused one (60 an hour) is marked "Not sent" with the reason, and no answer shows.
+// the next goes to the conversation the first made; a refused one (60 an hour) is marked "Didn't send" with the reason, and no answer shows.
+// One whose answer was lost says that nobody knows, and one that never left this computer that it did not go (item 383c3b).
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -60,7 +61,8 @@ async function shot(page: Page, name: string): Promise<void> {
  *  in a conversation the first message makes, and a message that says "again" is refused as the 61st of the hour, keeping nothing.
  *  `long`: Northlight Studio also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
  *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
- *  unless the test sets `window.__removal` to the answer to give instead. Every request is kept on `window.__calls`. */
+ *  unless the test sets `window.__removal` to the answer to give instead. A message gets no answer while `window.__chatLost` holds the shell's
+ *  word for why: "unsent" before the API has it, "offline" once the API has kept it and answered. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
   await page.addInitScript(
     ({ owner, chatId, longId, long }) => {
@@ -124,6 +126,8 @@ async function stubShell(page: Page, long = 0) {
             if (wait) await new Promise((r) => setTimeout(r, wait));
             // exactly the keys the API takes: `text` always, and `thread`, `note` and `sentOnFrom` when there are any
             if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file"].includes(k))) return reply(400, { error: "invalid_request" });
+            const lost = (window as unknown as { __chatLost?: "offline" | "unsent" }).__chatLost;
+            if (lost === "unsent") throw lost;
             const text = String(body.text ?? "").trim();
             if (/again/i.test(text)) return reply(429, { error: "rate_limited", retryAfter: 1_500, perHour: 60 });
             let c = threads.find((x) => x.id === body.thread);
@@ -138,6 +142,7 @@ async function stubShell(page: Page, long = 0) {
             const answer = { id: `m${c.messages.length + 2}`, from: "buddy", text: "Sales were ฿4,250 from 12 orders today.", at, stopReason: "end_turn" };
             c.messages.push(message, answer);
             c.updatedAt = at;
+            if (lost) throw lost;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
           if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 }] });
@@ -234,6 +239,45 @@ test("a message to Manut goes to the shop's chat with its owner session, Manut a
     [OWNER_MALI, { text: "How were sales today?" }],
     [OWNER_MALI, { thread: CHAT_ID, text: "And again?" }],
   ]);
+});
+
+test("a message whose answer was lost says that nobody knows, one that never left says it did not go, and neither goes again by itself (item 383c3b)", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  const lose = (how: "offline" | "unsent" | undefined) => page.evaluate((how) => void ((window as unknown as { __chatLost?: string }).__chatLost = how), how);
+  const say = async (text: string) => {
+    await page.getByTestId("composer").fill(text);
+    await page.getByTestId("send").click();
+    return page.getByTestId("bubble-user").filter({ hasText: text });
+  };
+  const posted = async () => (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages").length;
+
+  // The API has the message and its answer, and the answer never came back.
+  await lose("offline");
+  const unknown = await say("How were sales today?");
+  await expect(unknown.locator(".msg-err > span")).toHaveText("No answer came back, so it is not known whether Manut got this. It was not sent again.");
+  await expect(page.getByTestId("typing")).toHaveCount(0);
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
+  await shot(page, "not-known");
+  // Try again is the person's to press, and puts the words back in the box for its own Send
+  await unknown.getByTestId("bubble-retry").click();
+  await expect(page.getByTestId("composer")).toHaveValue("How were sales today?");
+  await expect(page.getByTestId("composer")).toBeFocused();
+  expect(await posted()).toBe(1);
+
+  // This one never reached the API.
+  await lose("unsent");
+  const unsent = await say("And yesterday?");
+  await expect(unsent.locator(".msg-err > span")).toHaveText("Didn't send · Offline: the Manut AI API cannot be reached.");
+  expect(await posted()).toBe(2);
+
+  await lose(undefined);
+  const went = await say("And last week?");
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "Sales were ฿4,250 from 12 orders today." })).toBeVisible();
+  await expect(went.locator(".msg-err")).toHaveCount(0);
+  expect(await posted()).toBe(3);
 });
 
 test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {

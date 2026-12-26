@@ -116,20 +116,25 @@ export type CodeTry =
   | { kind: "code_ended" }
   | { kind: "failed"; failure: EmailFailure };
 
-/** What an authorised read came back with. */
+/** What an authorised read came back with. `unsent`, on one that got no answer: the request is known never to have been taken, as the API
+ *  was never reached, or the session it was to go with could not be renewed or opened first (item 383c3b). Without it the request may have
+ *  arrived, so one that writes something is never said to have done nothing. */
 export type Answer =
   | { kind: "ok"; status: number; json: unknown }
   /** a 4xx other than 401, with the API's own `error` code ("" when it sent none) */
   | { kind: "refused"; status: number; code: string; json: unknown }
   | { kind: "signed_out" }
-  | { kind: "offline" }
+  | { kind: "offline"; unsent?: true }
   /** a 5xx, an answer that is not JSON, or a request the shell could not make; `code` is the API's own `error` when a 5xx
    *  carried one (Google's routes answer 503 `google_not_configured` while the owner's OAuth client does not exist), so a
    *  caller that knows the code can tell that answer from an outage */
-  | { kind: "unavailable"; status?: number; code?: string };
+  | { kind: "unavailable"; status?: number; code?: string; unsent?: true };
 
-type Raw = { kind: "answer"; status: number; text: string } | { kind: "offline" } | { kind: "unavailable" };
+type Raw = { kind: "answer"; status: number; text: string } | { kind: "offline"; unsent?: true } | { kind: "unavailable" };
 type Refreshed = "ok" | "signed_out" | "offline" | "unavailable";
+/** A request whose sign-in could not be renewed for it. It never went, or the API answered it 401, which it does only for a request it did
+ *  not carry out: whatever became of the renewal, the request itself did nothing. */
+const notTaken = (why: Exclude<Refreshed, "ok">): Answer => (why === "signed_out" ? { kind: why } : { kind: why, unsent: true });
 
 export interface SessionOptions {
   origin: string;
@@ -569,7 +574,7 @@ export class ApiSession {
     if (!rec) return { kind: "signed_out" };
     if (rec.accessExpiresAt - this.now() < REFRESH_EARLY_MS) {
       const refreshed = await this.refreshFor(rec.accessToken);
-      if (refreshed !== "ok") return { kind: refreshed };
+      if (refreshed !== "ok") return notTaken(refreshed);
       rec = this.record;
       if (!rec) return { kind: "signed_out" };
     }
@@ -577,7 +582,7 @@ export class ApiSession {
     let res = await this.send(method, path, used, body, this.origin, through);
     if (again && res.kind === "answer" && res.status === 401 && !removed(res)) {
       const refreshed = await this.refreshFor(used);
-      if (refreshed !== "ok") return { kind: refreshed };
+      if (refreshed !== "ok") return notTaken(refreshed);
       const again = this.record;
       if (!again) return { kind: "signed_out" };
       res = await this.send(method, path, again.accessToken, body, this.origin, through);
@@ -810,7 +815,8 @@ export class ApiSession {
       const res = await through(`${origin}${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { kind: "answer", status: res.status, text: await res.text() };
     } catch (e) {
-      return { kind: e instanceof LinkDown && e.kind === "offline" ? "offline" : "unavailable" };
+      if (!(e instanceof LinkDown) || e.kind !== "offline") return { kind: "unavailable" };
+      return { kind: "offline", ...(e.unsent ? { unsent: true as const } : {}) };
     }
   }
 }
@@ -889,7 +895,7 @@ function removed(res: Raw): boolean {
 
 /** A raw answer as the runtime reads it: JSON on a 2xx, the API's error code on a 4xx, unavailable otherwise. */
 function answerOf(res: Raw): Answer {
-  if (res.kind !== "answer") return res.kind === "offline" ? { kind: "offline" } : { kind: "unavailable" };
+  if (res.kind !== "answer") return res;
   const json = parse(res.text);
   const code = json && typeof json === "object" && typeof (json as { error?: unknown }).error === "string" ? (json as { error: string }).error : "";
   if (res.status >= 200 && res.status < 300) return json === undefined ? { kind: "unavailable", status: res.status } : { kind: "ok", status: res.status, json };

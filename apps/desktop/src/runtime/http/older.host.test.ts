@@ -79,7 +79,7 @@ const through =
     if (waiting) await waiting;
     const forced = u.pathname === "/v1/tasks" ? net.force?.(cursor) : undefined;
     if (forced === undefined) return real;
-    if (forced === "offline" || forced === "failed") throw new LinkDown(forced);
+    if (typeof forced === "string") throw forced === "unsent" ? new LinkDown("offline", true) : new LinkDown(forced);
     const body = forced.text ?? JSON.stringify(forced.json ?? {});
     return { status: forced.status, text: async () => body };
   };

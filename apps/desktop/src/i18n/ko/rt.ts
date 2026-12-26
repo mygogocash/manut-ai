@@ -175,7 +175,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.noShop": "Manut 채팅은 워크스페이스의 것이에요. 먼저 워크스페이스를 열거나 만드세요.",
   "rt.chat.taskThread": "This is the team's work, kept as Manut's notes. To talk with Manut, start a new conversation.",
   "rt.chat.unavailable": "Manut could not answer just now, so nothing was kept. Try again in a moment.",
-  "rt.chat.noReply": "No reply from the API, so it is not known whether Manut got this. It was not sent again: open the conversation to see.",
+  "rt.chat.noReply": "답이 오지 않아 Manut이 이 메시지를 받았는지 알 수 없어요. 다시 보내지는 않았어요.",
   "rt.chat.refused": "The API did not take this message, so Manut did not answer.",
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the conversation again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",

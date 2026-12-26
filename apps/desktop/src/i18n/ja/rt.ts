@@ -175,7 +175,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.noShop": "Manut のチャットはワークスペースのものです。先にワークスペースを開くか、作ってください。",
   "rt.chat.taskThread": "This is the team's work, kept as Manut's notes. To talk with Manut, start a new conversation.",
   "rt.chat.unavailable": "Manut could not answer just now, so nothing was kept. Try again in a moment.",
-  "rt.chat.noReply": "No reply from the API, so it is not known whether Manut got this. It was not sent again: open the conversation to see.",
+  "rt.chat.noReply": "返事が届かなかったため、Manut がこのメッセージを受け取ったかどうかは分かりません。もう一度は送っていません。",
   "rt.chat.refused": "The API did not take this message, so Manut did not answer.",
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the conversation again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",

@@ -1,4 +1,4 @@
-import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../remote/updateGate";
+import { beginMachineInput, clearMachineInputs, inputKey, machineUpdateHeld } from "../remote/updateGate";
 // The store: the state, its actions and the bridge, as one object a view subscribes to. Split out of store.ts
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
@@ -9,6 +9,7 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
+import { UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -44,6 +45,7 @@ import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, pro
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
 import { firstRunAskFact } from "../pages/firstHello";
+import { isBridgeError } from "../lib/protocol";
 import type {
   LinkPlaces,
   ApprovalChoice,
@@ -94,6 +96,7 @@ import {
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, removeStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
+import { isCodingKey } from "./chatKeys";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, isChatActiveForFollowUp, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted, shopName } from "./selectors";
@@ -131,10 +134,11 @@ export type FirstRunAskResult =
 /** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
 export type BoxChange = { model?: string; effort?: string; approval?: string };
 
-/** What became of a message handed to the runtime: null when it went, or waits its turn in its chat, else what went wrong, in the runtime's own
- *  words. The words stand in that chat either way, and a message that did not go has its own way to go again there (chat/parts/Bubble.tsx), so
- *  whoever sent it must not keep them to be sent a second time. */
-export type Refusal = string | null;
+/** What became of a message handed to the runtime: null when it went, or waits its turn in its chat, else what went wrong (`error`), in the
+ *  runtime's own words. `unsure`: its answer was lost or could not be read, so it may have been taken all the same (item 383c3b); `error` says
+ *  that whole, and nobody says before it that the message did not go. The words stand in that chat either way, with their own way to go again
+ *  there (chat/parts/Bubble.tsx), so whoever sent it must not keep them to be sent a second time. */
+export type Refusal = { readonly error: string; readonly unsure?: true } | null;
 
 export interface Actions {
   init(): Promise<void>;
@@ -634,13 +638,20 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? (() => Date.now());
+  /** What is on its way in chat `key`, for the updater: in the chat of that name in the workspace shown. The same name in another workspace is
+   *  another chat, whose turns begin with nothing that was sent here. A coding chat belongs to no workspace. */
+  const inputsOf = (key: string) => (isCodingKey(key) ? key : inputKey(key, shopSwitches));
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
   const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
     if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-    const key = params.session ? folderKey(params.bot, params.session) : params.bot;
-    const release = beginMachineInput(actions, key);
+    const switches = shopSwitches;
+    const release = beginMachineInput(actions, inputsOf(params.session ? folderKey(params.bot, params.session) : params.bot));
     try {
-      return await bridge.request("chat.send", params);
+      const sent = await bridge.request("chat.send", params);
+      // The turn it starts takes the reservation, which may be a while after this. Once another workspace was shown, its chat has gone from every
+      // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request.
+      if (shopSwitches !== switches) release();
+      return sent;
     } catch (error) { release(); throw error; }
   };
   let state = initialState();
@@ -957,13 +968,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     if (a.type === "event" && a.ev.event === "turn.start") {
-      clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
+      clearMachineInputs(actions, inputsOf(a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot));
     }
     if (a.type === "event" && (a.ev.event === "message.taken" || a.ev.event === "message.dropped")) {
       const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
       // A queued input is taken just before its next turn starts. Only an input joining an existing turn can be
       // released here; otherwise that following turn.start would accidentally consume a second queued message.
-      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, key, a.ev.id);
+      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, inputsOf(key), a.ev.id);
     }
     snapshot = null;
     listeners.emitSnapshot();
@@ -1010,6 +1021,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (id && !flushing.has(bot) && !(p && shopLeft(p.shop))) void sendHeld(bot, id);
     }
   };
+  /** What went wrong with a send that failed with `e`, as its row and whoever sent it are told. */
+  const wrongWith = (e: unknown): NonNullable<Refusal> => ({ error: errText(e), ...(isBridgeError(e) && e.code === UNCONFIRMED ? { unsure: true as const } : {}) });
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
     const mine = { handed: false };
@@ -1078,7 +1091,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // sends it again by itself (CodeRabbit on #1180). One that failed after a switch is the same (item 375): no failure is said, or listed in
         // Report a problem, of a row the workspace shown now never had.
         if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
-        else dispatch({ type: "send.failed", bot, id, error: errText(e) });
+        else dispatch({ type: "send.failed", bot, id, ...wrongWith(e) });
       }
     } finally {
       // only its own: a sign-out may have retired this drain's reservation, and the next person's drain may hold the chat now
@@ -1139,9 +1152,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "send.ok", bot: key, id, now: now() });
       return null;
     } catch (e) {
-      const error = errText(e);
-      dispatch({ type: "send.failed", bot: key, id, error });
-      return error;
+      const wrong = wrongWith(e);
+      dispatch({ type: "send.failed", bot: key, id, ...wrong });
+      return wrong;
     }
   };
   /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).
@@ -1913,7 +1926,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           // prepared chat whose first message just gave it an id to be linked by (item 331b)
           else {
             if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
-            if (tev.event === "thread.added" && !tev.session && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
+            // A new conversation gets a name. The end of its first turn asks for one as well, and one is asked for once; a conversation whose
+            // answer came after its main chat was left is told of here alone (runtime/http/chat.ts `placeOf`).
+            if (tev.event === "thread.added" && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
           }
         } else {
           const row = threadOf(ev);

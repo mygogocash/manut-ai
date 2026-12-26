@@ -58,6 +58,17 @@ describe("shellFetch", () => {
     expect((failed as LinkDown).kind).toBe("failed");
   });
 
+  it("says a request never left only when the shell says so: an answer that was lost may have followed a request that arrived (item 383c3b)", async () => {
+    const ended = async (word: string) => {
+      shell(() => {
+        throw word;
+      });
+      return (await shellFetch()("https://dev.manut.xyz/v1/schedules", { method: "GET", headers: {} }).catch((e: unknown) => e)) as LinkDown;
+    };
+    expect(await ended("unsent")).toMatchObject({ kind: "offline", unsent: true });
+    for (const word of ["offline", "failed", "refused"]) expect((await ended(word)).unsent, word).toBe(false);
+  });
+
   it("cannot reach anything outside the desktop app (the browser preview)", async () => {
     const out = await shellFetch()("https://dev.manut.xyz/v1/schedules", { method: "GET", headers: {} }).catch((e: unknown) => e);
     expect((out as LinkDown).kind).toBe("unsupported");

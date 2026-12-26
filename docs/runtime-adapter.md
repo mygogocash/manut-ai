@@ -174,7 +174,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `thread.removal.ask` (Buddy) | `{ bot, thread, title }` opens the exact server approval for the conversation and displayed title, with its shop's owner session; answers `{ approval: { id, revision } }`, or `{ approval: null }` for an unsent conversation, with nothing sent |
 | `thread.removal.decide` (Buddy) | `{ bot, thread, approval: { id, revision }, approve }` settles the same owner's yes/no through approval-core; called by the confirmation's press, never by opening the ask; answers `{ settled: true }` |
 | `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id, approval }` after `thread.removal.ask` and `thread.removal.decide`, and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
-| `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered; `turn.end` carries the answer's `costSatang` as `usage.cost_satang` when it is whole satang (item 247). A refusal is refused in the person's words, so the store marks the message not sent with its reason; nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
+| `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered; `turn.end` carries the answer's `costSatang` as `usage.cost_satang` when it is whole satang (item 247). A refusal is refused in the person's words, so the store marks the message not sent with its reason. One whose answer was lost or cannot be read is refused `unconfirmed`, which the store marks as not known (item 383c3b). Nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
 | `thread.create` (Buddy) | a conversation prepared here for the shop the switcher shows, with nothing sent (the API makes one only with its first message); the same `key` gives the same one. Refused as `chat.send` is for a helper's shop and a person in no shop; `not_yet` for a member |
 | `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"), and, for each shop the person owns, a question card per first-week question not answered yet (Buddy's first-week questions, below). The answers offered are yes once and no. Needs you and Home show them. |
 | `routines.list`, `automations.list` | the schedules, under Buddy, their days and time as cron and their next run exact; a schedule that is off shows as paused. For a shop the person owns, also each team routine under its member |
@@ -739,6 +739,10 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   sent while the first is making a conversation goes to that conversation, never to a second new one. A message sent while the chat is
   still opening (its `chat.open` waits for the shop's read) belongs to the chat being opened: the opening keeps the conversation it made
   (item 102l-3, which found the race).
+- **An answer that comes late** (item 383c3b) is shown only while the shop its message was sent in is the one shown, and in the main chat
+  only while that is still the same chat. The main chat starts empty once its shop is shown again, so there only the conversation is told
+  (`thread.added`), and the list has the answer. After a sign-out nothing of it is shown or remembered, and a message that waited behind
+  it is not sent.
 - **Buddy's answer** is the turn's events, `turn.start`, the answer as a `message` (id `<conversation>/<message>`), `turn.end` with
   `done`, tagged with the conversation (`session`) for a conversation, and only once the API answered. A turn that started before the
   API let the message through would end Failed for a refusal (a Failed line, a sound, a notification), where a refused message is a
@@ -756,10 +760,16 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   most 60 an hour, and the time to try again (`retryAfter`). `thread_full`, `threads_full`, `chats_full`, `text_too_long` with the API's
   limits;
   `thread_not_found`. The gateway's other 5xx (`provider_error`, `meter_unavailable`, `chat_unavailable`): Buddy could not answer, and
-  nothing was kept. No answer at all: it is not known whether Buddy got it, and it was not sent again. Offline and signed out: the
-  runtime's own words. Refused here first, with nothing sent: a blank message, one over 8,000 characters once trimmed (counted by
+  nothing was kept. Signed out: the runtime's own words. Refused here first, with nothing sent: a blank message, one over 8,000 characters once trimmed (counted by
   character), a shop the person helps at (`owner_only`), a person in no shop (`no_shop`), a task (`task_thread`: "This is the team's
   work, kept as Buddy's notes"), a member (`not_yet`), and anything while only a kept read is shown (`offline`).
+- **No answer** (item 383c3b) is told by how far the message got. One that never left this computer did not go: it is refused `offline`,
+  and the store says "Didn't send". So did one whose sign-in or shop session could not be renewed or opened for it, also after the API
+  answered it 401: `offline`, `unavailable`, or the API's own code. One that left and brought nothing back may have been taken, and so
+  may one answered with a 5xx that has no code of the API's or with a 200 this build cannot read: it is refused `unconfirmed` ("No answer
+  came back, so it is not known whether Manut got this. It was not sent again."), the store marks its row `unsure`, and nobody says
+  "Didn't send" of it. Its Try again puts the words back in the box, as any failed send's does. A message the shell itself refuses, such
+  as one over its limit for a body, is said as not known too, since the shell has one word for all its other failures.
 - **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
   conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work" (`src/threads/kind.ts`).
   History already lists each task once, as its job (Team), so a conversation is the one listed under Chat. A conversation's list is read each
@@ -1461,8 +1471,11 @@ for GitHub), so the shell's `api_request` command runs the system's `curl`, whic
   only GET, POST and DELETE (and PUT to `/v1/consent/cloud` alone, written exactly: `PUT_PATHS`, item 232), a bearer token of
   the API's own characters, and a body of at most 256 KiB. Redirects are not followed. curl gets 10 seconds to connect and 30
   in all.
-- The page learns the status and the body, or `offline` (curl could not reach the host) or `failed`. Nothing else
-  crosses, so curl's own messages, which could carry an address, stay in the shell.
+- The page learns the status and the body, or one word: `unsent` when curl never reached the host, so that nothing of the request left this
+  computer (its exit codes 5, 6, 7 and 35, which all come before it writes the request; item 383c3b), `offline` when no answer came back
+  and the request may have arrived (too slow, or the connection ended first), and `failed` for anything else, the shell's own refusals
+  among it. A read takes the first two alike. Nothing else crosses, so curl's own messages, which could carry an address, stay in the
+  shell.
 
 ## Offline, and other failures
 

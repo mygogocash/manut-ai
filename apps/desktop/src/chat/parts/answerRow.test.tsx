@@ -90,6 +90,13 @@ describe("a message that did not send", () => {
   it("has no error line once sent", () => {
     expect(renderToStaticMarkup(<Bubble item={{ kind: "user", text: "hi" }} onRetry={() => {}} />)).not.toContain("bubble-error");
   });
+
+  it("never says Didn't send of one whose answer was lost: what is known stands alone, with the same way to try again (item 383c3b)", () => {
+    const out = renderToStaticMarkup(<Bubble item={{ ...failed, error: "No answer came back.", unsure: true }} onRetry={() => {}} />);
+    expect(out).toContain('<div class="msg-err" data-testid="bubble-error"><span>No answer came back.</span>');
+    expect(out).not.toContain("Didn&#x27;t send");
+    expect(out).toContain("bubble-retry");
+  });
 });
 
 describe("a message that waits for the member to finish", () => {

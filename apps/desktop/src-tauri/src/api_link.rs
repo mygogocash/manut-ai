@@ -22,8 +22,8 @@
 //! An answer that holds a secret (an outpost redeeming a sign-in's password) is read with `request_sealed`, into a
 //! buffer sized up front and wiped when it is dropped.
 //!
-//! The page only ever learns `offline` or `failed` (or `unavailable` for the keychain), never curl's own words, which
-//! could carry an address.
+//! The page only ever learns `unsent`, `offline` or `failed` (or `unavailable` for the keychain), never curl's own words,
+//! which could carry an address.
 
 use serde::Serialize;
 use std::io::{Read, Write};
@@ -62,7 +62,10 @@ pub struct ApiAnswer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkError {
-    /// The host could not be reached: no network, no such host, nothing listening, too slow.
+    /// The host was never reached: no network, no such host, nothing listening, no secure connection. curl writes the
+    /// request only once it is connected, so nothing of it left this computer (item 383c3b).
+    Unsent,
+    /// No answer came back, and the request may have arrived: too slow, or the connection ended first.
     Offline,
     /// The request was refused before it ran, or curl failed some other way. The reason stays in the shell.
     Failed(&'static str),
@@ -72,6 +75,7 @@ impl LinkError {
     /// What the page is told.
     pub fn wire(self) -> String {
         match self {
+            LinkError::Unsent => "unsent".into(),
             LinkError::Offline => "offline".into(),
             LinkError::Failed(_) => "failed".into(),
         }
@@ -322,8 +326,7 @@ pub fn fetch_link(url: &str) -> Result<ApiAnswer, LinkError> {
     let mut out = Vec::new();
     match curl_into(&curl_program(), &config, &mut out, MAX_LINK_ANSWER)? {
         Some(0) => parse_answer(out),
-        Some(code) if offline_exit(code) => Err(LinkError::Offline),
-        _ => Err(LinkError::Failed("curl")),
+        code => Err(ended(code)),
     }
 }
 
@@ -353,8 +356,7 @@ pub fn request_sealed(url: &str, method: &str, bearer: Option<&str>, body: Optio
     let mut out = Zeroizing::new(Vec::with_capacity(MAX_SEALED_ANSWER + STATUS_MARK.len() + 128));
     match curl_into(&curl_program(), &config, &mut out, MAX_SEALED_ANSWER)? {
         Some(0) => parse_sealed(out),
-        Some(code) if offline_exit(code) => Err(LinkError::Offline),
-        _ => Err(LinkError::Failed("curl")),
+        code => Err(ended(code)),
     }
 }
 
@@ -379,18 +381,29 @@ fn parse_sealed(mut out: Zeroizing<Vec<u8>>) -> Result<(u16, Zeroizing<String>),
     Ok((status, Zeroizing::new(text)))
 }
 
-/// curl's exit codes that mean the host was not reached (resolving, connecting, timing out, the connection dropping),
-/// as opposed to a request that was wrong.
+/// What curl's exit code says of a request that brought no answer. The first four come before curl writes the request:
+/// neither the proxy nor the host could be looked up (5, 6), nothing took the connection (7), or no secure one was made
+/// (35). After the others the request may have arrived. A time limit (28) is one of those although the ten seconds to
+/// connect end with it too, since the code does not say which limit it was.
+fn ended(code: Option<i32>) -> LinkError {
+    match code {
+        Some(5 | 6 | 7 | 35) => LinkError::Unsent,
+        Some(28 | 52 | 55 | 56) => LinkError::Offline,
+        _ => LinkError::Failed("curl"),
+    }
+}
+
+/// curl's exit codes that mean the host was not reached or did not answer (resolving, connecting, timing out, the
+/// connection dropping), as opposed to a request that was wrong.
 pub(crate) fn offline_exit(code: i32) -> bool {
-    matches!(code, 5 | 6 | 7 | 28 | 35 | 52 | 55 | 56)
+    matches!(ended(Some(code)), LinkError::Unsent | LinkError::Offline)
 }
 
 fn run_curl(program: &Path, config: &str) -> Result<ApiAnswer, LinkError> {
     let mut out = Vec::new();
     match curl_into(program, config, &mut out, MAX_ANSWER)? {
         Some(0) => parse_answer(out),
-        Some(code) if offline_exit(code) => Err(LinkError::Offline),
-        _ => Err(LinkError::Failed("curl")),
+        code => Err(ended(code)),
     }
 }
 
@@ -766,13 +779,55 @@ mod tests {
     }
 
     #[test]
-    fn says_offline_when_nothing_answers() {
+    fn says_unsent_when_nothing_takes_the_connection_on_every_road() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         drop(listener);
-        assert_eq!(request(&format!("http://127.0.0.1:{port}/v1/schedules"), "GET", None, None), Err(LinkError::Offline));
+        assert_eq!(request(&format!("{origin}/v1/schedules"), "GET", None, None), Err(LinkError::Unsent));
+        assert!(matches!(request_sealed(&format!("{origin}/v1/outposts/redeem"), "POST", None, None), Err(LinkError::Unsent)));
+        let link = format!("{origin}/a/{}.{}.json", "a".repeat(43), "b".repeat(32));
+        assert_eq!(fetch_link(&link), Err(LinkError::Unsent));
+        assert_eq!(LinkError::Unsent.wire(), "unsent");
         assert_eq!(LinkError::Offline.wire(), "offline");
         assert_eq!(LinkError::Failed("x").wire(), "failed");
+    }
+
+    #[test]
+    fn says_offline_and_never_unsent_when_the_request_arrived_and_no_answer_came() {
+        // The host reads the whole request and closes the connection without a word, as one that fails while it works does.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            while find(&seen, b"{\"text\":\"hi\"}").is_none() {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0, "the request ended before its body");
+                seen.extend_from_slice(&buf[..n]);
+            }
+        });
+        let sent = request(&format!("{origin}/v1/chat/messages"), "POST", Some("tok"), Some(r#"{"text":"hi"}"#));
+        server.join().unwrap();
+        assert_eq!(sent, Err(LinkError::Offline));
+    }
+
+    #[test]
+    fn reads_curls_exit_codes_as_never_sent_perhaps_sent_or_failed() {
+        for code in [5, 6, 7, 35] {
+            assert_eq!(ended(Some(code)), LinkError::Unsent, "{code}");
+            assert!(offline_exit(code), "{code}");
+        }
+        for code in [28, 52, 55, 56] {
+            assert_eq!(ended(Some(code)), LinkError::Offline, "{code}");
+            assert!(offline_exit(code), "{code}");
+        }
+        // an address or an option curl would not take, a certificate it did not trust, an end by a signal (no code)
+        for code in [Some(1), Some(2), Some(3), Some(60), None] {
+            assert_eq!(ended(code), LinkError::Failed("curl"), "{code:?}");
+        }
+        assert!(!offline_exit(60));
     }
 
     #[test]
