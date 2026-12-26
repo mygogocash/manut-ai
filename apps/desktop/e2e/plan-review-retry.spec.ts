@@ -219,7 +219,7 @@ test.describe("UX C02 (#1156): Plan review, monotonic guard, and middle-step rec
     await page.getByTestId("member-message").click();
     const card = page.getByTestId("timeline").getByTestId("card-approval").filter({ hasText: "Send again: Deposit reminder to Kla" });
     await expect(card).toHaveCount(1);
-    await card.getByRole("button", { name: "Approve", exact: true }).click();
+    await card.getByRole("button", { name: "Send it", exact: true }).click();
 
     // Check Activity contains strictly one sent record for Deposit reminder to Kla (consistent Activity, zero duplicate external actions).
     await openMore(page, "activity");

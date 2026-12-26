@@ -88,7 +88,7 @@ describe("the page", () => {
     for (const k of fixed) expect(text(html), k.what).toContain(k.keys);
     expect(html.match(/data-testid="keys-fixed"/g)).toHaveLength(fixed.length);
     expect(html.match(/class="st-tag">Fixed</g)).toHaveLength(fixed.length);
-    expect(text(html)).toContain("An approval's keys stay where its card says they are, so nothing is allowed by a key you did not mean.");
+    expect(text(html)).toContain("An approval's keys cannot be changed, so nothing is allowed by a key you did not mean.");
     expect(text(html)).toContain("The window's own menu takes this key, so it stays as it is.");
     expect(text(html)).toContain("Works inside a terminal, where programs read keys too, so these stay as they are.");
     // a fixed row has no Change: only the rows of the actions do

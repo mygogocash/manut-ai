@@ -227,7 +227,7 @@ test("a failed job offers Try this step again and Skip, and its retried send ask
   await page.getByTestId("member-message").click();
   const card = page.getByTestId("timeline").getByTestId("card-approval").filter({ hasText: "Send again: Deposit reminder to Kla" });
   await expect(card).toHaveCount(1);
-  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await card.getByRole("button", { name: "Send it", exact: true }).click();
   await reopenJob(page, "Deposit reminder to Kla");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
   await expect(page.getByTestId("job-recipients")).toContainText("Delivered");

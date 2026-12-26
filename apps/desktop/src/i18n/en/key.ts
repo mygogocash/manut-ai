@@ -60,7 +60,7 @@ export const key = {
   "key.fixed": "Fixed",
   "key.fixed.terminal": "Works inside a terminal, where programs read keys too, so these stay as they are.",
   "key.fixed.window": "The window's own menu takes this key, so it stays as it is.",
-  "key.fixed.card": "An approval's keys stay where its card says they are, so nothing is allowed by a key you did not mean.",
+  "key.fixed.card": "An approval's keys cannot be changed, so nothing is allowed by a key you did not mean.",
   "key.set": "Set a key",
   "key.add": "Add a key",
   "key.remove": "Remove {keys}",

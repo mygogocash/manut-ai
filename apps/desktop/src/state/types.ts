@@ -282,6 +282,10 @@ export type ApprovalItem = {
   recipient?: string;
   /** Unsent text carried for Copy the text if a send fails after approval (item 363). */
   copyText?: string;
+  /** How its words go out, without the words ("Send on LINE"), said over the message on the card (item 380b). */
+  how?: string;
+  /** The sum a yes would pay, a whole number of satang above zero: the button names it (item 380b). */
+  amountSatang?: number;
   /** The person may not decide it at that shop but may pass it on to the owner with a note (`approval.pass_on`). */
   passOn?: boolean;
   /** A note a helper passed on with it. */

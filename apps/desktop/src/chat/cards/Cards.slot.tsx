@@ -6,13 +6,17 @@
 // in a field or composing) and Enter picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J
 // scroll a card into view and focus it.
 //
+// An ask of Manut or a team member (item 380b, teamAsk.ts) is drawn as the approved flow draws one (flows/approvals.md): the message as a
+// message (MessageBox.tsx), a main button that names the act, then Change and Not now, and one menu for the rest. While any of a long
+// message is out of sight that button only shows it. A coding agent's ask keeps its own buttons, order, words and printed keys.
+//
 // An ask from one of several shops (docs/several-shops.md) names its shop at the top, and offers what the person's role
 // there allows: where a helper may not decide (money, a public post, a payment, a command) the card says who may, and
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
-import { Spinner } from "@manut/ui-kit";
+import { Menu, Spinner, type MenuItem } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
@@ -42,9 +46,12 @@ import { parsePhotoReadAsk, type PhotoReadActor } from "../../computer/photoRead
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
+import { Icon } from "../../ui/icons";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
+import { MessageBox, useWholeMessage } from "./MessageBox";
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
+import { actText, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
 
 export { STILL_SENDING_MS };
 
@@ -190,7 +197,7 @@ function RefusedSendCard({
       <div className="card-err card-failed-reason" role="alert" data-testid="card-send-failed-reason">
         {reasonLine}
       </div>
-      {shownUnsent && <CommandBlock text={shownUnsent} />}
+      {shownUnsent && (messageOf(item) === null ? <CommandBlock text={shownUnsent} /> : <MessageBox text={shownUnsent} />)}
       {unsentText && (
         <div className="card-acts">
           <button type="button" className="card-btn soft" data-testid="card-copy-text" onClick={copyText}>
@@ -206,7 +213,7 @@ function RefusedSendCard({
 // the second window's projection reads too, so a lane's card says the same thing in both windows.
 
 /** A command in the card's mono block, whole (item 117). A long one scrolls inside the block, and by keyboard once clicked
- *  into (Home and End move the command, not the chat, whose End jumps to its bottom); it is no stop of Tab, so Deny stays the
+ *  into (Home and End move the command, not the chat, whose End jumps to its bottom); it is no stop of Tab, so an answer stays the
  *  card's first. While more of it is below the fold its lower edge fades, as a long list of agents does (sessions.css
  *  `.ss-scroll.more`), so the block reads as one that scrolls; the fade is gone once it is scrolled to its end. */
 function CommandBlock({ text }: { text: string }) {
@@ -251,18 +258,18 @@ function ShownCommandBlock({ command }: { command: string }) {
   );
 }
 
-/** The plain notes under a command: it may hold a key, it holds hidden characters (item 121). */
-function CommandNotes({ unmasked, hidden }: { unmasked: boolean; hidden: boolean }) {
+/** The plain notes under a command, or under a message (item 380b): it may hold a key, it holds hidden characters (item 121). */
+function CommandNotes({ unmasked, hidden, message = false }: { unmasked: boolean; hidden: boolean; message?: boolean }) {
   return (
     <>
       {unmasked && (
         <div className="card-note" data-testid="card-cmd-key" role="note">
-          {t("card.cmdMayHoldKey")}
+          {t(message ? "card.msgMayHoldKey" : "card.cmdMayHoldKey")}
         </div>
       )}
       {hidden && (
         <div className="card-note" data-testid="card-cmd-hidden" role="note">
-          {t("card.cmdHidden")}
+          {t(message ? "card.msgHidden" : "card.cmdHidden")}
         </div>
       )}
     </>
@@ -328,18 +335,30 @@ export function markFocusHandled(seq: number): boolean {
   return true;
 }
 
-/** Scrolls the card into view and focuses it when the Needs-you strip or ⌘J asked for it. */
-function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean) {
+/** Scrolls the card into view and focuses it when the Needs-you strip or ⌘J asked for it. `onCard`: the card itself takes the focus even
+ *  when its first answer was asked for. */
+function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean, onCard = false) {
   const req = useStore().ui.focusAsk;
   useEffect(() => {
     if (!open || !req || req.bot !== bot || req.id !== id) return;
     const el = ref.current;
     if (!el || !markFocusHandled(req.seq)) return;
     el.scrollIntoView({ block: "center" });
-    // Esc on a waiting turn (item 357) lands on the first answer, so Enter answers and Tab walks the rest
-    const target = req.button ? el.querySelector<HTMLElement>("button:not([disabled])") ?? el : el;
+    // Esc on a waiting turn (item 357) lands on the first answer, so Enter answers and Tab walks the rest. Where the first answer is
+    // the act (item 380b) it lands on the card, so an Enter after it sends nothing.
+    const target = req.button && !onCard ? el.querySelector<HTMLElement>("button:not([disabled])") ?? el : el;
     target.focus({ preventScroll: true });
-  }, [req, bot, id, open, ref]);
+  }, [req, bot, id, open, ref, onCard]);
+}
+
+/** What a pressed answer says while it is on its way. */
+function OnItsWay() {
+  return (
+    <>
+      <Spinner size={12} tone="current" />
+      <span>{t("card.sending")}</span>
+    </>
+  );
 }
 
 /** A closed card's one line. `ok`: an Allow, whose tick takes the green of done. */
@@ -394,7 +413,12 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const changeBtn = useRef<HTMLButtonElement>(null);
   // Focused review dialog with accessible hold + two-step confirmation (item #1152, UX B01)
   const [reviewing, setReviewing] = useState(false);
-  const reviewBtn = useRef<HTMLButtonElement>(null);
+  // what opened it, which takes the focus back: the card's Review button, or the menu's own button when Review is in the menu
+  const reviewOpener = useRef<HTMLElement | null>(null);
+  const openReview = (opener: Element | null) => {
+    reviewOpener.current = opener instanceof HTMLElement ? opener : null;
+    setReviewing(true);
+  };
   const opRec = useSyncExternalStore(
     subscribeOperationLedger,
     () => getOperationRecord(bot, item.request_id, item.shop?.id),
@@ -424,7 +448,14 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const ref = useRef<HTMLDivElement>(null);
   const failedCardRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLSpanElement>(null);
-  useFocusRequest(bot, item.id, ref, open);
+  // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
+  const kit = useKitCard(bot, item);
+  // an ask of Manut or a team member, and the message a yes would send when it holds one (item 380b)
+  const team = !kit && isTeamAsk(item);
+  const words = team ? messageOf(item) : null;
+  const message = words === null ? null : shownMessage(words);
+  const whole = useWholeMessage(message ? message.text : null, item.choices.includes("once") && !elsewhere);
+  useFocusRequest(bot, item.id, ref, open, team);
   // a closed card's line names the shop too, so a list of them from several shops still says whose each was; a key in
   // the command is never shown there (maskCommand), as on a coding session's ask
   // a computer use card (item 82) is drawn in the person's language from what the shell named (computerCard.ts)
@@ -442,8 +473,6 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           ? maskCommand(item.command)
           : revealHidden(maskSecrets(item.title)),
   ].filter(Boolean).join(" · ");
-  // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
-  const kit = useKitCard(bot, item);
   const plain = plainAsk(item);
   const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded");
 
@@ -532,10 +561,10 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     <ReviewDialog
       bot={bot}
       item={item}
-      returnFocusTo={reviewBtn.current}
+      returnFocusTo={reviewOpener.current}
       onClose={() => {
         setReviewing(false);
-        if (!reviewBtn.current?.isConnected) {
+        if (!reviewOpener.current?.isConnected) {
           (resolvedLine.current ?? failedCardRef.current)?.focus();
         }
       }}
@@ -706,6 +735,19 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       if (pickGen.current === mine) setBusy(null);
     }
   };
+  /** A press of the card's own buttons and keys. While any of the message is out of sight a yes only shows it, and none is taken in the
+   *  moment after it opens, so nobody sends words they were not shown. A no needs no reading. */
+  const press = (choice: ApprovalChoice, keep = false) => {
+    if (choice !== "deny" && !busy && !elsewhere && !changing) {
+      if (whole.hiddenNow()) {
+        whole.open();
+        setLiveMsg(t("card.readDone", { act: actText(item) }));
+        return;
+      }
+      if (whole.justOpened) return;
+    }
+    void pick(choice, keep);
+  };
   // the same buttons a lane's own window offers for this ask (item 265, windows/laneProjection.ts)
   const shown: readonly CardButton[] = cardButtons(kit, item.choices);
   const { only, passed } = shopAskLines(item);
@@ -720,29 +762,71 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (e === null) setNote(null);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    // The open menu's keys are its own: a digit there answers nothing. The chat timeline takes End to jump the chat, so what moves in the
+    // menu stops here, without cancelling it, as in FileList.
+    if ((e.target as Element).closest('[role="menu"]')) {
+      if (e.key === "Home" || e.key === "End" || ((e.metaKey || e.ctrlKey) && (e.key === "ArrowUp" || e.key === "ArrowDown"))) e.stopPropagation();
+      return;
+    }
     if (elsewhere || changing || reviewing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
-    void pick(b.choice, !!b.keep);
+    // a key held down is one press: held on, it would open a long message and then send it
+    if (team && e.repeat) return;
+    press(b.choice, !!b.keep);
   };
 
-  // a computer use card's lines are an app's words, not a command: no command risk is read in them
+  // a computer use card's lines are an app's words, and a message a person's, not a command: no command risk is read in them
   // The shell may send a command only in its step's `line`; it is then the command shown and read for risk, never hidden.
   const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
-  const risks = said ? [] : riskOf(commandText);
+  const risks = said || message ? [] : riskOf(commandText);
   const cwdLine = item.cwd && (
     <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
       {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
     </div>
   );
   const commandBlock = commandText && !said && !item.whole && <ShownCommandBlock command={commandText} />;
+  // How the message goes, over the words. A runtime that does not say has its whole sentence there, so nothing it said is lost.
+  const how = shownMeta(item.how ?? (item.command !== words ? item.command : ""));
+
+  const act = team ? shown.find((b) => b.choice === "once") : undefined;
+  const notNow = team ? shown.find((b) => b.choice === "deny") : undefined;
+  const sendingNo = busy?.choice === "deny";
+  const sendingYes = !!busy && !sendingNo;
+  // Everything else the card offers, in one menu: Review, and Allow for the rest of this chat where the runtime offers it. What cannot be
+  // picked now stays in it with the reason, so a menu that is open does not vanish under the focus when the connection goes.
+  const held = kept ? t("rt.connectToAnswer") : uncertainOp ? t("card.stage.unconfirmed") : undefined;
+  const more: MenuItem[] = [];
+  if (team && !elsewhere) {
+    // the menu has given its button the focus by the time it acts, so that is where Review gives it back
+    if (canOpenReviewDialog(item)) more.push({ label: t("card.review"), testId: "card-review", disabled: !!busy, why: held, onSelect: () => openReview(document.activeElement) });
+    for (const b of shown) {
+      if (b === act || b === notNow) continue;
+      more.push({ label: t(b.label), data: { "data-choice": buttonId(b) }, disabled: !!busy, why: held ?? (whole.hidden ? t("card.readFirst") : undefined), onSelect: () => press(b.choice) });
+    }
+  }
+  const changeButton = canChange(item) && !elsewhere && !kept && !uncertainOp && (
+    <button
+      ref={changeBtn}
+      type="button"
+      className="card-btn soft"
+      disabled={!!busy}
+      onClick={() => {
+        setDraft(item.words ?? "");
+        setChanging(true);
+      }}
+      data-testid="card-change"
+    >
+      {t("card.change")}
+    </button>
+  );
   return (
     <>
       <div
         ref={ref}
         tabIndex={-1}
-        className={`card${risks.length ? " risky" : ""}`}
+        className={`card${team ? " team" : ""}${risks.length ? " risky" : ""}`}
         data-testid="card-approval"
         role="group"
         aria-label={title}
@@ -784,7 +868,15 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           substitution, a pipe, a second command or another word); a long one scrolls in its block, which the keyboard can
           scroll too (item 117). One that masking could change is shown as it is, with a note that it may hold a key
           (item 121). */}
-      {said ? (
+      {/* A message is drawn as a message, exactly as it would be sent, and Change's editor takes its place (item 380b). */}
+      {message ? (
+        !changing && (
+          <>
+            <MessageBox text={message.text} how={how} whole={whole} />
+            <CommandNotes unmasked={message.key} hidden={message.hidden} message />
+          </>
+        )
+      ) : said ? (
         <>
           <pre className="card-cmd whole" data-testid="card-computer">
             {said.lines}
@@ -868,8 +960,38 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           onClose={closeChange}
         />
       )}
-      {!changing && <div className="card-acts">
-        {(elsewhere ? [] : shown).map((b) => {
+      {!changing && <div className={team ? "card-acts team" : "card-acts"}>
+        {/* the act, Change, Not now: the order seen, heard and tabbed (item 380b) */}
+        {act && !elsewhere && (
+          <button
+            type="button"
+            className={`card-btn soft ${buttonId(act)}`}
+            data-choice={buttonId(act)}
+            // reading needs no connection, so Read it all works where an answer does not
+            disabled={!sendingYes && (sendingNo || (!whole.hidden && (kept || uncertainOp)))}
+            aria-busy={sendingYes || undefined}
+            aria-disabled={sendingYes || (whole.justOpened && !whole.hidden) || undefined}
+            aria-expanded={whole.hidden ? false : undefined}
+            onClick={() => press(act.choice)}
+          >
+            {sendingYes ? <OnItsWay /> : whole.hidden ? t("card.readAll") : actText(item)}
+          </button>
+        )}
+        {team && changeButton}
+        {notNow && !elsewhere && (
+          <button
+            type="button"
+            className={`card-btn soft quiet ${buttonId(notNow)}`}
+            data-choice={buttonId(notNow)}
+            disabled={!sendingNo && (sendingYes || kept || uncertainOp)}
+            aria-busy={sendingNo || undefined}
+            aria-disabled={sendingNo || undefined}
+            onClick={() => press(notNow.choice)}
+          >
+            {sendingNo ? <OnItsWay /> : t(notNow.label)}
+          </button>
+        )}
+        {(elsewhere || team ? [] : shown).map((b) => {
           const pressed = busy?.choice === b.choice && busy.keep === !!b.keep;
           return (
             <button
@@ -880,62 +1002,52 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
               disabled={kept || uncertainOp || (!!busy && !pressed)}
               aria-busy={pressed || undefined}
               aria-disabled={pressed || undefined}
-              onClick={() => void pick(b.choice, !!b.keep)}
+              onClick={() => press(b.choice, !!b.keep)}
             >
-              {pressed ? (
-                <>
-                  <Spinner size={12} tone="current" />
-                  <span>{t("card.sending")}</span>
-                </>
-              ) : (
-                t(b.label)
-              )}
+              {pressed ? <OnItsWay /> : t(b.label)}
             </button>
           );
         })}
         {/* Focused review before sending (item #1152): scoped to customer/external/workspace approvals, placed after answer choices and before Change */}
-        {canOpenReviewDialog(item) && !elsewhere && !kept && !uncertainOp && (
+        {!team && canOpenReviewDialog(item) && !elsewhere && !kept && !uncertainOp && (
           <button
-            ref={reviewBtn}
             type="button"
             className="card-btn soft"
             disabled={!!busy}
-            onClick={() => setReviewing(true)}
+            onClick={(e) => openReview(e.currentTarget)}
             data-testid="card-review"
           >
             {t("card.review")}
           </button>
         )}
-        {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
-        {canChange(item) && !elsewhere && !kept && !uncertainOp && (
-          <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
-              setDraft(item.words ?? "");
-              setChanging(true);
-            }} data-testid="card-change">
-            {t("card.change")}
-          </button>
-        )}
+        {/* Change: only where the runtime can revise this ask */}
+        {!team && changeButton}
         {uncertainOp && (
-          <>
-            <button
-              type="button"
-              className="card-btn soft"
-              disabled={checkingStatus}
-              aria-busy={checkingStatus || undefined}
-              onClick={() => void handleCheckStatus()}
-              data-testid="card-check-status"
-            >
-              {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
-            </button>
-            <span className="card-note" role="status" data-testid="card-unconfirmed-op">
-              {reconcileNote ?? t("card.stage.unconfirmed")}
-            </span>
-          </>
+          <button
+            type="button"
+            className="card-btn soft"
+            disabled={checkingStatus}
+            aria-busy={checkingStatus || undefined}
+            onClick={() => void handleCheckStatus()}
+            data-testid="card-check-status"
+          >
+            {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
+          </button>
         )}
         {item.passOn && note === null && !elsewhere && (
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">
             {t("card.askOwner", { owner })}
           </button>
+        )}
+        {more.length > 0 && (
+          <Menu label={t("card.more")} items={more} side="top" align="right" testId="card-more">
+            <Icon name="dots" />
+          </Menu>
+        )}
+        {uncertainOp && (
+          <span className="card-note" role="status" data-testid="card-unconfirmed-op">
+            {reconcileNote ?? t("card.stage.unconfirmed")}
+          </span>
         )}
         {stillSending && (
           <span className="card-note" role="status" data-testid="card-still-sending">
@@ -955,13 +1067,16 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {t("rt.connectToAnswer")}
           </span>
         ) : (
-          <span className="card-keys" aria-hidden="true">
-            {shown.map((b) => b.key).join(" · ")}
-          </span>
+          // the numbers follow the order of a coding agent's buttons; those of a team ask keep them unprinted, since they do not
+          !team && (
+            <span className="card-keys" aria-hidden="true">
+              {shown.map((b) => b.key).join(" · ")}
+            </span>
+          )
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
       </div>}
-      {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
+      {/* under the answers, so an answer stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
       </div>
       {reviewDialog}

@@ -1,11 +1,12 @@
 // Every kind of ask card, in each of its states, in light and in dark (item 85g, docs/design-audit.md findings 8 and
 // 16): the design canvas's decision (KitApproval, StatesApproval, StatesAsks, StatesCodeDev) as the kit's box with one
 // black main button and every other choice quiet, no tinted button and no red rail. The main choice is the board's:
-// Approve on an approval, Send to the owner while a note is written, Answer and Submit on a question. A card with
+// Approve on a coding agent's approval, what a yes does on one of Manut's or a team member's (Send it, Post it, Pay; Read it all while
+// part of a message is out of sight: item 380b), Send to the owner while a note is written, Answer and Submit on a question. A card with
 // none (one this version cannot answer, a helper's ask only the owner may decide, a question whose rows answer it) has
 // no black button at all. Needs you is one card a decision with its amber mark and no black button, since nothing is
-// approved there. The keys stay as they were: Deny is the first stop of Tab, Enter on the card answers nothing, and
-// Escape answers nothing.
+// approved there. The keys of a coding agent's card stay as they were: Deny is the first stop of Tab, Enter on the card answers
+// nothing, and Escape answers nothing (approval-card.spec.ts has the order and the keys of the other).
 //
 // ASK_SHOTS=<dir> keeps a picture of each card as a PNG (<theme>-<kind>.png). Without it the spec still checks every card.
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -99,6 +100,9 @@ const PICTURE =
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
 const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
+/** A member's reply, as Practice raises one: its words apart, with how they go. */
+const reply = (words: string) => ({ title: "Send a reply to a client", command: `Reply to Mali by email: "${words}"`, how: "Reply to Mali by email", words, revision: 1, member: "Nam", choices: ["once", "session", "deny"] });
+
 /** Every open kind of approval the runtime can raise, one per card: its event, the name its picture takes, and its main choice. */
 const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown> }[] = [
   { name: "approval", main: "Approve", ev: { title: "Run shell command", command: "git status --short", choices: ["once", "session", "deny"] } },
@@ -134,9 +138,14 @@ const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown
   { name: "shop-helper", main: null, ev: { title: "", command: "Refund ฿120 for order RP-118", choices: [], shop: HELPED, kind: "money", pass_on: true } },
   {
     name: "shop-passed",
-    main: "Approve",
+    main: "Send it",
     ev: { title: "", command: "Send on LINE: “We open at nine tomorrow.”", choices: ["once", "deny"], shop: OWNED, kind: "reply", passed_on: { name: "Mint", note: "It looks right to me.", at: 1_795_396_200 } },
   },
+  { name: "reply", main: "Send it", ev: reply("Thank you for waiting. Your logo files are ready, and I have checked each one against your brief.") },
+  { name: "reply-long", main: "Read it all", ev: reply(Array.from({ length: 12 }, (_, i) => `${i + 1}. One line of a long reply.`).join("\n")) },
+  { name: "payment", main: "Pay ฿1,480.00", ev: { title: "Pay the printer for October", command: "Pay Northlight Print ฿1,480.00 for invoice 118", choices: ["once", "deny"], kind: "money", amount_satang: 148_000, member: "Ton" } },
+  { name: "refund", main: "Approve", ev: { title: "Refund an order", command: "Refund ฿120.00 for order RP-118", choices: ["once", "deny"], kind: "money", member: "Ton" } },
+  { name: "public-post", main: "Post it", ev: { title: "Post to the studio's page", command: "Post on Facebook: “We open at nine tomorrow.”", choices: ["once", "deny"], kind: "public_post", member: "Ploy" } },
 ];
 
 /** The questions: one with choices its rows answer, one that picks several, one with a field, and several at once. */

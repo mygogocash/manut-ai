@@ -279,8 +279,8 @@ describe("what Approve sends", () => {
     plainAsk(Object.freeze({ ...item }));
     renderToString(<Cards bot="nam" item={item} />);
     expect(JSON.stringify(item)).toBe(before);
-    // Approve is the button whose choice is `once`, as Allow once was, and it settles through the one call
-    expect(buttons(renderToString(<Cards bot="nam" item={item} />)).find(([, label]) => label === "Approve")?.[0]).toBe("once");
+    // the button that names the act is the one whose choice is `once`, as Allow once was, and it settles through the one call
+    expect(buttons(renderToString(<Cards bot="nam" item={item} />)).find(([, label]) => label === "Send it")?.[0]).toBe("once");
     expect(await settleApproval(store, "nam", item, "once", undefined, { from: "card" })).toBeNull();
     // the same request, with the revision an ask that can be changed now carries (item 237n), added last
     expect(sent).toEqual([JSON.stringify(["approval.respond", { bot: "nam", request_id: item.request_id, choice: "once", revision: 1 }])]);

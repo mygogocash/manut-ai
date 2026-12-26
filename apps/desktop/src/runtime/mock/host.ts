@@ -1767,7 +1767,7 @@ export class MockHost {
           // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
           // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
           const changeable = splitKey(key)[1] === undefined;
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, revision: 1, ask_again: true } : {}) });
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, how: APPROVAL_SEED.how, revision: 1, ask_again: true } : {}) });
           turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
@@ -2043,7 +2043,7 @@ export class MockHost {
       if (!result.ok || !next) throw new OpError(result.ok ? "not_found" : result.refused, `the ask was not changed`);
       this.replyAsks.set(id, next);
       const command = APPROVAL_SEED.commandOf(words.words);
-      this.ev(key, "approval.request", { request_id: id, title: APPROVAL_SEED.title, command, choices: [...CHOICES], words: words.words, revision: next.request.revision, ask_again: true });
+      this.ev(key, "approval.request", { request_id: id, title: APPROVAL_SEED.title, command, choices: [...CHOICES], words: words.words, how: APPROVAL_SEED.how, revision: next.request.revision, ask_again: true });
       return { revision: next.request.revision, words: words.words, command };
     },
     // Ask again (item 237n): a reply ask that timed out is prepared again as a new ask, in a new turn, with the words it had last. The

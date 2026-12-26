@@ -258,6 +258,12 @@ function askRecipient(a: ShopApproval, task: ShopTask | undefined): string | und
   return picked || undefined;
 }
 
+/** How a message goes out, in words and without the message: the card says it over the words, which it draws apart (item 380b). Any other
+ *  action is a sentence with no message in it, so it says none. */
+function askHow(a: ShopApproval, task: ShopTask | undefined): { how?: string } {
+  return (detailOf(a.record.request).operationType || askAction(a, task)?.operationType) === "line.message.push" ? { how: t("rt.op.linePushHow") } : {};
+}
+
 /** The plain text the person may copy if a send is refused after approval (item 363). */
 function askCopyText(a: ShopApproval, task: ShopTask | undefined): string | undefined {
   const detail = detailOf(a.record.request);
@@ -317,6 +323,7 @@ function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
       ...(member ? { member } : {}),
       ...(recipient ? { recipient } : {}),
       ...(copyText !== undefined ? { copy_text: copyText } : {}),
+      ...askHow(a, task),
       shop: { id: shop.id, name: shop.name, owner: shop.owner, role: shop.role },
       asked_at: sec(a.record.request.createdAt),
       ...(request && !unreadable && !decides && shop.role === "helper" && !a.passedOn ? { pass_on: true } : {}),
@@ -357,6 +364,7 @@ export function pendingAsks(snapshot: ShopSnapshot): EventOf<"approval.request">
         ...(member ? { member } : {}),
         ...(recipient ? { recipient } : {}),
         ...(copyText !== undefined ? { copy_text: copyText } : {}),
+        ...askHow(a, task),
       };
     });
 }

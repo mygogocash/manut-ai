@@ -153,6 +153,7 @@ describe("what waits for the owner", () => {
         member: "Manut",
         recipient: "U-customer",
         copy_text: "Your order ships tomorrow morning.",
+        how: "Send on LINE",
       },
     ]);
   });
@@ -167,6 +168,19 @@ describe("what waits for the owner", () => {
 
   it("is never an action a task lists as proposed with no request to decide it: that is not the owner's to answer here", () => {
     expect(pendingAsks(snap({ approvals: [] }))).toEqual([]);
+  });
+
+  it("says how a message goes apart from its words, in the app's language and in several shops, and says none for what sends no message (item 380b)", () => {
+    setLang("th");
+    expect(pendingAsks(snap()).map((a) => a.how)).toEqual(["ส่งทาง LINE"]);
+    setLang("en");
+    const shop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
+    expect(pendingAsks(snap({ shops: [{ shop, approvals: [approval()] }], viewing: shop.id })).map((a) => a.how)).toEqual(["Send on LINE"]);
+    // the task's own action says it when the request does not
+    const bare = approval({ detail: { actionId: "action-1" } });
+    expect(pendingAsks(snap({ approvals: [bare] })).map((a) => a.how)).toEqual(["Send on LINE"]);
+    const issue = approval({ id: "req-7", kind: "command", detail: { actionId: "req-7", operationType: "linear.issue.create", targetResourceId: "project-1", payloadHash: "h" } });
+    expect("how" in pendingAsks(snap({ tasks: [], approvals: [issue] }))[0]).toBe(false);
   });
 
   it("names a worker's command by its action's words, which its request does not carry", () => {

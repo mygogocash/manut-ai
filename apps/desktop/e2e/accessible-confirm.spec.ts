@@ -46,6 +46,13 @@ async function open(page: Page, theme: "light" | "dark" = "light") {
   await startDone(page);
 }
 
+/** Opens Review from the waiting card in the chat, where it is in the card's menu (item 380b). */
+async function reviewFromCard(page: Page): Promise<void> {
+  const card = page.getByTestId("timeline").getByTestId("card-approval");
+  await card.getByTestId("card-more").click();
+  await card.getByTestId("card-review").click();
+}
+
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
@@ -62,8 +69,7 @@ test("Chat Review shows full details, edit bumps revision and disarms, and hold-
   const card = tl.getByTestId("card-approval");
   await expect(card).toContainText(FIRST);
 
-  const reviewBtn = card.getByTestId("card-review");
-  await reviewBtn.click();
+  await reviewFromCard(page);
 
   const dialog = page.getByTestId("review-dialog");
   await expect(dialog).toBeVisible();
@@ -190,7 +196,7 @@ test("Needs you opens Review via keyboard, Escape restores focus, two-step keybo
   await mock("mock.reset");
   await open(page, "light");
   await mock("mock.ask", { bot: "kami", kind: "reply" });
-  await page.getByTestId("timeline").getByTestId("card-review").click();
+  await reviewFromCard(page);
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("review-decline").click();
   await expect(dialog.getByTestId("review-ended")).toBeVisible();
@@ -202,7 +208,7 @@ test("Needs you opens Review via keyboard, Escape restores focus, two-step keybo
   await page.addInitScript(() => localStorage.setItem("manut.lang", "ja"));
   await open(page, "light");
   await mock("mock.ask", { bot: "kami", kind: "reply" });
-  await page.getByTestId("timeline").getByTestId("card-review").click();
+  await reviewFromCard(page);
   await expect(dialog).toBeVisible();
   const body = await dialog.innerText();
   expect(body).not.toContain("card.review.");

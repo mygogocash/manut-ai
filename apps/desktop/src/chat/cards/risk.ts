@@ -1,5 +1,5 @@
 // Commands that deserve a warning on the approval card. This only adds a label (the kit's red tag: red is what cannot
-// be undone); the buttons stay exactly as on any other card, in the same order (Deny first), and Hermes' own approval
+// be undone); the buttons and their order stay what they are on the same card without it, and Hermes' own approval
 // rules decide what is asked at all.
 import { t, type Key } from "../../i18n";
 
