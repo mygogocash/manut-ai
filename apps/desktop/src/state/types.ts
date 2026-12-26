@@ -444,6 +444,9 @@ export interface Chat {
   model: string;
   provider: string;
   reasoning: string;
+  /** Which of the three above the person picked in this chat since the app started (chat/model/ModelPicker.slot.tsx, item 382d). The runtime
+   *  answers what is in force and not who chose it, and a demo member's model is nobody's choice. */
+  picked?: { model?: true; reasoning?: true };
   loaded: boolean;
   sessionId: string | null;
   turnSeq: number;

@@ -201,11 +201,14 @@ message in code lettering, and a main button that says Approve.
   things are not as the canvas draws them. Recent work stays under the lists, as the last thing on the page, with only
   what neither list has. And Watch opens the job, or the chat the work goes on in, until there is a desk to open (384a)
   (`docs/decisions/382c-needs-and-now.md`).
-- **382d. The quiet parts.** The connection line is hidden while all is well and unchanged when anything is wrong
-  (`chat/RouteStatusBar.tsx:121`). It keeps announcing changes to screen readers. In Practice it also carries a cost
-  note, which moves into the menu that picks the AI. That menu's button says "Any AI" and carries no maker's mark; Auto
-  is not used, because in the same box it already names a permission. The Ask setting stays in the box, in grey
-  (`chat/box/box.css:36`), and Bypass keeps its warning mark.
+- **382d. The quiet parts.** Built on 26 Dec. The connection line is hidden while all is well and unchanged when anything
+  is wrong (`chat/RouteStatusBar.tsx`). It keeps announcing changes to screen readers. In Practice it also carried a cost
+  note, which moved into the menu that picks the AI. That menu's button stands beside Send, says "Any AI" until the person
+  picks one, and carries no maker's mark (`chat/box/AgentBox.tsx`); Auto is not used, because in the same box it already
+  names a permission. The Ask setting stays in the box, in grey (`chat/box/box.css`), and Bypass keeps its warning mark.
+  Three things are not as the canvas draws them. The menu is the app's own card, with models and thinking levels, and not
+  a list of three services, which are chosen in Settings for every chat. On Connected and on a person's own gateway the
+  button names the model. And Home's box has no microphone (`docs/decisions/382d-quiet-box.md`).
 
 ### 4. Let Manut give out work (item 383)
 

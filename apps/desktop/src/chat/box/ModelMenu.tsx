@@ -6,6 +6,8 @@
 // more than six and the agent's provider groups; picking one, or Back, returns to the card. It was a coding session's
 // header pill (sessions/SessionView.tsx); each chat now hands it what its agent reported, and a level goes to the agent
 // by the caller's `onEffort`, as it did from the segmented control the card replaced.
+// Since item 382d the team's chats draw it another way (box/AgentBox.tsx): the button says only what the person picked, "Any AI" until then
+// (`button`), and no maker's mark or colour is drawn anywhere in it (no `mark`). A coding chat names its model and its maker, as before.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "../model/model.css";
 import "./box.css";
@@ -50,12 +52,17 @@ export function groupModels(options: BoxModel[], query: string): { provider: str
 const HOLD_MS = 1500;
 
 export interface ModelMenuProps {
-  /** The model's words on the button: what runs, or what was picked for the next turn. */
+  /** The model's words on the card, and on the button unless `button` has others: what runs, or what was picked for the next turn. */
   label: string;
-  /** What the model's mark is drawn from (`ModelIcon`); `provider` also gives the top level its colour. */
-  mark: { model: string; provider: string };
-  /** The agent runs now (the dot on the mark is green). */
-  live: boolean;
+  /** What the button says where it names only what the person picked (the team's chats, item 382d): its words, the level they picked ("" for
+   *  none), and what the button and its menu are called. It keeps these words while its menu is open. Without it the button says the model
+   *  and the level in force, and what the menu is for while it is open. */
+  button?: { label: string; effort: string; title: string };
+  /** What the model's mark is drawn from (`ModelIcon`); `provider` also gives the top level its colour. Without it no mark is drawn, on the
+   *  button, the card or the list, and the top level is the ink. */
+  mark?: { model: string; provider: string };
+  /** The agent runs now: the dot on the button's mark is green. */
+  live?: boolean;
   /** The models the agent listed; undefined or empty while it has not. */
   options: BoxModel[] | undefined;
   /** The row that is on (the model in force, or the one picked for the next turn). */
@@ -76,10 +83,13 @@ export interface ModelMenuProps {
   badge?: ReactNode;
   /** Under the card or the list: notes (a refusal, a pick for the next turn). */
   notes?: ReactNode;
-  /** The menu's last line: where a choice applies. */
-  foot: string;
+  /** The menu's last line: where a choice applies. As a function it is handed the way to close the menu, which puts the keyboard back on the
+   *  button, for a link that opens something else. */
+  foot: ReactNode | ((close: () => void) => ReactNode);
   /** Where the card opens: above the box, as a chat's does, or below it where the box sits high on the page (Home's, item 248). */
   side?: "top" | "bottom";
+  /** The edge of the button the menu keeps to: its left, or its right where the button stands at the row's end. */
+  align?: "left" | "right";
   /** The key of the chat this box belongs to: the thread's "Try a faster model" (after a minute of waiting) opens this menu, on its
    *  list of models, by it. Left out where there is no thread beside the box (Home's). */
   chat?: string;
@@ -183,6 +193,13 @@ export function ModelMenu(p: ModelMenuProps) {
     }
   };
   const ut = p.ultrathink && draft ? ultrathinkRow(draft.text, true, p.efforts.length > 0) : null;
+  const title = p.button?.title ?? t("mp.title");
+  const words = (p.button ?? p).label || t("ss.model");
+  const said = p.efforts.length > 0 ? (p.button ?? p).effort : "";
+  const closeToButton = () => {
+    setOpen(false);
+    pillRef.current?.focus();
+  };
   return (
     <span className="bx-w bx-fit">
       <button
@@ -192,14 +209,18 @@ export function ModelMenu(p: ModelMenuProps) {
         onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={t("mp.title")}
+        title={title}
+        // "Any AI" alone does not say what the button is for, so it is read with its name before its words, as the approval level's is
+        aria-label={p.button ? `${title}: ${words}${said ? ` · ${effortTitle(said)}` : ""}` : undefined}
         data-testid="model-pill"
       >
-        <span className="mp-mk" title={p.live ? t("ss.running") : t("ss.notRunning")}>
-          <ModelIcon model={p.mark.model} provider={p.mark.provider} size={14} />
-          <span className={`mp-d${p.live ? " live" : ""}`} aria-hidden="true" />
-        </span>
-        {open && p.efforts.length > 0 ? (
+        {p.mark && (
+          <span className="mp-mk" title={p.live ? t("ss.running") : t("ss.notRunning")}>
+            <ModelIcon model={p.mark.model} provider={p.mark.provider} size={14} />
+            <span className={`mp-d${p.live ? " live" : ""}`} aria-hidden="true" />
+          </span>
+        )}
+        {open && !p.button && p.efforts.length > 0 ? (
           // GoSpark's chip says what the open card is for, in place of the model and its level. Only where a level can be
           // picked: before a chat's agent has listed any (Home, before the first message) the chip keeps the model's name, since
           // the person would be asked to select what is not there (item box-menus, 9 Dec 2026)
@@ -208,14 +229,14 @@ export function ModelMenu(p: ModelMenuProps) {
           </span>
         ) : (
           <>
-            <span className="mp-l" title={p.label || undefined} data-testid="model-label">
-              {p.label || t("ss.model")}
+            <span className="mp-l" title={(p.button ?? p).label || undefined} data-testid="model-label">
+              {words}
             </span>
-            {p.effort && p.efforts.length > 0 && (
+            {said && (
               <>
                 <span className="sep" />
                 <span className="eff" data-testid="reasoning-label">
-                  {effortTitle(p.effort)}
+                  {effortTitle(said)}
                 </span>
               </>
             )}
@@ -231,9 +252,9 @@ export function ModelMenu(p: ModelMenuProps) {
           if (why === "escape") pillRef.current?.focus();
         }}
         side={p.side ?? "top"}
-        align="left"
+        align={p.align ?? "left"}
         fit
-        label={t("mp.title")}
+        label={title}
         width={330}
         className="mp-pop bx-pop ef-pop"
       >
@@ -245,7 +266,7 @@ export function ModelMenu(p: ModelMenuProps) {
               levels={p.efforts}
               level={level}
               canPick={p.canPick}
-              brand={brandColour(p.mark.provider)}
+              brand={p.mark ? brandColour(p.mark.provider) : null}
               onLevel={pickLevel}
               onReset={() => {
                 const d = defaultEffort(p.efforts);
@@ -319,7 +340,7 @@ export function ModelMenu(p: ModelMenuProps) {
                             onMouseMove={() => many && i !== active && setActive(i)}
                             data-testid="model-opt"
                           >
-                            <ModelIcon model={`${o.id} ${o.label}`} provider={o.provider ?? p.mark.provider} size={16} />
+                            {p.mark && <ModelIcon model={`${o.id} ${o.label}`} provider={o.provider ?? p.mark.provider} size={16} />}
                             <span className="mp-n">{o.label}</span>
                             <span className="mp-ck">
                               <CheckIcon />
@@ -335,7 +356,7 @@ export function ModelMenu(p: ModelMenuProps) {
           )}
           <div className="ef-foot">
             {p.notes}
-            <div className="mp-f">{p.foot}</div>
+            <div className="mp-f">{typeof p.foot === "function" ? p.foot(closeToButton) : p.foot}</div>
           </div>
         </div>
       </Popover>

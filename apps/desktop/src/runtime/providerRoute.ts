@@ -14,6 +14,7 @@
 import type { Connection } from "../app/connection";
 import { listText, t } from "../i18n";
 import { BUDDY } from "../lib/lead";
+import type { AgentBox } from "../lib/protocol";
 import { satangText } from "../pages/job";
 import { agentDef, type AgentId, type AgentInfo, type BuiltinId } from "../sessions/agents";
 import type { RuntimeKind } from "./adapter";
@@ -188,6 +189,25 @@ function usageLabelOf(u: UsageSource): string {
       return t("chat.route.usage.hosted", { spent: satangText(u.spentSatang), allowance: satangText(u.allowanceSatang) });
     case "unknown":
       return t("chat.route.usage.unknown");
+  }
+}
+
+/** Whose account a chat's answers are on, for the menu that picks the AI (chat/box/AgentBox.tsx, item 382d), in the words the line above the
+ *  box uses: the line is not drawn while all is well, and the cost is then said here. Null where nothing can answer. Whatever answers that
+ *  this does not know is said to be of unknown cost, never free. */
+export function boxUsage(box: Pick<AgentBox, "agent" | "label">): string | null {
+  switch (box.agent) {
+    case "":
+      return null;
+    case "claude":
+      return usageLabelOf({ kind: "agent_plan_unknown", agent: box.label });
+    case "openai":
+    case "anthropic":
+      return usageLabelOf({ kind: "own_provider_unknown", provider: PROVIDER_NAME[box.agent] });
+    case "sample":
+      return usageLabelOf({ kind: "sample_none" });
+    default:
+      return usageLabelOf({ kind: "unknown" });
   }
 }
 

@@ -8,10 +8,11 @@ unchanged.
 
 ## The four roads
 
-In Practice, the bar above the message box shows who will answer, whether the route is ready and whose account it uses.
-Switch buttons change Manut's AI across the app and keep the draft in place. Connected chats use the workspace service
-through `POST /v1/chat/messages` even when a Practice choice is saved. A monthly budget does not predict the cost of
-the next message.
+While all is well the message box says nothing of it (item 382d). The button beside Send says "Any AI", or what the person picked, and its
+menu says who answers and whose account it uses, with the way to Settings › Manut's AI. When something is wrong, or the next answer will come
+from someone other than the last one did, a line above the box shows who would answer, what is the matter and whose account it uses. Its switch
+buttons change Manut's AI across the app and keep the draft in place. Connected chats use the workspace service through
+`POST /v1/chat/messages` even when a Practice choice is saved. A monthly budget does not predict the cost of the next message.
 
 | Road | Who it is for | Where the model call is made | Who pays |
 | --- | --- | --- | --- |
