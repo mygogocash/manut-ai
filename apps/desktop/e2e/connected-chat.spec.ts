@@ -203,6 +203,13 @@ async function stubShell(page: Page, long = 0) {
             return reply(200, { model });
           }
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
+          if (key === "POST /v1/chat/threads/rename") {
+            if (!body || Object.keys(body).sort().join() !== "expectedShop,id,title" || body.expectedShop !== mali.id) return reply(400, { error: "invalid_request" });
+            const c = threads.find((x) => x.id === body.id);
+            if (!c) return reply(404, { error: "thread_not_found" });
+            c.title = body.title;
+            return reply(200, { thread: { ...view(c), titleCustom: true } });
+          }
           if (key === "POST /v1/chat/threads/removal") {
             if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });
             const c = threads.find(x => x.id === body.id);
@@ -654,10 +661,8 @@ test("a chat of Manut's own has what his main chat has: who he talks as, the tea
 });
 
 test("the longest name a character may have is whole in a header with room, and on one line that gives way with the title in the smallest window, in every language (item 383c4a)", async ({ page }) => {
-  await stubShell(page);
-  await page.goto("/");
-  await expect(page.getByTestId("page-home")).toBeVisible();
-  await talkAs(page, "Fah from the front counter upstairs, every other day".slice(0, 48));
+  await openWithRequests(page);
+  const fah = await talkAs(page, "Fah from the front counter upstairs, every other day".slice(0, 48));
   /** What stands out of the header or over the part before it, and how wide the name, its face and the chat's title are drawn. */
   const drawn = (header: string) =>
     page.getByTestId(header).evaluate((el) => {
@@ -691,17 +696,95 @@ test("the longest name a character may have is whole in a header with room, and 
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   expect((await inWindow("thread-header", 1280, 880)).every((h) => h.whole)).toBe(true);
-  await page.getByTestId("composer").fill("./chat Which of these sold best today, and what should we order before the weekend?");
+
+  // Give a post to Pim in a long-titled chat (with Manut as Manut so the request goes to Pim), then put the 48-char
+  // character back on so the header draws the long title, badge, 48-char pill, cost, two overlapping faces and "...".
+  await page.getByTestId("menu-manut").click();
+  await expect(page.getByTestId("header")).toBeVisible();
+  await page.getByTestId("composer").fill("./chat Write a post on which of these sold best today, and what should we order before the weekend?");
   await page.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("thread-title")).toHaveText(/what should we order/);
-  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  await expect(page.getByTestId("thread-title")).toHaveText(/sold best today/);
+  await expect(page.getByTestId("given-line")).toHaveCount(1);
+  await expect(page.getByTestId("thread-face-pim")).toBeVisible();
+  // Put the 48-char character back on without leaving this chat.
+  await page.evaluate(async (id) => {
+    const chars = (await import(/* @vite-ignore */ "/src/runtime/characters.ts" as string)) as {
+      setActiveCharacterId(shop: string, charId: string | null): void;
+    };
+    chars.setActiveCharacterId("pilot:shop-a", id);
+  }, fah.id);
+  await expect(page.getByTestId("thread-header").getByTestId("head-char-badge")).toBeVisible();
   // both give way, and neither goes: a dozen letters of each are there to read
   for (const h of await inWindow("thread-header", 900, 600)) {
     expect(h.whole).toBe(false);
     expect(h.pill).toBeGreaterThanOrEqual(120);
     expect(h.title).toBeGreaterThanOrEqual(100);
   }
+  if (SHOTS) await page.waitForTimeout(300);
   await shot(page, "own-narrow");
+});
+
+test("a chat's header has the title left, overlapping 28px faces and ... menu with in-place rename right (item 383c4d)", async ({ page }) => {
+  await openWithRequests(page);
+
+  // Start a chat from Home that gives a post to Pim so two overlapping faces sit in the header.
+  await homeAsk(page).fill("Write a post for Friday's bakery specials");
+  await homeAsk(page).press("Enter");
+  await ownChatOpen(page, /Friday's bakery specials/);
+  await expect(page.getByTestId("given-line")).toHaveCount(1);
+  await expect(page.getByTestId("thread-kind")).toHaveCount(0);
+  await expect(page.getByTestId("thread-header").locator(".th-head-sep")).toHaveCount(0);
+
+  // Two overlapping 28px face buttons (Manut + Pim), overlapping by 4px so 24px of Manut's face is unobstructed.
+  const manutFace = await page.getByTestId("thread-back").boundingBox();
+  const pimFace = await page.getByTestId("thread-face-pim").boundingBox();
+  expect(manutFace).not.toBeNull();
+  expect(pimFace).not.toBeNull();
+  expect(Math.round(manutFace!.width)).toBe(28);
+  expect(Math.round(manutFace!.height)).toBe(28);
+  expect(Math.round(pimFace!.width)).toBe(28);
+  expect(Math.round(pimFace!.height)).toBe(28);
+  expect(Math.round(manutFace!.x + manutFace!.width - pimFace!.x)).toBe(4);
+  if (SHOTS) await page.waitForTimeout(300);
+  await shot(page, "header-faces");
+
+  // Pressing Pim's face opens Pim's page with a way back to this chat that restores focus onto Pim's face.
+  await page.getByTestId("thread-face-pim").click();
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await page.getByTestId("member-back").click();
+  await ownChatOpen(page, /Friday's bakery specials/);
+  await expect(page.getByTestId("thread-face-pim")).toBeFocused();
+
+  // "..." opens the row menu inside the window: Pin puts it in Pinned, Rename edits in place with Escape/Enter keyboard support.
+  await page.getByTestId("thread-more").click();
+  await expect(page.getByTestId("row-menu")).toBeVisible();
+  const menuBox = await page.getByTestId("row-menu").boundingBox();
+  expect(menuBox).not.toBeNull();
+  expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(1280);
+  if (SHOTS) await page.waitForTimeout(300);
+  await shot(page, "header-menu");
+  await page.getByTestId("row-pin").click();
+  await expect(page.getByTestId("menu-pinned")).toContainText("Friday's bakery specials");
+
+  await page.getByTestId("thread-more").click();
+  await page.getByTestId("row-rename").click();
+  const input = page.getByTestId("row-rename-input");
+  await expect(input).toBeFocused();
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+  await expect(page.getByTestId("thread-more")).toBeFocused();
+
+  await page.getByTestId("thread-more").click();
+  await page.getByTestId("row-rename").click();
+  await input.fill("Friday bread post");
+  await input.press("Enter");
+  await expect(page.getByTestId("thread-title")).toHaveText("Friday bread post");
+  await expect(page.getByTestId("menu-pinned")).toContainText("Friday bread post");
+  await expect(page.getByTestId("thread-more")).toBeFocused();
+
+  // Manut's face keeps thread-back and leads to his main chat.
+  await page.getByTestId("thread-back").click();
+  await expect(page.getByTestId("header")).toBeVisible();
 });
 
 test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
@@ -765,7 +848,8 @@ test("History lists the conversation, which opens with both messages and says it
   await expect(page.getByTestId("history-row").filter({ hasText: "Reply to Khun Mali" })).toBeVisible();
   await row.click();
   await expect(page.getByTestId("thread-chat")).toBeVisible();
-  await expect(page.getByTestId("thread-kind")).toHaveText("Chat");
+  // chats no longer carry a "Chat" pill now that Recents holds chats alone (item 383c4d)
+  await expect(page.getByTestId("thread-kind")).toHaveCount(0);
   await expect(page.getByTestId("thread-chat").getByTestId("bubble-user").filter({ hasText: "How were sales today?" })).toBeVisible();
   await expect(page.getByTestId("thread-chat").getByTestId("bubble-bot").filter({ hasText: "Sales were ฿4,250 from 12 orders today." })).toBeVisible();
   await shot(page, "thread");

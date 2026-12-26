@@ -145,11 +145,12 @@ and their refusals are in `docs/runtime-adapter.md`, "Buddy's chat on Connected"
 - **The turn comes with the answer.** The API answers a message whole, after the model call, so the answer is shown as one turn once the
   API answered, and a refusal starts no turn: the message is marked not sent with its reason, as other failed sends are. Since item 383c3b
   one whose answer was lost is marked as not known, and a late answer is shown only where it was asked.
-- **Which is which.** Every thread row says what it is (`kind`: `chat` or `task`). A conversation's header says
-  "Chat" and a task's "Team's work"; History already lists each task once, as its job. Recents in the side menu
-  lists the conversations alone since item 383c4c. Since item 383c4a a conversation has what the main chat has: a
-  file with a message, the owner's model menu, and the character Manut talks as beside its title. A task takes no
-  message, so its chat offers none of them.
+- **Which is which.** Every thread row says what it is (`kind`: `chat` or `task`). Since item 383c4d a conversation's header
+  opens with its title and carries no `"Chat"` pill (only a task keeps `"Team's work"`), with overlapping faces of Manut and
+  the members given work in it and a `...` menu at the right; History already lists each task once, as its job. Recents in
+  the side menu lists the conversations alone since item 383c4c. Since item 383c4a a conversation has what the main chat has:
+  a file with a message, the owner's model menu, and the character Manut talks as beside its title. A task takes no message,
+  so its chat offers none of them.
 - **No removal from the desktop yet** (built in 102l-6, below). The API's `POST /v1/chat/threads/remove` was not called: no screen offered
   to remove a thread then (the thread tree with its x is no longer drawn), so `thread.remove` stayed "not yet". Deleting the shop's data
   still wipes every conversation (102l-1).

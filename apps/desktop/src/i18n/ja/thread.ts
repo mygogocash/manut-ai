@@ -42,6 +42,12 @@ export const thread: Record<keyof typeof en, string> = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "チャット",
   "thread.kind.task": "Team's work",
+  // the overlapping faces in a chat's header (item 383c4d)
+  "thread.inChat": "このチャットにいるメンバー",
+  "thread.openMain": "{name}のメインチャットを開く",
+  "thread.openMember": "{name}のページを開く",
+  "thread.moreMember1": "このチャットにあと1人のチームメンバー",
+  "thread.moreMembers": "このチャットにあと{n}人のチームメンバー",
   // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "このチャットを削除しますか?",
   "thread.chatRemoveName": "“{title}”",

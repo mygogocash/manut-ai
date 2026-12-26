@@ -28,7 +28,6 @@ import { helpedShop, leftWords } from "../lib/shops";
 import { useMemberShown } from "../pages/memberShown";
 import { can } from "../runtime";
 import { startedOrigin, useShowingCache, useSignIn } from "../runtime/link";
-import { chatLinkUrl } from "../chat/chatLink";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
 import { useSessions } from "../sessions/sessions";
 import { terminalMark } from "../sessions/terminalState";
@@ -42,7 +41,7 @@ import { settledWhy } from "./RowMenu";
 import { threadRowKey, useRowMarks } from "./rows";
 import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
-import { canRemove, canRename } from "../threads/types";
+import { chatRowActions } from "./chatActions";
 import { togglePalette } from "../palette/state";
 import { useWorkspaceSwitchPlace } from "../palette/workspaceSwitch";
 import { openKeySheet } from "../keysheet/state";
@@ -308,6 +307,7 @@ export function Sidebar() {
   const signIn = useSignIn(startedOrigin());
   // every chat, not the newest three: the list is the team's whole history now, drawn fifty at a time (ChatList.tsx)
   const parts = recentParts(s.threads, members, marks, (bot, row) => rowStatus(s, bot, row) === "needs_you", Date.now(), Number.POSITIVE_INFINITY, { working: (bot, row) => rowStatus(s, bot, row) === "running", group: inbox.working });
+  const origin = startedOrigin();
   const item = (place: RecentItem["place"]) => (r: RecentThread): RecentItem => ({
     key: `${r.bot}:${r.thread}`,
     title: r.title || untitled,
@@ -320,17 +320,8 @@ export function Sidebar() {
     needs: r.needs,
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
-    ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
-    ...(canRename(r) ? { rename: (title: string) => s.renameThread(r.bot, r.thread, title) } : { renameWhy: t("row.renameTask") }),
-    ...linkOf(r),
+    ...chatRowActions({ bot: r.bot, thread: r.thread, title: r.title || untitled, kind: r.kind, link: r.link, origin, renameThread: s.renameThread }),
   });
-  // A chat the workspace keeps has a link to copy (item 331b): the web app's hand-off page at the API's own origin, which serves
-  // the web app. Practice and a chat of this Mac have none.
-  const origin = startedOrigin();
-  const linkOf = (r: RecentThread): Pick<RecentItem, "copyLink"> => {
-    const url = origin && r.link ? chatLinkUrl(origin, r.link) : null;
-    return url ? { copyLink: url } : {};
-  };
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
   const character = useActiveCharacter(s.shops.current ?? "");
   const member = useMemberShown(s.shops.current);
