@@ -3,7 +3,8 @@
 // message was read, and nothing that looks for words (the chats' second lines, a title, History's search) meets an empty one. And as a send
 // brings it (item 383c3c): under the very message that asked, once, and in no chat that does not have that message.
 import { describe, expect, it } from "vitest";
-import { UNKEPT_LINE, type ChatOpenResult, type SentGiven } from "../lib/protocol";
+import type { ChatOpenResult, SentGiven } from "../lib/protocol";
+import { UNKEPT_LINE } from "../threads/types";
 import { createStore, initialState, reduce, type AppState, type BridgeLike, type MessageItem } from "./store";
 
 const T0 = 1_800_000_000_000;

@@ -144,9 +144,6 @@ export interface MsgGiven {
   member: string;
 }
 
-/** How the id of a line begins that the chat it stands in does not keep: no read of the chat has it, so it stays where it was put. */
-export const UNKEPT_LINE = "given-";
-
 /** What a message of the person's came to when a member of the team has the work now (`chat.send`'s `given`, item 383c3c). */
 export interface SentGiven {
   /** The line that stands where the message was given out, as a read of the chat gives it: no words, with its `job` and `given`. */

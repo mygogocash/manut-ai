@@ -2,7 +2,8 @@
 // ended, a subagent's event placed in its fan-out, and a chat read again merged with what it already shows. Split
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
-import { UNKEPT_LINE, type Away, type ClarifyAnswers, type EventOf, type ChatOpenResult, type Msg, type ReplyRef, type SubagentState, type TurnUsage } from "../lib/protocol";
+import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, Msg, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import { UNKEPT_LINE } from "../threads/types";
 import type { Turn, SubagentRow, MessageItem, GivenItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
 import { addUsage } from "./usage";

@@ -155,6 +155,10 @@ export function hideSplitBlocks(text: string): string {
 /** Store key of a thread's chat: the same `fold:<bot>:<id>` the bridge's `session`-tagged events land under. */
 export const threadKey = (bot: string, thread: string) => `fold:${bot}:${thread}`;
 
+/** How the id of the line begins that says who a request went to (`MsgGiven`), when the chat it stands in does not keep it: no read of the chat
+ *  has it, so it stays where it was put. */
+export const UNKEPT_LINE = "given-";
+
 /** A title for a thread Hermes has not named yet: the first words of the first message (the bridge does the same). */
 export const firstWords = (text: string, n = 40) => {
   const one = text.split(/\s+/).filter(Boolean).join(" ");

@@ -47,12 +47,11 @@
 //   words have all of the 8,000 characters. Reading a conversation back draws a message sent on with its mark in front, from its
 //   `sentOnFrom`, and hides the reach block of an answer to a message that carried the note (`noted`), since its card was the place for it.
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
-import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import { UNKEPT_LINE, type AttachResult, type BridgeEvent, type Msg, type OpResult, type ShopRole, type ShopRow } from "../../lib/protocol";
-import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
+import type { AttachResult, BridgeEvent, Msg, OpResult, ShopRole, ShopRow } from "../../lib/protocol";
+import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenResult, type ThreadRow } from "../../threads/types";
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";

@@ -6,7 +6,7 @@ import { t as tr, type Lang } from "../i18n";
 import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
-import { UNKEPT_LINE, type SentGiven } from "../lib/protocol";
+import type { SentGiven } from "../lib/protocol";
 import type {
   Away,
   ApprovalChoice,
@@ -26,7 +26,7 @@ import type {
   ShopLeft,
   ShopRow,
 } from "../lib/protocol";
-import { threadKey, type ThreadRow } from "../threads/types";
+import { threadKey, UNKEPT_LINE, type ThreadRow } from "../threads/types";
 import {
   isMenuPage,
   type PanelTabId,
