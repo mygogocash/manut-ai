@@ -388,6 +388,19 @@ describe("DisputesView states and security", () => {
         throw new Error("unused");
       },
       async delete() {},
+      async pickEvidence() {
+        return { status: "cancelled" };
+      },
+      async removeEvidence() {
+        throw new Error("unused");
+      },
+      async deleteEvidenceFiles() {
+        throw new Error("unused");
+      },
+      async dismissRetention() {
+        throw new Error("unused");
+      },
+      async openCaseFolder() {},
     };
 
     getStore().dispatch({

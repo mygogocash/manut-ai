@@ -307,3 +307,145 @@
   font-size: var(--fs-13);
   color: var(--aui-muted);
 }
+
+/* Evidence pack checklist and Thai statement (item 391, S5). */
+
+.mpage .dispute-ev {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.mpage .dispute-ev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.mpage .dispute-ev-title {
+  margin: 0;
+  font-size: var(--fs-13-5, 13.5px);
+  font-weight: 600;
+}
+
+.mpage .dispute-ev-list,
+.mpage .dispute-ev-files,
+.mpage .dispute-facts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mpage .dispute-ev-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  min-width: 0;
+}
+
+.mpage .dispute-ev-slot-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.mpage .dispute-ev-slot-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  min-width: 0;
+}
+
+.mpage .dispute-ev-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  min-width: 0;
+}
+
+.mpage .dispute-ev-file-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.mpage .dispute-ev-file-name {
+  font-family: var(--mono, monospace);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.mpage .dispute-ev-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+
+.mpage .dispute-fact-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mpage .dispute-fact-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.mpage .dispute-fact-label input[type="checkbox"] {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.mpage .dispute-fact-nums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  align-items: end;
+  gap: 8px;
+  padding-left: 22px;
+}
+
+.mpage .dispute-stmt-box {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

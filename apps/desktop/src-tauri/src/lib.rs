@@ -22,6 +22,7 @@ mod csv_save;
 mod computer;
 mod custom_agents;
 mod disk;
+mod dispute_evidence;
 mod disputes;
 mod design_mode;
 mod dsh_chat;
@@ -4193,6 +4194,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         disputes::dispute_save,
         disputes::dispute_mark_reminded,
         disputes::dispute_delete,
+        dispute_evidence::dispute_pick_evidence,
+        dispute_evidence::dispute_remove_evidence,
+        dispute_evidence::dispute_delete_evidence_files,
+        dispute_evidence::dispute_dismiss_retention,
+        dispute_evidence::dispute_open_case_folder,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,

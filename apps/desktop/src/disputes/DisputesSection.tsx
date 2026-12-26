@@ -31,6 +31,9 @@ import {
   type EffectiveDeadline,
 } from "./deadlines";
 import { getDisputesHost, resolveDisputeScope, syncDisputeRoles, type DisputesHost } from "./host";
+import { needsRetentionPrompt } from "./evidence";
+import { EvidencePanel, type PolishSlotArgs } from "./EvidencePanel";
+import { PolishControl } from "./PolishControl";
 import {
   consumeNotificationCaseSelection,
   formatDurationText,
@@ -851,6 +854,10 @@ export function DisputesView(p: DisputesViewProps) {
     () => (p.state.kind === "ready" ? sortDisputeCases(p.state.cases) : []),
     [p.state],
   );
+  const retentionDue = useMemo(
+    () => sorted.filter((c) => needsRetentionPrompt(c, p.nowMs)),
+    [sorted, p.nowMs],
+  );
   const selected = p.selectedId ? (sorted.find((c) => c.id === p.selectedId) ?? null) : null;
   const sideOpen = p.editing !== null || selected !== null;
 
@@ -968,6 +975,24 @@ export function DisputesView(p: DisputesViewProps) {
       {p.state.kind === "ready" && p.state.truncated && (
         <Banner tone="warn" testId="dispute-truncated-banner">
           {t("dispute.truncatedBanner")}
+        </Banner>
+      )}
+
+      {p.state.kind === "ready" && retentionDue.length > 0 && (
+        <Banner
+          tone="warn"
+          testId="dispute-retention-list-banner"
+          action={
+            <Button
+              kind="secondary"
+              onClick={() => p.onSelect(retentionDue[0].id)}
+              testId="dispute-retention-review-oldest"
+            >
+              {t("dispute.ret.reviewOldest")}
+            </Button>
+          }
+        >
+          {t("dispute.ret.listBanner", { n: retentionDue.length })}
         </Banner>
       )}
 
@@ -1106,10 +1131,11 @@ export function DisputesView(p: DisputesViewProps) {
 export interface DisputesSectionProps {
   host?: DisputesHost;
   renderCaseExtra?: (item: DisputeCase) => ReactNode;
+  renderPolishSlot?: (args: PolishSlotArgs) => ReactNode;
 }
 
 /** Stateful Dispute cases container mounted in Artifacts / Library. */
-export function DisputesSection({ host: providedHost, renderCaseExtra }: DisputesSectionProps = {}) {
+export function DisputesSection({ host: providedHost, renderCaseExtra, renderPolishSlot }: DisputesSectionProps = {}) {
   const host = providedHost ?? getDisputesHost();
   const storeState = useStore();
   const connected = runtimeKind(startedRuntime()) === "http";
@@ -1418,6 +1444,36 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     setConfirmDelete(null);
   };
 
+  const handleCaseUpdated = useCallback((updated: DisputeCase) => {
+    setLoadState((prev) =>
+      prev.kind === "ready"
+        ? {
+            ...prev,
+            cases: prev.cases.map((c) => (c.id === updated.id ? updated : c)),
+          }
+        : prev,
+    );
+  }, []);
+
+  const defaultRenderPolishSlot = useCallback(
+    (args: PolishSlotArgs) => <PolishControl {...args} />,
+    [],
+  );
+
+  const defaultRenderCaseExtra = useCallback(
+    (item: DisputeCase) => (
+      <EvidencePanel
+        workspace={scope.workspace}
+        item={item}
+        host={host}
+        nowMs={nowMs}
+        onCaseUpdated={handleCaseUpdated}
+        renderPolishSlot={renderPolishSlot ?? defaultRenderPolishSlot}
+      />
+    ),
+    [scope.workspace, host, nowMs, handleCaseUpdated, renderPolishSlot, defaultRenderPolishSlot],
+  );
+
   return (
     <DisputesView
       state={loadState}
@@ -1458,7 +1514,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
         setLoadState({ kind: "loading" });
         void load();
       }}
-      renderCaseExtra={renderCaseExtra}
+      renderCaseExtra={renderCaseExtra ?? defaultRenderCaseExtra}
     />
   );
 }
