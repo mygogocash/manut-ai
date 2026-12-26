@@ -245,7 +245,9 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   has the work, the words go on to Manut when they ask for none, and they stay with the reason when nobody could start.
   A chat of Manut's own has what his main chat has: a file with a message, the menu that picks the AI, and the character
   he talks as (383c4a). So each thing asked of him on Home opens one, whose row in Recents is lit while it is open
-  (383c4b). His main chat stays under his name in the side menu.
+  (383c4b). His main chat stays under his name in the side menu. Recents holds the chats alone (383c4c), so a request
+  stands there once, as the chat it was asked in, and not as its job as well. The job is with its member, in the team
+  above.
 - **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a

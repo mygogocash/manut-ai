@@ -29,6 +29,9 @@ export interface ThreadRow {
   link?: { workspace: string; chat: string };
 }
 
+/** Whether a row is the team's work, which the connected runtime lists beside the chats: nobody types in it, and it is a job as well. */
+export const isTeamWork = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "task";
+
 /** Whether a thread's row offers Remove: a conversation with Buddy, on a runtime that marks its threads (the connected runtime). The
  *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
 export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
