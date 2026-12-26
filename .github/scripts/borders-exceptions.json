@@ -1,0 +1,39 @@
+{
+  "package-app-import-test": [
+    "packages/faces/test/draw.test.ts",
+    "packages/mobile-ui/test/phoneManutThread342c.test.tsx",
+    "packages/mobile-ui/test/shellCss.test.ts",
+    "packages/mobile-ui/test/words.ts",
+    "packages/remote-channel/test/offer.test.ts"
+  ],
+  "line-module-import": [
+    "apps/api/src/auth-object.ts",
+    "apps/api/src/broker-actions.ts",
+    "apps/api/src/index.ts",
+    "apps/api/src/owner-line-messages.ts",
+    "apps/api/src/owner-line-store.ts",
+    "apps/api/src/owner-line.ts",
+    "apps/api/src/pilot-store.ts",
+    "apps/api/src/pilot.ts",
+    "apps/api/src/routines.ts",
+    "apps/api/src/task-proposal.ts",
+    "apps/api/src/tenant-object.ts"
+  ],
+  "shop-job-kind": [
+    "apps/api/src/daily-summary.ts",
+    "apps/api/src/google-connect.ts",
+    "apps/api/src/job-flow.ts",
+    "apps/api/src/jobs-redo.ts",
+    "apps/api/src/model-features.ts",
+    "apps/api/src/routines.ts",
+    "apps/api/src/workers.ts",
+    "apps/desktop/src/runtime/http/made.ts",
+    "apps/desktop/src/runtime/http/work.ts",
+    "apps/desktop/src/runtime/ownKey.ts",
+    "apps/desktop/src/settings/BuddyAiPage.tsx",
+    "apps/web/src/api/fake.ts",
+    "apps/web/src/api/practiceSites.ts",
+    "apps/web/src/api/types.ts",
+    "apps/web/src/ops/words/drafts.ts"
+  ]
+}
