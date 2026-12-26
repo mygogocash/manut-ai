@@ -20,6 +20,10 @@ export function sortableId(prefix: string, ms: number, seq: number): string {
   return `${prefix}-${issued.ms.toString(36).padStart(9, "0")}-${issued.seq.toString(36).padStart(3, "0")}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+/// The ids the runner gives its tasks (workers.ts). The owner's task list knows a member's job by it (task-list.ts), and the chat a
+/// job it keeps a line of (chat-store.ts).
+export const JOB_TASK = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /// How many keys a page of a listing holds. A shop's payments stay until the shop is deleted, so its history is listed a page
 /// at a time to be counted or deleted, never read whole into memory at once with every record's value.
 export const LIST_PAGE = 500;

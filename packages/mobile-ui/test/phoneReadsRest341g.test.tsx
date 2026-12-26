@@ -46,6 +46,8 @@ describe("replying to a task chat", () => {
   it.each([
     [404, "thread_not_found", "thread_gone"],
     [409, "thread_full", "thread_full"],
+    [409, "chats_full", "chats_full"],
+    [409, "another", "unavailable"],
     [403, "owner_only", "owner_only"],
     [403, "feature_disabled", "switched_off"],
     [401, "signed_out", "signed_out"],

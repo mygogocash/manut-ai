@@ -4,6 +4,7 @@ import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_KEPT_SHARE_ASKS, MAX_LI
   from "../src/chat-link-store";
 import { MAX_ANSWER_CHARS, MAX_TEXT_CHARS } from "../src/chat-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
+import { jobTaskId } from "../src/chat-jobs";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
 import { tenantSession } from "./authenticated-fixtures";
@@ -386,6 +387,28 @@ describe("making a link", () => {
     expect(full[0]!.file).toBe("prices.txt");
     expect(JSON.stringify(full)).not.toContain("Somtam 60");
     expect((await auditEntries(shop.tenant)).filter((e) => e.action === "chat.link_created")).toHaveLength(2);
+  });
+
+  it("copies the line that says who has a job by what it is and whose, and never by its task (item 383c1)", async () => {
+    const { shop, owner } = await ownedShop();
+    const requestId = `press-${crypto.randomUUID()}`;
+    const taskId = await jobTaskId(shop.tenant, requestId);
+    const kept = await tenantCall(bindings, shop.tenant, "/chat/jobs/keep", { method: "POST",
+      headers: { "content-type": "application/json", "x-chat": "1" }, body: JSON.stringify({ tenant: shop.tenant, requestId, thread: null,
+        owner: "Post that umbrellas are ฿250", job: { kind: "post", member: "pim", taskId }, nowMs: Date.now() }) });
+    expect(kept.status).toBe(200);
+    const { thread } = (await kept.json()) as { thread: { id: string } };
+    for (const details of [false, true]) {
+      const link = (await create(owner, thread.id, details)).body.link as Link;
+      const seen = await visit(link.url);
+      expect(seen.body.messages).toEqual([
+        { from: "owner", text: `Post that umbrellas are ${details ? "฿250" : HIDDEN}`, at: expect.any(Number) },
+        { from: "buddy", text: "", at: expect.any(Number), job: { kind: "post", member: "pim" } },
+      ]);
+      expect(JSON.stringify(seen.body)).not.toContain(taskId);
+    }
+    expect(JSON.stringify(await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      [...(await state.storage.list({ prefix: "chat-link" })).entries()]))).not.toContain(taskId);
   });
 
   it("makes a link that cannot be guessed and never names the title, and keeps only its secret's hash", async () => {
