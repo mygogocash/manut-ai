@@ -2,10 +2,12 @@ import type { ApprovalRequest } from "@manut/approval-core";
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatRoute } from "../src/chat";
-import { MAX_COMPANION_SEGMENTS, MAX_THREAD_MESSAGES, MAX_THREADS, type ThreadRecord } from "../src/chat-store";
+import { MAX_COMPANION_SEGMENTS, MAX_TASK_MESSAGES, MAX_THREAD_MESSAGES, MAX_THREADS } from "../src/chat-store";
 import { ShopFeed } from "../src/feed";
 import worker, { type Env } from "../src/index";
 import type { ChatRequest, ModelProvider } from "../src/model-provider";
+import { tenantCall } from "../src/tenant-data";
+import { objectOf, plant, plantedId, plantedThread } from "./chat-fixtures";
 import { bindings, call, joinHelper, linkedOwner, setFlags, setupShop, shopConsents, stubLine, type Shop } from "./people-fixtures";
 
 // The shop's lifelong conversation with Manut (item 342a; docs/decisions/342a-companion-thread.md), through the real Worker
@@ -69,24 +71,9 @@ async function chattingShop(name = "Northlight Studio"): Promise<{ shop: Shop; o
   return { shop, owner };
 }
 
-const objectOf = (tenant: string) => bindings.TENANT.get(bindings.TENANT.idFromName(`t:${tenant}`));
-
-/// Rewrites the shop's thread records, as a test plants a thread's count: the hour's limit keeps a real one from filling.
-async function plant(tenant: string, change: (threads: ThreadRecord[]) => ThreadRecord[]): Promise<void> {
-  await runInDurableObject(objectOf(tenant), async (_instance, state) => {
-    const key = `chat-threads:${enc(tenant)}`;
-    await state.storage.put(key, change((await state.storage.get<ThreadRecord[]>(key)) ?? []));
-  });
-}
-
 async function chatKeys(tenant: string): Promise<string[]> {
   return runInDurableObject(objectOf(tenant), async (_instance, state) => [...(await state.storage.list({ prefix: "chat-msg:" })).keys()]);
 }
-
-/// A thread id of the shape `sortableId` mints, for planted records.
-const plantedId = (n: number) => `cht-${n.toString(36).padStart(9, "0")}-000-${n.toString(16).padStart(8, "0")}`;
-const plantedThread = (n: number, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
-  ({ id: plantedId(n), title: `Planted ${n}`, createdAt: 1_000 + n, updatedAt: 1_000 + n, count: 2, next: 3, ...extra });
 
 async function yesRemoval(headers: Record<string, string>, thread: Thread) {
   const opened = await send<{ request: ApprovalRequest }>(headers, "POST", "/v1/chat/threads/removal", { id: thread.id, title: thread.title });
@@ -145,6 +132,19 @@ describe("one companion a shop", () => {
     }
     // The companion is never named in a removal: a segment is removed by its id.
     expect((await send(owner.headers, "POST", "/v1/chat/threads/removal", { id: "companion", title: "x" })).status).toBe(404);
+  });
+
+  it("is named whole only by what is said in it: the workspace's object refuses every other write that does", async () => {
+    const { shop, owner } = await chattingShop();
+    const { thread } = (await message(owner.headers, { thread: "companion", text: "Hi" })).body;
+    const actor = { kind: "owner" };
+    for (const [path, body] of [["/chat/pin", { pinned: true, actor }], ["/chat/rename", { title: "Ours", actor }],
+      ["/chat/title/admit", { nowMs: Date.now() }], ["/chat/title/release", { claim: "claim-1" }]] as const) {
+      const answer = await tenantCall(bindings, shop.tenant, path, { method: "POST",
+        headers: { "content-type": "application/json", "x-chat": "1" }, body: JSON.stringify({ tenant: shop.tenant, thread: "companion", ...body }) });
+      expect([path, answer.status, await answer.json()]).toEqual([path, 400, { error: "invalid_request" }]);
+    }
+    expect((await companion(owner.headers)).body.current).toEqual(thread);
   });
 });
 
@@ -263,16 +263,29 @@ describe("the companion's own cap", () => {
     const { shop, owner } = await chattingShop();
     await plant(shop.tenant, () => [
       ...Array.from({ length: MAX_THREADS - 1 }, (_, i) => plantedThread(i + 1)),
-      ...Array.from({ length: 3 }, (_, i) => plantedThread(100 + i, { companion: true, segment: i + 1,
+      ...Array.from({ length: 3 }, (_, i) => plantedThread(MAX_THREADS + i, { companion: true, segment: i + 1,
         count: i < 2 ? MAX_THREAD_MESSAGES : 2 })),
     ]);
-    // Three segments and 49 task threads: the fiftieth task thread is made, the fifty-first refused.
-    expect((await message(owner.headers, { text: "The fiftieth" })).status).toBe(200);
-    expect(await message(owner.headers, { text: "The fifty-first" })).toMatchObject({ status: 409, body: { error: "threads_full" } });
-    // Fifty task threads never block the companion, whether its live segment has room or it rolls over.
+    // Three segments and 499 task threads: the 500th task thread is made, the 501st refused.
+    expect((await message(owner.headers, { text: "The five hundredth" })).status).toBe(200);
+    expect(await message(owner.headers, { text: "One more" })).toMatchObject({ status: 409, body: { error: "threads_full" } });
+    // As many task threads as there may be never block the companion, whether its live segment has room or it rolls over.
     expect((await message(owner.headers, { thread: "companion", text: "Still talking" })).body.thread).toMatchObject({ segment: 3 });
     await plant(shop.tenant, (threads) => threads.map((one) => (one.segment === 3 ? { ...one, count: MAX_THREAD_MESSAGES } : one)));
     expect((await message(owner.headers, { thread: "companion", text: "Next segment" })).body.thread).toMatchObject({ segment: 4 });
+  });
+
+  it("goes on when the task chats together hold all they may, and its own messages are none of theirs (item 383c1)", async () => {
+    const { shop, owner } = await chattingShop();
+    const full = (n: number, extra = {}) => plantedThread(n, { count: MAX_THREAD_MESSAGES, next: MAX_THREAD_MESSAGES + 1, ...extra });
+    const tasks = Array.from({ length: MAX_TASK_MESSAGES / MAX_THREAD_MESSAGES }, (_, i) => full(i + 1));
+    await plant(shop.tenant, () => [...tasks, plantedThread(900, { companion: true, segment: 1 })]);
+    expect((await message(owner.headers, { thread: "companion", text: "Still talking" })).body.thread).toMatchObject({ segment: 1, messageCount: 4 });
+    // One task chat gives up two messages, and the companion's many take none of that room.
+    await plant(shop.tenant, () => [...tasks.slice(1), full(1, { count: MAX_THREAD_MESSAGES - 2, next: MAX_THREAD_MESSAGES - 1 }),
+      full(900, { companion: true, segment: 1 }), full(901, { companion: true, segment: 2 })]);
+    expect((await message(owner.headers, { text: "A task" })).status).toBe(200);
+    expect(await message(owner.headers, { text: "Another" })).toMatchObject({ status: 409, body: { error: "chats_full" } });
   });
 });
 

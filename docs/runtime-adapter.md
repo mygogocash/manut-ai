@@ -751,7 +751,8 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   before the chat): "Buddy's chat is not on for this shop yet." `not_configured`: "Buddy cannot answer yet: the team's model is not set
   up." `budget_exceeded`: the shop's spending limit for the month is reached. `not_counted_in`: the Manut AI team has not added the shop
   to the pilot. `owner_only`: only the owner chats there. `consent_required`: the shop must allow cloud work first. `rate_limited`: at
-  most 60 an hour, and the time to try again (`retryAfter`). `thread_full`, `threads_full`, `text_too_long` with the API's limits;
+  most 60 an hour, and the time to try again (`retryAfter`). `thread_full`, `threads_full`, `chats_full`, `text_too_long` with the API's
+  limits;
   `thread_not_found`. The gateway's other 5xx (`provider_error`, `meter_unavailable`, `chat_unavailable`): Buddy could not answer, and
   nothing was kept. No answer at all: it is not known whether Buddy got it, and it was not sent again. Offline and signed out: the
   runtime's own words. Refused here first, with nothing sent: a blank message, one over 8,000 characters once trimmed (counted by

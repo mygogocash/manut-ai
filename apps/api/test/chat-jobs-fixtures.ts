@@ -8,9 +8,9 @@ import { tenantCall } from "../src/tenant-data";
 import { admin, bindings, linkedOwner, setFlags, setupShop, shopConsents, stubLine, taskStub, type Shop } from "./people-fixtures";
 import { waitUntil } from "./wait";
 
-// What the tests of a job asked for in the chat share (items 383a and 383b; docs/pilot-api.md, "A job asked for in the chat"):
-// chat-jobs.test.ts has how the words are read, chat-jobs-start.test.ts how the job is started. Both run the real Worker's code
-// and objects in workerd. The model provider is a scripted double that keeps what it was asked, and the global fetch counts LINE
+// What the tests of a job asked for in the chat share (items 383a to 383c1; docs/pilot-api.md, "A job asked for in the chat"):
+// chat-jobs.test.ts has how the words are read, chat-jobs-start.test.ts how the job is started, and chat-jobs-kept.test.ts how it
+// is kept in its chat. All run the real Worker's code and objects in workerd. The model provider is a scripted double that keeps what it was asked, and the global fetch counts LINE
 // pushes and answers everything else 599, so nothing can reach a network. Names, keys and messages are made up.
 
 /// A GitHub token of the shape the app's one masker always hides.
@@ -84,14 +84,22 @@ export function whileReading(answer: unknown, meanwhile: () => Promise<unknown>)
 }
 
 export type Asking = { shop: Shop; headers: { authorization: string }; accountId: string };
-export type Press = { requestId: string; expectedShop: string; words: string };
+export type Press = { requestId: string; expectedShop: string; words: string; thread?: string | null };
+export type Chat = { id: string; title: string; messageCount: number; companion?: true; segment?: number };
+export type ChatLine = { id: string; from: "owner" | "buddy"; text: string; at: string; seenAt?: string;
+  job?: { kind: string; member: string; taskId: string } };
 type Reading = { job?: { kind: string; member: string; customer?: { name: string | null; messageId: string } }; unclear?: string;
-  found?: number; name?: string; costSatang?: number; taskId?: string; already?: boolean; error?: string };
+  found?: number; name?: string; costSatang?: number; taskId?: string; already?: boolean; error?: string;
+  thread?: Chat; message?: ChatLine; answer?: ChatLine; notKept?: string };
 export type Options = Omit<ChatJobsOptions, "provider"> & { env?: typeof bindings; flags?: ChatJobsFlags; path?: string; method?: string };
 
 export const requestId = () => `press-${crypto.randomUUID()}`;
-/// One press of Send with these words.
-export const press = (one: Asking, words: string): Press => ({ requestId: requestId(), expectedShop: one.shop.tenant, words });
+/// One press of Send with these words, in the chat `thread` names, or in none.
+export const press = (one: Asking, words: string, thread?: string | null): Press => ({ requestId: requestId(),
+  expectedShop: one.shop.tenant, words, ...(thread === undefined ? {} : { thread }) });
+/// What an answer about a started job has beside the job: the chat it was asked in, the owner's words there and the line that
+/// says who has it. What is in them is chat-jobs-kept.test.ts's to say.
+export const inItsChat = { thread: expect.any(Object), message: expect.any(Object), answer: expect.any(Object) };
 
 export async function askingShop(consent = true, name = "Northlight Studio"): Promise<Asking> {
   const shop = await setupShop(name);
@@ -218,14 +226,20 @@ export const untouchable = { idFromName: () => { throw new Error("the route reac
   get: () => { throw new Error("the route reached an object it must not"); } } as unknown as DurableObjectNamespace;
 
 /// The Worker's bindings, doing `then` once the workspace's object has answered a request to `pathname`, so a test can change
-/// something between two steps of one request.
-export function after(pathname: string, then: () => Promise<unknown>): typeof bindings {
+/// something between two steps of one request, or lose the answer by throwing.
+export const after = (pathname: string, then: () => Promise<unknown>) => around(pathname, async () => undefined, then);
+/// The same, doing `first` before the request reaches the object.
+export const before = (pathname: string, first: () => Promise<unknown>) => around(pathname, first, async () => undefined);
+
+function around(pathname: string, first: () => Promise<unknown>, then: () => Promise<unknown>): typeof bindings {
   return { ...bindings, TENANT: {
     idFromName: (id: string) => bindings.TENANT.idFromName(id),
     get: (id: DurableObjectId) => ({ fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
+      const here = new URL(request.url).pathname === pathname;
+      if (here) await first();
       const answer = await bindings.TENANT.get(id).fetch(request);
-      if (new URL(request.url).pathname === pathname) await then();
+      if (here) await then();
       return answer;
     } }),
   } as unknown as DurableObjectNamespace };
