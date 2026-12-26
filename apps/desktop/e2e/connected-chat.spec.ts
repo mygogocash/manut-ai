@@ -8,6 +8,7 @@
 // and the line that says who has the work comes under them. A message with anything the box brought in beside them is not.
 // Item 383c4a: a chat of Manut's own has what his main chat has: the character he talks as, the team's AI and a picture with a message.
 // Item 383c4b: each thing asked of him on Home opens such a chat, made by its first message, and the main chat is not told of it.
+// Item 383c4c: Recents and Search's Recent hold the chats alone, so a request that became a job stands there once, as its chat.
 // History lists the conversation, and opening it shows both messages, its header saying it is a conversation, not the team's work. It
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
@@ -15,7 +16,7 @@
 // for good): Cancel keeps it and settles no, Remove settles yes and sends `POST /v1/chat/threads/remove` once with exactly `{ id, approval }` and the owner's
 // session, a refusal is said in the question and leaves the row. And a conversation of 120 messages opens with the newest 50 and
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
-// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,home-chat,own,own-character,own-narrow,thread,remove-menu,remove,remove-refused,older}.png
+// Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,given,given-home,home-chat,recents,recents-search,own,own-character,own-narrow,thread,remove-menu,remove,remove-refused,older}.png
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -527,6 +528,45 @@ test("each thing asked of Manut on Home is a chat of its own: named in Recents, 
   await page.getByTestId("sidebar").getByTestId("menu-recent").filter({ hasText: asks[0] }).click();
   await ownChatOpen(page, asks[0]);
   await expect.poll(() => read(page)).toEqual([asks[0], expect.stringContaining("Sales were ฿4,250 from 12 orders today.")]);
+});
+
+test("a request that became a job stands in Recents once, as the chat it was asked in; Search's Recent has it once too, and a typed word still finds the job (item 383c4c)", async ({ page }) => {
+  await openWithRequests(page);
+  /** The titles of the team's work that the page has been given beside the chats: without them there would be nothing to leave out. */
+  const teamWork = () =>
+    page.evaluate(async () => {
+      const m = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { threads: Record<string, { title: string; kind?: string }[]> } } };
+      return (m.getStore().getState().threads.buddy ?? []).filter((r) => r.kind === "task").map((r) => r.title).sort();
+    });
+  const recents = page.getByTestId("sidebar").getByTestId("menu-recent");
+  // the workspace has a job and no chat yet
+  await expect.poll(teamWork).toEqual(["Reply to Khun Mali"]);
+  await expect(page.getByTestId("menu-chats-empty")).toHaveText("No chats yet. New chat starts one.");
+  await expect(recents).toHaveCount(0);
+
+  const words = "Write a post about umbrellas";
+  await homeAsk(page).fill(words);
+  await homeAsk(page).press("Enter");
+  const chat = await ownChatOpen(page, words);
+  await expect(chat.getByTestId("given-says")).toHaveText("Pim is working on it");
+  await expect.poll(teamWork).toEqual(["Reply to Khun Mali", words]);
+  await expect(recents).toHaveText([words]);
+  await expect(recents).toHaveAttribute("aria-current", "page");
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "recents");
+
+  await page.getByTestId("menu-search").click();
+  const rows = page.getByTestId("palette").getByTestId("palette-row");
+  await expect(page.getByTestId("palette-group-recent").getByTestId("palette-row")).toHaveCount(1);
+  await expect(page.getByTestId("palette-group-recent").getByTestId("palette-row")).toContainText(words);
+  if (SHOTS) await page.waitForTimeout(500);
+  await shot(page, "recents-search");
+  // typed, the words find the chat and the job that came of it, and an older job is found by its own
+  await page.getByTestId("palette-input").fill("umbrellas");
+  await expect(rows.filter({ hasText: words })).toHaveCount(2);
+  await page.getByTestId("palette-input").fill("Khun Mali");
+  await rows.filter({ hasText: "Reply to Khun Mali" }).click();
+  await expect(page.getByTestId("canvas")).toContainText("Reply to Khun Mali");
 });
 
 /** Makes a character of the workspace and presses their row in the side menu: Manut's main chat opens, and he talks as them from then on. */
