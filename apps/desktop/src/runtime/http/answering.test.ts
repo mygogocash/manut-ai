@@ -402,9 +402,10 @@ describe("Practice", () => {
     rt.close();
     vi.useRealTimers();
     await vi.dynamicImportSettled();
-    // the shell is asked two things, which coding agents this computer has and which own AI key is saved, for Manut to answer
-    // through (buddy.ts, ownKey.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
+    // the shell is asked only read-only computer state on boot: coding agents, own AI key status, and any sealed local
+    // chats on this computer (buddy.ts, ownKey.ts, localChatLog.ts); the scripted /approve turn never writes to chat_log
+    const allowed = new Set(["sessions_agents", "own_key_status", "chat_log_status", "chat_log_list", "chat_log_read"]);
+    expect(shell.calls.filter((c) => !allowed.has(c.cmd))).toEqual([]);
     expect(api.calls).toEqual([]);
   });
 });

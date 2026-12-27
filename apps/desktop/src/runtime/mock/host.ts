@@ -2287,47 +2287,49 @@ export class MockHost {
       const f = this.folders.get(thread)!;
       return { thread, title: f.title, cwd: f.cwd, started_at: f.started, running: false, needs: false, message_count: 0, preview: "", ...this.models[b.name] };
     },
-    "thread.list": async (p) => {
+    "thread.list": (p) => {
       const b = this.needBot(p);
       if (b.name === "buddy") {
-        const saved = await this.localChats.listThreads();
-        for (const s of saved) {
-          if (!this.folders.has(s.chat)) {
-            this.folders.set(s.chat, {
-              bot: "buddy",
-              cwd: "",
-              open: true,
-              stored: s.chat,
-              thread: true,
-              title: s.preview ? firstWords(s.preview) : "",
-              titleGen: 0,
-              started: s.started_at > 0 ? s.started_at / 1000 : this.now(),
-              archived: false,
-              key: null,
-            });
+        return (async () => {
+          const saved = await this.localChats.listThreads();
+          for (const s of saved) {
+            if (!this.folders.has(s.chat)) {
+              this.folders.set(s.chat, {
+                bot: "buddy",
+                cwd: "",
+                open: true,
+                stored: s.chat,
+                thread: true,
+                title: s.preview ? firstWords(s.preview) : "",
+                titleGen: 0,
+                started: s.started_at > 0 ? s.started_at / 1000 : this.now(),
+                archived: false,
+                key: null,
+              });
+            }
           }
-        }
-        const byId = new Map(saved.map((s) => [s.chat, s]));
-        const threads = [...this.folders.entries()]
-          .filter(([, f]) => f.thread && f.bot === "buddy" && !f.archived)
-          .map(([thread, f]) => {
-            const key = turnKey("buddy", thread);
-            const disk = byId.get(thread);
-            const eph = this.localChats.ephemeralRows(thread);
-            return {
-              thread,
-              title: f.title || (disk?.preview ? firstWords(disk.preview) : ""),
-              cwd: f.cwd,
-              started_at: disk && disk.started_at > 0 ? disk.started_at / 1000 : f.started,
-              ...(disk && disk.updated_at > 0 ? { last: disk.updated_at / 1000 } : {}),
-              running: !!this.turns[key],
-              needs: [...this.pending.values()].some((w) => w.key === key),
-              message_count: disk ? disk.message_count : eph.length,
-              preview: disk ? disk.preview : (eph.find((m) => m.role === "user")?.text ?? ""),
-            };
-          })
-          .sort((x, y) => (y.last ?? y.started_at) - (x.last ?? x.started_at));
-        return { threads };
+          const byId = new Map(saved.map((s) => [s.chat, s]));
+          const threads = [...this.folders.entries()]
+            .filter(([, f]) => f.thread && f.bot === "buddy" && !f.archived)
+            .map(([thread, f]) => {
+              const key = turnKey("buddy", thread);
+              const disk = byId.get(thread);
+              const eph = this.localChats.ephemeralRows(thread);
+              return {
+                thread,
+                title: f.title || (disk?.preview ? firstWords(disk.preview) : ""),
+                cwd: f.cwd,
+                started_at: disk && disk.started_at > 0 ? disk.started_at / 1000 : f.started,
+                ...(disk && disk.updated_at > 0 ? { last: disk.updated_at / 1000 } : {}),
+                running: !!this.turns[key],
+                needs: [...this.pending.values()].some((w) => w.key === key),
+                message_count: disk ? disk.message_count : eph.length,
+                preview: disk ? disk.preview : (eph.find((m) => m.role === "user")?.text ?? ""),
+              };
+            })
+            .sort((x, y) => (y.last ?? y.started_at) - (x.last ?? x.started_at));
+          return { threads };
+        })();
       }
       const threads = [...this.folders.entries()]
         .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
@@ -2348,43 +2350,45 @@ export class MockHost {
         .sort((x, y) => y.started_at - x.started_at);
       return { threads };
     },
-    "thread.open": async (p) => {
+    "thread.open": (p) => {
       const b = this.needBot(p);
       if (b.name === "buddy") {
-        let f = this.folders.get(p.thread);
-        const running = !!this.turns[turnKey(b.name, p.thread)];
-        const opened = await this.localChats.open(p.thread, running);
-        if (!f || !f.thread || f.bot !== b.name || f.archived) {
-          if (opened.hadDiskEntries || opened.unreadable) {
-            const firstUser = opened.messages.find((m) => m.role === "user");
-            f = {
-              bot: "buddy",
-              cwd: "",
-              open: true,
-              stored: p.thread,
-              thread: true,
-              title: firstUser ? firstWords(firstUser.text) : "",
-              titleGen: 0,
-              started: firstUser ? firstUser.ts : this.now(),
-              archived: false,
-              key: null,
-            };
-            this.folders.set(p.thread, f);
-          } else {
-            throw new OpError("not_found", "no such thread");
+        return (async () => {
+          let f = this.folders.get(p.thread);
+          const running = !!this.turns[turnKey(b.name, p.thread)];
+          const opened = await this.localChats.open(p.thread, running);
+          if (!f || !f.thread || f.bot !== b.name || f.archived) {
+            if (opened.hadDiskEntries || opened.unreadable) {
+              const firstUser = opened.messages.find((m) => m.role === "user");
+              f = {
+                bot: "buddy",
+                cwd: "",
+                open: true,
+                stored: p.thread,
+                thread: true,
+                title: firstUser ? firstWords(firstUser.text) : "",
+                titleGen: 0,
+                started: firstUser ? firstUser.ts : this.now(),
+                archived: false,
+                key: null,
+              };
+              this.folders.set(p.thread, f);
+            } else {
+              throw new OpError("not_found", "no such thread");
+            }
           }
-        }
-        return {
-          thread: p.thread,
-          session_id: p.thread,
-          title: f.title,
-          cwd: f.cwd,
-          messages: opened.messages,
-          running,
-          ...this.models[b.name],
-          ...(opened.older !== undefined ? { older: opened.older } : {}),
-          ...(opened.unreadable ? { unreadable: true as const } : {}),
-        };
+          return {
+            thread: p.thread,
+            session_id: p.thread,
+            title: f.title,
+            cwd: f.cwd,
+            messages: opened.messages,
+            running,
+            ...this.models[b.name],
+            ...(opened.older !== undefined ? { older: opened.older } : {}),
+            ...(opened.unreadable ? { unreadable: true as const } : {}),
+          };
+        })();
       }
       const f = this.needThread(p.thread, b.name);
       return {
@@ -2397,7 +2401,7 @@ export class MockHost {
         ...this.models[b.name],
       };
     },
-    "thread.older": async (p) => {
+    "thread.older": (p) => {
       const b = this.needBot(p);
       if (b.name === "buddy") return this.localChats.older(p.thread, p.before);
       return { messages: [], older: null };
@@ -2405,7 +2409,7 @@ export class MockHost {
     // Only Connected offers the irreversible removal confirmation. Practice keeps its restorable archive.
     "thread.removal.ask": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "thread.removal.decide": () => { throw new OpError("not_yet", t("rt.notYet")); },
-    "thread.remove": async (p) => {
+    "thread.remove": (p) => {
       const b = this.needBot(p);
       if (p.thread === `main-${b.name}`) throw new OpError("bad_request", "that is the main chat, not a thread");
       const f = this.needThread(p.thread, b.name);
@@ -2416,15 +2420,20 @@ export class MockHost {
         this.ev(key, "prompt.expired", { request_id: id, reason: "cancelled" });
       }
       if (this.turns[key]) this.endTurn(key, "interrupted", { drop: true });
+      const thread = p.thread;
       if (b.name === "buddy") {
         this.mind.close(key);
-        await this.localChats.deleteChat(p.thread);
+        return this.localChats.deleteChat(p.thread).then(() => {
+          f.archived = true;
+          f.open = false;
+          this.soon(() => this.broadcast({ event: "thread.removed", bot: b.name, thread }));
+          return { thread, archived: false };
+        });
       }
       f.archived = true;
       f.open = false;
-      const thread = p.thread;
       this.soon(() => this.broadcast({ event: "thread.removed", bot: b.name, thread }));
-      return { thread, archived: b.name !== "buddy" };
+      return { thread, archived: true };
     },
     "thread.rename": (p) => {
       if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
