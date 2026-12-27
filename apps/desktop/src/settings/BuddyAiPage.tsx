@@ -3,7 +3,7 @@
 // The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming soon
 // until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`, item 304b)
 // and, when it is on, says how much of this month's allowance is used, and this month's spend by what made each call (item
-// 304f), from the same read; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
+// 304f) and by team member (item 412), from the same read; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
 // Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the keychain, and the field is
 // emptied: the page never holds it after that and is never handed it back, only whether one is kept.
 //
@@ -113,9 +113,12 @@ export function memberSpendLabel(member: MeterMember, memberNames?: Readonly<Rec
   if (member === METER_BEFORE_MEMBERS) return t("bai.m.before");
   if (member === METER_NO_MEMBER) return t("bai.m.noMember");
   if (member === "manut") return ROSTER_MEMBER_NAME.manut;
-  const kept = memberNames?.[member]?.trim();
+  const raw = memberNames && Object.prototype.hasOwnProperty.call(memberNames, member) ? memberNames[member] : undefined;
+  const kept = typeof raw === "string" ? raw.trim() : "";
   if (kept) return kept;
-  if (member in ROSTER_MEMBER_NAME) return ROSTER_MEMBER_NAME[member as MeterRosterMember];
+  if (Object.prototype.hasOwnProperty.call(ROSTER_MEMBER_NAME, member)) {
+    return ROSTER_MEMBER_NAME[member as MeterRosterMember];
+  }
   return t("bai.m.former");
 }
 

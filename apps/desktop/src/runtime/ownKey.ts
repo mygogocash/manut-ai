@@ -15,6 +15,7 @@
 //
 // On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
 // here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+import { isCharacterId } from "@manut/character-agents";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
@@ -624,8 +625,6 @@ export type FeatureSpend = { feature: MeterFeature; spentSatang: number };
 /** Built-in team member ids in display order, matching `apps/api/src/model-members.ts` (item 412). */
 export const METER_ROSTER_MEMBERS = ["manut", "nam", "pim", "ton", "kit"] as const;
 export type MeterRosterMember = (typeof METER_ROSTER_MEMBERS)[number];
-/** Custom workspace character id shape (`packages/character-agents`, `CHARACTER_ID_RE`). */
-export const METER_CHARACTER_ID_RE = /^ch-[a-z0-9][a-z0-9_-]{1,40}$/;
 export type MeterCharacterMember = `ch-${string}`;
 /** Explicit bucket for a call that no team member made (a chat's title, reading routine words). */
 export const METER_NO_MEMBER = "no_member";
@@ -644,7 +643,7 @@ export function isMeterMember(value: unknown): value is MeterMember {
     (METER_ROSTER_MEMBERS as readonly string[]).includes(value) ||
     value === METER_NO_MEMBER ||
     value === METER_BEFORE_MEMBERS ||
-    METER_CHARACTER_ID_RE.test(value)
+    isCharacterId(value)
   );
 }
 

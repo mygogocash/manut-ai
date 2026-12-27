@@ -19,10 +19,12 @@
 /// call's worst case; that is a few satang of Haiku and is accepted for a free allowance.
 ///
 /// The allowance is counted against all of the shop's model spend this month, the team's calls included. The meter keeps a
-/// total per feature since item 304f, and the status read shows it (`byFeature`), but which features the allowance should
-/// count is the owner's call with the allowance's size, so the check still reads the whole.
+/// total per feature since item 304f and per team member since item 412, and the status read shows both (`byFeature` and
+/// `byMember`), but which features the allowance should count is the owner's call with the allowance's size, so the check
+/// still reads the whole.
 ///
-/// Each route names its own feature to the gateway (model-features.ts): `buddy_chat`, `buddy_stream` and `buddy_routine`.
+/// Each route names its own feature and member to the gateway (model-features.ts, model-members.ts): `buddy_chat` (`manut`),
+/// `buddy_stream` (`manut`) and `buddy_routine` (`no_member`).
 
 import { readJsonBody } from "./body";
 import { shopConsented } from "./chat";

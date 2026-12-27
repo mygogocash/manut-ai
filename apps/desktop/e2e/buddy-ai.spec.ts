@@ -168,15 +168,15 @@ test("Settings shows this month's spend by team member beside spend by feature, 
   await expect(byFeature).toHaveAttribute("data-state", "read");
   await expect(byMember).toHaveAttribute("data-state", "read");
 
-  await expect(byFeature.locator("li")).toHaveText(["Chat with Manut: ฿3.50", "Team jobs: ฿5.00"]);
+  await expect(byFeature.locator("li")).toHaveText(["Chat with Manut: ฿3.50", "Team jobs: ฿5"]);
   // Nam (left roster) keeps her roster name; Pim (active, renamed) shows Pimmy; active character shows Writer;
   // deleted character shows a neutral label and never leaks its raw id; no_member shows an honest label.
   await expect(byMember.locator("li")).toHaveText([
     "Manut: ฿1.50",
-    "Nam: ฿2.00",
-    "Pimmy: ฿3.00",
+    "Nam: ฿2",
+    "Pimmy: ฿3",
     "Former team member: ฿0.50",
-    "Writer: ฿1.00",
+    "Writer: ฿1",
     "App tasks (no team member): ฿0.50",
   ]);
   await expect(byMember).not.toContainText("ch-gone-9999bbbb");
@@ -197,6 +197,6 @@ test("Settings shows an old month written before per-member metering as before_m
   const byMember = page.getByTestId("bai-by-member");
   await expect(byFeature).toHaveAttribute("data-state", "read");
   await expect(byMember).toHaveAttribute("data-state", "read");
-  await expect(byFeature.locator("li")).toHaveText(["Chat with Manut: ฿8.00"]);
-  await expect(byMember.locator("li")).toHaveText(["Before spend was counted by member: ฿8.00"]);
+  await expect(byFeature.locator("li")).toHaveText(["Chat with Manut: ฿8"]);
+  await expect(byMember.locator("li")).toHaveText(["Before spend was counted by member: ฿8"]);
 });
