@@ -460,9 +460,6 @@ pub mod macos {
     use std::time::Duration;
 
     use block2::RcBlock;
-    use core_foundation::base::TCFType;
-    use core_foundation::data::CFData;
-    use core_foundation::string::{CFString, CFStringRef};
     use objc2::encode::{Encode, Encoding, RefEncode};
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject, Bool};
@@ -560,19 +557,6 @@ pub mod macos {
             should_interpolate: bool,
             intent: i32,
         ) -> CGImageRef;
-    }
-
-    #[link(name = "ImageIO", kind = "framework")]
-    extern "C" {
-        fn CGImageDestinationCreateWithData(data: *mut c_void, kind: CFStringRef, count: usize, options: *const c_void) -> *const c_void;
-        fn CGImageDestinationAddImage(dest: *const c_void, image: CGImageRef, properties: *const c_void);
-        fn CGImageDestinationFinalize(dest: *const c_void) -> bool;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
-        fn CFRelease(cf: *const c_void);
     }
 
     /// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (RGBA8 byte order).
@@ -798,35 +782,25 @@ pub mod macos {
         if image.is_null() {
             return Err("could not build CGImage from masked pixels".into());
         }
-        let out = unsafe {
-            let data = CFDataCreateMutable(std::ptr::null(), 0);
-            if data.is_null() {
-                CGImageRelease(image);
-                return Err("no memory for the picture".into());
-            }
-            let data = CFData::wrap_under_create_rule(data as *const _);
-            let kind = CFString::new("public.png");
-            let dest = CGImageDestinationCreateWithData(data.as_concrete_TypeRef() as *mut c_void, kind.as_concrete_TypeRef(), 1, std::ptr::null());
-            if dest.is_null() {
-                CGImageRelease(image);
-                return Err("the picture could not be made".into());
-            }
-            CGImageDestinationAddImage(dest, image, std::ptr::null());
-            let done = CGImageDestinationFinalize(dest);
-            CFRelease(dest);
-            CGImageRelease(image);
-            if !done {
-                return Err("the picture could not be made".into());
-            }
-            Ok(data.bytes().to_vec())
-        };
-        out
+        // SAFETY: `image` is a live CGImageRef created above; `frame.pixels` stays borrowed until encoding completes.
+        let out = unsafe { crate::preview_view::encode_cgimage_png(image) };
+        unsafe { CGImageRelease(image) };
+        out.map_err(|_| "the picture could not be made".to_string())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_imageio_encodes_rgba_frame_without_a_window() {
+        let frame = RgbaFrame::new_solid(16, 12, [0.0, 0.0, 16.0, 12.0], [20, 40, 60, 255]);
+        let png = macos::rgba_to_png_macos(&frame).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png.len() > 24);
+    }
 
     #[test]
     fn png_encode_and_decode_round_trips_exact_rgba_pixels() {

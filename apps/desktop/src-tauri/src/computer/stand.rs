@@ -149,8 +149,6 @@ pub struct Stand {
     frame_hook: Mutex<Option<Arc<dyn Fn(i32, usize) -> Option<RgbaFrame> + Send + Sync>>>,
     /// Optional hook run inside `scroll` so tests can update scrolled tree/frames.
     scroll_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>>,
-    /// Optional hook run inside `click_at` so tests can update state after a coordinate click.
-    click_at_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64) -> Result<(), String> + Send + Sync>>>,
     /// When true, `place()` returns `frame: None` to test fail-closed picture masking when frames cannot be read.
     hide_frames: AtomicBool,
 }
@@ -214,7 +212,6 @@ impl Stand {
             press_hook: Mutex::new(None),
             frame_hook: Mutex::new(None),
             scroll_hook: Mutex::new(None),
-            click_at_hook: Mutex::new(None),
             hide_frames: AtomicBool::new(false),
         }
     }
@@ -232,11 +229,6 @@ impl Stand {
     /// Sets a hook invoked inside `scroll`.
     pub fn on_scroll(&self, hook: Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>) {
         *self.scroll_hook.lock_or_recover() = hook;
-    }
-
-    /// Sets a hook invoked inside `click_at`.
-    pub fn on_click_at(&self, hook: Option<Arc<dyn Fn(i32, f64, f64) -> Result<(), String> + Send + Sync>>) {
-        *self.click_at_hook.lock_or_recover() = hook;
     }
 
     /// Makes `place()` report `frame: None` so tests verify fail-closed picture refusal when frames cannot be read.
@@ -502,10 +494,6 @@ impl Desk for Stand {
     }
     fn click_at(&self, pid: i32, x: f64, y: f64) -> Result<(), String> {
         self.note(format!("click_at {pid} {} {}", x.round() as i64, y.round() as i64));
-        let hook = self.click_at_hook.lock_or_recover().clone();
-        if let Some(h) = hook {
-            return h(pid, x, y);
-        }
         Ok(())
     }
     fn fast_clock(&self) -> bool {

@@ -59,8 +59,8 @@ fn patterns() -> &'static Patterns {
         labeled_card: Regex::new(r"(?i)(card(?:\s*(?:no|num|number|#))?|pan|บัตรเครดิต|บัตรเดบิต|เลขบัตร)\s*[:#]?\s*[0-9][0-9 -]{10,22}[0-9]").unwrap(),
         // Explicitly labeled bank / account / routing numbers.
         labeled_bank: Regex::new(r"(?i)((?:bank\s*)?(?:account|acct)(?:\s*(?:no|num|number|#))?|routing(?:\s*(?:no|number))?|เลขที่บัญชี|เลขบัญชี|บัญชีธนาคาร)\s*[:#]?\s*[A-Z0-9][A-Z0-9 -]{5,24}[0-9]").unwrap(),
-        // Explicitly labeled national ID / citizen ID / SSN / tax ID / passport ID numbers.
-        labeled_id: Regex::new(r"(?i)((?:national|citizen|thai|tax|personal|resident)\s*id|id\s*(?:no|num|number|card)|ssn|nric|my\s*number|บัตรประชาชน|เลขประจำตัว(?:ประชาชน)?)\s*[:#]?\s*[A-Z0-9][A-Z0-9 -]{5,20}[0-9]").unwrap(),
+        // Explicitly labeled national ID / citizen ID / SSN / tax ID / passport ID numbers (including "Citizen <9+ digits>").
+        labeled_id: Regex::new(r"(?i)((?:national|citizen|thai|tax|personal|resident)\s*id|id\s*(?:no|num|number|card)|ssn|nric|my\s*number|บัตรประชาชน|เลขประจำตัว(?:ประชาชน)?)\s*[:#]?\s*[A-Z0-9][A-Z0-9 -]{5,20}[0-9]|(?i)(citizen)\s*[:#]?\s*[0-9][0-9 -]{7,18}[0-9]").unwrap(),
         // Explicitly labeled phone numbers.
         labeled_phone: Regex::new(r"(?i)(phone|mobile|tel|telephone|whatsapp|call|เบอร์โทร(?:ศัพท์)?|โทร)\s*[:#]?\s*\+?[0-9][0-9(). -]{6,18}[0-9]").unwrap(),
         // International phone with + country code (e.g. +66 81-234-5678, +1 (415) 555-0192, +81 90-1234-5678).
@@ -130,7 +130,8 @@ pub fn mask_text(text: &str) -> (String, bool) {
     ] {
         let replaced = re.replace_all(&out, |caps: &regex::Captures<'_>| {
             hit = true;
-            format!("{}: {tag}", caps.get(1).map_or("", |m| m.as_str()))
+            let label = caps.get(1).or_else(|| caps.get(2)).map_or("", |m| m.as_str());
+            format!("{label}: {tag}")
         });
         if let std::borrow::Cow::Owned(s) = replaced {
             out = s;
@@ -408,6 +409,7 @@ mod tests {
             ("เลขบัญชี 012-3-45678-9", "45678"),
             ("Thai ID 1-1007-01234-56-1", "01234"),
             ("Citizen 1100701234569", "11007"),
+            ("Ref 1100701234561", "11007"),
             ("SSN 123-45-6789", "6789"),
             ("Call +66 81-234-5678", "234"),
             ("Tel 081-234-5678", "5678"),
@@ -424,7 +426,9 @@ mod tests {
 
     #[test]
     fn ordinary_non_sensitive_numbers_stay_readable() {
-        for safe in ["Order #1042", "Total: $19.99", "Year 2026", "42 items in stock", "27/12/2026", "Window 1 of 2"] {
+        assert!(thai_id_valid("1100701234561"));
+        assert!(!thai_id_valid("1100701234569"));
+        for safe in ["Order #1042", "Total: $19.99", "Year 2026", "42 items in stock", "27/12/2026", "Window 1 of 2", "Citizen 2026", "Ref 1700000000000"] {
             let (masked, hit) = mask_text(safe);
             assert!(!hit, "false positive on {safe:?} -> {masked:?}");
             assert_eq!(masked, safe);

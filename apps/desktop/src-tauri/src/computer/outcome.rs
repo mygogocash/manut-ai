@@ -354,7 +354,7 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
         }
         ActionKind::SetValue { expected, readback } => {
             if readback.as_deref() == Some(expected.as_str()) {
-                return "The field now holds exactly that text.".into();
+                return "it now holds exactly that text.".into();
             }
             return "The field does not read back as exactly that text, so the result is unclear; do not repeat the action by itself and check with `get_app_state` before going on.".into();
         }
