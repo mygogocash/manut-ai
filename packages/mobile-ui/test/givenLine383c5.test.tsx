@@ -325,7 +325,8 @@ describe("given-work line rendering in ManutThread and CloudPages (item 383c5)",
     );
     fireEvent.click(await screen.findByTestId("phone-menu"));
     const drawer = await screen.findByRole("dialog", { name: phoneWords.frame["phone.menu"] });
-    fireEvent.click(await within(drawer).findByTestId("phone-cloud-chat"));
+    const row = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: /^Post about mangoes/ }));
     const given = await screen.findByTestId("cloud-given");
     expect(given.textContent).toContain("Manut มอบงานนี้ให้ Pim");
     expect(given.textContent).not.toContain("Manut gave this to Pim");
