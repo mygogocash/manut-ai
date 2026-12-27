@@ -178,9 +178,6 @@ pub trait Desk: Send + Sync {
     }
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
-    /// A PNG picture of that window (used by `snap.rs`; `get_app_state` uses `capture_rgba` + `privacy` masking).
-    #[cfg(any(target_os = "macos", test))]
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String>;
     /// Captures window `window` of app `pid` as raw RGBA pixels (ScreenCaptureKit on macOS) so `room.rs` can paint over
     /// sensitive fields and compare local frames for settling and after-action outcomes.
     fn capture_rgba(&self, _pid: i32, _window: usize) -> Result<Option<RgbaFrame>, String> {
@@ -189,6 +186,22 @@ pub trait Desk: Send + Sync {
     /// Captures window `window` of app `pid` within `budget` so wait-for-calm stays inside its 2-second cap.
     fn capture_rgba_within(&self, pid: i32, window: usize, _budget: Duration) -> Result<Option<RgbaFrame>, String> {
         self.capture_rgba(pid, window)
+    }
+    /// Screen bounds in whole Quartz points `[x, y, w, h]` for UTF-16 character range `(utf16_start, utf16_len)` inside
+    /// `handle` (`AXBoundsForRange` on macOS), or `None` when the app does not answer it.
+    fn text_bounds(&self, _handle: &Handle, _utf16_start: usize, _utf16_len: usize) -> Option<[i64; 4]> {
+        None
+    }
+    /// Second-net on-device link & barcode scan over `frame` (Apple Vision on macOS, capped at `budget` <= 1 s),
+    /// returning global-point rectangles of any recognized `LINK_PATHS` approval links or QR codes. Fails closed
+    /// (`Err`) when the scan cannot run or exceeds `budget`.
+    fn scan_picture_links(&self, _frame: &RgbaFrame, _budget: Duration) -> Result<Vec<[f64; 4]>, String> {
+        Ok(Vec::new())
+    }
+    /// Whether `handle` supports inserting at the end (`AXSelectedTextRange` and `AXSelectedText` both settable)
+    /// without replacing the whole field.
+    fn can_insert_text(&self, _handle: &Handle) -> bool {
+        false
     }
     /// Encodes a (masked) [`RgbaFrame`] into PNG bytes.
     fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> {
@@ -422,13 +435,12 @@ pub fn own_window(title: &str, addresses: &[String]) -> bool {
     OWN_TITLES.iter().any(|o| t.contains(o)) || addresses.iter().any(|a| own_address(a))
 }
 
-/// The byte ranges of `word` that are the secret part of a link to a page that answers an ask by itself, found in the
-/// word decoded (`decode_all`), however the link was written; the whole word when it is still encoded after
-/// `DECODE_ROUNDS`. A range runs from the secret's first character to the end of the token, as decoded or as written,
-/// whichever is longer.
-fn secret_spans(word: &str) -> Vec<(usize, usize)> {
+/// The byte ranges of `word` for every link to a page that answers an ask by itself (`LINK_PATHS`), found in `word`
+/// decoded (`decode_all`). Each entry is `(full_start, secret_start, end)` in `word`'s raw byte offsets; when `word`
+/// is still encoded past `DECODE_ROUNDS`, covers the entire word `(0, 0, raw.len())`.
+fn link_matches_in_word(word: &str) -> Vec<(usize, usize, usize)> {
     let raw = word.as_bytes();
-    let Some((decoded, from)) = decode_all(raw) else { return vec![(0, raw.len())] };
+    let Some((decoded, from)) = decode_all(raw) else { return vec![(0, 0, raw.len())] };
     let norm = normalized(&decoded);
     let token = |b: u8| b.is_ascii_alphanumeric() || b"-._~%".contains(&b);
     // Guard slice bounds and non-empty path length so `windows` can never panic even on edge offsets.
@@ -451,14 +463,69 @@ fn secret_spans(word: &str) -> Vec<(usize, usize)> {
             end += 1;
         }
         if end > start {
+            let full_start = from[p];
             let first = from[start];
             let mut written = first;
             while written < raw.len() && token(raw[written]) {
                 written += 1;
             }
-            spans.push((first, from.get(end).copied().unwrap_or(raw.len()).max(written)));
+            let stop = from.get(end).copied().unwrap_or(raw.len()).max(written);
+            spans.push((full_start, first, stop));
         }
         at = end.max(p + 1);
+    }
+    spans
+}
+
+fn clamp_char_span(t: &str, mut a: usize, mut b: usize) -> Option<(usize, usize)> {
+    a = a.min(t.len());
+    while a > 0 && !t.is_char_boundary(a) {
+        a -= 1;
+    }
+    b = b.min(t.len());
+    while b < t.len() && !t.is_char_boundary(b) {
+        b += 1;
+    }
+    (b > a).then_some((a, b))
+}
+
+/// Byte ranges in `t` of the secret token part of every `LINK_PATHS` approval link, aligned to UTF-8 char boundaries.
+pub(crate) fn link_secret_spans(t: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut word: Option<usize> = None;
+    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        if c.is_whitespace() {
+            if let Some(s) = word.take() {
+                for (_, a, b) in link_matches_in_word(&t[s..i]) {
+                    if let Some(span) = clamp_char_span(t, s + a, s + b) {
+                        spans.push(span);
+                    }
+                }
+            }
+        } else if word.is_none() {
+            word = Some(i);
+        }
+    }
+    spans
+}
+
+/// Byte ranges in `t` covering the full path and token (`/approve/<token>`, etc.) of every `LINK_PATHS` approval link,
+/// aligned to UTF-8 char boundaries (used to mark split elements and compute `AXBoundsForRange` line ranges).
+pub(crate) fn link_full_spans(t: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut word: Option<usize> = None;
+    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        if c.is_whitespace() {
+            if let Some(s) = word.take() {
+                for (full_start, _, b) in link_matches_in_word(&t[s..i]) {
+                    if let Some(span) = clamp_char_span(t, s + full_start, s + b) {
+                        spans.push(span);
+                    }
+                }
+            }
+        } else if word.is_none() {
+            word = Some(i);
+        }
     }
     spans
 }
@@ -469,29 +536,11 @@ fn secret_spans(word: &str) -> Vec<(usize, usize)> {
 /// browser does: percent-encoding at any depth up to `DECODE_ROUNDS` and in either case, HTML character references,
 /// JSON and script escapes, and a backslash for a slash.
 pub fn hide_links(t: &str) -> String {
-    let mut spans = Vec::new();
-    let mut word: Option<usize> = None;
-    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
-        if c.is_whitespace() {
-            if let Some(s) = word.take() {
-                spans.extend(secret_spans(&t[s..i]).into_iter().map(|(a, b)| (s + a, s + b)));
-            }
-        } else if word.is_none() {
-            word = Some(i);
-        }
-    }
+    let spans = link_secret_spans(t);
     let mut out = String::with_capacity(t.len());
     let mut at = 0;
     for (a, b) in spans {
-        let mut a = a;
-        while a > 0 && !t.is_char_boundary(a) {
-            a -= 1;
-        }
         let a = a.max(at);
-        let mut b = b.min(t.len());
-        while !t.is_char_boundary(b) {
-            b += 1;
-        }
         if b <= a {
             continue;
         }
@@ -560,8 +609,8 @@ pub fn refused(app: &App, own_pid: i32) -> Option<String> {
 /// What a card shows, as the page draws it in the person's language (`tool.computer` on the ask).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
-    /// `look`, `click`, `set` (typing into an empty field), `replace` (typing in place of everything a field holds),
-    /// `key` or `menu`.
+    /// `look`, `click`, `set` (typing into an empty field), `append` (adding to the end without replacing), `replace`
+    /// (typing in place of everything a field holds), `key`, `scroll` or `menu`.
     pub act: &'static str,
     pub app: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -577,6 +626,9 @@ pub struct Shown {
     /// For `replace`, how many characters the field holds at the ask, all of which the text takes the place of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaces: Option<usize>,
+    /// For `replace` on a text area (`AXTextArea`), replacing the whole value drops bold, colours and links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rich: Option<bool>,
     /// A small picture of the control at the moment of the ask, a PNG in base64, when Screen capture is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
@@ -589,6 +641,7 @@ impl Shown {
             "look" => format!("Let the agent look at {} in this chat?", self.app),
             "click" => format!("Click {} in {}?", self.control.as_deref().unwrap_or("a control"), self.app),
             "set" => format!("Type into {} in {}?", self.control.as_deref().unwrap_or("a field"), self.app),
+            "append" => format!("Add to the end of {} in {}?", self.control.as_deref().unwrap_or("a field"), self.app),
             "replace" => format!("Replace everything in {} ({}) in {}?", self.control.as_deref().unwrap_or("a field"), characters(self.replaces.unwrap_or(0)), self.app),
             "key" => format!("Press {} in {}?", self.keys.as_deref().unwrap_or(""), self.app),
             "scroll" => format!("Scroll {} in {}?", self.control.as_deref().unwrap_or("window"), self.app),
@@ -605,7 +658,7 @@ impl Shown {
         if let Some(c) = &self.control {
             l.push(format!("Control: {c}"));
         }
-        if matches!(self.act, "click" | "set" | "replace" | "scroll") {
+        if matches!(self.act, "click" | "set" | "append" | "replace" | "scroll") {
             l.push(format!("The control's name is the one {} gives it (a web page names its own controls), so check it is the one you mean.", self.app));
         }
         if let Some(k) = &self.keys {
@@ -614,8 +667,15 @@ impl Shown {
         if let Some(m) = &self.menu {
             l.push(format!("Menu: {}", m.join(" › ")));
         }
+        if self.act == "replace" && self.rich == Some(true) {
+            l.push("Bold, colours and links in it are lost.".into());
+        }
         if let Some(t) = &self.text {
-            l.push(if self.act == "replace" { format!("Replace with: {t}") } else { format!("Text: {t}") });
+            l.push(match self.act {
+                "replace" => format!("Replace with: {t}"),
+                "append" => format!("Add: {t}"),
+                _ => format!("Text: {t}"),
+            });
         }
         if self.act == "look" {
             l.push(format!("It may read the text and controls of {}'s windows and take their picture until this chat ends. Never what a password field holds.", self.app));
@@ -742,6 +802,9 @@ const NO_ACCESSIBILITY: &str = "macOS has not given Manut AI Accessibility, so c
 const UNREAD: &str = "Computer use cannot read what that field holds now, so it cannot say whether typing would replace something there, and does not ask. Reach the goal another way, such as the window's own buttons.";
 /// Why typing whose field changed after the yes is not done.
 const HELD_CHANGED: &str = "The field holds other text than it did when the person said yes, so nothing was typed: typing puts the text in place of everything the field holds. Look again and ask again.";
+
+/// Why `type_text` refuses a field that cannot insert via `AXSelectedTextRange` + `AXSelectedText`.
+pub(crate) const INSERT_NOT_SETTABLE: &str = "That field does not allow inserting at the end, so nothing was written. Only replacing the whole field with `set_value` is possible, which asks on its own card.";
 
 /// The key an app is allowed under: its bundle identifier, else its name.
 fn app_key(app: &App) -> String {
@@ -1009,7 +1072,7 @@ impl Room {
             return Ok(Decision::Free);
         }
         let app = self.target_app(args)?;
-        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None };
+        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, picture: None };
         match tool {
             LOOK => {
                 let key = app_key(&app);
@@ -1055,7 +1118,10 @@ impl Room {
                     }
                     typed_ok(t)?;
                     let now = raw.value.ok_or(UNREAD)?;
-                    let mut s = Shown { window: Some(title), control: Some(control_name(&n)), text: Some(t.to_string()), ..shown("set") };
+                    if !self.desk.can_insert_text(&handle) {
+                        return Err(INSERT_NOT_SETTABLE.into());
+                    }
+                    let mut s = Shown { window: Some(title), control: Some(control_name(&n)), text: Some(t.to_string()), ..shown("append") };
                     s.picture = self.card_picture(app.pid, window_number, &place);
                     let target = Target::TypeText { pid: app.pid, window_number, role: n.role, label: n.label, handle, text: t.to_string(), held: now, place };
                     return Ok(Decision::Card(Box::new(Ask { shown: s, target, run })));
@@ -1074,6 +1140,9 @@ impl Room {
                     if count > 0 {
                         s.act = "replace";
                         s.replaces = Some(count);
+                        if n.role == "AXTextArea" {
+                            s.rich = Some(true);
+                        }
                     }
                     s.text = Some(t.to_string());
                     held = Some(now);
@@ -1756,6 +1825,9 @@ impl Room {
                         if latest.value.as_deref() != Some(held.as_str()) {
                             return Err(HELD_CHANGED.into());
                         }
+                        if !desk.can_insert_text(&handle) {
+                            return Err(INSERT_NOT_SETTABLE.into());
+                        }
                         if !desk.accessibility() {
                             return Err(NO_ACCESSIBILITY.into());
                         }
@@ -1764,7 +1836,7 @@ impl Room {
                         }
                         gate.begin_mutation()?;
                         desk.type_text(&handle, pid, &text)?;
-                        let back = desk.again(&handle).map(Room::tidy).and_then(|n| n.value);
+                        let back = desk.again(&handle).filter(|n| !n.secure()).and_then(|n| n.value);
                         let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                         let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
                         let summary = outcome::summarize_outcome(
@@ -1772,7 +1844,7 @@ impl Room {
                             &before,
                             &after,
                         );
-                        Ok(format!("Typed into {name} in {}: {summary}", app.name))
+                        Ok(format!("Added to the end of {name} in {}: {summary}", app.name))
                     })
                     .map_err(unclear_if_ambiguous)?;
                 Ok(Reply::ok(reply))
@@ -2098,10 +2170,14 @@ fn window_index_for_number(desk: &dyn Desk, pid: i32, target_num: Option<u32>) -
     nums.into_iter().position(|n| n == Some(want))
 }
 
-/// Captures a single window and paints solid opaque rectangles over every sensitive region against the LIVE tree and
-/// LIVE element frames, failing closed if the window is Manut AI's own, locked, lacks permissions, is incomplete,
-/// has unreadable frames, or shifted frames during capture.
-fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize) -> Result<(RgbaFrame, Vec<Node>), String> {
+/// Captures a single window and paints solid opaque rectangles over every sensitive region (password fields,
+/// payment cards, bank accounts, national IDs, phone numbers, and `LINK_PATHS` approval links in single or split
+/// elements and in Vision-recognized text/QR codes) against the LIVE tree and LIVE element frames.
+///
+/// Fails closed if the window is Manut AI's own, locked, lacks permissions, is incomplete, has unreadable frames,
+/// shifted frames during capture, or if the Vision link check fails or takes longer than 1 second. Shared by
+/// `get_app_state { picture: true }`, card previews, and the snapshot key (`snap.rs`).
+pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize) -> Result<(RgbaFrame, Vec<Node>), String> {
     if !desk.accessibility() {
         return Err(NO_ACCESSIBILITY.into());
     }
@@ -2123,7 +2199,7 @@ fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize) -> Result
         return Err(OWN_PAGE.into());
     }
     let complete = tree_is_complete(&nodes);
-    let sensitive = privacy::mask_nodes(&mut nodes);
+    let plan = privacy::mask_nodes_detailed(&mut nodes);
     let frames_before: Vec<Option<[i64; 4]>> = nodes.iter().map(|n| desk.place(&n.handle).and_then(|p| p.frame)).collect();
     if !desk.accessibility() {
         return Err(NO_ACCESSIBILITY.into());
@@ -2138,8 +2214,28 @@ fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize) -> Result
     if frames_after != frames_before {
         return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
     }
+    // Resolve per-line bounds (`AXBoundsForRange`) for controls that hold an approval link in AXValue only; if ANY
+    // line range cannot be read or falls outside the window, `paint_sensitive_regions_with_plan` paints the whole
+    // control frame instead.
+    let mut resolved_lines: Vec<(usize, Option<Vec<[i64; 4]>>)> = Vec::with_capacity(plan.link_lines.len());
+    for (idx, ranges) in &plan.link_lines {
+        let mut rects = Vec::with_capacity(ranges.len());
+        let mut all_ok = !ranges.is_empty();
+        for &(start, len) in ranges {
+            if let Some(r) = desk.text_bounds(&nodes[*idx].handle, start, len).filter(|r| r[2] > 0 && r[3] > 0) {
+                rects.push(r);
+            } else {
+                all_ok = false;
+                break;
+            }
+        }
+        resolved_lines.push((*idx, all_ok.then_some(rects)));
+    }
+    // Second net: run Apple Vision text & barcode recognition BEFORE painting AX masks so partial AX masks can never
+    // obscure a link's path prefix from Vision. Fails closed if Vision cannot run or takes longer than 1 second.
+    let vision_rects = desk.scan_picture_links(&rgba, super::vision::VISION_TIMEOUT)?;
     let focus = focus_on(desk, pid);
-    privacy::paint_sensitive_regions(&mut rgba, &nodes, &frames_after, focus.as_ref(), &sensitive, complete)?;
+    privacy::paint_sensitive_regions_with_plan(&mut rgba, &nodes, &frames_after, focus.as_ref(), &plan, &resolved_lines, &vision_rects, complete)?;
     Ok((rgba, nodes))
 }
 
@@ -2265,7 +2361,7 @@ pub fn tools() -> Value {
     json!([
         {"name": LIST, "title": "List apps and windows", "description": "Lists the apps with windows on this Mac. Window titles show only for apps the person let this chat look at.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
-        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements (tree first; waits up to 2s for calm). Only returns a picture when picture is true, with password fields and card/bank/ID/phone numbers painted over. The first look at each app in a chat asks the person.",
+        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements (tree first; waits up to 2s for calm). Only returns a picture when picture is true, with password fields, card/bank/ID/phone numbers and approval links painted over. The first look at each app in a chat asks the person.",
          "inputSchema": {"type": "object", "properties": {"app": app, "window": {"type": "integer", "minimum": 1, "description": "The window's number from list_windows; the frontmost when left out."}, "picture": {"type": "boolean", "description": "Also return a masked picture of the window. Leave false unless the tree is not enough."}}, "required": ["app"]},
          "annotations": {"readOnlyHint": true}},
         {"name": WAIT_UNTIL, "title": "Wait for a control or text", "description": "Polls an allowed app's accessibility tree until a matching element or text appears (up to 10 seconds), matching only on masked text. The first look at each app in a chat asks the person.",
@@ -2274,10 +2370,10 @@ pub fn tools() -> Value {
         {"name": CLICK, "title": "Click a control", "description": "Presses one element from the latest get_app_state after the window is calm, then reports what changed. Asks the person first, every time.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element}, "required": ["app", "element_index"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
-        {"name": SET, "title": "Replace or set a field", "description": "Puts text into one text field from the latest get_app_state. An empty field is typed into; a field that holds anything has all of it replaced by the text, and the person's card says so and how many characters it holds. Asks the person first, every time. Never a password field.",
+        {"name": SET, "title": "Replace or set a field", "description": "Puts text into one text field from the latest get_app_state. An empty field is typed into; a field that holds anything has all of it replaced by the text, and the person's card says so, how many characters it holds, and for a text area that bold, colours and links are lost. Asks the person first, every time. Never a password field.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element, "value": {"type": "string", "maxLength": TEXT_CHARS}}, "required": ["app", "element_index", "value"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
-        {"name": TYPE_TEXT, "title": "Append text into a field", "description": "Adds text to one text field from the latest get_app_state without replacing what it already holds. Asks the person first, every time. Never a password field.",
+        {"name": TYPE_TEXT, "title": "Add text to the end of a field", "description": "Adds text to the end of one text field from the latest get_app_state by inserting at the end without replacing what it already holds or its formatting. Refuses if the field does not allow inserting (use set_value instead). Asks the person first, every time. Never a password field.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element, "value": {"type": "string", "minLength": 1, "maxLength": TEXT_CHARS}}, "required": ["app", "element_index", "value"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
         {"name": KEY, "title": "Press a key", "description": "Presses one key, with modifiers if any (\"Return\", \"Escape\", \"Cmd+S\"), in the control that has the keyboard in the app's focused window. A letter, digit or punctuation mark is the character the key types on the Mac's keyboard layout. Asks the person first, every time. Shortcuts that quit, log out, lock the screen, force quit or empty the Trash are never sent, on any layout.",
@@ -2353,7 +2449,7 @@ mod tests {
         let (s, r) = room();
         let args = json!({"app": "textedit"});
         let a = card(&r, LOOK, &args);
-        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None });
+        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, picture: None });
         assert_eq!(a.shown.title(), "Let the agent look at TextEdit in this chat?");
         // run before the person answered: refused, and the window was not read
         let before = r.run(LOOK, &args);
@@ -2729,6 +2825,8 @@ mod tests {
         assert_eq!(a.shown.act, "replace");
         assert_eq!(a.shown.title(), "Replace everything in text area (10 characters) in TextEdit?");
         assert_eq!(serde_json::to_value(&a.shown).unwrap()["replaces"], json!(10));
+        assert_eq!(serde_json::to_value(&a.shown).unwrap()["rich"], json!(true));
+        assert!(a.shown.lines().contains("Bold, colours and links in it are lost."), "{}", a.shown.lines());
         assert!(a.shown.lines().ends_with("\nReplace with: Thanks!"), "{}", a.shown.lines());
         // an empty field is typed into
         let typing = json!({"app": "TextEdit", "element_index": 6, "value": "Mint"});
@@ -3095,9 +3193,9 @@ mod tests {
     #[test]
     fn decision_boxes_ask_to_stay_compact_on_the_stack() {
         assert!(std::mem::size_of::<Decision>() <= 32, "Decision grew to {} bytes", std::mem::size_of::<Decision>());
-        assert!(secret_spans("").is_empty());
-        assert!(secret_spans("/approve/").is_empty());
-        assert_eq!(secret_spans("/approve/secret-token-123").len(), 1);
+        assert!(link_secret_spans("").is_empty());
+        assert!(link_secret_spans("/approve/").is_empty());
+        assert_eq!(link_secret_spans("/approve/secret-token-123").len(), 1);
     }
 
     /// A yes given before a stop cannot be spent after it, even after a fresh turn starts, and a late answer to an ask

@@ -30,6 +30,7 @@ pub mod settle;
 pub mod snap;
 pub mod stop;
 pub mod tap;
+pub mod vision;
 
 #[cfg(test)]
 pub mod stand;
@@ -190,6 +191,7 @@ mod tests {
             ("privacy.rs", include_str!("privacy.rs")),
             ("settle.rs", include_str!("settle.rs")),
             ("outcome.rs", include_str!("outcome.rs")),
+            ("vision.rs", include_str!("vision.rs")),
         ];
         for (name, src) in files {
             // Ensure `#[cfg(test)]\nmod tests` sits at the end of every file so production code is never skipped.

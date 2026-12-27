@@ -523,23 +523,23 @@ pub mod macos {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    struct ScPoint {
-        x: f64,
-        y: f64,
+    pub(crate) struct ScPoint {
+        pub(crate) x: f64,
+        pub(crate) y: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    struct ScSize {
-        width: f64,
-        height: f64,
+    pub(crate) struct ScSize {
+        pub(crate) width: f64,
+        pub(crate) height: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
-    struct ScRect {
-        origin: ScPoint,
-        size: ScSize,
+    pub(crate) struct ScRect {
+        pub(crate) origin: ScPoint,
+        pub(crate) size: ScSize,
     }
 
     unsafe impl Encode for ScPoint {
@@ -561,7 +561,16 @@ pub mod macos {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
     }
 
-    type CGImageRef = *const c_void;
+    /// Opaque marker whose `RefEncode` matches macOS's `CGImageRef` (`^{CGImage=}`) for `objc2::msg_send!` checks.
+    #[repr(C)]
+    pub(crate) struct CGImageOpaque {
+        _private: [u8; 0],
+    }
+    unsafe impl RefEncode for CGImageOpaque {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+    }
+
+    pub(crate) type CGImageRef = *const CGImageOpaque;
     type CGColorSpaceRef = *const c_void;
     type CGContextRef = *const c_void;
     type CGDataProviderRef = *const c_void;
@@ -611,7 +620,7 @@ pub mod macos {
     }
 
     /// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (big-endian RGBA8 byte order: `4 << 12`).
-    const RGBA8_BITMAP_INFO: u32 = 1 | (4 << 12);
+    pub(crate) const RGBA8_BITMAP_INFO: u32 = 1 | (4 << 12);
 
     /// Owning RAII wrapper for a retained Objective-C object crossing a ScreenCaptureKit completion handler.
     struct RetainedObj(*mut AnyObject);
@@ -780,7 +789,7 @@ pub mod macos {
         cgimage_to_rgba(cg_guard.0, region)
     }
 
-    fn cgimage_to_rgba(img: CGImageRef, region: [f64; 4]) -> Result<RgbaFrame, String> {
+    pub(crate) fn cgimage_to_rgba(img: CGImageRef, region: [f64; 4]) -> Result<RgbaFrame, String> {
         let w = unsafe { CGImageGetWidth(img) };
         let h = unsafe { CGImageGetHeight(img) };
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
@@ -808,8 +817,9 @@ pub mod macos {
         Ok(RgbaFrame { width: w as u32, height: h as u32, region, pixels })
     }
 
-    /// Encodes a (masked) [`RgbaFrame`] into a compressed PNG using macOS ImageIO.
-    pub fn rgba_to_png_macos(frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+    /// Runs `f` with a live `CGImageRef` built from `frame`'s big-endian RGBA8 pixels, releasing the `CGImageRef` on
+    /// return (shared by `rgba_to_png_macos` and `vision.rs` so CoreGraphics symbols are declared once).
+    pub(crate) fn with_rgba_cgimage<R>(frame: &RgbaFrame, f: impl FnOnce(CGImageRef) -> R) -> Result<R, String> {
         if !frame.valid() {
             return Err("invalid RGBA frame".into());
         }
@@ -831,12 +841,26 @@ pub mod macos {
             CGColorSpaceRelease(space);
         }
         if image.is_null() {
-            return Err("could not build CGImage from masked pixels".into());
+            return Err("could not build CGImage from pixels".into());
         }
-        // SAFETY: `image` is a live CGImageRef created above; `frame.pixels` stays borrowed until encoding completes.
-        let out = unsafe { crate::preview_view::encode_cgimage_png(image) };
+        let out = f(image);
         unsafe { CGImageRelease(image) };
-        out.map_err(|_| "the picture could not be made".to_string())
+        Ok(out)
+    }
+
+    /// Releases a `CGImageRef` created by CoreGraphics / CoreImage (shared by `capture.rs` and `vision.rs` test helpers).
+    #[cfg(test)]
+    pub(crate) unsafe fn release_cgimage(image: CGImageRef) {
+        if !image.is_null() {
+            CGImageRelease(image);
+        }
+    }
+
+    /// Encodes a (masked) [`RgbaFrame`] into a compressed PNG using macOS ImageIO.
+    pub fn rgba_to_png_macos(frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+        // SAFETY: `with_rgba_cgimage` keeps `image` and `frame.pixels` alive until `encode_cgimage_png` returns.
+        with_rgba_cgimage(frame, |image| unsafe { crate::preview_view::encode_cgimage_png(image as *const c_void) })?
+            .map_err(|_| "the picture could not be made".to_string())
     }
 }
 

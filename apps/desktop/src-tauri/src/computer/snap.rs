@@ -753,13 +753,31 @@ pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
     }
     let mut h = Hidden::default();
     let window = one_line(&safe(&title, &mut h), NAME_MAX);
+    // Also hide split approval links across neighbouring inline elements in snapshot text (counting them in `h.links`).
+    let pre_nodes: Vec<(String, Option<String>)> = nodes.iter().map(|n| (n.label.clone(), n.value.clone())).collect();
+    let mut split_check = nodes.clone();
+    let _ = super::privacy::mask_nodes_detailed(&mut split_check);
+    for (i, n) in nodes.iter_mut().enumerate() {
+        if !n.secure() {
+            if super::room::hide_links(&pre_nodes[i].0) == pre_nodes[i].0 && split_check[i].label.contains('…') && !pre_nodes[i].0.contains('…') {
+                n.label = split_check[i].label.clone();
+                h.links += 1;
+            }
+            if let (Some(pv), Some(sv)) = (&pre_nodes[i].1, &split_check[i].value) {
+                if super::room::hide_links(pv) == *pv && sv.contains('…') && !pv.contains('…') {
+                    n.value = Some(sv.clone());
+                    h.links += 1;
+                }
+            }
+        }
+    }
     let (text, elements, secure, cut) = lines(&nodes, &mut h);
     let (picture, no_picture) = if !picture {
         (None, false)
     } else if !desk.screen() {
         (None, true)
     } else {
-        match desk.picture(pid, 0) {
+        match room::capture_masked_window_on(desk, pid, 0).and_then(|(rgba, _)| desk.encode_png(&rgba)) {
             Ok(png) => (Some(super::hub::base64(&png)), false),
             Err(_) => (None, true),
         }
@@ -1061,7 +1079,7 @@ mod tests {
         assert_eq!((snap.elements, snap.secure, snap.cut, snap.masked, snap.links), (5, 1, false, 0, 0));
         assert_eq!((snap.picture, snap.no_picture), (None, false));
         assert!(s.acts().is_empty(), "nothing acted");
-        assert!(!s.calls().iter().any(|c| c.starts_with("picture")), "no picture unless asked");
+        assert!(!s.calls().iter().any(|c| c.starts_with("capture")), "no picture unless asked");
     }
 
     /// Without Accessibility nothing is read and the page is told what is missing.
@@ -1178,18 +1196,29 @@ mod tests {
         assert_eq!((snap.elements, snap.cut), (19, false));
     }
 
-    /// A picture only when the person asked for one and Screen capture is already allowed; otherwise the snapshot says
-    /// none was taken, and the screen is never captured.
+    /// A picture only when the person asked for one and Screen capture is already allowed, always masked through the
+    /// same pipeline as `get_app_state`; otherwise the snapshot says none was taken, and the screen is never captured.
     #[test]
     fn a_picture_only_when_asked_and_screen_capture_is_allowed() {
         let s = Stand::new();
         let snap = snapshot(take(&s, true));
-        assert_eq!(snap.picture.as_deref(), Some(crate::computer::hub::base64(b"\x89PNG stand-in").as_str()));
+        let b64 = snap.picture.as_deref().expect("expected masked PNG picture");
+        let png = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let (w, _h, px) = crate::computer::capture::decode_stored_png_rgba(&png).unwrap();
+        // Password field [4] at [100..180, 190..214] -> local (0..80, 110..134) MUST be painted MASK_RGBA.
+        let idx = (120 * w as usize + 40) * 4;
+        assert_eq!(&px[idx..idx + 4], &crate::computer::privacy::MASK_RGBA);
         assert!(!snap.no_picture);
+        // When frames cannot be read, fail closed with no picture.
+        s.set_hide_frames(true);
+        let snap_fail = snapshot(take(&s, true));
+        assert_eq!((snap_fail.picture, snap_fail.no_picture), (None, true));
+        s.set_hide_frames(false);
         let s = Stand::new().no_screen();
         let snap = snapshot(take(&s, true));
         assert_eq!((snap.picture, snap.no_picture), (None, true));
-        assert!(!s.calls().iter().any(|c| c.starts_with("picture")));
+        assert!(!s.calls().iter().any(|c| c.starts_with("capture")));
     }
 
     /// What a press took reaches main's page on the channel it gave, as one message in the names the page reads, and nowhere else; with no

@@ -405,15 +405,7 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
             if readback.as_deref() == Some(expected.as_str()) {
                 return "Appended the text without replacing what was already in the field.".into();
             }
-            // Only accept an explicit CRLF <-> LF line-ending normalization of the exact expected result, never loose
-            // substring presence (which would falsely confirm unchanged `"abc"` when appending `"b"`).
-            if readback
-                .as_deref()
-                .is_some_and(|r| r.replace("\r\n", "\n") == expected.replace("\r\n", "\n"))
-            {
-                return "Appended the text without replacing what was already in the field.".into();
-            }
-            return "The field did not read back with both the existing text and the appended text, so the result is unclear; do not repeat by itself and check with `get_app_state`.".into();
+            return "The field did not read back as exactly the old text followed by the new text, so the result is unclear; do not repeat by itself and check with `get_app_state`.".into();
         }
         ActionKind::Key | ActionKind::Menu => {
             if !saw_tree_change && !focus_moved {

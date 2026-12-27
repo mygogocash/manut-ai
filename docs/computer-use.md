@@ -145,17 +145,21 @@ Reads (`room.rs` tests unless named):
     page (`manut_ais_own_windows_and_pages_are_refused_wherever_they_show`, `manut_ais_own_pages_are_known_by_their_address`,
     `every_title_manut_ais_own_pages_set_is_known`).
   - A link that answers an ask by itself approves for whoever opens it, so its token is taken out of every name, value
-    and title an agent reads, in any app (`/approve/…`, `an_approval_link_is_never_read_out`). Since the third review
-    (26 Nov 2026) each word is read decoded first, since an agent decodes as easily as a browser: percent-encoding in
-    either case and nested up to eight times (a redirect's or a tracking link's address), HTML character references
-    (`&#47;`, `&#x2F;`, `&sol;`), JSON and script escapes (`\/`, `\u002F`, `\x2f`), a backslash for a slash, a doubled
-    slash before the token, and the token itself encoded. A word still encoded after eight rounds is hidden whole. A
-    window's address is read decoded the same way (`%61pprove`, `d%65v.manut.xyz`), and one still encoded after eight
-    rounds counts as Manut AI's own (`an_encoded_approval_link_is_never_read_out`). Not covered: a link split by
-    a line break or spaces, spelled out in words, or shown as a picture.
-  - What remains: a browser that gives neither the page's address nor its title; a picture of a window can still show a
-    link; and Chromium's `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for
-    the owner below).
+    and title an agent reads, in any app (`/approve/…`, `an_approval_link_is_never_read_out`), and painted over in every
+    window picture (including the snapshot key's picture, `snap.rs`). Since the third review (26 Nov 2026) each word is
+    read decoded first, since an agent decodes as easily as a browser: percent-encoding in either case and nested up to
+    eight times (a redirect's or a tracking link's address), HTML character references (`&#47;`, `&#x2F;`, `&sol;`),
+    JSON and script escapes (`\/`, `\u002F`, `\x2f`), a backslash for a slash, a doubled slash before the token, and the
+    token itself encoded. A word still encoded after eight rounds is hidden whole. A window's address is read decoded
+    the same way (`%61pprove`, `d%65v.manut.xyz`), and one still encoded after eight rounds counts as Manut AI's own
+    (`an_encoded_approval_link_is_never_read_out`). Neighbouring inline elements joined together are checked too so a
+    link cut across two elements has every piece hidden and painted; when `AXBoundsForRange` answers, only the lines
+    holding the link are painted (falling back to the whole control when it does not). A second on-device net via
+    Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`, 1-second fail-closed timeout) catches links in
+    photos, half-scrolled views and QR codes.
+  - What remains: a browser that gives neither the page's address nor its title; a link spelled out in words; and
+    Chromium's `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for the owner
+    below).
 - The prompts that are not `.app`s (security review, 25 Nov 2026). The bundle identifier used to be read only for a
   program under `.app/Contents/MacOS/`, so SecurityAgent (`SecurityAgent.bundle`) and the Touch ID and password prompt
   (`coreautha.bundle`) read as having none and missed the list. Now it is the system's own (`NSRunningApplication`),
@@ -246,16 +250,16 @@ Writes:
   of text into "Thanks!". Now what the field holds is read at the ask, as the Mac gives it:
   - An empty field is typed into: "Type into <field> in <app>?".
   - A field that holds anything (a space, an invisible character and a number count) is a different, stronger card:
-    "Replace everything in <field> (N characters) in <app>?", with "Replace with: <text>".
+    "Replace everything in <field> (N characters) in <app>?", with "Replace with: <text>", and for a text area
+    (`AXTextArea`) an extra line warning that bold, colours and links in it are lost.
   - The yes is bound to exactly what the field held at the ask. If it holds anything else when the action runs (filled
     since a yes to type, or changed since a yes to replace), nothing is typed and the agent asks again, so a yes to type
     never covers replacing (`typing_into_a_field_that_holds_text_says_it_replaces_everything`; the page draws a replace
     card only with its count, `computer.test.ts`, `computerCard.test.ts`).
   - A field whose content cannot be read is not asked about, since the card could not say what typing replaces.
-  - Inserting at the caret was not taken. Orca's `type-text` (at `a634526a`, `TextInput.replaceSelection`) reads the
-    field's whole value and its `AXSelectedTextRange`, splices the text in and writes the whole value back, skipping
-    Chromium, whose writes fire no input events: it still replaces a selection, and the app's text can change between
-    the read and the write. So the card could not promise it.
+  - Appending without replacing (`type_text`, item 408) uses `AXSelectedTextRange` (UTF-16 units) and `AXSelectedText`
+    only (never overwriting `AXValue`), requires both attributes to be settable before showing its "Add to the end of"
+    card, restores the person's prior selection, and checks exact `old + new` readback.
 - Nothing while the screen is locked, and a yes waiting then is spent (`nothing_runs_while_the_screen_is_locked`).
 - Never the Apple menu (`a_menu_item_is_chosen_by_its_path_and_never_from_the_apple_menu`), never a blocked shortcut
   (`keys.rs`).
@@ -344,8 +348,9 @@ person", so this is the design, written before the code, and what was built from
   `CGRequestListenEventAccess` as well). A window that is never read, nothing in front, or a locked screen say so on the
   same line.
 - **A picture only if asked.** A second switch, off, adds a picture of the window to the box, and only when Screen
-  capture is already allowed (`CGPreflightScreenCaptureAccess`); otherwise the block says no picture was taken. A
-  picture is not masked, and the switch's line says so.
+  capture is already allowed (`CGPreflightScreenCaptureAccess`); otherwise the block says no picture was taken. Since
+  item 408, the snapshot key's picture passes through the exact same `capture_masked_window_on` masking and Vision
+  link-check pipeline as `get_app_state` (failing closed to `noPicture` if frames cannot be read or Vision fails).
 - **The page cannot register keys.** The plugin's four commands are given to no page (`capabilities/default.json`), so
   only the shell registers, from the person's change in Settings. The App Store edition, whose sandbox refuses
   accessibility, registers nothing and does not show the rows; nor does Windows or Linux.
@@ -551,16 +556,21 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration` and `SCScreenshotManager` declared directly via
   `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
   ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
-- **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, payment card numbers (Luhn and
-  grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields and
-  adjacent static-text label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone
-  numbers (including Thai-adjacent digits and Thai/fullwidth numerals) in the tree text (and `wait_until` hides
-  approval-link tokens before matching). Whenever a picture is produced (`get_app_state` with `"picture": true`, or the
-  ask card's preview for `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on` re-reads the live
-  tree and verifies live element frames align with `rgba.region` before and after capture, then paints every password
-  field and sensitive text control's frame with a solid opaque dark rectangle (never blurred). Pictures fail closed
+- **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, approval links (single
+  elements and split across neighbouring inline elements), payment card numbers (Luhn and grouped), bank account
+  numbers (IBAN, Thai formats and labeled accounts, including split label/value fields and adjacent static-text
+  label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone numbers (including
+  Thai-adjacent digits and Thai/fullwidth numerals) in the tree text (and `wait_until` hides approval-link tokens
+  before matching). Whenever a picture is produced (`get_app_state` with `"picture": true`, the snapshot key in
+  `snap.rs`, or the ask card's preview for `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on`
+  re-reads the live tree and verifies live element frames align with `rgba.region` before and after capture, paints
+  only the link lines when `AXBoundsForRange` answers (falling back to the whole control frame when it does not), runs
+  on-device Apple Vision text and QR barcode recognition (`vision.rs`, `objc2`, 1-second cap) for links the tree does
+  not hold (chat photos, half-scrolled views, QR codes), and paints every sensitive control and recognized link with a
+  solid opaque dark rectangle (never blurred) while leaving clean windows completely unpainted. Pictures fail closed
   whenever the accessibility tree is empty or cut at the `MAX_NODES` (400) / `MAX_DEPTH` (30) limit, when element frames
-  cannot be read, or when the window shifts during capture: no picture is sent.
+  cannot be read, when the window shifts during capture, or when the Vision link check fails or exceeds 1 second: no
+  picture is sent.
 - **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of the window resolved by
   its live `window_number` (never sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet
   for 300 ms (filtering blinking carets up to 4 px) and window bounds stop shifting, failing closed if fewer than 2
@@ -595,9 +605,16 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `still_moving_look_refreshes_tree_and_masks_newly_appeared_sensitive_field`,
   `wait_until_hides_approval_links_before_matching`, `scroll_refuses_when_approved_target_moved_before_run`,
   `failed_after_action_tree_read_reports_unconfirmed_instead_of_disappeared`,
-  `click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds`), plus unit and no-network-grep tests in
-  `capture.rs`, `privacy.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs`, `mod.rs` and
-  `preview_view/mac.rs`.
+  `click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds`,
+  `approval_links_painted_in_look_and_snap_and_append_and_rich_replace_cards`,
+  `ax_bounds_for_range_paints_only_link_line_and_falls_back_to_whole_control`,
+  `vision_error_or_timeout_fails_closed_with_no_picture_in_look_and_snap`,
+  `clean_window_comes_back_unpainted_in_look_and_snap`,
+  `type_text_settability_selection_restore_and_exact_readback`,
+  `sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap`,
+  `fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects_non_insertable`), plus unit and
+  no-network-grep tests in `capture.rs`, `privacy.rs`, `vision.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `snap.rs`,
+  `mcp.rs`, `hub.rs`, `mod.rs` and `preview_view/mac.rs`, and `computerCard.test.ts` / `computer.test.ts`.
 
 ## Needs the owner
 

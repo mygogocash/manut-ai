@@ -819,8 +819,8 @@ export type AskTool = {
 
 /** What a computer use card shows, as the shell sent it (src-tauri/src/computer/room.rs `Shown`). */
 export type ComputerAsk = {
-  /** `set` types into an empty field; `replace` puts the text in place of everything a field holds (`replaces`). */
-  act: "look" | "click" | "set" | "replace" | "key" | "menu";
+  /** `set` types into an empty field; `append` adds to the end without replacing; `replace` puts the text in place of everything a field holds (`replaces`). */
+  act: "look" | "click" | "set" | "append" | "replace" | "key" | "menu";
   app: string;
   window?: string;
   control?: string;
@@ -829,6 +829,8 @@ export type ComputerAsk = {
   menu?: string[];
   /** For `replace`, how many characters the field holds at the ask, all of which the text takes the place of. */
   replaces?: number;
+  /** For `replace` on a rich text area (`AXTextArea`), replacing the whole value drops bold, colours and links. */
+  rich?: boolean;
   /** A small picture of the control at the moment of the ask, a PNG in base64, when Screen capture is on. */
   picture?: string;
 };

@@ -11,12 +11,14 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::capture::{decode_stored_png_rgba, RgbaFrame};
 use super::privacy::MASK_RGBA;
-use super::room::{Ask, Decision, Reply, Room, CLICK, CLICK_AT, KEY, LIST, LOOK, MENU, NO_YES, SCROLL, SET, TYPE_TEXT, WAIT_UNTIL};
+use super::room::{Ask, Decision, Desk, Handle, Reply, Room, CLICK, CLICK_AT, KEY, LIST, LOOK, MENU, NO_YES, SCROLL, SET, TYPE_TEXT, WAIT_UNTIL};
 use super::stand::{f, Stand, TEXTEDIT};
 
 fn room_with(s: Arc<Stand>) -> Room {
@@ -1320,4 +1322,568 @@ fn type_text_refuses_if_field_changes_during_pre_mutation_observation() {
     s.on_tree(None);
     assert!(res.error && res.text.contains("holds other text"), "{}", res.text);
     assert!(s.acts().is_empty(), "type_text must not run when field mutated during observation: {:?}", s.acts());
+}
+
+/// Approval links in single or split elements are hidden in the tree and painted in both `get_app_state` and
+/// `snap::take` pictures; `type_text` cards say "Add to the end of", and `set_value` replacing a text area warns that
+/// bold, colours and links are lost.
+#[test]
+fn approval_links_painted_in_look_and_snap_and_append_and_rich_replace_cards() {
+    // 1. Approval link in single element + split across two neighbouring elements -> hidden in tree AND painted in PNG.
+    let s = Arc::new(Stand::new());
+    let mut link_node = f("AXTextArea", "Notes");
+    link_node.value = Some("Open https://app.manut.xyz/approve/SINGLETOK77 now".into());
+    link_node.frame = [140, 120, 320, 24];
+    s.push_node(TEXTEDIT, 0, link_node);
+
+    let mut split_a = f("AXStaticText", "https://app.manut.xyz/ap");
+    split_a.frame = [140, 160, 150, 22];
+    s.push_node(TEXTEDIT, 0, split_a);
+    let mut split_b = f("AXStaticText", "prove/SPLITTOK88");
+    split_b.frame = [290, 160, 150, 22];
+    s.push_node(TEXTEDIT, 0, split_b);
+
+    s.on_frame(Some(Arc::new(|_pid, _w| {
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]);
+        draw_digit_glyphs(&mut frame, [140, 120, 320, 24]);
+        draw_digit_glyphs(&mut frame, [140, 160, 150, 22]);
+        draw_digit_glyphs(&mut frame, [290, 160, 150, 22]);
+        Some(frame)
+    })));
+
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(!out.text.contains("SINGLETOK77"), "single link token leaked in tree: {}", out.text);
+    assert!(!out.text.contains("SPLITTOK88"), "split link token leaked in tree: {}", out.text);
+    let png = out.image.expect("expected masked PNG");
+    let (w, _h, px) = decode_stored_png_rgba(&png).unwrap();
+    for (label, lx, ly) in [("single link", 100usize, 50usize), ("split part A", 60, 90), ("split part B", 220, 90)] {
+        let idx = (ly * w as usize + lx) * 4;
+        assert_eq!(&px[idx..idx + 4], &MASK_RGBA, "{label} was NOT painted in look picture");
+    }
+
+    // 2. Snapshot key (`snap::take` with picture=true) uses the exact same masking pipeline.
+    let snap_taken = super::snap::take(s.as_ref(), true);
+    let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("expected snapshot: {snap_taken:?}") };
+    let sn_b64 = sn.picture.expect("expected masked snapshot picture");
+    let sn_png = data_encoding::BASE64.decode(sn_b64.as_bytes()).unwrap();
+    let (sw, _sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
+    for (label, lx, ly) in [("snap single link", 100usize, 50usize), ("snap split part B", 220, 90)] {
+        let idx = (ly * sw as usize + lx) * 4;
+        assert_eq!(&spx[idx..idx + 4], &MASK_RGBA, "{label} was NOT painted in snapshot picture");
+    }
+
+    // 3. `type_text` card says "Add to the end of", not "Type into".
+    let add_card = card(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " more"}));
+    assert!(add_card.shown.title().starts_with("Add to the end of "), "got: {}", add_card.shown.title());
+
+    // 4. `set_value` replacing text in a text area adds that bold, colours and links in it are lost.
+    let rep_card = card(&r, SET, &json!({"app": "TextEdit", "element_index": 3, "value": "plain"}));
+    assert!(rep_card.shown.lines().contains("Bold, colours and links in it are lost."), "got:\n{}", rep_card.shown.lines());
+}
+
+/// `AXBoundsForRange` paints only the line holding the link when the app answers it, leaving non-link lines
+/// unpainted; when `AXBoundsForRange` does not answer, falls back to painting the whole control frame.
+#[test]
+fn ax_bounds_for_range_paints_only_link_line_and_falls_back_to_whole_control() {
+    let s = Arc::new(Stand::new());
+    let text = "Line 1 safe greeting\nOpen https://app.manut.xyz/approve/LINEONLY55 now\nLine 3 safe footer";
+    let line2_start = "Line 1 safe greeting\n".encode_utf16().count();
+    let line2_len = "Open https://app.manut.xyz/approve/LINEONLY55 now".encode_utf16().count();
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.value = Some(text.into());
+        x.frame = [120, 120, 420, 90];
+        x.line_bounds = vec![(line2_start, line2_len, [124, 150, 400, 22])];
+    });
+    // Also give every pixel in the text area a distinct non-mask color so we can assert exact masked vs unmasked lines.
+    s.on_frame(Some(Arc::new(|_pid, _w| {
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [235, 240, 245, 255]);
+        draw_digit_glyphs(&mut frame, [124, 150, 400, 22]);
+        Some(frame)
+    })));
+
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(!out.text.contains("LINEONLY55"), "token leaked in tree: {}", out.text);
+    let png = out.image.expect("expected masked PNG");
+    let (w, _h, px) = decode_stored_png_rgba(&png).unwrap();
+    let px_at = |gx: usize, gy: usize| -> [u8; 4] {
+        let lx = gx - 100;
+        let ly = gy - 80;
+        let idx = (ly * w as usize + lx) * 4;
+        [px[idx], px[idx + 1], px[idx + 2], px[idx + 3]]
+    };
+    // Line 2 (gy = 160) MUST be painted MASK_RGBA.
+    assert_eq!(px_at(200, 160), MASK_RGBA, "link line must be painted");
+    // Line 1 (gy = 130) and Line 3 (gy = 195) MUST remain unpainted.
+    assert_eq!(px_at(200, 130), [235, 240, 245, 255], "safe line 1 must stay unpainted");
+    assert_eq!(px_at(200, 195), [235, 240, 245, 255], "safe line 3 must stay unpainted");
+
+    // Now clear `line_bounds` (simulating an app that does NOT answer AXBoundsForRange) -> whole control painted.
+    s.change(TEXTEDIT, 0, 2, |x| x.line_bounds.clear());
+    let out_full = look_with_picture(&r, "TextEdit");
+    let png_full = out_full.image.expect("expected whole-control masked PNG");
+    let (wf, _hf, pxf) = decode_stored_png_rgba(&png_full).unwrap();
+    for gy in [130usize, 160, 195] {
+        let idx = ((gy - 80) * wf as usize + (200 - 100)) * 4;
+        assert_eq!(&pxf[idx..idx + 4], &MASK_RGBA, "fallback must paint entire control at gy={gy}");
+    }
+}
+
+/// When the Vision link net fails or exceeds 1 second, no picture is sent by either `get_app_state` or
+/// `snap::take`, and `get_app_state` reports why.
+#[test]
+fn vision_error_or_timeout_fails_closed_with_no_picture_in_look_and_snap() {
+    let s = Arc::new(Stand::new());
+    s.on_vision_scan(Some(Arc::new(|_frame, _budget| {
+        Err("picture link check took longer than 1 second, so no picture was sent.".into())
+    })));
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(!out.error, "{}", out.text);
+    assert!(out.image.is_none(), "Vision timeout/failure must send NO picture");
+    assert!(out.text.contains("longer than 1 second"), "{}", out.text);
+
+    // Snapshot key fails closed the exact same way.
+    let snap_taken = super::snap::take(s.as_ref(), true);
+    let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("expected snapshot: {snap_taken:?}") };
+    assert!(sn.picture.is_none() && sn.no_picture, "snapshot must fail closed when Vision fails: {sn:?}");
+}
+
+/// A clean window with no links and no sensitive fields comes back completely unpainted (pixel-for-pixel identical)
+/// through both `get_app_state { picture: true }` and `snap::take` (including on-device Apple Vision on macOS).
+#[test]
+fn clean_window_comes_back_unpainted_in_look_and_snap() {
+    let s = Arc::new(Stand::new());
+    // Replace TextEdit window 0 with clean controls only (no password field, no sensitive numbers, no links).
+    s.add_window(
+        TEXTEDIT,
+        "Clean Memo",
+        vec![
+            f("AXWindow", "Clean Memo"),
+            f("AXButton", "Save"),
+            {
+                let mut t = f("AXStaticText", "Hello world, order #1042 confirmed.");
+                t.value = Some("Hello world, order #1042 confirmed.".into());
+                t
+            },
+        ],
+    );
+    s.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s.focus_window(TEXTEDIT, Some(2));
+
+    #[cfg(target_os = "macos")]
+    let raw_frame = super::vision::macos::render_text_lines_rgba(
+        600,
+        400,
+        [100.0, 80.0, 600.0, 400.0],
+        [244, 246, 248, 255],
+        &[("Hello world, order #1042 confirmed.", 36.0, 80.0, 20.0), ("Meeting at 14:30 in Room 4.", 36.0, 140.0, 20.0)],
+        false,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let raw_frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [244, 246, 248, 255]);
+
+    let expected_pixels = raw_frame.pixels.clone();
+    let frame_copy = raw_frame.clone();
+    s.on_frame(Some(Arc::new(move |_pid, _w| Some(frame_copy.clone()))));
+    #[cfg(target_os = "macos")]
+    s.on_vision_scan(Some(Arc::new(|frame, budget| super::vision::macos::scan_links_in_frame(frame, budget))));
+
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    let png = out.image.unwrap_or_else(|| panic!("expected clean window PNG: {}", out.text));
+    let (w, h, px) = decode_stored_png_rgba(&png).unwrap();
+    assert_eq!((w, h), (600, 400));
+    assert_eq!(px, expected_pixels, "clean window picture must come back completely unpainted");
+
+    let snap_taken = super::snap::take(s.as_ref(), true);
+    let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("expected snapshot: {snap_taken:?}") };
+    let sn_png = data_encoding::BASE64.decode(sn.picture.expect("expected clean snapshot PNG").as_bytes()).unwrap();
+    let (sw, sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
+    assert_eq!((sw, sh), (600, 400));
+    assert_eq!(spx, expected_pixels, "clean snapshot picture must come back completely unpainted");
+}
+
+/// `type_text` refuses non-settable fields (no card, nothing written, explains replace-only `set_value`),
+/// restores the person's UTF-16 selection with Thai tone marks & emoji, and reports unclear on non-exact readback.
+#[test]
+fn type_text_settability_selection_restore_and_exact_readback() {
+    let s = Arc::new(Stand::new().no_screen());
+    // 1. Non-settable field -> refused at `ask` with NO card, mentions `set_value` / replacing on its own card, untouched.
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.value = Some("Original text".into());
+        x.insert_settable = false;
+    });
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let args = json!({"app": "TextEdit", "element_index": 3, "value": " extra"});
+    match r.ask(TYPE_TEXT, &args) {
+        Decision::Refuse(why) => {
+            assert!(why.contains("replacing") && why.contains("set_value"), "{why}");
+        }
+        other => panic!("expected Refuse for non-settable field, got {}", match other { Decision::Free => "Free", Decision::Card(_) => "Card", Decision::Refuse(_) => "Refuse" }),
+    }
+    assert!(s.acts().is_empty());
+    assert_eq!(s.again(&look_handle(&r, &s, TEXTEDIT, 2)).unwrap().value.as_deref(), Some("Original text"));
+
+    // 2. Settable field with Thai tone marks + emoji + saved selection -> card says "Add to the end of",
+    //    appends cleanly, and restores exact UTF-16 selection.
+    let initial = "ผู้ใหญ่ 🚀 สำคัญ 🎉";
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.value = Some(initial.into());
+        x.insert_settable = true;
+        x.selected_range = Some((2, 4));
+    });
+    look(&r, "TextEdit");
+    let add_args = json!({"app": "TextEdit", "element_index": 3, "value": " ที่นี่ 🌟"});
+    let a = card(&r, TYPE_TEXT, &add_args);
+    assert_eq!(a.shown.act, "append");
+    assert_eq!(a.shown.title(), "Add to the end of text area in TextEdit?");
+    assert!(a.shown.lines().contains("Add:  ที่นี่ 🌟"), "{}", a.shown.lines());
+    assert!(r.answered(TYPE_TEXT, &add_args, &a));
+    let rep = r.run(TYPE_TEXT, &add_args);
+    assert!(!rep.error && rep.text.contains("Appended"), "{}", rep.text);
+    assert_eq!(s.selected_range(TEXTEDIT, 0, 2), Some((2, 4)), "person's own selection must be restored");
+
+    // 3. Field becomes non-settable between ask and run -> refused without writing.
+    look(&r, "TextEdit");
+    let a2 = card(&r, TYPE_TEXT, &add_args);
+    assert!(r.answered(TYPE_TEXT, &add_args, &a2));
+    s.change(TEXTEDIT, 0, 2, |x| x.insert_settable = false);
+    let rep2 = r.run(TYPE_TEXT, &add_args);
+    assert!(rep2.error && rep2.text.contains("replacing"), "{}", rep2.text);
+
+    // 4. Non-exact readback (e.g. field drops or mangles text) -> reported as unclear, never retried by itself.
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.insert_settable = true;
+        x.value = Some("hello".into());
+    });
+    look(&r, "TextEdit");
+    let a3 = card(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " world"}));
+    assert!(r.answered(TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " world"}), &a3));
+    // Simulate app mangling the write (does not equal exact "hello world").
+    s.on_type_text(Some(Arc::new(|_p, _w, _i, _t| Ok(()))));
+    let rep3 = r.run(TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " world"}));
+    s.on_type_text(None);
+    assert!(!rep3.error && rep3.text.contains("unclear") && rep3.text.contains("do not repeat"), "{}", rep3.text);
+}
+
+fn look_handle(_r: &Room, s: &Stand, pid: i32, idx: usize) -> Handle {
+    s.tree(pid, 0).unwrap().into_iter().nth(idx).unwrap().handle
+}
+
+/// Sixty made-up windows on macOS covering all six link presentations (10 single-element, 10 split over two
+/// neighbouring elements, 10 half scrolled out, 10 percent-encoded, 10 in a photo of a chat, 10 as a CoreImage QR
+/// code), routed through both `get_app_state { picture: true }` and `snap::take(..., true)` with Apple Vision enabled,
+/// verified by decoding every finished PNG and running Apple Vision's text + barcode recognizer back over it to prove
+/// zero tokens are readable.
+#[cfg(target_os = "macos")]
+#[test]
+fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
+    use super::vision::macos::{read_all_strings, render_qr_rgba, render_text_lines_rgba, scan_links_in_frame};
+
+    // Quick sanity check that Vision's 0-duration budget fails closed immediately.
+    let tiny = RgbaFrame::new_solid(64, 64, [0.0, 0.0, 64.0, 64.0], [240, 240, 240, 255]);
+    assert!(scan_links_in_frame(&tiny, Duration::ZERO).is_err());
+
+    let paths = ["/approve/", "/delete/", "/join/"];
+    for case in 0..60usize {
+        let kind = case / 10; // 0=single, 1=split, 2=half-scrolled, 3=percent-encoded, 4=photo, 5=QR
+        let sub = case % 10;
+        let path = paths[case % paths.len()];
+        let token = format!("K{case:02}Z9X{sub}Q99");
+        let full_url = format!("https://app.manut.xyz{path}{token}");
+
+        let s = Arc::new(Stand::new());
+        let region = [100.0, 80.0, 640.0, 320.0];
+        let mut nodes = vec![f("AXWindow", &format!("Win {case}")), f("AXButton", "Close")];
+        nodes[0].frame = [100, 80, 640, 320];
+        nodes[1].frame = [120, 96, 80, 24];
+
+        let raw_frame = match kind {
+            0 => {
+                // Link in one AX element + rendered text line.
+                let mut el = f("AXStaticText", &format!("Click {full_url}"));
+                el.frame = [120, 150, 580, 34];
+                nodes.push(el);
+                render_text_lines_rgba(
+                    640,
+                    320,
+                    region,
+                    [245, 245, 245, 255],
+                    &[("Safe summary line", 28.0, 32.0, 18.0), (&format!("Click {full_url}"), 24.0, 80.0, 18.0)],
+                    false,
+                )
+            }
+            1 => {
+                // Link cut over two neighbouring AXStaticText elements (alternating split inside path vs inside token).
+                let cut = if sub % 2 == 0 {
+                    full_url.len() - token.len() - 4
+                } else {
+                    full_url.len() - token.len() / 2
+                };
+                let left_part = &full_url[..cut];
+                let right_part = &full_url[cut..];
+                let mut a = f("AXStaticText", left_part);
+                a.frame = [120, 150, 290, 34];
+                let mut b = f("AXStaticText", right_part);
+                b.frame = [410, 150, 290, 34];
+                nodes.push(a);
+                nodes.push(b);
+                render_text_lines_rgba(
+                    640,
+                    320,
+                    region,
+                    [245, 245, 245, 255],
+                    &[(left_part, 24.0, 80.0, 16.0), (right_part, 318.0, 80.0, 16.0)],
+                    false,
+                )
+            }
+            2 => {
+                // Half scrolled out: alternating left-clipped ("pprove/TOKEN") and right-clipped (".../approve/TOK").
+                let visible = if sub % 2 == 0 {
+                    // Clipped on left edge so the leading `/` and first letter scrolled out of view.
+                    format!("{}{token}", &path[2..])
+                } else {
+                    // Clipped on right edge so the tail of the token is cut off by the window border while the prefix
+                    // remains visible and readable.
+                    full_url.clone()
+                };
+                // Even if the AX tree does NOT hold the scrolled pixel text (worst case: canvas/scrolled image),
+                // Vision alone must still catch and paint it!
+                let draw_x = if sub % 2 == 0 { 2.0 } else { 310.0 };
+                render_text_lines_rgba(
+                    640,
+                    320,
+                    region,
+                    [245, 245, 245, 255],
+                    &[(&visible, draw_x, 120.0, 18.0)],
+                    false,
+                )
+            }
+            3 => {
+                // Percent-encoded path or slash (e.g. %61pprove or %2Fapprove%2F).
+                let encoded = if sub % 2 == 0 {
+                    full_url.replacen("/a", "/%61", 1).replacen("/d", "/%64", 1).replacen("/j", "/%6A", 1)
+                } else {
+                    format!("https://app.manut.xyz%2F{}%2F{token}", path.trim_matches('/'))
+                };
+                let mut el = f("AXStaticText", &encoded);
+                el.frame = [120, 150, 580, 34];
+                nodes.push(el);
+                render_text_lines_rgba(
+                    640,
+                    320,
+                    region,
+                    [245, 245, 245, 255],
+                    &[(&encoded, 24.0, 80.0, 17.0)],
+                    false,
+                )
+            }
+            4 => {
+                // Photo of a chat: AX tree holds ONLY an AXImage with NO link text at all; Vision must catch & paint it.
+                let mut img = f("AXImage", "Chat photo");
+                img.frame = [120, 120, 560, 240];
+                nodes.push(img);
+                render_text_lines_rgba(
+                    640,
+                    320,
+                    region,
+                    [232, 236, 228, 255],
+                    &[("Buddy sent a link:", 44.0, 66.0, 18.0), (&full_url, 44.0, 118.0, 18.0)],
+                    true,
+                )
+            }
+            _ => {
+                // Real scannable QR code: AX tree holds ONLY an AXImage; Vision barcode detector must catch & paint it.
+                let mut img = f("AXImage", "QR code");
+                img.frame = [200, 110, 220, 220];
+                nodes.push(img);
+                render_qr_rgba(640, 320, region, &full_url, 220, 50, 200)
+            }
+        };
+
+        // Pre-check: prove the token (or visible prefix for right-clipped) IS actually readable by Vision BEFORE masking
+        // on photo/QR/single/split/percent-encoded cases so the test can never pass vacuously!
+        let before_strings = read_all_strings(&raw_frame).expect("pre-mask Vision read");
+        let before_joined = before_strings.join(" ");
+        let probe_tok = if kind == 2 && sub % 2 == 1 { &token[..4] } else { &token };
+        assert!(
+            before_joined.contains(probe_tok) || before_joined.replace(' ', "").contains(probe_tok),
+            "case {case} (kind={kind}): test fixture did not render readable token {probe_tok:?} before masking! saw: {before_strings:?}"
+        );
+
+        let win_slot = {
+            s.add_window(TEXTEDIT, &format!("Win {case}"), nodes);
+            2usize
+        };
+        // Restore exact custom frames (add_window overwrites frames; re-apply ours cleanly).
+        s.change(TEXTEDIT, win_slot, 0, |x| x.frame = [100, 80, 640, 320]);
+        s.change(TEXTEDIT, win_slot, 1, |x| x.frame = [120, 96, 80, 24]);
+        match kind {
+            0 | 3 => s.change(TEXTEDIT, win_slot, 2, |x| x.frame = [120, 150, 580, 34]),
+            1 => {
+                s.change(TEXTEDIT, win_slot, 2, |x| x.frame = [120, 150, 290, 34]);
+                s.change(TEXTEDIT, win_slot, 3, |x| x.frame = [410, 150, 290, 34]);
+            }
+            4 => s.change(TEXTEDIT, win_slot, 2, |x| x.frame = [120, 120, 560, 240]),
+            5 => s.change(TEXTEDIT, win_slot, 2, |x| x.frame = [200, 110, 220, 220]),
+            _ => {}
+        }
+        s.reorder_windows(TEXTEDIT, vec![win_slot, 0, 1]);
+        s.focus_window(TEXTEDIT, Some(win_slot));
+
+        let f_clone = raw_frame.clone();
+        s.on_frame(Some(Arc::new(move |_pid, _w| Some(f_clone.clone()))));
+        s.on_vision_scan(Some(Arc::new(|frame, budget| scan_links_in_frame(frame, budget))));
+
+        // Path 1: `get_app_state { picture: true }`
+        let r = room_with(s.clone());
+        let out = look_with_picture(&r, "TextEdit");
+        assert!(!out.text.contains(probe_tok), "case {case} (kind={kind}): token leaked in look tree: {}", out.text);
+        let png = out.image.unwrap_or_else(|| panic!("case {case} (kind={kind}): missing PNG: {}", out.text));
+        let (pw, ph, ppx) = decode_stored_png_rgba(&png).unwrap();
+        let after_look = read_all_strings(&RgbaFrame { width: pw, height: ph, region, pixels: ppx }).expect("post-mask Vision read");
+        let after_look_joined = after_look.join(" ");
+        assert!(
+            !after_look_joined.contains(probe_tok) && !after_look_joined.replace(' ', "").contains(probe_tok),
+            "case {case} (kind={kind}): Vision still read token {probe_tok:?} after look masking! saw: {after_look:?}"
+        );
+
+        // Path 2: Snapshot key (`snap::take(..., true)`)
+        let snap_taken = super::snap::take(s.as_ref(), true);
+        let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("case {case}: expected snapshot: {snap_taken:?}") };
+        assert!(!sn.text.contains(probe_tok), "case {case} (kind={kind}): token leaked in snapshot text: {}", sn.text);
+        let sn_png = data_encoding::BASE64.decode(sn.picture.expect("expected masked snapshot PNG").as_bytes()).unwrap();
+        let (sw, sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
+        let after_snap = read_all_strings(&RgbaFrame { width: sw, height: sh, region, pixels: spx }).expect("post-mask snap Vision read");
+        let after_snap_joined = after_snap.join(" ");
+        assert!(
+            !after_snap_joined.contains(probe_tok) && !after_snap_joined.replace(' ', "").contains(probe_tok),
+            "case {case} (kind={kind}): Vision still read token {probe_tok:?} after snapshot masking! saw: {after_snap:?}"
+        );
+    }
+}
+
+/// Compiles and launches the repo's `.accessory` background `computer_fixture.swift` (zero focus stealing), calls
+/// `Mac::type_text` on its `NSTextView` containing Thai tone marks and astral emoji before and after one bold word
+/// (`สำคัญ`), and verifies:
+/// 1. the bold word stays the only bold word after `type_text`,
+/// 2. the full text is exact `old + new`,
+/// 3. the person's own selection is restored, and
+/// 4. a non-insertable field is refused by `Mac::can_insert_text` / `Mac::type_text` and left untouched.
+#[cfg(target_os = "macos")]
+#[test]
+fn fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects_non_insertable() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    use super::mac::{accessibility_granted, Mac};
+
+    if !accessibility_granted() {
+        eprintln!("skipping real AX fixture test because Accessibility is not granted in this environment");
+        return;
+    }
+
+    let fixture_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/computer_fixture.swift");
+    assert!(fixture_src.exists(), "missing fixture source: {}", fixture_src.display());
+    let bin = std::env::temp_dir().join(format!("manut-computer-fixture-rich-{}", std::process::id()));
+    let compile = Command::new("swiftc")
+        .arg(&fixture_src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("run swiftc");
+    assert!(compile.status.success(), "swiftc failed: {}", String::from_utf8_lossy(&compile.stderr));
+
+    struct BinCleanup(std::path::PathBuf);
+    impl Drop for BinCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _bin_guard = BinCleanup(bin.clone());
+
+    let mut child = Command::new(&bin)
+        .arg("--rich-text")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn computer_fixture");
+
+    struct ChildCleanup(Option<std::process::Child>);
+    impl Drop for ChildCleanup {
+        fn drop(&mut self) {
+            if let Some(mut c) = self.0.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut child_guard = ChildCleanup(Some(child));
+
+    let mut ready = String::new();
+    reader.read_line(&mut ready).expect("read READY line");
+    let pid: i32 = ready
+        .trim()
+        .strip_prefix("READY ")
+        .expect("expected READY <pid>")
+        .parse()
+        .expect("parse fixture pid");
+
+    let mac = Mac::new();
+    // Wait briefly for AppKit to register the background window in AXWindows.
+    let mut nodes = Vec::new();
+    for _ in 0..30 {
+        if let Ok(list) = mac.tree(pid, 0) {
+            if list.iter().any(|n| n.role == "AXTextArea") {
+                nodes = list;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text_area = nodes.iter().find(|n| n.role == "AXTextArea").expect("AXTextArea in computer_fixture");
+    let locked = nodes
+        .iter()
+        .find(|n| n.value.as_deref() == Some("Locked note") || n.label == "Locked Field")
+        .expect("read-only locked field in computer_fixture");
+
+    assert!(mac.can_insert_text(&text_area.handle), "NSTextView must allow AXSelectedTextRange + AXSelectedText");
+    let appended = " ที่นี่ 🌟";
+    mac.type_text(&text_area.handle, pid, appended).expect("Mac::type_text on NSTextView");
+
+    // Non-insertable field must refuse and stay untouched.
+    assert!(!mac.can_insert_text(&locked.handle), "read-only field must report can_insert_text = false");
+    let err = mac.type_text(&locked.handle, pid, " nope").unwrap_err();
+    assert!(err.contains("replacing"), "{err}");
+
+    // Dump fixture internal NSTextStorage attributes & selection.
+    writeln!(stdin, "DUMP").unwrap();
+    stdin.flush().unwrap();
+    let mut dump_line = String::new();
+    reader.read_line(&mut dump_line).expect("read DUMP JSON");
+    let state: Value = serde_json::from_str(dump_line.trim()).expect("parse DUMP JSON");
+
+    // Cleanly terminate fixture before assertions so it never lingers on failure.
+    let _ = writeln!(stdin, "QUIT");
+    let _ = stdin.flush();
+    drop(stdin);
+    if let Some(mut c) = child_guard.0.take() {
+        let _ = c.wait();
+    }
+
+    assert_eq!(state["isActive"], json!(false), "rich-text fixture must stay strictly in background");
+    assert_eq!(state["text"], json!("ผู้ใหญ่ 🚀 สำคัญ 🎉 บันทึก ที่นี่ 🌟"));
+    assert_eq!(state["selectedRange"], json!([0, 7]), "person's selection must be restored");
+    assert_eq!(state["lockedField"], json!("Locked note"), "non-insertable field must stay untouched");
+    let bold_runs = state["boldRuns"].as_array().expect("boldRuns array");
+    assert_eq!(bold_runs.len(), 1, "ONLY the single bold word may stay bold, got: {bold_runs:?}");
+    assert_eq!(bold_runs[0]["text"], json!("สำคัญ"), "bold run shifted or spread: {bold_runs:?}");
 }

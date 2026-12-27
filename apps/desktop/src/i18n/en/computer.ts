@@ -31,6 +31,7 @@ export const computer = {
   "computer.ask.look": "Let your agent look at {app} in this chat?",
   "computer.ask.click": "Click {control} in {app}?",
   "computer.ask.set": "Type into {control} in {app}?",
+  "computer.ask.append": "Add to the end of {control} in {app}?",
   "computer.ask.replace": "Replace everything in {control} ({n} characters) in {app}?",
   "computer.ask.replaceOne": "Replace everything in {control} (1 character) in {app}?",
   "computer.ask.key": "Press {keys} in {app}?",
@@ -43,7 +44,9 @@ export const computer = {
   "computer.ask.keys": "Keys: {keys}",
   "computer.ask.menuPath": "Menu: {menu}",
   "computer.ask.text": "Text: {text}",
+  "computer.ask.appendText": "Add: {text}",
   "computer.ask.replaceText": "Replace with: {text}",
+  "computer.ask.replaceRichNote": "Bold, colours and links in it are lost.",
   "computer.ask.lookNote": "It may read the text and controls of {app}'s windows and take their picture until this chat ends. Never what a password field holds.",
   // running bar for stop, take over and redirect (item 407, src/computer/ComputerRunBar.tsx)
   "computer.bar.region": "Computer use status",

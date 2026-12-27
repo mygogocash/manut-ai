@@ -44,9 +44,10 @@ get_app_state {"app": "com.apple.TextEdit"}
   of numbered elements: `[12] button “Save”`, `[3] text field “Name”: Mint`, `(disabled)` when it cannot be used.
   Always start with the tree alone. Pass `"picture": true` only when you need a picture because the tree is not enough
   (needs Screen capture on). Every picture is captured one window at a time after waiting for the window to settle
-  (at most 2 seconds), and password fields plus card, bank account, national ID and phone numbers are painted over with
-  solid rectangles before the picture leaves the Mac (and masked in the tree). If element frames cannot be read, no
-  picture is sent.
+  (at most 2 seconds), and password fields, approval links (including split links, chat photos and QR codes scanned
+  on-device by Apple Vision), and card, bank account, national ID and phone numbers are painted over with solid
+  rectangles before the picture leaves the Mac (and masked in the tree). If element frames cannot be read or the Vision
+  link check fails or takes longer than 1 second, no picture is sent.
 - `wait_until` polls an allowed app's window (read-only, up to 10 seconds, capped at 10000 ms) until an element
   (`element`) or visible text (`text`, matched after sensitive masking) appears, then returns the fresh tree. Use it
   instead of repeating `get_app_state` in a loop after opening a dialog or loading a view.
@@ -71,13 +72,17 @@ choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
 
 - Prefer `set_value` or `type_text` for a text field and `click` for a button, check box or tab: they act on the
   element itself.
-- `type_text` adds text to the end of what a field already holds; it never replaces existing text. If the field changed
-  between the person's yes and running, nothing is typed: look again and ask again. Never into a password field.
+- `type_text` adds text to the end of what a field already holds via `AXSelectedTextRange` (UTF-16 units) and
+  `AXSelectedText` without replacing existing text or formatting, and puts the person's selection back. The card says
+  "Add to the end of". If the field does not allow inserting (attributes not settable), nothing is written and only
+  replacing with `set_value` is possible (on its own card). The field is read back and must match exact old + new text,
+  or the result is reported as unclear (never repeat by itself). Never into a password field.
 - `set_value` puts the text in place of everything the field holds, and reads it back. For an empty field the
   person's card says "Type into"; for one that holds anything it says "Replace everything in" the field, with how many
-  characters it holds. To add to what a field holds, prefer `type_text`. The result says whether the field now holds
-  exactly that text; if not, look before going on rather than typing again. If the field's text changed after the
-  person's yes, nothing is typed: look again and ask again.
+  characters it holds (and for a text area, warns that bold, colours and links in it are lost). To add to what a field
+  holds, prefer `type_text`. The result says whether the field now holds exactly that text; if not, look before going
+  on rather than typing again. If the field's text changed after the person's yes, nothing is typed: look again and
+  ask again.
 - `scroll` scrolls the window from the latest `get_app_state` (or a chosen `element_index`) in `direction` (`up`,
   `down`, `left`, `right`) by `amount` (1 to 20 steps, default 3).
 - `click_at` clicks a point (`x`, `y`, global Quartz screen points inside the window's bounds) ONLY for a control the

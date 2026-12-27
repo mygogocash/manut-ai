@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use super::capture::RgbaFrame;
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{App, Desk, Focus, Handle, Node, Place, Win};
+use super::room::{App, Desk, Focus, Handle, Node, Place, Win, INSERT_NOT_SETTABLE};
 use crate::lock::LockOrRecover;
 
 #[derive(Clone)]
@@ -24,10 +24,29 @@ pub struct Facts {
     pub frame: [i64; 4],
     /// How deep the tree reads it, when a test sets it; else the window is level 0 and the rest level 1.
     pub depth: Option<usize>,
+    /// Whether `AXSelectedTextRange` and `AXSelectedText` are settable on this control (`type_text` insert support).
+    pub insert_settable: bool,
+    /// Current selection `(utf16_start, utf16_len)`, preserved across `type_text`.
+    pub selected_range: Option<(usize, usize)>,
+    /// Optional per-range `AXBoundsForRange` replies `(utf16_start, utf16_len, [x, y, w, h])`.
+    pub line_bounds: Vec<(usize, usize, [i64; 4])>,
 }
 
 pub fn f(role: &'static str, label: &str) -> Facts {
-    Facts { role, subrole: "", label: label.into(), value: None, enabled: true, address: None, path: Vec::new(), frame: [0, 0, 80, 24], depth: None }
+    Facts {
+        role,
+        subrole: "",
+        label: label.into(),
+        value: None,
+        enabled: true,
+        address: None,
+        path: Vec::new(),
+        frame: [0, 0, 80, 24],
+        depth: None,
+        insert_settable: true,
+        selected_range: None,
+        line_bounds: Vec::new(),
+    }
 }
 
 /// The stand-in window numbers: app `pid`'s window `w` is `pid * 10 + w`.
@@ -153,6 +172,10 @@ pub struct Stand {
     scroll_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>>,
     /// Optional hook invoked at the start of `tree(pid, window)` so tests can simulate async UI updates or races.
     tree_hook: Mutex<Option<Arc<dyn Fn(i32, usize) + Send + Sync>>>,
+    /// Optional Vision link/barcode scan hook for testing real Apple Vision, timeouts, and failures.
+    vision_hook: Mutex<Option<Arc<dyn Fn(&RgbaFrame, std::time::Duration) -> Result<Vec<[f64; 4]>, String> + Send + Sync>>>,
+    /// Optional hook run inside `type_text` (e.g. to simulate partial/corrupted readback).
+    type_text_hook: Mutex<Option<Arc<dyn Fn(i32, usize, usize, &str) -> Result<(), String> + Send + Sync>>>,
     /// When true, `place()` returns `frame: None` to test fail-closed picture masking when frames cannot be read.
     hide_frames: AtomicBool,
     /// Optional occluding window `(pid, window_number, [x, y, w, h])` positioned on top of other windows at `(x, y)`.
@@ -224,6 +247,8 @@ impl Stand {
             frame_hook: Mutex::new(None),
             scroll_hook: Mutex::new(None),
             tree_hook: Mutex::new(None),
+            vision_hook: Mutex::new(None),
+            type_text_hook: Mutex::new(None),
             hide_frames: AtomicBool::new(false),
             occluder: Mutex::new(None),
             no_window_at_point: AtomicBool::new(false),
@@ -249,6 +274,24 @@ impl Stand {
     /// Sets a hook invoked at the start of `tree(pid, window)` (used to simulate async UI appearing or mid-step races).
     pub fn on_tree(&self, hook: Option<Arc<dyn Fn(i32, usize) + Send + Sync>>) {
         *self.tree_hook.lock_or_recover() = hook;
+    }
+
+    /// Sets a hook invoked for `scan_picture_links` (used by 60-window Vision + timeout/failure tests).
+    pub fn on_vision_scan(
+        &self,
+        hook: Option<Arc<dyn Fn(&RgbaFrame, std::time::Duration) -> Result<Vec<[f64; 4]>, String> + Send + Sync>>,
+    ) {
+        *self.vision_hook.lock_or_recover() = hook;
+    }
+
+    /// Sets an optional hook overriding `type_text` mutation (e.g. to test unclear readback).
+    pub fn on_type_text(&self, hook: Option<Arc<dyn Fn(i32, usize, usize, &str) -> Result<(), String> + Send + Sync>>) {
+        *self.type_text_hook.lock_or_recover() = hook;
+    }
+
+    /// Reads the stored `selected_range` of control `i` in window `window` of `pid`.
+    pub fn selected_range(&self, pid: i32, window: usize, i: usize) -> Option<(usize, usize)> {
+        self.nodes.lock_or_recover().get(&(pid, window))?.get(i)?.selected_range
     }
 
     /// Makes `place()` report `frame: None` so tests verify fail-closed picture refusal when frames cannot be read.
@@ -472,10 +515,6 @@ impl Desk for Stand {
         let n = self.nodes.lock_or_recover().get(&(pid, slot)).map_or(0, Vec::len);
         Ok((0..n).filter_map(|i| self.node(pid, slot, i)).collect())
     }
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
-        self.note(format!("picture {pid} {window}"));
-        Ok(b"\x89PNG stand-in".to_vec())
-    }
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
         self.note(format!("capture {pid} {window}"));
         let slot = self.slot_at(pid, window).unwrap_or(window);
@@ -490,6 +529,22 @@ impl Desk for Stand {
             .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
             .unwrap_or([100.0, 80.0, 600.0, 400.0]);
         Ok(Some(RgbaFrame::new_solid(region[2].max(1.0) as u32, region[3].max(1.0) as u32, region, [245, 245, 245, 255])))
+    }
+    fn text_bounds(&self, handle: &Handle, utf16_start: usize, utf16_len: usize) -> Option<[i64; 4]> {
+        let (pid, w, i) = Stand::at(handle);
+        let nodes = self.nodes.lock_or_recover();
+        let x = nodes.get(&(pid, w))?.get(i)?;
+        x.line_bounds.iter().find(|&&(s, l, _)| s == utf16_start && l == utf16_len).map(|&(_, _, r)| r)
+    }
+    fn scan_picture_links(&self, frame: &RgbaFrame, budget: std::time::Duration) -> Result<Vec<[f64; 4]>, String> {
+        if let Some(hook) = self.vision_hook.lock_or_recover().clone() {
+            return hook(frame, budget);
+        }
+        Ok(Vec::new())
+    }
+    fn can_insert_text(&self, handle: &Handle) -> bool {
+        let (pid, w, i) = Stand::at(handle);
+        self.nodes.lock_or_recover().get(&(pid, w)).and_then(|l| l.get(i)).is_some_and(|x| x.insert_settable)
     }
     fn again(&self, handle: &Handle) -> Option<Node> {
         let (pid, w, i) = Stand::at(handle);
@@ -606,11 +661,21 @@ impl Desk for Stand {
     }
     fn type_text(&self, handle: &Handle, pid: i32, text: &str) -> Result<(), String> {
         let (p, w, i) = Stand::at(handle);
+        if !self.can_insert_text(handle) {
+            return Err(INSERT_NOT_SETTABLE.into());
+        }
         self.note(format!("type_text {pid} {w} {i} {text}"));
+        if let Some(hook) = self.type_text_hook.lock_or_recover().clone() {
+            return hook(p, w, i, text);
+        }
         self.change(p, w, i, |x| {
+            let saved = x.selected_range;
             let mut cur = x.value.clone().unwrap_or_default();
+            let end_utf16 = cur.encode_utf16().count();
+            x.selected_range = Some((end_utf16, 0));
             cur.push_str(text);
             x.value = Some(cur);
+            x.selected_range = saved;
         });
         Ok(())
     }

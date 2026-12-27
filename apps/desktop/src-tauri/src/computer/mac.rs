@@ -30,8 +30,9 @@ use core_foundation::url::CFURL;
 
 use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_DEPTH, MAX_NODES, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
+use super::vision::macos as vision_mac;
 
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
@@ -59,6 +60,13 @@ struct CGRect {
     size: CGSize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CFRange {
+    location: isize,
+    length: isize,
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> u8;
@@ -66,15 +74,25 @@ extern "C" {
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
+    fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut u8) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
+    fn AXUIElementCopyParameterizedAttributeValue(
+        element: AXUIElementRef,
+        parameterized_attribute: CFStringRef,
+        parameter: CFTypeRef,
+        result: *mut CFTypeRef,
+    ) -> AXError;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
     fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout_in_seconds: f32) -> AXError;
+    fn AXValueCreate(the_type: u32, value_ptr: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, the_type: u32, value_ptr: *mut c_void) -> u8;
 }
 
-/// `kAXValueTypeCGPoint` and `kAXValueTypeCGSize` (`AXValue.h`).
+/// `kAXValueTypeCGPoint`, `kAXValueTypeCGSize`, `kAXValueTypeCGRect`, and `kAXValueTypeCFRange` (`AXValue.h`).
 const AX_POINT: u32 = 1;
 const AX_SIZE: u32 = 2;
+const AX_RECT: u32 = 3;
+const AX_CFRANGE: u32 = 4;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -304,12 +322,73 @@ impl Ax {
         Some(Ax(v))
     }
 
-    /// An `AXValue` attribute (`AXPosition`, `AXSize`) as the structure it wraps.
+    /// An `AXValue` attribute (`AXPosition`, `AXSize`, `AXSelectedTextRange`) as the structure it wraps.
     fn value<T: Copy>(&self, name: &str, kind: u32, empty: T) -> Option<T> {
         let v = self.attr(name)?;
         let mut out = empty;
         let ok = unsafe { AXValueGetValue(v.as_CFTypeRef(), kind, &mut out as *mut T as *mut c_void) };
         (ok != 0).then_some(out)
+    }
+
+    fn is_settable(&self, name: &str) -> bool {
+        let key = CFString::new(name);
+        let mut settable: u8 = 0;
+        let err = unsafe { AXUIElementIsAttributeSettable(self.ptr(), key.as_concrete_TypeRef(), &mut settable) };
+        err == 0 && settable != 0
+    }
+
+    fn selected_range(&self) -> Option<CFRange> {
+        self.value("AXSelectedTextRange", AX_CFRANGE, CFRange { location: 0, length: 0 })
+    }
+
+    fn set_selected_range(&self, range: CFRange) -> Result<(), AXError> {
+        let ptr = unsafe { AXValueCreate(AX_CFRANGE, &range as *const CFRange as *const c_void) };
+        if ptr.is_null() {
+            return Err(-25200);
+        }
+        let val = unsafe { CFType::wrap_under_create_rule(ptr) };
+        let err = unsafe { AXUIElementSetAttributeValue(self.ptr(), CFString::new("AXSelectedTextRange").as_concrete_TypeRef(), val.as_CFTypeRef()) };
+        if err == 0 { Ok(()) } else { Err(err) }
+    }
+
+    /// Screen bounds (`AXBoundsForRange`) for a UTF-16 `CFRange`, rounded outward to whole Quartz points.
+    fn bounds_for_range(&self, location: usize, length: usize) -> Option<[i64; 4]> {
+        let range = CFRange { location: isize::try_from(location).ok()?, length: isize::try_from(length).ok()? };
+        let param_ptr = unsafe { AXValueCreate(AX_CFRANGE, &range as *const CFRange as *const c_void) };
+        if param_ptr.is_null() {
+            return None;
+        }
+        let param = unsafe { CFType::wrap_under_create_rule(param_ptr) };
+        let mut out_ptr: CFTypeRef = std::ptr::null();
+        let err = unsafe {
+            AXUIElementCopyParameterizedAttributeValue(
+                self.ptr(),
+                CFString::new("AXBoundsForRange").as_concrete_TypeRef(),
+                param.as_CFTypeRef(),
+                &mut out_ptr,
+            )
+        };
+        if err != 0 || out_ptr.is_null() {
+            return None;
+        }
+        let out = unsafe { CFType::wrap_under_create_rule(out_ptr) };
+        let mut rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } };
+        let ok = unsafe { AXValueGetValue(out.as_CFTypeRef(), AX_RECT, &mut rect as *mut CGRect as *mut c_void) };
+        if ok == 0
+            || !rect.origin.x.is_finite()
+            || !rect.origin.y.is_finite()
+            || !rect.size.width.is_finite()
+            || !rect.size.height.is_finite()
+            || rect.size.width <= 0.0
+            || rect.size.height <= 0.0
+        {
+            return None;
+        }
+        let x0 = rect.origin.x.floor() as i64;
+        let y0 = rect.origin.y.floor() as i64;
+        let x1 = (rect.origin.x + rect.size.width).ceil() as i64;
+        let y1 = (rect.origin.y + rect.size.height).ceil() as i64;
+        (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
     }
 
     /// Its position and size on screen in whole points: `AXPosition` is global, from the top-left of the screen with the
@@ -691,9 +770,17 @@ impl Desk for Mac {
         Ok(out)
     }
 
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
-        let frame = self.capture_rgba(pid, window)?.ok_or("macOS gave no picture of this window")?;
-        self.encode_png(&frame)
+    fn text_bounds(&self, handle: &Handle, utf16_start: usize, utf16_len: usize) -> Option<[i64; 4]> {
+        ax(handle)?.bounds_for_range(utf16_start, utf16_len)
+    }
+
+    fn scan_picture_links(&self, frame: &RgbaFrame, budget: std::time::Duration) -> Result<Vec<[f64; 4]>, String> {
+        vision_mac::scan_links_in_frame(frame, budget)
+    }
+
+    fn can_insert_text(&self, handle: &Handle) -> bool {
+        let Some(el) = ax(handle) else { return false };
+        el.is_settable("AXSelectedTextRange") && el.is_settable("AXSelectedText")
     }
 
     fn again(&self, handle: &Handle) -> Option<Node> {
@@ -768,12 +855,41 @@ impl Desk for Mac {
         if err == 0 { Ok(()) } else { Err(ax_error(err, "the typing")) }
     }
 
+    /// Appends `text` at the end of `handle` via `AXSelectedTextRange` (UTF-16 units) + `AXSelectedText` ONLY
+    /// (adapted from Freefall's `Executor.swift::axType` step 1; never falls back to overwriting `AXValue`). Both
+    /// attributes must be settable, and the person's prior selection is always put back afterwards.
     fn type_text(&self, handle: &Handle, _pid: i32, text: &str) -> Result<(), String> {
         let el = ax(handle).ok_or("not a control of this Mac")?;
-        let existing = el.value_text().ok_or("Computer use could not read the field's current text before appending.")?;
-        let combined = format!("{existing}{text}");
-        let v = CFString::new(&combined);
-        let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXValue").as_concrete_TypeRef(), v.as_CFTypeRef()) };
+        if !el.is_settable("AXSelectedTextRange") || !el.is_settable("AXSelectedText") {
+            return Err(INSERT_NOT_SETTABLE.into());
+        }
+        let existing = el.string("AXValue").ok_or("Computer use could not read the field's current text before appending.")?;
+        let saved = el.selected_range();
+        struct RestoreSelection<'a> {
+            el: &'a Ax,
+            saved: Option<CFRange>,
+        }
+        impl Drop for RestoreSelection<'_> {
+            fn drop(&mut self) {
+                if let Some(r) = self.saved {
+                    let _ = self.el.set_selected_range(r);
+                }
+            }
+        }
+        let _restore = RestoreSelection { el, saved };
+
+        let end_utf16 = existing.encode_utf16().count();
+        let end_range = CFRange {
+            location: isize::try_from(end_utf16).map_err(|_| "the field is too long to append to")?,
+            length: 0,
+        };
+        el.set_selected_range(end_range).map_err(|err| ax_error(err, "moving the caret to the end"))?;
+        // Verify the caret actually moved to the UTF-16 end so we never overwrite a selection or insert mid-text.
+        if el.selected_range() != Some(end_range) {
+            return Err(INSERT_NOT_SETTABLE.into());
+        }
+        let v = CFString::new(text);
+        let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXSelectedText").as_concrete_TypeRef(), v.as_CFTypeRef()) };
         if err == 0 { Ok(()) } else { Err(ax_error(err, "appending text")) }
     }
 

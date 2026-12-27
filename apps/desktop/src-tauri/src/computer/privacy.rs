@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::capture::RgbaFrame;
-use super::room::{Focus, Node};
+use super::room::{hide_links, link_full_spans, link_secret_spans, Focus, Node};
 
 /// Solid opaque mask color painted over sensitive rectangles (never blur).
 pub const MASK_RGBA: [u8; 4] = [24, 24, 28, 255];
@@ -356,26 +356,130 @@ fn is_sensitive_caption_node(role: &str, raw_label: &str, raw_val: Option<&str>)
     !caption.is_empty() && caption.chars().count() <= 40 && !caption.chars().any(is_any_digit) && sensitive_field_label(caption)
 }
 
-/// Masks sensitive values in every node of `nodes` in place (stripping password values and masking cards, bank
-/// accounts, national IDs, and phone numbers in both `label` and `value`). Returns the indices of every node that is a
-/// password field or held sensitive data, so its frame is painted over in any captured picture.
-pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
-    let mut sensitive = Vec::new();
+/// Detailed paint plan produced by [`mask_nodes_detailed`]:
+/// - `whole`: element indices whose entire control frame must be painted solid `MASK_RGBA` (password fields, payment
+///   cards, bank accounts, national IDs, phone numbers, links in labels/addresses, and elements holding pieces of a
+///   split link across neighbouring elements).
+/// - `link_lines`: `(node_index, utf16_line_ranges)` for elements that hold an approval link ONLY inside `AXValue`
+///   (and no other sensitive data), so `capture_masked_window_on` paints only those lines when `AXBoundsForRange`
+///   answers, falling back to the whole control frame when it does not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MaskPlan {
+    pub whole: Vec<usize>,
+    pub link_lines: Vec<(usize, Vec<(usize, usize)>)>,
+}
+
+fn is_inline_join_role(role: &str) -> bool {
+    matches!(role, "AXStaticText" | "AXLink" | "AXCell" | "AXGroup")
+}
+
+/// Computes merged UTF-16 `(location, length)` ranges for every line in `raw` that holds a `LINK_PATHS` approval link.
+fn link_utf16_line_ranges(raw: &str) -> Vec<(usize, usize)> {
+    let mut byte_lines: Vec<(usize, usize)> = Vec::new();
+    for (bs, be) in link_full_spans(raw) {
+        let ls = raw[..bs].rfind('\n').map_or(0, |p| p + 1);
+        let le = raw[be..].find('\n').map_or(raw.len(), |p| be + p);
+        if le > ls {
+            if let Some(last) = byte_lines.last_mut() {
+                if ls <= last.1 {
+                    last.1 = last.1.max(le);
+                    continue;
+                }
+            }
+            byte_lines.push((ls, le));
+        }
+    }
+    byte_lines
+        .into_iter()
+        .map(|(ls, le)| (raw[..ls].encode_utf16().count(), raw[ls..le].encode_utf16().count()))
+        .filter(|(_, len)| *len > 0)
+        .collect()
+}
+
+/// Applies non-overlapping byte-range redactions to `s`, replacing each `(a, b)` span with `'…'`.
+fn redact_byte_spans(s: &str, spans: &[(usize, usize)]) -> String {
+    if spans.is_empty() {
+        return s.to_string();
+    }
+    let mut sorted = spans.to_vec();
+    sorted.sort_unstable();
+    let mut out = String::with_capacity(s.len());
+    let mut at = 0usize;
+    for (mut a, mut b) in sorted {
+        a = a.min(s.len());
+        while a > 0 && !s.is_char_boundary(a) {
+            a -= 1;
+        }
+        b = b.min(s.len());
+        while b < s.len() && !s.is_char_boundary(b) {
+            b += 1;
+        }
+        a = a.max(at);
+        if b <= a {
+            continue;
+        }
+        out.push_str(&s[at..a]);
+        out.push('…');
+        at = b;
+    }
+    out.push_str(&s[at..]);
+    out
+}
+
+/// Masks sensitive values and `LINK_PATHS` approval links in every node of `nodes` in place (stripping password values;
+/// masking cards, bank accounts, national IDs, phone numbers, and single-element or split-neighbour approval links in
+/// `label`, `value` and `address`). Returns the full [`MaskPlan`] distinguishing whole-control masks from per-line
+/// `AXBoundsForRange` masks.
+pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
+    // Snapshot pre-mask raw primary texts for cross-element split-link scanning before single-node masking runs.
+    #[derive(Clone)]
+    struct RawPiece {
+        idx: usize,
+        raw_label: String,
+        raw_val: Option<String>,
+        joinable: bool,
+    }
+    let raw_pieces: Vec<RawPiece> = nodes
+        .iter()
+        .enumerate()
+        .map(|(idx, n)| RawPiece {
+            idx,
+            raw_label: n.label.clone(),
+            raw_val: if n.secure() { None } else { n.value.clone() },
+            joinable: idx > 0 && !n.secure() && is_inline_join_role(&n.role),
+        })
+        .collect();
+
+    let mut whole: Vec<usize> = Vec::new();
+    let mut link_lines: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
     let mut prev_sensitive_caption: Option<usize> = None;
+
     for (i, n) in nodes.iter_mut().enumerate() {
-        let mut is_sens = n.secure() || n.label.contains("[hidden");
+        let mut is_whole = n.secure() || n.label.contains("[hidden");
         if n.secure() {
             n.value = None;
         }
         let raw_label = n.label.clone();
-        let raw_val_ref = n.value.as_deref();
-        let caption_here = is_sensitive_caption_node(&n.role, &raw_label, raw_val_ref);
+        let raw_val_opt = n.value.clone();
+        let caption_here = is_sensitive_caption_node(&n.role, &raw_label, raw_val_opt.as_deref());
         let value_role = is_text_input_role(&n.role) || is_static_or_cell_role(&n.role);
         let inherited_from_caption = prev_sensitive_caption.is_some_and(|d| n.depth == d) && value_role && !caption_here;
         let field_labeled_sensitive = (value_role && sensitive_field_label(&raw_label)) || inherited_from_caption;
         if field_labeled_sensitive {
-            is_sens = true;
+            is_whole = true;
         }
+
+        // Check `address` for `LINK_PATHS` approval links (e.g. an AXLink whose URL carries an approval token).
+        if let Some(addr) = n.address.as_deref() {
+            let hidden_addr = hide_links(addr);
+            if hidden_addr != addr {
+                n.address = Some(hidden_addr);
+                is_whole = true;
+            }
+        }
+
+        let mut value_link_ranges: Vec<(usize, usize)> = Vec::new();
+
         if inherited_from_caption {
             if !n.label.trim().is_empty() {
                 n.label = "[hidden]".to_string();
@@ -387,23 +491,33 @@ pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
             }
         } else {
             let (masked_label, hit_l) = mask_text(&raw_label);
-            if hit_l {
-                n.label = masked_label;
-                is_sens = true;
+            let label_after_links = hide_links(&masked_label);
+            let label_link_hit = label_after_links != masked_label;
+            if hit_l || label_link_hit {
+                n.label = label_after_links;
+                is_whole = true;
             }
             if let Some(val) = n.value.take() {
                 if val.contains("[hidden") {
-                    is_sens = true;
+                    is_whole = true;
                 }
                 if field_labeled_sensitive && !val.trim().is_empty() {
                     // Once a field's label marks it sensitive (e.g. "Password"), hide its value regardless of characters.
                     n.value = Some("[hidden]".to_string());
-                    is_sens = true;
+                    is_whole = true;
                 } else {
+                    // Check for approval links on raw `AXValue` BEFORE numeric masking so UTF-16 ranges match the live
+                    // macOS `AXValue` string for `AXBoundsForRange`.
+                    let raw_val_hidden = hide_links(&val);
+                    let val_has_link = raw_val_hidden != val;
+                    if val_has_link {
+                        value_link_ranges = link_utf16_line_ranges(&val);
+                    }
                     let (masked_val, hit_v) = mask_text(&val);
+                    let masked_val_no_links = hide_links(&masked_val);
                     if hit_v {
-                        is_sens = true;
-                        n.value = Some(masked_val);
+                        is_whole = true;
+                        n.value = Some(masked_val_no_links);
                     } else if !raw_label.trim().is_empty() && !val.trim().is_empty() {
                         // Check labeled-number patterns across `label` + `value` combined (e.g. label "Account",
                         // value "9876543210"), while preserving ordinary non-sensitive fields like "Order" + "1042".
@@ -415,42 +529,164 @@ pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
                                 .strip_prefix(&prefix)
                                 .map(str::to_string)
                                 .unwrap_or_else(|| "[hidden]".to_string());
-                            n.value = Some(replacement);
-                            is_sens = true;
+                            n.value = Some(hide_links(&replacement));
+                            is_whole = true;
                         } else {
-                            n.value = Some(masked_val);
+                            n.value = Some(masked_val_no_links);
                         }
                     } else {
-                        n.value = Some(masked_val);
+                        n.value = Some(masked_val_no_links);
+                    }
+                    if val_has_link && value_link_ranges.is_empty() {
+                        is_whole = true;
                     }
                 }
             }
         }
+
         prev_sensitive_caption = caption_here.then_some(n.depth);
-        if is_sens {
-            sensitive.push(i);
+        if is_whole {
+            whole.push(i);
+        } else if !value_link_ranges.is_empty() {
+            link_lines.push((i, value_link_ranges));
         }
     }
-    sensitive
+
+    // Second pass: join consecutive neighbouring inline elements (`AXStaticText`, `AXLink`, `AXCell`, `AXGroup`) so a
+    // page that cuts one approval link across multiple elements has EVERY contributing piece painted in the picture AND
+    // its secret token bytes hidden in the tree.
+    let mut run_start = 0usize;
+    while run_start < raw_pieces.len() {
+        if !raw_pieces[run_start].joinable {
+            run_start += 1;
+            continue;
+        }
+        let mut run_end = run_start;
+        while run_end < raw_pieces.len() && raw_pieces[run_end].joinable {
+            run_end += 1;
+        }
+        // Build joined stream of primary text across this contiguous run of inline elements.
+        let mut joined = String::new();
+        // (node_idx, uses_val, same_both, byte_start, byte_end)
+        let mut entries: Vec<(usize, bool, bool, usize, usize)> = Vec::new();
+        for p in &raw_pieces[run_start..run_end] {
+            let (text, uses_val) = match p.raw_val.as_deref() {
+                Some(v) if !v.is_empty() => (v, true),
+                _ if !p.raw_label.is_empty() => (p.raw_label.as_str(), false),
+                _ => continue,
+            };
+            let same_both = p.raw_val.as_deref() == Some(p.raw_label.as_str());
+            let start = joined.len();
+            joined.push_str(text);
+            entries.push((p.idx, uses_val, same_both, start, joined.len()));
+        }
+        if entries.len() >= 2 {
+            let full_spans = link_full_spans(&joined);
+            if !full_spans.is_empty() {
+                let secret = link_secret_spans(&joined);
+                // Mark every piece that contributes to any link spanning across element boundaries.
+                for &(ms, me) in &full_spans {
+                    let hits: Vec<usize> = entries
+                        .iter()
+                        .filter(|&&(_, _, _, ps, pe)| ps < me && pe > ms)
+                        .map(|&(idx, _, _, _, _)| idx)
+                        .collect();
+                    if hits.len() >= 2 {
+                        for idx in hits {
+                            if !whole.contains(&idx) {
+                                whole.push(idx);
+                            }
+                            link_lines.retain(|(li, _)| *li != idx);
+                        }
+                    }
+                }
+                // Hide any secret token bytes from split links in each contributing element's text.
+                for &(idx, uses_val, same_both, ps, pe) in &entries {
+                    let mut local_spans: Vec<(usize, usize)> = Vec::new();
+                    for &(ss, se) in &secret {
+                        let lo = ss.max(ps);
+                        let hi = se.min(pe);
+                        if hi > lo {
+                            local_spans.push((lo - ps, hi - ps));
+                        }
+                    }
+                    if !local_spans.is_empty() {
+                        if !whole.contains(&idx) {
+                            whole.push(idx);
+                        }
+                        link_lines.retain(|(li, _)| *li != idx);
+                        let raw_src = if uses_val {
+                            raw_pieces[idx].raw_val.as_deref().unwrap_or("")
+                        } else {
+                            raw_pieces[idx].raw_label.as_str()
+                        };
+                        let redacted = hide_links(&redact_byte_spans(raw_src, &local_spans));
+                        if uses_val {
+                            nodes[idx].value = Some(mask_text(&redacted).0);
+                            if same_both {
+                                nodes[idx].label = mask_text(&redacted).0;
+                            }
+                        } else {
+                            nodes[idx].label = mask_text(&redacted).0;
+                            if same_both {
+                                nodes[idx].value = Some(mask_text(&redacted).0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        run_start = run_end;
+    }
+
+    whole.sort_unstable();
+    whole.dedup();
+    MaskPlan { whole, link_lines }
+}
+
+/// Masks sensitive values and approval links in every node of `nodes` in place, returning the sorted indices of every
+/// node that held sensitive data or an approval link.
+pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
+    let plan = mask_nodes_detailed(nodes);
+    let mut all = plan.whole;
+    for (idx, _) in plan.link_lines {
+        if !all.contains(&idx) {
+            all.push(idx);
+        }
+    }
+    all.sort_unstable();
+    all
 }
 
 fn valid_frame_rect(r: [i64; 4]) -> bool {
     r[2] > 0 && r[3] > 0
 }
 
-/// Paints solid opaque rectangles ([`MASK_RGBA`], never blur) over every sensitive element and any focused password
-/// field in `frame`, rounding outward so no pixel edge survives (adapted from Freefall's `privacy.rs::black_out` and
-/// `SecureFieldMask.swift`).
+fn rect_intersects_region(r: [i64; 4], reg: [f64; 4]) -> bool {
+    let x0 = r[0] as f64;
+    let y0 = r[1] as f64;
+    let x1 = x0 + r[2] as f64;
+    let y1 = y0 + r[3] as f64;
+    x1 > reg[0] && x0 < reg[0] + reg[2] && y1 > reg[1] && y0 < reg[1] + reg[3]
+}
+
+/// Paints solid opaque rectangles ([`MASK_RGBA`], never blur) over every sensitive element, any focused password
+/// field, per-line `AXBoundsForRange` approval-link bounds (falling back to the whole control when unavailable), and
+/// any Vision-detected link/QR rects in `extra_rects`.
 ///
 /// **Fails closed:** if the tree is empty or incomplete (truncated at the node/depth limit), if `frames` cannot be
 /// read (`frames.len() != nodes.len()`), or if any sensitive node, any focused password field, or any text/content
-/// element lacks a readable positive frame, returns `Err` so the caller sends NO picture.
-pub fn paint_sensitive_regions(
+/// element lacks a readable positive frame, returns `Err` so the caller sends NO picture. Leaves clean windows (zero
+/// masks) completely unpainted.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_sensitive_regions_with_plan(
     frame: &mut RgbaFrame,
     nodes: &[Node],
     frames: &[Option<[i64; 4]>],
     focused: Option<&Focus>,
-    sensitive_indices: &[usize],
+    plan: &MaskPlan,
+    resolved_link_lines: &[(usize, Option<Vec<[i64; 4]>>)],
+    extra_rects: &[[f64; 4]],
     tree_complete: bool,
 ) -> Result<usize, String> {
     if !frame.valid() {
@@ -474,7 +710,6 @@ pub fn paint_sensitive_regions(
         return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
     }
 
-    // Fail closed if any element that could display text or holds sensitive data has an unreadable frame.
     let mut rects: Vec<[f64; 4]> = Vec::new();
     let mut readable_count = 0usize;
     for (i, n) in nodes.iter().enumerate() {
@@ -482,12 +717,30 @@ pub fn paint_sensitive_regions(
         if f.is_some() {
             readable_count += 1;
         }
-        let is_sens = sensitive_indices.contains(&i) || n.secure();
-        if is_sens {
+        let is_whole = plan.whole.contains(&i) || n.secure();
+        if is_whole {
             let Some([x, y, w, h]) = f else {
                 return Err("a sensitive field's frame could not be read, so no picture was sent".into());
             };
             rects.push([x as f64 - MASK_PAD_PT, y as f64 - MASK_PAD_PT, w as f64 + 2.0 * MASK_PAD_PT, h as f64 + 2.0 * MASK_PAD_PT]);
+        } else if plan.link_lines.iter().any(|(li, _)| *li == i) {
+            // Paint ONLY the lines holding the link when `AXBoundsForRange` returned valid rects inside the window;
+            // otherwise fall back to painting the whole control frame (still failing closed if even that is missing).
+            let line_opt = resolved_link_lines
+                .iter()
+                .find(|(li, _)| *li == i)
+                .and_then(|(_, opt)| opt.as_ref())
+                .filter(|list| !list.is_empty() && list.iter().all(|r| valid_frame_rect(*r) && rect_intersects_region(*r, frame.region)));
+            if let Some(lines) = line_opt {
+                for &[x, y, w, h] in lines {
+                    rects.push([x as f64 - MASK_PAD_PT, y as f64 - MASK_PAD_PT, w as f64 + 2.0 * MASK_PAD_PT, h as f64 + 2.0 * MASK_PAD_PT]);
+                }
+            } else {
+                let Some([x, y, w, h]) = f else {
+                    return Err("a sensitive field's frame could not be read, so no picture was sent".into());
+                };
+                rects.push([x as f64 - MASK_PAD_PT, y as f64 - MASK_PAD_PT, w as f64 + 2.0 * MASK_PAD_PT, h as f64 + 2.0 * MASK_PAD_PT]);
+            }
         } else if f.is_none() && (is_text_input_role(&n.role) || n.role == "AXStaticText" || n.role == "AXWebArea") {
             return Err("element frames could not be read, so sensitive fields cannot be hidden".into());
         }
@@ -508,8 +761,25 @@ pub fn paint_sensitive_regions(
         }
     }
 
-    paint_rects(frame, &rects);
+    rects.extend_from_slice(extra_rects);
+    if !rects.is_empty() {
+        paint_rects(frame, &rects);
+    }
     Ok(rects.len())
+}
+
+/// Convenience wrapper for callers and unit tests that supply a flat list of whole-control sensitive indices.
+#[cfg(test)]
+pub fn paint_sensitive_regions(
+    frame: &mut RgbaFrame,
+    nodes: &[Node],
+    frames: &[Option<[i64; 4]>],
+    focused: Option<&Focus>,
+    sensitive_indices: &[usize],
+    tree_complete: bool,
+) -> Result<usize, String> {
+    let plan = MaskPlan { whole: sensitive_indices.to_vec(), link_lines: Vec::new() };
+    paint_sensitive_regions_with_plan(frame, nodes, frames, focused, &plan, &[], &[], tree_complete)
 }
 
 /// Paints solid opaque rectangles (`MASK_RGBA`) over every global-point rect in `hide` inside `frame`, rounding outward

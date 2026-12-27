@@ -56,4 +56,29 @@ describe("a computer use card", () => {
       expect(w.lines, l).toContain("Mint");
     }
   });
+
+  it("says Add to the end of for append and warns when replacing rich text in a text area", () => {
+    setLang("en");
+    const add = computerWords({ act: "append", app: "TextEdit", window: "Draft", control: "text area", text: " more" });
+    expect(add.title).toBe("Add to the end of text area in TextEdit?");
+    expect(add.lines).toContain("Add:  more");
+    expect(add.lines).toContain("a web page names its own controls");
+
+    const repRich = computerWords({ act: "replace", app: "TextEdit", window: "Draft", control: "text area", replaces: 12, text: "plain", rich: true });
+    expect(repRich.lines).toContain("Bold, colours and links in it are lost.");
+
+    const repPlain = computerWords({ act: "replace", app: "TextEdit", window: "Draft", control: "text field “Name”", replaces: 4, text: "plain" });
+    expect(repPlain.lines).not.toContain("Bold, colours and links in it are lost.");
+
+    for (const l of LANGS) {
+      setLang(l);
+      const wAdd = computerWords({ act: "append", app: "TextEdit", control: "text area", text: "hi" });
+      const wSet = computerWords({ act: "set", app: "TextEdit", control: "text area", text: "hi" });
+      expect(wAdd.title, l).not.toBe(wSet.title);
+      expect(wAdd.title, l).toContain("TextEdit");
+      const wRich = computerWords({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x", rich: true });
+      const wNorm = computerWords({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x" });
+      expect(wRich.lines.length, l).toBeGreaterThan(wNorm.lines.length);
+    }
+  });
 });
