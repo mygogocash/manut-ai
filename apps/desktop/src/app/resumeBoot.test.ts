@@ -423,7 +423,7 @@ it("resolves the place behind the Settings window in snapshot() for a live sessi
   expect(boot.snapshot(withUi({ view: "home", thread: "cht-42", session: null })).thread).toBeUndefined();
 });
 
-it("keeps the saved own chat while the team list is empty at boot (item 383c4e)", async () => {
+it("keeps the saved own chat while the team list is empty at boot only when the workspace matches (item 383c4e)", async () => {
   values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "a" }, "shop-a"), thread: "cht-99" }));
   f.getState.mockReturnValue(BEFORE);
   const scope = await import("./draftScope");
@@ -431,5 +431,22 @@ it("keeps the saved own chat while the team list is empty at boot (item 383c4e)"
   scope.setDraftShop("shop-a");
   void boot.bootResume();
   await Promise.resolve();
-  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ bot: "kami", view: "chat", thread: "cht-99" });
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ bot: "kami", view: "chat", shop: "shop-a", thread: "cht-99" });
+});
+
+it.each([
+  ["another workspace is open", "shop-a", ["shop-b"], false],
+  ["no workspace is open yet for a workspace-bound snapshot", "shop-a", [], false],
+  ["an unfiled snapshot is adopted by the first workspace shown", undefined, ["shop-a"], true],
+  ["an unfiled snapshot has already moved past its adopting workspace", undefined, ["shop-a", "shop-b"], false],
+] as const)("with an empty team, saved own chat when %s (item 383c4e)", async (_why, was, hops, kept) => {
+  values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "a" }, was), thread: "cht-99" }));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  for (const s of hops) scope.setDraftShop(s);
+  void boot.bootResume();
+  await Promise.resolve();
+  const written = parseResume(values.get(RESUME_KEY) ?? null);
+  expect(written?.thread).toBe(kept ? "cht-99" : undefined);
 });

@@ -278,6 +278,8 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     // the draft store has taken it into (`shopOf("")`): once the person has moved on from that workspace, within the 400 ms this write waits,
     // those words are still its, and the store lists them among the others. Until a workspace is known they are written as they were.
     const adopter = shopOf("");
+    // The saved own chat belongs to `previous.shop`, or to the first workspace that adopts an unfiled snapshot; another workspace must not inherit it.
+    const sameShopForThread = previous.shop ? previous.shop === snap.shop : adopter === "" || adopter === snap.shop;
     const own: KeptBoxes | undefined = previous.shop
       ? previous.shop === snap.shop
         ? previous
@@ -294,7 +296,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     return {
       ...snap,
       bot,
-      ...(snap.view === "chat" && bot && thread ? { thread } : {}),
+      ...(snap.view === "chat" && bot && thread && sameShopForThread ? { thread } : {}),
       panelOpen,
       panelTab,
       runsFull,

@@ -1909,6 +1909,8 @@ describe("store", () => {
       openMissing?: boolean;
       holdThreads?: Promise<void>;
       onThreadList?: () => void;
+      holdOpen?: Promise<void>;
+      onThreadOpen?: () => void;
     }) => {
       const f = fakeBridge();
       const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -1930,6 +1932,8 @@ describe("store", () => {
         }
         if (op === "thread.open") {
           f.calls.push({ op, params });
+          opts.onThreadOpen?.();
+          if (opts.holdOpen) await opts.holdOpen;
           if (opts.openMissing) throw { code: "thread_not_found", message: "gone" };
           return { thread: params.thread, session_id: params.thread, title: "Saved chat", cwd: "", messages: [{ id: "m1", role: "user", text: "hello", ts: T0 / 1000 }], running: false, model: "", provider: "", reasoning: "" };
         }
@@ -1992,6 +1996,26 @@ describe("store", () => {
     await booting;
     expect(s6.getState().ui).toMatchObject({ view: "needs", thread: null });
     expect(navigating.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 7. Thread is removed while startup thread.open is in flight: late response neither selects nor caches the removed chat.
+    let releaseOpen!: () => void;
+    const holdOpen = new Promise<void>((r) => (releaseOpen = r));
+    let openStarted!: () => void;
+    const openBegan = new Promise<void>((r) => (openStarted = r));
+    const removedDuringOpen = makeBridge({
+      currentShop: "shop-a",
+      threads: [{ thread: "cht-1", title: "Saved chat" }],
+      holdOpen,
+      onThreadOpen: () => openStarted(),
+    });
+    const s7 = createStore(removedDuringOpen.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    const booting7 = s7.actions.init();
+    await openBegan;
+    removedDuringOpen.emit({ event: "thread.removed", bot: "kami", thread: "cht-1" } as unknown as BridgeEvent);
+    releaseOpen();
+    await booting7;
+    expect(s7.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s7.getState().chats["fold:kami:cht-1"]).toBeUndefined();
   });
 
   it("Home is a menu page: Settings opened from it returns to it", () => {

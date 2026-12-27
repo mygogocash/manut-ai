@@ -1163,15 +1163,31 @@ test("a restart reopens the chat of its own the person was in (with its draft), 
       snap.bot = "buddy";
       snap.thread = "cht-000000009-abc-99999999";
     }
+    sessionStorage.setItem("__test_resume_before_at", String(typeof snap.at === "number" ? snap.at : 0));
     localStorage.setItem("manut.resume", JSON.stringify(snap));
   });
+  // `resumeBoot` writes a strictly newer `at` only once `init()` finishes the restore decision and calls `markResumed()`.
+  const waitRestoreSettled = () =>
+    expect
+      .poll(() =>
+        page.evaluate(() => {
+          const before = Number(sessionStorage.getItem("__test_resume_before_at") ?? "0");
+          const raw = localStorage.getItem("manut.resume");
+          const snap = raw ? (JSON.parse(raw) as { at?: number }) : null;
+          return typeof snap?.at === "number" && snap.at > before;
+        }),
+      )
+      .toBe(true);
+
   await page.evaluate(() => sessionStorage.setItem("__test_resume_override", "other-shop"));
   await page.reload();
+  await waitRestoreSettled();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
 
   await page.evaluate(() => sessionStorage.setItem("__test_resume_override", "gone-thread"));
   await page.reload();
+  await waitRestoreSettled();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
 });
