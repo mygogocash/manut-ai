@@ -1,22 +1,28 @@
 // Buddy's AI (item 304): the choice as kept, the plain words for each failure, the conversation sent, Buddy answering
 // through a key with streaming, and the choosing Buddy taking the road the person picked.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
+import { turnEnds } from "../chat/parts/turnEnd";
+import { createStore } from "../state/store";
 import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
+import { MockHost as MockPracticeHost, MockRuntime } from "./mock";
 import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
-import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, closeOpenFence, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
 
 /** A turn's out that records what the runtime would be told. */
 function recorder() {
-  const seen: { steps: string[]; said: string[]; end: string | null } = { steps: [], said: [], end: null };
+  const seen: { steps: string[]; said: string[]; omitted: boolean[]; end: string | null } = { steps: [], said: [], omitted: [], end: null };
   let done: () => void = () => {};
   const ended = new Promise<void>((r) => (done = r));
   const out: BuddyOut = {
     step: (_e, f) => seen.steps.push(String(f.text)),
-    say: (s) => seen.said.push(s),
+    say: (s, opts) => {
+      seen.said.push(s);
+      seen.omitted.push(opts?.omitFromHistory === true);
+    },
     ask: () => {
       throw new Error("the key's road never asks");
     },
@@ -80,13 +86,39 @@ describe("the words for a key that could not answer", () => {
   it("says what to do in plain words, in every language, never the provider's own text", () => {
     expect(failureSaid("bad_key", "openai")).toContain("OpenAI did not accept this key");
     expect(failureSaid("no_credit", "anthropic")).toContain("Your Anthropic account has no credit left");
-    expect(failureSaid("model", "anthropic")).toContain("claude-sonnet-5-5");
+    expect(failureSaid("model", "openai")).toContain("gpt-6.1-terra");
+    expect(failureSaid("model", "anthropic")).toContain("claude-sonnet-5-6");
     expect(failureSaid("offline", "openai")).toContain("internet connection");
+    const enDeclined = failureSaid("declined", "anthropic");
+    const enCut = failureSaid("cut", "openai");
+    const enCutEmpty = t("bai.err.cutEmpty", { provider: "OpenAI" });
+    expect(enDeclined).toContain("Anthropic would not answer this one");
+    expect(enDeclined).toContain("Try asking it another way");
+    expect(enCut).toContain("stops here");
+    expect(enCut).toContain("Ask to continue");
+    expect(enCutEmpty).toContain("before writing an answer");
     expect(failureSaid("none", "openai")).toContain("Settings › Manut's AI");
-    for (const lang of ["ja", "ko", "zh"] as const) {
+    const script: Record<"th" | "ja" | "ko" | "zh", RegExp> = {
+      th: /[\u0E00-\u0E7F]/,
+      ja: /[\u3040-\u30FF]/,
+      ko: /[\uAC00-\uD7AF]/,
+      zh: /[\u4E00-\u9FFF]/,
+    };
+    for (const lang of ["th", "ja", "ko", "zh"] as const) {
       setLang(lang);
       expect(failureSaid("bad_key", "openai")).toContain("OpenAI");
       expect(failureSaid("bad_key", "openai")).not.toContain("did not accept");
+      const dec = failureSaid("declined", "anthropic");
+      const cut = failureSaid("cut", "openai");
+      const empty = t("bai.err.cutEmpty", { provider: "OpenAI" });
+      expect(dec).toContain("Anthropic");
+      expect(dec).not.toBe(enDeclined);
+      expect(dec).toMatch(script[lang]);
+      expect(cut).not.toBe(enCut);
+      expect(cut).toMatch(script[lang]);
+      expect(empty).toContain("OpenAI");
+      expect(empty).not.toBe(enCutEmpty);
+      expect(empty).toMatch(script[lang]);
     }
   });
 });
@@ -127,7 +159,7 @@ describe("Buddy through a key", () => {
     const r = recorder();
     b.send(turn(), r.out);
     await r.ended;
-    expect(r.seen).toEqual({ steps: ["Hel", "lo"], said: ["Hello"], end: "done" });
+    expect(r.seen).toEqual({ steps: ["Hel", "lo"], said: ["Hello"], omitted: [false], end: "done" });
     expect(host.chats[0]).toEqual(["openai", "You are Buddy.", [{ role: "user", text: "hello" }]]);
     expect(b.who()).toEqual({ model: "OpenAI (your key)", provider: "openai" });
   });
@@ -162,10 +194,99 @@ describe("Buddy through a key", () => {
     expect(r2.seen.end).toBeNull();
   });
 
+  it("closes an unclosed fenced code block before appending a trailing notice", () => {
+    expect(closeOpenFence("plain text")).toBe("plain text");
+    expect(closeOpenFence("```ts\nconst x = 1;\n```")).toBe("```ts\nconst x = 1;\n```");
+    expect(closeOpenFence("inline ```code``` here")).toBe("inline ```code``` here");
+    expect(closeOpenFence("Here:\n```ts\nconst x = 1;")).toBe("Here:\n```ts\nconst x = 1;\n```");
+    expect(closeOpenFence("````md\n```ts\nlet a = 1;")).toBe("````md\n```ts\nlet a = 1;\n````");
+    expect(closeOpenFence("~~~\nline")).toBe("~~~\nline\n~~~");
+  });
+
+  it("ends a declined answer with only the notice omitted from history, and a cut answer cleanly without an error end", async () => {
+    // Mid-stream refusal replaces any partial text, marks the turn omitted from future context, and ends cleanly.
+    const declined = recorder();
+    new KeyBuddy(() => shell([{ event: "delta", text: "Started..." }, { event: "error", kind: "declined" }]), "anthropic").send(turn(), declined.out);
+    await declined.ended;
+    expect(declined.seen.said).toEqual([failureSaid("declined", "anthropic")]);
+    expect(declined.seen.omitted).toEqual([true]);
+    expect(declined.seen.end).toBe("done");
+
+    // Cut inside an open code block closes the fence before the notice and ends done so no "No answer came." appears.
+    const cut = recorder();
+    new KeyBuddy(() => shell([{ event: "delta", text: "Code:\n```ts\nconst a = 1;" }, { event: "error", kind: "cut" }]), "openai").send(turn(), cut.out);
+    await cut.ended;
+    expect(cut.seen.steps).toEqual(["Code:\n```ts\nconst a = 1;"]);
+    expect(cut.seen.said).toEqual([`Code:\n\`\`\`ts\nconst a = 1;\n\`\`\`\n\n${failureSaid("cut", "openai")}`]);
+    expect(cut.seen.omitted).toEqual([false]);
+    expect(cut.seen.end).toBe("done");
+
+    // Cut before any visible text arrived (e.g. thinking consumed the whole token limit) says so plainly.
+    const cutEmpty = recorder();
+    new KeyBuddy(() => shell([{ event: "error", kind: "cut" }]), "anthropic").send(turn(), cutEmpty.out);
+    await cutEmpty.ended;
+    expect(cutEmpty.seen.said).toEqual([t("bai.err.cutEmpty", { provider: "Anthropic" })]);
+    expect(cutEmpty.seen.omitted).toEqual([false]);
+    expect(cutEmpty.seen.end).toBe("done");
+  });
+
+  it("shows no failed-turn banner on a cut answer, and never resends a refused turn on later messages", async () => {
+    const queue: KeyEvent[][] = [
+      [{ event: "delta", text: "First ok answer" }, { event: "done" }],
+      [{ event: "delta", text: "Partial before refusal" }, { event: "error", kind: "declined" }],
+      [{ event: "delta", text: "Code:\n```js\nlet x = 1;" }, { event: "error", kind: "cut" }],
+    ];
+    const sentLines: Array<Array<{ role: string; text: string }>> = [];
+    const keyHost: OwnKeyHost = {
+      ownKeyStatus: async () => ({ openai: false, anthropic: true }),
+      ownKeySave: async () => {},
+      ownKeyClear: async () => {},
+      ownKeyTest: async () => "ok",
+      ownKeyChat: async (_provider, _system, lines, onEvent) => {
+        sentLines.push(lines.map((l) => ({ role: l.role, text: l.text })));
+        const next = queue.shift() ?? [];
+        queueMicrotask(() => next.forEach(onEvent));
+        return sentLines.length;
+      },
+      ownKeyStop: async () => {},
+    };
+    const host = new MockPracticeHost({ buddy: new KeyBuddy(() => keyHost, "anthropic") });
+    const rt = new MockRuntime(host);
+    const store = createStore(rt);
+    await store.actions.init();
+    await store.actions.selectBot("buddy");
+
+    const waitIdle = () => vi.waitFor(() => expect(store.getState().chats.buddy.turn).toBeNull());
+    await store.actions.send("First question");
+    await waitIdle();
+    await store.actions.send("Refused question");
+    await waitIdle();
+    await store.actions.send("Follow-up question");
+    await waitIdle();
+
+    // Turn 3 must receive Turn 1's context plus Turn 3, never Turn 2's refused question, partial text or refusal notice.
+    expect(sentLines[2]).toEqual([
+      { role: "user", text: "First question" },
+      { role: "assistant", text: "First ok answer" },
+      { role: "user", text: "Follow-up question" },
+    ]);
+
+    const items = store.getState().chats.buddy.items;
+    const answers = items.flatMap((i) => (i.kind === "assistant" ? [i.text] : []));
+    // Refusal replaced the partial streamed text with only the plain notice; cut closed the fence before its notice.
+    expect(answers).toContain(failureSaid("declined", "anthropic"));
+    expect(answers.join("\n")).not.toContain("Partial before refusal");
+    expect(answers).toContain(`Code:\n\`\`\`js\nlet x = 1;\n\`\`\`\n\n${failureSaid("cut", "anthropic")}`);
+    // Neither the declined turn nor the cut turn triggers a red "No answer came." / "Try again" turnEnd line.
+    expect(turnEnds(items).size).toBe(0);
+  });
+
   it("offers one model and no other level, and takes no file", async () => {
+    const o = new KeyBuddy(() => shell([]), "openai");
+    expect(o.box("buddy")).toMatchObject({ agent: "openai", model: "gpt-6.1-terra", models: [{ id: "gpt-6.1-terra" }], approvals: ["default"] });
     const b = new KeyBuddy(() => shell([]), "anthropic");
-    expect(b.box("buddy")).toMatchObject({ agent: "anthropic", model: "claude-sonnet-5-5", models: [{ id: "claude-sonnet-5-5" }], approvals: ["default"] });
-    expect(() => b.set("buddy", { model: "claude-opus-5-5" })).toThrow();
+    expect(b.box("buddy")).toMatchObject({ agent: "anthropic", model: "claude-sonnet-5-6", models: [{ id: "claude-sonnet-5-6" }], approvals: ["default"] });
+    expect(() => b.set("buddy", { model: "claude-opus-5-6" })).toThrow();
     expect(() => b.set("buddy", { approval: "bypassPermissions" })).toThrow();
     await expect(b.saveFile("a.txt", new Uint8Array())).rejects.toThrow(/coding agent/);
     expect(b.commands()).toEqual([]);
