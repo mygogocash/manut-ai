@@ -38,6 +38,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.replaceOne": "{app}의 {control} 내용을 모두 바꿀까요? (지금 1자)",
   "computer.ask.key": "{app}에서 {keys}을(를) 누를까요?",
   "computer.ask.menu": "{app}에서 {menu}을(를) 선택할까요?",
+  "computer.ask.scroll": "{app}에서 {control} 스크롤할까요?",
   "computer.ask.app": "앱: {app}",
   "computer.ask.window": "창: {window}",
   "computer.ask.control": "조작 요소: {control}",

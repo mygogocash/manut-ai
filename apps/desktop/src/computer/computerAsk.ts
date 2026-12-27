@@ -5,7 +5,7 @@ import type { ComputerAsk } from "../lib/protocol";
 
 /** What a computer use card can be about: a first look at an app, or one of the actions (typing is `set` into an
  *  empty field, `append` to add at the end without replacing, or `replace` for a field that holds anything). */
-const ACTS: readonly ComputerAsk["act"][] = ["look", "click", "set", "append", "replace", "key", "menu"];
+const ACTS: readonly ComputerAsk["act"][] = ["look", "click", "set", "append", "replace", "key", "menu", "scroll"];
 
 /** Invisible format characters (Unicode's general category Cf: bidi overrides and isolates, zero-width spaces). The
  *  shell takes them out of what an app says and refuses text to type that holds any (room.rs `clean`); the page takes

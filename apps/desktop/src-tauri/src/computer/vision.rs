@@ -9,6 +9,8 @@
 //! - Fails closed: if Vision cannot run, errors, panics, or exceeds 1 second, returns `Err` so no picture leaves the app.
 
 #[cfg(any(target_os = "macos", test))]
+use super::privacy::mask_text;
+#[cfg(any(target_os = "macos", test))]
 use super::room::{hide_links, link_full_spans};
 
 /// Hard cap on the Vision link/barcode scan: if it takes longer than one second, send no picture.
@@ -174,9 +176,50 @@ fn flag_joined_sequence(obs: &[(String, [f64; 4])], seq: &[usize], flagged: &mut
     }
 }
 
+/// Checks a same-line horizontal run joined by single spaces with `privacy::mask_text` so sensitive numbers (cards,
+/// bank accounts, national IDs, phones) split across adjacent OCR boxes on one line are painted as defense in depth.
+#[cfg(any(target_os = "macos", test))]
+fn flag_joined_sensitive_numbers(obs: &[(String, [f64; 4])], seq: &[usize], flagged: &mut [bool]) {
+    if seq.len() < 2 {
+        return;
+    }
+    let mut joined = String::new();
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    for &idx in seq {
+        let piece = obs[idx].0.trim();
+        if piece.is_empty() {
+            continue;
+        }
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        let start = joined.len();
+        joined.push_str(piece);
+        spans.push((idx, start, joined.len()));
+    }
+    if spans.len() < 2 || !mask_text(&joined).1 {
+        return;
+    }
+    for start_i in 0..spans.len() {
+        for end_i in (start_i + 1)..spans.len() {
+            let sub = &joined[spans[start_i].1..spans[end_i].2];
+            if mask_text(sub).1 {
+                let left_alone = mask_text(&joined[spans[start_i].1..spans[end_i - 1].2]).1;
+                let right_alone = mask_text(&joined[spans[start_i + 1].1..spans[end_i].2]).1;
+                if !left_alone && !right_alone {
+                    for &(idx, _, _) in &spans[start_i..=end_i] {
+                        flagged[idx] = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Given `(text, normalized_rect)` observations in arbitrary order, returns the global-point rects of every observation
-/// that holds a `LINK_PATHS` link alone or joined across neighbouring observations (same-line splits, wrapped lines,
-/// split+clipped links, and vertically adjacent same-column wraps even when a sidebar/timestamp column interleaves).
+/// that holds a `LINK_PATHS` link or sensitive number (card, bank account, national ID, phone) alone or joined across
+/// neighbouring observations (same-line splits, wrapped lines, split+clipped links, and vertically adjacent same-column
+/// wraps even when a sidebar/timestamp column interleaves).
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [f64; 4], pad_pt: f64) -> Vec<[f64; 4]> {
     if obs.is_empty() {
@@ -218,17 +261,18 @@ pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [
         line_runs.push(runs);
     }
 
-    // 1. Individual boxes and 2. same-line horizontal column runs (split + left-clipped links without cross-column noise).
+    // 1. Individual boxes (links AND sensitive numbers) and 2. same-line horizontal column runs.
     for runs in &line_runs {
         for run in runs {
             for &idx in &run.indices {
                 let (ref text, [vx, _, _, _]) = obs[idx];
-                if vision_text_has_link(text, vx <= 0.04) {
+                if vision_text_has_link(text, vx <= 0.04) || mask_text(text).1 {
                     flagged[idx] = true;
                 }
             }
             if run.indices.len() >= 2 {
                 flag_joined_sequence(obs, &run.indices, &mut flagged);
+                flag_joined_sensitive_numbers(obs, &run.indices, &mut flagged);
             }
         }
     }
@@ -499,7 +543,7 @@ pub mod macos {
 
         let mut rects = link_rects_from_observations(&texts, region, TEXT_PAD_PT);
         for (payload, [vx, vy, vw, vh]) in &barcodes {
-            if vision_text_has_link(payload, false) {
+            if vision_text_has_link(payload, false) || super::mask_text(payload).1 {
                 rects.push(vision_box_to_global(*vx, *vy, *vw, *vh, region, BARCODE_PAD_PT));
             }
         }
@@ -794,6 +838,26 @@ mod tests {
         ];
         let rects_path = link_rects_from_observations(&interleaved_path, region, 4.0);
         assert_eq!(rects_path.len(), 2, "must paint both lines when path wraps across timestamp: {rects_path:?}");
+    }
+
+    #[test]
+    fn vision_ocr_masks_sensitive_numbers_including_unicode_spaces_dashes_and_split_boxes() {
+        let region = [100.0, 80.0, 600.0, 400.0];
+        let obs = vec![
+            // Clean text must remain unpainted.
+            ("Order #1042 confirmed".to_string(), [0.10, 0.85, 0.35, 0.05]),
+            // Card with NBSP + en dash in a single OCR box.
+            ("4532\u{00A0}1234\u{2013}5678\u{202F}9010".to_string(), [0.10, 0.70, 0.45, 0.05]),
+            // Phone with non-breaking hyphen in a single OCR box.
+            ("081\u{2011}234\u{2011}5678".to_string(), [0.10, 0.55, 0.30, 0.05]),
+            // Card split across two adjacent same-line OCR boxes.
+            ("4532 1234".to_string(), [0.10, 0.40, 0.18, 0.05]),
+            ("5678 9010".to_string(), [0.30, 0.40, 0.18, 0.05]),
+            // Clean footer must remain unpainted.
+            ("All caught up".to_string(), [0.10, 0.15, 0.25, 0.05]),
+        ];
+        let rects = link_rects_from_observations(&obs, region, 4.0);
+        assert_eq!(rects.len(), 4, "must paint the single card, phone, and both halves of the split card (not clean lines): {rects:?}");
     }
 
     #[test]

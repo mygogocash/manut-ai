@@ -820,7 +820,7 @@ export type AskTool = {
 /** What a computer use card shows, as the shell sent it (src-tauri/src/computer/room.rs `Shown`). */
 export type ComputerAsk = {
   /** `set` types into an empty field; `append` adds to the end without replacing; `replace` puts the text in place of everything a field holds (`replaces`). */
-  act: "look" | "click" | "set" | "append" | "replace" | "key" | "menu";
+  act: "look" | "click" | "set" | "append" | "replace" | "key" | "menu" | "scroll";
   app: string;
   window?: string;
   control?: string;

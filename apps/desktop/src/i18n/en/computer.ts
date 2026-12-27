@@ -36,6 +36,7 @@ export const computer = {
   "computer.ask.replaceOne": "Replace everything in {control} (1 character) in {app}?",
   "computer.ask.key": "Press {keys} in {app}?",
   "computer.ask.menu": "Choose {menu} in {app}?",
+  "computer.ask.scroll": "Scroll {control} in {app}?",
   "computer.ask.app": "App: {app}",
   "computer.ask.window": "Window: {window}",
   "computer.ask.control": "Control: {control}",

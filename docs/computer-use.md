@@ -44,7 +44,7 @@ headers and the Mac's own files. Nothing was read from another app's window, no 
 | Signed or not, read | The requirement `anchor apple generic` holds only for code signed by a certificate Apple issued (Developer ID, App Store) | `SecCodeCheckValidity` through `security-framework` 3.7's `SecCode::for_self` |
 | Locked | `CGSessionCopyCurrentDictionary()`; `kCGSSessionOnConsoleKey` false is another session in front; the undocumented `CGSSessionScreenIsLocked` is the lock and sleep (Orca's check). No dictionary counts as locked here | `CoreGraphics/CGSession.h`, Orca `SessionLockProbe.swift` |
 | Windows, trees, actions | `AXUIElementCreateApplication`, `AXUIElementCopyAttributeValue` (`AXWindows`, `AXChildren`, `AXRole`, `AXSubrole`, `AXTitle`, `AXDescription`, `AXPlaceholderValue`, `AXValue`, `AXEnabled`, `AXFocusedWindow`, `AXMenuBar`), `AXUIElementPerformAction` (`AXPress`), `AXUIElementSetAttributeValue` (`AXValue`), a password field's role `AXSecureTextField`; `CGEventCreateKeyboardEvent`, `CGEventSetFlags`, `CGEventPostToPid`; key codes from `HIToolbox/Events.h` | the SDK's headers |
-| Pictures | `CGWindowListCreateImage` with the window alone, its frame left out, one pixel a point, made a PNG by ImageIO; deprecated for ScreenCaptureKit and still Orca's default engine | `CGWindow.h`, Orca `main.swift` `captureImage` |
+| Pictures | ScreenCaptureKit (`SCShareableContent`, `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration`, `SCScreenshotManager`) declared via `objc2` (`capture.rs`), single window at a time, gated behind `CGPreflightScreenCaptureAccess()`, encoded as PNG by ImageIO | `ScreenCaptureKit`, `capture.rs`, Freefall `Capture.swift` |
 | Sensitive apps | Bundle identifiers read from this Mac's own `Info.plist` files: System Settings `com.apple.systempreferences`, Keychain Access `com.apple.keychainaccess`, Passwords `com.apple.Passwords`, the login window, SecurityAgent, Touch ID's prompt, TCC's prompt service, the Accessibility prompt and the others in `room.rs` `REFUSED` | `/System/...` |
 | A program's bundle identifier | `NSRunningApplication`'s `runningApplicationWithProcessIdentifier:` and `bundleIdentifier` ("the `CFBundleIdentifier` of the application, or nil if the application does not have an `Info.plist`"); it tracks "only user applications", so the `Info.plist` of the bundle a program runs from (`<name>.<kind>/Contents/MacOS/`) is read when it has none. SecurityAgent runs from `SecurityAgent.bundle` (`com.apple.SecurityAgent`) and the Touch ID and password prompt from `coreautha.bundle` (`com.apple.LocalAuthentication.UIAgent`) | AppKit's `NSRunningApplication.h`, the two bundles' `Info.plist` on this Mac |
 | Who a program runs as | `proc_pidinfo` with `PROC_PIDTBSDINFO`: `pbi_uid` and `pbi_ruid` | `sys/proc_info.h`, `libproc.h` |
@@ -210,9 +210,10 @@ Writes:
     window's tree and its position and size on screen (`Place`): a control that moved, changed place or window since
     the ask is refused and the agent asks again (`a_yes_is_bound_to_where_the_control_was_at_the_ask`). A page that keeps
     all of these and changes only what a click does is not seen; that is why the card says whose name it is.
-  - With Screen capture, the card shows a picture of just that part of the window (`CGWindowListCreateImage` with the
-    control's frame), for a control up to 640 by 320 points and 256 KB; a larger one, such as a document's text area,
-    has none (`a_card_shows_a_small_picture_of_the_control_with_screen_capture`, `computer.test.tsx`).
+  - With Screen capture, the card shows a privacy-masked picture of just that part of the window (captured via
+    ScreenCaptureKit through `capture_masked_window_on`, cropped to the control's frame), for a control up to 640 by
+    320 points and 256 KB; a larger one, such as a document's text area, has none
+    (`a_card_shows_a_small_picture_of_the_control_with_screen_capture`, `computer.test.tsx`).
 - A key is the character it types, on any keyboard (second security review, 26 Nov 2026). Keys were sent by their
   place on a US keyboard (`kVK_ANSI_*`), so on a French (AZERTY) Mac a card that said Cmd+A sent the key that types Q
   there and quit the app, past the blocked shortcuts, and Cmd+X on Dvorak did the same. Now (`keys.rs`, `Chord::code`):
@@ -556,21 +557,26 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration` and `SCScreenshotManager` declared directly via
   `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
   ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
-- **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, approval links (single
-  elements and split across neighbouring inline elements), payment card numbers (Luhn and grouped), bank account
-  numbers (IBAN, Thai formats and labeled accounts, including split label/value fields and adjacent static-text
-  label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone numbers (including
-  Thai-adjacent digits and Thai/fullwidth numerals) in the tree text (and `wait_until` hides approval-link tokens
-  before matching). Whenever a picture is produced (`get_app_state` with `"picture": true`, the snapshot key in
-  `snap.rs`, or the ask card's preview for `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on`
-  re-reads the live tree and verifies live element frames align with `rgba.region` before and after capture, paints
-  only the link lines when `AXBoundsForRange` answers (falling back to the whole control frame when it does not), runs
-  on-device Apple Vision text and QR barcode recognition (`vision.rs`, `objc2`, 1-second cap) for links the tree does
-  not hold (chat photos, half-scrolled views, QR codes), and paints every sensitive control and recognized link with a
-  solid opaque dark rectangle (never blurred) while leaving clean windows completely unpainted. Pictures fail closed
-  whenever the accessibility tree is empty or cut at the `MAX_NODES` (400) / `MAX_DEPTH` (30) limit, when element frames
-  cannot be read, when the window shifts during capture, or when the Vision link check fails or exceeds 1 second: no
-  picture is sent.
+- **Hide before sending:** every `get_app_state`, `wait_until`, `list_windows` title, and tool-reply control name masks
+  password fields, approval links (single elements and split across neighbouring inline elements), payment card numbers
+  (Luhn and grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields
+  and adjacent static-text label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and
+  phone numbers (including Thai-adjacent digits, Thai/fullwidth numerals, Unicode space separators such as NBSP/narrow
+  NBSP/figure space, and Unicode dashes/hyphens such as en/em dash and non-breaking hyphen). Whenever a picture is
+  produced (`get_app_state` with `"picture": true`, the snapshot key in `snap.rs`, or the ask card's preview for
+  `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on` binds the walked `AXWindow` root to one
+  stable `CGWindowID` (`Desk::capture_rgba_by_number`), verifies live element frames and privacy-relevant AX node state
+  before and after capture, paints only the link lines when `AXBoundsForRange` answers (falling back to the whole
+  control frame when it does not), runs on-device Apple Vision text and QR barcode recognition (`vision.rs`, `objc2`,
+  1-second cap) checking BOTH `LINK_PATHS` approval links and the card/bank/ID/phone patterns over OCR text and
+  barcodes as defense in depth, and paints every sensitive control and recognized match with a solid opaque dark
+  rectangle (never blurred) while leaving clean windows completely unpainted. Pictures fail closed whenever the
+  accessibility tree is empty, truncated at `MAX_NODES` (400) / `MAX_DEPTH` (30), or has unreadable `AXChildren`
+  (`Desk::tree_checked`), when element frames cannot be read, when the window changes identity, moves, or mutates
+  content during capture, or when the Vision scan fails or exceeds 1 second: no picture is sent. Note: Electron apps
+  may omit inner web content from macOS Accessibility unless VoiceOver is active or `AXManualAccessibility` is set
+  (which Manut AI does not set); Vision's OCR number/link pass provides defense in depth for visible text on pictures,
+  and real-Mac verification on an Electron app remains an owner check.
 - **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of the window resolved by
   its live `window_number` (never sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet
   for 300 ms (filtering blinking carets up to 4 px) and window bounds stop shifting, failing closed if fewer than 2

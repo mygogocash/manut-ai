@@ -38,6 +38,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.replaceOne": "要把 {app} 中 {control} 的全部内容替换掉吗？（现有 1 个字符）",
   "computer.ask.key": "要在 {app} 中按 {keys} 吗？",
   "computer.ask.menu": "要在 {app} 中选择 {menu} 吗？",
+  "computer.ask.scroll": "要在 {app} 中滚动 {control} 吗？",
   "computer.ask.app": "应用：{app}",
   "computer.ask.window": "界面：{window}",
   "computer.ask.control": "控件：{control}",
