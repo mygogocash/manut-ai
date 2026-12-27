@@ -694,7 +694,15 @@ impl Desk for Mac {
 
     fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        Ok(app.elements("AXWindows").iter().map(window_number).collect())
+        let arr = app
+            .attr("AXWindows")
+            .and_then(|v| v.downcast::<CFArray>())
+            .ok_or("could not read the app's windows")?;
+        Ok(arr
+            .iter()
+            .filter(|p| !p.is_null())
+            .map(|p| window_number(&Ax(unsafe { CFType::wrap_under_get_rule(*p) })))
+            .collect())
     }
 
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
@@ -1101,9 +1109,14 @@ impl Desk for Mac {
                 let item_enabled = parent_enabled && item.boolean("AXEnabled") != Some(false);
                 let mut path = prefix.to_vec();
                 path.push(title);
-                let sub_children = if path.len() < MENU_DEPTH { item.elements("AXChildren") } else { Vec::new() };
+                let sub_children = item.elements("AXChildren");
                 if let Some(submenu) = sub_children.into_iter().next() {
-                    walk(&submenu, &path, item_enabled, out, visited, truncated);
+                    if path.len() < MENU_DEPTH {
+                        walk(&submenu, &path, item_enabled, out, visited, truncated);
+                    } else {
+                        // A submenu exists deeper than `MENU_DEPTH`: mark truncated instead of treating it as a leaf.
+                        *truncated = true;
+                    }
                 } else {
                     let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
                     let virtual_key = item

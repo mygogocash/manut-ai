@@ -16,7 +16,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.computer.clickAt": "点击位置",
   "act.computer.setValue": "输入到栏位",
   "act.computer.typeText": "添加文字",
-  "act.computer.pressKey": "按键",
+  "act.computer.pressKey": "发送按键",
   "act.computer.menu": "选择菜单",
   "act.computer.scroll": "滚动",
   "act.computer.waitUntil": "等待窗口更新",

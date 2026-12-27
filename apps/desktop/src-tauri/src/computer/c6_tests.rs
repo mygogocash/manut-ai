@@ -2255,8 +2255,9 @@ fn thousand_random_app_switching_orders_never_post_a_key_while_another_app_is_ac
     let candidates = [Some(OWN), Some(TEXTEDIT), Some(NOTES), None];
 
     for trial in 0..1_000usize {
-        let initial = candidates[(next_u64(&mut seed) as usize) % candidates.len()];
-        let mode = (next_u64(&mut seed) as usize) % 4;
+        // Use upper LCG bits so `initial` and `mode` vary independently across all 16 pairs.
+        let initial = candidates[((next_u64(&mut seed) >> 32) as usize) % candidates.len()];
+        let mode = ((next_u64(&mut seed) >> 32) as usize) % 4;
         s.front_app(initial);
 
         let s_act = Arc::clone(&s);
@@ -2712,4 +2713,107 @@ fn pre_activation_bounds_refuse_without_activating_target_app() {
     let rep_lock = r.run(KEY, &args);
     assert!(rep_lock.error, "{}", rep_lock.text);
     assert!(s.activate_attempts().is_empty(), "must not activate target app while screen is locked");
+}
+
+/// Item 414 CodeRabbit regressions:
+/// 1. Two enabled `Cmd+S` items where one has a >100-char title stay on `Target::Key` (count all enabled matches before
+///    validating path shape).
+/// 2. Two items sharing the same normalized path (only one carrying `Cmd+S`) stay on `Target::Key` so title-path
+///    execution never clicks the wrong duplicate; and a converted `Cmd+S` menu card refuses at run if its shortcut
+///    changed after approval.
+/// 3. A raw `Target::Key` (`Cmd+E`) refuses at run if the app binds `Cmd+E` to a blocked menu item after approval.
+/// 4. Unreadable `window_numbers` or unreadable `focus` after a no-op key NEVER reports `"The window closed."`,
+///    `"Focus left the control."`, or `"Pressed"`.
+#[test]
+fn shortcut_ambiguity_runtime_rechecks_and_unreadable_after_action_observations_fail_safely() {
+    use super::room::MenuShortcut;
+
+    // 1. Ambiguous `Cmd+S` with one valid item + one >100-char item -> stays on `Target::Key`.
+    let s1 = Arc::new(Stand::new().no_screen());
+    s1.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["File".into(), "Save…".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["Window".into(), "x".repeat(101)], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+        ],
+    );
+    let r1 = room_with(s1.clone());
+    let c1 = card(&r1, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert_eq!(c1.shown.act, "key", "ambiguous enabled Cmd+S must not convert even if second path is >100 chars");
+
+    // 2a. Duplicate menu path where only one has `Cmd+S` -> stays on `Target::Key`.
+    let s2 = Arc::new(Stand::new().no_screen());
+    s2.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["File".into(), "Export".into()], enabled: true, cmd_char: None, virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["File".into(), "Export".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+        ],
+    );
+    let r2 = room_with(s2.clone());
+    let c2 = card(&r2, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert_eq!(c2.shown.act, "key", "duplicate title path must not convert to path-based menu press");
+
+    // 2b. Converted `Cmd+S` menu card refuses at run if the menu item's shortcut changed after approval.
+    let s2b = Arc::new(Stand::new().no_screen());
+    s2b.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["File".into(), "Save…".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let r2b = room_with(s2b.clone());
+    let args_s = json!({"app": "TextEdit", "key": "Cmd+S"});
+    let c2b = card(&r2b, KEY, &args_s);
+    assert_eq!(c2b.shown.act, "menu");
+    assert!(r2b.answered(KEY, &args_s, &c2b));
+    // Rebind File > Save… to Cmd+P after approval.
+    s2b.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["File".into(), "Save…".into()], enabled: true, cmd_char: Some("P".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let rep2b = r2b.run(KEY, &args_s);
+    assert!(rep2b.error && rep2b.text.contains("shortcut changed"), "{}", rep2b.text);
+    assert!(s2b.acts().is_empty(), "must not execute menu item after its shortcut changed");
+
+    // 3. Raw `Target::Key` (`Cmd+E`) refuses at run if bound to a blocked menu item after approval.
+    let s3 = Arc::new(Stand::new().no_screen());
+    let r3 = room_with(s3.clone());
+    look(&r3, "TextEdit");
+    let args_e = json!({"app": "TextEdit", "key": "Cmd+E"});
+    let c3 = card(&r3, KEY, &args_e);
+    assert_eq!(c3.shown.act, "key");
+    assert!(r3.answered(KEY, &args_e, &c3));
+    s3.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["App".into(), "Quit Foo".into()], enabled: true, cmd_char: Some("E".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let rep3 = r3.run(KEY, &args_e);
+    assert!(rep3.error && rep3.text.contains("person can do it themselves"), "{}", rep3.text);
+    assert!(s3.key_posted_fronts().is_empty(), "must not post key once chord is bound to a blocked menu item");
+
+    // 4a. Unreadable `window_numbers` after a no-op key NEVER claims `"The window closed."` or `"Pressed"`.
+    let s4 = Arc::new(Stand::new().no_screen());
+    let r4 = room_with(s4.clone());
+    look(&r4, "TextEdit");
+    let s4_key = Arc::clone(&s4);
+    s4.on_key(Some(Arc::new(move |_pid, _, _| {
+        s4_key.set_fail_window_numbers(true);
+        Ok(())
+    })));
+    let rep4 = allow_and_run(&r4, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    assert!(!rep4.error, "{}", rep4.text);
+    assert_eq!(rep4.text, "Sent, and nothing changed. Treat it as not done.");
+
+    // 4b. Unreadable `focus` (`focus_window(..., None)`) after a no-op key NEVER claims `"Focus left the control."` or `"Pressed"`.
+    let s5 = Arc::new(Stand::new().no_screen());
+    s5.focus_control(TEXTEDIT, 0, Some(2));
+    let r5 = room_with(s5.clone());
+    look(&r5, "TextEdit");
+    let s5_key = Arc::clone(&s5);
+    s5.on_key(Some(Arc::new(move |pid, _, _| {
+        s5_key.focus_window(pid, None);
+        Ok(())
+    })));
+    let rep5 = allow_and_run(&r5, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    assert!(!rep5.error, "{}", rep5.text);
+    assert_eq!(rep5.text, "Sent, and nothing changed. Treat it as not done.");
 }

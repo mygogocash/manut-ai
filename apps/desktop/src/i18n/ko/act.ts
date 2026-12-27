@@ -16,7 +16,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.computer.clickAt": "지정 위치 클릭",
   "act.computer.setValue": "입력란에 입력",
   "act.computer.typeText": "텍스트 추가",
-  "act.computer.pressKey": "키 누름",
+  "act.computer.pressKey": "키 전송",
   "act.computer.menu": "메뉴 선택",
   "act.computer.scroll": "스크롤",
   "act.computer.waitUntil": "창 변화 대기",

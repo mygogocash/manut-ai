@@ -493,14 +493,12 @@ impl Hub {
             }
         }
         let in_worked_window = !matched_rooms.is_empty();
-        // Coming to the front by Manut's own hand (and any AppKit modifier-flag transition it triggers on that app)
-        // is not the person taking over (C4); sync `last_flags` so later modifier changes stay accurate, while genuine
-        // key/mouse/scroll and Esc-Esc always apply unchanged.
-        if let UserEventKind::FlagsChanged { flags } = kind {
+        // Coming to the front by Manut's own hand can trigger AppKit to clear stale modifier flags (`flags == Some(0)`):
+        // ignore ONLY that zero-flags transition (syncing `last_flags`), while any genuine non-zero modifier press
+        // (Shift/Cmd/Option/Control), key/mouse/scroll, or Esc-Esc ALWAYS runs through the arbiter and pauses/stops.
+        if let UserEventKind::FlagsChanged { flags: Some(0) } = kind {
             if !matched_rooms.is_empty() && matched_rooms.iter().all(|r| r.is_self_activating(event_pid)) {
-                if let Some(f) = flags {
-                    self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).note_flags(f);
-                }
+                self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).note_flags(0);
                 return stop::Decision::Ignore;
             }
         }
@@ -1304,17 +1302,16 @@ mod tests {
         let RoomDecision::Card(ask_key) = a.room.ask(KEY, &key_args) else { panic!("key card") };
         assert!(a.room.answered(KEY, &key_args, &ask_key));
 
-        // During `Desk::activate(TEXTEDIT)`, fire FlagsChanged on TextEdit: ignored during Manut's own activation AND
-        // syncs `last_flags` so subsequent identical FlagsChanged does not false-pause, while `event_pid = None` never
-        // bypasses take over.
+        // During `Desk::activate(TEXTEDIT)`, AppKit clearing stale modifier flags (`flags: Some(0)` after `last_flags`
+        // was `0x02_0000`) is ignored during Manut's own activation (and syncs `last_flags` to `0`).
         let hub_cb = Arc::clone(&hub);
         let stand_cb = Arc::clone(&stand);
         stand.on_activate(Some(Arc::new(move |pid| {
             stand_cb.front_app(Some(pid));
             assert_eq!(
-                hub_cb.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x10_0000) }, 0, 10.01, Some(pid), Some(window_number(pid, 0))),
+                hub_cb.on_user_event(UserEventKind::FlagsChanged { flags: Some(0) }, 0, 10.01, Some(pid), Some(window_number(pid, 0))),
                 InputDecision::Ignore,
-                "AppKit modifier-flag noise during Manut's own activation must not pause the job"
+                "AppKit zero-flags clearing during Manut's own activation must not pause the job"
             );
             Ok(())
         })));
@@ -1328,6 +1325,28 @@ mod tests {
         let rep = a.room.run(KEY, &key_args);
         assert!(!rep.error && rep.text.starts_with("Pressed Return in TextEdit."), "{}", rep.text);
         assert_eq!(a.room.run_number(), run_before, "self-activation must not bump run number");
+
+        // 2b. A genuine non-zero modifier press (e.g. person pressing Shift = `0x02_0000`) during activation STILL
+        //     triggers take over (`Pause`) and prevents `desk.key` from posting!
+        stand.front_app(Some(OWN));
+        let RoomDecision::Card(ask_mod) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_mod));
+        let hub_mod = Arc::clone(&hub);
+        let stand_mod = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_mod.front_app(Some(pid));
+            assert_eq!(
+                hub_mod.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x02_0000) }, 0, 10.03, Some(pid), Some(window_number(pid, 0))),
+                InputDecision::Pause,
+                "genuine Shift press during self-activation must pause and stop the key post"
+            );
+            Ok(())
+        })));
+        let before_mod_keys = stand.key_posted_fronts().len();
+        let rep_mod = a.room.run(KEY, &key_args);
+        assert!(rep_mod.error && rep_mod.text.contains("took over"), "{}", rep_mod.text);
+        assert_eq!(stand.key_posted_fronts().len(), before_mod_keys, "genuine modifier press must abort before desk.key");
+        assert!(!a.room.run(LOOK, &look).error);
 
         // 3. A genuine user KeyDown in the worked window STILL pauses immediately!
         assert_eq!(

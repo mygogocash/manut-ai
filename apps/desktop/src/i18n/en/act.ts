@@ -14,7 +14,7 @@ export const act = {
   "act.computer.clickAt": "Clicked spot",
   "act.computer.setValue": "Typed into field",
   "act.computer.typeText": "Added text",
-  "act.computer.pressKey": "Pressed key",
+  "act.computer.pressKey": "Sent key",
   "act.computer.menu": "Chose menu item",
   "act.computer.scroll": "Scrolled",
   "act.computer.waitUntil": "Waited for window",

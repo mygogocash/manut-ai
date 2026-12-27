@@ -753,7 +753,9 @@ enum Target {
     TypeText { pid: i32, window_number: Option<u32>, role: String, label: String, handle: Handle, text: String, held: String, place: Place },
     /// A key press, where it was aimed at the ask, and the key that sends it on the layout then in use.
     Key { pid: i32, aim: Aim, chord: Chord, code: u16 },
-    Menu { pid: i32, path: Vec<String> },
+    /// A menu choice; when converted from `press_key`, `expected_chord` preserves the approved shortcut binding so
+    /// run-time checks verify the same menu item still carries that chord.
+    Menu { pid: i32, path: Vec<String>, expected_chord: Option<Chord> },
     /// Scrolling at global Quartz point `(x, y)` inside window `window_number`, bound to its approved `title`,
     /// optional control identity `(role, label)`, and `place`.
     Scroll { pid: i32, window_number: Option<u32>, title: String, root_handle: Option<Handle>, handle: Option<Handle>, control: Option<(String, String)>, place: Place, x: f64, y: f64, dx: i32, dy: i32, direction: String },
@@ -1236,8 +1238,8 @@ impl Room {
                 //    item matches, convert the ask into a menu choice (no key event sent).
                 if chord.cmd || chord.ctrl || chord.alt {
                     let (all_items, truncated) = self.desk.menu_shortcuts(app.pid);
-                    let enabled_for_chord: Vec<MenuShortcut> = all_items
-                        .into_iter()
+                    let enabled_for_chord: Vec<&MenuShortcut> = all_items
+                        .iter()
                         .filter(|m| m.enabled && m.to_chord().as_ref() == Some(&chord))
                         .collect();
                     for m in &enabled_for_chord {
@@ -1248,22 +1250,31 @@ impl Room {
                             return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
                         }
                     }
-                    let valid_matches: Vec<MenuShortcut> = enabled_for_chord
-                        .into_iter()
-                        .filter(|m| {
-                            m.path.len() >= 2
-                                && m.path.len() <= MENU_DEPTH
-                                && m.path.iter().all(|p| !p.is_empty() && p.chars().count() <= MENU_ITEM_CHARS && !p.chars().any(char::is_control) && !p.chars().any(format_char))
-                        })
-                        .collect();
-                    if !truncated && valid_matches.len() == 1 {
-                        let m = valid_matches.into_iter().next().unwrap();
-                        if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &m.path) {
-                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                    // Count ALL enabled matches BEFORE validating the selected path so an ambiguous chord (e.g. one
+                    // valid item plus a second >100-char item) stays on `Target::Key`, and also verify no other menu
+                    // item shares the same normalized path so title-path execution targets the exact matched item.
+                    if !truncated && enabled_for_chord.len() == 1 {
+                        let m = enabled_for_chord[0];
+                        let valid_path = m.path.len() >= 2
+                            && m.path.len() <= MENU_DEPTH
+                            && m.path.iter().all(|p| !p.is_empty() && p.chars().count() <= MENU_ITEM_CHARS && !p.chars().any(char::is_control) && !p.chars().any(format_char));
+                        let same_path_count = all_items
+                            .iter()
+                            .filter(|other| other.path.len() == m.path.len() && other.path.iter().zip(&m.path).all(|(a, b)| a.trim() == b.trim()))
+                            .count();
+                        if valid_path && same_path_count == 1 {
+                            if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &m.path) {
+                                return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                            }
+                            self.front_not_own(app.pid)?;
+                            let path = m.path.clone();
+                            let s = Shown { menu: Some(path.clone()), keys: Some(chord.shown()), ..shown("menu") };
+                            return Ok(Decision::Card(Box::new(Ask {
+                                shown: s,
+                                target: Target::Menu { pid: app.pid, path, expected_chord: Some(chord) },
+                                run,
+                            })));
                         }
-                        self.front_not_own(app.pid)?;
-                        let s = Shown { menu: Some(m.path.clone()), keys: Some(chord.shown()), ..shown("menu") };
-                        return Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path: m.path }, run })));
                     }
                 }
                 // the key that types the chord's character on the layout in use, never read as a blocked shortcut on
@@ -1309,7 +1320,7 @@ impl Room {
                 }
                 self.front_not_own(app.pid)?;
                 let s = Shown { menu: Some(path.clone()), ..shown("menu") };
-                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path }, run })))
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path, expected_chord: None }, run })))
             }
             SCROLL => {
                 let dir = text_arg(args, "direction")
@@ -1856,11 +1867,11 @@ impl Room {
                                 }
                                 gate.begin_mutation()?;
                                 desk.press(&handle)?;
-                                // Watch up to 1 second for the clicked control's toggle state or window tree/pixels to update.
-                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
+                                // Watch up to 1 second (including observation work) for the clicked control's toggle state or window tree/pixels to update.
+                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
                                     let after_value = desk.again(&handle).map(Room::tidy).filter(|n| !n.secure()).and_then(|n| n.value);
                                     let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
-                                    let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                                    let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
                                     outcome::evaluate_outcome(
                                         &ActionKind::Click {
                                             target_role: role.clone(),
@@ -1899,10 +1910,10 @@ impl Room {
                                 gate.begin_mutation()?;
                                 desk.set_value(&handle, &text)?;
                                 // Read back (watching up to 1s for slow apps): an app can take the text, change it or ignore it; never repeat by itself.
-                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
+                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
                                     let back = desk.again(&handle).map(Room::tidy).and_then(|n| n.value);
                                     let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
-                                    let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
+                                    let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, false, budget)).unwrap_or_default();
                                     outcome::evaluate_outcome(&ActionKind::SetValue { expected: text.clone(), readback: back }, &before, &after)
                                 });
                                 let did = if held.as_deref().is_some_and(|h| !h.is_empty()) { "Replaced everything in" } else { "Typed into" };
@@ -1963,10 +1974,10 @@ impl Room {
                         }
                         gate.begin_mutation()?;
                         desk.type_text(&handle, pid, &held, &text)?;
-                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
                             let back = desk.again(&handle).filter(|n| !n.secure()).and_then(|n| n.value);
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
-                            let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, false, budget)).unwrap_or_default();
                             outcome::evaluate_outcome(
                                 &ActionKind::TypeText { appended: text.clone(), before_value: held.clone(), readback: back },
                                 &before,
@@ -1991,6 +2002,19 @@ impl Room {
                             let app = still_app_on(desk, pid)?;
                             if chord.blocked().is_some() {
                                 return Err("Computer use never sends that shortcut. The person can do it themselves.".into());
+                            }
+                            if chord.cmd || chord.ctrl || chord.alt {
+                                let (all_items, _truncated) = desk.menu_shortcuts(pid);
+                                for m in &all_items {
+                                    if m.enabled && m.to_chord().as_ref() == Some(&chord) {
+                                        if m.path.first().is_some_and(|p| apple_menu(p)) {
+                                            return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
+                                        }
+                                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                                        }
+                                    }
+                                }
                             }
                             if !desk.accessibility() {
                                 return Err(NO_ACCESSIBILITY.into());
@@ -2044,8 +2068,8 @@ impl Room {
                         if !can_observe {
                             return Ok(format!("Sent {} in {} (no after-action observation because this chat has not been allowed to look at {}). Treat it as not done until checked.", chord.shown(), app.name, app.name));
                         }
-                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
-                            let after = observe_after_window_on(desk.as_ref(), pid, aim.window, obs_win.is_some(), desk.screen());
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let after = observe_after_window_on(desk.as_ref(), pid, aim.window, obs_win.is_some(), desk.screen(), budget);
                             outcome::evaluate_outcome(&ActionKind::Key, &before, &after)
                         });
                         if outcome.changed {
@@ -2057,7 +2081,7 @@ impl Room {
                     .map_err(unclear_if_ambiguous)?;
                 Ok(Reply::ok(text))
             }
-            Target::Menu { pid, path } => {
+            Target::Menu { pid, path, expected_chord } => {
                 let app = self.still_app(pid)?;
                 let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
                 let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
@@ -2073,6 +2097,14 @@ impl Room {
                         }
                         if let Some(effect) = blocked_menu_item_on(desk.as_ref(), pid, &path) {
                             return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
+                        }
+                        if let Some(ref want_chord) = expected_chord {
+                            let still_matches = desk
+                                .menu_item_shortcut(pid, &path)
+                                .is_some_and(|m| m.enabled && m.to_chord().as_ref() == Some(want_chord));
+                            if !still_matches {
+                                return Err("That menu item's shortcut changed after this card was shown, so nothing was chosen. Look again and ask again.".into());
+                            }
                         }
                         front_not_own_on(desk.as_ref(), pid)?;
                         // Only read window trees/pictures if the person already let this chat look at this app.
@@ -2090,8 +2122,8 @@ impl Room {
                         if !can_observe {
                             return Ok(format!("Chose {} in {}. (No after-action observation because this chat has not been allowed to look at {}.)", path.join(" › "), app.name, app.name));
                         }
-                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
-                            let after = observe_after_window_on(desk.as_ref(), pid, focused_num, obs_win.is_some(), desk.screen());
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let after = observe_after_window_on(desk.as_ref(), pid, focused_num, obs_win.is_some(), desk.screen(), budget);
                             outcome::evaluate_outcome(&ActionKind::Menu, &before, &after)
                         });
                         Ok(format!("Chose {} in {}. {}", path.join(" › "), app.name, outcome.summary))
@@ -2141,9 +2173,9 @@ impl Room {
                         ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
                         gate.begin_mutation()?;
                         desk.scroll(pid, x, y, dx, dy)?;
-                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
-                            let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
                             outcome::evaluate_outcome(&ActionKind::Scroll { dx, dy, point_pt: [x, y] }, &before, &after)
                         });
                         Ok(format!("Scrolled {direction} in {}. {}", app.name, outcome.summary))
@@ -2244,9 +2276,9 @@ impl Room {
                         ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
                         gate.begin_mutation()?;
                         desk.click_at(pid, x, y)?;
-                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
-                            let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
                             outcome::evaluate_outcome(&ActionKind::ClickAt { point_pt: [x, y] }, &before, &after)
                         });
                         Ok(format!("Clicked spot ({}, {}) in {}. {}", x.round() as i64, y.round() as i64, app.name, outcome.summary))
@@ -2539,30 +2571,44 @@ fn ensure_target_active_for_key_on(
     }
 }
 
-/// Observes the target window after an action; when the window was open before the action and is confirmed absent from
-/// `desk.window_numbers(pid)` afterwards, reports `window_closed = true` instead of an empty unreadable snapshot.
-fn observe_after_window_on(desk: &dyn Desk, pid: i32, window_number: Option<u32>, had_before: bool, with_frame: bool) -> Observation {
-    if let Some(w) = window_index_for_number(desk, pid, window_number) {
-        return observe_window_on(desk, pid, w, with_frame);
+/// Observes the target window after an action using ONE authoritative `desk.window_numbers(pid)` enumeration: when the
+/// window was open before the action and that single successful enumeration confirms the window number is absent,
+/// reports `window_closed = true`. Enumeration errors stay unknown (`Observation::default()`), never closed.
+fn observe_after_window_on(desk: &dyn Desk, pid: i32, window_number: Option<u32>, had_before: bool, with_frame: bool, frame_budget: Duration) -> Observation {
+    if let Some(target) = window_number {
+        match desk.window_numbers(pid) {
+            Ok(nums) => {
+                if let Some(w) = nums.iter().position(|n| *n == Some(target)) {
+                    return observe_window_on_within(desk, pid, w, with_frame, frame_budget);
+                }
+                if had_before {
+                    return Observation { window_closed: true, ..Default::default() };
+                }
+                return Observation::default();
+            }
+            Err(_) => return Observation::default(),
+        }
     }
-    if had_before && window_number.is_some() && desk.window_numbers(pid).is_ok() {
-        return Observation { window_closed: true, ..Default::default() };
+    if let Some(w) = window_index_for_number(desk, pid, window_number) {
+        return observe_window_on_within(desk, pid, w, with_frame, frame_budget);
     }
     Observation::default()
 }
 
-/// Maximum time to watch for a post-action change after any mutating action.
+/// Maximum time to watch for a post-action change after any mutating action (including observation work).
 const AFTER_ACTION_TIMEOUT: Duration = Duration::from_secs(1);
 const AFTER_ACTION_POLL: Duration = Duration::from_millis(80);
 const AFTER_ACTION_FAST_TICKS: usize = 5;
 
-/// Polls `probe` for up to 1 second (or `AFTER_ACTION_FAST_TICKS` instant iterations on `fast_clock()`), returning
-/// immediately once `Outcome::changed` is true or Stop/TakeOver aborts the action.
+/// Polls `probe` for up to 1 second starting BEFORE the first probe (or `AFTER_ACTION_FAST_TICKS` instant iterations on
+/// `fast_clock()`), passing the remaining time budget into each probe and returning immediately once `Outcome::changed`
+/// is true or Stop/TakeOver aborts the action.
 fn poll_outcome_after_action_on<F>(desk: &dyn Desk, gate: &stop::MutationGate, mut probe: F) -> outcome::Outcome
 where
-    F: FnMut() -> outcome::Outcome,
+    F: FnMut(Duration) -> outcome::Outcome,
 {
-    let mut last = probe();
+    let start = Instant::now();
+    let mut last = probe(AFTER_ACTION_TIMEOUT);
     if last.changed || gate.is_aborted() {
         return last;
     }
@@ -2571,15 +2617,14 @@ where
             if gate.is_aborted() {
                 break;
             }
-            last = probe();
+            last = probe(AFTER_ACTION_TIMEOUT);
             if last.changed {
                 return last;
             }
         }
         return last;
     }
-    let start = Instant::now();
-    while !gate.is_aborted() && start.elapsed() < AFTER_ACTION_TIMEOUT {
+    while !gate.is_aborted() {
         let rem = AFTER_ACTION_TIMEOUT.saturating_sub(start.elapsed());
         if rem.is_zero() {
             break;
@@ -2588,7 +2633,11 @@ where
         if gate.is_aborted() {
             break;
         }
-        last = probe();
+        let probe_budget = AFTER_ACTION_TIMEOUT.saturating_sub(start.elapsed());
+        if probe_budget.is_zero() {
+            break;
+        }
+        last = probe(probe_budget);
         if last.changed {
             return last;
         }
@@ -2598,6 +2647,10 @@ where
 
 /// Captures a lightweight, privacy-masked [`Observation`] of window `window` of `pid` for before/after outcome diffing.
 fn observe_window_on(desk: &dyn Desk, pid: i32, window: usize, with_frame: bool) -> Observation {
+    observe_window_on_within(desk, pid, window, with_frame, AFTER_ACTION_TIMEOUT)
+}
+
+fn observe_window_on_within(desk: &dyn Desk, pid: i32, window: usize, with_frame: bool, frame_budget: Duration) -> Observation {
     let raw_title = desk.windows(pid).ok().and_then(|t| t.into_iter().nth(window)).map(|t| clean(&t));
     // Check own_window on the window title BEFORE calling `desk.tree` so refused windows are never walked.
     if raw_title.as_deref().is_some_and(|t| own_window(t, &[])) {
@@ -2620,7 +2673,11 @@ fn observe_window_on(desk: &dyn Desk, pid: i32, window: usize, with_frame: bool)
     };
     let title = raw_title.as_deref().map(sanitize_reply_text);
     let focus = focus_on(desk, pid);
-    let frame = if with_frame { desk.capture_rgba(pid, window).ok().flatten() } else { None };
+    let frame = if with_frame && !frame_budget.is_zero() {
+        desk.capture_rgba_within(pid, window, frame_budget).ok().flatten()
+    } else {
+        None
+    };
     Observation::from_masked(title, nodes.as_deref(), observed_win_num, focus.as_ref(), frame)
 }
 

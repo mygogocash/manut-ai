@@ -589,22 +589,27 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   window observation when the chat has not been allowed to look at the app. Every new tool passes through
   `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
   and sibling app/window/risk rules cover all 10 tools from one place without a second list.
-- **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second after running (respecting Stop/TakeOver,
-  resolving the bound target window via lightweight `window_numbers` without walking refused windows' trees, sanitizing
-  and capping titles, updated labels and same-window focus labels through `hide_links` plus numeric masking, matching
-  toggled controls by handle identity, and distinguishing failed AX reads from empty windows) and appends a masked
-  summary of what changed, or explicitly reports "No visible change" or unconfirmed outcome without repeating itself.
-  `press_key` starts with `"Pressed"` only when a change was observed; otherwise it replies `"Sent, and nothing changed.
-  Treat it as not done."`. `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+- **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second (including observation
+  and capture work) after running (respecting Stop/TakeOver, resolving the bound target window via one authoritative
+  `window_numbers` enumeration without walking refused windows' trees, sanitizing and capping titles, updated labels and
+  same-window focus labels through `hide_links` plus numeric masking, matching toggled controls by handle identity, and
+  distinguishing failed AX/focus reads from empty windows or confirmed focus loss) and appends a masked summary of what
+  changed, or explicitly reports "No visible change" or unconfirmed outcome without repeating itself. `press_key` starts
+  with `"Pressed"` only when a change was observed; otherwise it replies `"Sent, and nothing changed. Treat it as not
+  done."`. `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
 - **Menu-matched shortcuts, active-app key delivery, and unified refusals (item 414):**
   - A `press_key` chord with Cmd, Control or Option queries `Desk::menu_shortcuts(pid)` (`AXMenuBar` leaf items via
-    `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`); when exactly one enabled menu item
-    matches, the ask converts into a menu choice (no key event posted) whose card names both (`Choose File › Save…
-    (Cmd+S) in TextEdit?`).
-  - Keys without a single enabled menu match (or without Cmd/Control/Option) disclose on the card that the app will be
-    brought to the front, bring the app forward only from Manut AI (refusing if the person switched to a third app),
-    wait up to 0.5 s for activation while exempting Manut's own activation from C4 take-over, re-verify every bound, and
-    post strictly through `CGEventPostToPid` (never `CGEventPost`) only while that app is active.
+    `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`). If ANY enabled matching item is in
+    the Apple menu or has a blocked effect name, the ask refuses immediately with no card (never falling back to
+    `Target::Key`, even with multiple matches or a truncated walk). Otherwise, conversion into a menu choice (no key
+    event posted; card names both: `Choose File › Save… (Cmd+S) in TextEdit?`) requires an untruncated menu walk with
+    exactly one enabled matching item whose path is valid and unique in the menu bar; at run time `room.rs` re-verifies
+    that the menu item still carries the approved chord.
+  - Keys that stay on `Target::Key` (zero matches, multiple enabled matches, a truncated walk, duplicate path, or keys
+    without Cmd/Control/Option) disclose on the card that the app will be brought to the front, bring the app forward
+    only from Manut AI (refusing if the person switched to a third app), wait up to 0.5 s for activation while exempting
+    only Manut's own activation zero-flags transition from C4 take-over, re-verify every bound (including menu-derived
+    refusals), and post strictly through `CGEventPostToPid` (never `CGEventPost`) only while that app is active.
   - Menu items whose own shortcut is in `BLOCKED` or whose title means quit, log out, lock the screen, force quit or
     empty the Trash in any of the five languages are refused before any card and again at run time (telling the person
     they can do it themselves), while open document titles inside the `Window` menu (such as `"Quit plan"`) remain

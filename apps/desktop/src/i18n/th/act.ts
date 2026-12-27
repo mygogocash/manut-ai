@@ -16,7 +16,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.computer.clickAt": "คลิกตำแหน่งบนหน้าต่าง",
   "act.computer.setValue": "พิมพ์ลงในช่อง",
   "act.computer.typeText": "เพิ่มข้อความ",
-  "act.computer.pressKey": "กดปุ่ม",
+  "act.computer.pressKey": "ส่งปุ่มกด",
   "act.computer.menu": "เลือกเมนู",
   "act.computer.scroll": "เลื่อนหน้าต่าง",
   "act.computer.waitUntil": "รอหน้าต่างอัปเดต",

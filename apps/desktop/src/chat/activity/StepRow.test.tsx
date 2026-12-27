@@ -13,7 +13,7 @@ const COMPUTER_TOOLS = [
   ["mcp__manut-computer__click_at", "Clicked spot"],
   ["mcp__manut-computer__set_value", "Typed into field"],
   ["mcp__manut-computer__type_text", "Added text"],
-  ["mcp__manut-computer__press_key", "Pressed key"],
+  ["mcp__manut-computer__press_key", "Sent key"],
   ["mcp__manut-computer__choose_menu_item", "Chose menu item"],
   ["mcp__manut-computer__scroll", "Scrolled"],
   ["mcp__manut-computer__wait_until", "Waited for window"],

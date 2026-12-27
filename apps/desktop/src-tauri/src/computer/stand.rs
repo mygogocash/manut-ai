@@ -202,6 +202,8 @@ pub struct Stand {
     no_window_at_point: AtomicBool,
     /// When true, `tree()` returns `Err` to test failed post-action AX observation handling.
     fail_tree: AtomicBool,
+    /// When true, `window_numbers()` returns `Err` to test unreadable window enumeration handling.
+    fail_window_numbers: AtomicBool,
 }
 
 impl Stand {
@@ -280,6 +282,7 @@ impl Stand {
             occluder: Mutex::new(None),
             no_window_at_point: AtomicBool::new(false),
             fail_tree: AtomicBool::new(false),
+            fail_window_numbers: AtomicBool::new(false),
         }
     }
 
@@ -354,6 +357,11 @@ impl Stand {
     /// Makes `tree()` fail with an AX error so tests verify observation failures are never mistaken for empty windows.
     pub fn set_fail_tree(&self, fail: bool) {
         self.fail_tree.store(fail, Ordering::SeqCst);
+    }
+
+    /// Makes `window_numbers()` fail with an AX error so tests verify unreadable enumeration never claims window closed.
+    pub fn set_fail_window_numbers(&self, fail: bool) {
+        self.fail_window_numbers.store(fail, Ordering::SeqCst);
     }
 
     fn slots_for(&self, pid: i32) -> Vec<usize> {
@@ -468,15 +476,18 @@ impl Stand {
 
     /// Removes window slot `slot` from app `pid` (simulating `Cmd+W` / `Escape` closing a window).
     pub fn close_window(&self, pid: i32, slot: usize) {
-        if let Some(order) = self.window_order.lock_or_recover().get_mut(&pid) {
+        let count = self.windows.lock_or_recover().get(&pid).map_or(0, Vec::len);
+        let mut order_map = self.window_order.lock_or_recover();
+        if let Some(order) = order_map.get_mut(&pid) {
             order.retain(|&s| s != slot);
         } else {
-            let count = self.windows.lock_or_recover().get(&pid).map_or(0, Vec::len);
             let remaining: Vec<usize> = (0..count).filter(|&s| s != slot).collect();
-            self.window_order.lock_or_recover().insert(pid, remaining);
+            order_map.insert(pid, remaining);
         }
-        if self.focused.lock_or_recover().get(&pid).copied().flatten() == Some(slot) {
-            self.focused.lock_or_recover().insert(pid, None);
+        drop(order_map);
+        let mut focused = self.focused.lock_or_recover();
+        if focused.get(&pid).copied().flatten() == Some(slot) {
+            focused.insert(pid, None);
         }
     }
 
@@ -576,6 +587,9 @@ impl Desk for Stand {
         Ok(slots.into_iter().filter_map(|s| list.get(s).cloned()).collect())
     }
     fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
+        if self.fail_window_numbers.load(Ordering::SeqCst) {
+            return Err("could not read the app's windows".into());
+        }
         Ok(self.slots_for(pid).into_iter().map(|s| Some(window_number(pid, s))).collect())
     }
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
@@ -748,10 +762,11 @@ impl Desk for Stand {
         self.keyboard.lock_or_recover().clone().ok_or_else(|| "macOS did not say which keyboard layout is in use, so no key is pressed.".into())
     }
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
-        // Atomically record every attempt BEFORE filtering AND record posted keys under `front`'s mutex so tests
-        // prove both `room.rs`'s gating AND atomic non-posting under concurrent races.
+        // Hold `front`'s mutex guard continuously across attempt recording, active-app check, and post recording so
+        // concurrent app switches cannot slip between the check and the simulated post record.
         {
-            let front = *self.front.lock_or_recover();
+            let front_guard = self.front.lock_or_recover();
+            let front = *front_guard;
             self.key_attempted_fronts.lock_or_recover().push((pid, front));
             if front != Some(pid) {
                 return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());

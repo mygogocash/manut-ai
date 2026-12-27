@@ -16,7 +16,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.computer.clickAt": "指定位置をクリック",
   "act.computer.setValue": "欄に入力",
   "act.computer.typeText": "文字を追加",
-  "act.computer.pressKey": "キーを押下",
+  "act.computer.pressKey": "キーを送信",
   "act.computer.menu": "メニューを選択",
   "act.computer.scroll": "スクロール",
   "act.computer.waitUntil": "ウインドウの変化を待機",

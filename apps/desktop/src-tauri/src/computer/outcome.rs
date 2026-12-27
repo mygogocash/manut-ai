@@ -60,6 +60,9 @@ pub struct Observation {
     pub nodes: Option<Vec<NodeSummary>>,
     pub focus_window: Option<u32>,
     pub focus_control: Option<String>,
+    /// True when focus was successfully read AND confirmed to be inside the observed window, distinguishing confirmed
+    /// focus loss (`focus_known == true && focus_control.is_none()`) from an unreadable focus read (`focus_known == false`).
+    pub focus_known: bool,
     pub frame: Option<RgbaFrame>,
     /// True when the observed window was open before the action and confirmed gone from the app's live window list
     /// afterwards (e.g. `Cmd+W` or `Escape` closed a sheet/dialog/window).
@@ -112,7 +115,7 @@ impl Observation {
         } else {
             None
         };
-        Observation { title, nodes: summaries, focus_window, focus_control, frame, window_closed: false }
+        Observation { title, nodes: summaries, focus_window, focus_control, focus_known: same_window, frame, window_closed: false }
     }
 }
 
@@ -319,11 +322,12 @@ pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observa
                 let safe_c = sanitize_reply_text(now_c);
                 notes.push(format!("Focus moved to {safe_c}."));
                 saw_tree_change = true;
-            } else if before.focus_control.is_some() && !after.window_closed && after.nodes.is_some() {
+            } else if after.focus_known && before.focus_control.is_some() && !after.window_closed && after.nodes.is_some() {
                 notes.push("Focus left the control.".into());
                 saw_tree_change = true;
             }
-            true
+            // Only count focus movement when focus actually changed to another window/control or confirmed leaving.
+            saw_tree_change
         }
         _ => false,
     };
@@ -407,7 +411,6 @@ pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observa
                         if notes.is_empty() {
                             notes.push("The scrolled content moved in the requested direction.".into());
                         }
-                        saw_tree_change = true;
                     }
                     ScrollVerdict::Ambiguous => {
                         if !saw_tree_change {
