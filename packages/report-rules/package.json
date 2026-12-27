@@ -1,0 +1,23 @@
+{
+  "name": "@manut/report-rules",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Closed lists, versioned wire format, cadence rules, and privacy scrubber for reports to the Manut team, shared by the desktop, the API, the console, and tests.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@manut/mask-secrets": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "fast-check": "4.11.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

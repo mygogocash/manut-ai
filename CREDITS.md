@@ -388,3 +388,14 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+Item 401 (reports to the Manut team, `packages/report-rules`) lifts T3 Code's telemetry scrubber
+(`pingdotgg/t3code`, `packages/shared/src/telemetryScrub.ts` and `packages/shared/src/telemetryScrub.test.ts` at commit
+`3fd3773d7fbd77f9c52a99f2aea0563bd8cdb146`, MIT License, Copyright (c) 2026 T3 Tools Inc., read in a read-only clone on
+27 Dec 2026 and never run) into `packages/report-rules/src/telemetryScrub.ts` and
+`packages/report-rules/test/telemetryScrub.test.ts`. The four upstream RegExp lookbehinds were replaced with equivalent
+preceding-character boundary checks for macOS 11 WKWebView compatibility (`bundleCompatibility.test.ts`), and the test
+import switched from `@effect/vitest` to `vitest`. Manut AI's Thai phone, 13-digit ID, bank account, order/tracking,
+LINE ID, money, and known-name redactors, closed lists, versioned wire format, and cadence rules sit beside it in
+`packages/report-rules/src/` and run `@manut/mask-secrets` first. The T3 Code MIT notice in
+`apps/desktop/THIRD_PARTY_NOTICES.md` names this lift too.

@@ -924,7 +924,10 @@ Source: <https://github.com/pingdotgg/t3code> at `ae945dd`: `searchRank` in
 `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank` in
 `src/settings/agents/acpRegistry.ts`. And at `1194aa4d` (item 110): `extractPng` in `packages/shared/src/png.ts` and
 `androidShellWord` in `apps/server/src/device/DeviceActions.ts`, ported to Rust as `first_png` and `shell_word` in
-`src-tauri/src/simulators.rs`.
+`src-tauri/src/simulators.rs`. And at `3fd3773d7fbd77f9c52a99f2aea0563bd8cdb146` (item 401):
+`packages/shared/src/telemetryScrub.ts` and `packages/shared/src/telemetryScrub.test.ts`, lifted into
+`packages/report-rules/src/telemetryScrub.ts` (adapted to avoid RegExp lookbehind for macOS 11 WKWebView) and
+`packages/report-rules/test/telemetryScrub.test.ts`.
 
 ```
 MIT License
