@@ -170,5 +170,4 @@ export const card: Record<keyof typeof en, string> = {
   "card.batch.skippedExpired": "หมดเวลาแล้ว · ยังไม่ได้ส่ง",
   "card.batch.skippedChanged": "ข้อความเปลี่ยนไปจากที่เห็น · ยังไม่ได้ส่ง",
   "card.batch.skippedElsewhere": "{why} · ไม่ได้ส่งซ้ำ",
-  "card.batch.updated": "อัปเดตแล้ว",
 };

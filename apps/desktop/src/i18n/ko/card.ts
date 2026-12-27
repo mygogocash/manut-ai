@@ -182,5 +182,4 @@ export const card: Record<keyof typeof en, string> = {
   "card.batch.skippedExpired": "시간이 지나 보내지 않았어요",
   "card.batch.skippedChanged": "확인한 뒤 바뀌어서 보내지 않았어요",
   "card.batch.skippedElsewhere": "{why} · 다시 보내지 않았어요",
-  "card.batch.updated": "바뀌었어요",
 };

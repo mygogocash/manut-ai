@@ -22,6 +22,7 @@ import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
 import { askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
 import Cards from "../chat/cards/Cards.slot";
+import { isEditingAsk, useEditingAsksRev } from "../chat/cards/AskChange";
 import { GroupedReplyCard } from "../chat/cards/GroupedReplyCard";
 import { planReplyGroups, type KeptBatches, type ReplyCandidate } from "../chat/cards/replyGroup";
 import { useReplyGroups } from "../chat/cards/useReplyGroups";
@@ -226,7 +227,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 const needReplyCandidate = (r: NeedRow): ReplyCandidate | null =>
   r.ask?.item.kind === "approval"
-    ? { key: r.key, bot: r.ask.bot, item: r.ask.item, open: !r.ended, barred: r.restricted !== undefined }
+    ? { key: r.key, bot: r.ask.bot, item: r.ask.item, open: !r.ended, barred: r.restricted !== undefined, editing: isEditingAsk(r.ask.bot, r.ask.item.id) }
     : null;
 
 export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, groups: order, open = NONE, onToggle, listRef, still, step, access, keptBatches }: NeedsViewProps) {
@@ -601,6 +602,7 @@ export function NeedsPage() {
     ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)),
     ...needRows(s, now, helperAccess, ended),
   ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  useEditingAsksRev();
   const replyPlan = useReplyGroups(workspace, rows, needReplyCandidate);
   const { groups, step } = useArrangement(workspace, rows, read);
   const answered = useAnsweredToday(s.shops);

@@ -183,5 +183,4 @@ export const card = {
   "card.batch.skippedExpired": "Expired · Not sent",
   "card.batch.skippedChanged": "Changed since you saw it · Not sent",
   "card.batch.skippedElsewhere": "{why} · Not sent again",
-  "card.batch.updated": "Updated",
 };

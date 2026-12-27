@@ -465,9 +465,10 @@ describe("grouped reply batches (item 383d)", () => {
     const mb1 = await admin<Omit<Reply, "token">>("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m5, text: "From Nam.", batchId: memberBatch });
     expect(mb1.status).toBe(200);
     await runInDurableObject(bindings.TASK.get(bindings.TASK.idFromName(mb1.body.taskId)), async (_instance, state) => {
-      const act = await state.storage.get<ActionProposalJSON>(`action:${mb1.body.actionId}`);
-      if (!act) throw new Error("missing mb1");
-      await state.storage.put(`action:${mb1.body.actionId}`, { ...act, askedBy: "nam" });
+      const idxKey = `batch:${shop.tenant}:${memberBatch}`;
+      const idx = await state.storage.get<{ asker: string | null; recipients: string[] }>(idxKey);
+      if (!idx) throw new Error("missing batch index");
+      await state.storage.put(idxKey, { ...idx, asker: "nam" });
     });
     const mb2 = await admin("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m6, text: "From another member.", batchId: memberBatch });
     expect(mb2.status).toBe(409);

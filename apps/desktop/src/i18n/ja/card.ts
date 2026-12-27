@@ -182,5 +182,4 @@ export const card: Record<keyof typeof en, string> = {
   "card.batch.skippedExpired": "期限切れ · 未送信",
   "card.batch.skippedChanged": "確認後に変更されたため未送信",
   "card.batch.skippedElsewhere": "{why} · 再送しませんでした",
-  "card.batch.updated": "更新されました",
 };

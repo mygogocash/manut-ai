@@ -2267,25 +2267,23 @@ export class TaskObject extends DurableObject {
     return Response.json(proposal);
   }
 
-  /// Validates a grouped reply against existing actions in the same batch (item 383d):
+  /// Validates a grouped reply against its O(1) per-batch index (`batch:<tenant>:<batchId>`, item 383d):
   /// distinct customers within the batch, at most MAX_REPLY_BATCH_SIZE replies, and one asking member.
   private batchRefusal(kv: SyncKvStorage, proposal: ActionProposalJSON, asker?: string | null): SyncAnswer | null {
     if (!proposal.batchId) return null;
     const recipient = (proposal.recipients?.[0] ?? "").trim().toLowerCase();
     if (!recipient) return { status: 400, body: { error: "invalid_request" } };
-    let count = 0;
-    for (const [, existing] of kv.list<ActionProposalJSON>({ prefix: "action:" })) {
-      if (existing.tenant !== proposal.tenant || existing.batchId !== proposal.batchId) continue;
-      if ((existing.recipients?.[0] ?? "").trim().toLowerCase() === recipient) {
-        return { status: 409, body: { error: "duplicate_batch_recipient" } };
-      }
-      if (asker !== undefined && (existing.askedBy ?? null) !== asker) {
-        return { status: 409, body: { error: "batch_member_mismatch" } };
-      }
-      count += 1;
-      if (count >= MAX_REPLY_BATCH_SIZE) {
-        return { status: 409, body: { error: "batch_full" } };
-      }
+    const key = `batch:${proposal.tenant}:${proposal.batchId}`;
+    const index = kv.get<{ readonly asker: string | null; readonly recipients: readonly string[] }>(key);
+    if (!index) return null;
+    if (index.recipients.includes(recipient)) {
+      return { status: 409, body: { error: "duplicate_batch_recipient" } };
+    }
+    if (asker !== undefined && index.asker !== asker) {
+      return { status: 409, body: { error: "batch_member_mismatch" } };
+    }
+    if (index.recipients.length >= MAX_REPLY_BATCH_SIZE) {
+      return { status: 409, body: { error: "batch_full" } };
     }
     return null;
   }
@@ -2295,7 +2293,8 @@ export class TaskObject extends DurableObject {
   /// or a session's propose route. The request's entry goes into the shop's approval lookup first
   /// (`openingInLookup`), as a worker's ask's does.
   private async storeReply(request: Request, proposed: TaskDocJSON, proposal: ActionProposalJSON): Promise<Response> {
-    // Check batch invariants before touching the shop's approval lookup so a refused reply leaves no stray entry.
+    // Run size and duplicate-recipient prechecks before touching the approval lookup; a member mismatch or lost
+    // concurrent race is caught atomically in transactionSync below (any unused lookup entry expires after OPEN_WINDOW_MS).
     const precheck = this.ctx.storage.transactionSync(() => this.batchRefusal(this.ctx.storage.kv, proposal));
     if (precheck) return this.respond(precheck);
     // A night reply a routine claimed is the ask of that routine's member (item 373); any other reply is no member's.
@@ -2309,11 +2308,21 @@ export class TaskObject extends DurableObject {
       const refused = opening.refusal(doc);
       if (refused) return refused;
       // Re-check atomically after awaiting the lookup, including the resolved asking member.
-      const batchError = this.batchRefusal(kv, proposal, opening.asked.askedBy ?? null);
+      const asker = opening.asked.askedBy ?? null;
+      const batchError = this.batchRefusal(kv, proposal, asker);
       if (batchError) return batchError;
       const reply: ActionProposalJSON = { ...proposal, requestId: proposal.id, ...opening.asked };
       const opened = openReply(kv.get<ApprovalRecord>(`request:${reply.id}`), reply);
       if (!opened.result.ok || !opened.next) return { status: 400, body: { error: "invalid_request" } };
+      if (proposal.batchId) {
+        const key = `batch:${proposal.tenant}:${proposal.batchId}`;
+        const prev = kv.get<{ readonly asker: string | null; readonly recipients: readonly string[] }>(key);
+        const recipient = (proposal.recipients?.[0] ?? "").trim().toLowerCase();
+        kv.put(key, {
+          asker: prev ? prev.asker : asker,
+          recipients: [...(prev?.recipients ?? []), recipient],
+        });
+      }
       kv.put(`action:${reply.id}`, reply);
       kv.put(`request:${reply.id}`, opened.next);
       this.appendEventsSync(kv, doc, [{ kind: "updated", via: `action:propose:${reply.id}` }]);

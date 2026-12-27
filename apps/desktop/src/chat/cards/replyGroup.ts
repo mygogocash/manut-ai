@@ -60,6 +60,8 @@ export interface ReplyCandidate {
   readonly item: ApprovalItem;
   readonly open: boolean;
   readonly barred?: boolean;
+  /** True while an inline ChangeEditor is open for this ask: prevents forming a new group around it without unmounting an existing group. */
+  readonly editing?: boolean;
 }
 
 export type GroupSlot<E> =
@@ -86,7 +88,7 @@ export function planReplyGroups<E>(
     if (!cand) continue;
     const rec = { entry, cand, index: i };
     byEntryKey.set(cand.key, rec);
-    if (!cand.barred && isGroupableReply(cand.item, cand.open)) {
+    if (!cand.barred && !cand.editing && isGroupableReply(cand.item, cand.open)) {
       const bKey = replyBatchKey(cand.bot, cand.item);
       if (bKey) {
         const list = openByBatch.get(bKey);
@@ -110,7 +112,8 @@ export function planReplyGroups<E>(
 
   const activeGroups = new Map<string, readonly { entry: E; cand: ReplyCandidate; index: number }[]>();
   const claimed = new Set<string>();
-  const nextEntries: [string, readonly string[]][] = [];
+  const openKeptEntries: [string, readonly string[]][] = [];
+  const frozenKeptEntries: [string, readonly string[]][] = [];
 
   // 1. Carry forward previously latched batches that still have at least one present item.
   for (const [bKey, keys] of kept) {
@@ -119,9 +122,22 @@ export function planReplyGroups<E>(
       .filter((r): r is { entry: E; cand: ReplyCandidate; index: number } => r !== undefined);
     if (present.length === 0) continue;
 
-    const allOpen = present.every((r) => !r.cand.barred && isGroupableReply(r.cand.item, r.cand.open));
-    if (allOpen) {
-      // While the batch has not started settling, check all open candidates for this batchKey:
+    const hasSettled = present.some((r) => Boolean(r.cand.item.resolved || r.cand.item.expired));
+    const hasEditing = present.some((r) => Boolean(r.cand.editing));
+    const allGroupable = present.every((r) => !r.cand.barred && isGroupableReply(r.cand.item, r.cand.open));
+    if (hasSettled) {
+      // Once any item in the batch has settled or expired, freeze membership so the summary stays intact
+      // and late arrivals never join a settling or settled card.
+      activeGroups.set(bKey, present);
+      for (const r of present) claimed.add(r.cand.key);
+      frozenKeptEntries.push([bKey, present.map((r) => r.cand.key)]);
+    } else if (hasEditing && !present.some((r) => r.cand.barred)) {
+      // Keep the card mounted with its current members while an inline ChangeEditor is open inside it.
+      activeGroups.set(bKey, present);
+      for (const r of present) claimed.add(r.cand.key);
+      openKeptEntries.push([bKey, present.map((r) => r.cand.key)]);
+    } else if (allGroupable) {
+      // While nothing in the batch has settled, check all open candidates for this batchKey:
       // a duplicate-customer arrival breaks the open latch; a distinct 3rd reply may join up to MAX_REPLY_GROUP.
       const candidates = openByBatch.get(bKey) ?? [];
       if (hasDuplicateCustomer(candidates)) continue;
@@ -133,14 +149,10 @@ export function planReplyGroups<E>(
       if (combined.length < MIN_REPLY_GROUP) continue;
       activeGroups.set(bKey, combined);
       for (const r of combined) claimed.add(r.cand.key);
-      nextEntries.push([bKey, combined.map((r) => r.cand.key)]);
-    } else {
-      // Once any item in the batch has settled or expired, freeze membership so the summary stays intact
-      // and late arrivals never join a settling or settled card.
-      activeGroups.set(bKey, present);
-      for (const r of present) claimed.add(r.cand.key);
-      nextEntries.push([bKey, present.map((r) => r.cand.key)]);
+      openKeptEntries.push([bKey, combined.map((r) => r.cand.key)]);
     }
+    // Otherwise nothing settled yet and at least one item stopped being groupable (e.g. choices revoked or barred):
+    // drop the unstarted latch so each item renders standalone with its own honest status.
   }
 
   // 2. Form new groups from unclaimed open candidates (2..MAX_REPLY_GROUP replies, distinct customers).
@@ -151,7 +163,7 @@ export function planReplyGroups<E>(
     const chosen = free.slice(0, MAX_REPLY_GROUP);
     activeGroups.set(bKey, chosen);
     for (const r of chosen) claimed.add(r.cand.key);
-    nextEntries.push([bKey, chosen.map((r) => r.cand.key)]);
+    openKeptEntries.push([bKey, chosen.map((r) => r.cand.key)]);
   }
 
   // Place each group at the earliest index among its members; every other entry remains standalone in place.
@@ -172,6 +184,8 @@ export function planReplyGroups<E>(
     else slots.push({ kind: "single", entry: entries[i] });
   }
 
-  const bounded = nextEntries.slice(-MAX_KEPT_BATCHES);
-  return { slots, nextKept: new Map(bounded) };
+  // Evict only settled/frozen latches past MAX_KEPT_BATCHES; evicting an active open batch would re-form it on
+  // the next render and cause an infinite re-render loop past 32 open batches.
+  const boundedFrozen = frozenKeptEntries.slice(-MAX_KEPT_BATCHES);
+  return { slots, nextKept: new Map([...boundedFrozen, ...openKeptEntries]) };
 }

@@ -212,15 +212,65 @@ describe("planReplyGroups", () => {
     expect(empty.nextKept.size).toBe(0);
   });
 
-  it("caps retained latches at MAX_KEPT_BATCHES", () => {
-    let kept: KeptBatches = new Map();
-    const entries: Entry[] = [];
-    for (let i = 0; i < MAX_KEPT_BATCHES + 5; i += 1) {
-      const a = approvalEntry(replyItem({ id: `a${i}`, batchId: `b${i}`, recipient: `Customer A${i}` }));
-      const b = approvalEntry(replyItem({ id: `b${i}`, batchId: `b${i}`, recipient: `Customer B${i}` }));
-      entries.push(a, b);
+  it("evicts only settled latches past MAX_KEPT_BATCHES and stays stable past 32 open batches", () => {
+    // 35 open batches must reach a fixed point when nextKept is fed back in (no evict-and-reform loop).
+    const openEntries: Entry[] = [];
+    for (let i = 0; i < MAX_KEPT_BATCHES + 3; i += 1) {
+      openEntries.push(
+        approvalEntry(replyItem({ id: `oa${i}`, batchId: `ob${i}`, recipient: `Open A${i}` })),
+        approvalEntry(replyItem({ id: `ob${i}`, batchId: `ob${i}`, recipient: `Open B${i}` })),
+      );
     }
-    kept = planReplyGroups(entries, extract, kept).nextKept;
-    expect(kept.size).toBe(MAX_KEPT_BATCHES);
+    const pass1 = planReplyGroups(openEntries, extract);
+    const pass2 = planReplyGroups(openEntries, extract, pass1.nextKept);
+    expect(pass1.nextKept.size).toBe(MAX_KEPT_BATCHES + 3);
+    expect([...pass2.nextKept.entries()]).toEqual([...pass1.nextKept.entries()]);
+
+    // Settled/frozen batches ARE bounded to MAX_KEPT_BATCHES.
+    const settledEntries: Entry[] = [];
+    let kept: KeptBatches = new Map();
+    for (let i = 0; i < MAX_KEPT_BATCHES + 5; i += 1) {
+      const a = replyItem({ id: `sa${i}`, batchId: `sb${i}`, recipient: `Settled A${i}` });
+      const b = replyItem({ id: `sb${i}`, batchId: `sb${i}`, recipient: `Settled B${i}` });
+      kept = new Map([...kept, [replyBatchKey("buddy", a)!, [a.id, b.id]]]);
+      settledEntries.push(
+        approvalEntry({ ...a, resolved: "once" }, { open: false }),
+        approvalEntry({ ...b, resolved: "once" }, { open: false }),
+      );
+    }
+    const bounded = planReplyGroups(settledEntries, extract, kept);
+    expect(bounded.nextKept.size).toBe(MAX_KEPT_BATCHES);
+  });
+
+  it("ungroups an unstarted batch when a reply loses its choices, and never regroups a standalone ask while Change is open", () => {
+    const r1 = replyItem({ id: "r1", recipient: "Khun Anong" });
+    const r2 = replyItem({ id: "r2", recipient: "Khun Beam" });
+    const latched = planReplyGroups([approvalEntry(r1), approvalEntry(r2)], extract).nextKept;
+
+    // r2 loses "once" choice (helper role cannot decide): nothing settled yet, so ungroup.
+    const lostChoices = planReplyGroups(
+      [approvalEntry(r1), approvalEntry({ ...r2, choices: [] })],
+      extract,
+      latched,
+    );
+    expect(lostChoices.slots.every((s) => s.kind === "single")).toBe(true);
+
+    // Standalone r1 with inline Change open: r2 arriving must not pull r1 into a new group and wipe the draft.
+    const editingExtract = (e: Entry & { editing?: boolean }) =>
+      e.item ? { key: e.key, bot: e.bot, item: e.item, open: !!e.open, barred: e.barred, editing: e.editing } : null;
+    const whileEditing = planReplyGroups(
+      [{ ...approvalEntry(r1), editing: true }, approvalEntry(r2)],
+      editingExtract,
+    );
+    expect(whileEditing.slots.every((s) => s.kind === "single")).toBe(true);
+
+    // Inside an already-latched batch, editing keeps the batch mounted instead of unmounting the editor.
+    const inGroupEditing = planReplyGroups(
+      [{ ...approvalEntry(r1), editing: true }, approvalEntry(r2)],
+      editingExtract,
+      latched,
+    );
+    expect(inGroupEditing.slots).toHaveLength(1);
+    expect(inGroupEditing.slots[0].kind).toBe("group");
   });
 });

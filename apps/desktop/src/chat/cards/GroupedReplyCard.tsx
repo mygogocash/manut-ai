@@ -3,9 +3,12 @@
 //
 // Every reply remains its own approval-core record underneath and settles individually through `settleApprovalOutcome`.
 // No batch endpoint exists and no second way round approval-core is added. While any open reply is clipped at six lines
-// the primary button stays black ("Read it all"), expands every clipped reply in place, and holds Send for OPENED_HOLD_MS
-// so nobody sends unread words. A reply that expired or changed after the card appeared is never sent with the others:
-// the card reports each customer's exact outcome ("2 of 3 sent") and shows any still-open revised reply separately below.
+// the primary button stays black ("Read it all"), expands every clipped reply in place (focusing the first clipped one),
+// and holds Send for OPENED_HOLD_MS so nobody sends unread words. A reply joining an open batch also holds Send for
+// OPENED_HOLD_MS. Leaving the chat mid-batch finishes settling the pressed batch cleanly in the background. Accepted rows
+// read their live delivery state from the store on every render so "Sent" is shown only on confirmed delivery and a late
+// provider refusal flips immediately to its reason with "Copy the text". Any reply that expired, changed, was refused
+// while still open, or arrived mid-send is never silently dropped: still-open replies render as standalone cards below.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Menu, type MenuItem } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
@@ -38,7 +41,7 @@ import Cards, {
   useHeadIds,
   type AskPlace,
 } from "./Cards.slot";
-import { MessageBox, useWholeMessage } from "./MessageBox";
+import { MessageBox, OPENED_HOLD_MS, useWholeMessage } from "./MessageBox";
 import { plainAsk } from "./plain";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { customerKey, MAX_REPLY_GROUP } from "./replyGroup";
@@ -49,24 +52,32 @@ import { messageOf, shownMessage } from "./teamAsk";
 
 type RowOutcome =
   | { readonly kind: "sent"; readonly at?: number }
+  | { readonly kind: "approved"; readonly at?: number }
   | { readonly kind: "declined" }
   | { readonly kind: "expired"; readonly why?: string }
   | { readonly kind: "changed" }
-  | { readonly kind: "elsewhere"; readonly why: string }
+  | { readonly kind: "elsewhere_sent"; readonly why: string }
+  | { readonly kind: "elsewhere_declined"; readonly why: string }
+  | { readonly kind: "elsewhere_other"; readonly why: string }
   | { readonly kind: "send_failed"; readonly reason: string }
   | { readonly kind: "unknown"; readonly words: string }
   | { readonly kind: "refused"; readonly words: string };
 
-interface SummaryRow {
-  readonly id: string;
-  readonly requestId: string;
-  readonly recipient: string;
-  readonly outcome: RowOutcome;
-}
+/** Local record stored for a pressed batch; accepted/closed rows are re-derived live from the store on every render. */
+type LocalOutcome =
+  | { readonly kind: "accepted"; readonly choice: "once" | "deny" }
+  | { readonly kind: "pre_closed"; readonly settledHere: boolean }
+  | { readonly kind: "expired"; readonly why?: string }
+  | { readonly kind: "changed" }
+  | { readonly kind: "elsewhere"; readonly why: string; readonly choice?: "once" | "deny" }
+  | { readonly kind: "unknown"; readonly words: string }
+  | { readonly kind: "refused"; readonly words: string };
 
-interface BatchSummary {
+interface BatchRun {
   readonly choice: "once" | "deny";
-  readonly rows: readonly SummaryRow[];
+  readonly ids: readonly string[];
+  readonly recipients: ReadonlyMap<string, string>;
+  readonly local: ReadonlyMap<string, LocalOutcome>;
 }
 
 interface SeenStamp {
@@ -180,13 +191,22 @@ function outcomeText(outcome: RowOutcome): { icon: string; text: string; tone: "
       const when = typeof outcome.at === "number" && Number.isFinite(outcome.at) && outcome.at > 0 ? dayTime(outcome.at) : "";
       return { icon: "✓", text: when ? `${t("card.sent")} · ${when}` : t("card.sent"), tone: "ok" };
     }
+    case "approved": {
+      const when = typeof outcome.at === "number" && Number.isFinite(outcome.at) && outcome.at > 0 ? dayTime(outcome.at) : "";
+      const base = t(ALLOW_LABEL.once);
+      return { icon: "✓", text: when ? `${base} · ${when}` : base, tone: "ok" };
+    }
     case "declined":
       return { icon: "✕", text: t(ALLOW_LABEL.deny), tone: "muted" };
     case "expired":
       return { icon: "–", text: outcome.why || t("card.batch.skippedExpired"), tone: "muted" };
     case "changed":
       return { icon: "–", text: t("card.batch.skippedChanged"), tone: "muted" };
-    case "elsewhere":
+    case "elsewhere_sent":
+      return { icon: "✓", text: t("card.batch.skippedElsewhere", { why: outcome.why }), tone: "ok" };
+    case "elsewhere_declined":
+      return { icon: "✕", text: outcome.why, tone: "muted" };
+    case "elsewhere_other":
       return { icon: "–", text: t("card.batch.skippedElsewhere", { why: outcome.why }), tone: "muted" };
     case "send_failed":
       return { icon: "✕", text: shownMeta(outcome.reason), tone: "err" };
@@ -197,24 +217,66 @@ function outcomeText(outcome: RowOutcome): { icon: string; text: string; tone: "
   }
 }
 
+/** Derives a row's truthful display outcome from its live store item (never claiming Sent before confirmed delivery). */
 function closedOutcomeFor(bot: string, item: ApprovalItem, settledHere: boolean): RowOutcome {
   if (item.resolved) {
     if (item.sendFailed) return { kind: "send_failed", reason: item.sendFailed };
     if (item.delivery === "unknown") return { kind: "unknown", words: t("card.sendUnknown") };
+    const remote = !settledHere && Boolean(item.decidedVia === "phone" || item.decidedVia === "link" || item.decidedBy);
     if (item.resolved === "deny") {
-      if (!settledHere && (item.decidedVia === "phone" || item.decidedVia === "link" || item.decidedBy)) {
-        return { kind: "elsewhere", why: settledText(bot, item) };
-      }
-      return { kind: "declined" };
+      return remote ? { kind: "elsewhere_declined", why: settledText(bot, item) } : { kind: "declined" };
     }
-    if (!settledHere && (item.decidedVia === "phone" || item.decidedVia === "link" || item.decidedBy)) {
-      return { kind: "elsewhere", why: settledText(bot, item) };
+    if (remote) {
+      return item.delivery === "sent"
+        ? { kind: "elsewhere_sent", why: settledText(bot, item) }
+        : { kind: "elsewhere_other", why: settledText(bot, item) };
     }
-    return { kind: "sent", at: item.resolvedAt };
+    return item.delivery === "sent"
+      ? { kind: "sent", at: item.resolvedAt }
+      : { kind: "approved", at: item.resolvedAt };
   }
   if (item.expired === "timeout") return { kind: "expired" };
-  if (item.expired === "resolved") return { kind: "elsewhere", why: expiredLabel(item) };
+  if (item.expired === "resolved") return { kind: "elsewhere_other", why: expiredLabel(item) };
   return { kind: "expired", why: item.expired ? expiredLabel(item) : t("card.batch.skippedExpired") };
+}
+
+/** Resolves a row's live outcome inside a settled batch summary by combining the local outcome with current store state. */
+function resolveLiveOutcome(bot: string, local: LocalOutcome, live: ApprovalItem | undefined): RowOutcome {
+  if (local.kind === "accepted") {
+    if (live) return closedOutcomeFor(bot, live, true);
+    return local.choice === "deny" ? { kind: "declined" } : { kind: "approved" };
+  }
+  if (local.kind === "pre_closed") {
+    return live ? closedOutcomeFor(bot, live, local.settledHere) : { kind: "expired" };
+  }
+  if (local.kind === "elsewhere") {
+    if (live && (live.resolved || live.expired)) return closedOutcomeFor(bot, live, false);
+    if (local.choice === "deny") return { kind: "elsewhere_declined", why: local.why };
+    return { kind: "elsewhere_other", why: local.why };
+  }
+  if (local.kind === "unknown") {
+    if (live?.resolved) return closedOutcomeFor(bot, live, true);
+    return { kind: "unknown", words: local.words };
+  }
+  return local;
+}
+
+function summaryHeadline(choice: "once" | "deny" | null, outcomes: readonly RowOutcome[]): string {
+  const sentCount = outcomes.filter((o) => o.kind === "sent" || o.kind === "elsewhere_sent").length;
+  const approvedCount = outcomes.filter((o) => o.kind === "approved").length;
+  const allDeclined = outcomes.every((o) => o.kind === "declined" || o.kind === "elsewhere_declined");
+  if ((choice === "deny" && sentCount === 0 && approvedCount === 0) || allDeclined) {
+    return t("card.batch.noneDeclined");
+  }
+  if (sentCount === outcomes.length) {
+    return t("card.batch.allSent", { n: outcomes.length });
+  }
+  // When every item was approved locally and delivery has not been reported yet (e.g. still dispatching),
+  // say "Approved" rather than falsely claiming "All sent" or "0 of N sent".
+  if (sentCount === 0 && approvedCount === outcomes.length) {
+    return t(ALLOW_LABEL.once);
+  }
+  return t("card.batch.sentOf", { sent: sentCount, total: outcomes.length });
 }
 
 function groupFace(state: ReturnType<typeof useStore>, bot: string, first: ApprovalItem, place?: AskPlace) {
@@ -260,33 +322,34 @@ export function GroupedReplyCard({
   const [draft, setDraft] = useState("");
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const reviewOpener = useRef<HTMLElement | null>(null);
-  const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
+  const [batchRun, setBatchRun] = useState<BatchRun | null>(null);
   const [liveMsg, setLiveMsg] = useState("");
+  const [joinedHold, setJoinedHold] = useState(false);
+  const joinedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const pickGen = useRef(0);
   const cardRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLSpanElement>(null);
+  const changeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const inCardRef = useRef(false);
   const answeredHereRef = useRef(false);
 
   // Remember the initial version of each reply when it entered this grouped card so an external revision is never
-  // silently approved under "Send both" / "Send 3 replies".
+  // silently approved under "Send both" / "Send 3 replies" (even if Change was open when it arrived).
   const seenMapRef = useRef<Map<string, SeenStamp>>(new Map());
   const changedExternalRef = useRef<Set<string>>(new Set());
   const shownFollowupRef = useRef<Set<string>>(new Set());
   const editedHereRef = useRef<Set<string>>(new Set());
+  const seenOpenIdsRef = useRef<Set<string> | null>(null);
 
   for (const it of capped) {
     const existing = seenMapRef.current.get(it.id);
     if (!existing) {
       seenMapRef.current.set(it.id, stampOf(it));
     } else if (!it.resolved && !it.expired && stampChanged(existing, it)) {
-      if (editingId === it.id || reviewingId === it.id) {
-        seenMapRef.current.set(it.id, stampOf(it));
-      } else {
-        changedExternalRef.current.add(it.id);
-        if (askOpen(chatItems, it)) shownFollowupRef.current.add(it.id);
-      }
+      changedExternalRef.current.add(it.id);
+      if (askOpen(chatItems, it)) shownFollowupRef.current.add(it.id);
     }
   }
 
@@ -295,9 +358,11 @@ export function GroupedReplyCard({
   }, [barred]);
 
   useEffect(() => {
-    const g = pickGen;
+    mountedRef.current = true;
+    const timer = joinedTimer;
     return () => {
-      g.current += 1;
+      mountedRef.current = false;
+      if (timer.current) clearTimeout(timer.current);
     };
   }, []);
 
@@ -316,23 +381,56 @@ export function GroupedReplyCard({
       .map((it) => it.id),
   );
 
-  // Classify each item in this grouped card.
+  // Classify open, answerable replies in this grouped card.
   const openItems = useMemo(
-    () => capped.filter((it) => !it.resolved && !it.expired && !changedExternalRef.current.has(it.id) && askOpen(chatItems, it)),
+    () =>
+      capped.filter(
+        (it) =>
+          !it.resolved &&
+          !it.expired &&
+          it.choices.includes("once") &&
+          !changedExternalRef.current.has(it.id) &&
+          askOpen(chatItems, it),
+      ),
     [capped, chatItems],
   );
   const openSet = useMemo(() => new Set(openItems.map((it) => it.id)), [openItems]);
-  const editingStillOpen = editingId !== null && openSet.has(editingId);
 
-  // Clear inline editor if its item settled or closed.
+  // Hold Send for OPENED_HOLD_MS whenever a new reply joins an already-mounted open card so nobody sends it unread.
+  const openIdsKey = openItems.map((it) => it.id).join("\0");
+  useLayoutEffect(() => {
+    const currentIds = openIdsKey ? openIdsKey.split("\0") : [];
+    if (seenOpenIdsRef.current === null) {
+      seenOpenIdsRef.current = new Set(currentIds);
+      return;
+    }
+    let joined = false;
+    for (const id of currentIds) {
+      if (!seenOpenIdsRef.current.has(id)) {
+        seenOpenIdsRef.current.add(id);
+        joined = true;
+      }
+    }
+    if (joined) {
+      setJoinedHold(true);
+      if (joinedTimer.current) clearTimeout(joinedTimer.current);
+      joinedTimer.current = setTimeout(() => {
+        if (mountedRef.current) setJoinedHold(false);
+      }, OPENED_HOLD_MS);
+    }
+  }, [openIdsKey]);
+
+  // Clear inline editor ONLY when its item is resolved (if it expired or changed while editing, keep the draft open).
+  const editingItem = editingId !== null ? capped.find((it) => it.id === editingId) ?? null : null;
+  const editingResolved = Boolean(editingItem?.resolved);
   useEffect(() => {
-    if (editingId !== null && !editingStillOpen) {
+    if (editingId !== null && (editingItem === null || editingResolved)) {
       setEditingId(null);
     }
-  }, [editingId, editingStillOpen]);
+  }, [editingId, editingItem, editingResolved]);
 
   // Fixed 3-slot useWholeMessage calls (React Rules of Hooks) so every open reply is independently measured for 6-line clipping.
-  const canCut = !elsewhere && !batchSummary;
+  const canCut = !elsewhere && !batchRun;
   const shown0 = capped[0] && openSet.has(capped[0].id) ? shownMessage(messageOf(capped[0]) ?? "") : null;
   const shown1 = capped[1] && openSet.has(capped[1].id) ? shownMessage(messageOf(capped[1]) ?? "") : null;
   const shown2 = capped[2] && openSet.has(capped[2].id) ? shownMessage(messageOf(capped[2]) ?? "") : null;
@@ -345,11 +443,23 @@ export function GroupedReplyCard({
   const anyHidden = capped.some((it, idx) => openSet.has(it.id) && wholes[idx].hidden);
   const anyJustOpened = capped.some((it, idx) => openSet.has(it.id) && wholes[idx].justOpened);
   const anyHiddenNow = () => capped.some((it, idx) => openSet.has(it.id) && wholes[idx].hiddenNow());
+  const holdSend = anyJustOpened || joinedHold;
+
+  // Register any still-open follow-ups that belong below a settled summary (revised, refused, or late-arriving replies).
+  if (batchRun !== null) {
+    for (const it of capped) {
+      if (it.resolved || it.expired || !askOpen(chatItems, it)) continue;
+      const local = batchRun.local.get(it.id);
+      if (!local || local.kind === "refused" || (local.kind === "changed" && stampChanged(seenMapRef.current.get(it.id) ?? stampOf(it), it))) {
+        shownFollowupRef.current.add(it.id);
+      }
+    }
+  }
 
   const first = capped[0];
-  const isOpenCard = batchSummary === null && (openItems.length > 0 || busy !== null);
+  const isOpenCard = batchRun === null && (openItems.length > 0 || busy !== null || editingId !== null);
   const wasOpenRef = useRef(isOpenCard);
-  const landed = useLanded(!isOpenCard && batchSummary !== null);
+  const landed = useLanded(!isOpenCard && batchRun !== null);
 
   // Focus the grouped card when Needs you strip or ⌘J jumps to any open reply inside it.
   const focusReq = state.ui.focusAsk;
@@ -374,8 +484,15 @@ export function GroupedReplyCard({
     if (reviewingId || !hadFocus || !focusLost()) return;
 
     const hasActionableFollowup =
-      capped.some((it) => changedExternalRef.current.has(it.id) && !it.resolved && !it.expired && askOpen(chatItems, it)) ||
-      (batchSummary?.rows.some((r) => r.outcome.kind === "send_failed" || r.outcome.kind === "unknown") ?? false);
+      capped.some((it) => shownFollowupRef.current.has(it.id) && !it.resolved && !it.expired && askOpen(chatItems, it)) ||
+      (batchRun !== null &&
+        batchRun.ids.some((id) => {
+          const live = capped.find((it) => it.id === id);
+          const local = batchRun.local.get(id);
+          if (!local) return false;
+          const out = resolveLiveOutcome(bot, local, live);
+          return out.kind === "send_failed" || out.kind === "unknown";
+        }));
     if (hasActionableFollowup) {
       focusIfLost(summaryRef.current);
       return;
@@ -396,13 +513,11 @@ export function GroupedReplyCard({
       return;
     }
     focusIfLost(summaryRef.current);
-  }, [isOpenCard, batchSummary, capped, chatItems, onPage, reviewingId]);
+  }, [isOpenCard, batchRun, bot, capped, chatItems, onPage, reviewingId]);
 
   if (!first) return null;
 
-  const isLine = (openItems.length ? openItems : capped).every(
-    (it) => (it.how ?? it.command).includes("LINE"),
-  );
+  const isLine = (openItems.length ? openItems : capped).every((it) => (it.how ?? it.command).includes("LINE"));
   const sendLabel =
     openItems.length >= 3
       ? t("card.batch.sendMany", { n: openItems.length })
@@ -420,21 +535,21 @@ export function GroupedReplyCard({
   const safeMember = first.member ? shownMeta(first.member) : "";
   const subtitle = place ? place.line : [safeMember ? t("card.fromMember", { member: safeMember }) : "", shop].filter(Boolean).join(" · ");
 
-  // Standalone cards for any reply that changed externally (once the store holds the updated words) so the person can review its new words
-  // and see its settled line after deciding it.
-  const revisedFollowups = capped.filter((it) => shownFollowupRef.current.has(it.id));
+  // Standalone cards rendered below for any still-open revised, refused, or late-arriving replies (kept once shown so their settled line displays).
+  const followups = capped.filter((it) => shownFollowupRef.current.has(it.id) && editingId !== it.id);
 
   const settleBatch = async (choice: "once" | "deny") => {
     if (busy || elsewhere || editingId !== null) return;
     if (choice === "once") {
       if (anyHiddenNow()) {
-        for (let i = 0; i < capped.length; i += 1) {
+        // Open in reverse order so focus finishes on the first clipped reply rather than the last.
+        for (let i = capped.length - 1; i >= 0; i -= 1) {
           if (openSet.has(capped[i].id) && wholes[i].hiddenNow()) wholes[i].open();
         }
         setLiveMsg(t("card.readDone", { act: sendLabel }));
         return;
       }
-      if (anyJustOpened) return;
+      if (holdSend) return;
     }
     if (kept || openItems.length === 0) return;
 
@@ -455,6 +570,7 @@ export function GroupedReplyCard({
       stamp: seenMapRef.current.get(it.id) ?? stampOf(it),
       wasOpen: openSet.has(it.id),
       wasChangedExternal: changedExternalRef.current.has(it.id),
+      settledHere: editedHereRef.current.has(it.id),
     }));
 
     const mine = ++pickGen.current;
@@ -462,22 +578,21 @@ export function GroupedReplyCard({
     setBusy(choice);
     setErr(null);
 
-    const rows: SummaryRow[] = [];
+    const localMap = new Map<string, LocalOutcome>();
+    const recipients = new Map<string, string>();
+    const snapIds: string[] = [];
 
     try {
+      // Never abort the loop on unmount: leaving the page while "Still sending" must finish settling every pressed reply.
       for (const snap of snapshots) {
-        const safeRecipient = shownMeta(snap.item.recipient ?? "");
+        snapIds.push(snap.item.id);
+        recipients.set(snap.item.id, shownMeta(snap.item.recipient ?? ""));
         if (snap.wasChangedExternal) {
-          rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "changed" } });
+          localMap.set(snap.item.id, { kind: "changed" });
           continue;
         }
         if (!snap.wasOpen) {
-          rows.push({
-            id: snap.item.id,
-            requestId: snap.item.request_id,
-            recipient: safeRecipient,
-            outcome: closedOutcomeFor(bot, snap.item, editedHereRef.current.has(snap.item.id)),
-          });
+          localMap.set(snap.item.id, { kind: "pre_closed", settledHere: snap.settledHere });
           continue;
         }
 
@@ -488,55 +603,65 @@ export function GroupedReplyCard({
           barred: barredNow,
           seen: (live) => (stampChanged(snap.stamp, live) ? "changed" : null),
         });
-        if (pickGen.current !== mine) return;
 
         const live = getStore().getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === snap.item.id);
         if (settled.kind === "accepted") {
-          if (choice === "deny") {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "declined" } });
-          } else if (live?.sendFailed) {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "send_failed", reason: live.sendFailed } });
-          } else if (live?.delivery === "unknown") {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "unknown", words: t("card.sendUnknown") } });
-          } else {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "sent", at: live?.resolvedAt } });
-          }
+          localMap.set(snap.item.id, { kind: "accepted", choice });
         } else if (settled.kind === "elsewhere") {
           if (settled.code === "changed" || (live && !live.resolved && !live.expired && stampChanged(snap.stamp, live))) {
             changedExternalRef.current.add(snap.item.id);
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "changed" } });
+            localMap.set(snap.item.id, { kind: "changed" });
           } else if (settled.how === "decided") {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "elsewhere", why: settled.words } });
+            localMap.set(snap.item.id, {
+              kind: "elsewhere",
+              why: settled.words,
+              ...(settled.choice === "once" || settled.choice === "deny" ? { choice: settled.choice } : {}),
+            });
           } else if (live?.expired === "timeout" || settled.code === "expired") {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "expired" } });
+            localMap.set(snap.item.id, { kind: "expired" });
           } else {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "expired", why: settled.words } });
+            localMap.set(snap.item.id, { kind: "expired", why: settled.words });
           }
         } else if (settled.kind === "refused") {
           if (settled.why === "stale_view") {
             changedExternalRef.current.add(snap.item.id);
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "changed" } });
+            localMap.set(snap.item.id, { kind: "changed" });
           } else {
-            rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "refused", words: settled.words } });
+            localMap.set(snap.item.id, { kind: "refused", words: settled.words });
           }
         } else {
-          rows.push({ id: snap.item.id, requestId: snap.item.request_id, recipient: safeRecipient, outcome: { kind: "unknown", words: settled.words } });
+          localMap.set(snap.item.id, { kind: "unknown", words: settled.words });
         }
       }
 
-      if (pickGen.current !== mine) return;
-      const summary: BatchSummary = { choice, rows };
-      setBatchSummary(summary);
-      const sentCount = rows.filter((r) => r.outcome.kind === "sent").length;
-      const headline =
-        choice === "deny" && sentCount === 0
-          ? t("card.batch.noneDeclined")
-          : sentCount === rows.length
-            ? t("card.batch.allSent", { n: rows.length })
-            : t("card.batch.sentOf", { sent: sentCount, total: rows.length });
-      setLiveMsg(headline);
+      if (!mountedRef.current || pickGen.current !== mine) return;
+
+      // If every attempted open reply was refused (still open in the store), keep the card open with an error
+      // so the person can try again instead of losing all buttons.
+      const attemptedOpen = snapshots.filter((s) => s.wasOpen);
+      const anyProgress = attemptedOpen.some((s) => {
+        const out = localMap.get(s.item.id);
+        return out !== undefined && out.kind !== "refused";
+      });
+      if (!anyProgress) {
+        const firstRefused = attemptedOpen
+          .map((s) => localMap.get(s.item.id))
+          .find((o): o is Extract<LocalOutcome, { kind: "refused" }> => o?.kind === "refused");
+        answeredHereRef.current = false;
+        setErr(firstRefused?.words ?? t("card.notTaken"));
+        return;
+      }
+
+      const run: BatchRun = { choice, ids: snapIds, recipients, local: localMap };
+      setBatchRun(run);
+      const latestItems = getStore().getState().chats[bot]?.items ?? [];
+      const liveOutcomes = snapIds.map((id) => {
+        const live = latestItems.find((i): i is ApprovalItem => i.kind === "approval" && i.id === id);
+        return resolveLiveOutcome(bot, localMap.get(id)!, live);
+      });
+      setLiveMsg(summaryHeadline(choice, liveOutcomes));
     } finally {
-      if (pickGen.current === mine) setBusy(null);
+      if (mountedRef.current && pickGen.current === mine) setBusy(null);
     }
   };
 
@@ -575,26 +700,24 @@ export function GroupedReplyCard({
     </span>
   );
 
-  // Settled or externally-ended summary view.
+  // Settled or externally-ended summary view (re-derived from live store items on every render).
   if (!isOpenCard) {
-    const summaryRows: readonly SummaryRow[] =
-      batchSummary?.rows ??
-      capped.map((it) => ({
-        id: it.id,
-        requestId: it.request_id,
-        recipient: shownMeta(it.recipient ?? ""),
-        outcome: changedExternalRef.current.has(it.id)
-          ? { kind: "changed" }
-          : closedOutcomeFor(bot, it, editedHereRef.current.has(it.id)),
-      }));
-    const sentCount = summaryRows.filter((r) => r.outcome.kind === "sent").length;
-    const allDeclined = summaryRows.every((r) => r.outcome.kind === "declined");
-    const headline =
-      (batchSummary?.choice === "deny" && sentCount === 0) || allDeclined
-        ? t("card.batch.noneDeclined")
-        : sentCount === summaryRows.length
-          ? t("card.batch.allSent", { n: summaryRows.length })
-          : t("card.batch.sentOf", { sent: sentCount, total: summaryRows.length });
+    const summaryEntries = batchRun
+      ? batchRun.ids.map((id) => {
+          const live = capped.find((it) => it.id === id);
+          const recipient = live ? shownMeta(live.recipient ?? "") : batchRun.recipients.get(id) ?? "";
+          const outcome = resolveLiveOutcome(bot, batchRun.local.get(id)!, live);
+          return { id, live, recipient, outcome };
+        })
+      : capped.map((it) => ({
+          id: it.id,
+          live: it,
+          recipient: shownMeta(it.recipient ?? ""),
+          outcome: changedExternalRef.current.has(it.id)
+            ? ({ kind: "changed" } as const)
+            : closedOutcomeFor(bot, it, editedHereRef.current.has(it.id)),
+        }));
+    const headline = summaryHeadline(batchRun?.choice ?? null, summaryEntries.map((r) => r.outcome));
 
     return (
       <>
@@ -608,8 +731,7 @@ export function GroupedReplyCard({
         >
           <div className="card-title">{headline}</div>
           <ul className="card-batch-summary-rows">
-            {summaryRows.map((row) => {
-              const live = capped.find((it) => it.id === row.id);
+            {summaryEntries.map((row) => {
               const out = outcomeText(row.outcome);
               return (
                 <li key={row.id} className={`card-batch-summary-row ${out.tone}`} data-testid="card-batch-summary-row">
@@ -620,10 +742,10 @@ export function GroupedReplyCard({
                     {clipMiddle(row.recipient)}
                   </span>
                   <span className="card-batch-status">{out.text}</span>
-                  {row.outcome.kind === "send_failed" && live && <CopyRowButton item={live} />}
-                  {row.outcome.kind === "unknown" && live && <CheckRowButton bot={bot} item={live} />}
-                  {row.outcome.kind === "expired" && live?.expired === "timeout" && live.askAgain && !elsewhere && (
-                    <AskAgain bot={bot} item={live} />
+                  {row.outcome.kind === "send_failed" && row.live && <CopyRowButton item={row.live} />}
+                  {row.outcome.kind === "unknown" && row.live && <CheckRowButton bot={bot} item={row.live} />}
+                  {row.outcome.kind === "expired" && row.live?.expired === "timeout" && row.live.askAgain && !elsewhere && (
+                    <AskAgain bot={bot} item={row.live} />
                   )}
                 </li>
               );
@@ -635,8 +757,8 @@ export function GroupedReplyCard({
             </div>
           )}
         </div>
-        {revisedFollowups.map((it) => (
-          <div key={`revised-${it.id}`} className="card-batch-followup" data-testid="card-batch-revised-followup">
+        {followups.map((it) => (
+          <div key={`followup-${it.id}`} className="card-batch-followup" data-testid="card-batch-revised-followup">
             <Cards bot={bot} item={it} place={place} />
           </div>
         ))}
@@ -712,13 +834,13 @@ export function GroupedReplyCard({
             const how = shownMeta(it.how ?? "");
             const isUncertain = uncertainIds.has(it.id);
 
-            if (!isOpen) {
+            if (!isOpen && !isEditing) {
               const closed = isChanged
-                ? { kind: "changed" as const }
+                ? ({ kind: "changed" } as const)
                 : closedOutcomeFor(bot, it, editedHereRef.current.has(it.id));
               const out = outcomeText(closed);
               return (
-                <div key={it.id} className="card-batch-item" data-testid="card-batch-item">
+                <div key={it.id} className="card-batch-item" data-testid="card-batch-item" {...(idx > 0 ? { "data-row": it.id } : {})}>
                   <div className={`card-batch-item-closed ${out.tone}`}>
                     <span className="card-batch-ic" aria-hidden="true">
                       {out.icon}
@@ -740,8 +862,12 @@ export function GroupedReplyCard({
                   <span className="card-batch-recipient" title={safeRecipient} data-testid="card-batch-recipient">
                     {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
                   </span>
-                  {canChange(it, place?.access) && !elsewhere && !kept && !isUncertain && !isEditing && (
+                  {isOpen && canChange(it, place?.access) && !elsewhere && !kept && !isUncertain && !isEditing && (
                     <button
+                      ref={(el) => {
+                        if (el) changeBtnRefs.current.set(it.id, el);
+                        else changeBtnRefs.current.delete(it.id);
+                      }}
                       type="button"
                       className="card-btn soft card-batch-change"
                       disabled={!!busy || editingId !== null}
@@ -758,18 +884,29 @@ export function GroupedReplyCard({
                   )}
                 </div>
                 {isEditing ? (
-                  <ChangeEditor
-                    bot={bot}
-                    item={it}
-                    draft={draft}
-                    setDraft={setDraft}
-                    access={place?.access}
-                    barredNow={barredNow}
-                    onClose={() => {
-                      editedHereRef.current.delete(it.id);
-                      setEditingId(null);
-                    }}
-                  />
+                  <>
+                    {!isOpen && (
+                      <div className="card-note" data-testid="card-batch-edit-ended">
+                        {isChanged ? t("card.batch.skippedChanged") : outcomeText(closedOutcomeFor(bot, it, false)).text}
+                      </div>
+                    )}
+                    <ChangeEditor
+                      bot={bot}
+                      item={it}
+                      draft={draft}
+                      setDraft={setDraft}
+                      ended={!isOpen}
+                      access={place?.access}
+                      barredNow={barredNow}
+                      onClose={() => {
+                        editedHereRef.current.delete(it.id);
+                        setEditingId(null);
+                        requestAnimationFrame(() => {
+                          (changeBtnRefs.current.get(it.id) ?? cardRef.current)?.focus();
+                        });
+                      }}
+                    />
+                  </>
                 ) : (
                   msg && (
                     <>
@@ -789,7 +926,7 @@ export function GroupedReplyCard({
         </div>
 
         <div className="card-acts team">
-          {!elsewhere && (
+          {!elsewhere && openItems.length > 0 && (
             <>
               <button
                 type="button"
@@ -798,7 +935,7 @@ export function GroupedReplyCard({
                 data-testid="card-batch-send"
                 disabled={!sendingYes && (sendingNo || editingId !== null || (!anyHidden && (kept || allUncertain)))}
                 aria-busy={sendingYes || undefined}
-                aria-disabled={sendingYes || (anyJustOpened && !anyHidden) || undefined}
+                aria-disabled={sendingYes || (holdSend && !anyHidden) || undefined}
                 aria-expanded={anyHidden ? false : undefined}
                 onClick={() => void settleBatch("once")}
               >
@@ -845,8 +982,8 @@ export function GroupedReplyCard({
           {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
         </div>
       </div>
-      {revisedFollowups.map((it) => (
-        <div key={`revised-${it.id}`} className="card-batch-followup" data-testid="card-batch-revised-followup">
+      {followups.map((it) => (
+        <div key={`followup-${it.id}`} className="card-batch-followup" data-testid="card-batch-revised-followup">
           <Cards bot={bot} item={it} place={place} />
         </div>
       ))}

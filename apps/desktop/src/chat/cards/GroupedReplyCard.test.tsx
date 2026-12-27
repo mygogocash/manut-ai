@@ -308,14 +308,18 @@ describe("GroupedReplyCard", () => {
       answers.push([id, choice]);
       store().dispatch({ type: "approval.resolved", bot: BOT, request_id: id, choice, resolvedAt: AT, delivery: "sent" });
       if (id === "r1") {
-        // Re-emit r2 with a different recipient at the same revision 1.
-        store().dispatch({ type: "event", now: AT, ev: replyEv("r2", "Khun Different", "Reply two.") as never });
+        // Re-emit r2 (Connected shape without revision/words) with a different recipient mid-batch.
+        store().dispatch({
+          type: "event",
+          now: AT,
+          ev: replyEv("r2", "Khun Different", "Reply two.", { revision: undefined, words: undefined, copy_text: "Reply two." }) as never,
+        });
       }
       return { ok: true };
     });
     showBatch([
-      replyEv("r1", "Khun Anong", "Reply one."),
-      replyEv("r2", "Khun Beam", "Reply two."),
+      replyEv("r1", "Khun Anong", "Reply one.", { revision: undefined, words: undefined, copy_text: "Reply one." }),
+      replyEv("r2", "Khun Beam", "Reply two.", { revision: undefined, words: undefined, copy_text: "Reply two." }),
     ]);
     await press(byId("card-batch-send"));
     expect(answers).toEqual([["r1", "once"]]);
@@ -473,5 +477,171 @@ describe("GroupedReplyCard", () => {
     ]);
     await press(byId("card-batch-send"));
     expect(answers).toEqual([]);
+  });
+
+  it("finishes settling remaining replies when unmounted mid-batch (leaving is safe)", async () => {
+    let finishFirst!: () => void;
+    const firstPending = new Promise<void>((res) => (finishFirst = res));
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async (id, choice) => {
+      answers.push([id, choice]);
+      if (id === "r1") await firstPending;
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: id, choice, resolvedAt: AT, delivery: "sent" });
+      return { ok: true };
+    });
+
+    showBatch([
+      replyEv("r1", "Khun Anong", "One."),
+      replyEv("r2", "Khun Beam", "Two."),
+      replyEv("r3", "Khun Mali", "Three."),
+    ]);
+    const clicking = press(byId("card-batch-send"));
+    // Unmount while r1 is still in flight (simulates leaving the chat).
+    act(() => root.unmount());
+    finishFirst();
+    await clicking;
+    expect(answers).toEqual([
+      ["r1", "once"],
+      ["r2", "once"],
+      ["r3", "once"],
+    ]);
+    // Re-create root for afterEach cleanup.
+    root = createRoot(host);
+  });
+
+  it("keeps the card open with buttons when every reply is refused, and draws any still-open refused or late-arriving reply below when some settle", async () => {
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async () => ({ ok: false }));
+    showBatch([
+      replyEv("r1", "Khun Anong", "One."),
+      replyEv("r2", "Khun Beam", "Two."),
+    ]);
+    await press(byId("card-batch-send"));
+    // Nothing settled: card stays open with its buttons and error instead of stranding the user on "0 of 2 sent".
+    expect(byId("card-grouped-reply")).not.toBeNull();
+    expect(byId("card-batch-send")).not.toBeNull();
+    expect(byId("card-batch-summary")).toBeNull();
+
+    // Now r1 succeeds while r2 is refused (still open) AND r3 arrives mid-send: both r2 and r3 render as standalone cards below.
+    let resolveR1!: () => void;
+    const waitR1 = new Promise<void>((res) => (resolveR1 = res));
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async (id, choice) => {
+      answers.push([id, choice]);
+      if (id === "r1") {
+        await waitR1;
+        store().dispatch({ type: "approval.resolved", bot: BOT, request_id: "r1", choice, resolvedAt: AT, delivery: "sent" });
+        return { ok: true };
+      }
+      return { ok: false };
+    });
+    act(() => root.render(<LiveGroup ids={["r1", "r2", "r3"]} />));
+    const click2 = press(byId("card-batch-send"));
+    tell(replyEv("r3", "Khun Mali", "Late third reply."));
+    resolveR1();
+    await click2;
+    expect(byId("card-batch-summary")!.textContent).toContain("1 of 2 sent");
+    const standaloneTexts = all('[data-testid="card-approval"]').map((el) => el.textContent ?? "");
+    expect(standaloneTexts.some((t) => t.includes("Two."))).toBe(true);
+    expect(standaloneTexts.some((t) => t.includes("Late third reply."))).toBe(true);
+  });
+
+  it("holds Send for 700ms when a third reply joins an open batch in chat so it cannot be sent unread", async () => {
+    showBatch([
+      replyEv("r1", "Khun Anong", "One."),
+      replyEv("r2", "Khun Beam", "Two."),
+    ]);
+    act(() => root.render(<LiveGroup ids={["r1", "r2", "r3"]} />));
+    tell(replyEv("r3", "Khun Mali", "Third just arrived."));
+
+    expect(byId("card-batch-send")!.textContent).toBe("Send 3 replies");
+    expect(byId("card-batch-send")!.getAttribute("aria-disabled")).toBe("true");
+    await press(byId("card-batch-send"));
+    expect(answers).toEqual([]);
+
+    await pass(OPENED_HOLD_MS);
+    await press(byId("card-batch-send"));
+    expect(answers).toEqual([
+      ["r1", "once"],
+      ["r2", "once"],
+      ["r3", "once"],
+    ]);
+  });
+
+  it("marks an external revision changed even while Change is open, preserves draft on expiry, and restores focus on Cancel", async () => {
+    showBatch([
+      replyEv("r1", "Khun Anong", "Original one."),
+      replyEv("r2", "Khun Beam", "Reply two."),
+    ]);
+
+    await press(all<HTMLButtonElement>('[data-testid="card-batch-change"]')[0]);
+    const textarea = byId<HTMLTextAreaElement>("card-change-words")!;
+    act(() => {
+      textarea.value = "My unsent edit";
+    });
+    // External revision arrives while Change is open.
+    act(() =>
+      store().dispatch({
+        type: "approval.revised",
+        bot: BOT,
+        request_id: "r1",
+        revision: 2,
+        words: "Remote revision two.",
+        command: 'Send on LINE: “Remote revision two.”',
+      }),
+    );
+    // Editor stays mounted with the draft until the person cancels.
+    expect(byId("card-change-form")).not.toBeNull();
+    await press(byId("card-change-cancel"));
+    // r1 is marked changed and excluded from Send; r2 alone is sent.
+    expect(byId("card-grouped-reply")!.textContent).toContain("Changed since you saw it · Not sent");
+    await press(byId("card-batch-send"));
+    expect(answers).toEqual([["r2", "once"]]);
+  });
+
+  it("shows Approved (never Sent) before confirmed delivery and updates live when a late sendFailed arrives", async () => {
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async (id, choice) => {
+      answers.push([id, choice]);
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: id, choice, resolvedAt: AT });
+      return { ok: true };
+    });
+    showBatch([
+      replyEv("r1", "Khun Anong", "One."),
+      replyEv("r2", "Khun Beam", "Two."),
+    ]);
+    await press(byId("card-batch-send"));
+    const summary = byId("card-batch-summary")!;
+    expect(summary.textContent).toContain("Approved");
+    expect(summary.textContent).not.toContain("All 2 sent");
+
+    // Late provider refusal arrives for r2 while r1 confirms sent.
+    act(() => {
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once", resolvedAt: AT, delivery: "sent" });
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: "r2", choice: "once", resolvedAt: AT, sendFailed: "Didn't send. LINE refused it." });
+    });
+    expect(byId("card-batch-summary")!.textContent).toContain("1 of 2 sent");
+    expect(byId("card-batch-summary")!.textContent).toContain("LINE refused it");
+    expect(byId("card-copy-text")).not.toBeNull();
+  });
+
+  it("reads phone declines honestly without 'Not sent again', counts phone-sent replies, and focuses the first clipped reply on Read it all", async () => {
+    const long1 = "First long reply exceeding six lines.";
+    const long2 = "Second long reply exceeding six lines.";
+    heightsByText.set(long1, 400);
+    heightsByText.set(long2, 400);
+    showBatch([
+      replyEv("r1", "Khun Anong", long1),
+      replyEv("r2", "Khun Beam", long2),
+    ]);
+    await press(byId("card-batch-send"));
+    // Focus lands on the FIRST clipped reply, not the last.
+    expect(document.activeElement?.textContent).toBe(long1);
+
+    // Phone answers r1 (sent) and declines r2: summary counts 1 of 2 sent and r2 does NOT say "Not sent again".
+    act(() => {
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once", resolvedAt: AT, via: "phone", delivery: "sent" });
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: "r2", choice: "deny", resolvedAt: AT, via: "phone" });
+    });
+    const summary = byId("card-batch-summary")!;
+    expect(summary.textContent).toContain("1 of 2 sent");
+    expect(summary.textContent).toContain("Answered on your phone · Not approved");
+    expect(summary.textContent).not.toContain("Not approved · Not sent again");
   });
 });
