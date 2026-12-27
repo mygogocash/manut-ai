@@ -340,20 +340,16 @@ export class LocalChatStore {
 
   private enqueue<T>(chatId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.writeTailByChat.get(chatId) ?? Promise.resolve();
-    const next = prev.catch(() => undefined).then(fn);
-    const settled = next.catch(() => undefined);
-    this.writeTailByChat.set(chatId, settled);
-    void settled.finally(() => {
+    let settled!: Promise<void>;
+    const clear = () => {
       if (this.writeTailByChat.get(chatId) === settled) {
         this.writeTailByChat.delete(chatId);
       }
-    });
+    };
+    const next = prev.catch(() => undefined).then(fn);
+    settled = next.then(clear, clear);
+    this.writeTailByChat.set(chatId, settled);
     return next;
-  }
-
-  private async flushChat(chatId: string): Promise<void> {
-    const pending = this.writeTailByChat.get(chatId);
-    if (pending) await pending;
   }
 
   /** Appends an unpersisted ephemeral row (scripted demo turns, SampleBuddy, or non-keychain OS fallback). */
@@ -483,7 +479,8 @@ export class LocalChatStore {
   }
 
   async open(chatId: string, running: boolean): Promise<LocalOpenPage> {
-    await this.flushChat(chatId);
+    const pending = this.writeTailByChat.get(chatId);
+    if (pending) await pending;
     const b = this.bridge();
     if (!b) {
       setLocalChatStorageStatus("unavailable");
@@ -527,7 +524,8 @@ export class LocalChatStore {
   }
 
   async older(chatId: string, beforeCursor: string): Promise<{ messages: Msg[]; older: string | null }> {
-    await this.flushChat(chatId);
+    const pending = this.writeTailByChat.get(chatId);
+    if (pending) await pending;
     const b = this.bridge();
     const beforeSeq = Number(beforeCursor);
     if (!b || !Number.isSafeInteger(beforeSeq) || beforeSeq < 2) {
@@ -569,7 +567,8 @@ export class LocalChatStore {
    *  any message can reach a model, omits both the user prompt and paired answer of an omitted turn, and fails closed
    *  on unreadable logs, unanswered user turns, and failed/refused answers. */
   async beforeLines(chatId: string, currentText: string, currentEntryId?: string): Promise<BuddyLine[]> {
-    await this.flushChat(chatId);
+    const pending = this.writeTailByChat.get(chatId);
+    if (pending) await pending;
     const omitted = new Set<string>(this.omittedByChat.get(chatId) ?? []);
     const b = this.bridge();
     let rows: ContextRow[] | null = null;

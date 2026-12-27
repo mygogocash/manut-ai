@@ -1602,7 +1602,12 @@ export class MockHost {
     this.ev(key, "turn.start");
   }
 
-  private startTurn(key: string, text: string, shop: string = this.shop, persisted?: { persisted: boolean; model?: HistoryModel; userEntryId?: string }): void {
+  private startTurn(
+    key: string,
+    text: string,
+    shop: string = this.shop,
+    persisted?: { persisted: boolean; model?: HistoryModel; userEntryId?: string; prior?: BuddyLine[] },
+  ): void {
     const [bot, session] = splitKey(key);
     this.beginTurn(key, text);
     const demo = DEMO_COMMANDS.find((c) => text === c || text.startsWith(`${c} `));
@@ -1647,7 +1652,7 @@ export class MockHost {
     key: string,
     text: string,
     shop: string,
-    local?: { persisted: boolean; model?: HistoryModel; userEntryId?: string },
+    local?: { persisted: boolean; model?: HistoryModel; userEntryId?: string; prior?: BuddyLine[] },
   ): void {
     const turn = this.turns[key];
     turn.agent = true;
@@ -1723,7 +1728,7 @@ export class MockHost {
     const characterKey = activeChar ? `${activeChar.id}:${activeChar.updatedAt}` : "";
     const knownMcp = this.mind.knownMcpServers?.() ?? [];
     const disallowedMcp = disallowedMcpServersFor(activeChar, knownMcp);
-    void this.before(key, text, local?.userEntryId).then((prior) => {
+    const dispatch = (prior: BuddyLine[]) => {
       if (!live()) return;
       this.mind.send(
         {
@@ -1737,7 +1742,9 @@ export class MockHost {
         },
         out,
       );
-    });
+    };
+    if (local?.prior !== undefined) dispatch(local.prior);
+    else void this.before(key, text, local?.userEntryId).then(dispatch);
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */
@@ -2119,8 +2126,15 @@ export class MockHost {
           const session = p.session!;
           this.soon(() => this.broadcast({ event: "session.title", bot: b.name, session, title }));
         }
-        if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop: this.shop, local: localMeta });
-        else this.startTurn(key, text, this.shop, localMeta);
+        if (this.turns[key]) {
+          (this.queues[key] ??= []).push({ text, shop: this.shop, local: localMeta });
+        } else if (isDemo) {
+          this.startTurn(key, text, this.shop, localMeta);
+        } else {
+          const prior = await this.before(key, text, localMeta.userEntryId);
+          if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop: this.shop, local: localMeta });
+          else this.startTurn(key, text, this.shop, { ...localMeta, prior });
+        }
         return { input_id };
       }
       if (p.session !== undefined) {
