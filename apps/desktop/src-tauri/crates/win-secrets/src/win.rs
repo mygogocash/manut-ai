@@ -41,8 +41,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_FLAG_WRITE_THROUGH, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, FindClose, FindFirstFileW,
-    FindNextFileW, FlushFileBuffers, GetFileAttributesW, GetFileInformationByHandle, GetFileSizeEx,
-    INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    FindNextFileW, FlushFileBuffers, GetDriveTypeW, GetFileAttributesW, GetFileInformationByHandle,
+    GetFileSizeEx, INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
     MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_ALWAYS, OPEN_EXISTING,
     READ_CONTROL, ReadFile, SetFileInformationByHandle, UnlockFileEx, WIN32_FIND_DATAW, WRITE_DAC,
     WriteFile,
@@ -614,6 +614,52 @@ fn validate_store_path(dir: &Path) -> Result<PathBuf, StoreError> {
     Ok(normalized)
 }
 
+/// Win32 `GetDriveTypeW` return codes (`winbase.h`).
+const DRIVE_UNKNOWN: u32 = 0;
+const DRIVE_NO_ROOT_DIR: u32 = 1;
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_REMOTE: u32 = 4;
+const DRIVE_CDROM: u32 = 5;
+const DRIVE_RAMDISK: u32 = 6;
+
+/// Fail-closed drive-type allowlist: permits local writable volumes and refuses
+/// mapped network shares (`DRIVE_REMOTE`), unmounted/invalid roots, CD-ROMs,
+/// and unknown drive types.
+fn is_allowed_local_drive_type(drive_type: u32) -> bool {
+    match drive_type {
+        DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_RAMDISK => true,
+        DRIVE_UNKNOWN | DRIVE_NO_ROOT_DIR | DRIVE_REMOTE | DRIVE_CDROM => false,
+        _ => false,
+    }
+}
+
+fn drive_root_wide(dir: &Path) -> Result<Vec<u16>, StoreError> {
+    let Some(Component::Prefix(prefix)) = dir.components().next() else {
+        return Err(StoreError::InvalidFolder);
+    };
+    let letter = match prefix.kind() {
+        Prefix::Disk(d) | Prefix::VerbatimDisk(d) => d as char,
+        _ => return Err(StoreError::InvalidFolder),
+    };
+    if !letter.is_ascii_alphabetic() {
+        return Err(StoreError::InvalidFolder);
+    }
+    Ok(vec![letter as u16, b':' as u16, b'\\' as u16, 0])
+}
+
+/// Refuses mapped network drives (`DRIVE_REMOTE`) and unmounted or unknown
+/// drive roots before opening or modifying any folder or file.
+fn reject_remote_or_unknown_drive(dir: &Path) -> Result<(), StoreError> {
+    let root = drive_root_wide(dir)?;
+    // SAFETY: `root` is a NUL-terminated UTF-16 drive root (`X:\`).
+    let drive_type = unsafe { GetDriveTypeW(root.as_ptr()) };
+    if !is_allowed_local_drive_type(drive_type) {
+        return Err(StoreError::InvalidFolder);
+    }
+    Ok(())
+}
+
 /// Refuses any existing non-root ancestor directory that is a reparse point
 /// (NTFS junction or symbolic link), failing closed if ancestor attributes
 /// cannot be queried for any reason other than missing path.
@@ -806,6 +852,7 @@ fn tighten_dir_dacl(
 /// and `SYSTEM`.
 pub(crate) fn ensure_store_dir(raw_dir: &Path) -> Result<PathBuf, StoreError> {
     let dir = validate_store_path(raw_dir)?;
+    reject_remote_or_unknown_drive(&dir)?;
     reject_reparse_ancestors(&dir)?;
     let sids = ProcessSids::query()?;
 
@@ -839,6 +886,7 @@ fn verify_store_dir_if_present(
     raw_dir: &Path,
 ) -> Result<Option<(PathBuf, ProcessSids)>, StoreError> {
     let dir = validate_store_path(raw_dir)?;
+    reject_remote_or_unknown_drive(&dir)?;
     reject_reparse_ancestors(&dir)?;
     let sids = ProcessSids::query()?;
     match open_existing_dir_no_follow(&dir, READ_CONTROL | FILE_LIST_DIRECTORY)? {
@@ -1267,9 +1315,122 @@ fn read_bounded_handle(handle: HANDLE, expected_size: usize) -> Result<Vec<u8>, 
     Ok(out)
 }
 
+/// Verifies that an already-open account file handle is a single-link regular
+/// non-reparse-point file owned by us with a strict protected `[user, SYSTEM]`
+/// DACL, failing closed if another local user had access to tamper or replay it.
+fn verify_strict_account_file_handle(
+    handle: HANDLE,
+    sids: &ProcessSids,
+) -> Result<BY_HANDLE_FILE_INFORMATION, StoreError> {
+    let info = verify_regular_file_handle(handle)?;
+    let audit = inspect_handle_security(handle, sids)?;
+    if !audit.owner_is_ours || !audit.dacl_is_strict {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(info)
+}
+
+/// Tightens an existing user-owned target account file's DACL in-place while
+/// verifying its file identity and single-link regular-file status.
+fn tighten_target_file_dacl(
+    target_wide: &[u16],
+    expected_id: (u32, u32, u32),
+    sids: &ProcessSids,
+    strict_acl: &StrictAcl,
+) -> Result<(), StoreError> {
+    let raw = unsafe {
+        CreateFileW(
+            target_wide.as_ptr(),
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    let handle = WinHandle::from_raw(raw).ok_or(StoreError::PermissionDenied)?;
+    let info = verify_regular_file_handle(handle.raw())?;
+    let current_id = (
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    );
+    if current_id != expected_id {
+        return Err(StoreError::InvalidFolder);
+    }
+
+    let status = unsafe {
+        SetSecurityInfo(
+            handle.raw(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            strict_acl.as_ptr(),
+            ptr::null(),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(StoreError::PermissionDenied);
+    }
+
+    let recheck = inspect_handle_security(handle.raw(), sids)?;
+    if !recheck.owner_is_ours || !recheck.dacl_is_strict {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(())
+}
+
+/// Inspects an existing write target without following reparse points under the
+/// write lock: refuses junctions, symlinks, directories, hardlinks
+/// (`nNumberOfLinks != 1`), and foreign owners, and tightens a weakened DACL on
+/// our own target file before atomic replacement.
+fn verify_or_tighten_existing_write_target(
+    target_wide: &[u16],
+    sids: &ProcessSids,
+    strict_acl: &StrictAcl,
+) -> Result<(), StoreError> {
+    let raw = unsafe {
+        CreateFileW(
+            target_wide.as_ptr(),
+            FILE_READ_ATTRIBUTES | READ_CONTROL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    let Some(handle) = WinHandle::from_raw(raw) else {
+        let err = unsafe { GetLastError() };
+        return match err {
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
+            ERROR_ACCESS_DENIED => Err(StoreError::PermissionDenied),
+            _ => Err(StoreError::Io),
+        };
+    };
+
+    let info = verify_regular_file_handle(handle.raw())?;
+    let audit = inspect_handle_security(handle.raw(), sids)?;
+    if !audit.owner_is_ours {
+        return Err(StoreError::PermissionDenied);
+    }
+    if !audit.dacl_is_strict {
+        let id = (
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        );
+        drop(handle);
+        tighten_target_file_dacl(target_wide, id, sids, strict_acl)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn kept(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
     let file_name = account_file_name(account)?;
-    let Some((dir, _sids)) = verify_store_dir_if_present(raw_dir)? else {
+    let Some((dir, sids)) = verify_store_dir_if_present(raw_dir)? else {
         return Ok(false);
     };
     let target = dir.join(file_name);
@@ -1277,13 +1438,13 @@ pub(crate) fn kept(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
 
     // Open metadata-only without following reparse points and without reading bytes.
     // `FILE_FLAG_BACKUP_SEMANTICS` allows opening a directory or junction at `target`
-    // so `verify_regular_file_handle` refuses it with `StoreError::InvalidFolder`.
+    // so `verify_strict_account_file_handle` refuses it cleanly.
     let mut handle = None;
     for attempt in 0..=READ_OPEN_RETRIES {
         let raw = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                FILE_READ_ATTRIBUTES,
+                FILE_READ_ATTRIBUTES | READ_CONTROL,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -1307,13 +1468,13 @@ pub(crate) fn kept(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
     }
     let handle = handle.ok_or(StoreError::Io)?;
 
-    verify_regular_file_handle(handle.raw())?;
+    verify_strict_account_file_handle(handle.raw(), &sids)?;
     Ok(true)
 }
 
 pub(crate) fn read(raw_dir: &Path, account: &str) -> Result<Option<Zeroizing<String>>, StoreError> {
     let file_name = account_file_name(account)?;
-    let Some((dir, _sids)) = verify_store_dir_if_present(raw_dir)? else {
+    let Some((dir, sids)) = verify_store_dir_if_present(raw_dir)? else {
         return Ok(None);
     };
     let target = dir.join(file_name);
@@ -1323,11 +1484,11 @@ pub(crate) fn read(raw_dir: &Path, account: &str) -> Result<Option<Zeroizing<Str
     for attempt in 0..=READ_OPEN_RETRIES {
         // SAFETY: `wide` is NUL-terminated UTF-16; `FILE_FLAG_BACKUP_SEMANTICS`
         // plus `FILE_FLAG_OPEN_REPARSE_POINT` opens a junction/directory handle
-        // directly so `verify_regular_file_handle` refuses it as `InvalidFolder`.
+        // directly so `verify_strict_account_file_handle` refuses it cleanly.
         let raw = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                GENERIC_READ,
+                GENERIC_READ | READ_CONTROL,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -1351,7 +1512,7 @@ pub(crate) fn read(raw_dir: &Path, account: &str) -> Result<Option<Zeroizing<Str
     }
     let handle = handle.ok_or(StoreError::Io)?;
 
-    verify_regular_file_handle(handle.raw())?;
+    verify_strict_account_file_handle(handle.raw(), &sids)?;
 
     // Check file size BEFORE allocating or reading the whole file.
     let mut file_size: i64 = 0;
@@ -1403,10 +1564,17 @@ fn write_inner(
     // leftover from an interrupted earlier write.
     cleanup_leftover_temps(&dir);
 
+    let file_acl = StrictAcl::build(&sids, NO_INHERITANCE)?;
+    let target_path = dir.join(file_name);
+    let target_wide = to_wide(&target_path)?;
+
+    // Reject a hardlinked, junction/symlink, or foreign-owned target before
+    // creating any temp file, and tighten a weakened user-owned target DACL.
+    verify_or_tighten_existing_write_target(&target_wide, &sids, &file_acl)?;
+
     let ciphertext = dpapi_seal(account, value)?;
     let envelope = encode_envelope(&ciphertext)?;
 
-    let file_acl = StrictAcl::build(&sids, NO_INHERITANCE)?;
     let mut sd = ProtectedSd::new(&file_acl)?;
     let sa = sd.as_security_attributes();
 
@@ -1485,19 +1653,13 @@ fn write_inner(
         return Ok(());
     }
 
-    let target_path = dir.join(file_name);
-    let target_wide = to_wide(&target_path)?;
-
     let mut swap_err = StoreError::Io;
     for attempt in 0..=SWAP_RETRIES {
-        let attrs = unsafe { GetFileAttributesW(target_wide.as_ptr()) };
-        if attrs != INVALID_FILE_ATTRIBUTES
-            && (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0
-        {
+        if let Err(err) = verify_or_tighten_existing_write_target(&target_wide, &sids, &file_acl) {
             unsafe {
                 DeleteFileW(tmp_wide.as_ptr());
             }
-            return Err(StoreError::InvalidFolder);
+            return Err(err);
         }
 
         // SAFETY: both paths reside in `dir` on the same volume; omitting
@@ -1548,7 +1710,7 @@ pub(crate) fn clear(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
     let raw = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            DELETE | FILE_READ_ATTRIBUTES,
+            DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             ptr::null(),
             OPEN_EXISTING,
@@ -1566,6 +1728,10 @@ pub(crate) fn clear(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
     };
 
     verify_regular_file_handle(handle.raw())?;
+    let audit = inspect_handle_security(handle.raw(), &sids)?;
+    if !audit.owner_is_ours {
+        return Err(StoreError::PermissionDenied);
+    }
 
     let disp = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: marks the verified handle itself for deletion (zero TOCTOU).
@@ -1656,5 +1822,22 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drive_type_classifier_accepts_only_local_drives() {
+        assert!(is_allowed_local_drive_type(DRIVE_FIXED));
+        assert!(is_allowed_local_drive_type(DRIVE_REMOVABLE));
+        assert!(is_allowed_local_drive_type(DRIVE_RAMDISK));
+
+        assert!(!is_allowed_local_drive_type(DRIVE_REMOTE));
+        assert!(!is_allowed_local_drive_type(DRIVE_UNKNOWN));
+        assert!(!is_allowed_local_drive_type(DRIVE_NO_ROOT_DIR));
+        assert!(!is_allowed_local_drive_type(DRIVE_CDROM));
+        assert!(!is_allowed_local_drive_type(99));
+
+        // The runner's local temp directory resides on a local drive.
+        let temp = validate_store_path(&std::env::temp_dir()).expect("valid temp path");
+        assert_eq!(reject_remote_or_unknown_drive(&temp), Ok(()));
     }
 }

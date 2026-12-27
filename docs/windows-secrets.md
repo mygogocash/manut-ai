@@ -21,11 +21,15 @@ returns `"unavailable"`, so the desktop app can depend on it everywhere when a l
   (returning `locked` after 5 seconds), remove any leftover `tmp-*.tmp` files from interrupted writes, write a randomly
   named temp file in the same folder, flush it with `FlushFileBuffers`, close it, and replace the target file with
   `MoveFileExW` (`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`). Reads ignore leftover temp files.
-- **Private folder access list.** The store folder is created if missing with a protected Windows DACL
-  (`SE_DACL_PROTECTED`, inheritance disabled) granting access only to the current user (`TokenUser`) and `SYSTEM`. If
-  the folder already exists with wider access and belongs to the current user (or the current process's default owner),
-  its DACL is tightened and verified; if it belongs to another user, or if the folder, an ancestor or a target file is a
-  symlink, junction or multi-link hardlink, the call is refused.
+- **Private folder and file access lists.** The store folder must sit on a local drive (UNC paths, mapped network
+  drives reported as `DRIVE_REMOTE`, relative paths and bare drive roots are refused). It is created if missing with a
+  protected Windows DACL (`SE_DACL_PROTECTED`, inheritance disabled) granting access only to the current user
+  (`TokenUser`) and `SYSTEM`. If the folder or `store.lock` already exists with wider access and belongs to the current
+  user (or the current process's default owner), its DACL is tightened and verified. Before reading or checking an
+  existing account file, its own owner and protected `[TokenUser, SYSTEM]` DACL are verified fail-closed (so a file with
+  a weakened ACE is never decrypted); `write` tightens an eligible user-owned target before atomically replacing it. Any
+  foreign owner, symlink, NTFS junction or multi-link hardlink (`nNumberOfLinks != 1`, including on the write target) is
+  refused.
 - **Memory hygiene and leak-free errors.** Returned secrets live in `Zeroizing<String>`, every DPAPI buffer is zeroized
   before `LocalFree`, `StoreError` carries only short fixed ASCII codes (never secret bytes, ciphertext or user paths),
   and `SecretStore`'s `Debug` omits the folder path.

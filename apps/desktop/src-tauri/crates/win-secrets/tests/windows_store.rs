@@ -20,22 +20,29 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError, HANDLE, HLOCAL, LocalFree,
     STATUS_SUCCESS,
 };
-use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+use windows_sys::Win32::Security::Authorization::{
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT,
+    SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
+    TRUSTEE_W,
+};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-    GetSecurityDescriptorControl, GetTokenInformation, INHERITED_ACE, IsValidSid,
-    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PRESENT, SE_DACL_PROTECTED, SECURITY_MAX_SID_SIZE,
-    TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalSystemSid,
+    GetSecurityDescriptorControl, GetTokenInformation, INHERITED_ACE, IsValidSid, NO_INHERITANCE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PRESENT,
+    SE_DACL_PROTECTED, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    WinLocalSystemSid, WinWorldSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, RemoveDirectoryW,
+    FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileAttributesW,
+    INVALID_FILE_ATTRIBUTES, RemoveDirectoryW,
 };
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::core::PWSTR;
 
 struct ChildGuard(Option<Child>);
 
@@ -1015,17 +1022,153 @@ fn refuses_hardlink_in_account_files_place() {
     store.write("acct", "secret-val").expect("write");
 
     let sealed = find_only_sealed_file(&dir);
+    let original_bytes = fs::read(&sealed).expect("read original");
     let alias = root.path().join("hardlink-alias.bin");
     fs::hard_link(&sealed, &alias).expect("create hard link");
 
     assert_eq!(store.kept("acct"), Err(StoreError::InvalidFolder));
     assert_eq!(store.read("acct"), Err(StoreError::InvalidFolder));
+    assert_eq!(
+        store.write("acct", "replacement-secret"),
+        Err(StoreError::InvalidFolder)
+    );
     assert_eq!(store.clear("acct"), Err(StoreError::InvalidFolder));
+
+    // Refused write leaves no temp files and keeps original file untouched.
+    let leftovers: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("tmp-") || n.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
+    assert_eq!(fs::read(&alias).expect("read alias"), original_bytes);
 
     fs::remove_file(&alias).expect("remove hard link alias");
     assert_eq!(store.kept("acct"), Ok(true));
     let val = store.read("acct").expect("read after unlink");
     assert_eq!(val.as_deref().map(String::as_str), Some("secret-val"));
+    store
+        .write("acct", "after-unlink")
+        .expect("write after unlink");
+    let val2 = store.read("acct").expect("read after rewrite");
+    assert_eq!(val2.as_deref().map(String::as_str), Some("after-unlink"));
+}
+
+#[test]
+fn refuses_account_file_with_permissive_dacl_on_read_and_kept_and_tightens_on_write() {
+    let root = TempRoot::new("weak-file-dacl");
+    let dir = root.path().join("vault");
+    let store = SecretStore::open(&dir).expect("open");
+    store.write("acct", "original-secret").expect("write");
+
+    let sealed = find_only_sealed_file(&dir);
+    assert_dacl_is_only_current_user_and_system(&sealed);
+
+    // Grant Everyone (`WinWorldSid`) explicit access on the account file while
+    // leaving the store folder's own DACL strict.
+    let mut wide = to_wide(&sealed);
+    let mut old_dacl: *mut ACL = ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut old_dacl,
+            ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    assert_eq!(status, ERROR_SUCCESS);
+    assert!(!sd.is_null());
+    assert!(!old_dacl.is_null());
+
+    const _: () = assert!(SECURITY_MAX_SID_SIZE as usize <= size_of::<[u64; 16]>());
+    let mut world_words = [0u64; 16];
+    let mut world_size: u32 = size_of::<[u64; 16]>() as u32;
+    let ok = unsafe {
+        CreateWellKnownSid(
+            WinWorldSid,
+            ptr::null_mut(),
+            world_words.as_mut_ptr().cast::<c_void>(),
+            &mut world_size,
+        )
+    };
+    assert_ne!(ok, 0);
+
+    let ea = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: FILE_ALL_ACCESS,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: ptr::null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: world_words.as_ptr() as PWSTR,
+        },
+    };
+    let mut wide_acl: *mut ACL = ptr::null_mut();
+    let merge_status = unsafe { SetEntriesInAclW(1, &ea, old_dacl, &mut wide_acl) };
+    assert_eq!(merge_status, ERROR_SUCCESS);
+    assert!(!wide_acl.is_null());
+
+    let set_status = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            wide_acl,
+            ptr::null(),
+        )
+    };
+    unsafe {
+        LocalFree(wide_acl as HLOCAL);
+        LocalFree(sd as HLOCAL);
+    }
+    assert_eq!(set_status, ERROR_SUCCESS);
+
+    // Read and kept fail closed on a weakened account file (never decrypt it).
+    assert_eq!(store.read("acct"), Err(StoreError::PermissionDenied));
+    assert_eq!(store.kept("acct"), Err(StoreError::PermissionDenied));
+
+    // Write tightens and atomically replaces the file with a fresh strict DACL.
+    store
+        .write("acct", "re-sealed-secret")
+        .expect("write replaces weakened file");
+    assert_dacl_is_only_current_user_and_system(&sealed);
+    assert_eq!(store.kept("acct"), Ok(true));
+    let val = store.read("acct").expect("read after re-seal");
+    assert_eq!(
+        val.as_deref().map(String::as_str),
+        Some("re-sealed-secret")
+    );
+}
+
+#[test]
+fn refuses_unmounted_drive_letter_via_drive_type_check() {
+    // Find an unused drive letter (DRIVE_NO_ROOT_DIR == 1) and ensure `open`
+    // refuses it via `GetDriveTypeW` while the local temp drive succeeds.
+    let mut unused_letter = None;
+    for letter in (b'D'..=b'Z').rev() {
+        let root_w: [u16; 4] = [letter as u16, b':' as u16, b'\\' as u16, 0];
+        let dtype = unsafe { GetDriveTypeW(root_w.as_ptr()) };
+        if dtype == 1 {
+            unused_letter = Some(letter as char);
+            break;
+        }
+    }
+    let letter = unused_letter.expect("expected at least one unused drive letter");
+    let bad_path = format!("{letter}:\\manut-win-secrets-unmounted");
+    assert_eq!(
+        SecretStore::open(&bad_path).unwrap_err(),
+        StoreError::InvalidFolder
+    );
 }
 
 #[test]
