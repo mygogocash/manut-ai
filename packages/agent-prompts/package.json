@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@manut/shop-jobs": "workspace:*",
     "@manut/shop-memory": "workspace:*"
   },
   "devDependencies": {

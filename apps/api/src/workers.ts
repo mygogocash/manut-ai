@@ -36,8 +36,9 @@ import { dailySummary, type DailySummary, type Flag } from "@manut/books";
 import type { CharacterProfile } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
 import { decide, DEFAULT_ROSTER, newConnection, ownerOf, type Connection } from "@manut/member-grants";
+import { makeJobSheet, MAX_MESSAGE_ID, MAX_TOPIC, parseJob, parseJobSheet, SHOP_JOBS, type JobSpec } from "@manut/shop-jobs";
 import { emptyState } from "@manut/shop-memory";
-import type { AuditActor } from "./audit-log";
+import { isAuditActorKind, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { bahtText as baht, isBooksMonth } from "./books-detail";
 import { entriesOf, readPayments } from "./books-sheet";
@@ -72,42 +73,16 @@ import { postUpdate } from "./update-store";
 const WORKER_MEMBERS = TEAM_ROSTER;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
 
-/// What an operator asks a member to do. A reply names a customer's message the shop already holds, so the draft can
-/// be carried into the pilot's reply flow, which needs that message. Ton's summary is always of yesterday in Bangkok,
-/// the day @manut/agent-prompts' request says it is.
-export type WorkerJob =
-  | { kind: "reply"; messageId: string }
-  | { kind: "post"; topic: string }
-  | { kind: "daily_summary" }
-  /// Ton appends one month (`YYYY-MM`) of the shop's books to the owner's Google Sheet, once the owner approves the
-  /// exact rows (books-sheet.ts). The job names only the month: the rows are the shop's own.
-  | { kind: "books_sheet"; month: string }
-  /// The first jobs that make something the Library keeps (item 237q3; docs/decisions/237q3-made-by-members.md): Pim writes a
-  /// page about the topic, and Ton a price list as a sheet from what the person asked and the facts the owner confirmed.
-  /// Each keeps it privately in the workspace through the port's `keepMade`, once per attempt; nothing is published.
-  | { kind: "page"; topic: string }
-  | { kind: "price_sheet"; topic: string };
+/// What an operator or owner asks a member to do, derived from `@manut/shop-jobs`.
+export type WorkerJob = JobSpec;
 
 /// The model every member drafts with: the cheapest the gateway prices, which a draft for a small shop needs, and the
 /// one the Phase 2 stand-in worker uses. Choosing a model per member is a later decision.
 export const WORKER_MODEL = "claude-haiku-5-5";
 
-/// Each job in the roster's words (@manut/member-grants): the capability `decide` is asked about, and the most a draft
-/// may run to. A reply is Nam's `reply_customers`, a write, so in practice mode it can only be drafted and after
-/// practice it needs the owner's `reply` approval to be sent. A post draft and a books draft stay inside the app, which
-/// the roster counts as reads.
-const JOBS: Readonly<Record<WorkerJob["kind"], { capability: string; maxOutputTokens: number }>> = {
-  reply: { capability: "reply_customers", maxOutputTokens: 600 },
-  post: { capability: "draft_posts", maxOutputTokens: 1200 },
-  daily_summary: { capability: "draft_books", maxOutputTokens: 600 },
-  // An append calls no model: the rows are the shop's own, and the request's words are the control plane's.
-  books_sheet: { capability: "append_books", maxOutputTokens: 0 },
-  // A page is content, so it is Pim's draft_posts, and a price list is Ton's draft_books: both stay inside the app, and the
-  // owner's "never" on either capability stops these too. Each may run longer than a post or a summary, and its answer is
-  // still bounded on the way in (made-jobs.ts).
-  page: { capability: "draft_posts", maxOutputTokens: 4000 },
-  price_sheet: { capability: "draft_books", maxOutputTokens: 4000 },
-};
+/// Each job in the roster's words, read directly from the `@manut/shop-jobs` register: the capability `decide` is asked
+/// about and the most a draft may run to.
+const JOBS = SHOP_JOBS;
 
 /// The member a job belongs to: whoever holds its capability on the roster, which is who `decide` would pass it to. The chat
 /// says who will do a job before it starts (chat-jobs.ts), so both read the one roster.
@@ -117,10 +92,7 @@ export function memberFor(kind: WorkerJob["kind"]): WorkerMember {
   return owner.id;
 }
 
-/// The longest topic a job may be given, in characters (Thai counted the same as English).
-export const MAX_TOPIC = 500;
-/// The longest message id the shop's object looks up (pilot-store.ts).
-const MAX_MESSAGE_ID = 128;
+export { MAX_TOPIC, parseJob };
 const MAX_BODY_BYTES = 16 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -136,33 +108,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isWorkerMember(value: unknown): value is WorkerMember {
   return typeof value === "string" && (WORKER_MEMBERS as readonly string[]).includes(value);
-}
-
-/// The job an operator asked for, or null for anything else: an unknown kind, a field the kind does not have, a
-/// blank or overlong topic, a missing message id.
-export function parseJob(value: unknown): WorkerJob | null {
-  if (!isRecord(value)) return null;
-  const only = (...keys: string[]) => Object.keys(value).every((key) => keys.includes(key));
-  switch (value.kind) {
-    case "reply": {
-      const { messageId } = value;
-      return only("kind", "messageId") && typeof messageId === "string" && messageId.length > 0 &&
-          messageId.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId } : null;
-    }
-    case "post":
-    case "page":
-    case "price_sheet": {
-      const topic = typeof value.topic === "string" ? value.topic.trim() : "";
-      return only("kind", "topic") && topic.length > 0 && [...topic].length <= MAX_TOPIC && madeNameOf(topic) !== null
-        ? { kind: value.kind, topic } : null;
-    }
-    case "daily_summary":
-      return only("kind") ? { kind: "daily_summary" } : null;
-    case "books_sheet":
-      return only("kind", "month") && isBooksMonth(value.month) ? { kind: "books_sheet", month: value.month } : null;
-    default:
-      return null;
-  }
 }
 
 export type WorkerRunInput = {
@@ -246,7 +191,7 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
   const inputs: Inputs = { shop, message, day: (again ?? fresh)?.day ?? bangkokYesterday(Date.now()),
     ...(again?.note !== undefined ? { note: again.note } : {}), ...(asked ? { asked } : {}) };
   const taskId = again ? again.taskId : fresh ? fresh.taskId : `worker-task-${crypto.randomUUID()}`;
-  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day, asked))) {
+  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day, input.startedBy, asked))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
 
@@ -702,7 +647,7 @@ export function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
 /// The title and objective say what the job is and never quote a customer. A job the owner asked for in the chat has their own words
 /// as its objective, and `asked` says so and keeps what a job done again needs besides them.
 async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: WorkerJob, day: string,
-  asked?: { words: string }): Promise<boolean> {
+  startedBy: AuditActor, asked?: { words: string }): Promise<boolean> {
   const named = asked ? {
     title: taskTitle(job, day),
     objective: asked.words,
@@ -718,6 +663,9 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
           : `Write the owner a short summary of the sales recorded on ${day}.`,
   };
   try {
+    // Build the sheet inside try before indexing the task so an invalid job from an internal caller returns false cleanly
+    // (503 task_unavailable) instead of throwing or leaving an unindexed task entry.
+    const sheet = makeJobSheet(job, { askedBy: startedBy.kind });
     const indexed = await tenantCall(env, tenant, "/index", { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify({ tenant, taskId }) });
     await indexed.body?.cancel();
@@ -725,8 +673,9 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
     const created = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/", {
       method: "PUT",
       headers: { "content-type": "application/json", "x-task-id": taskId, "x-tenant": tenant,
-        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1", ...(asked ? { "x-asked": "1" } : {}) },
-      body: JSON.stringify({ id: taskId, ...named, state: "draft", location: "cloud", funding: "cloudBYOK",
+        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1", "x-sheet": "1",
+        ...(asked ? { "x-asked": "1" } : {}) },
+      body: JSON.stringify({ id: taskId, ...named, sheet, state: "draft", location: "cloud", funding: "cloudBYOK",
         criteria: [], updatedAt: new Date().toISOString(), tenantId: tenant }),
     }));
     await created.body?.cancel();
@@ -920,7 +869,17 @@ function claimOrder(events: readonly TaskEventJSON[], attempts: readonly Attempt
 
 function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEntry | null {
   const { task, events = [], attempts = [], drafts = [] } = exported;
-  const kind = kindOfTitle(task?.title);
+  // A task with a stored sheet of a newer or unknown version is refused rather than guessed from the title. A v1 sheet
+  // whose metadata no longer matches today's register (for example a lowered topic limit or edited output form) falls back
+  // to the title so historical jobs do not silently vanish. A task made before item 399 has no sheet and reads from title.
+  let kind: WorkerJob["kind"] | null;
+  if (task?.sheet !== undefined) {
+    if (!isRecord(task.sheet) || task.sheet.v !== 1) return null;
+    const sheet = parseJobSheet(task.sheet, isAuditActorKind);
+    kind = sheet ? sheet.kind : kindOfTitle(task.title);
+  } else {
+    kind = kindOfTitle(task?.title);
+  }
   if (!task || !kind || attempts.length === 0) return null;
 
   const { claims, ordered } = claimOrder(events, attempts);

@@ -19,6 +19,7 @@
       "@manut/format": ["../../packages/format/src/index.ts"],
       "@manut/mask-secrets": ["../../packages/mask-secrets/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],
+      "@manut/member-grants": ["../../packages/member-grants/src/index.ts"],
       "@manut/mobile-ui": ["../../packages/mobile-ui/src/index.ts"],
       "@manut/mobile-ui/shell": ["../../packages/mobile-ui/src/shell/index.ts"],
       "@manut/mobile-ui/prefs": ["../../packages/mobile-ui/src/prefsSchema.ts"],
@@ -27,6 +28,7 @@
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
       "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"],
+      "@manut/shop-jobs": ["../../packages/shop-jobs/src/index.ts"],
       "@manut/voice": ["../../packages/voice/src/index.ts"]
     }
   },

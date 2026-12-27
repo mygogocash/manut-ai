@@ -11,6 +11,7 @@
 // routines and nothing else (`holds: "routines"`), so the jobs running now went on running, and the page said so. Since,
 // the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, `holds: "jobs"`).
 import { allowanceIdOf } from "@manut/approval-core";
+import { isJobKind, JOB_ICONS, type JobKind } from "@manut/shop-jobs";
 import { deriveDeliveryStage, type FetchedOperationStatus } from "../../chat/cards/reconcileOp";
 import { isObj } from "../../lib/guards";
 import { t } from "../../i18n";
@@ -270,11 +271,8 @@ const KIND_OF_REQUEST: Readonly<Record<string, ActivityKind>> = {
   public_post: "post",
   command: "code",
 };
-/** What a member's draft is, as the log's kind: a reply is a message, a post and a page (item 237q3) a post, the sales summary
- *  and a price list money. */
-const KIND_OF_JOB: Readonly<Record<string, ActivityKind>> = {
-  reply: "msg", post: "post", daily_summary: "money", page: "post", price_sheet: "money",
-};
+/** What a member's draft is, as the log's kind, read from the shop-jobs register. */
+const KIND_OF_JOB: Readonly<Record<JobKind, ActivityKind>> = JOB_ICONS;
 
 const LINE = "line.message.push";
 
@@ -367,7 +365,7 @@ function draftEvent(task: ShopTask): ActivityEvent | null {
     id: `${task.id}:draft`,
     at: sec(draft.at),
     who,
-    kind: KIND_OF_JOB[draft.job] ?? "msg",
+    kind: isJobKind(draft.job) ? KIND_OF_JOB[draft.job] : "msg",
     title: t("rt.ev.draft", { who: memberName(who) }),
     item: titleOf(task),
     job: task.id,

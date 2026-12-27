@@ -233,6 +233,9 @@ importers:
       '@manut/sheets-rows':
         specifier: workspace:*
         version: link:../../packages/sheets-rows
+      '@manut/shop-jobs':
+        specifier: workspace:*
+        version: link:../../packages/shop-jobs
       '@manut/shop-memory':
         specifier: workspace:*
         version: link:../../packages/shop-memory
@@ -315,6 +318,9 @@ importers:
       '@manut/routine-rules':
         specifier: workspace:*
         version: link:../../packages/routine-rules
+      '@manut/shop-jobs':
+        specifier: workspace:*
+        version: link:../../packages/shop-jobs
       '@manut/shop-memory':
         specifier: workspace:*
         version: link:../../packages/shop-memory
@@ -476,6 +482,9 @@ importers:
       '@manut/promptpay':
         specifier: workspace:*
         version: link:../../packages/promptpay
+      '@manut/shop-jobs':
+        specifier: workspace:*
+        version: link:../../packages/shop-jobs
       '@manut/shop-memory':
         specifier: workspace:*
         version: link:../../packages/shop-memory
@@ -543,6 +552,9 @@ importers:
 
   packages/agent-prompts:
     dependencies:
+      '@manut/shop-jobs':
+        specifier: workspace:*
+        version: link:../shop-jobs
       '@manut/shop-memory':
         specifier: workspace:*
         version: link:../shop-memory
@@ -894,6 +906,22 @@ importers:
         specifier: workspace:*
         version: link:../format
     devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2))
+
+  packages/shop-jobs:
+    dependencies:
+      '@manut/member-grants':
+        specifier: workspace:*
+        version: link:../member-grants
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
       typescript:
         specifier: 7.0.2
         version: 7.0.2

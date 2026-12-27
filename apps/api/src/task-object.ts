@@ -14,6 +14,8 @@ import {
   type Role,
   type Standing,
 } from "@manut/approval-core";
+import { parseJobSheet } from "@manut/shop-jobs";
+import { isAuditActorKind } from "./audit-log";
 import {
   indexAsk,
   isInstant,
@@ -109,6 +111,7 @@ import type {
   DraftJSON,
   HashedActionFields,
   IdemEntry,
+  JobSheetV1,
   NextPressJSON,
   OutpostRowJSON,
   ProposalFields,
@@ -129,6 +132,7 @@ export type {
   AskWithdrawal,
   AttemptJSON,
   DraftJSON,
+  JobSheetV1,
   NextPressJSON,
   ReplyClaim,
   StepJSON,
@@ -429,6 +433,17 @@ export class TaskObject extends DurableObject {
       // Only the making of a job the owner asked for in the chat marks its task so, in x-asked: a client's own word for it is
       // dropped, and the mark a task has already is kept by `commit`.
       if (request.headers.get("x-asked") !== "1") delete body.asked;
+      // Only the worker runner creating a job stamps its sheet (x-sheet): a client's own sheet is dropped, an invalid or
+      // newer-version sheet is refused rather than stored, and a stored sheet is kept unchanged by `commit`.
+      if (request.headers.get("x-sheet") !== "1") {
+        delete body.sheet;
+      } else if (body.sheet !== undefined) {
+        const validatedSheet = parseJobSheet(body.sheet, isAuditActorKind);
+        if (!validatedSheet) {
+          return Response.json({ error: "invalid_sheet" }, { status: 400 });
+        }
+        body.sheet = validatedSheet;
+      }
       const idempotencyKey = request.headers.get("idempotency-key");
       const hash = await requestHash(
         "PUT",
@@ -2703,7 +2718,8 @@ export class TaskObject extends DurableObject {
   ): Promise<TaskDocJSON> {
     const rev = (stored?.rev ?? 0) + 1;
     const asked = stored?.asked ? { title: stored.title, objective: stored.objective, asked: stored.asked } : {};
-    const doc: TaskDocJSON = { ...body, ...asked, schema: 1, rev };
+    const sheet = stored?.sheet !== undefined ? { sheet: stored.sheet } : {};
+    const doc: TaskDocJSON = { ...body, ...asked, ...sheet, schema: 1, rev };
     const prior = (await this.ctx.storage.get<TaskEventJSON[]>("events")) ?? [];
     const floor = (await this.ctx.storage.get<number>("eventFloor")) ?? 0;
     const kind = !stored ? "created" : body.state !== stored.state ? "state" : "updated";

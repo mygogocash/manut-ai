@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { ShopAction, ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
-import { jobOf, jobRows, jobsTold, redoRefusal, stageOf, teamStateOf } from "./work";
+import { activityOf, jobOf, jobRows, jobsTold, redoRefusal, stageOf, teamStateOf } from "./work";
 
 const T = Date.UTC(2026, 10, 24, 3, 0, 0);
 
@@ -273,5 +273,34 @@ describe("a routine's timing on a member's Schedule tab", () => {
     expect(routineSchedule(routine({ kind: "monthly", day: 15, at: "18:00" }))).toBe("0 18 15 * *");
     for (const trigger of [{ kind: "monthly", day: "last", at: "18:00" }, { kind: "weekly", weekdays: [1, 3], at: "10:00" }, { kind: "window", from: "21:00", to: "08:00" }, { kind: "stockBelow", threshold: 5 }, null])
       expect(routineSchedule(routine(trigger))).toBe("As the API says it");
+  });
+});
+
+describe("activity icon for each registered shop job draft (item 399)", () => {
+  it("maps every registered kind from @manut/shop-jobs and falls back to msg for unknown or prototype names", () => {
+    const draftTask = (id: string, job: string, offsetMs: number) =>
+      task({ id, draft: { member: "ton", job, text: "Draft text", at: T - offsetMs } });
+    const events = activityOf(
+      snap([
+        draftTask("t-reply", "reply", 1_000),
+        draftTask("t-post", "post", 2_000),
+        draftTask("t-page", "page", 3_000),
+        draftTask("t-price", "price_sheet", 4_000),
+        draftTask("t-summary", "daily_summary", 5_000),
+        draftTask("t-books", "books_sheet", 6_000),
+        draftTask("t-unknown", "unknown_kind", 7_000),
+        draftTask("t-proto", "toString", 8_000),
+      ]),
+    );
+    expect(events.map((e) => [e.job, e.kind])).toEqual([
+      ["t-reply", "msg"],
+      ["t-post", "post"],
+      ["t-page", "post"],
+      ["t-price", "money"],
+      ["t-summary", "money"],
+      ["t-books", "money"],
+      ["t-unknown", "msg"],
+      ["t-proto", "msg"],
+    ]);
   });
 });

@@ -130,7 +130,12 @@ export async function listTasks(env: Pick<TenantDataEnv, "TASK" | "TENANT">, ten
   const tasks = read.filter((listed): listed is ListedTask => !!listed &&
     !(JOB_TASK.test(listed.task.id) && neverStarted(listed)) &&
     (page.state === null || listed.task.state === page.state))
-    .map((listed) => (listed.task.asked && reader !== "owner" ? { ...listed, task: { ...listed.task, objective: "" } } : listed));
+    .map((listed) => {
+      if (!listed.task.asked || reader === "owner") return listed;
+      // Scrub both objective and sheet on chat-asked jobs so a helper never reads the owner's private chat words via sheet.input.
+      const { sheet: _sheet, ...withoutSheet } = listed.task;
+      return { ...listed, task: { ...withoutSheet, objective: "" } };
+    });
   const next = start + looked.length < newestFirst.length ? (looked.at(-1) ?? null) : null;
   return json({ tasks, next } satisfies TaskPage);
 }

@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| started `feat/shop-jobs-register` | 399. One register of shop jobs (`packages/shop-jobs`, `docs/decisions/399-shop-jobs-register.md`): pure package holding the six job kinds (input shape, `@manut/member-grants` capability, output limit, output form, start surfaces with `books_sheet` off chat, activity icon, and place) without naming members; `workers.ts`, `chat-jobs.ts`, desktop's `runtime/http/work.ts`, web's `types.ts`/`drafts.ts`, and `packages/agent-prompts` read the register so a kind with no words fails typecheck; every worker task keeps an immutable versioned `JobSheetV1` bound to `AuditActor["kind"]`, hidden from helpers on chat-asked jobs, while tasks without a sheet read as before. Size M | 383e | Opus |
 
 ## Queue for cloud routines
 
