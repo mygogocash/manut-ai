@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use super::capture::RgbaFrame;
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{App, Desk, Focus, Handle, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE};
+use super::room::{App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE};
 use crate::lock::LockOrRecover;
 
 #[derive(Clone)]
@@ -163,6 +163,16 @@ pub struct Stand {
     keyboard: Mutex<Option<Keyboard>>,
     /// The app that has the keyboard on the Mac, by its process; None for none that can be told.
     front: Mutex<Option<i32>>,
+    /// Per-app menu bar items with their AX shortcuts (`Desk::menu_shortcuts`).
+    menu_shortcuts: Mutex<HashMap<i32, Vec<MenuShortcut>>>,
+    /// Optional hook run inside `activate(pid)` so tests can simulate slow activation or a third-app switch.
+    activate_hook: Mutex<Option<Arc<dyn Fn(i32) -> Result<(), String> + Send + Sync>>>,
+    /// Optional hook run inside `key(pid, chord, code)` so tests can simulate app reactions (sheets, value changes).
+    key_hook: Mutex<Option<Arc<dyn Fn(i32, &Chord, u16) -> Result<(), String> + Send + Sync>>>,
+    /// Optional hook run inside `menu(pid, path)` so tests can simulate menu actions changing window state.
+    menu_hook: Mutex<Option<Arc<dyn Fn(i32, &[String]) -> Result<(), String> + Send + Sync>>>,
+    /// Records `(target_pid, front_pid_at_post)` atomically under `front`'s lock on every `Desk::key` post.
+    key_posted_fronts: Mutex<Vec<(i32, Option<i32>)>>,
     calls: Mutex<Vec<String>>,
     /// Optional hook run inside `press` so tests can simulate a slow desk or an unclear failure.
     press_hook: Mutex<Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>>,
@@ -242,6 +252,11 @@ impl Stand {
             focused_control: Mutex::new(HashMap::new()),
             keyboard: Mutex::new(Some(Keyboard { current: layout("U.S.", &US), others: Vec::new() })),
             front: Mutex::new(Some(TEXTEDIT)),
+            menu_shortcuts: Mutex::new(HashMap::new()),
+            activate_hook: Mutex::new(None),
+            key_hook: Mutex::new(None),
+            menu_hook: Mutex::new(None),
+            key_posted_fronts: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
             press_hook: Mutex::new(None),
             frame_hook: Mutex::new(None),
@@ -401,6 +416,26 @@ impl Stand {
     /// App `pid` has the keyboard on the Mac, or with None no app the Mac can tell.
     pub fn front_app(&self, pid: Option<i32>) {
         *self.front.lock_or_recover() = pid;
+    }
+
+    pub fn set_menu_shortcuts(&self, pid: i32, items: Vec<MenuShortcut>) {
+        self.menu_shortcuts.lock_or_recover().insert(pid, items);
+    }
+
+    pub fn on_activate(&self, hook: Option<Arc<dyn Fn(i32) -> Result<(), String> + Send + Sync>>) {
+        *self.activate_hook.lock_or_recover() = hook;
+    }
+
+    pub fn on_key(&self, hook: Option<Arc<dyn Fn(i32, &Chord, u16) -> Result<(), String> + Send + Sync>>) {
+        *self.key_hook.lock_or_recover() = hook;
+    }
+
+    pub fn on_menu(&self, hook: Option<Arc<dyn Fn(i32, &[String]) -> Result<(), String> + Send + Sync>>) {
+        *self.menu_hook.lock_or_recover() = hook;
+    }
+
+    pub fn key_posted_fronts(&self) -> Vec<(i32, Option<i32>)> {
+        self.key_posted_fronts.lock_or_recover().clone()
     }
 
     /// The keyboard layouts the Mac says are in use and turned on, or None for none it can read.
@@ -622,6 +657,18 @@ impl Desk for Stand {
     fn front(&self) -> Option<i32> {
         *self.front.lock_or_recover()
     }
+    fn activate(&self, pid: i32) -> Result<(), String> {
+        self.note(format!("activate {pid}"));
+        let hook = self.activate_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h(pid);
+        }
+        *self.front.lock_or_recover() = Some(pid);
+        Ok(())
+    }
+    fn menu_shortcuts(&self, pid: i32) -> Vec<MenuShortcut> {
+        self.menu_shortcuts.lock_or_recover().get(&pid).cloned().unwrap_or_default()
+    }
     fn press(&self, handle: &Handle) -> Result<(), String> {
         let (pid, w, i) = Stand::at(handle);
         self.note(format!("press {pid} {w} {i}"));
@@ -644,11 +691,28 @@ impl Desk for Stand {
         self.keyboard.lock_or_recover().clone().ok_or_else(|| "macOS did not say which keyboard layout is in use, so no key is pressed.".into())
     }
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
+        // Atomically check & record the active app under `front`'s mutex so concurrent app-switching threads can never
+        // observe a key posted while another app is active.
+        {
+            let front = *self.front.lock_or_recover();
+            if front != Some(pid) {
+                return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+            }
+            self.key_posted_fronts.lock_or_recover().push((pid, front));
+        }
         self.note(format!("key {pid} {} 0x{code:02X}", chord.shown()));
+        let hook = self.key_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h(pid, chord, code);
+        }
         Ok(())
     }
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String> {
         self.note(format!("menu {pid} {}", path.join(" › ")));
+        let hook = self.menu_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h(pid, path);
+        }
         Ok(())
     }
     fn scroll(&self, pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {

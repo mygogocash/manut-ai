@@ -493,6 +493,14 @@ impl Hub {
             }
         }
         let in_worked_window = !matched_rooms.is_empty();
+        // Coming to the front by Manut's own hand (and any AppKit modifier-flag transition it triggers on that app)
+        // is not the person taking over (C4); genuine key/mouse/scroll and Esc-Esc still apply unchanged.
+        if matches!(kind, UserEventKind::AppActivated | UserEventKind::FlagsChanged { .. })
+            && matched_rooms.iter().all(|r| r.is_self_activating(event_pid))
+            && !matched_rooms.is_empty()
+        {
+            return stop::Decision::Ignore;
+        }
         let ev = UserEvent { kind, tag, t, in_worked_window };
         let decision = self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).observe(ev, any_busy, holds_pointer);
         match decision {
@@ -1256,6 +1264,70 @@ mod tests {
 
         hub.detach(&b.token);
         assert_eq!(hub.job_status(), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Bringing the target app forward by Manut's own hand for `press_key` (and any AppKit activation / modifier-flag
+    /// transition it causes) is NOT C4 take over, while a genuine user key press or Esc twice still pauses/stops.
+    #[test]
+    fn self_activation_for_key_press_does_not_trigger_c4_take_over() {
+        use crate::computer::room::{Decision as RoomDecision, KEY, LOOK};
+        use crate::computer::stand::{window_number, OWN, TEXTEDIT};
+        use crate::computer::stop::Decision as InputDecision;
+
+        let d = dir("selfact");
+        let stand = Arc::new(Stand::new().no_screen());
+        let family = Arc::new(Family::new());
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
+        let a = hub.attach().unwrap();
+
+        let look = json!({"app": "TextEdit"});
+        let RoomDecision::Card(ask_look) = a.room.ask(LOOK, &look) else { panic!("look card") };
+        assert!(a.room.answered(LOOK, &look, &ask_look));
+        assert!(!a.room.run(LOOK, &look).error);
+
+        // Simulate clicking Allow once in Manut AI: Manut AI (`OWN`) is frontmost right before `press_key` runs.
+        stand.front_app(Some(OWN));
+        let key_args = json!({"app": "TextEdit", "key": "Return"});
+        let RoomDecision::Card(ask_key) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_key));
+
+        // During `Desk::activate(TEXTEDIT)`, fire AppActivated + FlagsChanged on TextEdit through the Hub monitor.
+        let hub_cb = Arc::clone(&hub);
+        let stand_cb = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_cb.front_app(Some(pid));
+            assert_eq!(
+                hub_cb.on_user_event(UserEventKind::AppActivated, 0, 10.0, Some(pid), Some(window_number(pid, 0))),
+                InputDecision::Ignore,
+                "Manut's own app activation must not pause the job"
+            );
+            assert_eq!(
+                hub_cb.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x10_0000) }, 0, 10.01, Some(pid), Some(window_number(pid, 0))),
+                InputDecision::Ignore,
+                "AppKit modifier-flag noise during Manut's own activation must not pause the job"
+            );
+            Ok(())
+        })));
+        let stand_key = Arc::clone(&stand);
+        stand.on_key(Some(Arc::new(move |pid, _, _| {
+            stand_key.set_title(pid, 0, "Submitted");
+            Ok(())
+        })));
+
+        let run_before = a.room.run_number();
+        let rep = a.room.run(KEY, &key_args);
+        assert!(!rep.error && rep.text.starts_with("Pressed Return in TextEdit."), "{}", rep.text);
+        assert_eq!(a.room.run_number(), run_before, "self-activation must not bump run number");
+
+        // A genuine user KeyDown in the worked window STILL pauses even right after self-activation!
+        assert_eq!(
+            hub.on_user_event(UserEventKind::KeyDown { escape: false }, 0, 10.05, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))),
+            InputDecision::Pause,
+            "real user typing must still trigger take over"
+        );
+
+        hub.detach(&a.token);
         let _ = std::fs::remove_dir_all(d);
     }
 }

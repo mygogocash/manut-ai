@@ -92,19 +92,23 @@ choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
   covers the target point. With Screen capture on, `click` and `click_at` wait up to 2 seconds for pixel settling and
   refuse to click while the window keeps moving (with Screen capture off, control-place and window-bounds geometry
   checks still reject shifted targets).
-- `press_key` sends one key with its modifiers to the control that has the keyboard in the app's focused window, which
-  the person's card names: Return, Tab, Escape, the arrows, Home, End, Page Up, Page Down, Delete, letters, digits and
-  punctuation. If the keyboard moves to another window or control before the yes is used, nothing is sent; look again
-  and ask again. Never into a password field. A letter, digit or punctuation mark is sent by the key that types it on
-  the Mac's keyboard layout; when no key types it there, or a layout the person uses would read that key as a refused
-  shortcut, it is refused with the reason: reach the goal another way. Shortcuts that quit the app (Cmd+Q), log out, lock the
-  screen, open Force Quit or empty the Trash are never sent: reach the goal another way, such as the window's own
-  button or menu item.
+- `press_key` sends one key with its modifiers to the app: Return, Tab, Escape, the arrows, Home, End, Page Up, Page
+  Down, Delete, letters, digits and punctuation. A shortcut with Cmd, Control or Option is matched against the app's own
+  menu bar first; when exactly one enabled menu item matches, the card names both and runs that menu choice without
+  sending a key event. Otherwise the key goes to that app's process only while that app is active (the card says the app
+  will be brought to the front from Manut AI; if the person moved on to a third app, nothing is pressed). If the
+  keyboard moves to another window or control after the card was shown, nothing is sent; look again and ask again. Never
+  into a password field. A letter, digit or punctuation mark is sent by the key that types it on the Mac's keyboard
+  layout; when no key types it there, or a layout the person uses would read that key as a refused shortcut, it is
+  refused with the reason: reach the goal another way. Shortcuts or menu items that quit the app (Cmd+Q), log out, lock
+  the screen, open Force Quit or empty the Trash are never sent or chosen: tell the person so they can do it themselves.
 - `choose_menu_item` takes the path of titles from the menu bar down, exactly as the menus show them. Never the Apple
-  menu.
-- Every action looks again after running and reports what changed (new, gone or changed controls, toggle state, scroll
-  movement, focus move), or says explicitly that nothing visibly changed. If nothing changed or the result is unclear,
-  do not blindly repeat the same action: look again and decide what to tell the person.
+  menu, and never a menu item whose shortcut or title quits the app, logs out, locks the screen, opens Force Quit or
+  empties the Trash (tell the person so they can do it themselves).
+- Every action watches for up to 1 second after running and reports what changed (new, gone or changed controls, toggle
+  state, scroll movement, focus move), or says explicitly that nothing visibly changed (`press_key` answers "Pressed"
+  only when something changed, otherwise "Sent, and nothing changed. Treat it as not done."). If nothing changed or the
+  result is unclear, do not blindly repeat the same action: look again and decide what to tell the person.
 
 ## Tree-only sample jobs
 

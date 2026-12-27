@@ -37,6 +37,8 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.replaceOne": "แทนที่ข้อความทั้งหมดใน {control} (1 ตัวอักษร) ใน {app}?",
   "computer.ask.key": "กด {keys} ใน {app}?",
   "computer.ask.menu": "เลือก {menu} ใน {app}?",
+  "computer.ask.menuShortcut": "เลือก {menu} ({keys}) ใน {app}?",
+  "computer.ask.bringsFront": "ระบบจะนำ {app} ขึ้นมาด้านหน้าสุด",
   "computer.ask.app": "แอป: {app}",
   "computer.ask.window": "หน้าต่าง: {window}",
   "computer.ask.control": "ปุ่ม/ช่องควบคุม: {control}",

@@ -31,6 +31,8 @@ export function computerAsk(v: unknown): ComputerAsk | null {
   if ((c.act === "replace") !== (replaces !== undefined) || (c.act !== "replace" && c.replaces !== undefined)) return null;
   if (c.rich !== undefined && typeof c.rich !== "boolean") return null;
   const rich = c.act === "replace" && c.rich === true ? true : undefined;
+  if (c.bringsFront !== undefined && typeof c.bringsFront !== "boolean") return null;
+  const bringsFront = c.act === "key" && c.bringsFront === true ? true : undefined;
   // a picture that is not a small base64 PNG is left out: the card is whole without it
   const picture = typeof c.picture === "string" && c.picture.length <= PICTURE_CHARS && BASE64.test(c.picture) ? c.picture : undefined;
   return {
@@ -43,6 +45,7 @@ export function computerAsk(v: unknown): ComputerAsk | null {
     ...(menu ? { menu } : {}),
     ...(replaces !== undefined ? { replaces } : {}),
     ...(rich ? { rich } : {}),
+    ...(bringsFront ? { bringsFront } : {}),
     ...(picture ? { picture } : {}),
   };
 }

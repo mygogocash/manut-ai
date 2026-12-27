@@ -141,6 +141,8 @@ pub enum UserEventKind {
     MouseUp,
     MouseMove,
     Scroll,
+    /// An application became frontmost (e.g. Manut bringing a target app forward to press a key).
+    AppActivated,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -237,7 +239,7 @@ impl InputArbiter {
                     Decision::Ignore
                 }
             }
-            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::FlagsChanged { .. } => Decision::Ignore,
+            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::FlagsChanged { .. } | UserEventKind::AppActivated => Decision::Ignore,
         }
     }
 
@@ -341,6 +343,10 @@ struct ControlState {
     worked: Option<WorkedTarget>,
     doing: Option<String>,
     app: Option<String>,
+    /// Target pid being brought to the front by Manut's own hand (with a brief grace window after activation finishes
+    /// so macOS focus/flags transitions caused by Manut never trigger C4 take over).
+    #[cfg(any(target_os = "macos", test))]
+    self_activating: Option<(i32, Option<std::time::Instant>)>,
 }
 
 impl Default for ControlState {
@@ -359,6 +365,29 @@ impl Default for ControlState {
             worked: None,
             doing: None,
             app: None,
+            #[cfg(any(target_os = "macos", test))]
+            self_activating: None,
+        }
+    }
+}
+
+/// Guard keeping `ControlState::self_activating` active while Manut brings a target app to the front for a key press,
+/// then holding a short grace window so AppKit activation/flags transitions do not false-trigger take over.
+pub struct SelfActivateGuard {
+    #[cfg(any(target_os = "macos", test))]
+    ctrl: Arc<Control>,
+    #[cfg(any(target_os = "macos", test))]
+    pid: i32,
+}
+
+impl Drop for SelfActivateGuard {
+    fn drop(&mut self) {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            let mut st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.self_activating.is_some_and(|(p, _)| p == self.pid) {
+                st.self_activating = Some((self.pid, Some(std::time::Instant::now() + std::time::Duration::from_millis(600))));
+            }
         }
     }
 }
@@ -439,6 +468,22 @@ impl MutationGate {
             Phase::Stopped => STOPPED_MSG.into(),
             _ if st.needs_look => NEEDS_LOOK_MSG.into(),
             _ => STALE_RUN_MSG.into(),
+        }
+    }
+
+    /// Marks `pid` as being brought to the front by Manut's own hand so C4 take over does not mistake Manut's own
+    /// activation or macOS focus/modifier transitions for the person taking over.
+    pub fn begin_self_activate(&self, pid: i32) -> SelfActivateGuard {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            let mut st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.self_activating = Some((pid, None));
+            SelfActivateGuard { ctrl: Arc::clone(&self.ctrl), pid }
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            let _ = pid;
+            SelfActivateGuard {}
         }
     }
 
@@ -544,6 +589,23 @@ impl Control {
         if let Some(cb) = cb {
             cb(job);
         }
+    }
+
+    /// True while Manut is actively bringing `pid` to the front (or within the short grace window right after), so
+    /// synthetic activation/flags events for `pid` do not trigger C4 take over.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn is_self_activating(&self, pid: Option<i32>) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((target_pid, until)) = st.self_activating else {
+            return false;
+        };
+        if let Some(deadline) = until {
+            if std::time::Instant::now() > deadline {
+                st.self_activating = None;
+                return false;
+            }
+        }
+        pid.is_none_or(|p| p == target_pid)
     }
 
     /// Current snapshot for the running bar UI, or `None` when idle.

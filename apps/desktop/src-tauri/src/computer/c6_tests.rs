@@ -555,8 +555,9 @@ fn the_tree_only_road_finishes_the_ten_sample_jobs() {
         let s8_tree = s8.clone();
         let dp8_tree = dp8.clone();
         s8.on_tree(Some(Arc::new(move |_pid, _w| {
-            // Confirm dialog appears asynchronously on poll #3 (not before `wait_until` starts).
-            if dp8_tree.fetch_add(1, Ordering::SeqCst) == 2 {
+            // Confirm dialog appears asynchronously after the 1-second post-action watch so `wait_until` polls across
+            // multiple iterations before matching.
+            if dp8_tree.fetch_add(1, Ordering::SeqCst) == 8 {
                 let mut ok = f("AXStaticText", "Archive Confirmed");
                 ok.value = Some("Order archived".into());
                 s8_tree.push_node(TEXTEDIT, 0, ok);
@@ -588,6 +589,7 @@ fn the_tree_only_road_finishes_the_ten_sample_jobs() {
     assert!(!j9_look.error && j9_look.text.contains("[2] text field “Address”") && j9_look.image.is_none());
     let j9_set = allow_and_run(&r, SET, &json!({"app": "Safari", "element_index": 2, "value": "https://example.com"}));
     assert!(!j9_set.error && j9_set.text.contains("holds exactly that text") && j9_set.image.is_none());
+    s.front_app(Some(super::stand::OWN));
     let j9_nav = allow_and_run(&r, KEY, &json!({"app": "Safari", "key": "Return"}));
     assert!(!j9_nav.error && j9_nav.image.is_none());
 
@@ -1113,6 +1115,7 @@ fn key_and_menu_do_not_read_or_picture_unallowed_app() {
     let s = Arc::new(Stand::new());
     let r = room_with(s.clone());
     // Never look at Notes (`allowed` does NOT contain Notes).
+    s.front_app(Some(super::stand::NOTES));
     let key_args = json!({"app": "Notes", "key": "Return"});
     let k_res = allow_and_run(&r, KEY, &key_args);
     assert!(!k_res.error && k_res.text.contains("not been allowed to look"), "{}", k_res.text);
@@ -2117,4 +2120,393 @@ fn type_text_concurrent_edit_refuses_with_append_held_changed() {
     let err = s.type_text(&handle, TEXTEDIT, "Initial", " more").unwrap_err();
     assert!(err.contains("changed") && !err.contains("in place of everything"), "{err}");
     assert_eq!(s.again(&handle).unwrap().value.as_deref(), Some("Changed by person"));
+}
+
+/// Item 414: `Cmd+S` on the fake desk gives one card naming both menu item and shortcut (`Choose File › Save…
+/// (Cmd+S) in TextEdit?`) and one menu press, with ZERO key events, across US, French, and Thai keyboard layouts.
+/// Also verifies 0 enabled matches (disabled item) and 2 enabled matches fall back to `Target::Key` with
+/// `brings_front = true`.
+#[test]
+fn cmd_s_turns_into_one_card_and_one_menu_press_with_zero_key_events_across_us_french_and_thai_layouts() {
+    use super::keys::Keyboard;
+    use super::room::MenuShortcut;
+    use super::stand::{layout, FRENCH, OWN, THAI, US};
+
+    let layouts = [
+        ("U.S.", layout("U.S.", &US), vec![]),
+        ("French", layout("French", &FRENCH), vec![layout("U.S.", &US)]),
+        ("Thai", layout("Thai", &THAI), vec![layout("U.S.", &US)]),
+    ];
+
+    for (name, cur, others) in layouts {
+        let s = Arc::new(Stand::new().no_screen());
+        s.set_keyboard(Some(Keyboard { current: cur, others }));
+        // Even while Manut AI (`OWN`) is frontmost (person clicked Allow once), a menu-matched shortcut runs cleanly
+        // via AXPress on the menu item with ZERO key events and ZERO app activations.
+        s.front_app(Some(OWN));
+        s.set_menu_shortcuts(
+            TEXTEDIT,
+            vec![MenuShortcut {
+                path: vec!["File".into(), "Save…".into()],
+                enabled: true,
+                cmd_char: Some("S".into()),
+                virtual_key: None,
+                modifiers: 0, // Command only (kAXMenuItemModifierNone)
+            }],
+        );
+        let r = room_with(s.clone());
+        look(&r, "TextEdit");
+
+        let args = json!({"app": "TextEdit", "key": "Cmd+S"});
+        let a = card(&r, KEY, &args);
+        assert_eq!(a.shown.act, "menu", "{name}");
+        assert_eq!(a.shown.title(), "Choose File › Save… (Cmd+S) in TextEdit?", "{name}");
+        assert_eq!(a.shown.menu.as_deref(), Some(&["File".to_string(), "Save…".to_string()][..]), "{name}");
+        assert_eq!(a.shown.keys.as_deref(), Some("Cmd+S"), "{name}");
+        assert!(r.answered(KEY, &args, &a), "{name}");
+        let rep = r.run(KEY, &args);
+        assert!(!rep.error && rep.text.starts_with("Chose File › Save… in TextEdit."), "{name}: {}", rep.text);
+
+        let acts = s.acts();
+        assert_eq!(acts, [format!("menu {TEXTEDIT} File › Save…")], "{name}: {acts:?}");
+        assert!(s.key_posted_fronts().is_empty(), "{name}: zero key events must be posted");
+        assert!(!s.calls().iter().any(|c| c.starts_with("activate")), "{name}: menu match need not activate");
+    }
+
+    // Disabled menu item (0 enabled matches) -> falls back to `Target::Key` with `brings_front = true`.
+    let s_dis = Arc::new(Stand::new().no_screen());
+    s_dis.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut {
+            path: vec!["File".into(), "Save…".into()],
+            enabled: false,
+            cmd_char: Some("S".into()),
+            virtual_key: None,
+            modifiers: 0,
+        }],
+    );
+    let r_dis = room_with(s_dis.clone());
+    let c_dis = card(&r_dis, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert_eq!(c_dis.shown.act, "key");
+    assert_eq!(c_dis.shown.brings_front, Some(true));
+    assert!(c_dis.shown.lines().contains("TextEdit will be brought to the front."));
+
+    // Two enabled matches -> ambiguous, falls back to `Target::Key`.
+    let s_dup = Arc::new(Stand::new().no_screen());
+    s_dup.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["File".into(), "Save…".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["Edit".into(), "Save Copy…".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+        ],
+    );
+    let r_dup = room_with(s_dup.clone());
+    let c_dup = card(&r_dup, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert_eq!(c_dup.shown.act, "key");
+    assert_eq!(c_dup.shown.brings_front, Some(true));
+}
+
+/// Item 414: in 1,000 random orders of changing apps (including concurrent background threads flipping `front`
+/// between Manut AI, TextEdit, Notes, and None, plus activation delays and third-app takeovers), ZERO key events are
+/// ever posted while another app is active. Also verifies activation is attempted ONLY from Manut AI (`OWN`), never
+/// from a third app (`NOTES`).
+#[test]
+fn thousand_random_app_switching_orders_never_post_a_key_while_another_app_is_active() {
+    use std::sync::atomic::AtomicBool;
+    use super::stand::{NOTES, OWN};
+
+    let s = Arc::new(Stand::new().no_screen());
+    let r = Arc::new(room_with(s.clone()));
+    look(&r, "TextEdit");
+
+    // 1. Deterministic check: starting from a third app (Notes) refuses WITHOUT calling `activate` or posting a key.
+    s.front_app(Some(NOTES));
+    let before_calls = s.calls().len();
+    let args = json!({"app": "TextEdit", "key": "Return"});
+    let rep_third = allow_and_run(&r, KEY, &args);
+    assert!(rep_third.error && rep_third.text.contains("Another app is in front"), "{}", rep_third.text);
+    assert!(!s.calls()[before_calls..].iter().any(|c| c.starts_with("activate")), "must never activate from a 3rd app");
+    assert!(s.key_posted_fronts().is_empty());
+
+    // 2. Starting from Manut AI (`OWN`): activates TextEdit, waits until active, and posts only while active.
+    s.front_app(Some(OWN));
+    let rep_own = allow_and_run(&r, KEY, &args);
+    assert!(!rep_own.error, "{}", rep_own.text);
+    assert_eq!(s.key_posted_fronts(), vec![(TEXTEDIT, Some(TEXTEDIT))]);
+
+    // 3. 1,000 randomized trials (including multithreaded concurrent front-app flipping) -> 0 keys ever posted while
+    //    `front != Some(TEXTEDIT)`!
+    let mut seed: u64 = 0x5EED_0414_0414_1000;
+    let next_u64 = |st: &mut u64| -> u64 {
+        *st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *st
+    };
+
+    let mut posted_total = 0usize;
+    let mut refused_total = 0usize;
+    let candidates = [Some(OWN), Some(TEXTEDIT), Some(NOTES), None];
+
+    for trial in 0..1_000usize {
+        let initial = candidates[(next_u64(&mut seed) as usize) % candidates.len()];
+        let mode = (next_u64(&mut seed) as usize) % 4;
+        s.front_app(initial);
+
+        let s_act = Arc::clone(&s);
+        let flip_seed = next_u64(&mut seed);
+        match mode {
+            0 => {
+                // Normal activation: TextEdit comes to front.
+                s.on_activate(None);
+            }
+            1 => {
+                // Activation fails to bring TextEdit forward before timeout (stays on OWN).
+                s.on_activate(Some(Arc::new(|_pid| Ok(()))));
+            }
+            2 => {
+                // Person switches to a third app (Notes) right during activation!
+                s.on_activate(Some(Arc::new(move |_pid| {
+                    s_act.front_app(Some(NOTES));
+                    Ok(())
+                })));
+            }
+            _ => {
+                // Concurrent flipper thread races against `run`!
+                s.on_activate(Some(Arc::new(move |pid| {
+                    if flip_seed & 1 == 0 {
+                        s_act.front_app(Some(pid));
+                    } else {
+                        s_act.front_app(Some(NOTES));
+                    }
+                    Ok(())
+                })));
+            }
+        }
+
+        let stop_flip = Arc::new(AtomicBool::new(false));
+        let flipper = if trial % 10 == 0 {
+            let s_fl = Arc::clone(&s);
+            let sf = Arc::clone(&stop_flip);
+            let mut fseed = next_u64(&mut seed);
+            Some(std::thread::spawn(move || {
+                while !sf.load(Ordering::Relaxed) {
+                    fseed = fseed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let pick = candidates[(fseed as usize) % candidates.len()];
+                    s_fl.front_app(pick);
+                    std::thread::yield_now();
+                }
+            }))
+        } else {
+            None
+        };
+
+        let before_n = s.key_posted_fronts().len();
+        let rep = allow_and_run(&r, KEY, &args);
+        stop_flip.store(true, Ordering::Relaxed);
+        if let Some(h) = flipper {
+            let _ = h.join();
+        }
+        let after_n = s.key_posted_fronts().len();
+        if after_n > before_n {
+            posted_total += after_n - before_n;
+        }
+        if rep.error {
+            refused_total += 1;
+        }
+    }
+    s.on_activate(None);
+
+    let all_posts = s.key_posted_fronts();
+    assert!(posted_total > 100 && refused_total > 100, "expected both successes ({posted_total}) and refusals ({refused_total}) across 1,000 trials");
+    for &(target_pid, front_at_post) in &all_posts {
+        assert_eq!(
+            front_at_post,
+            Some(target_pid),
+            "key was posted to pid {target_pid} while active app was {front_at_post:?}!"
+        );
+    }
+}
+
+/// Item 414: a key that changes nothing NEVER answers "Pressed" (answers "Sent, and nothing changed. Treat it
+/// as not done."); a key that causes a delayed change within the 1-second watch answers "Pressed ..."; and a key on an
+/// unallowed app without observation never answers "Pressed".
+#[test]
+fn key_that_changes_nothing_never_answers_pressed_and_delayed_change_within_one_second_answers_pressed() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // 1. Key causes zero changes across the entire 1-second observation window -> NEVER says "Pressed"!
+    let rep_noop = allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    assert!(!rep_noop.error, "{}", rep_noop.text);
+    assert_eq!(rep_noop.text, "Sent, and nothing changed. Treat it as not done.");
+    assert!(!rep_noop.text.contains("Pressed"), "no-change key must never say Pressed: {}", rep_noop.text);
+
+    // 2. Key causes a delayed window change on post-action poll #3 (within the 1-second watch) -> answers "Pressed"!
+    let polls = Arc::new(AtomicUsize::new(0));
+    let s_key = Arc::clone(&s);
+    let polls_key = Arc::clone(&polls);
+    s.on_key(Some(Arc::new(move |pid, _, _| {
+        let s_tree = Arc::clone(&s_key);
+        let p_tree = Arc::clone(&polls_key);
+        s_key.on_tree(Some(Arc::new(move |tp, _| {
+            if tp == pid && p_tree.fetch_add(1, Ordering::SeqCst) == 2 {
+                s_tree.push_node(pid, 0, f("AXSheet", "Save Sheet"));
+            }
+        })));
+        Ok(())
+    })));
+    let rep_changed = allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    s.on_key(None);
+    s.on_tree(None);
+    assert!(!rep_changed.error, "{}", rep_changed.text);
+    assert!(
+        rep_changed.text.starts_with("Pressed Return in TextEdit.") && rep_changed.text.contains("+1 control(s) appeared"),
+        "expected Pressed with observed change, got: {}",
+        rep_changed.text
+    );
+
+    // 3. Unallowed app (no observation) -> starts with "Sent", NEVER "Pressed".
+    let s2 = Arc::new(Stand::new().no_screen());
+    let r2 = room_with(s2.clone());
+    let rep_unallowed = allow_and_run(&r2, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    assert!(!rep_unallowed.error, "{}", rep_unallowed.text);
+    assert!(rep_unallowed.text.starts_with("Sent ") && !rep_unallowed.text.starts_with("Pressed"), "{}", rep_unallowed.text);
+}
+
+/// Item 414: every blocked effect (quit, log out, lock screen, force quit, empty Trash) is refused with NO card
+/// as a key, as a menu item in all five languages (`en`, `th`, `ja`, `ko`, `zh`), and as a menu item with no shortcut
+/// (as well as an innocently named menu item carrying a blocked AX shortcut at ask or run), saying the person can do it
+/// themselves (never "Reach the goal another way"), while a document called `"Quit plan"` in the `Window` menu can
+/// still be chosen.
+#[test]
+fn every_blocked_effect_refused_with_no_card_as_key_menu_in_five_languages_and_shortcutless_menu_while_quit_plan_in_window_menu_succeeds() {
+    use super::keys::{AX_MOD_CONTROL, AX_MOD_OPTION, AX_MOD_SHIFT};
+    use super::room::MenuShortcut;
+
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // 1. All 5 blocked keys refused with no card, saying the person can do it themselves (never "Reach the goal").
+    for key in ["Cmd+Q", "Cmd+Shift+Q", "Cmd+Ctrl+Q", "Cmd+Option+Esc", "Cmd+Shift+Delete"] {
+        let why = refused(&r, KEY, &json!({"app": "TextEdit", "key": key}));
+        assert!(why.contains("person can do it themselves"), "{key}: {why}");
+        assert!(!why.contains("Reach the goal"), "{key}: {why}");
+    }
+
+    // 2. All 5 blocked effects as menu items with NO shortcuts at all, across all 5 languages (`en`, `th`, `ja`, `ko`, `zh`).
+    let blocked_menus: [(&str, [&str; 2]); 26] = [
+        // Quit (5 languages)
+        ("quit", ["TextEdit", "Quit TextEdit"]),
+        ("quit", ["File", "Quit"]),
+        ("quit", ["TextEdit", "ออก TextEdit"]),
+        ("quit", ["TextEdit", "ออกจาก TextEdit"]),
+        ("quit", ["TextEdit", "TextEdit を終了"]),
+        ("quit", ["TextEdit", "TextEdit 종료"]),
+        ("quit", ["TextEdit", "退出 TextEdit"]),
+        // Log out (5 languages)
+        ("log out", ["Finder", "Log Out Alice…"]),
+        ("log out", ["Finder", "ออกจากระบบ Alice…"]),
+        ("log out", ["Finder", "Alice をログアウト…"]),
+        ("log out", ["Finder", "Alice 로그아웃…"]),
+        ("log out", ["Finder", "退出登录 Alice…"]),
+        // Lock screen (5 languages)
+        ("lock", ["System", "Lock Screen"]),
+        ("lock", ["ระบบ", "ล็อกหน้าจอ"]),
+        ("lock", ["システム", "画面をロック"]),
+        ("lock", ["시스템", "화면 잠금"]),
+        ("lock", ["系统", "锁定屏幕"]),
+        // Force quit (5 languages)
+        ("force quit", ["System", "Force Quit…"]),
+        ("force quit", ["ระบบ", "บังคับออก…"]),
+        ("force quit", ["システム", "強制終了…"]),
+        ("force quit", ["시스템", "강제 종료…"]),
+        ("force quit", ["系统", "强制退出…"]),
+        // Empty Trash (5 languages)
+        ("Trash", ["Finder", "Empty Trash…"]),
+        ("Trash", ["Finder", "ล้างถังขยะ…"]),
+        ("Trash", ["Finder", "ゴミ箱を空にする…"]),
+        ("Trash", ["Finder", "휴지통 비우기…"]),
+    ];
+    for (tag, path) in blocked_menus {
+        let why = refused(&r, MENU, &json!({"app": "TextEdit", "menu": path}));
+        assert!(why.contains("person can do it themselves"), "{tag} {path:?}: {why}");
+        assert!(!why.contains("Reach the goal"), "{tag} {path:?}: {why}");
+    }
+    // Also Chinese Empty Trash (`清倒废纸篓…` and `清空垃圾桶…`) with no shortcut.
+    for zh_trash in [["Finder", "清倒废纸篓…"], ["Finder", "清空垃圾桶…"]] {
+        let why = refused(&r, MENU, &json!({"app": "TextEdit", "menu": zh_trash}));
+        assert!(why.contains("person can do it themselves"), "{zh_trash:?}: {why}");
+    }
+
+    // 3. Menu items with innocuous titles carrying any of the 5 blocked AX shortcuts -> refused at ask with no card!
+    s.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["App".into(), "Item A".into()], enabled: true, cmd_char: Some("Q".into()), virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["App".into(), "Item B".into()], enabled: true, cmd_char: Some("Q".into()), virtual_key: None, modifiers: AX_MOD_SHIFT },
+            MenuShortcut { path: vec!["App".into(), "Item C".into()], enabled: true, cmd_char: Some("Q".into()), virtual_key: None, modifiers: AX_MOD_CONTROL },
+            MenuShortcut { path: vec!["App".into(), "Item D".into()], enabled: true, cmd_char: None, virtual_key: Some(0x35), modifiers: AX_MOD_OPTION },
+            MenuShortcut { path: vec!["App".into(), "Item E".into()], enabled: true, cmd_char: None, virtual_key: Some(0x33), modifiers: AX_MOD_SHIFT },
+        ],
+    );
+    for item in ["Item A", "Item B", "Item C", "Item D", "Item E"] {
+        let why = refused(&r, MENU, &json!({"app": "TextEdit", "menu": ["App", item]}));
+        assert!(why.contains("person can do it themselves"), "{item}: {why}");
+    }
+
+    // 4. Re-checked at run: if an item gains a blocked shortcut AFTER the card was approved, `run` still refuses!
+    s.set_menu_shortcuts(TEXTEDIT, vec![]);
+    let late_args = json!({"app": "TextEdit", "menu": ["App", "Late Quit"]});
+    let late_card = card(&r, MENU, &late_args);
+    assert!(r.answered(MENU, &late_args, &late_card));
+    s.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["App".into(), "Late Quit".into()], enabled: true, cmd_char: Some("Q".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let late_rep = r.run(MENU, &late_args);
+    assert!(late_rep.error && late_rep.text.contains("person can do it themselves"), "{}", late_rep.text);
+
+    // 5. A document called "Quit plan" in the Window menu (in all 5 languages) CAN still be chosen!
+    s.set_menu_shortcuts(TEXTEDIT, vec![]);
+    for win_menu in ["Window", "หน้าต่าง", "ウインドウ", "윈도우", "窗口"] {
+        let doc_args = json!({"app": "TextEdit", "menu": [win_menu, "Quit plan"]});
+        let doc_rep = allow_and_run(&r, MENU, &doc_args);
+        assert!(!doc_rep.error, "{win_menu}: {}", doc_rep.text);
+    }
+
+    // 6. Even inside the Window menu, if an item has `Cmd+Q` as its own AX shortcut, it is STILL refused!
+    s.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["Window".into(), "Quit plan".into()], enabled: true, cmd_char: Some("Q".into()), virtual_key: None, modifiers: 0 }],
+    );
+    assert!(refused(&r, MENU, &json!({"app": "TextEdit", "menu": ["Window", "Quit plan"]})).contains("person can do it themselves"));
+}
+
+/// Item 414: moved window/control refusals say `"after this card was shown"` rather than `"since the person said yes"`.
+#[test]
+fn moved_window_and_control_refusals_say_after_this_card_was_shown() {
+    let s = Arc::new(Stand::new());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // 1. `click_at` when window moves after card shown.
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+    let a = card(&r, CLICK_AT, &spot);
+    assert!(r.answered(CLICK_AT, &spot, &a));
+    s.change(TEXTEDIT, 0, 0, |x| x.frame = [140, 120, 600, 400]);
+    let rep = r.run(CLICK_AT, &spot);
+    assert!(rep.error && rep.text.contains("moved after this card was shown"), "{}", rep.text);
+    assert!(!rep.text.contains("since the person said yes"), "{}", rep.text);
+
+    // 2. `click` when control moves after card shown.
+    s.change(TEXTEDIT, 0, 0, |x| x.frame = [100, 80, 600, 400]);
+    look(&r, "TextEdit");
+    let ck = json!({"app": "TextEdit", "element_index": 2});
+    let ac = card(&r, CLICK, &ck);
+    assert!(r.answered(CLICK, &ck, &ac));
+    s.change(TEXTEDIT, 0, 1, |x| x.frame = [300, 300, 80, 24]);
+    let rep_ck = r.run(CLICK, &ck);
+    assert!(rep_ck.error && rep_ck.text.contains("after this card was shown"), "{}", rep_ck.text);
+    assert!(!rep_ck.text.contains("since the person said yes"), "{}", rep_ck.text);
 }

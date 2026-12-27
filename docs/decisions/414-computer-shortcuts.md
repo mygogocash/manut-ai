@@ -1,0 +1,67 @@
+# Item 414: Computer use menu-matched shortcuts, active-app key delivery, and unified menu refusals
+
+## Context
+
+Computer use sends shortcuts (`press_key`) and menu actions (`choose_menu_item`) to desktop apps on macOS through one
+gate (`computer/room.rs`). Sending a shortcut to an app's menu bar directly avoids keyboard-layout differences and
+background-app shortcut handling, while key events that do not match a unique enabled menu item must only ever be posted
+to the target app's own process while that app is active, and blocked destructive actions (quit, log out, lock screen,
+force quit, empty Trash) must be refused uniformly whether requested as a key or as a menu item.
+
+## Decisions
+
+1. **Menu-bar lookup before key events (`Desk::menu_shortcuts`, `keys::from_ax_menu_shortcut`, `Room::ask_inner`).**
+   - When `press_key` names a chord with Cmd, Control, or Option, `room.rs` queries `Desk::menu_shortcuts(pid)` (which
+     reads `AXMenuBar` leaf items' `AXTitle`, `AXEnabled`, `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and
+     `AXMenuItemCmdModifiers`, respecting `kAXMenuItemModifierNoCommand = 1 << 3`).
+   - If exactly one enabled menu item matches (outside the Apple menu and valid in path shape), the ask converts into
+     `Target::Menu`, shows both the menu path and shortcut on the card (`Choose File › Save… (Cmd+S) in TextEdit?`),
+     inherits the menu item's refusals and risk class, and runs `Desk::menu` with zero key events posted.
+   - Zero matches, two or more enabled matches, or keys without Cmd/Control/Option stay on `Target::Key`.
+
+2. **Active-app key delivery only (`Desk::activate`, `ensure_target_active_for_key_on`, `Mac::key`).**
+   - `Target::Key` cards disclose `{app} will be brought to the front.` (`bringsFront: true`).
+   - At run time, `room.rs` brings `pid` forward only when Manut AI itself is currently frontmost (`front == own_pid`).
+     If the person has moved on to a third app (or does so during the 500 ms wait), nothing is activated and no key is
+     pressed.
+   - After `pid` becomes active, `room.rs` re-checks the run number, app refusal list, keyboard layout, focused window
+     and control, own-window and password rules, Accessibility, screen lock, and `front == pid` right before
+     `begin_mutation()`.
+   - `Mac::key` posts strictly via `CGEventPostToPid` (never `CGEventPost`) with a defense-in-depth `self.front() ==
+     Some(pid)` guard.
+   - `MutationGate::begin_self_activate(pid)` marks Manut's own activation window on `Control` so C4 take-over ignores
+     Manut's own activation / AppKit modifier-flag transition for `pid` while keeping genuine user keys, clicks, scrolls,
+     and Esc-Esc Stop active.
+
+3. **One-second post-action observation and explicit key replies (`outcome::evaluate_outcome`, `poll_outcome_after_action_on`).**
+   - After any mutating action, `room.rs` polls for a tree, focus, toggle, readback, scroll, or pixel change for up to
+     1 second (stopping immediately once a change appears or Stop/TakeOver fires).
+   - `press_key` replies starting with `"Pressed"` only when a change was observed; otherwise it replies
+     `"Sent, and nothing changed. Treat it as not done."` (or reports that observation was unavailable when the chat has
+     not been allowed to look at the app).
+
+4. **Unified refusal of blocked effects (`keys::blocked_menu_name`, `blocked_menu_item_on`).**
+   - Menu items are refused before any card and again at run time whenever either (a) the item's own AX shortcut is in
+     `BLOCKED` (`Cmd+Q`, `Cmd+Shift+Q`, `Cmd+Ctrl+Q`, `Cmd+Option+Esc`, `Cmd+Shift+Delete`), or (b) the item's title
+     means quit, log out, lock the screen, force quit, or empty the Trash in any of the five languages (`en`, `th`, `ja`,
+     `ko`, `zh`).
+   - Name-based refusal exempts items inside the top-level `Window` menu (in all five languages) so open document titles
+     such as `"Quit plan"` can still be selected, while shortcut-based refusal still applies everywhere.
+   - Refusals state that the person can do it themselves; `"Reach the goal another way"` remains only for keyboard
+     layout refusals in `keys.rs` and `SKILL.md`.
+
+5. **Plain step labels and clearer card timing (`StepRow.tsx`, `i18n/*/act.ts`, `room.rs`).**
+   - All ten `mcp__manut-computer__*` tools map to localized plain verbs in `StepRow.tsx` (remaining a leaf acyclic
+     module).
+   - Stale-card refusals in `room.rs` say `"after this card was shown"` / `"when this card was shown"` rather than
+     `"since the person said yes"`.
+
+## Undo
+
+| Change | File(s) | How to undo |
+| --- | --- | --- |
+| AX menu shortcut parser & 5-language menu blocklist | `apps/desktop/src-tauri/src/computer/keys.rs` | Remove `AX_MOD_*`, `from_ax_menu_shortcut`, `blocked_menu_name`, and their tests. |
+| Self-activation C4 exemption | `apps/desktop/src-tauri/src/computer/stop.rs`, `hub.rs` | Remove `UserEventKind::AppActivated`, `self_activating`, `SelfActivateGuard`, `begin_self_activate`, `is_self_activating`, and the ignore check in `Hub::on_user_event`. |
+| Structured `Outcome { changed, summary }` | `apps/desktop/src-tauri/src/computer/outcome.rs` | Restore `summarize_outcome` as the sole entry point. |
+| Menu shortcut conversion, active-app activation, 1s watch, unified refusals, wording | `apps/desktop/src-tauri/src/computer/room.rs`, `mac.rs`, `stand.rs`, `SKILL.md` | Remove `MenuShortcut`, `Desk::menu_shortcuts`, `Desk::activate`, `brings_front`, `ensure_target_active_for_key_on`, `poll_outcome_after_action_on`, `blocked_menu_item_on`, and restore prior `KEY`/`MENU` handling. |
+| Card fields, localized strings, plain step verbs | `apps/desktop/src/lib/protocol.ts`, `computerAsk.ts`, `computerCard.ts`, `StepRow.tsx`, `i18n/*/{computer,act}.ts`, `StepRow.test.tsx` | Remove `bringsFront`, `computer.ask.{menuShortcut,bringsFront}`, and `act.computer.*` mappings and tests. |

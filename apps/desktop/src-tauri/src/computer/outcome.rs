@@ -21,7 +21,7 @@ pub enum ScrollVerdict {
     Ambiguous,
 }
 
-/// Action metadata supplied to [`summarize_outcome`].
+/// Action metadata supplied to [`evaluate_outcome`].
 #[derive(Clone, Debug)]
 pub enum ActionKind {
     Click {
@@ -271,9 +271,18 @@ fn compare_vertical_scroll(before: &RgbaFrame, after: &RgbaFrame, point_pt: [f64
     }
 }
 
-/// Summarizes what changed between `before` and `after` in plain words, taking the cases from Opensky's `outcome.js`
-/// and `guard.js`. Always states clearly when nothing visibly changed so the agent never repeats blindly.
-pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observation) -> String {
+/// Structured result of comparing pre- and post-action observations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// True only when a concrete tree, focus, toggle, readback, scroll or pixel change was observed.
+    pub changed: bool,
+    /// Human-readable summary of what changed (or why nothing changed / result is unclear).
+    pub summary: String,
+}
+
+/// Evaluates what changed between `before` and `after`, taking the cases from Opensky's `outcome.js` and `guard.js`.
+/// Sets `changed = true` only when an actual visible or readback change was confirmed.
+pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observation) -> Outcome {
     let mut notes: Vec<String> = Vec::new();
     let mut saw_tree_change = false;
 
@@ -348,24 +357,35 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
                         || (expected == "0" && matches!(norm.as_str(), "0" | "false" | "off" | "unselected" | "unchecked"))
                 });
                 if !confirmed {
-                    return "The app did not confirm the expected state change. Do not repeat the click by itself; call `get_app_state` to check.".into();
+                    return Outcome {
+                        changed: false,
+                        summary: "The app did not confirm the expected state change. Do not repeat the click by itself; call `get_app_state` to check.".into(),
+                    };
                 }
                 notes.push(format!("State confirmed ({expected})."));
                 saw_tree_change = true;
             }
             if !saw_tree_change {
                 if !tree_compared && before.frame.is_none() && after.frame.is_none() {
-                    return "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into();
+                    return Outcome {
+                        changed: false,
+                        summary: "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into(),
+                    };
                 }
-                return classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), *point_pt);
+                let (changed, summary) = classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), *point_pt);
+                return Outcome { changed, summary };
             }
         }
         ActionKind::ClickAt { point_pt } => {
             if !saw_tree_change {
                 if !tree_compared && before.frame.is_none() && after.frame.is_none() {
-                    return "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into();
+                    return Outcome {
+                        changed: false,
+                        summary: "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into(),
+                    };
                 }
-                return classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), Some(*point_pt));
+                let (changed, summary) = classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), Some(*point_pt));
+                return Outcome { changed, summary };
             }
         }
         ActionKind::Scroll { dx, dy, point_pt } => {
@@ -375,62 +395,103 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
                         if notes.is_empty() {
                             notes.push("The scrolled content moved in the requested direction.".into());
                         }
+                        saw_tree_change = true;
                     }
                     ScrollVerdict::Ambiguous => {
                         if !saw_tree_change {
-                            return "The content there changed, but Manut AI could not verify how far it scrolled. Look where it is now before deciding whether to scroll again.".into();
+                            return Outcome {
+                                changed: true,
+                                summary: "The content there changed, but Manut AI could not verify how far it scrolled. Look where it is now before deciding whether to scroll again.".into(),
+                            };
                         }
                     }
                     ScrollVerdict::Unchanged => {
                         if !saw_tree_change {
-                            return "No visible change: could not verify scrolling in the requested direction (it may be at the boundary). Do not repeat this scroll by itself.".into();
+                            return Outcome {
+                                changed: false,
+                                summary: "No visible change: could not verify scrolling in the requested direction (it may be at the boundary). Do not repeat this scroll by itself.".into(),
+                            };
                         }
                     }
                 }
             } else if !saw_tree_change {
                 if !tree_compared {
-                    return "Could not re-read the window tree after scrolling, so the outcome could not be confirmed; do not repeat this scroll by itself and call `get_app_state` to check.".into();
+                    return Outcome {
+                        changed: false,
+                        summary: "Could not re-read the window tree after scrolling, so the outcome could not be confirmed; do not repeat this scroll by itself and call `get_app_state` to check.".into(),
+                    };
                 }
-                return "No visible change in the tree after scrolling. Do not repeat this scroll by itself; call `get_app_state` to check.".into();
+                return Outcome {
+                    changed: false,
+                    summary: "No visible change in the tree after scrolling. Do not repeat this scroll by itself; call `get_app_state` to check.".into(),
+                };
             }
         }
         ActionKind::SetValue { expected, readback } => {
             if readback.as_deref() == Some(expected.as_str()) {
-                return "it now holds exactly that text.".into();
+                return Outcome { changed: true, summary: "it now holds exactly that text.".into() };
             }
-            return "The field does not read back as exactly that text, so the result is unclear; do not repeat the action by itself and check with `get_app_state` before going on.".into();
+            return Outcome {
+                changed: false,
+                summary: "The field does not read back as exactly that text, so the result is unclear; do not repeat the action by itself and check with `get_app_state` before going on.".into(),
+            };
         }
         ActionKind::TypeText { appended, before_value, readback } => {
             let expected = format!("{before_value}{appended}");
             if readback.as_deref() == Some(expected.as_str()) {
-                return "Appended the text without replacing what was already in the field.".into();
+                return Outcome { changed: true, summary: "Appended the text without replacing what was already in the field.".into() };
             }
-            return "The field did not read back as exactly the old text followed by the new text, so the result is unclear; do not repeat by itself and check with `get_app_state`.".into();
+            return Outcome {
+                changed: false,
+                summary: "The field did not read back as exactly the old text followed by the new text, so the result is unclear; do not repeat by itself and check with `get_app_state`.".into(),
+            };
         }
         ActionKind::Key | ActionKind::Menu => {
             if !saw_tree_change && !focus_moved {
                 if let (Some(bf), Some(af)) = (&before.frame, &after.frame) {
                     if pixel_diff_rect(bf, af).is_some() {
-                        return "The window pixels changed. Call `get_app_state` to inspect what changed.".into();
+                        return Outcome {
+                            changed: true,
+                            summary: "The window pixels changed. Call `get_app_state` to inspect what changed.".into(),
+                        };
                     }
                 }
                 if !tree_compared {
-                    return "Could not re-read the window tree after the action, so the outcome could not be confirmed; do not repeat it by itself and call `get_app_state` to check.".into();
+                    return Outcome {
+                        changed: false,
+                        summary: "Could not re-read the window tree after the action, so the outcome could not be confirmed; do not repeat it by itself and call `get_app_state` to check.".into(),
+                    };
                 }
-                return "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into();
+                return Outcome {
+                    changed: false,
+                    summary: "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into(),
+                };
             }
         }
     }
 
     if notes.is_empty() {
         if !tree_compared {
-            "Could not re-read the window tree after the action, so the outcome could not be confirmed; call `get_app_state` to check.".into()
+            Outcome {
+                changed: false,
+                summary: "Could not re-read the window tree after the action, so the outcome could not be confirmed; call `get_app_state` to check.".into(),
+            }
         } else {
-            "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into()
+            Outcome {
+                changed: false,
+                summary: "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into(),
+            }
         }
     } else {
-        notes.join(" ")
+        Outcome { changed: true, summary: notes.join(" ") }
     }
+}
+
+/// Summarizes what changed between `before` and `after` in plain words, taking the cases from Opensky's `outcome.js`
+/// and `guard.js`. Always states clearly when nothing visibly changed so the agent never repeats blindly.
+#[cfg(test)]
+pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observation) -> String {
+    evaluate_outcome(kind, before, after).summary
 }
 
 fn pixel_diff_rect(before: &RgbaFrame, after: &RgbaFrame) -> Option<[i32; 4]> {
@@ -445,13 +506,13 @@ fn pixel_diff_rect(before: &RgbaFrame, after: &RgbaFrame) -> Option<[i32; 4]> {
 }
 
 /// Opensky `guard.js` click-pixel classification: change near click vs change elsewhere (`nearby`) vs no visible change
-/// (`uncertainClick`).
-fn classify_click_pixels(before: Option<&RgbaFrame>, after: Option<&RgbaFrame>, point_pt: Option<[f64; 2]>) -> String {
+/// (`uncertainClick`). Returns `(changed, summary)`.
+fn classify_click_pixels(before: Option<&RgbaFrame>, after: Option<&RgbaFrame>, point_pt: Option<[f64; 2]>) -> (bool, String) {
     let (Some(bf), Some(af)) = (before, after) else {
-        return "No visible change in the tree. Do not repeat the click by itself; call `get_app_state` to check.".into();
+        return (false, "No visible change in the tree. Do not repeat the click by itself; call `get_app_state` to check.".into());
     };
     let Some([rx, ry, rw, rh]) = pixel_diff_rect(bf, af) else {
-        return "No visible change near the click. Do not repeat the click or assume it worked; call `get_app_state` to check.".into();
+        return (false, "No visible change near the click. Do not repeat the click or assume it worked; call `get_app_state` to check.".into());
     };
     if let Some([x, y]) = point_pt {
         if let Some((px, py)) = bf.point_to_pixel(x, y) {
@@ -461,12 +522,12 @@ fn classify_click_pixels(before: Option<&RgbaFrame>, after: Option<&RgbaFrame>, 
                 && (py as i32) >= ry - margin
                 && (py as i32) <= ry + rh + margin;
             if near {
-                return "The area near the click changed. Call `get_app_state` to inspect the updated window.".into();
+                return (true, "The area near the click changed. Call `get_app_state` to inspect the updated window.".into());
             }
-            return "The window changed, but not near the click. Check whether the click caused that before deciding what comes next.".into();
+            return (true, "The window changed, but not near the click. Check whether the click caused that before deciding what comes next.".into());
         }
     }
-    "The window changed. Call `get_app_state` to inspect what changed.".into()
+    (true, "The window changed. Call `get_app_state` to inspect what changed.".into())
 }
 
 #[cfg(test)]

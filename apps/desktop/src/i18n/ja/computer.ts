@@ -38,6 +38,8 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.replaceOne": "{app} の {control} の中身をすべて置き換えますか？（今 1 文字）",
   "computer.ask.key": "{app} で {keys} を押しますか？",
   "computer.ask.menu": "{app} で {menu} を選びますか？",
+  "computer.ask.menuShortcut": "{app} で {menu}（{keys}）を選びますか？",
+  "computer.ask.bringsFront": "{app} を手前に表示します。",
   "computer.ask.app": "アプリ: {app}",
   "computer.ask.window": "画面: {window}",
   "computer.ask.control": "操作部品: {control}",

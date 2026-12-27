@@ -589,12 +589,28 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   window observation when the chat has not been allowed to look at the app. Every new tool passes through
   `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
   and sibling app/window/risk rules cover all 10 tools from one place without a second list.
-- **After-action outcome and tree-first pictures:** every write tool looks again after running (respecting Stop/TakeOver,
+- **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second after running (respecting Stop/TakeOver,
   resolving the bound target window via lightweight `window_numbers` without walking refused windows' trees, sanitizing
   and capping titles, updated labels and same-window focus labels through `hide_links` plus numeric masking, matching
   toggled controls by handle identity, and distinguishing failed AX reads from empty windows) and appends a masked
   summary of what changed, or explicitly reports "No visible change" or unconfirmed outcome without repeating itself.
-  `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+  `press_key` starts with `"Pressed"` only when a change was observed; otherwise it replies `"Sent, and nothing changed.
+  Treat it as not done."`. `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+- **Menu-matched shortcuts, active-app key delivery, and unified refusals (item 414):**
+  - A `press_key` chord with Cmd, Control or Option queries `Desk::menu_shortcuts(pid)` (`AXMenuBar` leaf items via
+    `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`); when exactly one enabled menu item
+    matches, the ask converts into a menu choice (no key event posted) whose card names both (`Choose File › Save…
+    (Cmd+S) in TextEdit?`).
+  - Keys without a single enabled menu match (or without Cmd/Control/Option) disclose on the card that the app will be
+    brought to the front, bring the app forward only from Manut AI (refusing if the person switched to a third app),
+    wait up to 0.5 s for activation while exempting Manut's own activation from C4 take-over, re-verify every bound, and
+    post strictly through `CGEventPostToPid` (never `CGEventPost`) only while that app is active.
+  - Menu items whose own shortcut is in `BLOCKED` or whose title means quit, log out, lock the screen, force quit or
+    empty the Trash in any of the five languages are refused before any card and again at run time (telling the person
+    they can do it themselves), while open document titles inside the `Window` menu (such as `"Quit plan"`) remain
+    selectable when they do not carry a blocked shortcut.
+  - The activity step list (`StepRow.tsx`) renders plain localized labels for all ten `mcp__manut-computer__*` tools,
+    and stale-card refusals say `"after this card was shown"`.
 - **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
   `unreadable_frames_fail_closed_and_send_no_picture`, `a_moving_window_is_never_clicked`,
   `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`,
@@ -612,9 +628,16 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `clean_window_comes_back_unpainted_in_look_and_snap`,
   `type_text_settability_selection_restore_and_exact_readback`,
   `sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap`,
-  `fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects_non_insertable`), plus unit and
-  no-network-grep tests in `capture.rs`, `privacy.rs`, `vision.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `snap.rs`,
-  `mcp.rs`, `hub.rs`, `mod.rs` and `preview_view/mac.rs`, and `computerCard.test.ts` / `computer.test.ts`.
+  `fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects_non_insertable`,
+  `cmd_s_turns_into_one_card_and_one_menu_press_with_zero_key_events_across_us_french_and_thai_layouts`,
+  `thousand_random_app_switching_orders_never_post_a_key_while_another_app_is_active`,
+  `key_that_changes_nothing_never_answers_pressed_and_delayed_change_within_one_second_answers_pressed`,
+  `every_blocked_effect_refused_with_no_card_as_key_menu_in_five_languages_and_shortcutless_menu_while_quit_plan_in_window_menu_succeeds`,
+  `self_activation_for_key_press_does_not_trigger_c4_take_over`,
+  `moved_window_and_control_refusals_say_after_this_card_was_shown`), plus unit and
+  no-network-grep tests in `capture.rs`, `privacy.rs`, `vision.rs`, `settle.rs`, `outcome.rs`, `keys.rs`, `room.rs`,
+  `snap.rs`, `mcp.rs`, `hub.rs`, `mod.rs` and `preview_view/mac.rs`, and `computerCard.test.ts` / `computer.test.ts` /
+  `StepRow.test.tsx`.
 
 ## Needs the owner
 
@@ -624,5 +647,11 @@ look-again summary, scroll column-matching and toggle verification, adapted from
 - **A Developer ID signature** (item 63's Apple secrets), so both permissions survive updates.
 - **Which agents get it.** Only Claude Code chats (Buddy's and Kit's) have it: their asks are cards the shell sees.
   Codex and the ACP agents' chats, and terminal sessions, have no computer use yet.
-- **Real-Mac verification of ScreenCaptureKit and new tools.** Checks 24 to 28 above verify ScreenCaptureKit single-window
-  capture, live sensitive-field painting, wait-for-calm and the four new tools on a real macOS window.
+- **Real-Mac verification of ScreenCaptureKit, new tools, and shortcuts.** Checks 24 to 31 below verify live macOS
+  behavior (tests use the fake desk `stand.rs` and never click or focus the owner's real windows):
+  29. Run `tests/fixtures/computer_fixture.swift --shortcut-proof` (inactive vs `--activate`) with `Mac::key` posting
+      `Cmd+S` and `Return` to confirm what an inactive vs active macOS app receives.
+  30. In TextEdit, verify `Cmd+S` opens the Save sheet (through the matched `File › Save…` menu item) and `Cmd+A`
+      selects the text.
+  31. Verify `choose_menu_item` refuses `TextEdit › Quit TextEdit` with no card while allowing a document named
+      `"Quit plan"` in the `Window` menu.

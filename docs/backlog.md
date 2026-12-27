@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 5, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (4)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,6 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
 | 407 | `feat/computer-stop` | Computer use stop, take over and redirect (`docs/computer-use.md`, `computer/stop.rs`): per-room run numbers invalidating asks, yeses and queued actions; Stop by Esc ... | Opus |
 | 408 | `feat/computer-eyes-hands` | Computer use better eyes and hands (`docs/computer-use.md`, `computer/{capture,privacy,settle,outcome}.rs`): ScreenCaptureKit single-window capture via `objc2` ... | Opus |
+| 414 | `feat/computer-shortcuts` | Computer use menu-matched shortcuts, active-app key delivery, unified blocked-effect refusals, and plain step labels (`docs/computer-use.md` ... | Opus |
 
 ## Ready to build (2)
 

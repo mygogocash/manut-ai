@@ -81,4 +81,27 @@ describe("a computer use card", () => {
       expect(wRich.lines.length, l).toBeGreaterThan(wNorm.lines.length);
     }
   });
+
+  it("names both the menu item and shortcut for menu-matched keys and notes when a key brings an app forward", () => {
+    setLang("en");
+    const shortcutMenu = computerWords({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
+    expect(shortcutMenu.title).toBe("Choose File › Save… (Cmd+S) in TextEdit?");
+    expect(shortcutMenu.lines).toContain("Keys: Cmd+S");
+    expect(shortcutMenu.lines).toContain("Menu: File › Save…");
+
+    const keyFront = computerWords({ act: "key", app: "TextEdit", window: "Untitled", keys: "Return", bringsFront: true });
+    expect(keyFront.title).toBe("Press Return in TextEdit?");
+    expect(keyFront.lines).toContain("TextEdit will be brought to the front.");
+
+    for (const l of LANGS) {
+      setLang(l);
+      const sm = computerWords({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
+      expect(sm.title, l).toContain("File › Save…");
+      expect(sm.title, l).toContain("Cmd+S");
+      expect(sm.title, l).toContain("TextEdit");
+      const kf = computerWords({ act: "key", app: "TextEdit", keys: "Return", bringsFront: true });
+      const kn = computerWords({ act: "key", app: "TextEdit", keys: "Return" });
+      expect(kf.lines.length, l).toBeGreaterThan(kn.lines.length);
+    }
+  });
 });

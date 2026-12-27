@@ -30,7 +30,7 @@ use core_foundation::url::CFURL;
 
 use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, SECURE};
+use super::room::{apple_menu, clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, MENU_DEPTH, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
 use super::vision::macos as vision_mac;
 
@@ -977,6 +977,11 @@ impl Desk for Mac {
     }
 
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
+        // Defense in depth: never post a key unless the target app is currently active, and always use
+        // `CGEventPostToPid` (never `CGEventPost`, which targets whichever app happens to be active).
+        if self.front() != Some(pid) {
+            return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+        }
         for down in [true, false] {
             let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) };
             if e.is_null() {
@@ -1003,6 +1008,71 @@ impl Desk for Mac {
             }
         }
         Ok(())
+    }
+
+    fn activate(&self, pid: i32) -> Result<(), String> {
+        let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .ok_or("the app cannot be reached")?;
+        // NSApplicationActivateIgnoringOtherApps (1 << 1) yields focus from Manut AI to `pid` on macOS 11+.
+        let ok: objc2::runtime::Bool = unsafe { objc2::msg_send![&*app, activateWithOptions: 2usize] };
+        if ok.as_bool() {
+            Ok(())
+        } else {
+            Err("macOS did not bring the app to the front.".into())
+        }
+    }
+
+    fn menu_shortcuts(&self, pid: i32) -> Vec<MenuShortcut> {
+        const MAX_MENU_ITEMS: usize = 500;
+        let Some(app) = Mac::app(pid) else { return Vec::new() };
+        let Some(bar) = app.element("AXMenuBar") else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut visited = 0usize;
+
+        fn walk(menu: &Ax, prefix: &[String], out: &mut Vec<MenuShortcut>, visited: &mut usize) {
+            for item in menu.elements("AXChildren") {
+                if *visited >= MAX_MENU_ITEMS {
+                    return;
+                }
+                *visited += 1;
+                let title = item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+                if title.is_empty() {
+                    continue;
+                }
+                let mut path = prefix.to_vec();
+                path.push(title);
+                let sub_children = if path.len() < MENU_DEPTH { item.elements("AXChildren") } else { Vec::new() };
+                if let Some(submenu) = sub_children.into_iter().next() {
+                    walk(&submenu, &path, out, visited);
+                } else {
+                    let enabled = item.boolean("AXEnabled") != Some(false);
+                    let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
+                    let virtual_key = item
+                        .attr("AXMenuItemCmdVirtualKey")
+                        .and_then(|v| v.downcast::<CFNumber>())
+                        .and_then(|n| n.to_i64())
+                        .and_then(|n| u16::try_from(n).ok());
+                    let modifiers = item
+                        .attr("AXMenuItemCmdModifiers")
+                        .and_then(|v| v.downcast::<CFNumber>())
+                        .and_then(|n| n.to_i64())
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0);
+                    out.push(MenuShortcut { path, enabled, cmd_char, virtual_key, modifiers });
+                }
+            }
+        }
+
+        for bar_item in bar.elements("AXChildren") {
+            let top_title = bar_item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+            if top_title.is_empty() || apple_menu(&top_title) {
+                continue;
+            }
+            if let Some(menu) = bar_item.elements("AXChildren").into_iter().next() {
+                walk(&menu, &[top_title], &mut out, &mut visited);
+            }
+        }
+        out
     }
 
     fn release_held(&self) {
@@ -1400,8 +1470,11 @@ mod tests {
     fn mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure() {
         let src = include_str!("mac.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
         let start = src.rfind("fn key(&self, pid: i32").unwrap();
-        let end = src[start..].find("fn release_held(&self)").unwrap();
+        let end = src[start..].find("fn activate(&self, pid: i32)").unwrap();
         let key_fn = &src[start..start + end];
+        assert!(key_fn.contains("self.front() != Some(pid)"), "Mac::key must check target app is active before posting");
+        assert!(key_fn.contains("CGEventPostToPid(pid, e)"), "Mac::key must post strictly via CGEventPostToPid");
+        assert!(!key_fn.contains("CGEventPost("), "Mac::key must NEVER call CGEventPost");
         assert!(key_fn.contains("CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG)"), "Mac::key must tag events");
         assert!(key_fn.contains("UNCLEAR_GUIDANCE"), "key-up creation failure must report unclear outcome");
         assert!(key_fn.contains("may still be held"), "key-up failure must warn key may remain held");

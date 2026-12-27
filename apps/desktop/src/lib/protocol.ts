@@ -831,6 +831,8 @@ export type ComputerAsk = {
   replaces?: number;
   /** For `replace` on a rich text area (`AXTextArea`), replacing the whole value drops bold, colours and links. */
   rich?: boolean;
+  /** For `key`, the target app will be brought to the front before the key is pressed. */
+  bringsFront?: boolean;
   /** A small picture of the control at the moment of the ask, a PNG in base64, when Screen capture is on. */
   picture?: string;
 };

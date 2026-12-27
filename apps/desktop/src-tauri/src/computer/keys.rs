@@ -97,6 +97,174 @@ const BLOCKED: [(&[&str], &str, &str); 5] = [
     (&["cmd"], "q", "quit the app"),
 ];
 
+/// Bitmask for macOS `AXMenuItemCmdModifiers` (`HIServices/AXAttributeConstants.h`):
+/// `0` means Command only (`kAXMenuItemModifierNone`); bit 3 (`8`) clears Command (`kAXMenuItemModifierNoCommand`).
+pub const AX_MOD_SHIFT: u32 = 1 << 0;
+pub const AX_MOD_OPTION: u32 = 1 << 1;
+pub const AX_MOD_CONTROL: u32 = 1 << 2;
+pub const AX_MOD_NO_COMMAND: u32 = 1 << 3;
+
+/// Converts macOS `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers` into a [`Chord`], or
+/// `None` when the menu item has no shortcut or names a key outside [`NAMED`] / [`CHARS`].
+pub fn from_ax_menu_shortcut(cmd_char: Option<&str>, virtual_key: Option<u16>, modifiers: u32) -> Option<Chord> {
+    let from_char = cmd_char.and_then(|raw| {
+        let mut chars = raw.chars();
+        let ch = chars.next()?;
+        if chars.next().is_some() {
+            return None;
+        }
+        match ch {
+            '\r' | '\n' => Some("return"),
+            '\t' => Some("tab"),
+            ' ' => Some("space"),
+            '\x08' | '\x7f' => Some("backspace"),
+            '\x1b' => Some("escape"),
+            '\u{F700}' => Some("up"),
+            '\u{F701}' => Some("down"),
+            '\u{F702}' => Some("left"),
+            '\u{F703}' => Some("right"),
+            '\u{F728}' => Some("forwarddelete"),
+            '\u{F729}' => Some("home"),
+            '\u{F72B}' => Some("end"),
+            '\u{F72C}' => Some("pageup"),
+            '\u{F72D}' => Some("pagedown"),
+            other => char_key(other),
+        }
+    });
+    let key = from_char.or_else(|| {
+        let vk = virtual_key?;
+        NAMED.iter().find(|(_, code)| *code == vk).map(|(name, _)| *name)
+    })?;
+    Some(Chord {
+        cmd: (modifiers & AX_MOD_NO_COMMAND) == 0,
+        ctrl: (modifiers & AX_MOD_CONTROL) != 0,
+        alt: (modifiers & AX_MOD_OPTION) != 0,
+        shift: (modifiers & AX_MOD_SHIFT) != 0,
+        key,
+    })
+}
+
+/// Top-level `Window` menu titles in the app's five languages (items listed directly inside the Window menu are open
+/// document/window titles such as "Quit plan", not app quit commands).
+fn is_window_menu_title(title: &str) -> bool {
+    let norm = title.trim().to_lowercase();
+    matches!(norm.as_str(), "window" | "หน้าต่าง" | "ウインドウ" | "ウィンドウ" | "윈도우" | "창" | "窗口" | "視窗" | "视窗")
+}
+
+/// Normalizes a menu item's title for name-based refusal matching: strips trailing ellipsis, collapses whitespace, and
+/// lowercases.
+fn normalize_menu_title(title: &str) -> String {
+    let trimmed = title.trim().trim_end_matches(['…', '.', ' ', '\u{00A0}']);
+    trimmed.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// What a menu item's own name would do when it means quit, log out, lock the screen, force quit or empty the Trash
+/// in any of the five languages (`en`, `th`, `ja`, `ko`, `zh`), else `None`.
+///
+/// Items inside the `Window` menu (e.g. a document named `"Quit plan"`) are exempt from name-based blocking; shortcut-
+/// based blocking still runs separately on every menu item regardless of menu.
+pub fn blocked_menu_name(path: &[String]) -> Option<&'static str> {
+    if path.len() < 2 {
+        return None;
+    }
+    if is_window_menu_title(&path[0]) {
+        return None;
+    }
+    let leaf = normalize_menu_title(path.last()?);
+    if leaf.is_empty() {
+        return None;
+    }
+
+    // 1. Force quit (checked before plain Quit so the refusal names Force Quit specifically).
+    if leaf == "force quit"
+        || leaf.starts_with("force quit ")
+        || leaf == "force-quit"
+        || leaf.starts_with("force-quit ")
+        || leaf.contains("บังคับออก")
+        || leaf.contains("บังคับปิด")
+        || leaf.contains("強制終了")
+        || leaf.contains("강제 종료")
+        || leaf.contains("강제종료")
+        || leaf.contains("强制退出")
+        || leaf.contains("強制結束")
+    {
+        return Some("open the Force Quit window");
+    }
+
+    // 2. Log out of macOS (checked before plain Thai "ออกจาก" / Chinese "退出" so it names logging out specifically).
+    if leaf == "log out"
+        || leaf.starts_with("log out ")
+        || leaf == "logout"
+        || leaf.starts_with("logout ")
+        || leaf.contains("ออกจากระบบ")
+        || leaf.contains("ログアウト")
+        || leaf.contains("로그아웃")
+        || leaf.contains("退出登录")
+        || leaf.contains("登出")
+    {
+        return Some("log out of macOS");
+    }
+
+    // 3. Lock the screen.
+    if leaf == "lock screen"
+        || leaf == "lock the screen"
+        || leaf.starts_with("lock screen ")
+        || leaf.contains("ล็อกหน้าจอ")
+        || leaf.contains("ล็อคหน้าจอ")
+        || leaf.contains("画面をロック")
+        || leaf.contains("화면 잠금")
+        || leaf.contains("화면 잠그기")
+        || leaf.contains("锁定屏幕")
+        || leaf.contains("鎖定螢幕")
+        || leaf == "锁屏"
+    {
+        return Some("lock the screen");
+    }
+
+    // 4. Empty the Trash / Bin.
+    if leaf == "empty trash"
+        || leaf == "empty the trash"
+        || leaf.starts_with("empty trash ")
+        || leaf == "empty bin"
+        || leaf == "empty the bin"
+        || leaf.starts_with("empty bin ")
+        || leaf.contains("ล้างถังขยะ")
+        || leaf.contains("เทถังขยะ")
+        || leaf.contains("ゴミ箱を空にする")
+        || leaf.contains("ごみ箱を空にする")
+        || leaf.contains("휴지통 비우기")
+        || leaf.contains("清倒废纸篓")
+        || leaf.contains("清空废纸篓")
+        || leaf.contains("清空垃圾桶")
+        || leaf.contains("清除垃圾桶")
+    {
+        return Some("empty the Trash");
+    }
+
+    // 5. Quit the app (never matching full-screen exit commands).
+    let is_fullscreen_exit = leaf.contains("full screen")
+        || leaf.contains("fullscreen")
+        || leaf.contains("เต็มหน้าจอ")
+        || leaf.contains("フルスクリーン")
+        || leaf.contains("全画面")
+        || leaf.contains("전체 화면")
+        || leaf.contains("전체화면")
+        || leaf.contains("全屏")
+        || leaf.contains("全螢幕");
+    if !is_fullscreen_exit {
+        let quit_en = leaf == "quit" || leaf.starts_with("quit ");
+        let quit_th = leaf == "ออก" || leaf.starts_with("ออก ") || leaf.starts_with("ออกจาก");
+        let quit_ja = leaf == "終了" || leaf == "終了する" || leaf.ends_with("を終了");
+        let quit_ko = leaf == "종료" || leaf.ends_with(" 종료") || leaf.starts_with("종료 ");
+        let quit_zh = leaf == "退出" || leaf.starts_with("退出") || leaf == "結束" || leaf.starts_with("結束");
+        if quit_en || quit_th || quit_ja || quit_ko || quit_zh {
+            return Some("quit the app");
+        }
+    }
+
+    None
+}
+
 /// The modifier a word names, as Orca's aliases read it, or None.
 fn modifier(word: &str) -> Option<&'static str> {
     let w: String = word.chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect();
@@ -379,5 +547,100 @@ mod tests {
         chars.sort_unstable();
         chars.dedup();
         assert_eq!(chars.len(), CHARS.len());
+    }
+
+    #[test]
+    fn parses_ax_menu_shortcuts_including_default_command_and_virtual_keys() {
+        assert_eq!(from_ax_menu_shortcut(Some("S"), None, 0), Some(parse("Cmd+S").unwrap()));
+        assert_eq!(from_ax_menu_shortcut(Some("S"), None, AX_MOD_SHIFT), Some(parse("Cmd+Shift+S").unwrap()));
+        assert_eq!(from_ax_menu_shortcut(Some("Q"), None, 0).unwrap().blocked(), Some("quit the app"));
+        assert_eq!(from_ax_menu_shortcut(Some("Q"), None, AX_MOD_CONTROL).unwrap().blocked(), Some("lock the screen"));
+        assert_eq!(from_ax_menu_shortcut(Some("Q"), None, AX_MOD_SHIFT).unwrap().blocked(), Some("log out of macOS"));
+        assert_eq!(from_ax_menu_shortcut(None, Some(0x35), AX_MOD_OPTION).unwrap().blocked(), Some("open the Force Quit window"));
+        assert_eq!(from_ax_menu_shortcut(None, Some(0x33), AX_MOD_SHIFT).unwrap().blocked(), Some("empty the Trash"));
+        // AX_MOD_NO_COMMAND clears Command.
+        assert_eq!(from_ax_menu_shortcut(Some("S"), None, AX_MOD_NO_COMMAND | AX_MOD_CONTROL), Some(parse("Ctrl+S").unwrap()));
+        // No cmd_char and no named virtual key -> None.
+        assert_eq!(from_ax_menu_shortcut(None, None, 0), None);
+        assert_eq!(from_ax_menu_shortcut(None, Some(0), 0), None);
+    }
+
+    #[test]
+    fn blocked_menu_name_refuses_all_five_effects_in_five_languages_and_allows_window_menu_documents() {
+        let p = |a: &str, b: &str| vec![a.to_string(), b.to_string()];
+        // Quit in 5 languages
+        for case in [
+            p("TextEdit", "Quit TextEdit"),
+            p("File", "Quit"),
+            p("TextEdit", "ออก TextEdit"),
+            p("TextEdit", "ออกจาก TextEdit"),
+            p("TextEdit", "TextEdit を終了"),
+            p("TextEdit", "TextEdit 종료"),
+            p("TextEdit", "退出 TextEdit"),
+            p("TextEdit", "結束 TextEdit"),
+        ] {
+            assert_eq!(blocked_menu_name(&case), Some("quit the app"), "{case:?}");
+        }
+        // Log out in 5 languages
+        for case in [
+            p("Finder", "Log Out Alice…"),
+            p("Finder", "ออกจากระบบ Alice…"),
+            p("Finder", "Alice をログアウト…"),
+            p("Finder", "Alice 로그아웃…"),
+            p("Finder", "退出登录 Alice…"),
+            p("Finder", "登出 Alice…"),
+        ] {
+            assert_eq!(blocked_menu_name(&case), Some("log out of macOS"), "{case:?}");
+        }
+        // Lock screen in 5 languages
+        for case in [
+            p("App", "Lock Screen"),
+            p("App", "ล็อกหน้าจอ"),
+            p("App", "画面をロック"),
+            p("App", "화면 잠금"),
+            p("App", "锁定屏幕"),
+            p("App", "鎖定螢幕"),
+        ] {
+            assert_eq!(blocked_menu_name(&case), Some("lock the screen"), "{case:?}");
+        }
+        // Force quit in 5 languages
+        for case in [
+            p("App", "Force Quit…"),
+            p("App", "บังคับออก…"),
+            p("App", "強制終了…"),
+            p("App", "강제 종료…"),
+            p("App", "强制退出…"),
+            p("App", "強制結束…"),
+        ] {
+            assert_eq!(blocked_menu_name(&case), Some("open the Force Quit window"), "{case:?}");
+        }
+        // Empty Trash in 5 languages
+        for case in [
+            p("Finder", "Empty Trash…"),
+            p("Finder", "Empty Bin…"),
+            p("Finder", "ล้างถังขยะ…"),
+            p("Finder", "ゴミ箱を空にする…"),
+            p("Finder", "휴지통 비우기…"),
+            p("Finder", "清倒废纸篓…"),
+            p("Finder", "清空垃圾桶…"),
+        ] {
+            assert_eq!(blocked_menu_name(&case), Some("empty the Trash"), "{case:?}");
+        }
+        // Allowed: documents named "Quit plan" in the Window menu in all 5 languages, and Exit Full Screen!
+        for ok in [
+            p("Window", "Quit plan"),
+            p("หน้าต่าง", "Quit plan"),
+            p("ウインドウ", "Quit plan"),
+            p("윈도우", "Quit plan"),
+            p("窗口", "Quit plan"),
+            p("View", "Exit Full Screen"),
+            p("มุมมอง", "ออกจากเต็มหน้าจอ"),
+            p("表示", "フルスクリーンを終了"),
+            p("보기", "전체 화면 종료"),
+            p("显示", "退出全屏幕"),
+            p("File", "Save…"),
+        ] {
+            assert_eq!(blocked_menu_name(&ok), None, "{ok:?}");
+        }
     }
 }
