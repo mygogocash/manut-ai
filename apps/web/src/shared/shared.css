@@ -1,10 +1,10 @@
 /* A shared chat's page (SharedChatPage.tsx, gap-share-chat): the link card's column, with the chat as a plain list of who said
    what. Every message is text: lines are kept as written and long words wrap, so a pasted link or order number never widens
-   the page. */
-.sc-meta { margin: 0 0 4px; color: var(--mut); font-size: 13px; }
+   the page. Uses the shared --fs-* scale at 13px or larger with 1.5 line height so Thai marks never clip. */
+.sc-meta { margin: 0 0 4px; color: var(--mut); font-size: var(--fs-13-5, 13.5px); line-height: 1.5; }
 .sc-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .sc-msg { display: flex; flex-direction: column; gap: 2px; }
-.sc-who { font-size: 12.5px; font-weight: 600; color: var(--mut); }
-.sc-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sc-file { font-size: 12.5px; color: var(--mut); overflow-wrap: anywhere; }
-.sc-given .sc-text { color: var(--mut); }
+.sc-who { font-size: var(--fs-13, 13px); font-weight: 600; line-height: 1.5; color: var(--mut); }
+.sc-text { margin: 0; font-size: var(--fs-15, 15px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-file { font-size: var(--fs-13, 13px); line-height: 1.5; color: var(--mut); overflow-wrap: anywhere; }
+.sc-given .sc-text { font-size: var(--fs-14, 14px); line-height: 1.5; color: var(--mut); }

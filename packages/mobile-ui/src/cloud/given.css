@@ -7,7 +7,7 @@
   padding: 4px 2px;
   color: var(--mut);
   font-size: var(--fs-14);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .pf-given-faces {
   display: inline-flex;
