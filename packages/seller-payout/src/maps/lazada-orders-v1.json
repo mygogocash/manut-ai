@@ -1,0 +1,78 @@
+{
+  "id": "lazada-orders-v1",
+  "marketplace": "lazada",
+  "fileKind": "orders",
+  "version": 1,
+  "checked": false,
+  "source": "https://intercom.help/peak/en/articles/13608959",
+  "rowModel": "order_lines",
+  "sheetNames": ["Orders", "orders"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["orderNumber", "Order Number", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "paidPrice",
+      "required": true,
+      "headers": ["paidPrice", "Paid Price", "ราคาที่ชำระ"]
+    },
+    {
+      "field": "orderStatus",
+      "required": true,
+      "headers": ["status", "Status", "สถานะ"]
+    },
+    {
+      "field": "unitPrice",
+      "required": false,
+      "headers": ["unitPrice", "Unit Price", "ราคาต่อหน่วย"]
+    },
+    {
+      "field": "sellerDiscount",
+      "required": false,
+      "headers": ["sellerDiscountTotal", "Seller Discount", "ส่วนลดจากผู้ขาย"]
+    },
+    {
+      "field": "quantity",
+      "required": false,
+      "headers": ["quantity", "Quantity", "จำนวน"]
+    },
+    {
+      "field": "sku",
+      "required": false,
+      "headers": ["sellerSku", "lazadaSku", "SKU"]
+    },
+    {
+      "field": "productName",
+      "required": false,
+      "headers": ["itemName", "Item Name", "ชื่อสินค้า"]
+    },
+    {
+      "field": "shipByDate",
+      "required": false,
+      "headers": ["slaTimeStamp", "promisedShippingTime", "Ship By Date"]
+    },
+    {
+      "field": "shippedDate",
+      "required": false,
+      "headers": ["shippedDate", "shipOnTime", "Shipped Date"]
+    },
+    {
+      "field": "deliveredDate",
+      "required": false,
+      "headers": ["deliveredDate", "Delivered Date", "วันที่ส่งมอบสำเร็จ"]
+    },
+    {
+      "field": "carrier",
+      "required": false,
+      "headers": ["shippingProvider", "Shipping Provider"]
+    },
+    {
+      "field": "trackingNumber",
+      "required": false,
+      "headers": ["trackingCode", "Tracking Code"]
+    }
+  ],
+  "feeColumns": []
+}

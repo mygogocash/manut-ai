@@ -1,0 +1,109 @@
+{
+  "id": "tiktok-income-v1",
+  "marketplace": "tiktok",
+  "fileKind": "income",
+  "version": 1,
+  "checked": false,
+  "source": "https://intercom.help/peak/en/articles/13608785 and https://seller-th.tiktok.com/university/essay?knowledge_id=3269007709554433",
+  "rowModel": "one_row_per_order",
+  "sheetNames": ["Order details", "Order Details", "รายละเอียดคำสั่งซื้อ"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["Order/adjustment ID", "Order ID", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "paidAt",
+      "required": false,
+      "headers": ["Order settled time", "Settlement time", "วันที่โอนเงิน"]
+    },
+    {
+      "field": "totalRevenue",
+      "required": true,
+      "headers": ["Total revenue", "รายได้รวม"]
+    },
+    {
+      "field": "totalFees",
+      "required": true,
+      "headers": ["Total fees", "ค่าธรรมเนียมรวม"]
+    },
+    {
+      "field": "buyerShipping",
+      "required": true,
+      "headers": ["Customer shipping fee", "ค่าจัดส่งจากลูกค้า"]
+    },
+    {
+      "field": "paidOut",
+      "required": true,
+      "headers": ["Total settlement amount", "Settlement amount", "ยอดเงินที่โอน"]
+    },
+    {
+      "field": "gross",
+      "required": false,
+      "headers": ["Subtotal before discounts", "Gross sales", "ยอดขายก่อนหักส่วนลด"]
+    },
+    {
+      "field": "sellerDiscount",
+      "required": false,
+      "headers": ["Seller discounts", "ส่วนลดจากผู้ขาย"]
+    },
+    {
+      "field": "refund",
+      "required": false,
+      "headers": ["Refund subtotal after seller discounts", "Customer refund", "ยอดคืนเงิน"]
+    },
+    {
+      "field": "platformSupport",
+      "required": false,
+      "headers": ["Platform discounts", "Platform discount", "ส่วนลดจากแพลตฟอร์ม"]
+    }
+  ],
+  "feeColumns": [
+    {
+      "kind": "commission",
+      "required": false,
+      "headers": ["TikTok Shop commission fee", "Commission fee", "ค่าคอมมิชชั่น"]
+    },
+    {
+      "kind": "payment",
+      "required": false,
+      "headers": ["Transaction fee", "Payment fee", "ค่าธรรมเนียมการชำระเงิน"]
+    },
+    {
+      "kind": "service",
+      "required": false,
+      "headers": ["Service fee", "Shipping fee program service fee", "ค่าบริการ"]
+    },
+    {
+      "kind": "shipping",
+      "required": false,
+      "headers": ["Actual shipping fee", "Seller shipping fee", "ค่าจัดส่งจริง"]
+    },
+    {
+      "kind": "return_shipping",
+      "required": false,
+      "headers": ["Return shipping fee", "ค่าจัดส่งคืนสินค้า"]
+    },
+    {
+      "kind": "affiliate",
+      "required": false,
+      "headers": ["Affiliate commission", "Affiliate partner commission", "ค่าคอมมิชชั่น Affiliate"]
+    },
+    {
+      "kind": "ads",
+      "required": false,
+      "headers": ["Ads fee", "ค่าโฆษณา"]
+    },
+    {
+      "kind": "tax",
+      "required": false,
+      "headers": ["Withholding tax", "VAT", "ภาษีหัก ณ ที่จ่าย", "ภาษีมูลค่าเพิ่ม"]
+    },
+    {
+      "kind": "adjustment",
+      "required": false,
+      "headers": ["Adjustment amount", "ยอดปรับปรุง"]
+    }
+  ]
+}
