@@ -14,7 +14,10 @@
 //!   password control;
 //! - `--hang` so the fixture stops pumping its message loop after printing
 //!   `ready` to exercise the reader's per-window timeout;
-//! - `--title <TEXT>` to override the window title for live refusal tests.
+//! - `--title <TEXT>` to override the window title for live refusal tests;
+//! - `--second-window` to create a second behind-z-order window belonging to
+//!   the same PID so tests can confirm `read_window` binds to the frontmost
+//!   HWND only.
 //!
 //! Secrets are never written to stdout or stderr.
 
@@ -142,6 +145,7 @@ mod app {
         let args: Vec<String> = std::env::args().collect();
         let focus_password = args.iter().any(|a| a == "--focus-password");
         let hang = args.iter().any(|a| a == "--hang");
+        let second_window = args.iter().any(|a| a == "--second-window");
         let custom_title = args
             .windows(2)
             .find_map(|pair| (pair[0] == "--title").then(|| pair[1].clone()));
@@ -166,6 +170,40 @@ mod app {
         };
         // SAFETY: `wc` is a valid initialized WNDCLASSW for this process.
         unsafe { RegisterClassW(&wc) };
+
+        if second_window {
+            let behind_title_w = utf16_nul("WinDesk Secondary Window");
+            // SAFETY: creates a second overlapping top-level window for the same
+            // process before the primary window so the primary window sits in front.
+            let behind_hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    class,
+                    PCWSTR(behind_title_w.as_ptr()),
+                    WS_POPUP | WS_BORDER | WS_VISIBLE,
+                    140,
+                    140,
+                    460,
+                    220,
+                    None,
+                    None,
+                    Some(instance),
+                    None,
+                )?
+            };
+            child(
+                behind_hwnd,
+                w!("BUTTON"),
+                w!("Secondary button"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                201,
+                [20, 20, 160, 32],
+            )?;
+            // SAFETY: displays our own secondary window.
+            unsafe {
+                let _ = ShowWindow(behind_hwnd, SW_SHOW);
+            }
+        }
 
         let win_title_w = utf16_nul(window_title);
         // SAFETY: creates the fixture's own top-level Win32 window.

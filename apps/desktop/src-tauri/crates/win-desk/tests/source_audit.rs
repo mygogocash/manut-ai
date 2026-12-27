@@ -41,7 +41,9 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("IUIAutomationExpandCollapsePattern", "UI Automation ExpandCollapse pattern"),
     ("UIA_ExpandCollapsePatternId", "UI Automation ExpandCollapse pattern id"),
     ("ExpandCollapse", "UI Automation ExpandCollapse action"),
-    ("IUIAutomationScrollItemPattern", "UI Automation scroll action pattern"),
+    ("IUIAutomationScrollPattern", "UI Automation scroll action pattern"),
+    ("UIA_ScrollPatternId", "UI Automation scroll pattern id"),
+    ("IUIAutomationScrollItemPattern", "UI Automation scroll item action pattern"),
     ("ScrollIntoView", "UI Automation scroll action"),
     ("IUIAutomationWindowPattern", "UI Automation window control pattern"),
     ("SetWindowVisualState", "UI Automation window state change"),
@@ -148,6 +150,7 @@ const FORBIDDEN_EXACT_TOKENS: &[(&str, &str)] = &[
     ("Select", "UI Automation Select action"),
     ("Expand", "UI Automation Expand action"),
     ("Collapse", "UI Automation Collapse action"),
+    ("Scroll", "UI Automation Scroll action"),
     ("Realize", "UI Automation VirtualizedItem.Realize action"),
     ("Command", "std::process::Command"),
 ];
@@ -330,19 +333,53 @@ fn scan_extern_blocks(cleaned: &str) -> Vec<(usize, &'static str, &'static str)>
     hits
 }
 
+/// Collapse whitespace around Rust path separators (`::`), macro bangs (`!`),
+/// and braced group imports (`::{`) so spaced forms such as
+/// `std :: fs :: write` or `println ! ("x")` match the same forbidden tokens.
+fn normalize_rust_path_spacing(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ':' && chars.get(i + 1) == Some(&':') {
+            while out.ends_with(|c: char| c.is_ascii_whitespace()) {
+                out.pop();
+            }
+            out.push_str("::");
+            i += 2;
+            while i < chars.len() && chars[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == '!' {
+            while out.ends_with(|c: char| c.is_ascii_whitespace()) {
+                out.pop();
+            }
+            out.push('!');
+            i += 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Find forbidden token occurrences and raw FFI import blocks in comment-stripped code.
 fn scan_source(src: &str) -> Vec<(usize, &'static str, &'static str)> {
     let cleaned = strip_rust_comments(src);
     let mut hits = scan_extern_blocks(&cleaned);
-    for (line_idx, line) in cleaned.lines().enumerate() {
-        let lb = line.as_bytes();
+    for (line_idx, raw_line) in cleaned.lines().enumerate() {
+        let normalized = normalize_rust_path_spacing(raw_line);
+        let lb = normalized.as_bytes();
         let mut scan_table = |table: &[(&'static str, &'static str)], exact_right: bool| {
             for &(needle, why) in table {
                 let nb = needle.as_bytes();
                 let check_left = nb.first().is_some_and(|&b| is_ident_char(b));
                 let check_right = exact_right && nb.last().is_some_and(|&b| is_ident_char(b));
                 let mut start = 0;
-                while let Some(pos) = line[start..].find(needle) {
+                while let Some(pos) = normalized[start..].find(needle) {
                     let abs = start + pos;
                     let left_ok = !check_left || abs == 0 || !is_ident_char(lb[abs - 1]);
                     let right_end = abs + needle.len();
@@ -423,6 +460,15 @@ fn library_sources_contain_no_acting_network_file_write_process_or_logging_calls
     );
 }
 
+/// Exact allowlist of TOML sections permitted in `Cargo.toml`. Rejecting
+/// unlisted sections blocks `[features]`, `[dependencies]`, `[patch.*]`, etc.
+const ALLOWED_MANIFEST_SECTIONS: &[&str] = &[
+    "[workspace]",
+    "[package]",
+    "[[bin]]",
+    "[target.'cfg(windows)'.dependencies.windows]",
+];
+
 /// Validate `Cargo.toml` against an exact allowlist of sections, dependencies,
 /// and `windows` features so no unreviewed crate or Win32 feature can slip in.
 fn audit_manifest(raw: &str) -> Result<(), String> {
@@ -443,6 +489,9 @@ fn audit_manifest(raw: &str) -> Result<(), String> {
         }
         if line.starts_with('[') && line.ends_with(']') && !in_features {
             section = line.to_string();
+            if !ALLOWED_MANIFEST_SECTIONS.contains(&section.as_str()) {
+                return Err(format!("unapproved Cargo.toml section: {section}"));
+            }
             if section == "[workspace]" {
                 saw_workspace = true;
             }
@@ -544,6 +593,10 @@ fn manifest_audit_rejects_extra_dependency_or_unapproved_windows_feature() {
         "\"Win32_UI_WindowsAndMessaging\",\n    \"Win32_System_Diagnostics_Debug\",",
     );
     assert!(audit_manifest(&with_debug_mem).is_err());
+
+    let with_features_table =
+        format!("{raw}\n[features]\ndefault = [\"windows/Win32_UI_Input_KeyboardAndMouse\"]\n");
+    assert!(audit_manifest(&with_features_table).is_err());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -678,6 +731,9 @@ fn audit_scanner_catches_every_forbidden_category_and_evasion_attempts() {
         ("AttachThreadInput(a, b, true)", "AttachThreadInput"),
         ("TerminateProcess(h, 1)", "TerminateProcess"),
         ("accDoDefaultAction(v)", "accDoDefaultAction"),
+        ("let _: IUIAutomationScrollPattern;", "IUIAutomationScrollPattern"),
+        ("let _ = UIA_ScrollPatternId;", "UIA_ScrollPatternId"),
+        ("p.Scroll(a, b)", "Scroll"),
         ("p.ScrollIntoView()", "ScrollIntoView"),
         ("p.SetWindowVisualState(s)", "SetWindowVisualState"),
         ("p.Realize()", "Realize"),
@@ -691,14 +747,18 @@ fn audit_scanner_catches_every_forbidden_category_and_evasion_attempts() {
         ("std::net::TcpStream::connect(a)", "TcpStream"),
         ("reqwest::get(url)", "reqwest"),
         ("use std::fs::{write as w};", "std::fs"),
+        ("let _ = std :: fs :: write(\"audit-probe\", b\"x\");", "std::fs"),
         ("File::create(p)", "File::create"),
+        ("let _ = File :: create(p);", "File::create"),
         ("use std::process::{Command as C};", "process::{"),
+        ("use std :: process :: { Command as C };", "process::{"),
         ("use std::process::Command as C;", "Command"),
         ("GetProcAddress(m, name)", "GetProcAddress"),
         ("LoadLibraryW(name)", "LoadLibrary"),
         ("#[link(name = \"user32\")]", "#[link"),
         ("unsafe extern \"system\" { fn SendInput(); }", "extern \"...\" {"),
         ("println!(\"leak\")", "println!"),
+        ("println ! (\"leak\")", "println!"),
         // Char literals containing a quote must not confuse comment stripping.
         ("let q = '\\\"'; // comment\nPostMessageW(h, 0, 0, 0);", "PostMessage"),
         ("let q = '\"'; // comment\nSetFocus(h);", "SetFocus"),

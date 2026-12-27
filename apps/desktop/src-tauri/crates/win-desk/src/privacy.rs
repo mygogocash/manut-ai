@@ -142,18 +142,20 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
 }
 
 /// Rows out of view that were among the first `MAX_NODES` read, unnumbered,
-/// less the rows `table` already holds. Never names a password field or another
-/// process.
+/// less the rows `table` already holds, capped at `MAX_ELEMENTS`. Existing
+/// `table` rows are excluded BEFORE applying `MAX_ELEMENTS` so visible rows
+/// cannot displace retained offscreen rows. Never names a password field or
+/// another process.
 pub fn gate_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2], table: &[AxElement]) -> Vec<AxElement> {
-    let before = number(rows(roots, binding, frame, &|n| n.first_read));
     let same = |a: &AxElement, b: &AxElement| {
         (&a.role, &a.title, &a.label, &a.placeholder, &a.id, a.x, a.y, a.w, a.h)
             == (&b.role, &b.title, &b.label, &b.placeholder, &b.id, b.x, b.y, b.w, b.h)
     };
-    before
+    rows(roots, binding, frame, &|n| n.first_read)
         .into_iter()
+        .map(|(_, n, dialog)| to_element(n, dialog, None))
         .filter(|e| !table.iter().any(|t| same(t, e)))
-        .map(|e| AxElement { n: None, ..e })
+        .take(MAX_ELEMENTS)
         .collect()
 }
 
@@ -209,41 +211,43 @@ fn rows<'a>(
     found
 }
 
+fn to_element(n: &AxNode, dialog: Option<String>, number: Option<u32>) -> AxElement {
+    if n.secure {
+        // Role and frame only: no name, value, id, or dialog text.
+        AxElement {
+            n: number,
+            role: SECURE_ROLE.to_string(),
+            x: n.rect[0],
+            y: n.rect[1],
+            w: n.rect[2],
+            h: n.rect[3],
+            ..Default::default()
+        }
+    } else {
+        AxElement {
+            n: number,
+            role: n.role.clone(),
+            title: n.title.clone(),
+            label: n.label.clone(),
+            placeholder: n.placeholder.clone(),
+            id: n.id.clone(),
+            value: n.value.clone(),
+            enabled: (!n.enabled).then_some(false),
+            dialog,
+            x: n.rect[0],
+            y: n.rect[1],
+            w: n.rect[2],
+            h: n.rect[3],
+        }
+    }
+}
+
 fn number(found: Found) -> Vec<AxElement> {
     found
         .into_iter()
         .take(MAX_ELEMENTS)
         .enumerate()
-        .map(|(i, (_, n, dialog))| {
-            if n.secure {
-                // Role and frame only: no name, value, id, or dialog text.
-                AxElement {
-                    n: Some(i as u32 + 1),
-                    role: SECURE_ROLE.to_string(),
-                    x: n.rect[0],
-                    y: n.rect[1],
-                    w: n.rect[2],
-                    h: n.rect[3],
-                    ..Default::default()
-                }
-            } else {
-                AxElement {
-                    n: Some(i as u32 + 1),
-                    role: n.role.clone(),
-                    title: n.title.clone(),
-                    label: n.label.clone(),
-                    placeholder: n.placeholder.clone(),
-                    id: n.id.clone(),
-                    value: n.value.clone(),
-                    enabled: (!n.enabled).then_some(false),
-                    dialog,
-                    x: n.rect[0],
-                    y: n.rect[1],
-                    w: n.rect[2],
-                    h: n.rect[3],
-                }
-            }
-        })
+        .map(|(i, (_, n, dialog))| to_element(n, dialog, Some(i as u32 + 1)))
         .collect()
 }
 
@@ -490,5 +494,39 @@ mod tests {
         assert_eq!(table.len(), 1);
         assert_eq!(table[0].title.as_deref().unwrap().as_bytes(), label.as_bytes());
         assert_eq!(table[0].value.as_deref().unwrap().as_bytes(), value.as_bytes());
+    }
+
+    #[test]
+    fn gate_table_excludes_existing_table_rows_before_applying_max_elements_cap() {
+        let mut nodes: Vec<AxNode> = (0..MAX_ELEMENTS)
+            .map(|i| {
+                let mut n = node("button", &format!("Visible {i}"), APP, [i as i64, 0, 2, 2]);
+                n.first_read = true;
+                n
+            })
+            .collect();
+        let mut extra = node("button", "Offscreen Gate", APP, [0, 50, 10, 10]);
+        extra.offscreen = true;
+        extra.first_read = true;
+        nodes.push(extra);
+
+        let (table, truncated) = element_table(&nodes, APP, [400, 300]);
+        assert_eq!((table.len(), truncated), (MAX_ELEMENTS, false));
+
+        let gated = gate_table(&nodes, APP, [400, 300], &table);
+        assert_eq!(gated.len(), 1);
+        assert_eq!(gated[0].n, None);
+        assert_eq!(gated[0].title.as_deref(), Some("Offscreen Gate"));
+
+        // More than MAX_ELEMENTS offscreen first_read rows stay capped at MAX_ELEMENTS.
+        for i in 0..MAX_ELEMENTS + 10 {
+            let mut n = node("button", &format!("Extra {i}"), APP, [i as i64, 80, 2, 2]);
+            n.offscreen = true;
+            n.first_read = true;
+            nodes.push(n);
+        }
+        let gated_many = gate_table(&nodes, APP, [400, 300], &table);
+        assert_eq!(gated_many.len(), MAX_ELEMENTS);
+        assert!(gated_many.iter().all(|e| e.n.is_none()));
     }
 }

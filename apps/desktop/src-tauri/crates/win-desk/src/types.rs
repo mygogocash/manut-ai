@@ -132,6 +132,10 @@ pub enum ReadError {
     UiaUnavailable(i32),
     /// A static UI Automation setup step failed with the given HRESULT.
     UiaSetupFailed(&'static str, i32),
+    /// Win32 top-level window enumeration (`EnumWindows`) failed.
+    WindowEnumerationFailed(i32),
+    /// Window enumeration reached its named safety limit before completing.
+    WindowEnumerationLimitExceeded,
 }
 
 impl fmt::Display for ReadError {
@@ -149,6 +153,12 @@ impl fmt::Display for ReadError {
             ReadError::UiaUnavailable(hr) => write!(f, "UI Automation is unavailable (0x{:08x})", *hr as u32),
             ReadError::UiaSetupFailed(step, hr) => {
                 write!(f, "UI Automation setup failed at {step} (0x{:08x})", *hr as u32)
+            }
+            ReadError::WindowEnumerationFailed(hr) => {
+                write!(f, "Win32 window enumeration failed (0x{:08x})", *hr as u32)
+            }
+            ReadError::WindowEnumerationLimitExceeded => {
+                write!(f, "Win32 window enumeration exceeded safety limit")
             }
         }
     }

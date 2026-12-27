@@ -67,29 +67,31 @@ fn spawn_fixture(args: &[&str]) -> RunningFixture {
             }
         }
     });
-    let ready = rx
+    // Construct the Drop guard immediately after spawn so a readiness timeout
+    // or malformed ready line still terminates and reaps the fixture process.
+    let mut fx = RunningFixture {
+        child,
+        pid: 0,
+        nested_ok: false,
+        focused_ok: false,
+        _out: rx,
+    };
+    let ready = fx
+        ._out
         .recv_timeout(Duration::from_secs(10))
         .expect("win-desk-fixture did not report ready within 10s");
     let mut pid = None;
-    let mut nested_ok = false;
-    let mut focused_ok = false;
     for part in ready.split_whitespace() {
         if let Some(v) = part.strip_prefix("pid=") {
             pid = v.parse::<u32>().ok();
         } else if let Some(v) = part.strip_prefix("nested=") {
-            nested_ok = v == "1";
+            fx.nested_ok = v == "1";
         } else if let Some(v) = part.strip_prefix("focused=") {
-            focused_ok = v == "1";
+            fx.focused_ok = v == "1";
         }
     }
-    let pid = pid.unwrap_or_else(|| panic!("malformed fixture ready line: {ready:?}"));
-    RunningFixture {
-        child,
-        pid,
-        nested_ok,
-        focused_ok,
-        _out: rx,
-    }
+    fx.pid = pid.unwrap_or_else(|| panic!("malformed fixture ready line: {ready:?}"));
+    fx
 }
 
 fn wait_for_fixture_target(expected_pid: u32) -> TargetBinding {
@@ -422,6 +424,7 @@ fn refuses_live_window_matching_own_app_title_without_reading_it() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let binding = loop {
         let found = win::probe::windows()
+            .expect("window enumeration must succeed")
             .into_iter()
             .find(|(_, info)| info.owner.pid == fx.pid && info.on_screen)
             .map(|(_, info)| info.owner);
@@ -446,4 +449,29 @@ fn refuses_live_window_matching_own_app_title_without_reading_it() {
     let msg = format!("{find_err} / {find_err:?} / {read_err} / {read_err:?}");
     assert!(!msg.contains(refused_title), "refused window title leaked into error");
     assert_no_secret_in("refusal error", &msg);
+}
+
+#[test]
+fn read_window_binds_snapshot_to_selected_frontmost_window_only() {
+    win::init().expect("COM MTA init must succeed on Windows");
+    let fx = spawn_fixture(&["--second-window"]);
+    let target = wait_for_fixture_target(fx.pid);
+
+    let snapshot = win::read_window(target, Duration::from_secs(5))
+        .expect("reading frontmost window of a two-window fixture must succeed");
+    assert_eq!(snapshot.title.as_bytes(), EXPECTED_TITLE.as_bytes());
+    assert_eq!(snapshot.tree.len(), 1, "snapshot tree must hold only the selected frontmost window");
+    assert!(
+        snapshot
+            .elements
+            .iter()
+            .any(|e| e.role == "button" && e.title.as_deref() == Some("Press me")),
+        "frontmost window button must be present"
+    );
+    let dumped = format!("{snapshot:?}");
+    assert!(
+        !dumped.contains("Secondary button") && !dumped.contains("WinDesk Secondary Window"),
+        "elements from the overlapping behind window leaked into the frontmost snapshot"
+    );
+    assert_no_secret_in("two-window WindowSnapshot", &dumped);
 }

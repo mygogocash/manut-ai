@@ -12,6 +12,57 @@
 use crate::policy::Refusal;
 use crate::types::{ReadError, TargetBinding, WindowInfo};
 
+/// Maximum number of top-level windows collected in one `EnumWindows` pass.
+pub const MAX_TOP_LEVEL_WINDOWS: usize = 4_096;
+
+/// Maximum number of child windows collected inside one `ApplicationFrameWindow`
+/// Store host during `EnumChildWindows`.
+pub const MAX_HOSTED_CHILD_WINDOWS: usize = 256;
+
+/// Bounded buffer for Win32 enumeration callbacks (`EnumWindows` /
+/// `EnumChildWindows`). Stops cleanly at `limit` and turns overflow into
+/// `ReadError::WindowEnumerationLimitExceeded` instead of returning a partial
+/// ownership list.
+#[derive(Debug)]
+pub struct BoundedCollect<T> {
+    items: Vec<T>,
+    limit: usize,
+    overflowed: bool,
+}
+
+impl<T> BoundedCollect<T> {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            items: Vec::new(),
+            limit,
+            overflowed: false,
+        }
+    }
+
+    /// Push `item` if space remains. Returns `false` and marks overflow once
+    /// `limit + 1` items are offered so the Win32 callback can stop immediately.
+    pub fn push(&mut self, item: T) -> bool {
+        if self.items.len() >= self.limit {
+            self.overflowed = true;
+            return false;
+        }
+        self.items.push(item);
+        true
+    }
+
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    pub fn into_result(self) -> Result<Vec<T>, ReadError> {
+        if self.overflowed {
+            Err(ReadError::WindowEnumerationLimitExceeded)
+        } else {
+            Ok(self.items)
+        }
+    }
+}
+
 /// Join a Windows `FILETIME` pair (100 ns ticks since 1601) into one `u64`
 /// process creation timestamp that pins a PID to one process instance.
 pub fn filetime(low: u32, high: u32) -> u64 {
@@ -344,5 +395,25 @@ mod tests {
         let w = raw(1, 10, [i32::MIN, i32::MIN, i32::MAX, i32::MAX]);
         let r = w.rect();
         assert!(r[2] > 0.0 && r[3] > 0.0);
+    }
+
+    #[test]
+    fn bounded_collect_accepts_exact_limit_and_fails_at_limit_plus_one() {
+        for limit in [MAX_TOP_LEVEL_WINDOWS, MAX_HOSTED_CHILD_WINDOWS] {
+            let mut exact = BoundedCollect::new(limit);
+            for i in 0..limit {
+                assert!(exact.push(i));
+            }
+            assert!(!exact.overflowed());
+            assert_eq!(exact.into_result().map(|v| v.len()), Ok(limit));
+
+            let mut over = BoundedCollect::new(limit);
+            for i in 0..limit {
+                assert!(over.push(i));
+            }
+            assert!(!over.push(limit));
+            assert!(over.overflowed());
+            assert_eq!(over.into_result(), Err(ReadError::WindowEnumerationLimitExceeded));
+        }
     }
 }

@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PWSTR};
 
 use crate::policy::WindowFacts;
-use crate::types::{ProcessProbe, TargetBinding, WindowInfo};
-use crate::winlist::{self, RawWindow};
+use crate::types::{ProcessProbe, ReadError, TargetBinding, WindowInfo};
+use crate::winlist::{self, BoundedCollect, MAX_HOSTED_CHILD_WINDOWS, MAX_TOP_LEVEL_WINDOWS, RawWindow};
 
 /// Upper bound on token buffer allocation (bytes) when reading integrity level.
 const MAX_TOKEN_INFO_BYTES: u32 = 4096;
@@ -252,20 +252,32 @@ pub fn is_hung(h: HWND) -> bool {
 }
 
 unsafe extern "system" fn collect(h: HWND, lparam: LPARAM) -> BOOL {
-    // SAFETY: `lparam` is the `&mut Vec<HWND>` pointer passed to EnumWindows or
-    // EnumChildWindows in this module and remains exclusively borrowed for the call.
-    let out = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
-    out.push(h);
-    BOOL(1)
+    // SAFETY: `lparam` is the `&mut BoundedCollect<HWND>` pointer passed to
+    // EnumWindows or EnumChildWindows in this module and remains exclusively
+    // borrowed for the synchronous call.
+    let out = unsafe { &mut *(lparam.0 as *mut BoundedCollect<HWND>) };
+    BOOL(i32::from(out.push(h)))
 }
 
-/// Every top-level window, topmost first.
-pub fn raw_windows() -> Vec<RawWindow> {
-    let mut hwnds: Vec<HWND> = Vec::new();
-    // SAFETY: `collect` only appends to `hwnds`, which lives for the full EnumWindows call.
-    if unsafe { EnumWindows(Some(collect), LPARAM(&mut hwnds as *mut Vec<HWND> as isize)) }.is_err() {
-        return Vec::new();
+/// Every top-level window, topmost first. Fails distinctly on Win32
+/// `EnumWindows` errors or if more than `MAX_TOP_LEVEL_WINDOWS` windows exist,
+/// reserving `Ok(Vec::new())` for a genuinely empty desktop.
+pub fn raw_windows() -> Result<Vec<RawWindow>, ReadError> {
+    let mut collector = BoundedCollect::<HWND>::new(MAX_TOP_LEVEL_WINDOWS);
+    // SAFETY: `collect` only pushes into `collector`, which lives for the full EnumWindows call.
+    let res = unsafe {
+        EnumWindows(
+            Some(collect),
+            LPARAM(&mut collector as *mut BoundedCollect<HWND> as isize),
+        )
+    };
+    if collector.overflowed() {
+        return Err(ReadError::WindowEnumerationLimitExceeded);
     }
+    if let Err(e) = res {
+        return Err(ReadError::WindowEnumerationFailed(e.code().0));
+    }
+    let hwnds = collector.into_result()?;
     hwnds.into_iter().map(raw_window).collect()
 }
 
@@ -301,17 +313,24 @@ pub fn is_password_edit_hwnd(h: HWND) -> bool {
     style & (ES_PASSWORD as u32) != 0
 }
 
-fn hosted(h: HWND, class: &str) -> Vec<(String, u32, isize)> {
+fn hosted(h: HWND, class: &str) -> Result<Vec<(String, u32, isize)>, ReadError> {
     if class != winlist::FRAME_HOST_CLASS {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut children: Vec<HWND> = Vec::new();
-    // SAFETY: `collect` only appends to `children`, which outlives EnumChildWindows.
-    let _ = unsafe { EnumChildWindows(Some(h), Some(collect), LPARAM(&mut children as *mut Vec<HWND> as isize)) };
-    children
+    let mut collector = BoundedCollect::<HWND>::new(MAX_HOSTED_CHILD_WINDOWS);
+    // SAFETY: `collect` only pushes into `collector`, which outlives EnumChildWindows.
+    let _ = unsafe {
+        EnumChildWindows(
+            Some(h),
+            Some(collect),
+            LPARAM(&mut collector as *mut BoundedCollect<HWND> as isize),
+        )
+    };
+    let children = collector.into_result()?;
+    Ok(children
         .into_iter()
         .map(|c| (class_name(c), pid_of(c), c.0 as isize))
-        .collect()
+        .collect())
 }
 
 fn frame_host(pid: u32, class: &str) -> bool {
@@ -320,18 +339,18 @@ fn frame_host(pid: u32, class: &str) -> bool {
 
 /// The owning app process and UIA root window handle for top-level window `h`
 /// (a Store app's `CoreWindow`, else `h` itself).
-pub fn owner_of(h: HWND) -> (u32, isize) {
+pub fn owner_of(h: HWND) -> Result<(u32, isize), ReadError> {
     let class = class_name(h);
     let pid = pid_of(h);
     let raw = RawWindow {
         hwnd: h.0 as isize,
         pid,
-        hosted: hosted(h, &class),
+        hosted: hosted(h, &class)?,
         frame_host: frame_host(pid, &class),
         class,
         ..Default::default()
     };
-    winlist::owner(&raw)
+    Ok(winlist::owner(&raw))
 }
 
 /// Build `WindowFacts` for `policy::check_window` before UI Automation touches `h`.
@@ -344,14 +363,14 @@ pub fn window_facts(
     own_pid: u32,
     own_integrity: Option<u32>,
     desktop: Option<&str>,
-) -> WindowFacts {
+) -> Result<WindowFacts, ReadError> {
     let class = class_name(h);
     let raw_pid = pid_of(h);
     let is_host = frame_host(raw_pid, &class);
     let raw = RawWindow {
         hwnd: h.0 as isize,
         pid: raw_pid,
-        hosted: hosted(h, &class),
+        hosted: hosted(h, &class)?,
         frame_host: is_host,
         class: class.clone(),
         ..Default::default()
@@ -375,7 +394,7 @@ pub fn window_facts(
     if raw_pid != own_pid && owner_pid != own_pid && crate::policy::check_window_without_title(&facts).is_ok() {
         facts.title = title(h.0 as isize);
     }
-    facts
+    Ok(facts)
 }
 
 /// The target thread's focused or caret child window (via `GetGUIThreadInfo`),
@@ -407,7 +426,7 @@ pub fn thread_focus_window(root_hwnd: HWND, target: TargetBinding) -> Option<isi
     None
 }
 
-fn raw_window(h: HWND) -> RawWindow {
+fn raw_window(h: HWND) -> Result<RawWindow, ReadError> {
     // SAFETY: read-only window state and bounds queries; a stale handle fails harmlessly.
     let (visible, iconic, ex, bounds) = unsafe {
         let mut r = RECT::default();
@@ -421,10 +440,10 @@ fn raw_window(h: HWND) -> RawWindow {
     };
     let class = class_name(h);
     let pid = pid_of(h);
-    RawWindow {
+    Ok(RawWindow {
         hwnd: h.0 as isize,
         pid,
-        hosted: hosted(h, &class),
+        hosted: hosted(h, &class)?,
         frame_host: frame_host(pid, &class),
         class,
         visible,
@@ -433,12 +452,13 @@ fn raw_window(h: HWND) -> RawWindow {
         iconic,
         tool: ex & WS_EX_TOOLWINDOW.0 != 0 && ex & WS_EX_APPWINDOW.0 == 0,
         bounds,
-    }
+    })
 }
 
 /// Visible top-level windows with their owning app instance, topmost first.
-pub fn windows() -> Vec<(isize, WindowInfo)> {
-    winlist::window_infos(&raw_windows(), &start_time)
+pub fn windows() -> Result<Vec<(isize, WindowInfo)>, ReadError> {
+    let raws = raw_windows()?;
+    Ok(winlist::window_infos(&raws, &start_time))
 }
 
 /// Real Windows process probe backed by `OpenProcess` + `GetProcessTimes`.

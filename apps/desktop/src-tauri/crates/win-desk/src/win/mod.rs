@@ -16,7 +16,7 @@ use windows::Win32::System::Com::CoIncrementMTAUsage;
 
 use crate::policy;
 use crate::privacy::element_table;
-use crate::types::{Accessibility, ReadError, TargetBinding, WindowSnapshot};
+use crate::types::{ReadError, TargetBinding, WindowSnapshot};
 use crate::winlist;
 
 static PROCESS_INIT: OnceLock<Result<(), ReadError>> = OnceLock::new();
@@ -40,7 +40,7 @@ pub fn find_target(name: &str) -> Result<TargetBinding, ReadError> {
     let desktop = probe::active_desktop_name();
     policy::check_desktop(desktop.as_deref()).map_err(ReadError::Refused)?;
 
-    let windows = probe::windows();
+    let windows = probe::windows()?;
     let binding = winlist::find_target(&windows, name, &probe::image_path)?;
 
     let own_pid = std::process::id();
@@ -54,31 +54,42 @@ pub fn find_target(name: &str) -> Result<TargetBinding, ReadError> {
         return Err(ReadError::NoTargetWindow);
     }
     for hwnd_raw in owned {
-        let facts = probe::window_facts(probe::hwnd(hwnd_raw), own_pid, own_integrity, desktop.as_deref());
+        let facts = probe::window_facts(probe::hwnd(hwnd_raw), own_pid, own_integrity, desktop.as_deref())?;
         policy::check_window(&facts).map_err(ReadError::Refused)?;
     }
     Ok(binding)
 }
 
 /// Read a bound target's frontmost window title, accessibility tree, and
-/// numbered element table using a dedicated UIA worker thread per window.
+/// numbered element table using a dedicated UIA worker thread bound strictly
+/// to that selected window handle.
 pub fn read_window(target: TargetBinding, timeout: Duration) -> Result<WindowSnapshot, ReadError> {
     let desktop = probe::active_desktop_name();
     policy::check_desktop(desktop.as_deref()).map_err(ReadError::Refused)?;
 
-    let windows = probe::windows();
-    let ordered = winlist::paint_order(&windows, target);
-    let &(top_hwnd, top_rect) = ordered.last().ok_or(ReadError::NoTargetWindow)?;
+    let windows = probe::windows()?;
+    let top_first: Vec<(isize, [f64; 4])> = winlist::paint_order(&windows, target).into_iter().rev().collect();
+    let classes: Vec<(isize, String)> = top_first
+        .iter()
+        .map(|&(h, _)| (h, probe::class_name(probe::hwnd(h))))
+        .collect();
+    let class_refs: Vec<(isize, &str)> = classes.iter().map(|(h, c)| (*h, c.as_str())).collect();
+    let eligible = winlist::ax_windows(&class_refs);
+    let top_hwnd = *eligible.first().ok_or(ReadError::NoTargetWindow)?;
+    let top_rect = top_first
+        .iter()
+        .find_map(|&(h, r)| (h == top_hwnd).then_some(r))
+        .ok_or(ReadError::NoTargetWindow)?;
 
     let own_pid = std::process::id();
     let own_integrity = probe::own_integrity_level();
-    let facts = probe::window_facts(probe::hwnd(top_hwnd), own_pid, own_integrity, desktop.as_deref());
+    let facts = probe::window_facts(probe::hwnd(top_hwnd), own_pid, own_integrity, desktop.as_deref())?;
     policy::check_window(&facts).map_err(ReadError::Refused)?;
 
     let width = top_rect[2].round().max(1.0) as u32;
     let height = top_rect[3].round().max(1.0) as u32;
     let mut reader = ax::WinAx::with_timeout(timeout);
-    let tree = reader.tree(target, top_rect, [width, height])?;
+    let tree = reader.read_single_window(top_hwnd, target, top_rect, [width, height])?;
     let (elements, truncated) = element_table(&tree, target, [width, height]);
 
     Ok(WindowSnapshot {

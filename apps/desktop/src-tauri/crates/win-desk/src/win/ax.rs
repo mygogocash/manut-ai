@@ -163,10 +163,9 @@ impl uia::Cached for CachedElement {
         if uia_pw {
             return true;
         }
-        // Defense in depth: also verify Win32 ES_PASSWORD on native Edit/RichEdit controls.
-        // SAFETY: read-only cached native window handle lookup.
-        let hwnd = unsafe { self.0.CachedNativeWindowHandle() }.ok();
-        hwnd.is_some_and(probe::is_password_edit_hwnd)
+        // Check live `CurrentIsPassword` and Win32 `ES_PASSWORD` BEFORE
+        // `read_subtree` ever descends into this node's children.
+        live_is_password(&self.0)
     }
 
     fn rect(&self) -> [i64; 4] {
@@ -250,20 +249,29 @@ fn read_element(ce: &CachedElement, force_password: bool, target_pid: u32) -> Ui
     }
 
     // SAFETY: read-only cached metadata and live text queries on a confirmed
-    // non-password element belonging to `target_pid`.
+    // non-password element belonging to `target_pid`, clipped to MAX_TEXT_CHARS.
     let mut out = unsafe {
         let control_type = e.CachedControlType().map(|c| c.0).unwrap_or(0);
         UiaElement {
             control_type,
-            name: e.CurrentName().map(|s| s.to_string()).unwrap_or_default(),
-            automation_id: e.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default(),
-            help_text: e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default(),
+            name: e.CurrentName().map(|s| uia::clip_text(&s.to_string())).unwrap_or_default(),
+            automation_id: e
+                .CurrentAutomationId()
+                .map(|s| uia::clip_text(&s.to_string()))
+                .unwrap_or_default(),
+            help_text: e
+                .CurrentHelpText()
+                .map(|s| uia::clip_text(&s.to_string()))
+                .unwrap_or_default(),
             is_enabled: e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
             is_password: false,
             has_keyboard_focus: e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
             native_window: e.CachedNativeWindowHandle().map(|h| h.0 as isize).unwrap_or(0),
             process_id: cached_pid,
-            class_name: e.CurrentClassName().map(|s| s.to_string()).unwrap_or_default(),
+            class_name: e
+                .CurrentClassName()
+                .map(|s| uia::clip_text(&s.to_string()))
+                .unwrap_or_default(),
             is_dialog: cached_bool(e, property::IS_DIALOG),
             is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
             rect,
@@ -341,21 +349,22 @@ fn read_one_window_sync(
     target: TargetBinding,
     own_pid: u32,
     own_integrity: Option<u32>,
-    desktop: Option<String>,
     uia_timeout_ms: u32,
     budget: Budget,
 ) -> Result<(Option<UiaElement>, Budget), ReadError> {
     let _com = ComGuard::init_mta()?;
     let top_hwnd = probe::hwnd(top_raw);
 
-    // Re-check refusal policy right before UIA touches the window.
-    let facts = probe::window_facts(top_hwnd, own_pid, own_integrity, desktop.as_deref());
+    // Refresh the active input desktop freshly inside the worker right before
+    // UIA touches the window so a desktop transition to Winlogon/UAC is caught.
+    let desktop = probe::active_desktop_name();
+    let facts = probe::window_facts(top_hwnd, own_pid, own_integrity, desktop.as_deref())?;
     policy::check_window(&facts).map_err(ReadError::Refused)?;
 
     if probe::start_time(target.pid) != Some(target.start_time) {
         return Err(ReadError::TargetExited);
     }
-    let (pid, root_raw) = probe::owner_of(top_hwnd);
+    let (pid, root_raw) = probe::owner_of(top_hwnd)?;
     if pid != target.pid {
         return Ok((None, budget));
     }
@@ -432,6 +441,60 @@ impl WinAx {
             timeout: timeout.max(Duration::from_millis(50)),
         }
     }
+
+    fn uia_timeout_ms(&self) -> u32 {
+        // Give UIA's internal transaction timeout a slightly longer deadline than
+        // our worker channel timeout so `ReadError::TimedOut` fires reliably at
+        // `self.timeout` while still letting the background COM call abort soon after.
+        self.timeout
+            .saturating_add(Duration::from_millis(500))
+            .as_millis()
+            .clamp(200, 10_000) as u32
+    }
+
+    /// Read ONLY the selected top-level `hwnd_raw` belonging to `target`,
+    /// binding the snapshot tree strictly to that single window handle.
+    pub fn read_single_window(
+        &mut self,
+        hwnd_raw: isize,
+        target: TargetBinding,
+        region: [f64; 4],
+        frame: [u32; 2],
+    ) -> Result<Vec<AxNode>, ReadError> {
+        let desktop = probe::active_desktop_name();
+        policy::check_desktop(desktop.as_deref()).map_err(ReadError::Refused)?;
+
+        let own_pid = std::process::id();
+        let own_integrity = probe::own_integrity_level();
+        if probe::start_time(target.pid) != Some(target.start_time) {
+            return Err(ReadError::TargetExited);
+        }
+
+        let facts = probe::window_facts(probe::hwnd(hwnd_raw), own_pid, own_integrity, desktop.as_deref())?;
+        policy::check_window(&facts).map_err(ReadError::Refused)?;
+
+        let uia_timeout_ms = self.uia_timeout_ms();
+        let timeout = self.timeout;
+        let (elem, _) = global_workers().run_with_timeout(timeout, move || {
+            read_one_window_sync(
+                hwnd_raw,
+                target,
+                own_pid,
+                own_integrity,
+                uia_timeout_ms,
+                Budget::default(),
+            )
+        })?;
+        let Some(mut e) = elem else {
+            return Err(ReadError::NoTargetWindow);
+        };
+        map_rects(&mut e, region, frame);
+        let start = probe::memo_start_time();
+        let Some(ax) = uia::to_ax_for_target(&e, target, &start) else {
+            return Err(ReadError::NoTargetWindow);
+        };
+        Ok(vec![ax])
+    }
 }
 
 impl Accessibility for WinAx {
@@ -450,7 +513,7 @@ impl Accessibility for WinAx {
             return Err(ReadError::TargetExited);
         }
 
-        let windows = probe::windows();
+        let windows = probe::windows()?;
         let classes: Vec<(isize, String)> = winlist::paint_order(&windows, target)
             .into_iter()
             .rev()
@@ -464,23 +527,14 @@ impl Accessibility for WinAx {
 
         // Check every candidate window against policy before spawning any UIA read.
         for &hwnd_raw in &to_read {
-            let facts = probe::window_facts(probe::hwnd(hwnd_raw), own_pid, own_integrity, desktop.as_deref());
+            let facts = probe::window_facts(probe::hwnd(hwnd_raw), own_pid, own_integrity, desktop.as_deref())?;
             policy::check_window(&facts).map_err(ReadError::Refused)?;
         }
 
-        // Give UIA's internal transaction timeout a slightly longer deadline than
-        // our worker channel timeout so `ReadError::TimedOut` fires reliably at
-        // `self.timeout` while still letting the background COM call abort soon after.
-        let uia_timeout_ms = self
-            .timeout
-            .saturating_add(Duration::from_millis(500))
-            .as_millis()
-            .clamp(200, 10_000) as u32;
-
+        let uia_timeout_ms = self.uia_timeout_ms();
         let mut budget = Budget::default();
         let mut results = Vec::new();
         for hwnd_raw in to_read {
-            let desk_clone = desktop.clone();
             let timeout = self.timeout;
             let (elem, next_budget) = global_workers().run_with_timeout(timeout, move || {
                 read_one_window_sync(
@@ -488,7 +542,6 @@ impl Accessibility for WinAx {
                     target,
                     own_pid,
                     own_integrity,
-                    desk_clone,
                     uia_timeout_ms,
                     budget,
                 )

@@ -93,15 +93,58 @@ const EXTRA_PASSWORD_MANAGER_APPS: &[&str] = &[
 /// directly.
 const SHARED_HOST_APPS: &[&str] = &["windowsterminal", "applicationframehost"];
 
-/// Window titles set by Manut AI's own windows and approval/delete/join web
-/// pages (matching `src/computer/room.rs` `OWN_TITLES`).
+/// Window titles set by Manut AI's own windows and every supported locale and
+/// state of its approval, deletion, and join web pages (`apps/web/src/`).
 const OWN_TITLES: &[&str] = &[
     "manut ai",
+    // Approval page (en, ja, ko, th, zh) across pending, sending, sent, declined
     "approve a reply",
+    "sending the reply",
+    "reply sent",
+    "reply declined",
+    "返信の承認",
+    "返信を送信中",
+    "返信を送信しました",
+    "返信を見送りました",
+    "답장 승인",
+    "답장을 보내는 중",
+    "답장을 보냈습니다",
+    "답장을 보내지 않았습니다",
+    "ข้อความตอบกลับที่รอคุณอยู่",
+    "กำลังส่งข้อความตอบกลับ",
+    "ส่งข้อความตอบกลับแล้ว",
+    "ไม่ส่งข้อความตอบกลับ",
+    "批准回复",
+    "正在发送回复",
+    "回复已发送",
+    "回复已拒绝",
+    // Workspace / legacy shop deletion page (en, ja, ko, th, zh)
     "delete your workspace's data",
-    "join a workspace",
     "delete your shop's data",
+    "ワークスペースのデータの削除",
+    "워크스페이스 데이터 삭제",
+    "ลบข้อมูลพื้นที่ทำงานของคุณ",
+    "删除工作区数据",
+    // Workspace / legacy shop join page (en, ja, ko, th, zh)
+    "join a workspace",
     "join a shop",
+    "ワークスペースに参加",
+    "워크스페이스 참여",
+    "เข้าร่วมพื้นที่ทำงาน",
+    "加入工作区",
+];
+
+/// Localized Credential Manager titles hosted inside `explorer.exe` /
+/// `control.exe` / `rundll32.exe` (squashed).
+const CREDENTIAL_MANAGER_TITLES: &[&str] = &[
+    "credentialmanager",
+    "資格情報マネージャー",
+    "자격증명관리자",
+    "凭据管理器",
+    "ตัวจัดการข้อมูลรับรอง",
+    "anmeldeinformationsverwaltung",
+    "gestionnairedecertificats",
+    "administradordecredenciales",
 ];
 
 /// Unicode general category Cf ranges (invisible format characters: bidi
@@ -243,6 +286,14 @@ fn is_own_window(exe_squashed: &str, title: &str) -> bool {
     OWN_TITLES.iter().any(|own| normalized.contains(own))
 }
 
+fn normalize_caption(title: &str) -> String {
+    clean_title(title)
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 fn is_windows_security(exe_squashed: &str, class: &str, title: &str) -> bool {
     if WINDOWS_SECURITY_APPS.iter().any(|s| exe_squashed == *s) {
         return true;
@@ -250,8 +301,9 @@ fn is_windows_security(exe_squashed: &str, class: &str, title: &str) -> bool {
     if WINDOWS_SECURITY_CLASSES.iter().any(|c| class.eq_ignore_ascii_case(c)) {
         return true;
     }
-    let clean = squash(&clean_title(title));
-    matches!(exe_squashed, "explorer" | "control" | "rundll32") && clean == "credentialmanager"
+    let clean = normalize_caption(title);
+    matches!(exe_squashed, "explorer" | "control" | "rundll32")
+        && CREDENTIAL_MANAGER_TITLES.iter().any(|t| clean == *t)
 }
 
 fn is_windows_settings(exe_squashed: &str, title: &str) -> bool {
@@ -437,13 +489,21 @@ mod tests {
             assert_eq!(check_window(&f), Err(Refusal::PasswordManager), "{exe}");
             assert_eq!(check_window_without_title(&f), Err(Refusal::PasswordManager), "{exe}");
         }
-        // Explorer Credential Manager (with or without hidden bidi format chars).
-        let cred = WindowFacts {
-            exe_path: Some(r"C:\Windows\explorer.exe".into()),
-            title: "Credential\u{200B} Manager".into(),
-            ..ordinary_facts()
-        };
-        assert_eq!(check_window(&cred), Err(Refusal::WindowsSecurity));
+        // Explorer Credential Manager (English with bidi format chars, plus localized captions).
+        for cred_title in [
+            "Credential\u{200B} Manager",
+            "資格情報マネージャー",
+            "자격 증명 관리자",
+            "凭据管理器",
+            "ตัวจัดการข้อมูลรับรอง",
+        ] {
+            let cred = WindowFacts {
+                exe_path: Some(r"C:\Windows\explorer.exe".into()),
+                title: cred_title.into(),
+                ..ordinary_facts()
+            };
+            assert_eq!(check_window(&cred), Err(Refusal::WindowsSecurity), "{cred_title}");
+        }
     }
 
     #[test]
@@ -516,12 +576,31 @@ mod tests {
         };
         assert_eq!(check_window(&other_manut), Err(Refusal::OwnApp));
 
-        let approval_tab = WindowFacts {
-            exe_path: Some(r"C:\Program Files\Google\Chrome\chrome.exe".into()),
-            title: "Approve\u{202E} a reply - Chrome".into(),
-            ..ordinary_facts()
-        };
-        assert_eq!(check_window(&approval_tab), Err(Refusal::OwnApp));
+        for tab_title in [
+            "Approve\u{202E} a reply - Chrome",
+            "Sending the reply - Chrome",
+            "Reply sent - Edge",
+            "Reply declined - Firefox",
+            "返信の承認 - Google Chrome",
+            "返信を送信中 - Chrome",
+            "返信を送信しました - Chrome",
+            "返信を見送りました - Chrome",
+            "답장 승인 - Chrome",
+            "ข้อความตอบกลับที่รอคุณอยู่ - Chrome",
+            "กำลังส่งข้อความตอบกลับ - Chrome",
+            "批准回复 - Chrome",
+            "ワークスペースのデータの削除 - Chrome",
+            "ลบข้อมูลพื้นที่ทำงานของคุณ - Chrome",
+            "워크스페이스 참여 - Chrome",
+            "加入工作区 - Chrome",
+        ] {
+            let approval_tab = WindowFacts {
+                exe_path: Some(r"C:\Program Files\Google\Chrome\chrome.exe".into()),
+                title: tab_title.into(),
+                ..ordinary_facts()
+            };
+            assert_eq!(check_window(&approval_tab), Err(Refusal::OwnApp), "{tab_title}");
+        }
 
         let no_exe = WindowFacts {
             exe_path: None,

@@ -111,6 +111,10 @@ pub fn is_dialog(e: &UiaElement) -> bool {
 /// Longest field value kept in an element table.
 pub const MAX_VALUE_CHARS: usize = 200;
 
+/// Longest element text property (`name`, `help_text`, `automation_id`,
+/// `class_name`) retained per node in Unicode scalar values.
+pub const MAX_TEXT_CHARS: usize = 512;
+
 /// Whether a control's value may be read: plain text fields and combo boxes
 /// only, never a password field, never anything under one.
 pub fn reads_value(control_type: i32, is_password: bool, under_password: bool) -> bool {
@@ -120,6 +124,12 @@ pub fn reads_value(control_type: i32, is_password: bool, under_password: bool) -
 /// A field value clipped to `MAX_VALUE_CHARS` Unicode scalar values.
 pub fn clip_value(v: &str) -> String {
     v.chars().take(MAX_VALUE_CHARS).collect()
+}
+
+/// An element text property clipped to `MAX_TEXT_CHARS` Unicode scalar values,
+/// always preserving valid UTF-8 boundaries.
+pub fn clip_text(s: &str) -> String {
+    s.chars().take(MAX_TEXT_CHARS).collect()
 }
 
 /// Cached UIA properties extracted for one element.
@@ -217,14 +227,17 @@ fn narrow(view: Option<[i64; 4]>, rect: [i64; 4]) -> Option<[i64; 4]> {
 /// Security guarantees:
 /// - If `under_password` is true, returns `None` immediately without reading
 ///   any property or descendant.
+/// - Every inspected candidate increments `budget.seen` BEFORE foreign-process
+///   rejection so many foreign children cannot bypass `MAX_SEEN`.
 /// - If `target_pid == 0` or `e.process_id() != target_pid`, returns `None`
 ///   immediately without calling `read` or descending into foreign-process
 ///   subtrees (such as `SetParent` children, WebView2 or embedded vaults).
-/// - If `e.is_password()` is true (including unknown -> fail closed), passes
-///   `force_password = true` to `read`, does NOT descend into `e.children()`,
-///   and forces all text fields blank and `value = None`.
-/// - If `read` discovers that `e` flipped to a password control on live check
-///   (`out.is_password == true`), its text and children are cleared as well.
+/// - If `e.is_password()` is true (cached or live; unknown fails closed),
+///   passes `force_password = true` to `read`, does NOT descend into
+///   `e.children()`, and forces all text fields blank and `value = None`.
+/// - For kept (`listed || first_read`) parents, `read(e, false)` runs BEFORE
+///   descending into children; if the parent's live check flips to password,
+///   traversal stops immediately and zero descendants are visited.
 pub fn read_subtree<E: Cached>(
     e: &E,
     target_pid: u32,
@@ -237,11 +250,12 @@ pub fn read_subtree<E: Cached>(
     if under_password || budget.spent() {
         return None;
     }
+    // Charge every inspected candidate against MAX_SEEN before rejecting foreign PIDs.
+    budget.seen += 1;
+    let first_read = budget.seen <= MAX_NODES;
     if target_pid == 0 || e.process_id() != target_pid {
         return None;
     }
-    budget.seen += 1;
-    let first_read = budget.seen <= MAX_NODES;
     let is_password = e.is_password();
     let rect = e.rect();
     let in_view = depth == 0 || e.is_offscreen() != Some(true) || shown(rect, view);
@@ -257,9 +271,36 @@ pub fn read_subtree<E: Cached>(
         out.first_read = first_read;
         return Some(out);
     }
+    // For any node that will be retained (`listed || first_read`), perform the
+    // parent's live read/password check BEFORE traversing children so a parent
+    // that flipped to password after caching never has any descendant read.
+    if listed || first_read {
+        let mut out = read(e, false);
+        if out.is_password {
+            scrub_password_element(&mut out);
+            out.offscreen = !listed;
+            out.first_read = first_read;
+            return Some(out);
+        }
+        let mut children = Vec::new();
+        if depth < MAX_DEPTH && !budget.spent() {
+            let view = if in_view { narrow(view, rect) } else { view };
+            for c in e.children() {
+                if budget.spent() {
+                    break;
+                }
+                children.extend(read_subtree(&c, target_pid, false, depth + 1, view, budget, read));
+            }
+        }
+        out.offscreen = !listed;
+        out.first_read = first_read;
+        out.children = children;
+        return Some(out);
+    }
+    // Offscreen container past MAX_NODES: `e.is_password()` already ran live
+    // before descent; only materialize `e` if a visible descendant survived.
     let mut children = Vec::new();
     if depth < MAX_DEPTH && !budget.spent() {
-        let view = if in_view { narrow(view, rect) } else { view };
         for c in e.children() {
             if budget.spent() {
                 break;
@@ -267,7 +308,7 @@ pub fn read_subtree<E: Cached>(
             children.extend(read_subtree(&c, target_pid, false, depth + 1, view, budget, read));
         }
     }
-    if !listed && !first_read && children.is_empty() {
+    if children.is_empty() {
         return None;
     }
     let mut out = read(e, false);
@@ -276,8 +317,8 @@ pub fn read_subtree<E: Cached>(
     } else {
         out.children = children;
     }
-    out.offscreen = !listed;
-    out.first_read = first_read;
+    out.offscreen = true;
+    out.first_read = false;
     Some(out)
 }
 
@@ -294,7 +335,7 @@ fn scrub_password_element(out: &mut UiaElement) {
 }
 
 fn non_empty(s: &str) -> Option<String> {
-    (!s.trim().is_empty()).then(|| s.to_string())
+    (!s.trim().is_empty()).then(|| clip_text(s))
 }
 
 /// Convert a `UiaElement` tree to `AxNode`, tagging each node with its owning
@@ -597,14 +638,18 @@ mod tests {
     }
 
     #[test]
-    fn live_flip_to_password_inside_read_scrubs_text_and_drops_children() {
+    fn live_flip_to_password_inside_read_stops_before_reading_descendants() {
         let mut inner = fake(control::EDIT, "ChildSecret", [12, 52, 80, 20], vec![]);
         inner.value = Some("child-secret".into());
         let parent = fake(control::EDIT, "FlippedBox", [10, 50, 200, 24], vec![inner]);
         let window = fake(control::WINDOW, "Win", [0, 0, 400, 300], vec![parent]);
         let root = &window;
         let mut budget = Budget::default();
+        let mut descendant_reads = 0usize;
         let e = read_subtree(&root, 10, false, 0, None, &mut budget, &mut |f: &&Fake, force_pw| {
+            if f.name == "ChildSecret" {
+                descendant_reads += 1;
+            }
             let flipped = force_pw || f.name == "FlippedBox";
             UiaElement {
                 control_type: f.control_type,
@@ -618,6 +663,7 @@ mod tests {
             }
         })
         .expect("root");
+        assert_eq!(descendant_reads, 0, "descendant text must never be read under a flipped parent");
         let dumped = format!("{e:?}");
         assert!(!dumped.contains("FlippedBox"));
         assert!(!dumped.contains("ChildSecret"));
@@ -625,6 +671,50 @@ mod tests {
         assert_eq!(e.children.len(), 1);
         assert!(e.children[0].is_password);
         assert!(e.children[0].children.is_empty());
+    }
+
+    #[test]
+    fn foreign_children_are_charged_against_max_seen_limit_plus_one() {
+        let mut children: Vec<Fake> = (0..MAX_SEEN + 1)
+            .map(|i| {
+                let mut f = fake(control::BUTTON, &format!("Foreign {i}"), [0, 0, 10, 10], vec![]);
+                f.process_id = 777;
+                f
+            })
+            .collect();
+        children.push(fake(control::BUTTON, "TrailingSamePid", [0, 0, 10, 10], vec![]));
+        let window = fake(control::WINDOW, "Host", [0, 0, 100, 100], children);
+        let (e, budget, visited) = read_fake(&window);
+        assert_eq!(budget.seen, MAX_SEEN);
+        assert_eq!(budget.kept, 1);
+        assert!(e.children.is_empty());
+        assert!(!visited.contains(&"TrailingSamePid".to_string()));
+    }
+
+    #[test]
+    fn text_properties_are_clipped_on_utf8_boundaries() {
+        let long_thai = "น้ำทำต่ำ".repeat(200);
+        assert!(long_thai.chars().count() > MAX_TEXT_CHARS);
+        let clipped = clip_text(&long_thai);
+        assert_eq!(clipped.chars().count(), MAX_TEXT_CHARS);
+        let elem = UiaElement {
+            control_type: control::TEXT,
+            name: long_thai.clone(),
+            help_text: long_thai.clone(),
+            automation_id: long_thai,
+            is_enabled: true,
+            process_id: 10,
+            rect: [0, 0, 100, 20],
+            ..Default::default()
+        };
+        let me = TargetBinding {
+            pid: 10,
+            start_time: 99,
+        };
+        let ax = to_ax_for_target(&elem, me, &|_| Some(99)).expect("target node");
+        assert_eq!(ax.title.as_deref().unwrap().chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(ax.label.as_deref().unwrap().chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(ax.id.as_deref().unwrap().chars().count(), MAX_TEXT_CHARS);
     }
 
     #[test]
