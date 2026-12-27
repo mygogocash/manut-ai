@@ -31,6 +31,7 @@ import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import { CATALOG, findProvider, modelForLevel, providerIds, validateKeyFormat, type Catalog, type ModelLevel } from "@manut/model-catalog";
 import {
   DEFAULT_PAID_DAILY_CAP_SATANG,
+  modelConfigLabel,
   type CompanyConsent,
   type ConnectionLimit,
   type ConnectionTryout,
@@ -1654,7 +1655,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const cat = this.modelCatalog();
     const spec = findProvider(provider, cat);
     const level = this.ownKeyLevel.get(provider) ?? "recommended";
-    const model = this.ownKeyModel.get(provider) ?? (spec ? modelForLevel(spec, level)?.id : undefined);
+    const chosenSpec = spec ? modelForLevel(spec, level) : null;
+    const model = this.ownKeyModel.get(provider) ?? chosenSpec?.id;
+    const modelConfig = this.ownKeyModel.get(provider) ?? (chosenSpec ? modelConfigLabel(chosenSpec) : undefined);
     const key = this.ownKeys.get(provider) ?? "";
     const status: "ready" | "draft_only" | "not_ready" =
       this.g.__manutTryoutStatus ??
@@ -1689,6 +1692,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       checks,
       totalOutputTokens: 120,
       ...(model ? { model } : {}),
+      ...(modelConfig ? { modelConfig } : {}),
     };
     this.ownKeyTryoutMap.set(provider, summary);
     if (spec && !spec.local) {

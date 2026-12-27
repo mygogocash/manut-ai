@@ -397,14 +397,14 @@ impl Chats {
         self.live.lock().map(|mut m| m.remove(&id).is_some()).unwrap_or(false)
     }
 
-    /// Ends every chat's request and any in-flight try-out checks. A dropped `Child` handle does not end its process,
-    /// so quit and a page reload call this, or a provider connection would outlive the page and keep spending the key.
+    /// Ends every chat's request tracked by this [`Chats`] instance. A dropped `Child` handle does not end its process,
+    /// so quit and a page reload call this alongside `tryout::cancel_all_tryouts()`, or a provider connection would
+    /// outlive the page and keep spending the key.
     pub fn stop_all(&self) {
         let ids: Vec<u32> = self.live.lock().map(|m| m.keys().copied().collect()).unwrap_or_default();
         for id in ids {
             self.stop(id);
         }
-        tryout::cancel_all_tryouts();
     }
 }
 

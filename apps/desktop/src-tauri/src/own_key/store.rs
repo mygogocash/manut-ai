@@ -81,6 +81,9 @@ pub struct TryoutSummary {
     pub total_output_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Model id plus reasoning/thinking mode label so switching reasoning level on a shared model id marks stale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_config: Option<String>,
 }
 
 /// Per-company data-handling consent accepted by the person before first use (S9, item 396).

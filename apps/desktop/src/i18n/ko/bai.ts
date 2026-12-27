@@ -201,6 +201,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.lvl.saved": "모델 단계를 저장했습니다.",
   "bai.try.title": "간단 점검",
   "bai.try.note": "짧은 5가지 기본 동작 점검입니다(총 출력 최대 6,000토큰). 품질 점수가 아닙니다.",
+  "bai.try.autoNotice": "키 확인이 통과하면 설정한 한도 내에서 5회의 간단한 동작 점검(총 출력 최대 6,000토큰 및 짧은 프롬프트 토큰 포함)을 자동으로 실행합니다.",
   "bai.try.running": "5가지 간단 점검 실행 중...",
   "bai.try.notRun": "아직 점검 안 됨",
   "bai.try.ready": "초안, 양식, 합계, 도구 요청 모두 준비됨",

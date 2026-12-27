@@ -2771,8 +2771,9 @@ async fn own_key_tryout(
 #[tauri::command]
 async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let buddy = shell.buddy.clone();
-    // a reload leaves a reply that used the person's own key running, and no page would receive it
+    // a reload leaves a reply or try-out check that used the person's own key running, and no page would receive it
     shell.own_key.stop_all();
+    own_key::tryout::cancel_all_tryouts();
     // and one on the allowance, which spends the workspace's
     shell.hosted_streams.stop_all();
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
@@ -3832,8 +3833,9 @@ pub fn run() {
                     shell.chats.close_all();
                 }
                 shell.buddy.close_all();
-                // a provider request outlives its page unless it is killed, and it spends the person's own key
+                // a provider request or try-out check outlives its page unless it is killed, and it spends the person's own key
                 shell.own_key.stop_all();
+                own_key::tryout::cancel_all_tryouts();
                 // and an allowance's answer spends the workspace's
                 shell.hosted_streams.stop_all();
                 shell.previews.close_all();

@@ -201,6 +201,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.lvl.saved": "モデルレベルを保存しました。",
   "bai.try.title": "かんたん確認",
   "bai.try.note": "5 つの短い動作確認です（出力合計最大 6,000 トークン）。品質スコアではありません。",
+  "bai.try.autoNotice": "キーの確認が通ると、設定した上限内で 5 回の短い動作確認（出力合計最大 6,000 トークンと短いプロンプト分）を自動で実行します。",
   "bai.try.running": "5 つの確認を実行中...",
   "bai.try.notRun": "未確認",
   "bai.try.ready": "下書き・フォーム・計算・ツール呼び出しに対応",

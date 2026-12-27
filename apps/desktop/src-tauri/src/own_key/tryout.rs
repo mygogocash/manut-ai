@@ -33,6 +33,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// Deterministic configuration label (`model.id` plus reasoning/thinking mode) persisted alongside `model` in
+/// [`TryoutSummary`] so changing reasoning level on a shared `model.id` (e.g. DeepSeek or Gemini) marks the prior
+/// try-out stale. Matches TypeScript `modelConfigLabel`.
+pub(crate) fn model_config_label(model: &ModelSpec) -> String {
+    match &model.reasoning {
+        None => model.id.clone(),
+        Some(r) if r.kind == ReasoningKind::DeepseekThinking => {
+            if r.enabled == Some(false) {
+                format!("{} (thinking off)", model.id)
+            } else if !r.value.is_empty() {
+                format!("{} (thinking {})", model.id, r.value)
+            } else {
+                format!("{} (thinking on)", model.id)
+            }
+        }
+        Some(r) if !r.value.is_empty() => format!("{} ({})", model.id, r.value),
+        Some(_) => model.id.clone(),
+    }
+}
+
 /// Hard ceiling on total output tokens requested across all 5 try-out checks combined.
 pub const TRYOUT_MAX_TOTAL_OUTPUT_TOKENS: u32 = 6_000;
 /// Maximum output tokens per individual check (5 * 1,200 = 6,000).
@@ -708,7 +728,7 @@ fn run_one_check(
             abort_reason,
         };
     }
-    let passed = if saw_error && !spec.with_tool {
+    let passed = if saw_error {
         false
     } else {
         match spec.id {
@@ -831,12 +851,14 @@ fn run_tryout_at_with_clock(
     }
 
     let status = classify_tryout(&checks).to_owned();
+    let model_config = model_config_label(&model);
     let summary = TryoutSummary {
         status,
         checked_at: now_iso_utc(),
         checks,
         total_output_tokens,
         model: Some(model.id),
+        model_config: Some(model_config),
     };
     update_connection_tryout(home, catalog, keys, &conn.id, summary.clone())?;
     if any_http_ok && conn.untested {
@@ -863,4 +885,199 @@ pub fn run_tryout_at_with(
 
 pub fn run_tryout(home: &Path, meter: &Arc<KeyMeter>, id_or_provider: &str) -> Result<TryoutSummary, String> {
     run_tryout_at_with_clock(home, Catalog::builtin(), &OsKeyStore, meter, id_or_provider, None, None)
+}
+
+#[cfg(test)]
+mod tryout_polish_tests {
+    use super::*;
+    use crate::own_key::catalog::ModelLevel;
+    use crate::own_key::store::{record_consent, update_connection_level, upsert_connection};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    struct MapKeys(Mutex<HashMap<String, String>>);
+    impl MapKeys {
+        fn new() -> Self {
+            Self(Mutex::new(HashMap::new()))
+        }
+    }
+    impl KeyStore for MapKeys {
+        fn kept(&self, account: &str) -> Result<bool, String> {
+            Ok(self.0.lock().unwrap().contains_key(account))
+        }
+        fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+            Ok(self.0.lock().unwrap().get(account).cloned().map(Zeroizing::new))
+        }
+        fn write(&self, account: &str, value: &str) -> Result<(), String> {
+            self.0.lock().unwrap().insert(account.to_owned(), value.to_owned());
+            Ok(())
+        }
+        fn clear(&self, account: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    fn responses_test_catalog() -> Catalog {
+        let raw = r#"{
+          "version": 1,
+          "checkedAt": "2026-12-27",
+          "providers": [
+            {
+              "id": "resptest",
+              "name": "RespTest",
+              "wire": "openai_chat",
+              "host": "api.example.test",
+              "local": false,
+              "paths": { "chat": "/v1/chat/completions", "models": "/v1/models", "responses": "/v1/responses" },
+              "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": {} },
+              "keyPrefixes": [{ "prefix": "tkey-", "certain": true }],
+              "refusedPrefixes": [],
+              "keyChars": "alnum_dash_underscore",
+              "keyHintPrefix": "tkey-",
+              "keyPage": "https://example.test/keys",
+              "limitPage": "https://example.test/limits",
+              "limitReader": "none",
+              "dataNote": {
+                "id": "resptest_default",
+                "sourceUrl": "https://example.test/privacy",
+                "checkedAt": "2026-12-27",
+                "summary": "RespTest test note."
+              },
+              "requestOptions": { "tokenLimitField": "max_completion_tokens", "storeFalse": true, "includeUsage": true, "extraBody": {} },
+              "stopCodes": { "sourceUrl": "https://example.test/errors", "checkedAt": "2026-12-27", "noCreditHttp": [402], "noCreditMatches": [], "declinedMatches": [], "temporary402Matches": [] },
+              "defaultModel": "resp-model",
+              "models": [
+                {
+                  "id": "resp-model",
+                  "name": "Resp Model Medium",
+                  "level": "recommended",
+                  "inputMicrosUsd": 1000000,
+                  "outputMicrosUsd": 2000000,
+                  "maxOutputTokens": 8000,
+                  "contextTokens": 32000,
+                  "reasoning": { "kind": "openai_effort", "value": "medium" },
+                  "sourceUrl": "https://example.test/models",
+                  "checkedAt": "2026-12-27"
+                },
+                {
+                  "id": "resp-model",
+                  "name": "Resp Model High",
+                  "level": "strongest",
+                  "inputMicrosUsd": 1000000,
+                  "outputMicrosUsd": 2000000,
+                  "maxOutputTokens": 8000,
+                  "contextTokens": 32000,
+                  "reasoning": { "kind": "openai_effort", "value": "high" },
+                  "sourceUrl": "https://example.test/models",
+                  "checkedAt": "2026-12-27"
+                }
+              ]
+            }
+          ]
+        }"#;
+        Catalog::from_json(raw).expect("valid responses test catalog")
+    }
+
+    #[test]
+    fn tool_check_fails_when_response_failed_arrives_after_matching_function_call() {
+        let cat = responses_test_catalog();
+        let home = std::env::temp_dir().join(format!(
+            "manut-tryout-resp-failed-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let keys = MapKeys::new();
+        let meter = Arc::new(KeyMeter::new());
+        record_consent(&home, &cat, "resptest", "resptest_default", "Agreed.").unwrap();
+        upsert_connection(
+            &home,
+            &cat,
+            &keys,
+            "resptest",
+            "resptest",
+            None,
+            Some(false),
+            None,
+            Some("tkey-demo000000000000000000"),
+        )
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(AtomicUsize::new(0));
+        let seen_srv = seen.clone();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                let idx = seen_srv.fetch_add(1, Ordering::SeqCst);
+                let body = match idx {
+                    0 => "data: {\"choices\":[{\"delta\":{\"content\":\"ราคา 390 บาท ส่งใน 3 วัน\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n",
+                    1 => "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"item\\\":\\\"Canvas Tote\\\",\\\"price_baht\\\":390,\\\"delivery_days\\\":3}\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":25}}\n\ndata: [DONE]\n\n",
+                    2 => "data: {\"choices\":[{\"delta\":{\"content\":\"520\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n",
+                    3 => "data: {\"choices\":[{\"delta\":{\"content\":\"Delivery is on Friday.\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n",
+                    // Check #5 emits a matching function_call item AND THEN a response.failed event: must fail!
+                    _ => concat!(
+                        "event: response.output_item.done\n",
+                        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup_order_status\",\"arguments\":\"{\\\"order_id\\\":\\\"ORD-402\\\"}\"}}\n\n",
+                        "event: response.failed\n",
+                        "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"upstream_failed\"}}}\n\n"
+                    ),
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{port}/v1/responses");
+        let summary = run_tryout_at_with(&home, &cat, &keys, &meter, "resptest", Some(&url), 1_767_000_000_000)
+            .expect("tryout completes with failed tool check");
+        srv.join().unwrap();
+
+        assert_eq!(seen.load(Ordering::SeqCst), 5);
+        assert_eq!(summary.status, "draft_only", "response.failed after matching tool call must not classify ready");
+        assert!(summary.checks.iter().any(|c| c.id == "tool_call" && !c.passed));
+        assert_eq!(summary.model.as_deref(), Some("resp-model"));
+        assert_eq!(summary.model_config.as_deref(), Some("resp-model (medium)"));
+
+        // Switching to Strongest changes reasoning from medium -> high on the same model.id and updates model_config.
+        update_connection_level(&home, &cat, &keys, "resptest", ModelLevel::Strongest).unwrap();
+        let conn = find_connection(&home, &cat, &keys, "resptest").unwrap().unwrap();
+        let chosen = resolve_model_spec(cat.provider("resptest").unwrap(), None, conn.level, None).unwrap();
+        assert_eq!(chosen.id, "resp-model");
+        assert_eq!(model_config_label(&chosen), "resp-model (high)");
+        assert_ne!(conn.tryout.as_ref().and_then(|t| t.model_config.as_deref()), Some("resp-model (high)"));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn model_config_label_distinguishes_reasoning_tiers_sharing_one_model_id() {
+        let builtin = Catalog::builtin();
+        let gemini = builtin.provider("gemini").expect("gemini in builtin catalog");
+        let g_rec = resolve_model_spec(gemini, None, ModelLevel::Recommended, None).unwrap();
+        let g_str = resolve_model_spec(gemini, None, ModelLevel::Strongest, None).unwrap();
+        assert_eq!(g_rec.id, g_str.id);
+        assert_eq!(model_config_label(&g_rec), "gemini-4-hydrogen (medium)");
+        assert_eq!(model_config_label(&g_str), "gemini-4-hydrogen (high)");
+        assert_ne!(model_config_label(&g_rec), model_config_label(&g_str));
+
+        let deepseek = builtin.provider("deepseek").expect("deepseek in builtin catalog");
+        let d_save = resolve_model_spec(deepseek, None, ModelLevel::SaveMoney, None).unwrap();
+        let d_rec = resolve_model_spec(deepseek, None, ModelLevel::Recommended, None).unwrap();
+        assert_eq!(d_save.id, d_rec.id);
+        assert_eq!(model_config_label(&d_save), "deepseek-flash (thinking off)");
+        assert_eq!(model_config_label(&d_rec), "deepseek-flash (thinking high)");
+        assert_ne!(model_config_label(&d_save), model_config_label(&d_rec));
+    }
 }

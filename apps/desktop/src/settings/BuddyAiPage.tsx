@@ -238,6 +238,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             consents={p.consents ?? []}
             status={p.boxStatus ?? { kind: "idle" }}
             disabled={p.busy !== null}
+            autoTryoutNotice={Boolean(p.onRunTryout)}
             onDraft={(v) => p.onBoxDraft?.(v)}
             onSubmit={(args) => p.onBoxSubmit?.(args)}
           />
@@ -248,6 +249,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
               const has = !!kept?.[x];
               const conn = p.connections?.[x];
               const note = p.notes[x] ?? null;
+              const testWillAutoTryout = has && !spec.local && Boolean(p.onRunTryout) && (!conn?.tryout || !!conn?.untested);
               return (
                 <div key={x} data-testid={`bai-key-${x}`} data-kept={String(has)}>
                   <div className="st-row">
@@ -272,7 +274,14 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                     </div>
                   </div>
                   <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <button type="button" className="st-btn" disabled={!has || p.busy !== null || isTryoutRunning(x)} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
+                    <button
+                      type="button"
+                      className="st-btn"
+                      disabled={!has || p.busy !== null || isTryoutRunning(x)}
+                      aria-describedby={testWillAutoTryout ? `bai-test-tryout-notice-${x}` : undefined}
+                      onClick={() => p.onTest(x)}
+                      data-testid={`bai-test-${x}`}
+                    >
                       {t("bai.test")}
                     </button>
                     <button type="button" className="st-btn" disabled={!has || p.busy !== null || isTryoutRunning(x)} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
@@ -284,6 +293,11 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       </button>
                     )}
                   </div>
+                  {testWillAutoTryout && (
+                    <div id={`bai-test-tryout-notice-${x}`} className="st-note" data-testid={`bai-test-tryout-notice-${x}`}>
+                      {t("bai.try.autoNotice")}
+                    </div>
+                  )}
                   {(p.busy === x || note) && (
                     <div className="st-note" role={note?.kind === "error" ? "alert" : "status"} data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
                       {p.busy === x ? t("bai.testing") : note?.text}

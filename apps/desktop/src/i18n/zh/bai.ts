@@ -201,6 +201,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.lvl.saved": "已保存模型档位。",
   "bai.try.title": "快速检查",
   "bai.try.note": "五项简短冒烟检查（总输出最多 6,000 个 token），不是质量评分。",
+  "bai.try.autoNotice": "密钥测试通过后，Manut 会在你设定的限额内自动运行 5 次简短冒烟检查（总输出最多 6,000 个 token，另含少量提示词 token）。",
   "bai.try.running": "正在运行 5 项快速检查...",
   "bai.try.notRun": "尚未检查",
   "bai.try.ready": "已就绪，可用于草稿、表单、合计与工具调用",

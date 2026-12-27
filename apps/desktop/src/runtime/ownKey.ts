@@ -23,6 +23,7 @@ import {
   providerIds,
   type Catalog,
   type ModelLevel,
+  type ModelSpec,
 } from "@manut/model-catalog";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
@@ -121,6 +122,19 @@ export interface ConnectionTryout {
   checks?: TryoutCheckResult[];
   totalOutputTokens?: number;
   model?: string;
+  /** Deterministic model id + reasoning/thinking label matching Rust `tryout::model_config_label`. */
+  modelConfig?: string;
+}
+
+/** Deterministic human-readable label (`model.id` plus reasoning/thinking mode) matching Rust `model_config_label`. */
+export function modelConfigLabel(model: ModelSpec): string {
+  const r = model.reasoning;
+  if (!r) return model.id;
+  if (r.kind === "deepseek_thinking") {
+    if (r.enabled === false) return `${model.id} (thinking off)`;
+    return r.value ? `${model.id} (thinking ${r.value})` : `${model.id} (thinking on)`;
+  }
+  return r.value ? `${model.id} (${r.value})` : model.id;
 }
 
 /** Per-company data-handling consent stored in `~/.manut/ai-connections.json` (S9, item 396). */

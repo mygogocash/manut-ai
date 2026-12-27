@@ -204,6 +204,7 @@ export const bai = {
   "bai.lvl.saved": "Model level saved.",
   "bai.try.title": "Quick check",
   "bai.try.note": "Five short smoke checks (at most 6,000 output tokens in all). Not a quality score.",
+  "bai.try.autoNotice": "After the key test passes, Manut runs 5 short smoke checks (up to 6,000 output tokens in all, plus short prompt tokens) under your spending limit.",
   "bai.try.running": "Running 5 quick checks...",
   "bai.try.notRun": "Not checked yet",
   "bai.try.ready": "Ready for drafts, forms, sums and tools",

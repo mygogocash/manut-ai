@@ -1,9 +1,9 @@
 // Three-level model picker and 5-check smoke test ("try-out") card (item 398).
 // Shows Save money / Recommended / Strongest for cloud providers, and the plain-word smoke test result
 // (`ready`, `draft_only`, or `not_ready`) with a "Run check again" button. Never calls the check a quality score.
-import { modelForLevel, type ModelLevel, type ModelSpec, type ProviderSpec } from "@manut/model-catalog";
+import { modelForLevel, type ModelLevel, type ProviderSpec } from "@manut/model-catalog";
 import { t, type Key } from "../i18n";
-import type { ConnectionTryout } from "../runtime/ownKey";
+import { modelConfigLabel, type ConnectionTryout } from "../runtime/ownKey";
 
 export interface KeyTryoutCardProps {
   spec: ProviderSpec;
@@ -37,16 +37,6 @@ function statusWords(tryout: ConnectionTryout | null, running: boolean): string 
   return t("bai.try.notReady");
 }
 
-function modelDisplayLabel(model: ModelSpec): string {
-  const r = model.reasoning;
-  if (!r) return model.id;
-  if (r.kind === "deepseek_thinking") {
-    if (r.enabled === false) return `${model.id} (thinking off)`;
-    return r.value ? `${model.id} (thinking ${r.value})` : `${model.id} (thinking on)`;
-  }
-  return r.value ? `${model.id} (${r.value})` : model.id;
-}
-
 export function KeyTryoutCard({
   spec,
   level,
@@ -57,6 +47,20 @@ export function KeyTryoutCard({
   onRunTryout,
 }: KeyTryoutCardProps) {
   const chosenModel = !spec.local ? modelForLevel(spec, level) : null;
+  const chosenConfig = chosenModel ? modelConfigLabel(chosenModel) : null;
+  const sharedModelId = Boolean(
+    chosenModel && spec.models.filter((m) => m.id === chosenModel.id).length > 1,
+  );
+  const checkedLabel = tryout?.modelConfig ?? tryout?.model ?? null;
+  // Mark stale when model+reasoning config differs, or when a legacy record omits `modelConfig` on a provider
+  // whose levels share one `model.id` (e.g. DeepSeek thinking off vs high, Gemini medium vs high).
+  const isStale = Boolean(
+    chosenModel &&
+      checkedLabel &&
+      (tryout?.modelConfig
+        ? tryout.modelConfig !== chosenConfig
+        : tryout?.model !== chosenModel.id || sharedModelId),
+  );
 
   return (
     <div data-testid={`bai-tryout-card-${spec.id}`}>
@@ -70,9 +74,9 @@ export function KeyTryoutCard({
         >
           <div className="st-k">
             <b>{t("bai.lvl.title")}</b>
-            {chosenModel && (
+            {chosenConfig && (
               <span data-testid={`bai-level-model-${spec.id}`}>
-                {t("bai.lvl.activeModel", { model: modelDisplayLabel(chosenModel) })}
+                {t("bai.lvl.activeModel", { model: chosenConfig })}
               </span>
             )}
           </div>
@@ -100,6 +104,7 @@ export function KeyTryoutCard({
           className="st-note"
           data-testid={`bai-tryout-${spec.id}`}
           data-status={running ? "running" : (tryout?.status ?? "none")}
+          data-stale={String(isStale)}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div>
@@ -119,9 +124,9 @@ export function KeyTryoutCard({
             </button>
           </div>
           <div style={{ marginTop: 4 }}>{t("bai.try.note")}</div>
-          {tryout?.model && chosenModel && tryout.model !== chosenModel.id && (
+          {isStale && checkedLabel && (
             <div style={{ marginTop: 4 }} data-testid={`bai-tryout-model-${spec.id}`}>
-              {t("bai.try.checkedModel", { model: tryout.model })}
+              {t("bai.try.checkedModel", { model: checkedLabel })}
             </div>
           )}
           {tryout?.checks && tryout.checks.length > 0 && (

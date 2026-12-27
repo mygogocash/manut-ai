@@ -35,6 +35,8 @@ export interface OneKeyBoxProps {
   consents: readonly CompanyConsent[];
   status: BoxStatus;
   disabled?: boolean;
+  /** When true, displays the pre-dispatch 5-check / 6,000-output-token smoke-test notice before Save. */
+  autoTryoutNotice?: boolean;
   onDraft: (value: string) => void;
   onSubmit: (args: {
     provider: Provider;
@@ -51,6 +53,7 @@ export function OneKeyBox({
   consents,
   status,
   disabled = false,
+  autoTryoutNotice = false,
   onDraft,
   onSubmit,
 }: OneKeyBoxProps) {
@@ -100,8 +103,15 @@ export function OneKeyBox({
   const needsConsent =
     selectedSpec !== null &&
     !consents.some((c) => c.provider === selectedSpec.id && c.noteId === selectedSpec.dataNote.id);
+  const showAutoTryoutNotice = autoTryoutNotice && selectedSpec !== null && !selectedSpec.local;
+  const tryoutNoticeText = showAutoTryoutNotice ? t("bai.try.autoNotice") : "";
   const consentText = selectedSpec
-    ? t("bai.box.consentBody", { provider: selectedSpec.name, note: localizedDataNote(selectedSpec) })
+    ? [
+        t("bai.box.consentBody", { provider: selectedSpec.name, note: localizedDataNote(selectedSpec) }),
+        tryoutNoticeText,
+      ]
+        .filter(Boolean)
+        .join(" ")
     : "";
 
   const isBusy = disabled || status.kind === "testing";
@@ -122,6 +132,7 @@ export function OneKeyBox({
     detection?.kind === "uncertain" || detection?.kind === "unknown" ? "one-key-box-unsure" : null,
     selectedSpec?.id === "gemini" ? "one-key-gemini-tier" : null,
     needsConsent && selectedSpec ? "one-key-consent" : null,
+    showAutoTryoutNotice && !needsConsent ? "one-key-tryout-notice" : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -321,7 +332,7 @@ export function OneKeyBox({
         </div>
       )}
 
-      {/* First-time company data consent (S9): show company name, that words go to it, and its data note. */}
+      {/* First-time company data consent (S9): show company name, that words go to it, its data note, and the 5-check try-out ceiling. */}
       {needsConsent && selectedSpec && (
         <div
           id="one-key-consent"
@@ -335,6 +346,13 @@ export function OneKeyBox({
             {t("bai.box.consentTitle", { provider: selectedSpec.name })}
           </div>
           <div style={{ marginTop: 4 }}>{consentText}</div>
+        </div>
+      )}
+
+      {/* Returning provider (already consented): still show the 5-check / 6,000-output-token try-out notice before Save. */}
+      {showAutoTryoutNotice && !needsConsent && (
+        <div id="one-key-tryout-notice" className="st-note" data-testid="one-key-tryout-notice">
+          {tryoutNoticeText}
         </div>
       )}
 
