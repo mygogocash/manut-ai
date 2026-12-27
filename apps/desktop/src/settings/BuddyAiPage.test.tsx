@@ -245,4 +245,46 @@ describe("Settings › Manut's AI", () => {
     expect(words(oldHtml)).toContain("best for sorting and short summaries only");
     expect(words(oldHtml)).toContain("Not running on 127.0.0.1:1234.");
   });
+
+  it("shows three model levels and the 5-check try-out smoke test without calling it a quality score (item 398)", () => {
+    const html = draw({
+      kept: { openai: true, anthropic: false },
+      connections: {
+        openai: {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: {
+            status: "draft_only",
+            checkedAt: "2026-12-27T00:01:00Z",
+            checks: [
+              { id: "thai_customer", passed: true },
+              { id: "fixed_form", passed: false },
+              { id: "sum_orders", passed: true },
+              { id: "prompt_injection", passed: true },
+              { id: "tool_call", passed: false },
+            ],
+            totalOutputTokens: 140,
+            model: "gpt-6.2-sol",
+          },
+          kept: true,
+        },
+      },
+      onSetLevel: noop,
+      onRunTryout: noop,
+    });
+    const text = words(html);
+    expect(html).toContain('data-testid="bai-level-openai"');
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="bai-level-openai-strongest"/);
+    expect(text).toContain("Model: gpt-6.2-sol");
+    expect(html).toContain('data-testid="bai-tryout-openai" data-status="draft_only"');
+    expect(text).toContain("Drafts only");
+    expect(text).toContain("Not a quality score.");
+    expect(html).toContain('data-testid="bai-tryout-run-openai"');
+    expect(text).toContain("Run check again");
+  });
 });

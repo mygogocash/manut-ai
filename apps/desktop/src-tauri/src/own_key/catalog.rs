@@ -40,10 +40,11 @@ pub enum KeyCharSet {
     AlnumDashUnderscoreDot,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelLevel {
     SaveMoney,
+    #[default]
     Recommended,
     Strongest,
 }
@@ -401,6 +402,12 @@ impl ProviderSpec {
             .find(|m| m.id == self.default_model && m.level == ModelLevel::Recommended)
             .or_else(|| self.models.iter().find(|m| m.id == self.default_model))
             .or_else(|| self.models.first())
+    }
+
+    /// Returns the model spec for the requested tier level (`save_money`, `recommended`, `strongest`), falling back
+    /// to `default_model_spec()` when that tier is absent (item 398).
+    pub fn model_for_level(&self, level: ModelLevel) -> Option<&ModelSpec> {
+        self.models.iter().find(|m| m.level == level).or_else(|| self.default_model_spec())
     }
 
     #[cfg(test)]

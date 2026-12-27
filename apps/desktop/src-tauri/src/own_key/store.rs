@@ -6,7 +6,7 @@
 //! redirect a key to another company (S2). Legacy `openai` and `anthropic` raw keychain items stay valid only when the
 //! connection id equals that legacy provider id, and upgrade automatically on read using presence checks only.
 
-use super::catalog::Catalog;
+use super::catalog::{Catalog, ModelLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -59,11 +59,26 @@ impl Default for LimitConfig {
     }
 }
 
+/// Result of one individual check in the 5-check try-out smoke test (item 398).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TryoutCheckResult {
+    pub id: String,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TryoutSummary {
+    /// `"ready"`, `"draft_only"`, or `"not_ready"`.
     pub status: String,
     pub checked_at: String,
+    #[serde(default)]
+    pub checks: Vec<TryoutCheckResult>,
+    #[serde(default)]
+    pub total_output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Per-company data-handling consent accepted by the person before first use (S9, item 396).
@@ -96,6 +111,9 @@ pub struct ConnectionRecord {
     /// Selected model id for local connections (Ollama / LM Studio) or level overrides (item 397).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Chosen tier level (`save_money`, `recommended`, `strongest`) for cloud connections (item 398).
+    #[serde(default)]
+    pub level: ModelLevel,
     /// Discovered context window in tokens for local models, used to set `num_ctx` and refuse oversized prompts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
@@ -127,6 +145,7 @@ pub struct ConnectionView {
     pub untested: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    pub level: ModelLevel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
     pub cloud_backed: bool,
@@ -435,6 +454,7 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
                     tryout: None,
                     untested: false,
                     model: None,
+                    level: ModelLevel::Recommended,
                     context_tokens: None,
                     cloud_backed: false,
                 });
@@ -467,6 +487,7 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
             tryout: conn.tryout,
             untested: conn.untested,
             model: conn.model,
+            level: conn.level,
             context_tokens: conn.context_tokens,
             cloud_backed: conn.cloud_backed,
             kept,
@@ -550,6 +571,7 @@ pub fn upsert_connection(
             tryout: None,
             untested: false,
             model: None,
+            level: ModelLevel::Recommended,
             context_tokens: None,
             cloud_backed: false,
         }),
@@ -669,6 +691,7 @@ pub fn upsert_local_connection(
             tryout: None,
             untested: false,
             model: Some(model_id.to_owned()),
+            level: ModelLevel::Recommended,
             context_tokens,
             cloud_backed,
         }),
@@ -718,6 +741,46 @@ pub fn update_connection_limit(
         .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
         .ok_or_else(|| "none".to_string())?;
     file.connections[idx].limit = limit;
+    write_store(home, &file)
+}
+
+/// Updates the tier level (`save_money`, `recommended`, `strongest`) on an existing connection (item 398).
+pub fn update_connection_level(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    level: ModelLevel,
+) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let idx = file
+        .connections
+        .iter()
+        .position(|c| c.id == id_or_provider)
+        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
+        .ok_or_else(|| "none".to_string())?;
+    file.connections[idx].level = level;
+    write_store(home, &file)
+}
+
+/// Persists the latest try-out smoke-test summary on an existing connection (item 398).
+pub fn update_connection_tryout(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    summary: TryoutSummary,
+) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let idx = file
+        .connections
+        .iter()
+        .position(|c| c.id == id_or_provider)
+        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
+        .ok_or_else(|| "none".to_string())?;
+    file.connections[idx].tryout = Some(summary);
     write_store(home, &file)
 }
 

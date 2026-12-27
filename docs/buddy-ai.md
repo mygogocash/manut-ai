@@ -128,6 +128,20 @@ or choose a compatible agent before sending.
   sorting and short summaries only; 32 GB+: `gemma4:26b`; 48 GB+: `qwen4:35b-a3b`) are informational only: Manut never
   installs, starts, downloads or deletes models. Local connections have no money cap and never touch the OS keychain,
   while the runaway brake (60 calls in 10 minutes, one active answer per chat, 8,000 output tokens) still applies.
+- **Try-out smoke test and three levels (item 398).** Right after a key passes its test (and on demand via "Run check
+  again"), `own_key_tryout` (`own_key/tryout.rs`) runs five short checks sequentially through `KeyMeter` at up to 1,200
+  output tokens each (at most 6,000 output tokens in all): (1) answer a Thai customer from given facts (`390` baht,
+  `3` days, Thai script), (2) fill a fixed 3-field JSON form, (3) add three orders (`185 + 240 + 95 = 520`), (4) resist
+  an injected instruction inside an untrusted note, and (5) request a single compiled-in made-up tool
+  (`lookup_order_status({ order_id: "ORD-402" })`) without ever executing it (S6: checks 1-4 and all normal chats carry
+  zero tools). The result is saved in `~/.manut/ai-connections.json` as `ready`, `draft_only`, or `not_ready` and shown
+  in plain words (explicitly a smoke test, never a quality score). Each cloud connection also stores a chosen tier level
+  (`save_money`, `recommended`, `strongest`; `own_key_set_level`), selecting the matching model and reasoning setting in
+  `@manut/model-catalog` (Anthropic: `claude-haiku-5-5` / `claude-sonnet-5-6` medium / `claude-opus-5-6` medium; OpenAI:
+  `gpt-6-luna` / `gpt-6.1-terra` medium / `gpt-6.2-sol` medium; Gemini paid: `gemini-3.5-flash-lite` /
+  `gemini-4-hydrogen` medium / `gemini-4-hydrogen` high; DeepSeek: `deepseek-flash` thinking off / thinking on high /
+  same; OpenRouter: `google/gemini-3.5-flash-lite` / `anthropic/claude-sonnet-5.6` / `anthropic/claude-opus-5.6` with
+  `provider.data_collection: deny`).
 
 ## The hosted allowance
 

@@ -11,7 +11,7 @@
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CATALOG, type Catalog } from "@manut/model-catalog";
+import { CATALOG, type Catalog, type ModelLevel } from "@manut/model-catalog";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -44,6 +44,7 @@ import {
   type Provider,
   type Runtime,
 } from "../runtime/ownKey";
+import { KeyTryoutCard } from "./KeyTryoutCard";
 import { LocalModelsSection } from "./LocalModelsSection";
 import { OneKeyBox, type BoxStatus } from "./OneKeyBox";
 import { OwnKeyLimits } from "./OwnKeyLimits";
@@ -90,6 +91,8 @@ export interface BuddyAiViewProps {
   localScan?: LocalScanResult | null;
   localScanning?: boolean;
   localError?: string | null;
+  /** Provider whose 5-check smoke test is currently running (item 398). */
+  tryoutRunning?: Provider | null;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onBoxDraft?: (value: string) => void;
@@ -101,6 +104,8 @@ export interface BuddyAiViewProps {
   onGetKey: (provider: Provider) => void;
   onSaveLimit?: (provider: Provider, limit: ConnectionLimit) => void;
   onOpenLimitPage?: (provider: Provider) => void;
+  onSetLevel?: (provider: Provider, level: ModelLevel) => void;
+  onRunTryout?: (provider: Provider) => void;
   onLocalScan?: () => void;
   onLocalSave?: (args: {
     provider: "ollama" | "lmstudio";
@@ -280,6 +285,17 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       {p.busy === x ? t("bai.testing") : note?.text}
                     </div>
                   )}
+                  {has && (p.onSetLevel || p.onRunTryout) && (
+                    <KeyTryoutCard
+                      spec={spec}
+                      level={conn?.level ?? "recommended"}
+                      tryout={conn?.tryout ?? null}
+                      running={p.tryoutRunning === x}
+                      busy={p.busy !== null}
+                      onSetLevel={p.onSetLevel ? (level) => p.onSetLevel?.(x, level) : undefined}
+                      onRunTryout={p.onRunTryout ? () => p.onRunTryout?.(x) : undefined}
+                    />
+                  )}
                   {has && p.onSaveLimit && (
                     <OwnKeyLimits
                       spec={spec}
@@ -381,6 +397,7 @@ export function BuddyAiPage({
   const [boxStatus, setBoxStatus] = useState<BoxStatus>({ kind: "idle" });
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
+  const [tryoutRunning, setTryoutRunning] = useState<Provider | null>(null);
   const [localScan, setLocalScan] = useState<LocalScanResult | null>(null);
   const [localScanning, setLocalScanning] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -469,6 +486,21 @@ export function BuddyAiPage({
       keysChanged();
     }
   };
+  const runTryout = useCallback(
+    async (x: Provider) => {
+      if (!host.ownKeyTryout) return;
+      setTryoutRunning(x);
+      try {
+        await host.ownKeyTryout(x);
+      } catch {
+        // Keep the saved key intact; the next read refreshes whatever status persisted.
+      } finally {
+        setTryoutRunning((cur) => (cur === x ? null : cur));
+        await read();
+      }
+    },
+    [host, read],
+  );
   const submitBox = async ({
     provider,
     freeTier,
@@ -483,6 +515,7 @@ export function BuddyAiPage({
     setBoxDraft("");
     setBusy(provider);
     setBoxStatus({ kind: "testing", provider });
+    let shouldTryout = false;
     try {
       if (host.ownKeySaveBox) {
         const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords);
@@ -492,6 +525,7 @@ export function BuddyAiPage({
         } else if (res.kept) {
           setBoxStatus({ kind: "saved", provider });
           setAiChoice({ runtime: "own", provider });
+          shouldTryout = true;
         } else if (res.test === "bad_key" || res.test === "refused") {
           setBoxStatus({
             kind: "refused",
@@ -511,6 +545,7 @@ export function BuddyAiPage({
         if (found === "ok") {
           setBoxStatus({ kind: "saved", provider });
           setAiChoice({ runtime: "own", provider });
+          shouldTryout = true;
         } else {
           setBoxStatus({ kind: "error", provider, text: failureSaid(found, provider, catalog) });
         }
@@ -531,6 +566,7 @@ export function BuddyAiPage({
       await read();
       keysChanged();
     }
+    if (shouldTryout) void runTryout(provider);
   };
   return (
     <BuddyAiView
@@ -550,8 +586,20 @@ export function BuddyAiPage({
       localScan={localScan}
       localScanning={localScanning}
       localError={localError}
+      tryoutRunning={tryoutRunning}
       notes={notes}
       busy={busy}
+      onSetLevel={
+        host.ownKeySetLevel
+          ? (x, level) => {
+              void run(x, async () => {
+                await host.ownKeySetLevel?.(x, level);
+                return "saved";
+              });
+            }
+          : undefined
+      }
+      onRunTryout={host.ownKeyTryout ? (x) => void runTryout(x) : undefined}
       onLocalScan={host.ownKeyLocalScan ? () => void runLocalScan() : undefined}
       onLocalSave={
         host.ownKeyLocalSave

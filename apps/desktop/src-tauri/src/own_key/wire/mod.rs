@@ -57,6 +57,23 @@ pub enum Piece {
     Nothing,
 }
 
+/// Accumulator for the single made-up tool call checked by K5 try-out check #5 (S6). Never executed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TryoutToolCallAcc {
+    pub name: Option<String>,
+    pub args_json: String,
+    pub args_value: Option<Value>,
+}
+
+impl TryoutToolCallAcc {
+    pub fn parsed_args(&self) -> Option<Value> {
+        if let Some(v) = &self.args_value {
+            return Some(v.clone());
+        }
+        serde_json::from_str::<Value>(self.args_json.trim()).ok()
+    }
+}
+
 /// One wire format implementation. Every provider row in `catalog.json` picks one of the four.
 pub trait Wire: Sync {
     /// Builds the streamed chat JSON body for `provider` and `model`.
@@ -69,6 +86,13 @@ pub trait Wire: Sync {
         max_tokens: u32,
         extra: Option<&Value>,
     ) -> Result<String, &'static str>;
+
+    /// Attaches the one compiled-in made-up tool definition (`tool_name`, `param_name`) for K5 try-out check #5 ONLY
+    /// (S6: never exposed to normal chat or page callers, and the tool is never executed).
+    fn attach_tryout_tool(&self, body_json: &str, tool_name: &str, param_name: &str) -> Result<String, &'static str>;
+
+    /// Extracts streamed or complete tool-call fragments for K5 try-out check #5 ONLY.
+    fn read_tryout_tool_line(&self, line: &str, acc: &mut TryoutToolCallAcc);
 
     /// Reads one stream line (SSE `data:` line or NDJSON line) into a [`Piece`].
     fn read_stream_line(&self, provider: &ProviderSpec, line: &str) -> Piece;

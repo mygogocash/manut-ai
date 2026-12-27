@@ -2725,6 +2725,36 @@ async fn own_key_local_save(
     .map_err(|e| e.to_string())?
 }
 
+/// Updates the chosen model tier level (`save_money`, `recommended`, `strongest`) for one saved connection (item 398).
+#[tauri::command]
+async fn own_key_set_level(
+    webview: tauri::Webview,
+    provider: String,
+    level: own_key::catalog::ModelLevel,
+) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::set_level(&home, &provider, level))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Runs the 5-check try-out smoke test through the K3 meter (at most 6,000 output tokens total) and persists its
+/// `ready` / `draft_only` / `not_ready` result (item 398).
+#[tauri::command]
+async fn own_key_tryout(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    provider: String,
+) -> Result<own_key::store::TryoutSummary, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::run_tryout(&home, &meter, &provider))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
 /// the page before it started.
 #[tauri::command]
@@ -4163,6 +4193,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         own_key_bump_today,
         own_key_local_scan,
         own_key_local_save,
+        own_key_set_level,
+        own_key_tryout,
         session_reveal,
         session_open_terminal,
         editors_installed,
@@ -4374,6 +4406,8 @@ mod tests {
             "async fn own_key_bump_today(",
             "async fn own_key_local_scan(",
             "async fn own_key_local_save(",
+            "async fn own_key_set_level(",
+            "async fn own_key_tryout(",
         ] {
             let body = &src[src.find(command).unwrap()..];
             let body = &body[..body.find("\n}\n").unwrap()];

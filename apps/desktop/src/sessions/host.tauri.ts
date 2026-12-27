@@ -318,6 +318,14 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
       ...(consentWords !== undefined ? { consentWords } : {}),
     });
   }
+  async ownKeySetLevel(provider: Provider, level: import("@manut/model-catalog").ModelLevel) {
+    const { invoke } = await this.core();
+    await invoke("own_key_set_level", { provider, level });
+  }
+  async ownKeyTryout(provider: Provider) {
+    const { invoke } = await this.core();
+    return invoke<import("../runtime/ownKey").ConnectionTryout>("own_key_tryout", { provider });
+  }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();
     // the bytes go raw (no JSON array of numbers); the name rides in a header

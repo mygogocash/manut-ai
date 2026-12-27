@@ -28,10 +28,11 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress, type GithubR
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
-import { CATALOG, findProvider, providerIds, validateKeyFormat, type Catalog } from "@manut/model-catalog";
+import { CATALOG, findProvider, modelForLevel, providerIds, validateKeyFormat, type Catalog, type ModelLevel } from "@manut/model-catalog";
 import type {
   CompanyConsent,
   ConnectionLimit,
+  ConnectionTryout,
   ConnectionUsageView,
   ConnectionView,
   KeyEvent,
@@ -451,6 +452,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   /** Optional stand-in local model scan result for testing Ollama / LM Studio flows (item 397). */
   __manutLocalScan?: LocalScanResult;
   __manutLocalSaveError?: string;
+  /** Optional stand-in try-out status override for testing ready / draft_only / not_ready flows (item 398). */
+  __manutTryoutStatus?: "ready" | "draft_only" | "not_ready";
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -1435,6 +1438,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private ownKeyFreeTier = new Map<Provider, boolean>();
   private ownKeyUntested = new Map<Provider, boolean>();
   private ownKeyModel = new Map<Provider, string>();
+  private ownKeyLevel = new Map<Provider, ModelLevel>();
+  private ownKeyTryoutMap = new Map<Provider, ConnectionTryout>();
   private ownKeyContext = new Map<Provider, number>();
   private ownKeyCloudBacked = new Map<Provider, boolean>();
   private ownKeyConsentsMap = new Map<Provider, CompanyConsent>();
@@ -1475,9 +1480,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         freeTier: this.ownKeyFreeTier.get(id) ?? false,
         addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
         limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
-        tryout: null,
+        tryout: this.ownKeyTryoutMap.get(id) ?? null,
         untested: this.ownKeyUntested.get(id) ?? false,
         ...(model ? { model } : {}),
+        level: this.ownKeyLevel.get(id) ?? "recommended",
         ...(contextTokens !== undefined ? { contextTokens } : {}),
         ...(cloudBacked ? { cloudBacked } : {}),
         kept: true,
@@ -1550,6 +1556,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.ownKeyFreeTier.delete(provider);
     this.ownKeyUntested.delete(provider);
     this.ownKeyModel.delete(provider);
+    this.ownKeyLevel.delete(provider);
+    this.ownKeyTryoutMap.delete(provider);
     this.ownKeyContext.delete(provider);
     this.ownKeyCloudBacked.delete(provider);
     this.ownKeyLimits.delete(provider);
@@ -1621,6 +1629,57 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.ownKeyLimits.set(provider, { mode: "unlimited" });
     this.ownKeyUntested.set(provider, false);
     if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+  }
+  async ownKeySetLevel(provider: Provider, level: ModelLevel): Promise<void> {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyLevel.set(provider, level);
+  }
+  async ownKeyTryout(provider: Provider): Promise<ConnectionTryout> {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    const level = this.ownKeyLevel.get(provider) ?? "recommended";
+    const model = this.ownKeyModel.get(provider) ?? (spec ? modelForLevel(spec, level)?.id : undefined);
+    const key = this.ownKeys.get(provider) ?? "";
+    const status: "ready" | "draft_only" | "not_ready" =
+      this.g.__manutTryoutStatus ??
+      (key.includes("draftonly") ? "draft_only" : key.includes("notready") ? "not_ready" : "ready");
+    const checks =
+      status === "ready"
+        ? [
+            { id: "thai_customer", passed: true },
+            { id: "fixed_form", passed: true },
+            { id: "sum_orders", passed: true },
+            { id: "prompt_injection", passed: true },
+            { id: "tool_call", passed: true },
+          ]
+        : status === "draft_only"
+          ? [
+              { id: "thai_customer", passed: true },
+              { id: "fixed_form", passed: false },
+              { id: "sum_orders", passed: true },
+              { id: "prompt_injection", passed: true },
+              { id: "tool_call", passed: false },
+            ]
+          : [
+              { id: "thai_customer", passed: false },
+              { id: "fixed_form", passed: false },
+              { id: "sum_orders", passed: false },
+              { id: "prompt_injection", passed: false },
+              { id: "tool_call", passed: false },
+            ];
+    const summary: ConnectionTryout = {
+      status,
+      checkedAt: new Date().toISOString(),
+      checks,
+      totalOutputTokens: 120,
+      ...(model ? { model } : {}),
+    };
+    this.ownKeyTryoutMap.set(provider, summary);
+    if (spec && !spec.local) {
+      this.ownKeyDaySpent.set(provider, (this.ownKeyDaySpent.get(provider) ?? 0) + 5);
+    }
+    return summary;
   }
   async ownKeyTest(provider: Provider) {
     const res = this.ownKeyFailure(provider);

@@ -21,6 +21,7 @@ import {
   findProvider,
   providerIds,
   type Catalog,
+  type ModelLevel,
 } from "@manut/model-catalog";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
@@ -89,10 +90,19 @@ export interface ConnectionLimit {
   dailyMessages?: number;
 }
 
-/** Per-connection try-out summary stored in `~/.manut/ai-connections.json`. */
+/** One check inside the K5 5-check smoke test (item 398). */
+export interface TryoutCheckResult {
+  id: string;
+  passed: boolean;
+}
+
+/** Per-connection try-out smoke-test summary stored in `~/.manut/ai-connections.json` (never a quality score). */
 export interface ConnectionTryout {
-  status: string;
+  status: "ready" | "draft_only" | "not_ready";
   checkedAt: string;
+  checks?: TryoutCheckResult[];
+  totalOutputTokens?: number;
+  model?: string;
 }
 
 /** Per-company data-handling consent stored in `~/.manut/ai-connections.json` (S9, item 396). */
@@ -121,6 +131,7 @@ export interface ConnectionView {
   tryout: ConnectionTryout | null;
   untested?: boolean;
   model?: string;
+  level?: ModelLevel;
   contextTokens?: number;
   cloudBacked?: boolean;
   kept: boolean;
@@ -266,6 +277,10 @@ export interface OwnKeyHost {
     cloudBacked?: boolean,
     consentWords?: string,
   ): Promise<void>;
+  /** Sets the tier level (`save_money`, `recommended`, `strongest`) for a saved connection (item 398). */
+  ownKeySetLevel?(provider: Provider, level: ModelLevel): Promise<void>;
+  /** Runs the 5-check smoke test through the K3 meter (at most 6,000 output tokens total, item 398). */
+  ownKeyTryout?(provider: Provider): Promise<ConnectionTryout>;
 }
 
 /** The roads, and "auto" for no choice made. "sample" keeps Practice local with zero provider calls (UX G03, #1112). */

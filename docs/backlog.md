@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 7, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 8, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (7)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -21,6 +21,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 395 | `feat/key-limits` | Per-key usage limits (`follow_key`, `custom`, `unlimited`), integer millisatang metering in `~/.manut/ai-usage.json` on Bangkok day/month turns, worst-case holds ... | Opus |
 | 396 | `feat/one-key-box` | The one key box in Settings (`OneKeyBox.tsx`, `own_key_save_box`, `own_key_consents`), Google Gemini (`x-goog-api-key`, `AIza`/`AQ.`), DeepSeek and OpenRouter ... | Opus |
 | 397 | `feat/local-models` | Models on the person's own computer: on-demand Ollama (`127.0.0.1:11434`, `/api/chat` with `options.num_ctx`) and LM Studio (`127.0.0.1:1234`) discovery ... | Opus |
+| 398 | `feat/key-tryout` | Try-out smoke test and three levels: five metered checks (`own_key/tryout.rs`, at most 6,000 output tokens total, S6 compiled-in made-up tool only on check #5 and never ... | Opus |
 
 ## Ready to build (2)
 
