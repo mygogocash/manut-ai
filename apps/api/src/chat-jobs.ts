@@ -427,7 +427,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const goesOn = earlier.length > 0;
   // The chat's cheapest model whatever the owner chose for their chat: sorting a request needs no better one, and it is paid for
   // on top of the answer.
-  const call = callModelNamed(env, tenant, "manut_chat", {
+  const call = callModelNamed(env, tenant, "manut_chat", "manut", {
     model: CHAT_MODEL,
     system: goesOn ? `${JOB_INSTRUCTION}\n${JOB_GOES_ON}` : JOB_INSTRUCTION,
     messages: [{ role: "user", content: goesOn ? JSON.stringify({ before: earlier, now: press.words }) : press.words }],

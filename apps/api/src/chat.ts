@@ -85,6 +85,7 @@ import {
 import { usableFacts } from "./memory";
 import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { isCharacterMemberId, NO_MEMBER, type ModelMember } from "./model-members";
 import { isRequestKey } from "./model-meter";
 import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
@@ -449,7 +450,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // holds it at its measure and puts the material line and the block before the words. The request lives for this call only.
   const modelRequest = media === undefined ? built.request : { ...built.request,
     messages: built.request.messages.map((one, index, all) => index === all.length - 1 ? { ...one, attachment: media.attachment } : one) };
-  const answered = await callModel(env, caller.shop, "manut_chat", modelRequest, options);
+  const member: ModelMember = character && isCharacterMemberId(character.id) ? character.id : "manut";
+  const answered = await callModel(env, caller.shop, "manut_chat", member, modelRequest, options);
   if (!answered.ok) return gatewayRefusal(answered);
 
   // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
@@ -759,7 +761,7 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
     await released?.body?.cancel();
     return stillConsented === null ? json({ error: "chat_unavailable" }, 503) : json({ error: "consent_required" }, 403);
   }
-  const answered = await callModel(env, caller.shop, "manut_chat", {
+  const answered = await callModel(env, caller.shop, "manut_chat", NO_MEMBER, {
     model: CHAT_MODEL,
     maxOutputTokens: TITLE_MAX_OUTPUT_TOKENS,
     system,
