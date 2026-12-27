@@ -253,6 +253,9 @@ extern "C" {
 
 /// `kCGWindowListOptionAll` (0) with `kCGWindowListExcludeDesktopElements` (1 << 4): every window, the desktop's aside.
 const LIST_ALL: u32 = 1 << 4;
+/// `kCGWindowListOptionOnScreenOnly` (1 << 0) with `kCGWindowListExcludeDesktopElements` (1 << 4): visible on-screen
+/// windows only, front-to-back, so minimized or other-Space windows never masquerade as occluding a point.
+const LIST_ON_SCREEN: u32 = (1 << 0) | (1 << 4);
 /// The largest picture sent.
 const PICTURE_BYTES: usize = 6 * 1024 * 1024;
 
@@ -447,130 +450,6 @@ fn bundle_in(path: &str) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// macOS's own prompts are not all apps: SecurityAgent (a password prompt) and the Touch ID and password prompt
-    /// (`coreautha`) are `.bundle`s, and their bundle identifiers are what the refused list names.
-    #[test]
-    fn a_prompt_in_any_kind_of_bundle_reads_its_bundle_identifier() {
-        let d = std::env::temp_dir().join(format!("mc-bundle-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper"), ("งาน.app", "App", "com.example.thai"), ("日本語.app", "App", "com.example.ja")] {
-            let root = d.join(bundle).join("Contents");
-            std::fs::create_dir_all(root.join("MacOS")).unwrap();
-            std::fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
-            assert_eq!(bundle_in(&root.join("MacOS").join(exe).to_string_lossy()), id, "{bundle}");
-        }
-        // a program in no bundle, a leading-dot folder, or a single non-ASCII name without an extension has none and never panics
-        assert_eq!(bundle_in("/usr/bin/python3"), "");
-        assert_eq!(bundle_in("/Applications/.app/Contents/MacOS/app"), "");
-        assert_eq!(bundle_in("/Applications/งาน/Contents/MacOS/app"), "");
-        let _ = std::fs::remove_dir_all(&d);
-        // and on this Mac, the two prompts' own bundles, as macOS ships them (read from their Info.plist, nothing run)
-        for (path, id) in [
-            ("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent", "com.apple.SecurityAgent"),
-            ("/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha", "com.apple.LocalAuthentication.UIAgent"),
-        ] {
-            if std::path::Path::new(path).exists() {
-                assert_eq!(bundle_in(path), id);
-            }
-        }
-    }
-
-    /// The stand-in layouts are this Mac's own: each is read again here through the calls the desk uses, from the
-    /// layouts macOS ships (read only: nothing is typed, posted or switched), and the layout in use reads whole. A test
-    /// is not a UI application, so the header lets it call these off the main thread, one thread at a time.
-    #[test]
-    fn the_stand_in_layouts_are_the_ones_this_mac_reads() {
-        use crate::computer::stand::{DVORAK, DVORAK_QWERTY_CMD, FRENCH, THAI, US};
-        extern "C" {
-            static kTISPropertyInputSourceID: CFStringRef;
-        }
-        let tables: [(&str, &[(u16, Option<char>, Option<char>)]); 5] = [
-            ("com.apple.keylayout.US", &US),
-            ("com.apple.keylayout.French", &FRENCH),
-            ("com.apple.keylayout.Dvorak", &DVORAK),
-            ("com.apple.keylayout.DVORAK-QWERTYCMD", &DVORAK_QWERTY_CMD),
-            ("com.apple.keylayout.Thai", &THAI),
-        ];
-        for (id, table) in tables {
-            let key = unsafe { CFString::wrap_under_get_rule(kTISPropertyInputSourceID) };
-            let filter = CFDictionary::from_CFType_pairs(&[(key, CFString::new(id).as_CFType())]);
-            let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), 1) };
-            assert!(!list.is_null(), "{id}");
-            let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
-            let source = *list.iter().next().unwrap_or_else(|| panic!("{id} is not installed"));
-            assert_eq!(layout_of(source).unwrap().keys, table, "{id}");
-        }
-        let kb = read_keyboard().expect("the layout in use");
-        assert_eq!(kb.current.keys.len(), char_codes().count());
-        assert!(!kb.current.name.is_empty());
-    }
-
-    /// macOS's own shortcuts, read as the snapshot's key is checked against them (snap.rs): this Mac's are read by the
-    /// same call, which asks nothing, and come as key codes with Carbon's modifier bits (on this Mac on 27 Nov 2026,
-    /// 234 of them, ⌘⇧3 as key 20 with 768 among those turned on). A test is not a UI application, so it calls the read
-    /// itself, off the main thread, one thread at a time.
-    #[test]
-    fn this_macs_own_shortcuts_are_read_without_asking() {
-        let keys = read_symbolic_hot_keys();
-        assert!(!keys.is_empty(), "macOS turns some on by default (Spotlight, the screenshots)");
-        assert!(keys.iter().all(|(_, mods)| *mods < 1 << 24), "{keys:?}");
-    }
-
-    #[test]
-    fn classifies_nsevent_types_and_monitor_masks_accurately() {
-        assert_eq!(classify_nsevent(1, 0, 0), Some(UserEventKind::MouseDown));
-        assert_eq!(classify_nsevent(3, 0, 0), Some(UserEventKind::MouseDown));
-        assert_eq!(classify_nsevent(25, 0, 0), Some(UserEventKind::MouseDown));
-        assert_eq!(classify_nsevent(2, 0, 0), Some(UserEventKind::MouseUp));
-        assert_eq!(classify_nsevent(5, 0, 0), Some(UserEventKind::MouseMove));
-        assert_eq!(classify_nsevent(10, ESCAPE_KEY_CODE, 0), Some(UserEventKind::KeyDown { escape: true }));
-        assert_eq!(classify_nsevent(10, 0, 0), Some(UserEventKind::KeyDown { escape: false }));
-        assert_eq!(classify_nsevent(11, 0, 0), Some(UserEventKind::KeyUp));
-        assert_eq!(classify_nsevent(12, 0, NS_MODIFIER_MASK | 0xFF), Some(UserEventKind::FlagsChanged { flags: Some(NS_MODIFIER_MASK) }));
-        assert_eq!(classify_nsevent(22, 0, 0), Some(UserEventKind::Scroll));
-        assert_eq!(classify_nsevent(99, 0, 0), None);
-        // Every subscribed bit maps cleanly to a known event type.
-        for bit in [1u64, 3, 5, 10, 12, 22, 25] {
-            assert_ne!(GLOBAL_MONITOR_MASK & (1 << bit), 0, "missing bit {bit}");
-        }
-        assert_eq!(LOCAL_MONITOR_MASK, 1 << 10);
-    }
-
-    #[test]
-    fn resolves_window_under_pointer_when_nsevent_window_number_is_zero() {
-        assert_eq!(resolve_event_window(42, 99, 77), Some(42));
-        assert_eq!(resolve_event_window(0, 99, 77), Some(99));
-        assert_eq!(resolve_event_window(-1, 0, 77), Some(77));
-        assert_eq!(resolve_event_window(0, 0, 0), None);
-        assert_eq!(resolve_event_window(0, -5, -1), None);
-    }
-
-    #[test]
-    fn global_input_monitor_stays_off_until_explicitly_enabled() {
-        // Without MANUT_COMPUTER_GLOBAL_MONITOR=1, the unverified global monitor stays off so no user sees an
-        // unexpected Input Monitoring prompt before real-Mac verification (owner check 19) passes.
-        assert!(!global_monitor_enabled_from(None));
-        assert!(!global_monitor_enabled_from(Some("0")));
-        assert!(!global_monitor_enabled_from(Some("true")));
-        assert!(global_monitor_enabled_from(Some("1")));
-    }
-
-    #[test]
-    fn mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure() {
-        let src = include_str!("mac.rs");
-        let start = src.rfind("fn key(&self, pid: i32").unwrap();
-        let end = src[start..].find("fn release_held(&self)").unwrap();
-        let key_fn = &src[start..start + end];
-        assert!(key_fn.contains("CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG)"), "Mac::key must tag events");
-        assert!(key_fn.contains("UNCLEAR_GUIDANCE"), "key-up creation failure must report unclear outcome");
-        assert!(key_fn.contains("may still be held"), "key-up failure must warn key may remain held");
-    }
-}
-
 /// `_AXUIElementGetWindow`, which HIServices exports without declaring: the window number of a window element, found
 /// at run time as Orca does, so a macOS without it only loses pictures.
 type GetWindow = unsafe extern "C" fn(AXUIElementRef, *mut u32) -> AXError;
@@ -727,6 +606,11 @@ impl Desk for Mac {
         Ok(app.elements("AXWindows").iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
     }
 
+    fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        Ok(app.elements("AXWindows").iter().map(window_number).collect())
+    }
+
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
         let root = Mac::window(pid, window)?;
         let mut out = Vec::new();
@@ -761,7 +645,7 @@ impl Desk for Mac {
     }
 
     fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
-        let list = unsafe { CGWindowListCopyWindowInfo(LIST_ALL, 0) };
+        let list = unsafe { CGWindowListCopyWindowInfo(LIST_ON_SCREEN, 0) };
         if list.is_null() {
             return None;
         }
@@ -886,23 +770,14 @@ impl Desk for Mac {
 
     fn type_text(&self, handle: &Handle, _pid: i32, text: &str) -> Result<(), String> {
         let el = ax(handle).ok_or("not a control of this Mac")?;
-        // Never touch a password field, and never replace existing text: append to the field's current value.
-        if el.string("AXRole").as_deref() == Some(SECURE) || el.string("AXSubrole").as_deref() == Some(SECURE) {
-            return Err("Computer use never touches a password field.".into());
-        }
-        let existing = el.string("AXValue").ok_or("Computer use could not read the field's current text before appending.")?;
+        let existing = el.value_text().ok_or("Computer use could not read the field's current text before appending.")?;
         let combined = format!("{existing}{text}");
         let v = CFString::new(&combined);
         let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXValue").as_concrete_TypeRef(), v.as_CFTypeRef()) };
         if err == 0 { Ok(()) } else { Err(ax_error(err, "appending text")) }
     }
 
-    fn scroll(&self, pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
-        // Refuse immediately if another app's window now covers (x, y) in front-to-back window order.
-        match self.window_at_point(x, y) {
-            Some((top_pid, _)) if top_pid == pid => {}
-            _ => return Err("Another window is covering that spot, so nothing was scrolled.".into()),
-        }
+    fn scroll(&self, _pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
         let pos = CGPoint { x, y };
         // Position the pointer at the target point with a tagged move event so the scroll lands inside the target pane.
         let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
@@ -927,12 +802,7 @@ impl Desk for Mac {
         Ok(())
     }
 
-    fn click_at(&self, pid: i32, x: f64, y: f64) -> Result<(), String> {
-        // Refuse immediately if another app's window now covers (x, y) in front-to-back window order.
-        match self.window_at_point(x, y) {
-            Some((top_pid, _)) if top_pid == pid => {}
-            _ => return Err("Another window is covering that spot, so nothing was clicked.".into()),
-        }
+    fn click_at(&self, _pid: i32, x: f64, y: f64) -> Result<(), String> {
         let pos = CGPoint { x, y };
         let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
         if !mv.is_null() {
@@ -1275,5 +1145,129 @@ impl Drop for InputMonitor {
         } else {
             unsafe { dispatch_async_f(&_dispatch_main_q, ctx, remove_on_main) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// macOS's own prompts are not all apps: SecurityAgent (a password prompt) and the Touch ID and password prompt
+    /// (`coreautha`) are `.bundle`s, and their bundle identifiers are what the refused list names.
+    #[test]
+    fn a_prompt_in_any_kind_of_bundle_reads_its_bundle_identifier() {
+        let d = std::env::temp_dir().join(format!("mc-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper"), ("งาน.app", "App", "com.example.thai"), ("日本語.app", "App", "com.example.ja")] {
+            let root = d.join(bundle).join("Contents");
+            std::fs::create_dir_all(root.join("MacOS")).unwrap();
+            std::fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
+            assert_eq!(bundle_in(&root.join("MacOS").join(exe).to_string_lossy()), id, "{bundle}");
+        }
+        // a program in no bundle, a leading-dot folder, or a single non-ASCII name without an extension has none and never panics
+        assert_eq!(bundle_in("/usr/bin/python3"), "");
+        assert_eq!(bundle_in("/Applications/.app/Contents/MacOS/app"), "");
+        assert_eq!(bundle_in("/Applications/งาน/Contents/MacOS/app"), "");
+        let _ = std::fs::remove_dir_all(&d);
+        // and on this Mac, the two prompts' own bundles, as macOS ships them (read from their Info.plist, nothing run)
+        for (path, id) in [
+            ("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent", "com.apple.SecurityAgent"),
+            ("/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha", "com.apple.LocalAuthentication.UIAgent"),
+        ] {
+            if std::path::Path::new(path).exists() {
+                assert_eq!(bundle_in(path), id);
+            }
+        }
+    }
+
+    /// The stand-in layouts are this Mac's own: each is read again here through the calls the desk uses, from the
+    /// layouts macOS ships (read only: nothing is typed, posted or switched), and the layout in use reads whole. A test
+    /// is not a UI application, so the header lets it call these off the main thread, one thread at a time.
+    #[test]
+    fn the_stand_in_layouts_are_the_ones_this_mac_reads() {
+        use crate::computer::stand::{DVORAK, DVORAK_QWERTY_CMD, FRENCH, THAI, US};
+        extern "C" {
+            static kTISPropertyInputSourceID: CFStringRef;
+        }
+        let tables: [(&str, &[(u16, Option<char>, Option<char>)]); 5] = [
+            ("com.apple.keylayout.US", &US),
+            ("com.apple.keylayout.French", &FRENCH),
+            ("com.apple.keylayout.Dvorak", &DVORAK),
+            ("com.apple.keylayout.DVORAK-QWERTYCMD", &DVORAK_QWERTY_CMD),
+            ("com.apple.keylayout.Thai", &THAI),
+        ];
+        for (id, table) in tables {
+            let key = unsafe { CFString::wrap_under_get_rule(kTISPropertyInputSourceID) };
+            let filter = CFDictionary::from_CFType_pairs(&[(key, CFString::new(id).as_CFType())]);
+            let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), 1) };
+            assert!(!list.is_null(), "{id}");
+            let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
+            let source = *list.iter().next().unwrap_or_else(|| panic!("{id} is not installed"));
+            assert_eq!(layout_of(source).unwrap().keys, table, "{id}");
+        }
+        let kb = read_keyboard().expect("the layout in use");
+        assert_eq!(kb.current.keys.len(), char_codes().count());
+        assert!(!kb.current.name.is_empty());
+    }
+
+    /// macOS's own shortcuts, read as the snapshot's key is checked against them (snap.rs): this Mac's are read by the
+    /// same call, which asks nothing, and come as key codes with Carbon's modifier bits (on this Mac on 27 Nov 2026,
+    /// 234 of them, ⌘⇧3 as key 20 with 768 among those turned on). A test is not a UI application, so it calls the read
+    /// itself, off the main thread, one thread at a time.
+    #[test]
+    fn this_macs_own_shortcuts_are_read_without_asking() {
+        let keys = read_symbolic_hot_keys();
+        assert!(!keys.is_empty(), "macOS turns some on by default (Spotlight, the screenshots)");
+        assert!(keys.iter().all(|(_, mods)| *mods < 1 << 24), "{keys:?}");
+    }
+
+    #[test]
+    fn classifies_nsevent_types_and_monitor_masks_accurately() {
+        assert_eq!(classify_nsevent(1, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(3, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(25, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(2, 0, 0), Some(UserEventKind::MouseUp));
+        assert_eq!(classify_nsevent(5, 0, 0), Some(UserEventKind::MouseMove));
+        assert_eq!(classify_nsevent(10, ESCAPE_KEY_CODE, 0), Some(UserEventKind::KeyDown { escape: true }));
+        assert_eq!(classify_nsevent(10, 0, 0), Some(UserEventKind::KeyDown { escape: false }));
+        assert_eq!(classify_nsevent(11, 0, 0), Some(UserEventKind::KeyUp));
+        assert_eq!(classify_nsevent(12, 0, NS_MODIFIER_MASK | 0xFF), Some(UserEventKind::FlagsChanged { flags: Some(NS_MODIFIER_MASK) }));
+        assert_eq!(classify_nsevent(22, 0, 0), Some(UserEventKind::Scroll));
+        assert_eq!(classify_nsevent(99, 0, 0), None);
+        // Every subscribed bit maps cleanly to a known event type.
+        for bit in [1u64, 3, 5, 10, 12, 22, 25] {
+            assert_ne!(GLOBAL_MONITOR_MASK & (1 << bit), 0, "missing bit {bit}");
+        }
+        assert_eq!(LOCAL_MONITOR_MASK, 1 << 10);
+    }
+
+    #[test]
+    fn resolves_window_under_pointer_when_nsevent_window_number_is_zero() {
+        assert_eq!(resolve_event_window(42, 99, 77), Some(42));
+        assert_eq!(resolve_event_window(0, 99, 77), Some(99));
+        assert_eq!(resolve_event_window(-1, 0, 77), Some(77));
+        assert_eq!(resolve_event_window(0, 0, 0), None);
+        assert_eq!(resolve_event_window(0, -5, -1), None);
+    }
+
+    #[test]
+    fn global_input_monitor_stays_off_until_explicitly_enabled() {
+        // Without MANUT_COMPUTER_GLOBAL_MONITOR=1, the unverified global monitor stays off so no user sees an
+        // unexpected Input Monitoring prompt before real-Mac verification (owner check 19) passes.
+        assert!(!global_monitor_enabled_from(None));
+        assert!(!global_monitor_enabled_from(Some("0")));
+        assert!(!global_monitor_enabled_from(Some("true")));
+        assert!(global_monitor_enabled_from(Some("1")));
+    }
+
+    #[test]
+    fn mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure() {
+        let src = include_str!("mac.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
+        let start = src.rfind("fn key(&self, pid: i32").unwrap();
+        let end = src[start..].find("fn release_held(&self)").unwrap();
+        let key_fn = &src[start..start + end];
+        assert!(key_fn.contains("CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG)"), "Mac::key must tag events");
+        assert!(key_fn.contains("UNCLEAR_GUIDANCE"), "key-up creation failure must report unclear outcome");
+        assert!(key_fn.contains("may still be held"), "key-up failure must warn key may remain held");
     }
 }

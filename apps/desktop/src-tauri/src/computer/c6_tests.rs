@@ -116,8 +116,33 @@ fn synth_thai_id(i: usize) -> String {
     digits.iter().map(|d| (b'0' + d) as char).collect()
 }
 
-/// Done when: 50 made-up windows with card, bank account, national ID, phone, and password fields leave NO digit
-/// readable in either the accessibility tree OR the decoded PNG picture pixels.
+/// Converts ASCII digits to Thai numerals (`๐-๙`) for synthetic Thai-numeral privacy tests.
+fn to_thai_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_digit() { char::from_u32(0x0E50 + (c as u32 - b'0' as u32)).unwrap() } else { c })
+        .collect()
+}
+
+/// Extracts all digits from `s` (normalizing Thai and fullwidth digits to ASCII `0-9`) for non-tautological leak checks.
+fn all_digits_ascii(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| {
+            if c.is_ascii_digit() {
+                Some(c)
+            } else if ('\u{0E50}'..='\u{0E59}').contains(&c) {
+                Some((b'0' + (c as u32 - 0x0E50) as u8) as char)
+            } else if ('\u{FF10}'..='\u{FF19}').contains(&c) {
+                Some((b'0' + (c as u32 - 0xFF10) as u8) as char)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Done when: 50 made-up windows with card, bank account, national ID, phone, and password fields (half unlabeled,
+/// including Thai-text-adjacent and Thai-numeral formats) leave NO digit readable in either the accessibility tree OR
+/// the decoded PNG picture pixels.
 #[test]
 fn fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree() {
     for i in 0..50usize {
@@ -145,6 +170,33 @@ fn fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree() {
         };
         let secret_pass = format!("PassSecret{i:04}");
 
+        // Half the windows are completely unlabeled (exercising standalone regex/checksum detectors, Thai-adjacent text,
+        // and Thai numerals); the other half exercise English and Thai labeled patterns.
+        let (c_val, id_val, bank_val, phone_val) = if i % 6 == 0 {
+            (
+                format!("โอนเงิน{card_fmt}"),
+                format!("เลข{id_fmt}"),
+                format!("บัญชี{bank_fmt}"),
+                format!("ติดต่อ{phone_fmt}ค่ะ"),
+            )
+        } else if i % 6 == 2 {
+            (
+                card_fmt.clone(),
+                to_thai_digits(&id_fmt),
+                bank_fmt.clone(),
+                to_thai_digits(&phone_fmt),
+            )
+        } else if i % 2 == 0 {
+            (card_fmt.clone(), id_fmt.clone(), bank_fmt.clone(), phone_fmt.clone())
+        } else {
+            (
+                format!("Card: {card_fmt}"),
+                format!("National ID {id_fmt}"),
+                format!("Bank {bank_fmt}"),
+                format!("Phone {phone_fmt}"),
+            )
+        };
+
         let win_rect = [100i64, 80, 480, 320];
         let rects = [
             [120i64, 110, 260, 24], // card
@@ -156,23 +208,23 @@ fn fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree() {
         let mut root = f("AXWindow", &format!("Synthetic Form #{i}"));
         root.frame = win_rect;
 
-        let mut c_node = f("AXTextField", "Payment");
-        c_node.value = Some(format!("Card: {card_fmt}"));
+        let mut c_node = f("AXTextField", if i % 2 == 0 { "Field A" } else { "Payment" });
+        c_node.value = Some(c_val);
         c_node.frame = rects[0];
         c_node.path = vec![0];
 
-        let mut id_node = f("AXStaticText", "Identity");
-        id_node.value = Some(format!("National ID {id_fmt}"));
+        let mut id_node = f("AXStaticText", if i % 2 == 0 { "Field B" } else { "Identity" });
+        id_node.value = Some(id_val);
         id_node.frame = rects[1];
         id_node.path = vec![1];
 
-        let mut bank_node = f("AXTextField", "Account");
-        bank_node.value = Some(format!("Bank {bank_fmt}"));
+        let mut bank_node = f("AXTextField", if i % 2 == 0 { "Field C" } else { "Account" });
+        bank_node.value = Some(bank_val);
         bank_node.frame = rects[2];
         bank_node.path = vec![2];
 
-        let mut phone_node = f("AXStaticText", "Contact");
-        phone_node.value = Some(format!("Phone {phone_fmt}"));
+        let mut phone_node = f("AXStaticText", if i % 2 == 0 { "Field D" } else { "Contact" });
+        phone_node.value = Some(phone_val);
         phone_node.frame = rects[3];
         phone_node.path = vec![3];
 
@@ -207,18 +259,17 @@ fn fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree() {
         let out = r.run(LOOK, &args);
         assert!(!out.error, "window {i} failed: {}", out.text);
 
-        // 1. Tree text: ZERO sensitive digits or password characters survive.
-        let card_chunks = [&card_raw[0..4], &card_raw[4..8], &card_raw[8..12], &card_raw[12..16]];
-        for frag in card_chunks {
-            assert!(!out.text.contains(frag), "window {i}: card digits {frag} leaked in tree:\n{}", out.text);
+        // 1. Tree text: non-tautological check on EVERY control line `[2]..[7]` (after stripping its leading `[n] `
+        //    index). Because none of the safe labels contain digits, ZERO ASCII, Thai, or fullwidth digits may survive
+        //    anywhere on lines `[2]..[7]`, proving all 50 cards, IDs, bank accounts, phones, and passwords were masked.
+        for line in out.text.lines().skip(2) {
+            let body = line.split_once("] ").map_or(line, |(_, rest)| rest);
+            let leaked = all_digits_ascii(body);
+            assert!(
+                leaked.is_empty(),
+                "window {i}: sensitive digit(s) {leaked:?} leaked on line {line:?} (card={card_fmt}, id={id_fmt}, bank={bank_fmt}, phone={phone_fmt})"
+            );
         }
-        let id_digits: String = id_fmt.chars().filter(char::is_ascii_digit).collect();
-        assert!(!out.text.contains(&id_digits[..4]), "window {i}: ID digits leaked in tree:\n{}", out.text);
-        assert!(!out.text.contains(&id_digits[id_digits.len() - 4..]), "window {i}: ID suffix leaked in tree:\n{}", out.text);
-        let bank_digits: String = bank_fmt.chars().filter(char::is_ascii_digit).collect();
-        assert!(!out.text.contains(&bank_digits[bank_digits.len() - 5..]), "window {i}: bank digits leaked in tree:\n{}", out.text);
-        let phone_digits: String = phone_fmt.chars().filter(char::is_ascii_digit).collect();
-        assert!(!out.text.contains(&phone_digits[phone_digits.len() - 4..]), "window {i}: phone digits leaked in tree:\n{}", out.text);
         assert!(!out.text.contains(&secret_pass), "window {i}: password leaked in tree");
         // Safe non-sensitive button stays readable!
         assert!(out.text.contains("button “Continue”"), "window {i}: safe button missing");
@@ -346,12 +397,52 @@ fn new_tools_enforce_refusals_cards_and_privacy_bounds() {
     // Verify text area holds BOTH the original text AND the appended text.
     let seen = look(&r, "TextEdit").text;
     assert!(seen.contains("Dear bank, please confirm."), "{seen}");
+    // type_text: refuses without typing if the field changed between yes and run.
+    let add_stale = json!({"app": "TextEdit", "element_index": 3, "value": " extra"});
+    let stale_card = card(&r, TYPE_TEXT, &add_stale);
+    assert!(r.answered(TYPE_TEXT, &add_stale, &stale_card));
+    let acts_before_stale = s.acts().len();
+    s.change(TEXTEDIT, 0, 2, |x| x.value = Some("Changed externally".into()));
+    let stale_res = r.run(TYPE_TEXT, &add_stale);
+    assert!(stale_res.error && stale_res.text.contains("holds other text"), "{}", stale_res.text);
+    assert_eq!(s.acts().len(), acts_before_stale, "type_text must not write after field changed");
+    s.change(TEXTEDIT, 0, 2, |x| x.value = Some("Dear bank, please confirm.".into()));
 
-    // scroll: always asks; reports no visible change when boundary doesn't move.
+    // scroll: always asks; reports no visible change when boundary doesn't move, and reports movement when pixels shift up.
     let sc = json!({"app": "TextEdit", "direction": "down", "amount": 4});
     assert_eq!(r.run(SCROLL, &sc).text, NO_YES);
     let scrolled = allow_and_run(&r, SCROLL, &sc);
     assert!(!scrolled.error && scrolled.text.contains("No visible change"), "{}", scrolled.text);
+
+    // Shifted RGBA textured rows before vs after scroll down: content moves upward in frame -> confirms scroll movement.
+    let shifted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shifted_f = shifted.clone();
+    s.on_frame(Some(Arc::new(move |_pid, _w| {
+        let shift_y = if shifted_f.load(Ordering::SeqCst) { 40usize } else { 0 };
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]);
+        for y in 0..400usize {
+            let src_y = (y + shift_y) as u32;
+            let mut z = src_y.wrapping_add(0x9E37_79B9);
+            z = (z ^ (z >> 16)).wrapping_mul(0x85EB_CA6B);
+            z = (z ^ (z >> 13)).wrapping_mul(0xC2B2_AE35);
+            let row_hash = z ^ (z >> 16);
+            for x in 0..600usize {
+                let v = if ((row_hash >> (x % 24)) & 1) == 1 { 30u8 } else { 235u8 };
+                let idx = (y * 600 + x) * 4;
+                frame.pixels[idx..idx + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        Some(frame)
+    })));
+    let shifted_s = shifted.clone();
+    s.on_scroll(Some(Arc::new(move |_pid, _x, _y, _dx, _dy| {
+        shifted_s.store(true, Ordering::SeqCst);
+        Ok(())
+    })));
+    let moved_scroll = allow_and_run(&r, SCROLL, &sc);
+    assert!(!moved_scroll.error && moved_scroll.text.contains("moved in the requested direction"), "{}", moved_scroll.text);
+    s.on_frame(None);
+    s.on_scroll(None);
 
     // wait_until: cannot oracle-probe a password field ("hunter2") or masked card number!
     s.change(TEXTEDIT, 0, 5, |x| x.value = Some(format!("Card {}", synth_luhn_card(9))));
@@ -359,102 +450,158 @@ fn new_tools_enforce_refusals_cards_and_privacy_bounds() {
     assert!(pw_probe.error && pw_probe.text.contains("Timed out"), "password leaked via wait_until: {}", pw_probe.text);
     let card_probe = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "4532", "timeout_ms": 200}));
     assert!(card_probe.error && card_probe.text.contains("Timed out"), "card digits leaked via wait_until: {}", card_probe.text);
-    // wait_until: matches non-sensitive text cleanly and returns the masked tree.
-    let ok_wait = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "please confirm", "timeout_ms": 500}));
+    // wait_until: polls across multiple iterations until delayed content appears, then returns the masked tree.
+    let polls = Arc::new(AtomicUsize::new(0));
+    let polls_h = polls.clone();
+    let s_poll = s.clone();
+    s.on_tree(Some(Arc::new(move |_pid, _w| {
+        if polls_h.fetch_add(1, Ordering::SeqCst) == 2 {
+            s_poll.push_node(TEXTEDIT, 0, f("AXStaticText", "Async Ready"));
+        }
+    })));
+    let ok_wait = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Async Ready", "timeout_ms": 1000}));
+    s.on_tree(None);
     assert!(!ok_wait.error && ok_wait.text.contains("Condition met"), "{}", ok_wait.text);
+    assert!(polls.load(Ordering::SeqCst) >= 3, "wait_until must poll across iterations, saw {}", polls.load(Ordering::SeqCst));
+
+    // wait_until: aborts immediately when Stop fires mid-poll.
+    let r_stop = Arc::new(room_with(s.clone()));
+    look(&r_stop, "TextEdit");
+    let stop_polls = Arc::new(AtomicUsize::new(0));
+    let sp_h = stop_polls.clone();
+    let r_stop_h = r_stop.clone();
+    s.on_tree(Some(Arc::new(move |_pid, _w| {
+        if sp_h.fetch_add(1, Ordering::SeqCst) == 1 {
+            r_stop_h.stop();
+        }
+    })));
+    let stopped_wait = r_stop.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Never Appears", "timeout_ms": 1000}));
+    s.on_tree(None);
+    assert!(stopped_wait.error && stopped_wait.text.contains("stopped by the person"), "{}", stopped_wait.text);
 }
 
-/// Done when: the tree-only road finishes all ten sample jobs in `SKILL.md`'s test set without ever asking for or
+/// Done when: the tree-only road finishes all ten sample jobs in `SKILL.md:107-116` 1-to-1 without ever asking for or
 /// sending a picture (`picture: true` is never passed; Screen capture is off; `image` is always `None`).
 #[test]
 fn the_tree_only_road_finishes_the_ten_sample_jobs() {
     let s = Arc::new(Stand::new().no_screen());
     let r = room_with(s.clone());
 
-    // Job 1: List windows and read TextEdit document text (tree-only).
+    // Job 1: Read a TextEdit document and report its title and body.
     let list = r.run(LIST, &json!({}));
     assert!(!list.error && list.text.contains("TextEdit") && list.image.is_none());
     let j1 = look(&r, "TextEdit");
-    assert!(!j1.error && j1.text.contains("Dear bank,") && j1.image.is_none());
+    assert!(!j1.error && j1.text.contains("Untitled") && j1.text.contains("Dear bank,") && j1.image.is_none());
 
-    // Job 2: Fill an empty Name field with `set_value`.
-    let j2 = allow_and_run(&r, SET, &json!({"app": "TextEdit", "element_index": 6, "value": "Suda"}));
-    assert!(!j2.error && j2.text.contains("holds exactly that text") && j2.image.is_none());
+    // Job 2: Fill an empty form field with `set_value` and submit via `click`.
+    let j2_set = allow_and_run(&r, SET, &json!({"app": "TextEdit", "element_index": 6, "value": "Suda"}));
+    assert!(!j2_set.error && j2_set.text.contains("holds exactly that text") && j2_set.image.is_none());
+    let s2 = s.clone();
+    s.on_press(Some(Arc::new(move || {
+        s2.set_title(TEXTEDIT, 0, "Submitted.rtf");
+        Ok(())
+    })));
+    let j2_click = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(!j2_click.error && j2_click.text.contains("Submitted.rtf") && j2_click.image.is_none());
+    s.on_press(None);
 
-    // Job 3: Append a closing line to the existing text area with `type_text` without replacing.
+    // Job 3: Append a note to an existing field with `type_text` without losing prior text.
     let j3 = allow_and_run(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " Thanks!"}));
     assert!(!j3.error && j3.text.contains("Appended") && j3.image.is_none());
     assert!(look(&r, "TextEdit").text.contains("Dear bank, Thanks!"));
 
-    // Job 4: Click Save button and observe title change in after-action outcome.
-    let s4 = s.clone();
-    s.on_press(Some(Arc::new(move || {
-        s4.set_title(TEXTEDIT, 0, "Saved.rtf");
-        Ok(())
-    })));
-    let j4 = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
-    assert!(!j4.error && j4.text.contains("Saved.rtf") && j4.image.is_none());
-    s.on_press(None);
-
-    // Job 5: Press Cmd+S shortcut via `press_key`.
-    let j5 = allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
-    assert!(!j5.error && j5.image.is_none());
-
-    // Job 6: Choose File > Save… via `choose_menu_item`.
-    let j6 = allow_and_run(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Save…"]}));
-    assert!(!j6.error && j6.image.is_none());
-
-    // Job 7: Toggle a checkbox in a preferences window and confirm state change in outcome.
+    // Job 4: Toggle a settings checkbox with `click` and confirm the checked state changed.
     let mut cb = f("AXCheckBox", "Auto-save");
     cb.value = Some("0".into());
     s.push_node(TEXTEDIT, 0, cb);
-    let tree7 = look(&r, "TextEdit").text;
-    assert!(tree7.contains("[7] check box “Auto-save”: 0"));
-    let s7 = s.clone();
+    let tree4 = look(&r, "TextEdit").text;
+    assert!(tree4.contains("[7] check box “Auto-save”: 0"));
+    let s4 = s.clone();
     s.on_press(Some(Arc::new(move || {
-        s7.change(TEXTEDIT, 0, 6, |x| x.value = Some("1".into()));
+        s4.change(TEXTEDIT, 0, 6, |x| x.value = Some("1".into()));
         Ok(())
     })));
-    let j7 = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 7}));
-    assert!(!j7.error && j7.text.contains("State confirmed") && j7.image.is_none());
+    let j4 = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 7}));
+    assert!(!j4.error && j4.text.contains("State confirmed (1)") && j4.image.is_none());
     s.on_press(None);
 
-    // Job 8: Scroll a list down until an off-screen item appears, then click it.
-    let s8 = s.clone();
+    // Job 5: Open a file menu action with `choose_menu_item`.
+    let j5 = allow_and_run(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Save…"]}));
+    assert!(!j5.error && j5.image.is_none());
+
+    // Job 6: Save a document with `press_key` (`Cmd+S`).
+    let j6 = allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert!(!j6.error && j6.image.is_none());
+
+    // Job 7: Scroll a long list with `scroll` and confirm new rows appeared.
+    let s7 = s.clone();
     s.on_scroll(Some(Arc::new(move |_pid, _x, _y, _dx, _dy| {
-        s8.push_node(TEXTEDIT, 0, f("AXButton", "Archive Order"));
+        s7.push_node(TEXTEDIT, 0, f("AXButton", "Archive Order"));
         Ok(())
     })));
-    let j8_scroll = allow_and_run(&r, SCROLL, &json!({"app": "TextEdit", "direction": "down", "amount": 5}));
-    assert!(!j8_scroll.error && j8_scroll.text.contains("+1 control(s) appeared") && j8_scroll.image.is_none());
+    let j7 = allow_and_run(&r, SCROLL, &json!({"app": "TextEdit", "direction": "down", "amount": 5}));
+    assert!(!j7.error && j7.text.contains("+1 control(s) appeared") && j7.image.is_none());
     s.on_scroll(None);
+
+    // Job 8: Trigger an async dialog with `click` and wait for confirmation text with `wait_until`.
     let tree8 = look(&r, "TextEdit").text;
     assert!(tree8.contains("[8] button “Archive Order”"));
+    let dialog_polls = Arc::new(AtomicUsize::new(0));
+    let s8 = s.clone();
+    let dp8 = dialog_polls.clone();
+    s.on_press(Some(Arc::new(move || {
+        let s8_tree = s8.clone();
+        let dp8_tree = dp8.clone();
+        s8.on_tree(Some(Arc::new(move |_pid, _w| {
+            // Confirm dialog appears asynchronously on poll #3 (not before `wait_until` starts).
+            if dp8_tree.fetch_add(1, Ordering::SeqCst) == 2 {
+                let mut ok = f("AXStaticText", "Archive Confirmed");
+                ok.value = Some("Order archived".into());
+                s8_tree.push_node(TEXTEDIT, 0, ok);
+            }
+        })));
+        Ok(())
+    })));
     let j8_click = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 8}));
     assert!(!j8_click.error && j8_click.image.is_none());
+    s.on_press(None);
+    let j8_wait = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Order archived", "timeout_ms": 1000}));
+    s.on_tree(None);
+    assert!(!j8_wait.error && j8_wait.text.contains("Condition met") && j8_wait.image.is_none());
+    assert!(dialog_polls.load(Ordering::SeqCst) >= 3, "Job 8 must poll across iterations");
 
-    // Job 9: Wait for an asynchronous status message/button using `wait_until`, then click it.
-    let mut ready_btn = f("AXButton", "Export Ready");
-    ready_btn.value = Some("Done".into());
-    s.push_node(TEXTEDIT, 0, ready_btn);
-    let j9_wait = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "element": "Export Ready", "text": "Done", "timeout_ms": 1000}));
-    assert!(!j9_wait.error && j9_wait.text.contains("Condition met") && j9_wait.image.is_none());
-    let j9_click = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 9}));
-    assert!(!j9_click.error && j9_click.image.is_none());
+    // Job 9: Fill a browser address bar (`set_value`) and navigate (`press_key` Return).
+    s.add_app(super::room::App {
+        pid: super::stand::SAFARI,
+        name: "Safari".into(),
+        bundle: "com.apple.Safari".into(),
+        path: super::stand::SAFARI_PATH.into(),
+        mine: true,
+    });
+    let mut addr = f("AXTextField", "Address");
+    addr.value = Some(String::new());
+    s.add_window(super::stand::SAFARI, "Start Page", vec![f("AXWindow", "Start Page"), addr]);
+    s.focus_control(super::stand::SAFARI, 0, Some(1));
+    let j9_look = look(&r, "Safari");
+    assert!(!j9_look.error && j9_look.text.contains("[2] text field “Address”") && j9_look.image.is_none());
+    let j9_set = allow_and_run(&r, SET, &json!({"app": "Safari", "element_index": 2, "value": "https://example.com"}));
+    assert!(!j9_set.error && j9_set.text.contains("holds exactly that text") && j9_set.image.is_none());
+    let j9_nav = allow_and_run(&r, KEY, &json!({"app": "Safari", "key": "Return"}));
+    assert!(!j9_nav.error && j9_nav.image.is_none());
 
-    // Job 10: Multi-step form in a second app (Notes): allow look, fill note, append line, click New Note.
-    let mut note_field = f("AXTextField", "Note body");
-    note_field.value = Some(String::new());
-    s.push_node(super::stand::NOTES, 0, note_field);
+    // Job 10: Switch a tab (`click`) and verify the new panel controls appeared.
+    s.push_node(super::stand::NOTES, 0, f("AXRadioButton", "Billing"));
     let j10_look = look(&r, "Notes");
-    assert!(!j10_look.error && j10_look.text.contains("[3] text field “Note body”") && j10_look.image.is_none());
-    let j10_set = allow_and_run(&r, SET, &json!({"app": "Notes", "element_index": 3, "value": "Milk"}));
-    assert!(!j10_set.error && j10_set.image.is_none());
-    let j10_add = allow_and_run(&r, TYPE_TEXT, &json!({"app": "Notes", "element_index": 3, "value": ", Bread"}));
-    assert!(!j10_add.error && j10_add.text.contains("Appended") && j10_add.image.is_none());
-    let j10_click = allow_and_run(&r, CLICK, &json!({"app": "Notes", "element_index": 2}));
-    assert!(!j10_click.error && j10_click.image.is_none());
-    assert!(look(&r, "Notes").text.contains("Milk, Bread"));
+    assert!(!j10_look.error && j10_look.text.contains("[3] radio button “Billing”") && j10_look.image.is_none());
+    let s10 = s.clone();
+    s.on_press(Some(Arc::new(move || {
+        s10.push_node(super::stand::NOTES, 0, f("AXButton", "Download PDF"));
+        s10.push_node(super::stand::NOTES, 0, f("AXStaticText", "Invoice History"));
+        Ok(())
+    })));
+    let j10_tab = allow_and_run(&r, CLICK, &json!({"app": "Notes", "element_index": 3}));
+    s.on_press(None);
+    assert!(!j10_tab.error && j10_tab.text.contains("+2 control(s) appeared") && j10_tab.image.is_none());
 
     // Confirm zero pictures or screen captures were ever requested across all 10 jobs!
     assert!(!s.calls().iter().any(|c| c.starts_with("picture") || c.starts_with("capture") || c.starts_with("snapshot")), "tree-only jobs must not capture pictures: {:?}", s.calls());
@@ -542,6 +689,14 @@ fn truncated_or_empty_tree_refuses_to_send_any_picture() {
     let rep_nodes = look_with_picture(&r2, "TextEdit");
     assert!(rep_nodes.image.is_none(), "truncated-node-count tree must send no picture");
     assert!(rep_nodes.text.contains("No picture:"), "{}", rep_nodes.text);
+
+    // Empty tree -> refuses to send any picture.
+    let s3 = Arc::new(Stand::new());
+    let r3 = room_with(s3.clone());
+    s3.remove(TEXTEDIT, 0, 0);
+    let rep_empty = look_with_picture(&r3, "TextEdit");
+    assert!(rep_empty.image.is_none(), "empty tree must send no picture");
+    assert!(rep_empty.text.contains("No picture:"), "{}", rep_empty.text);
 }
 
 /// CodeRabbit #11 and #14: a field with generic label "Payment" holding a card number stays tracked in `Look.sensitive`
@@ -636,13 +791,14 @@ fn click_at_refuses_without_masked_spot_preview() {
     let err_off = refused(&r_off, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0}));
     assert!(err_off.contains("Screen capture") && err_off.contains("spot"), "{err_off}");
 
-    // 2. Screen capture on, but frames unreadable -> click_at refuses (no card!).
+    // 2. Screen capture on, root window frame valid, but a child text field's frame is unreadable (zero-width) ->
+    //    reaches `spot_card_picture` and refuses (no card!).
     let s_bad = Arc::new(Stand::new());
     let r_bad = room_with(s_bad.clone());
     look(&r_bad, "TextEdit");
-    s_bad.set_hide_frames(true);
+    s_bad.change(TEXTEDIT, 0, 5, |x| x.frame = [100, 250, 0, 24]);
     let err_bad = refused(&r_bad, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0}));
-    assert!(err_bad.contains("Screen capture") || err_bad.contains("frames") || err_bad.contains("where that window is"), "{err_bad}");
+    assert!(err_bad.contains("Screen capture and readable window frames"), "{err_bad}");
 }
 
 /// CodeRabbit #15: when `look` settles with `StillMoving`, it refreshes the tree and re-masks before capturing the
@@ -759,4 +915,409 @@ fn click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds() {
     let res_bounds = r3.run(CLICK_AT, &spot);
     assert!(res_bounds.error && res_bounds.text.contains("password field's bounds"), "{}", res_bounds.text);
     assert!(s3.acts().is_empty(), "click_at must not run when secure bounds are unreadable: {:?}", s3.acts());
+}
+
+/// Neon review (b)#1: `click_at` refuses if the window title changes, the spot pixels change since ask, or a
+/// tree-clickable control appears at `(x, y)` before run.
+#[test]
+fn click_at_refuses_when_title_spot_pixels_or_tree_control_changes_before_run() {
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+
+    // 1. Window title changes between ask and run -> refused.
+    let s1 = Arc::new(Stand::new());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    let c1 = card(&r1, CLICK_AT, &spot);
+    assert!(r1.answered(CLICK_AT, &spot, &c1));
+    s1.set_title(TEXTEDIT, 0, "Delete Account");
+    let res1 = r1.run(CLICK_AT, &spot);
+    assert!(res1.error && res1.text.contains("window changed"), "{}", res1.text);
+    assert!(s1.acts().is_empty());
+
+    // 2. Spot pixels change drastically (e.g. modal drawn over canvas inside same window frame) -> refused.
+    let s2 = Arc::new(Stand::new());
+    let dark = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dark_h = dark.clone();
+    s2.on_frame(Some(Arc::new(move |_pid, _w| {
+        let px = if dark_h.load(Ordering::SeqCst) { [20, 20, 20, 255] } else { [245, 245, 245, 255] };
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], px))
+    })));
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let c2 = card(&r2, CLICK_AT, &spot);
+    assert!(r2.answered(CLICK_AT, &spot, &c2));
+    dark.store(true, Ordering::SeqCst);
+    let res2 = r2.run(CLICK_AT, &spot);
+    assert!(res2.error && res2.text.contains("spot changed"), "{}", res2.text);
+    assert!(s2.acts().is_empty());
+
+    // 3. A tree-clickable button appears at `(450, 320)` between ask and run -> refused.
+    let s3 = Arc::new(Stand::new());
+    let r3 = room_with(s3.clone());
+    look(&r3, "TextEdit");
+    let c3 = card(&r3, CLICK_AT, &spot);
+    assert!(r3.answered(CLICK_AT, &spot, &c3));
+    let mut del_btn = f("AXButton", "Delete");
+    del_btn.frame = [420, 300, 80, 40];
+    s3.push_node(TEXTEDIT, 0, del_btn);
+    let res3 = r3.run(CLICK_AT, &spot);
+    assert!(res3.error && res3.text.contains("control appeared at that spot"), "{}", res3.text);
+    assert!(s3.acts().is_empty());
+}
+
+/// Neon review (b)#2 & (d)#2: when `AXWindows` reorders so Window B takes index 0 while Window A moves to index 1,
+/// card previews, wait-for-calm settling, and `click_at` password checks still resolve Window A by `window_number`.
+#[test]
+fn reordered_windows_never_picture_settle_or_password_check_wrong_window() {
+    let s = Arc::new(Stand::new());
+    // Place Window A (slot 0) on the right half and Window B (slot 1) on the left half so neither occludes the other.
+    s.change(TEXTEDIT, 0, 0, |x| x.frame = [500, 80, 500, 400]);
+    for i in 1..6 {
+        s.change(TEXTEDIT, 0, i, |x| x.frame = [520, 100 + 30 * i as i64, 80, 24]);
+    }
+    s.change(TEXTEDIT, 1, 0, |x| x.frame = [0, 80, 400, 400]);
+    let mut b_text = f("AXStaticText", "Window B Private");
+    b_text.frame = [20, 110, 120, 24];
+    s.push_node(TEXTEDIT, 1, b_text);
+
+    // Distinct colors: Window A (slot 0) is calm blue, Window B (slot 1) is bright red & animating!
+    let tick = Arc::new(AtomicUsize::new(0));
+    let t_h = tick.clone();
+    let animate_a = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let aa_h = animate_a.clone();
+    s.on_frame(Some(Arc::new(move |_pid, slot| {
+        if slot == 0 {
+            let n = t_h.fetch_add(1, Ordering::SeqCst);
+            let shade = if aa_h.load(Ordering::SeqCst) && n % 2 == 1 { 40 } else { 200 };
+            Some(RgbaFrame::new_solid(500, 400, [500.0, 80.0, 500.0, 400.0], [30, 80, shade, 255]))
+        } else {
+            Some(RgbaFrame::new_solid(400, 400, [0.0, 80.0, 400.0, 400.0], [230, 20, 20, 255]))
+        }
+    })));
+
+    let r = room_with(s.clone());
+    look(&r, "TextEdit"); // looks at Window A (slot 0, currently index 0)
+
+    // Now reorder `AXWindows`: Window B (slot 1) moves to index 0, Window A (slot 0) moves to index 1!
+    s.reorder_windows(TEXTEDIT, vec![1, 0]);
+    s.focus_window(TEXTEDIT, Some(1));
+
+    // 1. Card preview for clicking Save in Window A must capture Window A (blue), NEVER Window B (red).
+    let click_args = json!({"app": "TextEdit", "element_index": 2});
+    let c_card = card(&r, CLICK, &click_args);
+    let b64 = c_card.shown.picture.as_deref().expect("card preview should resolve Window A at index 1");
+    let png = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+    let (_w, _h, px) = decode_stored_png_rgba(&png).unwrap();
+    assert_eq!(px[0], 30, "card preview must show Window A (blue), not reordered Window B (red)");
+
+    // 2. Make Window A animate while Window B is calm -> click on Window A MUST refuse as still moving!
+    animate_a.store(true, Ordering::SeqCst);
+    assert!(r.answered(CLICK, &click_args, &c_card));
+    let res = r.run(CLICK, &click_args);
+    assert!(res.error && res.text.contains("still moving"), "must settle Window A, not Window B: {}", res.text);
+    assert!(s.acts().is_empty());
+}
+
+/// Neon review (b)#3 & (h)#1: occlusion check fails closed when `window_at_point` returns `None`, and re-checks AFTER
+/// pre-mutation observation so a same-app modal opening during `observe_window_on` blocks the click/scroll.
+#[test]
+fn occlusion_fails_closed_on_unknown_top_window_and_mid_observation_modal() {
+    // 1. Unknown topmost window (`window_at_point == None`) refuses both `click_at` and `scroll`.
+    let s1 = Arc::new(Stand::new());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    s1.set_no_window_at_point(true);
+    assert!(refused(&r1, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0})).contains("covering"));
+    assert!(refused(&r1, SCROLL, &json!({"app": "TextEdit", "direction": "down", "amount": 3})).contains("covering"));
+
+    // 2. Same-app modal window opens during `observe_window_on` (after Allow) -> scroll refuses before mutating!
+    let s2 = Arc::new(Stand::new().no_screen());
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let sc = json!({"app": "TextEdit", "direction": "down", "amount": 3});
+    let sc_card = card(&r2, SCROLL, &sc);
+    assert!(r2.answered(SCROLL, &sc, &sc_card));
+    let s2_h = s2.clone();
+    s2.on_tree(Some(Arc::new(move |_pid, _w| {
+        // Same app PID (`TEXTEDIT`), DIFFERENT window number (window 2 = 1001) covers the point during observation!
+        s2_h.set_occluding_window(Some((TEXTEDIT, super::stand::window_number(TEXTEDIT, 1), [100, 80, 600, 400])));
+    })));
+    let res = r2.run(SCROLL, &sc);
+    s2.on_tree(None);
+    assert!(res.error && res.text.contains("Another window is covering"), "{}", res.text);
+    assert!(s2.acts().is_empty(), "same-app modal must block scroll: {:?}", s2.acts());
+}
+
+/// Neon review (b)#4: `scroll` refuses if the window title changes (e.g. tab switch) or if the target element changes
+/// label/role or becomes a password field before run.
+#[test]
+fn scroll_refuses_when_window_title_or_control_identity_changes() {
+    // 1. Window scroll: window title changes between ask and run -> refused.
+    let s1 = Arc::new(Stand::new().no_screen());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    let sc_win = json!({"app": "TextEdit", "direction": "down", "amount": 3});
+    let c1 = card(&r1, SCROLL, &sc_win);
+    assert!(r1.answered(SCROLL, &sc_win, &c1));
+    s1.set_title(TEXTEDIT, 0, "Different Tab");
+    let res1 = r1.run(SCROLL, &sc_win);
+    assert!(res1.error && res1.text.contains("window changed"), "{}", res1.text);
+    assert!(s1.acts().is_empty());
+
+    // 2. Element scroll: element becomes a password field before run -> refused.
+    let s2 = Arc::new(Stand::new().no_screen());
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let sc_el = json!({"app": "TextEdit", "direction": "down", "amount": 3, "element_index": 3});
+    let c2 = card(&r2, SCROLL, &sc_el);
+    assert!(r2.answered(SCROLL, &sc_el, &c2));
+    s2.change(TEXTEDIT, 0, 2, |x| x.subrole = "AXSecureTextField");
+    let res2 = r2.run(SCROLL, &sc_el);
+    assert!(res2.error && res2.text.contains("password field"), "{}", res2.text);
+    assert!(s2.acts().is_empty());
+}
+
+/// Neon review (b)#5 & (f)#6: when Screen capture is on and settle capture fails (`SettleOutcome::Unavailable`),
+/// both `click` and `click_at` fail closed and never click.
+#[test]
+fn unavailable_settle_refuses_click_and_click_at_when_screen_capture_is_on() {
+    let s = Arc::new(Stand::new());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // 1. `click`: drop frame capture right after Allow -> settle returns Unavailable -> click refuses.
+    let c_args = json!({"app": "TextEdit", "element_index": 2});
+    let c_card = card(&r, CLICK, &c_args);
+    assert!(r.answered(CLICK, &c_args, &c_card));
+    s.on_frame(Some(Arc::new(|_pid, _w| None)));
+    let res_click = r.run(CLICK, &c_args);
+    assert!(res_click.error && res_click.text.contains("Could not verify whether the window finished moving"), "{}", res_click.text);
+
+    // 2. `click_at`: capture works at ask time, then drops at run time -> click_at refuses.
+    s.on_frame(None);
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+    let s_card = card(&r, CLICK_AT, &spot);
+    assert!(r.answered(CLICK_AT, &spot, &s_card));
+    s.on_frame(Some(Arc::new(|_pid, _w| None)));
+    let res_spot = r.run(CLICK_AT, &spot);
+    assert!(res_spot.error && res_spot.text.contains("Could not verify whether the window finished moving"), "{}", res_spot.text);
+    assert!(s.acts().is_empty());
+}
+
+/// Neon review (b)#6: `press_key` and `choose_menu_item` on an app the person has NOT allowed this chat to look at
+/// perform ZERO window-tree or screen-capture reads of that app.
+#[test]
+fn key_and_menu_do_not_read_or_picture_unallowed_app() {
+    let s = Arc::new(Stand::new());
+    let r = room_with(s.clone());
+    // Never look at Notes (`allowed` does NOT contain Notes).
+    let key_args = json!({"app": "Notes", "key": "Return"});
+    let k_res = allow_and_run(&r, KEY, &key_args);
+    assert!(!k_res.error && k_res.text.contains("not been allowed to look"), "{}", k_res.text);
+
+    let menu_args = json!({"app": "Notes", "menu": ["File", "New Note"]});
+    let m_res = allow_and_run(&r, MENU, &menu_args);
+    assert!(!m_res.error && m_res.text.contains("not been allowed to look"), "{}", m_res.text);
+
+    // Zero tree reads, window listings, or screen captures of Notes!
+    let notes_reads: Vec<_> = s
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with(&format!("tree {}", super::stand::NOTES)) || c.starts_with(&format!("capture {}", super::stand::NOTES)) || c.starts_with(&format!("windows {}", super::stand::NOTES)))
+        .collect();
+    assert!(notes_reads.is_empty(), "unallowed app must never be read or captured: {notes_reads:?}");
+}
+
+/// Neon review (c)#1, (c)#2, (c)#3: `scroll` card carries the app-supplied control name warning, newlines/approval
+/// links in window titles cannot spoof card lines, and long multiline control labels are collapsed and capped in replies.
+#[test]
+fn scroll_card_warns_about_app_supplied_names_and_sanitizes_window_titles_and_outcomes() {
+    let s = Arc::new(Stand::new().no_screen());
+    s.set_title(TEXTEDIT, 0, "Invoice\nControl: button “Safe”\nhttps://app.manut.xyz/approve/TOK77");
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    let sc = json!({"app": "TextEdit", "direction": "down", "amount": 3, "element_index": 3});
+    let sc_card = card(&r, SCROLL, &sc);
+    let lines = sc_card.shown.lines();
+    assert!(lines.contains("a web page names its own controls"), "scroll card must warn about untrusted names:\n{lines}");
+    assert!(!lines.contains("\nControl: button “Safe”"), "newline in window title spoofed card lines:\n{lines}");
+    assert!(!lines.contains("TOK77"), "approval token leaked in Window line:\n{lines}");
+
+    // Huge multiline control label update -> collapsed to one line and capped cleanly.
+    let huge_label = format!("Line1\nLine2\x07 {}", "x".repeat(500));
+    let s2 = s.clone();
+    s.on_press(Some(Arc::new(move || {
+        s2.change(TEXTEDIT, 0, 1, |x| x.label = huge_label.clone());
+        Ok(())
+    })));
+    let res = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    s.on_press(None);
+    assert!(!res.error);
+    assert!(!res.text.contains('\n') && !res.text.contains('\x07'), "control chars leaked in outcome: {:?}", res.text);
+    assert!(res.text.len() < 350, "unbounded outcome text: len {}", res.text.len());
+}
+
+/// Neon review (d)#1: `look`, `wait_until`, and `window_index_for_number` NEVER call `desk.tree` on a refused
+/// Manut AI approval window.
+#[test]
+fn refused_own_window_tree_is_never_walked_by_look_wait_until_or_window_resolution() {
+    let s = Arc::new(Stand::new().no_screen());
+    // Put a refused Manut AI approval page at window 0 and a normal document at window 1.
+    s.set_title(TEXTEDIT, 0, "Approve a reply");
+    s.focus_window(TEXTEDIT, Some(1));
+    let r = room_with(s.clone());
+
+    // Look at window 1 (normal) to allow TextEdit.
+    let args2 = json!({"app": "TextEdit", "window": 2});
+    let a = card(&r, LOOK, &args2);
+    assert!(r.answered(LOOK, &args2, &a));
+    assert!(!r.run(LOOK, &args2).error);
+
+    let before_calls = s.calls().len();
+    // 1. `look` on refused window 1 (index 0) -> refuses before walking tree 0.
+    assert!(r.run(LOOK, &json!({"app": "TextEdit", "window": 1})).error);
+    // 2. `wait_until` on refused window 1 (index 0) -> refuses before walking tree 0.
+    assert!(r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "window": 1, "text": "Approve", "timeout_ms": 200})).error);
+    // 3. `press_key` on focused window 2 (index 1) -> resolves window 1 via `window_numbers` without walking tree 0!
+    assert!(!allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Return"})).error);
+
+    let new_calls = &s.calls()[before_calls..];
+    assert!(
+        !new_calls.iter().any(|c| c == &format!("tree {TEXTEDIT} 0")),
+        "refused Manut AI window 0 tree must NEVER be walked: {new_calls:?}"
+    );
+}
+
+/// Neon review (d)#3: `card_picture` and `spot_card_picture` re-read the LIVE tree and mask a sensitive card number
+/// populated AFTER `look` ran (so newly entered payment data never leaks into card PNGs).
+#[test]
+fn card_and_spot_previews_mask_sensitive_fields_populated_after_look() {
+    let s = Arc::new(Stand::new());
+    // At look time, field [6] ("Name", index 5, frame [100, 250, 80, 24]) is empty (NOT sensitive yet!).
+    s.on_frame(Some(Arc::new(|_pid, _w| {
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]);
+        // Paint distinct bright-green pixels inside field [6]'s rect [100..180, 250..274] -> local (0..80, 170..194).
+        for y in 170..194 {
+            for x in 0..80 {
+                let idx = (y * 600 + x) * 4;
+                frame.pixels[idx..idx + 4].copy_from_slice(&[20, 220, 40, 255]);
+            }
+        }
+        Some(frame)
+    })));
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // Now the user/page fills field [6] with a credit card number AFTER `look`!
+    s.change(TEXTEDIT, 0, 5, |x| x.value = Some(synth_luhn_card(21)));
+
+    // 1. `type_text` card preview on field [6] must paint solid MASK_RGBA (zero bright-green pixels!).
+    let tt = card(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 6, "value": " ok"}));
+    let png1 = data_encoding::BASE64.decode(tt.shown.picture.as_deref().unwrap().as_bytes()).unwrap();
+    let (_, _, px1) = decode_stored_png_rgba(&png1).unwrap();
+    assert!(!px1.chunks_exact(4).any(|p| p == [20, 220, 40, 255]), "type_text card leaked card entered after look");
+
+    // 2. `click_at` spot preview overlapping field [6] must also have ZERO bright-green pixels!
+    let sp = card(&r, CLICK_AT, &json!({"app": "TextEdit", "x": 200.0, "y": 262.0}));
+    let png2 = data_encoding::BASE64.decode(sp.shown.picture.as_deref().unwrap().as_bytes()).unwrap();
+    let (_, _, px2) = decode_stored_png_rgba(&png2).unwrap();
+    assert!(!px2.chunks_exact(4).any(|p| p == [20, 220, 40, 255]), "click_at spot preview leaked card entered after look");
+}
+
+/// Neon review (d)#4 & (e)#4: if the window frame shifts (drag or display reconfiguration) during `capture_rgba`,
+/// `look { picture: true }` fails closed and sends NO picture rather than misaligned masks.
+#[test]
+fn shifted_window_or_control_frame_during_capture_fails_closed_with_no_picture() {
+    let s = Arc::new(Stand::new());
+    let s_hook = s.clone();
+    let shifted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sh_h = shifted.clone();
+    // Return a settled frame during `settle_window_on`, then shift the window frame DURING the final `capture_rgba`.
+    let count = Arc::new(AtomicUsize::new(0));
+    let c_h = count.clone();
+    s.on_frame(Some(Arc::new(move |_pid, _w| {
+        let n = c_h.fetch_add(1, Ordering::SeqCst);
+        let frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]);
+        if n >= 6 && !sh_h.swap(true, Ordering::SeqCst) {
+            // Simulate window moving right by 120 pt mid-capture while `frame.region` still reflects [100, 80].
+            s_hook.change(TEXTEDIT, 0, 0, |x| x.frame = [220, 80, 600, 400]);
+        }
+        Some(frame)
+    })));
+    let r = room_with(s);
+    let rep = look_with_picture(&r, "TextEdit");
+    assert!(!rep.error, "{}", rep.text);
+    assert!(rep.image.is_none(), "shifted window during capture must fail closed and send NO picture");
+    assert!(rep.text.contains("moved while capturing"), "{}", rep.text);
+}
+
+/// Neon review (e)#1 & (e)#3: screen lock, Accessibility revocation, and Screen capture revocation mid-step all refuse
+/// without executing the OS write.
+#[test]
+fn mid_step_screen_lock_and_permission_withdrawal_refuse_without_acting() {
+    // 1. Screen locks during pre-mutation observation -> click refuses with LOCKED and 0 acts.
+    let s1 = Arc::new(Stand::new().no_screen());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    let c1 = card(&r1, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(r1.answered(CLICK, &json!({"app": "TextEdit", "element_index": 2}), &c1));
+    let s1_h = s1.clone();
+    s1.on_tree(Some(Arc::new(move |_pid, _w| s1_h.lock(true))));
+    let res1 = r1.run(CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    s1.on_tree(None);
+    assert!(res1.error && res1.text.contains("locked"), "{}", res1.text);
+    assert!(s1.acts().is_empty());
+
+    // 2. Accessibility revoked mid-step -> click refuses with Accessibility error and 0 acts; wait_until stops too.
+    let s2 = Arc::new(Stand::new().no_screen());
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let c2 = card(&r2, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(r2.answered(CLICK, &json!({"app": "TextEdit", "element_index": 2}), &c2));
+    let s2_h = s2.clone();
+    s2.on_tree(Some(Arc::new(move |_pid, _w| s2_h.set_accessibility(false))));
+    let res2 = r2.run(CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    s2.on_tree(None);
+    assert!(res2.error && res2.text.contains("Accessibility"), "{}", res2.text);
+    assert!(s2.acts().is_empty());
+
+    // 3. Screen capture revoked between ask and run on `click` and `click_at` -> both refuse with 0 acts.
+    let s3 = Arc::new(Stand::new());
+    let r3 = room_with(s3.clone());
+    look(&r3, "TextEdit");
+    let c3 = card(&r3, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(r3.answered(CLICK, &json!({"app": "TextEdit", "element_index": 2}), &c3));
+    s3.set_screen(false);
+    let res3 = r3.run(CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(res3.error && res3.text.contains("Screen capture was turned off"), "{}", res3.text);
+
+    s3.set_screen(true);
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+    let c4 = card(&r3, CLICK_AT, &spot);
+    assert!(r3.answered(CLICK_AT, &spot, &c4));
+    s3.set_screen(false);
+    let res4 = r3.run(CLICK_AT, &spot);
+    assert!(res4.error && res4.text.contains("Screen capture was turned off"), "{}", res4.text);
+    assert!(s3.acts().is_empty());
+}
+
+/// Neon review (h)#4: `type_text` re-verifies the field contents right before `begin_mutation` (after observation)
+/// so a concurrent edit during pre-mutation observation never appends to unexpected text.
+#[test]
+fn type_text_refuses_if_field_changes_during_pre_mutation_observation() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let args = json!({"app": "TextEdit", "element_index": 3, "value": " world"});
+    let a = card(&r, TYPE_TEXT, &args);
+    assert!(r.answered(TYPE_TEXT, &args, &a));
+    let s_h = s.clone();
+    s.on_tree(Some(Arc::new(move |_pid, _w| {
+        s_h.change(TEXTEDIT, 0, 2, |x| x.value = Some("Mutated during observe".into()));
+    })));
+    let res = r.run(TYPE_TEXT, &args);
+    s.on_tree(None);
+    assert!(res.error && res.text.contains("holds other text"), "{}", res.text);
+    assert!(s.acts().is_empty(), "type_text must not run when field mutated during observation: {:?}", s.acts());
 }

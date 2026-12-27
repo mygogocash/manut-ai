@@ -328,6 +328,9 @@ struct ControlState {
     /// One-shot redirect latch: set on Redirect, consumed on the agent's next call (or cleared on turn end) so the
     /// agent can act again after reading the new message within the same turn or the next turn.
     redirect_notice: bool,
+    /// Whether the most recent `stop_or_pause_gen` bump came from take over (`true`) rather than Stop (`false`).
+    #[cfg(any(target_os = "macos", test))]
+    last_abort_was_pause: bool,
     active_action: bool,
     active_reads: usize,
     /// Number of abandoned OS desk worker threads still finishing after Stop or take over. Kept at 0 before any new
@@ -346,6 +349,8 @@ impl Default for ControlState {
             phase: Phase::Idle,
             needs_look: false,
             redirect_notice: false,
+            #[cfg(any(target_os = "macos", test))]
+            last_abort_was_pause: false,
             active_action: false,
             active_reads: 0,
             abandoned: 0,
@@ -366,19 +371,20 @@ pub type JobObserver = Arc<dyn Fn(Option<ComputerJob>) + Send + Sync>;
 /// can never leak.
 pub struct ActionTicket {
     pub run: u64,
+    stop_gen: u64,
     control: Option<Arc<Control>>,
 }
 
 impl std::fmt::Debug for ActionTicket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ActionTicket").field("run", &self.run).finish()
+        f.debug_struct("ActionTicket").field("run", &self.run).field("stop_gen", &self.stop_gen).finish()
     }
 }
 
 impl ActionTicket {
-    fn consume(&mut self) -> u64 {
+    fn consume(&mut self) -> (u64, u64) {
         self.control = None;
-        self.run
+        (self.run, self.stop_gen)
     }
 }
 
@@ -395,17 +401,24 @@ impl Drop for ActionTicket {
 pub struct MutationGate {
     ctrl: Arc<Control>,
     ticket_run: u64,
+    ticket_stop_gen: u64,
     abandoned: Arc<AtomicBool>,
     mutating: Arc<AtomicBool>,
 }
 
 impl MutationGate {
-    /// True once Stop or take over has woken the caller (used by pre-mutation settle loops to abort at once).
+    /// True once Stop or take over has fired since this ticket was issued (even if a quick `begin_turn` or `redirect`
+    /// later changed `phase`). Used by pre-mutation settle loops to abort at once.
     pub fn is_aborted(&self) -> bool {
-        if self.abandoned.load(Ordering::SeqCst) {
+        if self.abandoned.load(Ordering::SeqCst)
+            || self.ctrl.stop_or_pause_gen.load(Ordering::SeqCst) != self.ticket_stop_gen
+        {
             return true;
         }
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.needs_look {
+            return true;
+        }
         match st.phase {
             Phase::Stopped => true,
             #[cfg(any(target_os = "macos", test))]
@@ -417,25 +430,27 @@ impl MutationGate {
     /// Message explaining why [`Self::is_aborted`] returned true.
     pub fn abort_reason(&self) -> String {
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.ctrl.stop_or_pause_gen.load(Ordering::SeqCst) != self.ticket_stop_gen {
+            return self.ctrl.abort_msg_locked(&st, false).into();
+        }
         match st.phase {
             #[cfg(any(target_os = "macos", test))]
             Phase::Paused => PAUSED_MSG.into(),
             Phase::Stopped => STOPPED_MSG.into(),
+            _ if st.needs_look => NEEDS_LOOK_MSG.into(),
             _ => STALE_RUN_MSG.into(),
         }
     }
 
-    /// Compares the ticket's run number right before calling into the desk and marks the OS write as in flight under
-    /// `ctrl.state`'s lock. If Stop or take over already woke the caller before this point, returns `Err` so the OS
-    /// write never runs at all.
+    /// Compares the ticket's run number and Stop/TakeOver generation right before calling into the desk and marks the
+    /// OS write as in flight under `ctrl.state`'s lock. If Stop or take over occurred at any point after the ticket
+    /// was issued — even if followed by `begin_turn` or `redirect` — returns `Err` so the OS write never runs at all.
     pub fn begin_mutation(&self) -> Result<(), String> {
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
-        if self.abandoned.load(Ordering::SeqCst) {
-            return Err(match st.phase {
-                #[cfg(any(target_os = "macos", test))]
-                Phase::Paused => PAUSED_MSG.into(),
-                _ => STOPPED_MSG.into(),
-            });
+        if self.abandoned.load(Ordering::SeqCst)
+            || self.ctrl.stop_or_pause_gen.load(Ordering::SeqCst) != self.ticket_stop_gen
+        {
+            return Err(self.ctrl.abort_msg_locked(&st, false).into());
         }
         // Redirect intentionally lets the action in hand finish once it entered `run_desk_checked`; Stop and take over
         // abort before the OS write starts.
@@ -444,7 +459,9 @@ impl MutationGate {
             #[cfg(any(target_os = "macos", test))]
             Phase::Paused => return Err(PAUSED_MSG.into()),
             Phase::Redirected => {
-                // Only reject if run moved past redirect or another stop happened; otherwise let the action in hand finish.
+                if st.needs_look {
+                    return Err(NEEDS_LOOK_MSG.into());
+                }
             }
             Phase::Idle | Phase::Running => {
                 if self.ctrl.run.load(Ordering::SeqCst) != self.ticket_run {
@@ -485,6 +502,9 @@ impl Drop for LookGuard<'_> {
 /// Per-room run-number gate, serialized action queue, and Stop/TakeOver/Redirect coordinator.
 pub struct Control {
     run: AtomicU64,
+    /// Monotonic counter incremented ONLY on Stop and take over (never on Redirect), so an in-flight pre-mutation
+    /// ticket can never survive a Stop/TakeOver followed by `begin_turn` or `redirect`.
+    stop_or_pause_gen: AtomicU64,
     state: Mutex<ControlState>,
     cv: Condvar,
     observer: Mutex<Option<JobObserver>>,
@@ -494,10 +514,20 @@ impl Control {
     pub fn new() -> Arc<Control> {
         Arc::new(Control {
             run: AtomicU64::new(1),
+            stop_or_pause_gen: AtomicU64::new(0),
             state: Mutex::new(ControlState::default()),
             cv: Condvar::new(),
             observer: Mutex::new(None),
         })
+    }
+
+    fn abort_msg_locked(&self, st: &ControlState, in_flight: bool) -> &'static str {
+        #[cfg(any(target_os = "macos", test))]
+        if st.phase == Phase::Paused || st.last_abort_was_pause {
+            return if in_flight { PAUSED_UNCLEAR_MSG } else { PAUSED_MSG };
+        }
+        let _ = st;
+        if in_flight { STOPPED_UNCLEAR_MSG } else { STOPPED_MSG }
     }
 
     /// Current run number of this room. Every ask, yes and queued action carries the number it was made under.
@@ -771,10 +801,12 @@ impl Control {
                 }
                 st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
             }
-            self.snapshot_locked(&st, grant_run)
+            let snap = self.snapshot_locked(&st, grant_run);
+            let stop_gen = self.stop_or_pause_gen.load(Ordering::SeqCst);
+            (snap, stop_gen)
         };
-        self.emit(snap);
-        Ok(ActionTicket { run: grant_run, control: Some(Arc::clone(self)) })
+        self.emit(snap.0);
+        Ok(ActionTicket { run: grant_run, stop_gen: snap.1, control: Some(Arc::clone(self)) })
     }
 
     /// Convenience wrapper over [`Control::run_desk_checked`] when no separate pre-check step is needed.
@@ -805,11 +837,16 @@ impl Control {
         T: Send + 'static,
         F: FnOnce(&MutationGate) -> Result<T, String> + Send + 'static,
     {
-        let ticket_run = ticket.consume();
-        // Run-number comparison before spawning the worker.
+        let (ticket_run, ticket_stop_gen) = ticket.consume();
+        // Run-number and Stop/TakeOver generation comparison before spawning the worker.
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(err) = self.stale_err_locked(&st, ticket_run) {
+            let err = if self.stop_or_pause_gen.load(Ordering::SeqCst) != ticket_stop_gen {
+                Some(self.abort_msg_locked(&st, false).into())
+            } else {
+                self.stale_err_locked(&st, ticket_run)
+            };
+            if let Some(err) = err {
                 st.active_action = false;
                 st.doing = None;
                 if st.phase == Phase::Running {
@@ -835,6 +872,7 @@ impl Control {
             let gate = MutationGate {
                 ctrl: Arc::clone(&worker_ctrl),
                 ticket_run,
+                ticket_stop_gen,
                 abandoned: worker_abandoned.clone(),
                 mutating: worker_mutating,
             };
@@ -868,20 +906,25 @@ impl Control {
                     break res;
                 }
                 // Stop or take over cancels our wait immediately so the person feels Stop within one second even with a
-                // slow desk. Setting `abandoned` while holding `st` synchronizes with `MutationGate::begin_mutation`: if
-                // `mutating` is still false here, the worker is guaranteed not to run the OS write.
-                if st.phase == Phase::Stopped {
+                // slow desk. Checking `stop_or_pause_gen` in addition to `st.phase` ensures a quick `begin_turn` or
+                // `redirect` after Stop/TakeOver can never unmask this action.
+                let aborted_now = self.stop_or_pause_gen.load(Ordering::SeqCst) != ticket_stop_gen
+                    || st.phase == Phase::Stopped
+                    || {
+                        #[cfg(any(target_os = "macos", test))]
+                        {
+                            st.phase == Phase::Paused
+                        }
+                        #[cfg(not(any(target_os = "macos", test)))]
+                        {
+                            false
+                        }
+                    };
+                if aborted_now {
                     abandoned.store(true, Ordering::SeqCst);
                     st.abandoned = st.abandoned.saturating_add(1);
                     let in_flight = mutating.load(Ordering::SeqCst);
-                    break Err(if in_flight { STOPPED_UNCLEAR_MSG } else { STOPPED_MSG }.into());
-                }
-                #[cfg(any(target_os = "macos", test))]
-                if st.phase == Phase::Paused {
-                    abandoned.store(true, Ordering::SeqCst);
-                    st.abandoned = st.abandoned.saturating_add(1);
-                    let in_flight = mutating.load(Ordering::SeqCst);
-                    break Err(if in_flight { PAUSED_UNCLEAR_MSG } else { PAUSED_MSG }.into());
+                    break Err(self.abort_msg_locked(&st, in_flight).into());
                 }
                 st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
             };
@@ -907,6 +950,11 @@ impl Control {
         let next = self.run.fetch_add(1, Ordering::SeqCst) + 1;
         let snap = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.stop_or_pause_gen.fetch_add(1, Ordering::SeqCst);
+            #[cfg(any(target_os = "macos", test))]
+            {
+                st.last_abort_was_pause = false;
+            }
             st.phase = Phase::Stopped;
             st.needs_look = true;
             st.redirect_notice = false;
@@ -937,6 +985,8 @@ impl Control {
         let next = self.run.fetch_add(1, Ordering::SeqCst) + 1;
         let snap = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.stop_or_pause_gen.fetch_add(1, Ordering::SeqCst);
+            st.last_abort_was_pause = true;
             st.phase = Phase::Paused;
             st.needs_look = true;
             st.redirect_notice = false;
@@ -953,12 +1003,16 @@ impl Control {
 
     /// Redirect: a new message while a job runs. Lets the action in hand finish, raises the run number (dropping queued
     /// work and pending grants), and answers the agent's next call with "the person said more". Never overwrites an
-    /// active `Stopped` phase.
+    /// active `Stopped` or `Paused` phase.
     pub fn redirect(&self) -> u64 {
         let next = self.run.fetch_add(1, Ordering::SeqCst) + 1;
         let snap = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.phase == Phase::Stopped {
+                return next;
+            }
+            #[cfg(any(target_os = "macos", test))]
+            if st.phase == Phase::Paused {
                 return next;
             }
             st.phase = Phase::Redirected;
@@ -1377,6 +1431,108 @@ mod tests {
         }
         let err = ctrl.enter_action(run, "Overflow".into(), "TextEdit".into(), target).unwrap_err();
         assert_eq!(err, QUEUE_FULL_MSG);
+    }
+
+    /// Neon review (a)#1: Stop followed immediately by `begin_turn` + `redirect` while a pre-mutation worker is still
+    /// running (e.g. settling or checking) must NEVER allow `begin_mutation` to execute the OS write.
+    #[test]
+    fn stop_then_begin_turn_and_redirect_still_blocks_in_flight_pre_mutation_action() {
+        let ctrl = Control::new();
+        let desk = Arc::new(Stand::new());
+        let run = ctrl.run_number();
+        let target = WorkedTarget { pid: 100, window: Some(1000), holds_pointer: false };
+        let ticket = ctrl.enter_action(run, "Click".into(), "TextEdit".into(), target).unwrap();
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let mutated = Arc::new(AtomicBool::new(false));
+        let e2 = entered.clone();
+        let r2 = release.clone();
+        let m2 = mutated.clone();
+        let c2 = ctrl.clone();
+
+        let h = std::thread::spawn(move || {
+            c2.run_desk_checked(ticket, move |gate| {
+                *e2.0.lock().unwrap() = true;
+                e2.1.notify_all();
+                let mut go = r2.0.lock().unwrap();
+                while !*go {
+                    go = r2.1.wait(go).unwrap();
+                }
+                assert!(gate.is_aborted(), "gate must report aborted after Stop -> begin_turn -> redirect");
+                gate.begin_mutation()?;
+                m2.store(true, Ordering::SeqCst);
+                Ok("should never mutate")
+            })
+        });
+
+        {
+            let mut g = entered.0.lock().unwrap();
+            while !*g {
+                g = entered.1.wait(g).unwrap();
+            }
+        }
+        // Hold `ctrl.state` or fire Stop -> begin_turn -> redirect back to back before releasing the worker.
+        ctrl.stop(desk.as_ref());
+        ctrl.begin_turn();
+        ctrl.redirect();
+        *release.0.lock().unwrap() = true;
+        release.1.notify_all();
+
+        let err = h.join().unwrap().unwrap_err();
+        assert!(err.contains("stopped by the person"), "expected stop refusal, got: {err}");
+        assert!(!mutated.load(Ordering::SeqCst), "OS write must NEVER execute after Stop -> begin_turn -> redirect");
+    }
+
+    /// Neon review (e)#2: take over followed by a chat message (`redirect`) must preserve `Paused` and block any
+    /// in-flight pre-mutation action from executing.
+    #[test]
+    fn take_over_then_redirect_keeps_paused_and_blocks_in_flight_pre_mutation_action() {
+        let ctrl = Control::new();
+        let desk = Arc::new(Stand::new());
+        let run = ctrl.run_number();
+        let target = WorkedTarget { pid: 100, window: Some(1000), holds_pointer: false };
+        let ticket = ctrl.enter_action(run, "Click".into(), "TextEdit".into(), target).unwrap();
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let mutated = Arc::new(AtomicBool::new(false));
+        let e2 = entered.clone();
+        let r2 = release.clone();
+        let m2 = mutated.clone();
+        let c2 = ctrl.clone();
+
+        let h = std::thread::spawn(move || {
+            c2.run_desk_checked(ticket, move |gate| {
+                *e2.0.lock().unwrap() = true;
+                e2.1.notify_all();
+                let mut go = r2.0.lock().unwrap();
+                while !*go {
+                    go = r2.1.wait(go).unwrap();
+                }
+                assert!(gate.is_aborted(), "gate must report aborted after take_over -> redirect");
+                gate.begin_mutation()?;
+                m2.store(true, Ordering::SeqCst);
+                Ok("should never mutate")
+            })
+        });
+
+        {
+            let mut g = entered.0.lock().unwrap();
+            while !*g {
+                g = entered.1.wait(g).unwrap();
+            }
+        }
+        ctrl.take_over(desk.as_ref());
+        ctrl.redirect();
+        assert_eq!(ctrl.state.lock().unwrap().phase, Phase::Paused, "redirect must not overwrite Paused");
+        *release.0.lock().unwrap() = true;
+        release.1.notify_all();
+
+        let err = h.join().unwrap().unwrap_err();
+        assert!(err.contains("person took over"), "expected pause refusal, got: {err}");
+        assert_eq!(ctrl.job_status().map(|j| j.state), Some("paused"), "status must stay paused after worker unwinds");
+        assert!(!mutated.load(Ordering::SeqCst), "OS write must NEVER execute after take_over -> redirect");
     }
 
     /// Copied safety code opens no network connection: grep outside the test module for sockets and HTTP.

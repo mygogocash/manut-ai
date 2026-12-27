@@ -38,7 +38,7 @@ pub enum SettleOutcome {
     Unavailable,
 }
 
-fn is_caret_rect(r: [i32; 4]) -> bool {
+pub(crate) fn is_caret_rect(r: [i32; 4]) -> bool {
     r[2].min(r[3]) <= CARET_PX
 }
 
@@ -92,7 +92,8 @@ where
         return SettleOutcome::Unavailable;
     }
     if now_ms().saturating_sub(start) >= max_settle_ms {
-        return SettleOutcome::Calm { frames_checked: 1 };
+        // Zero frame pairs were compared, so we cannot claim the window is calm.
+        return SettleOutcome::Unavailable;
     }
     let mut gate = FrameGate::default();
     let g0 = FrameGate::grid_rgba(&first.pixels, first.width as usize, first.height as usize);
@@ -112,6 +113,8 @@ where
         if elapsed >= max_settle_ms {
             return if saw_real_change {
                 SettleOutcome::StillMoving { frames_checked, changed_rect: last_changed_rect }
+            } else if frames_checked < 2 {
+                SettleOutcome::Unavailable
             } else {
                 SettleOutcome::Calm { frames_checked }
             };
@@ -125,6 +128,8 @@ where
         if rem_for_capture == 0 {
             return if saw_real_change {
                 SettleOutcome::StillMoving { frames_checked, changed_rect: last_changed_rect }
+            } else if frames_checked < 2 {
+                SettleOutcome::Unavailable
             } else {
                 SettleOutcome::Calm { frames_checked }
             };
@@ -360,7 +365,7 @@ mod tests {
             POLL_MS,
         );
         assert_eq!(calls.get(), 1);
-        assert_eq!(outcome, SettleOutcome::Calm { frames_checked: 1 });
+        assert_eq!(outcome, SettleOutcome::Unavailable);
     }
 
     #[test]

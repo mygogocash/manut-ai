@@ -78,8 +78,8 @@ choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
   characters it holds. To add to what a field holds, prefer `type_text`. The result says whether the field now holds
   exactly that text; if not, look before going on rather than typing again. If the field's text changed after the
   person's yes, nothing is typed: look again and ask again.
-- `scroll` scrolls the focused window (or a chosen `element_index`) in `direction` (`up`, `down`, `left`, `right`) by
-  `amount` (1 to 10 steps).
+- `scroll` scrolls the window from the latest `get_app_state` (or a chosen `element_index`) in `direction` (`up`,
+  `down`, `left`, `right`) by `amount` (1 to 20 steps, default 3).
 - `click_at` clicks a point (`x`, `y`, global Quartz screen points inside the window's bounds) ONLY for a control the
   accessibility tree does not hold (such as a canvas or custom drawn control). Always prefer `click` by `element_index`
   whenever the control is in the tree. `click_at` always asks and requires Screen capture with readable frames so the

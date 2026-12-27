@@ -44,17 +44,18 @@ fn patterns() -> &'static Patterns {
     static PATS: OnceLock<Patterns> = OnceLock::new();
     PATS.get_or_init(|| Patterns {
         // Standard IBAN: 2 letters + 2 check digits + 11..30 alphanumerics (with optional spaces/hyphens).
-        iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?\b").unwrap(),
+        // Boundary checks run on ASCII chars so non-ASCII scripts like Thai adjacent to an IBAN still match.
+        iban: Regex::new(r"[A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?").unwrap(),
         // 4 groups of 4 digits (e.g. 4532-1234-5678-9010 or 4532 1234 5678 9010).
-        card_grouped: Regex::new(r"\b\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}\b").unwrap(),
+        card_grouped: Regex::new(r"[0-9]{4}[ -][0-9]{4}[ -][0-9]{4}[ -][0-9]{4}").unwrap(),
         // Candidate 13..19 digit sequence (optionally separated by spaces/hyphens), checked via Luhn.
-        card_digits: Regex::new(r"\b(?:\d[ -]?){13,19}\b").unwrap(),
+        card_digits: Regex::new(r"[0-9](?:[ -]?[0-9]){12,18}").unwrap(),
         // Thai 13-digit national ID grouped: 1-1007-01234-56-1 (spaces or hyphens).
-        thai_id_grouped: Regex::new(r"\b\d[ -]\d{4}[ -]\d{5}[ -]\d{2}[ -]\d\b").unwrap(),
+        thai_id_grouped: Regex::new(r"[0-9][ -][0-9]{4}[ -][0-9]{5}[ -][0-9]{2}[ -][0-9]").unwrap(),
         // US SSN: 123-45-6789.
-        us_ssn: Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").unwrap(),
+        us_ssn: Regex::new(r"[0-9]{3}-[0-9]{2}-[0-9]{4}").unwrap(),
         // Thai bank account formats: 123-4-56789-0 or 123-456789-0.
-        thai_bank: Regex::new(r"\b\d{3}-\d-\d{5}-\d\b|\b\d{3}-\d{6}-\d\b").unwrap(),
+        thai_bank: Regex::new(r"[0-9]{3}-[0-9]-[0-9]{5}-[0-9]|[0-9]{3}-[0-9]{6}-[0-9]").unwrap(),
         // Explicitly labeled card/PAN numbers (even synthetic test numbers).
         labeled_card: Regex::new(r"(?i)(card(?:\s*(?:no|num|number|#))?|pan|บัตรเครดิต|บัตรเดบิต|เลขบัตร)\s*[:#]?\s*[0-9][0-9 -]{10,22}[0-9]").unwrap(),
         // Explicitly labeled bank / account / routing numbers.
@@ -64,13 +65,93 @@ fn patterns() -> &'static Patterns {
         // Explicitly labeled phone numbers.
         labeled_phone: Regex::new(r"(?i)(phone|mobile|tel|telephone|whatsapp|call|เบอร์โทร(?:ศัพท์)?|โทร)\s*[:#]?\s*\+?[0-9][0-9(). -]{6,18}[0-9]").unwrap(),
         // International phone with + country code (e.g. +66 81-234-5678, +1 (415) 555-0192, +81 90-1234-5678).
-        intl_phone: Regex::new(r"\+\d{1,3}[ .-]?(?:\(\d{1,4}\)[ .-]?)?(?:\d[ .-]?){7,12}\d\b").unwrap(),
+        intl_phone: Regex::new(r"\+[0-9]{1,3}[ .-]?(?:\([0-9]{1,4}\)[ .-]?)?(?:[0-9][ .-]?){7,12}[0-9]").unwrap(),
         // Local formatted phone numbers: (415) 555-0192, 415-555-0192, 081-234-5678, 081 234 5678, 0812345678,
         // 02-123-4567, 090-1234-5678, 010-1234-5678, 138-0013-8000.
-        local_phone: Regex::new(r"\(\d{2,4}\)[ .-]?\d{3,4}[ .-]\d{4}\b|\b0[689]\d[ .-]?\d{3}[ .-]?\d{4}\b|\b0[2-57][ .-]\d{3}[ .-]\d{4}\b|\b0[789]0[ .-]\d{4}[ .-]\d{4}\b|\b010[ .-]\d{4}[ .-]\d{4}\b|\b1[3-9]\d[ .-]\d{4}[ .-]\d{4}\b|\b[2-9]\d{2}[ .-]\d{3}[ .-]\d{4}\b").unwrap(),
+        local_phone: Regex::new(r"\([0-9]{2,4}\)[ .-]?[0-9]{3,4}[ .-][0-9]{4}|0[689][0-9][ .-]?[0-9]{3}[ .-]?[0-9]{4}|0[2-57][ .-][0-9]{3}[ .-][0-9]{4}|0[789]0[ .-][0-9]{4}[ .-][0-9]{4}|010[ .-][0-9]{4}[ .-][0-9]{4}|1[3-9][0-9][ .-][0-9]{4}[ .-][0-9]{4}|[2-9][0-9]{2}[ .-][0-9]{3}[ .-][0-9]{4}").unwrap(),
         // Unseparated 13-digit candidate checked with Thai national ID mod-11 checksum.
-        bare_13_digits: Regex::new(r"\b\d{13}\b").unwrap(),
+        bare_13_digits: Regex::new(r"[0-9]{13}").unwrap(),
     })
+}
+
+fn is_any_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('\u{0E50}'..='\u{0E59}').contains(&c) || ('\u{FF10}'..='\u{FF19}').contains(&c)
+}
+
+/// Maps Thai (`๐-๙`) and fullwidth (`０-９`) numerals to ASCII digits while recording each normalized byte boundary's
+/// offset in `text`, so non-sensitive Thai numerals stay untouched while sensitive patterns match uniformly.
+fn normalize_digits_with_map(text: &str) -> (String, Vec<usize>) {
+    let mut norm = String::with_capacity(text.len());
+    let mut map = Vec::with_capacity(text.len() + 1);
+    for (orig_idx, ch) in text.char_indices() {
+        let mapped = match ch {
+            '\u{0E50}'..='\u{0E59}' => (b'0' + (ch as u32 - 0x0E50) as u8) as char,
+            '\u{FF10}'..='\u{FF19}' => (b'0' + (ch as u32 - 0xFF10) as u8) as char,
+            other => other,
+        };
+        let mut buf = [0u8; 4];
+        let s = mapped.encode_utf8(&mut buf);
+        for _ in 0..s.len() {
+            map.push(orig_idx);
+        }
+        norm.push_str(s);
+    }
+    map.push(text.len());
+    (norm, map)
+}
+
+#[derive(Copy, Clone)]
+enum Boundary {
+    None,
+    /// Neither adjacent character in the normalized string may be an ASCII digit (`0-9`).
+    NonDigit,
+    /// Neither adjacent character may be ASCII alphanumeric (`A-Z`, `a-z`, `0-9`); non-ASCII scripts like Thai still match.
+    NonAsciiAlnum,
+}
+
+fn boundary_ok(norm: &str, start: usize, end: usize, kind: Boundary) -> bool {
+    let prev = norm[..start].chars().next_back();
+    let next = norm[end..].chars().next();
+    match kind {
+        Boundary::None => true,
+        Boundary::NonDigit => {
+            !prev.is_some_and(|c| c.is_ascii_digit()) && !next.is_some_and(|c| c.is_ascii_digit())
+        }
+        Boundary::NonAsciiAlnum => {
+            !prev.is_some_and(|c| c.is_ascii_alphanumeric()) && !next.is_some_and(|c| c.is_ascii_alphanumeric())
+        }
+    }
+}
+
+/// Runs `re` over digit-normalized `text` with ASCII-safe boundary enforcement and splices accepted replacements back
+/// into the original byte spans of `text`.
+fn replace_with_norm<F>(text: &str, re: &Regex, boundary: Boundary, mut repl: F) -> (String, bool)
+where
+    F: FnMut(&str, &[usize], &regex::Captures<'_>) -> Option<String>,
+{
+    let (norm, map) = normalize_digits_with_map(text);
+    let mut out = String::with_capacity(text.len());
+    let mut last_orig = 0usize;
+    let mut hit = false;
+    for caps in re.captures_iter(&norm) {
+        let m = caps.get(0).unwrap();
+        if !boundary_ok(&norm, m.start(), m.end(), boundary) {
+            continue;
+        }
+        if let Some(replacement) = repl(text, &map, &caps) {
+            let orig_start = map[m.start()];
+            let orig_end = map[m.end()];
+            out.push_str(&text[last_orig..orig_start]);
+            out.push_str(&replacement);
+            last_orig = orig_end;
+            hit = true;
+        }
+    }
+    if !hit {
+        return (text.to_string(), false);
+    }
+    out.push_str(&text[last_orig..]);
+    (out, true)
 }
 
 /// Standard Luhn check for 13..=19 digit payment card numbers.
@@ -112,9 +193,9 @@ pub fn thai_id_valid(digits: &str) -> bool {
 }
 
 /// Masks payment card numbers, bank accounts, national IDs, and phone numbers in `text`, returning the masked string
-/// and whether anything sensitive was found. Zero sensitive digits survive in the returned string.
+/// and whether anything sensitive was found. Zero sensitive digits (ASCII, Thai `๐-๙`, or fullwidth `０-９`) survive.
 pub fn mask_text(text: &str) -> (String, bool) {
-    if text.is_empty() || !text.bytes().any(|b| b.is_ascii_digit()) {
+    if text.is_empty() || !text.chars().any(is_any_digit) {
         return (text.to_string(), false);
     }
     let p = patterns();
@@ -128,89 +209,84 @@ pub fn mask_text(text: &str) -> (String, bool) {
         (&p.labeled_id, "[hidden: national id]"),
         (&p.labeled_phone, "[hidden: phone]"),
     ] {
-        let replaced = re.replace_all(&out, |caps: &regex::Captures<'_>| {
-            hit = true;
-            let label = caps.get(1).or_else(|| caps.get(2)).map_or("", |m| m.as_str());
-            format!("{label}: {tag}")
+        let (next, changed) = replace_with_norm(&out, re, Boundary::None, |orig, map, caps| {
+            let label = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .map_or("", |m| &orig[map[m.start()]..map[m.end()]]);
+            Some(format!("{label}: {tag}"))
         });
-        if let std::borrow::Cow::Owned(s) = replaced {
-            out = s;
+        if changed {
+            out = next;
+            hit = true;
         }
     }
 
     // 2. IBAN (strictly verified to contain at least 8 digits so ordinary words never match).
-    let replaced = p.iban.replace_all(&out, |caps: &regex::Captures<'_>| {
+    let (next, changed) = replace_with_norm(&out, &p.iban, Boundary::NonAsciiAlnum, |_orig, _map, caps| {
         let m = caps.get(0).unwrap().as_str();
         let compact: String = m.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let digits = compact.bytes().filter(u8::is_ascii_digit).count();
-        if compact.len() >= 15 && compact.len() <= 34 && digits >= 8 {
-            hit = true;
-            "[hidden: bank account]".to_string()
-        } else {
-            m.to_string()
-        }
+        (compact.len() >= 15 && compact.len() <= 34 && digits >= 8).then(|| "[hidden: bank account]".to_string())
     });
-    if let std::borrow::Cow::Owned(s) = replaced {
-        out = s;
+    if changed {
+        out = next;
+        hit = true;
     }
 
     // 3. Grouped 16-digit card numbers (XXXX-XXXX-XXXX-XXXX / XXXX XXXX XXXX XXXX).
-    if p.card_grouped.is_match(&out) {
+    let (next, changed) = replace_with_norm(&out, &p.card_grouped, Boundary::NonDigit, |_, _, _| Some("[hidden: card]".to_string()));
+    if changed {
+        out = next;
         hit = true;
-        out = p.card_grouped.replace_all(&out, "[hidden: card]").into_owned();
     }
 
     // 4. Luhn-valid 13..=19 digit card numbers (bare or spaced/hyphenated).
-    let replaced = p.card_digits.replace_all(&out, |caps: &regex::Captures<'_>| {
-        let m = caps.get(0).unwrap().as_str();
-        let digits: String = m.chars().filter(char::is_ascii_digit).collect();
-        if luhn_valid(&digits) {
-            hit = true;
-            "[hidden: card]".to_string()
-        } else {
-            m.to_string()
-        }
+    let (next, changed) = replace_with_norm(&out, &p.card_digits, Boundary::NonDigit, |_, _, caps| {
+        let digits: String = caps.get(0).unwrap().as_str().chars().filter(char::is_ascii_digit).collect();
+        luhn_valid(&digits).then(|| "[hidden: card]".to_string())
     });
-    if let std::borrow::Cow::Owned(s) = replaced {
-        out = s;
+    if changed {
+        out = next;
+        hit = true;
     }
 
     // 5. Thai grouped 13-digit national IDs, bare checksum-valid 13-digit Thai IDs, and US SSNs.
-    if p.thai_id_grouped.is_match(&out) {
+    let (next, changed) = replace_with_norm(&out, &p.thai_id_grouped, Boundary::NonDigit, |_, _, _| Some("[hidden: national id]".to_string()));
+    if changed {
+        out = next;
         hit = true;
-        out = p.thai_id_grouped.replace_all(&out, "[hidden: national id]").into_owned();
     }
-    let replaced = p.bare_13_digits.replace_all(&out, |caps: &regex::Captures<'_>| {
-        let m = caps.get(0).unwrap().as_str();
-        if thai_id_valid(m) {
-            hit = true;
-            "[hidden: national id]".to_string()
-        } else {
-            m.to_string()
-        }
+    let (next, changed) = replace_with_norm(&out, &p.bare_13_digits, Boundary::NonDigit, |_, _, caps| {
+        thai_id_valid(caps.get(0).unwrap().as_str()).then(|| "[hidden: national id]".to_string())
     });
-    if let std::borrow::Cow::Owned(s) = replaced {
-        out = s;
-    }
-    if p.us_ssn.is_match(&out) {
+    if changed {
+        out = next;
         hit = true;
-        out = p.us_ssn.replace_all(&out, "[hidden: national id]").into_owned();
+    }
+    let (next, changed) = replace_with_norm(&out, &p.us_ssn, Boundary::NonDigit, |_, _, _| Some("[hidden: national id]".to_string()));
+    if changed {
+        out = next;
+        hit = true;
     }
 
     // 6. Thai bank account formats (XXX-X-XXXXX-X / XXX-XXXXXX-X).
-    if p.thai_bank.is_match(&out) {
+    let (next, changed) = replace_with_norm(&out, &p.thai_bank, Boundary::NonDigit, |_, _, _| Some("[hidden: bank account]".to_string()));
+    if changed {
+        out = next;
         hit = true;
-        out = p.thai_bank.replace_all(&out, "[hidden: bank account]").into_owned();
     }
 
     // 7. International and local phone numbers.
-    if p.intl_phone.is_match(&out) {
+    let (next, changed) = replace_with_norm(&out, &p.intl_phone, Boundary::NonDigit, |_, _, _| Some("[hidden: phone]".to_string()));
+    if changed {
+        out = next;
         hit = true;
-        out = p.intl_phone.replace_all(&out, "[hidden: phone]").into_owned();
     }
-    if p.local_phone.is_match(&out) {
+    let (next, changed) = replace_with_norm(&out, &p.local_phone, Boundary::NonDigit, |_, _, _| Some("[hidden: phone]".to_string()));
+    if changed {
+        out = next;
         hit = true;
-        out = p.local_phone.replace_all(&out, "[hidden: phone]").into_owned();
     }
 
     (out, hit)
@@ -259,60 +335,98 @@ fn is_text_input_role(role: &str) -> bool {
     matches!(role, "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField" | "AXSecureTextField")
 }
 
+fn is_static_or_cell_role(role: &str) -> bool {
+    matches!(role, "AXStaticText" | "AXCell")
+}
+
+/// True when a static/cell node acts purely as a sensitive field caption (e.g. `"Bank Account"` in one cell whose
+/// value sits in the immediately following sibling cell or text node).
+fn is_sensitive_caption_node(role: &str, raw_label: &str, raw_val: Option<&str>) -> bool {
+    if !is_static_or_cell_role(role) {
+        return false;
+    }
+    let val_empty = raw_val.map_or(true, |v| v.trim().is_empty());
+    let caption = if !raw_label.trim().is_empty() && val_empty {
+        raw_label.trim()
+    } else if raw_label.trim().is_empty() {
+        raw_val.map(str::trim).unwrap_or("")
+    } else {
+        return false;
+    };
+    !caption.is_empty() && caption.chars().count() <= 40 && !caption.chars().any(is_any_digit) && sensitive_field_label(caption)
+}
+
 /// Masks sensitive values in every node of `nodes` in place (stripping password values and masking cards, bank
 /// accounts, national IDs, and phone numbers in both `label` and `value`). Returns the indices of every node that is a
 /// password field or held sensitive data, so its frame is painted over in any captured picture.
 pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
     let mut sensitive = Vec::new();
+    let mut prev_sensitive_caption: Option<usize> = None;
     for (i, n) in nodes.iter_mut().enumerate() {
         let mut is_sens = n.secure() || n.label.contains("[hidden");
         if n.secure() {
             n.value = None;
         }
         let raw_label = n.label.clone();
-        let field_labeled_sensitive = is_text_input_role(&n.role) && sensitive_field_label(&raw_label);
+        let raw_val_ref = n.value.as_deref();
+        let caption_here = is_sensitive_caption_node(&n.role, &raw_label, raw_val_ref);
+        let value_role = is_text_input_role(&n.role) || is_static_or_cell_role(&n.role);
+        let inherited_from_caption = prev_sensitive_caption.is_some_and(|d| n.depth == d) && value_role && !caption_here;
+        let field_labeled_sensitive = (value_role && sensitive_field_label(&raw_label)) || inherited_from_caption;
         if field_labeled_sensitive {
             is_sens = true;
         }
-        let (masked_label, hit_l) = mask_text(&raw_label);
-        if hit_l {
-            n.label = masked_label;
-            is_sens = true;
-        }
-        if let Some(val) = n.value.take() {
-            if val.contains("[hidden") {
+        if inherited_from_caption {
+            if !n.label.trim().is_empty() {
+                n.label = "[hidden]".to_string();
+            }
+            if let Some(val) = n.value.as_deref() {
+                if !val.trim().is_empty() {
+                    n.value = Some("[hidden]".to_string());
+                }
+            }
+        } else {
+            let (masked_label, hit_l) = mask_text(&raw_label);
+            if hit_l {
+                n.label = masked_label;
                 is_sens = true;
             }
-            if field_labeled_sensitive && !val.trim().is_empty() {
-                // Once a field's label marks it sensitive (e.g. "Password"), hide its value regardless of characters.
-                n.value = Some("[hidden]".to_string());
-                is_sens = true;
-            } else {
-                let (masked_val, hit_v) = mask_text(&val);
-                if hit_v {
+            if let Some(val) = n.value.take() {
+                if val.contains("[hidden") {
                     is_sens = true;
-                    n.value = Some(masked_val);
-                } else if !raw_label.trim().is_empty() && !val.trim().is_empty() {
-                    // Check labeled-number patterns across `label` + `value` combined (e.g. label "Account",
-                    // value "9876543210"), while preserving ordinary non-sensitive fields like "Order" + "1042".
-                    let combined = format!("{raw_label}: {val}");
-                    let (masked_combined, hit_c) = mask_text(&combined);
-                    if hit_c {
-                        let prefix = format!("{raw_label}: ");
-                        let replacement = masked_combined
-                            .strip_prefix(&prefix)
-                            .map(str::to_string)
-                            .unwrap_or_else(|| "[hidden]".to_string());
-                        n.value = Some(replacement);
+                }
+                if field_labeled_sensitive && !val.trim().is_empty() {
+                    // Once a field's label marks it sensitive (e.g. "Password"), hide its value regardless of characters.
+                    n.value = Some("[hidden]".to_string());
+                    is_sens = true;
+                } else {
+                    let (masked_val, hit_v) = mask_text(&val);
+                    if hit_v {
                         is_sens = true;
+                        n.value = Some(masked_val);
+                    } else if !raw_label.trim().is_empty() && !val.trim().is_empty() {
+                        // Check labeled-number patterns across `label` + `value` combined (e.g. label "Account",
+                        // value "9876543210"), while preserving ordinary non-sensitive fields like "Order" + "1042".
+                        let combined = format!("{raw_label}: {val}");
+                        let (masked_combined, hit_c) = mask_text(&combined);
+                        if hit_c {
+                            let prefix = format!("{raw_label}: ");
+                            let replacement = masked_combined
+                                .strip_prefix(&prefix)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| "[hidden]".to_string());
+                            n.value = Some(replacement);
+                            is_sens = true;
+                        } else {
+                            n.value = Some(masked_val);
+                        }
                     } else {
                         n.value = Some(masked_val);
                     }
-                } else {
-                    n.value = Some(masked_val);
                 }
             }
         }
+        prev_sensitive_caption = caption_here.then_some(n.depth);
         if is_sens {
             sensitive.push(i);
         }
@@ -350,6 +464,14 @@ pub fn paint_sensitive_regions(
     }
     if frames.len() != nodes.len() {
         return Err("element frames could not be read, so sensitive fields cannot be hidden".into());
+    }
+    // Fail closed if the root window's live AX frame does not align with `frame.region` (window drag or display
+    // reconfiguration mid-capture would paint masks at the wrong coordinates).
+    let Some(root_frame) = frames.first().copied().flatten().filter(|r| valid_frame_rect(*r)) else {
+        return Err("the window frame could not be read, so sensitive fields cannot be aligned and no picture was sent".into());
+    };
+    if (0..4).any(|k| (root_frame[k] as f64 - frame.region[k]).abs() >= 1.0) {
+        return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
     }
 
     // Fail closed if any element that could display text or holds sensitive data has an unreadable frame.
@@ -469,6 +591,16 @@ mod tests {
     fn paint_sensitive_regions_fails_closed_when_frames_cannot_be_read() {
         use std::sync::Arc;
         let mut frame = RgbaFrame::new_solid(200, 120, [0.0, 0.0, 200.0, 120.0], [255, 255, 255, 255]);
+        let root = Node {
+            depth: 0,
+            role: "AXWindow".into(),
+            subrole: String::new(),
+            label: "Form".into(),
+            value: None,
+            enabled: true,
+            address: None,
+            handle: Arc::new(0usize),
+        };
         let node = Node {
             depth: 1,
             role: "AXTextField".into(),
@@ -479,20 +611,100 @@ mod tests {
             address: None,
             handle: Arc::new(1usize),
         };
+        let tree = [root, node];
         // Missing frame on a sensitive node must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[None], None, &[0], true).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &tree, &[Some([0, 0, 200, 120]), None], None, &[1], true).is_err());
         // Zero-width frame must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[Some([10, 10, 0, 20])], None, &[0], true).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &tree, &[Some([0, 0, 200, 120]), Some([10, 10, 0, 20])], None, &[1], true).is_err());
+        // Shifted root window frame (window moved or display reconfigured) must fail closed.
+        assert!(paint_sensitive_regions(&mut frame, &tree, &[Some([20, 0, 200, 120]), Some([20, 30, 80, 24])], None, &[1], true).is_err());
         // Mismatched frames list must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[], None, &[0], true).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &tree, &[], None, &[1], true).is_err());
         // Empty tree and truncated tree must both fail closed.
         assert!(paint_sensitive_regions(&mut frame, &[], &[], None, &[], true).is_err());
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[Some([10, 10, 80, 20])], None, &[0], false).is_err());
-        // Complete tree with readable frame paints solid MASK_RGBA.
-        let count = paint_sensitive_regions(&mut frame, &[node], &[Some([20, 30, 80, 24])], None, &[0], true).unwrap();
+        assert!(paint_sensitive_regions(&mut frame, &tree, &[Some([0, 0, 200, 120]), Some([10, 10, 80, 20])], None, &[1], false).is_err());
+        // Complete tree with aligned root + readable sensitive frame paints solid MASK_RGBA.
+        let count = paint_sensitive_regions(&mut frame, &tree, &[Some([0, 0, 200, 120]), Some([20, 30, 80, 24])], None, &[1], true).unwrap();
         assert_eq!(count, 1);
         let idx = (40 * 200 + 50) * 4;
         assert_eq!(&frame.pixels[idx..idx + 4], &MASK_RGBA);
+    }
+
+    #[test]
+    fn masks_thai_adjacent_and_thai_numeral_sensitive_numbers_without_false_positives() {
+        let cases = [
+            ("โอนเงิน4532-1234-5678-9010", "4532"),
+            ("ติดต่อกลับ081-234-5678", "234"),
+            ("ติดต่อ +66 81-234-5678ค่ะ", "5678"),
+            ("รหัส1-1007-01234-56-1", "01234"),
+            ("เลข1100701234561", "11007"),
+            ("บัญชี123-4-56789-0", "56789"),
+            ("บัตรประชาชน ๑-๑๐๐๗-๐๑๒๓๔-๕๖-๑", "๑๐๐๗"),
+            ("โทร ๐๘๑-๒๓๔-๕๖๗๘", "๕๖๗๘"),
+            ("หมายเลข ４５３２-１２３４-５６７８-９０１０", "４５３２"),
+        ];
+        for (input, forbidden) in cases {
+            let (masked, hit) = mask_text(input);
+            assert!(hit, "expected match for {input:?}");
+            assert!(!masked.contains(forbidden), "{forbidden:?} leaked in {masked:?} from {input:?}");
+            assert!(masked.contains("[hidden:"), "{masked:?}");
+        }
+        // Non-sensitive Thai numeral text must stay completely untouched.
+        let (safe, hit) = mask_text("ราคา ๕๐๐ บาท");
+        assert!(!hit && safe == "ราคา ๕๐๐ บาท", "{safe:?}");
+    }
+
+    #[test]
+    fn masks_static_text_and_adjacent_sibling_sensitive_fields() {
+        use std::sync::Arc;
+        let mut nodes = vec![
+            Node {
+                depth: 1,
+                role: "AXStaticText".into(),
+                subrole: String::new(),
+                label: "Password".into(),
+                value: Some("secret123".into()),
+                enabled: true,
+                address: None,
+                handle: Arc::new(1usize),
+            },
+            Node {
+                depth: 1,
+                role: "AXStaticText".into(),
+                subrole: String::new(),
+                label: "Bank Account".into(),
+                value: None,
+                enabled: true,
+                address: None,
+                handle: Arc::new(2usize),
+            },
+            Node {
+                depth: 1,
+                role: "AXStaticText".into(),
+                subrole: String::new(),
+                label: "0123456789".into(),
+                value: None,
+                enabled: true,
+                address: None,
+                handle: Arc::new(3usize),
+            },
+            Node {
+                depth: 1,
+                role: "AXButton".into(),
+                subrole: String::new(),
+                label: "Continue".into(),
+                value: None,
+                enabled: true,
+                address: None,
+                handle: Arc::new(4usize),
+            },
+        ];
+        let sens = mask_nodes(&mut nodes);
+        assert!(sens.contains(&0) && sens.contains(&2), "{sens:?}");
+        assert!(!sens.contains(&3), "button after sensitive field must stay readable");
+        assert_eq!(nodes[0].value.as_deref(), Some("[hidden]"));
+        assert_eq!(nodes[2].label, "[hidden]");
+        assert_eq!(nodes[3].label, "Continue");
     }
 
     #[test]

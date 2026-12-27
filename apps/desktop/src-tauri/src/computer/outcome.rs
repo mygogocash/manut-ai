@@ -351,6 +351,7 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
                     return "The app did not confirm the expected state change. Do not repeat the click by itself; call `get_app_state` to check.".into();
                 }
                 notes.push(format!("State confirmed ({expected})."));
+                saw_tree_change = true;
             }
             if !saw_tree_change {
                 if !tree_compared && before.frame.is_none() && after.frame.is_none() {
@@ -627,6 +628,23 @@ mod tests {
         let msg = summarize_outcome(&ActionKind::Key, &b, &a_failed);
         assert!(!msg.contains("disappeared"), "failed AX read must not claim controls disappeared: {msg}");
         assert!(msg.contains("Could not re-read"), "{msg}");
+    }
+
+    #[test]
+    fn confirmed_toggle_state_is_preserved_when_after_tree_unavailable() {
+        let b = Observation { title: Some("Prefs".into()), nodes: Some(vec![]), ..Default::default() };
+        let a = Observation { title: Some("Prefs".into()), nodes: None, ..Default::default() };
+        let msg = summarize_outcome(
+            &ActionKind::Click {
+                target_role: "AXCheckBox".into(),
+                before_value: Some("0".into()),
+                after_value: Some("1".into()),
+                point_pt: None,
+            },
+            &b,
+            &a,
+        );
+        assert!(msg.contains("State confirmed (1)"), "confirmed toggle state must not be discarded: {msg}");
     }
 
     #[test]

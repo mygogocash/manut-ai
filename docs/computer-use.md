@@ -552,32 +552,39 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
   ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
 - **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, payment card numbers (Luhn and
-  grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields), national
-  IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone numbers in the tree text (and `wait_until` hides
+  grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields and
+  adjacent static-text label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone
+  numbers (including Thai-adjacent digits and Thai/fullwidth numerals) in the tree text (and `wait_until` hides
   approval-link tokens before matching). Whenever a picture is produced (`get_app_state` with `"picture": true`, or the
-  ask card's preview for `click`, `click_at`, `set_value` or `type_text`), every password field and sensitive text
-  control's frame is painted over with a solid opaque dark rectangle (never blurred). Pictures fail closed whenever the
-  accessibility tree is empty or cut at the `MAX_NODES` (400) / `MAX_DEPTH` (30) limit or when element frames cannot be
-  read: no picture is sent.
-- **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of that window (never
-  sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet for 300 ms (filtering blinking
-  carets up to 4 px) and window bounds stop shifting, failing closed if frames drop after motion is detected. In that
-  mode `click` and `click_at` refuse while the window keeps moving; when Screen capture is off, pixel settling is
-  unavailable and control-place plus window-bounds geometry checks still reject shifted targets.
+  ask card's preview for `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on` re-reads the live
+  tree and verifies live element frames align with `rgba.region` before and after capture, then paints every password
+  field and sensitive text control's frame with a solid opaque dark rectangle (never blurred). Pictures fail closed
+  whenever the accessibility tree is empty or cut at the `MAX_NODES` (400) / `MAX_DEPTH` (30) limit, when element frames
+  cannot be read, or when the window shifts during capture: no picture is sent.
+- **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of the window resolved by
+  its live `window_number` (never sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet
+  for 300 ms (filtering blinking carets up to 4 px) and window bounds stop shifting, failing closed if fewer than 2
+  frames are compared, capture is unavailable, or frames drop after motion is detected. In that mode `click` and
+  `click_at` refuse while the window keeps moving or settling is unavailable (and if Screen capture is revoked mid-step);
+  when Screen capture is off at ask time, pixel settling is unavailable and control-place plus window-bounds geometry
+  checks still reject shifted targets.
 - **Four new tools, one road:** `scroll`, `type_text` (appends to existing text, never replaces, refuses if the field
-  changed since the ask), `wait_until` (read-only poll on an allowed app for an element or masked text, capped at 10 s),
-  and `click_at` (global Quartz screen points only for controls not in the tree; always asks and refuses unless Screen
-  capture and readable frames provide a masked reticle preview of the spot). Both `scroll` and `click_at` check
-  front-to-back on-screen window order (`window_at_point`) at ask and execution time so an overlapping window of another
-  app can never receive the pointer event; `scroll` also revalidates its target `Place`. Every new tool passes through
+  changed right up to `begin_mutation`), `wait_until` (read-only poll on an allowed app for an element or masked text,
+  capped at 10 s), and `click_at` (global Quartz screen points only for controls not in the tree; always asks and refuses
+  unless Screen capture and readable frames provide a masked reticle preview of the spot, and re-verifies title,
+  tree controls, password bounds, and masked spot pixels before clicking). Both `scroll` and `click_at` run the single
+  fail-closed on-screen occlusion check (`window_at_point`) in `room.rs` at ask time and again right before
+  `begin_mutation`; `scroll` also revalidates window title, target `Place`, and control identity. Every write re-checks
+  Accessibility and screen lock right before `begin_mutation`, and `press_key`/`choose_menu_item` skip after-action
+  window observation when the chat has not been allowed to look at the app. Every new tool passes through
   `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
   and sibling app/window/risk rules cover all 10 tools from one place without a second list.
 - **After-action outcome and tree-first pictures:** every write tool looks again after running (respecting Stop/TakeOver,
-  observing the actual bound target window, sanitizing titles, updated labels and same-window focus labels through
-  `hide_links` plus numeric masking, matching toggled controls by handle identity, and distinguishing failed AX reads
-  from empty windows) and appends a masked summary of what changed, or explicitly reports "No visible change" or
-  unconfirmed outcome without repeating itself. `get_app_state` returns the accessibility tree alone unless the agent
-  explicitly passes `"picture": true`.
+  resolving the bound target window via lightweight `window_numbers` without walking refused windows' trees, sanitizing
+  and capping titles, updated labels and same-window focus labels through `hide_links` plus numeric masking, matching
+  toggled controls by handle identity, and distinguishing failed AX reads from empty windows) and appends a masked
+  summary of what changed, or explicitly reports "No visible change" or unconfirmed outcome without repeating itself.
+  `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
 - **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
   `unreadable_frames_fail_closed_and_send_no_picture`, `a_moving_window_is_never_clicked`,
   `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`,

@@ -127,14 +127,16 @@ pub const THAI: [(u16, Option<char>, Option<char>); 48] = [
 ];
 
 pub struct Stand {
-    ax: bool,
-    screen: bool,
+    ax: AtomicBool,
+    screen: AtomicBool,
     locked: AtomicBool,
     apps: Mutex<Vec<App>>,
     windows: Mutex<HashMap<i32, Vec<String>>>,
+    /// Optional ordering of logical window slots per pid, simulating macOS `AXWindows` reordering on focus changes.
+    window_order: Mutex<HashMap<i32, Vec<usize>>>,
     nodes: Mutex<HashMap<(i32, usize), Vec<Facts>>>,
-    /// Which window of each app has the keyboard, by its index; None for none that can be told. An app not here has
-    /// its first window focused.
+    /// Which window of each app has the keyboard, by its logical slot; None for none that can be told. An app not here
+    /// has its first window focused.
     focused: Mutex<HashMap<i32, Option<usize>>>,
     /// The control that has the keyboard in each window, by its index; a window not here has the focus itself.
     focused_control: Mutex<HashMap<(i32, usize), usize>>,
@@ -149,10 +151,14 @@ pub struct Stand {
     frame_hook: Mutex<Option<Arc<dyn Fn(i32, usize) -> Option<RgbaFrame> + Send + Sync>>>,
     /// Optional hook run inside `scroll` so tests can update scrolled tree/frames.
     scroll_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>>,
+    /// Optional hook invoked at the start of `tree(pid, window)` so tests can simulate async UI updates or races.
+    tree_hook: Mutex<Option<Arc<dyn Fn(i32, usize) + Send + Sync>>>,
     /// When true, `place()` returns `frame: None` to test fail-closed picture masking when frames cannot be read.
     hide_frames: AtomicBool,
     /// Optional occluding window `(pid, window_number, [x, y, w, h])` positioned on top of other windows at `(x, y)`.
     occluder: Mutex<Option<(i32, u32, [i64; 4])>>,
+    /// When true, `window_at_point` returns `None` to test fail-closed occlusion handling.
+    no_window_at_point: AtomicBool,
     /// When true, `tree()` returns `Err` to test failed post-action AX observation handling.
     fail_tree: AtomicBool,
 }
@@ -202,11 +208,12 @@ impl Stand {
             }
         }
         Stand {
-            ax: true,
-            screen: true,
+            ax: AtomicBool::new(true),
+            screen: AtomicBool::new(true),
             locked: AtomicBool::new(false),
             apps: Mutex::new(apps),
             windows: Mutex::new(windows),
+            window_order: Mutex::new(HashMap::new()),
             nodes: Mutex::new(nodes),
             focused: Mutex::new(HashMap::new()),
             focused_control: Mutex::new(HashMap::new()),
@@ -216,8 +223,10 @@ impl Stand {
             press_hook: Mutex::new(None),
             frame_hook: Mutex::new(None),
             scroll_hook: Mutex::new(None),
+            tree_hook: Mutex::new(None),
             hide_frames: AtomicBool::new(false),
             occluder: Mutex::new(None),
+            no_window_at_point: AtomicBool::new(false),
             fail_tree: AtomicBool::new(false),
         }
     }
@@ -237,6 +246,11 @@ impl Stand {
         *self.scroll_hook.lock_or_recover() = hook;
     }
 
+    /// Sets a hook invoked at the start of `tree(pid, window)` (used to simulate async UI appearing or mid-step races).
+    pub fn on_tree(&self, hook: Option<Arc<dyn Fn(i32, usize) + Send + Sync>>) {
+        *self.tree_hook.lock_or_recover() = hook;
+    }
+
     /// Makes `place()` report `frame: None` so tests verify fail-closed picture refusal when frames cannot be read.
     pub fn set_hide_frames(&self, hide: bool) {
         self.hide_frames.store(hide, Ordering::SeqCst);
@@ -247,9 +261,41 @@ impl Stand {
         *self.occluder.lock_or_recover() = occluder;
     }
 
+    /// Forces `window_at_point` to return `None` to test fail-closed occlusion handling.
+    pub fn set_no_window_at_point(&self, none: bool) {
+        self.no_window_at_point.store(none, Ordering::SeqCst);
+    }
+
+    /// Reorders `AXWindows` for `pid` to return logical slots in `order` while keeping window numbers and handles stable.
+    pub fn reorder_windows(&self, pid: i32, order: Vec<usize>) {
+        self.window_order.lock_or_recover().insert(pid, order);
+    }
+
+    /// Toggles Accessibility dynamically (to test permission withdrawal mid-step).
+    pub fn set_accessibility(&self, ax: bool) {
+        self.ax.store(ax, Ordering::SeqCst);
+    }
+
+    /// Toggles Screen capture dynamically (to test permission withdrawal mid-step).
+    pub fn set_screen(&self, screen: bool) {
+        self.screen.store(screen, Ordering::SeqCst);
+    }
+
     /// Makes `tree()` fail with an AX error so tests verify observation failures are never mistaken for empty windows.
     pub fn set_fail_tree(&self, fail: bool) {
         self.fail_tree.store(fail, Ordering::SeqCst);
+    }
+
+    fn slots_for(&self, pid: i32) -> Vec<usize> {
+        if let Some(ord) = self.window_order.lock_or_recover().get(&pid) {
+            return ord.clone();
+        }
+        let n = self.windows.lock_or_recover().get(&pid).map_or(0, Vec::len);
+        (0..n).collect()
+    }
+
+    fn slot_at(&self, pid: i32, win_idx: usize) -> Option<usize> {
+        self.slots_for(pid).get(win_idx).copied()
     }
 
     /// Appends a control node to window `w` of app `pid` (e.g. simulating dynamic UI appearing for `wait_until`).
@@ -266,13 +312,13 @@ impl Stand {
         list.push(node);
     }
 
-    pub fn no_accessibility(mut self) -> Stand {
-        self.ax = false;
+    pub fn no_accessibility(self) -> Stand {
+        self.ax.store(false, Ordering::SeqCst);
         self
     }
 
-    pub fn no_screen(mut self) -> Stand {
-        self.screen = false;
+    pub fn no_screen(self) -> Stand {
+        self.screen.store(false, Ordering::SeqCst);
         self
     }
 
@@ -340,8 +386,13 @@ impl Stand {
         }
         let mut windows = self.windows.lock_or_recover();
         let list = windows.entry(pid).or_default();
+        let slot = list.len();
         list.push(title.into());
-        self.nodes.lock_or_recover().insert((pid, list.len() - 1), controls);
+        drop(windows);
+        if let Some(ord) = self.window_order.lock_or_recover().get_mut(&pid) {
+            ord.push(slot);
+        }
+        self.nodes.lock_or_recover().insert((pid, slot), controls);
     }
 
     /// Window `w` of app `pid` is now called `title` (a document renamed, a browser gone to another page).
@@ -383,10 +434,10 @@ impl Stand {
 
 impl Desk for Stand {
     fn accessibility(&self) -> bool {
-        self.ax
+        self.ax.load(Ordering::SeqCst)
     }
     fn screen(&self) -> bool {
-        self.screen
+        self.screen.load(Ordering::SeqCst)
     }
     fn locked(&self) -> bool {
         self.locked.load(Ordering::SeqCst)
@@ -399,15 +450,27 @@ impl Desk for Stand {
     }
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         self.note(format!("windows {pid}"));
-        Ok(self.windows.lock_or_recover().get(&pid).cloned().unwrap_or_default())
+        let slots = self.slots_for(pid);
+        let wins = self.windows.lock_or_recover();
+        let Some(list) = wins.get(&pid) else { return Ok(Vec::new()) };
+        Ok(slots.into_iter().filter_map(|s| list.get(s).cloned()).collect())
+    }
+    fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
+        Ok(self.slots_for(pid).into_iter().map(|s| Some(window_number(pid, s))).collect())
     }
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
         self.note(format!("tree {pid} {window}"));
+        if let Some(hook) = self.tree_hook.lock_or_recover().clone() {
+            hook(pid, window);
+        }
         if self.fail_tree.load(Ordering::SeqCst) {
             return Err("accessibility tree could not be read".into());
         }
-        let n = self.nodes.lock_or_recover().get(&(pid, window)).map_or(0, Vec::len);
-        Ok((0..n).filter_map(|i| self.node(pid, window, i)).collect())
+        let Some(slot) = self.slot_at(pid, window) else {
+            return Ok(Vec::new());
+        };
+        let n = self.nodes.lock_or_recover().get(&(pid, slot)).map_or(0, Vec::len);
+        Ok((0..n).filter_map(|i| self.node(pid, slot, i)).collect())
     }
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
         self.note(format!("picture {pid} {window}"));
@@ -415,13 +478,14 @@ impl Desk for Stand {
     }
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
         self.note(format!("capture {pid} {window}"));
+        let slot = self.slot_at(pid, window).unwrap_or(window);
         if let Some(hook) = self.frame_hook.lock_or_recover().clone() {
-            return Ok(hook(pid, window));
+            return Ok(hook(pid, slot));
         }
         let region = self
             .nodes
             .lock_or_recover()
-            .get(&(pid, window))
+            .get(&(pid, slot))
             .and_then(|l| l.first())
             .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
             .unwrap_or([100.0, 80.0, 600.0, 400.0]);
@@ -444,9 +508,44 @@ impl Desk for Stand {
         self.win(pid, w)
     }
     fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
+        if self.no_window_at_point.load(Ordering::SeqCst) {
+            return None;
+        }
+        let contains = |r: [i64; 4]| {
+            r[2] > 0 && r[3] > 0 && x >= r[0] as f64 && x < (r[0] + r[2]) as f64 && y >= r[1] as f64 && y < (r[1] + r[3]) as f64
+        };
         if let Some((pid, win, r)) = *self.occluder.lock_or_recover() {
-            if r[2] > 0 && r[3] > 0 && x >= r[0] as f64 && x < (r[0] + r[2]) as f64 && y >= r[1] as f64 && y < (r[1] + r[3]) as f64 {
+            if contains(r) {
                 return Some((pid, win));
+            }
+        }
+        let check_slot = |pid: i32, slot: usize| -> Option<(i32, u32)> {
+            let nodes = self.nodes.lock_or_recover();
+            let root = nodes.get(&(pid, slot))?.first()?;
+            contains(root.frame).then(|| (pid, window_number(pid, slot)))
+        };
+        let front = *self.front.lock_or_recover();
+        if let Some(fpid) = front {
+            if let Some(fslot) = self.focused.lock_or_recover().get(&fpid).copied().unwrap_or(Some(0)) {
+                if let Some(hit) = check_slot(fpid, fslot) {
+                    return Some(hit);
+                }
+            }
+            for slot in self.slots_for(fpid) {
+                if let Some(hit) = check_slot(fpid, slot) {
+                    return Some(hit);
+                }
+            }
+        }
+        let app_pids: Vec<i32> = self.apps.lock_or_recover().iter().map(|a| a.pid).collect();
+        for pid in app_pids {
+            if Some(pid) == front || pid == OWN {
+                continue;
+            }
+            for slot in self.slots_for(pid) {
+                if let Some(hit) = check_slot(pid, slot) {
+                    return Some(hit);
+                }
             }
         }
         None
