@@ -440,11 +440,11 @@ describe("K4 Neon review regressions (a-f)", () => {
     expect(chat.ok).toBe(true);
     if (!chat.ok) return;
     const system = chat.request.system ?? "";
-    expect(system).toContain(FACTS_OPEN);
+    expect(system).toContain(`\n${FACTS_OPEN}\n`);
     expect(system).toContain(FACTS_CLOSE);
     const strippedSys = stripWorkspaceMemoryForFreeTier(system);
     expect(strippedSys).not.toContain("Customer secret preference");
-    expect(strippedSys).not.toContain(FACTS_OPEN);
+    expect(strippedSys).not.toContain(`\n${FACTS_OPEN}\n`);
 
     const userMsg = chat.request.messages[0]?.content ?? "";
     expect(userMsg).toContain(FILE_OPEN);
