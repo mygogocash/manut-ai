@@ -172,4 +172,16 @@ export const card = {
   "card.stage.unconfirmed": "Outcome unconfirmed · Check status before trying again",
   "card.reconciledSent": "Confirmed on check · Sent once",
   "card.reconciledStillUnknown": "Still unconfirmed. Nothing was sent again.",
+  // item 383d: one card for up to three replies prepared together by one member for different customers
+  "card.batch.titleLine": "Send these {n} replies on LINE?",
+  "card.batch.title": "Send these {n} replies?",
+  "card.batch.sendBoth": "Send both",
+  "card.batch.sendMany": "Send {n} replies",
+  "card.batch.sentOf": "{sent} of {total} sent",
+  "card.batch.allSent": "All {n} sent",
+  "card.batch.noneDeclined": "Not sent",
+  "card.batch.skippedExpired": "Expired · Not sent",
+  "card.batch.skippedChanged": "Changed since you saw it · Not sent",
+  "card.batch.skippedElsewhere": "{why} · Not sent again",
+  "card.batch.updated": "Updated",
 };

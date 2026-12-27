@@ -41,8 +41,8 @@ export const askRowKey = (a: { readonly bot: string; readonly item: { readonly i
  *  people wrote, so it is kept in memory only. */
 export function askTurn(item: Ask["item"]): string {
   if (item.kind === "clarify") return JSON.stringify([item.ask_gen, item.question, item.choices, item.questions]);
-  const { ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop, choices, passOn, passedOn, outdated } = item;
-  return JSON.stringify([ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop?.id, choices, passOn, passedOn, outdated]);
+  const { ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop, choices, passOn, passedOn, outdated, batchId } = item;
+  return JSON.stringify([ask_gen, revision, approvalKind, title, command, words, copyText, how, recipient, amountSatang, member, shop?.id, choices, passOn, passedOn, outdated, batchId]);
 }
 
 /** How many asks that ended while the page was open it keeps showing. Past it the one that ended first goes. */

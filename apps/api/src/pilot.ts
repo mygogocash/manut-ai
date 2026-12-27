@@ -78,6 +78,7 @@ import type { ShopTemplate } from "@manut/shop-templates";
 import { checkedTemplate, newShopSetup } from "./routine-setup";
 import { beginMake, twice } from "./shops-store";
 import { REPLY_REVISION, type ActionProposalJSON, type ReplyClaim } from "./task-object";
+import { replyBatchIdOf } from "./task-proposal";
 import type { GoogleEnv } from "./google";
 import { authCall, credStub, tenantCall, tenantDelete, type TenantDataEnv } from "./tenant-data";
 
@@ -1772,10 +1773,12 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
   const current = await flags();
   if (!current.officeCloud) return json({ error: "feature_disabled", feature: "officeCloud" }, 403);
   if (!current.officeExternalWrites) return json({ error: "feature_disabled", feature: "officeExternalWrites" }, 403);
-  const { messageId, text } = body;
+  const { messageId, text, batchId: rawBatch } = body;
   if (!bounded(messageId, 128) || typeof text !== "string" || text.length < 1 || text.length > LINE_TEXT_MAX) {
     return json({ error: "invalid_request" }, 400);
   }
+  const batchId = rawBatch === undefined ? undefined : replyBatchIdOf(rawBatch);
+  if (rawBatch !== undefined && !batchId) return json({ error: "invalid_request" }, 400);
   const webOrigin = originOf(env.WEB_ORIGIN);
   if (!webOrigin) return json({ error: "not_configured", setting: "WEB_ORIGIN" }, 503);
   if (!env.APPROVAL_LINK_SECRET || env.APPROVAL_LINK_SECRET.length < 32) {
@@ -1824,6 +1827,7 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
       headers: { "content-type": "application/json", "x-tenant": tenant, ...(claim ? { "x-routines": "1" } : {}) },
       body: JSON.stringify({
         ...(claim ? { claim } : {}),
+        ...(batchId ? { batchId } : {}),
         connectionId: message.connectionId,
         providerAccountId: meta.accountId,
         operationType: LINE_PUSH_OPERATION,

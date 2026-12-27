@@ -375,3 +375,145 @@ describe("a reply stored before replies had requests", () => {
     expect(await view(reply)).toBe("rejected");
   });
 });
+
+describe("grouped reply batches (item 383d)", () => {
+  async function customerWritesAs(shop: Shop, userId: string, text: string): Promise<string> {
+    const raw = JSON.stringify({
+      destination: BOT,
+      events: [{
+        type: "message",
+        mode: "active",
+        timestamp: Date.now(),
+        source: { type: "user", userId },
+        webhookEventId: eventId(),
+        deliveryContext: { isRedelivery: false },
+        replyToken: "fixture-reply-token",
+        message: { type: "text", id: `${Date.now()}-${eventCounter}`, text },
+      }],
+    });
+    const delivered = await call(`/v1/inbound/line/${shop.connectionId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-line-signature": await lineSign(raw) },
+      body: raw,
+    });
+    expect(delivered.status).toBe(200);
+    const listedRes = await tenantCall(bindings, shop.tenant, `/pilot/messages?tenant=${encodeURIComponent(shop.tenant)}`);
+    expect(listedRes.status).toBe(200);
+    const listed = (await listedRes.json()) as { messages: { id: string; text: string; lineUserId: string }[] };
+    return listed.messages.find((m) => m.text === text && m.lineUserId === userId)!.id;
+  }
+
+  it("carries batchId on up to 3 replies for different customers, refuses a 4th or a duplicate customer, and settles each independently through approval-core", async () => {
+    const shop = await setupShop();
+    const u1 = `U${"a".repeat(32)}`;
+    const u2 = `U${"b".repeat(32)}`;
+    const u3 = `U${"c".repeat(32)}`;
+    const u4 = `U${"d".repeat(32)}`;
+    const batchId = "batch-nam-001";
+
+    const m1 = await customerWritesAs(shop, u1, "Ship to Chiang Mai?");
+    const m2 = await customerWritesAs(shop, u2, "Open tomorrow?");
+    const m3 = await customerWritesAs(shop, u3, "How much for 2 boxes?");
+    const m4 = await customerWritesAs(shop, u4, "Another question?");
+    const m1Again = await customerWritesAs(shop, u1, "Follow up from customer 1");
+
+    const r1 = await admin<Omit<Reply, "token">>("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m1, text: "Yes, 2 days.", batchId });
+    expect(r1.status).toBe(200);
+    const r2 = await admin<Omit<Reply, "token">>("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m2, text: "Open at 8:00.", batchId });
+    expect(r2.status).toBe(200);
+
+    // Two replies for the same customer in one batch are refused (409 duplicate_batch_recipient).
+    const dupCustomer = await admin("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m1Again, text: "Second reply to u1", batchId });
+    expect(dupCustomer.status).toBe(409);
+    expect(dupCustomer.body.error).toBe("duplicate_batch_recipient");
+
+    const r3 = await admin<Omit<Reply, "token">>("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m3, text: "200 baht.", batchId });
+    expect(r3.status).toBe(200);
+
+    // A 4th reply in the same batch is refused (409 batch_full).
+    const r4 = await admin("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m4, text: "Fourth reply.", batchId });
+    expect(r4.status).toBe(409);
+    expect(r4.body.error).toBe("batch_full");
+
+    // Invalid batchId syntax is refused (400 invalid_request).
+    const badBatch = await admin("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m4, text: "Bad batch", batchId: "bad/batch id!" });
+    expect(badBatch.status).toBe(400);
+
+    // Multi-recipient batched reply is refused (400 invalid_request).
+    const multiRecipient = await bindings.TASK.get(bindings.TASK.idFromName(r1.body.taskId)).fetch(new Request("https://task/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": shop.tenant },
+      body: JSON.stringify({
+        batchId: "batch-multi",
+        connectionId: shop.connectionId,
+        providerAccountId: BOT,
+        operationType: "line.message.push",
+        targetResourceId: BOT,
+        resourceScope: [BOT],
+        recipients: [u1, u2],
+        payload: { to: u1, text: "Never multicast in a batch" },
+        grantRevision: 1,
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+    }));
+    expect(multiRecipient.status).toBe(400);
+
+    // Mixing asking members inside one batch is refused (409 batch_member_mismatch).
+    const memberBatch = "batch-member-check";
+    const m5 = await customerWritesAs(shop, `U${"e".repeat(32)}`, "Member batch message 1");
+    const m6 = await customerWritesAs(shop, `U${"f".repeat(32)}`, "Member batch message 2");
+    const mb1 = await admin<Omit<Reply, "token">>("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m5, text: "From Nam.", batchId: memberBatch });
+    expect(mb1.status).toBe(200);
+    await runInDurableObject(bindings.TASK.get(bindings.TASK.idFromName(mb1.body.taskId)), async (_instance, state) => {
+      const act = await state.storage.get<ActionProposalJSON>(`action:${mb1.body.actionId}`);
+      if (!act) throw new Error("missing mb1");
+      await state.storage.put(`action:${mb1.body.actionId}`, { ...act, askedBy: "nam" });
+    });
+    const mb2 = await admin("POST", "/v1/admin/pilot/replies", { tenant: shop.tenant, messageId: m6, text: "From another member.", batchId: memberBatch });
+    expect(mb2.status).toBe(409);
+    expect(mb2.body.error).toBe("batch_member_mismatch");
+
+    // Non-reply action proposals reject batchId (400 invalid_request).
+    const nonReply = await bindings.TASK.get(bindings.TASK.idFromName(r1.body.taskId)).fetch(new Request("https://task/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": shop.tenant },
+      body: JSON.stringify({
+        batchId: "batch-cmd",
+        connectionId: "conn-1",
+        providerAccountId: "acct-1",
+        operationType: "linear.issue.create",
+        targetResourceId: "ws/shop",
+        resourceScope: ["ws/shop"],
+        payload: { title: "Never batch commands" },
+        grantRevision: 1,
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+    }));
+    expect(nonReply.status).toBe(400);
+
+    // Each of the 3 replies opened its own independent approval-core request carrying batchId in detail.
+    for (const r of [r1.body, r2.body, r3.body]) {
+      const got = await stored(shop.tenant, r.taskId, r.actionId);
+      expect(got.status).toBe(200);
+      expect(got.body.record.request.kind).toBe("reply");
+      expect(got.body.record.request.detail).toMatchObject({ batchId });
+    }
+
+    // Expire r2 while r1 and r3 remain valid: deciding each individually sends r1 & r3 and refuses r2 as expired.
+    await runInDurableObject(bindings.TASK.get(bindings.TASK.idFromName(r2.body.taskId)), async (_instance, state) => {
+      const rec = await state.storage.get<ApprovalRecord>(`request:${r2.body.actionId}`);
+      if (!rec || rec.status !== "pending") throw new Error("missing r2");
+      await state.storage.put(`request:${r2.body.actionId}`, {
+        ...rec,
+        request: { ...rec.request, expiresAt: Date.now() - 1_000 },
+      });
+    });
+
+    const d1 = await decideRequest(shop.tenant, r1.body.taskId, r1.body.actionId, { optionId: "approve", role: "owner" });
+    const d2 = await decideRequest(shop.tenant, r2.body.taskId, r2.body.actionId, { optionId: "approve", role: "owner" });
+    const d3 = await decideRequest(shop.tenant, r3.body.taskId, r3.body.actionId, { optionId: "approve", role: "owner" });
+    expect(d1.body.result.ok).toBe(true);
+    expect(d2.body.result).toMatchObject({ ok: false, refused: "expired" });
+    expect(d3.body.result.ok).toBe(true);
+  });
+});

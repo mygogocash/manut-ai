@@ -305,6 +305,8 @@ export type ApprovalItem = {
   revision?: number;
   /** Once timed out, the member can prepare it again as a new ask (item 237n): the card offers Ask again. */
   askAgain?: boolean;
+  /** Optional grouping id for up to three LINE replies prepared together by one member for different customers (item 383d). */
+  batchId?: string;
 };
 export type ClarifyItem = {
   kind: "clarify";

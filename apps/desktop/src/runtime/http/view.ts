@@ -316,6 +316,7 @@ function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
     const task = part.work?.tasks.find((x) => x.id === a.taskId);
     const recipient = askRecipient(a, task);
     const copyText = askCopyText(a, task);
+    const batchId = kind === "reply" ? detailOf(a.record.request).batchId?.trim() || undefined : undefined;
     return {
       event: "approval.request",
       bot: TEAM,
@@ -330,6 +331,7 @@ function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
       ...askerFields(a, task, part.work?.team),
       ...(recipient ? { recipient } : {}),
       ...(copyText !== undefined ? { copy_text: copyText } : {}),
+      ...(batchId ? { batch_id: batchId } : {}),
       ...askHow(a, task),
       shop: { id: shop.id, name: shop.name, owner: shop.owner, role: shop.role },
       asked_at: sec(a.record.request.createdAt),
@@ -355,6 +357,7 @@ export function pendingAsks(snapshot: ShopSnapshot): EventOf<"approval.request">
       const choices = unreadableBooks(a) ? [] : choicesOf(a);
       const recipient = askRecipient(a, task);
       const copyText = askCopyText(a, task);
+      const batchId = a.record.request.kind === "reply" ? detailOf(a.record.request).batchId?.trim() || undefined : undefined;
       return {
         event: "approval.request",
         bot: TEAM,
@@ -370,6 +373,7 @@ export function pendingAsks(snapshot: ShopSnapshot): EventOf<"approval.request">
         ...askerFields(a, task, snapshot.team),
         ...(recipient ? { recipient } : {}),
         ...(copyText !== undefined ? { copy_text: copyText } : {}),
+        ...(batchId ? { batch_id: batchId } : {}),
         ...askHow(a, task),
       };
     });

@@ -28,9 +28,9 @@ describe("an open request", () => {
     expect(askId(a)).toBe("action-1@1");
   });
 
-  it("keeps what the request shows, and only the words this app shows: the operation, where it goes, to whom, and its text", () => {
-    const a = decoded({ detail: { ...replyDetail(), canary: "CANARY", nested: { token: "CANARY" } } });
-    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your order ships tomorrow morning." });
+  it("keeps what the request shows, and only the words this app shows: the operation, where it goes, to whom, its text, and its batch id", () => {
+    const a = decoded({ detail: { ...replyDetail(), batchId: "batch-nam-1", canary: "CANARY", nested: { token: "CANARY" } } });
+    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your order ships tomorrow morning.", batchId: "batch-nam-1" });
     expect(JSON.stringify(a.record)).not.toContain("CANARY");
     // the API's whole entry is kept apart, as every record the runtime reads keeps it, for a later slice
     expect(JSON.stringify(a.raw)).toContain("CANARY");
