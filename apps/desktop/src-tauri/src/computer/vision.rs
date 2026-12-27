@@ -56,7 +56,7 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
         // "oin/<tok>" and unslashed "approve/<tok>" match when followed by a token-like suffix (avoiding prose like
         // "approve/reject").
         let lower = trimmed.to_ascii_lowercase();
-        for clipped in ["pprove/", "prove/", "elete/", "lete/"] {
+        for clipped in ["pprove/", "elete/"] {
             if let Some(rest) = lower.strip_prefix(clipped) {
                 let tok_len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(b)).count();
                 if tok_len >= 3 {
@@ -64,7 +64,7 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
                 }
             }
         }
-        for short_clipped in ["rove/", "ove/", "ete/", "oin/"] {
+        for short_clipped in ["prove/", "rove/", "ove/", "lete/", "ete/", "oin/"] {
             if let Some(rest) = lower.strip_prefix(short_clipped) {
                 let raw_rest = &trimmed[short_clipped.len()..];
                 let tok: &str = raw_rest.split(|c: char| !(c.is_ascii_alphanumeric() || "-._~%".contains(c))).next().unwrap_or("");
@@ -185,45 +185,88 @@ pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [
     let lines = group_reading_lines(obs);
     let mut flagged = vec![false; obs.len()];
 
-    // 1. Individual boxes.
+    struct LineRun {
+        indices: Vec<usize>,
+        x0: f64,
+        x1: f64,
+        y_bot: f64,
+        y_top: f64,
+        max_h: f64,
+    }
+
+    // Split each reading line into horizontal column runs (breaking on wide column gutters > 12% of frame width so
+    // a sidebar/timestamp column does not merge with a chat pane on the same horizontal line).
+    let mut line_runs: Vec<Vec<LineRun>> = Vec::with_capacity(lines.len());
     for line in &lines {
+        let mut runs: Vec<LineRun> = Vec::new();
         for &idx in line {
-            let (ref text, [vx, _, _, _]) = obs[idx];
-            if vision_text_has_link(text, vx <= 0.04) {
-                flagged[idx] = true;
+            let [vx, vy, vw, vh] = obs[idx].1;
+            let vx1 = vx + vw;
+            let vy1 = vy + vh;
+            if let Some(last) = runs.last_mut() {
+                if vx - last.x1 <= 0.12 {
+                    last.indices.push(idx);
+                    last.x1 = last.x1.max(vx1);
+                    last.y_bot = last.y_bot.min(vy);
+                    last.y_top = last.y_top.max(vy1);
+                    last.max_h = last.max_h.max(vh);
+                    continue;
+                }
             }
+            runs.push(LineRun { indices: vec![idx], x0: vx, x1: vx1, y_bot: vy, y_top: vy1, max_h: vh });
         }
-        // 2. Same-line joined boxes (handles split + left-clipped without cross-line noise).
-        if line.len() >= 2 {
-            flag_joined_sequence(obs, line, &mut flagged);
+        line_runs.push(runs);
+    }
+
+    // 1. Individual boxes and 2. same-line horizontal column runs (split + left-clipped links without cross-column noise).
+    for runs in &line_runs {
+        for run in runs {
+            for &idx in &run.indices {
+                let (ref text, [vx, _, _, _]) = obs[idx];
+                if vision_text_has_link(text, vx <= 0.04) {
+                    flagged[idx] = true;
+                }
+            }
+            if run.indices.len() >= 2 {
+                flag_joined_sequence(obs, &run.indices, &mut flagged);
+            }
         }
     }
 
-    // 3. Full reading-order joined stream (handles multi-line wrapped URLs).
-    let flat_order: Vec<usize> = lines.iter().flat_map(|l| l.iter().copied()).collect();
-    flag_joined_sequence(obs, &flat_order, &mut flagged);
-
-    // 4. Same-column vertically adjacent pairs (skipping interleaved sidebar/timestamp lines in other columns so a
-    //    2-line wrapped URL in a chat pane is still joined even when a sidebar or timestamp sits in between).
-    for i in 0..lines.len() {
-        for &top_idx in &lines[i] {
-            let [tx, ty, tw, th] = obs[top_idx].1;
-            let tx_end = tx + tw;
-            for line_below in &lines[(i + 1)..] {
-                let mut matched_col = false;
-                for &bot_idx in line_below {
-                    let [bx, by, bw, bh] = obs[bot_idx].1;
-                    let bx_end = bx + bw;
-                    let overlaps_x = tx < bx_end && bx < tx_end;
-                    if overlaps_x {
-                        matched_col = true;
-                        let dy = (ty - by).abs();
-                        if dy <= (th + bh).max(0.05) * 2.5 {
-                            flag_joined_sequence(obs, &[top_idx, bot_idx], &mut flagged);
+    // 3. Column-aligned vertically adjacent wraps (up to 3 consecutive close lines in the same column, skipping
+    //    interleaved sidebar/timestamp lines in other columns and stopping across blank paragraph gaps > 1.5x height).
+    for i in 0..line_runs.len() {
+        for start_run in &line_runs[i] {
+            let mut seq = start_run.indices.clone();
+            let mut cur_x0 = start_run.x0;
+            let mut cur_x1 = start_run.x1;
+            let mut cur_y_bot = start_run.y_bot;
+            let mut cur_h = start_run.max_h;
+            let mut added_lines = 0usize;
+            for below in &line_runs[(i + 1)..] {
+                if added_lines >= 2 {
+                    break;
+                }
+                let mut matched_in_col = false;
+                let mut chained = false;
+                for next in below {
+                    if next.x0 < cur_x1 && cur_x0 < next.x1 {
+                        matched_in_col = true;
+                        let gap = cur_y_bot - next.y_top;
+                        if gap <= cur_h.max(next.max_h).max(0.03) * 1.5 {
+                            seq.extend_from_slice(&next.indices);
+                            cur_x0 = cur_x0.min(next.x0);
+                            cur_x1 = cur_x1.max(next.x1);
+                            cur_y_bot = next.y_bot;
+                            cur_h = next.max_h;
+                            added_lines += 1;
+                            chained = true;
+                            flag_joined_sequence(obs, &seq, &mut flagged);
+                            break;
                         }
                     }
                 }
-                if matched_col {
+                if matched_in_col && !chained {
                     break;
                 }
             }
