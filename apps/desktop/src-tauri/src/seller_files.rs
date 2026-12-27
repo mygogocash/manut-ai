@@ -2351,13 +2351,20 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<i64> {
 
     if let Some(tp_owned) = time_part {
         let mut core = tp_owned.trim();
+        // Strip optional Thai time suffix (`น.` / `น`) safely on UTF-8 char boundaries.
+        core = core
+            .strip_suffix("น.")
+            .or_else(|| core.strip_suffix("น"))
+            .unwrap_or(core)
+            .trim_end();
         let mut am_pm: Option<bool> = None; // Some(true) = PM, Some(false) = AM
-        if core.len() >= 2 {
-            let tail2 = &core[core.len() - 2..];
-            if tail2.eq_ignore_ascii_case("AM") {
+        let core_bytes = core.as_bytes();
+        if core_bytes.len() >= 2 {
+            let tail2 = &core_bytes[core_bytes.len() - 2..];
+            if tail2.eq_ignore_ascii_case(b"AM") {
                 am_pm = Some(false);
                 core = core[..core.len() - 2].trim_end();
-            } else if tail2.eq_ignore_ascii_case("PM") {
+            } else if tail2.eq_ignore_ascii_case(b"PM") {
                 am_pm = Some(true);
                 core = core[..core.len() - 2].trim_end();
             }
@@ -4056,6 +4063,8 @@ mod tests {
         assert_eq!(parse_timestamp_ms("2569-12-20 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
         assert_eq!(parse_timestamp_ms("20/12/2569 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
         assert_eq!(parse_timestamp_ms("20 ธ.ค. 2569 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("20 ธ.ค. 2569 14:30 น."), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("20/12/2569 14:30 น"), Some(expected_2026_dec_20_1430_bkk));
         assert_eq!(parse_timestamp_ms("๒๐/๑๒/๒๕๖๙ ๑๔:๓๐:๐๐"), Some(expected_2026_dec_20_1430_bkk));
         assert_eq!(parse_timestamp_ms("20/12/2569 02:30 PM"), Some(expected_2026_dec_20_1430_bkk));
         assert_eq!(parse_timestamp_ms("29/02/2567"), parse_timestamp_ms("2024-02-29"));
