@@ -186,4 +186,11 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.local.cloudConsent": "このモデルはこのコンピュータではなく Ollama のクラウドで動きます。あなたのメッセージは Ollama Cloud に送られます。",
   "bai.local.agreeUseCloud": "同意して Ollama Cloud に送り使う",
   "bai.local.active": "選択中: {model}",
+  "bai.local.testModel": "モデルをテスト",
+  "bai.local.removeModel": "モデルを削除",
+  "bai.local.activeTag": "選択中",
+  "bai.local.saved": "ローカルモデルを保存しました。",
+  "bai.local.removed": "ローカルモデルを削除しました。",
+  "bai.local.whoLocal": "{provider}（このコンピュータ上）",
+  "bai.local.whoCloud": "{provider}（Ollama Cloud）",
 };

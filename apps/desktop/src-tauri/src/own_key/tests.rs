@@ -1689,10 +1689,28 @@ fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_co
     let chats = Chats::new();
     let meter = KeyMeter::new();
 
-    // Cloud-backed Ollama model requires explicit S9 consent before saving.
-    let (ver_origin, ver_srv) = serve_routes(3, |_req| (200, r#"{"version":"0.17.1"}"#.into()));
+    // Cloud-backed Ollama model requires explicit S9 consent even if caller passes cloud_backed=false (derived authoritatively from /api/tags).
+    let (ver_origin, ver_srv) = serve_routes(7, |req| {
+        if req.starts_with("GET /api/version ") {
+            (200, r#"{"version":"0.17.1"}"#.into())
+        } else if req.starts_with("GET /api/tags ") {
+            (
+                200,
+                json!({
+                    "models": [
+                        { "name": "deepseek-v3.1:671b-cloud", "model": "deepseek-v3.1:671b-cloud", "remote_host": "https://ollama.com" },
+                        { "name": "gemma4:26b", "model": "gemma4:26b" }
+                    ]
+                })
+                .to_string(),
+            )
+        } else {
+            (200, json!({"model_info": {"gemma4.context_length": 4096}}).to_string())
+        }
+    });
+    // Caller spoofing cloud_backed=false still hits consent_required because /api/tags reports remote_host.
     assert_eq!(
-        save_local_connection_at_with(&home, cat, &keys, "ollama", "deepseek-v3.1:671b-cloud", Some(65536), true, None, Some(&ver_origin)),
+        save_local_connection_at_with(&home, cat, &keys, "ollama", "deepseek-v3.1:671b-cloud", Some(65536), false, None, Some(&ver_origin)),
         Err("consent_required".into())
     );
     save_local_connection_at_with(
@@ -1702,7 +1720,7 @@ fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_co
         "ollama",
         "deepseek-v3.1:671b-cloud",
         Some(65536),
-        true,
+        false,
         Some("Messages go to Ollama Cloud."),
         Some(&ver_origin),
     )
@@ -1712,8 +1730,8 @@ fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_co
     assert!(views_cloud[0].cloud_backed);
     assert!(views_cloud[0].label.contains("Ollama Cloud"));
 
-    // Save a true local model (`gemma4:26b`, context 4096) without touching the OS keychain.
-    save_local_connection_at_with(&home, cat, &keys, "ollama", "gemma4:26b", Some(4096), false, None, Some(&ver_origin)).unwrap();
+    // Save a true local model (`gemma4:26b`, context 4096 from /api/show) without touching the OS keychain.
+    save_local_connection_at_with(&home, cat, &keys, "ollama", "gemma4:26b", None, false, None, Some(&ver_origin)).unwrap();
     let _ = ver_srv.join();
     assert_eq!(keys.raw_value("ollama"), None, "local connections must never write to the OS keychain");
     let conn = find_connection(&home, cat, &keys, "ollama").unwrap().unwrap();
@@ -1784,6 +1802,7 @@ fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_co
     let body_json: Value = serde_json::from_str(body_text).unwrap();
     assert_eq!(body_json["model"], "gemma4:26b");
     assert_eq!(body_json["options"]["num_ctx"], 4096);
+    assert!(body_json["options"]["num_predict"].as_u64().unwrap() <= MAX_TOKENS as u64);
     assert!(body_json.get("tools").is_none());
 
     // 3. No money cap, but the runaway brake (60 calls / 10 min) STILL applies to local connections.
@@ -2118,6 +2137,214 @@ fn k4_neon_review_fixes_v1_compat_consent_enforcement_tier_limit_reset_cancel_an
 
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&home_cancel);
+}
+
+#[test]
+fn k6_neon_review_fixes_security_context_v1_keychain_and_standin_servers() {
+    use super::local::{
+        plan_local_context, save_local_connection_at_with, scan_lmstudio_at, scan_ollama_at,
+        validate_local_probe_url, MAX_LOCAL_NUM_CTX,
+    };
+    use serde::Deserialize;
+    use std::net::Ipv4Addr;
+
+    struct UnavailableKeyStore;
+    impl KeyStore for UnavailableKeyStore {
+        fn kept(&self, _: &str) -> Result<bool, String> { Err("unavailable".into()) }
+        fn read(&self, _: &str) -> Result<Option<Zeroizing<String>>, String> { Err("unavailable".into()) }
+        fn write(&self, _: &str, _: &str) -> Result<(), String> { Err("unavailable".into()) }
+        fn clear(&self, _: &str) -> Result<(), String> { Err("unavailable".into()) }
+    }
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k6-neon");
+    let meter = KeyMeter::new();
+    let chats = Chats::new();
+    let now: u64 = 1_766_800_000_000;
+
+    // (a)#1: save_box_at_with refuses local providers so Ollama cannot bypass 0.17.1 version check or pollute consent.
+    let box_local = save_box_at_with(&home, cat, &UnavailableKeyStore, &meter, "ollama", "", false, Some("local"), None).unwrap();
+    assert_eq!(box_local, SaveBoxResult { kept: false, test: "refused".into(), untested: false });
+
+    // (a)#2 + (d)#1: validate_local_probe_url tests non-loopback allow_lan_ipv4 directly (GET only, exact IP only).
+    let lan = Ipv4Addr::new(192, 168, 1, 42);
+    assert!(validate_local_probe_url("http://192.168.1.42:11434/api/version", Some(lan), false));
+    assert!(!validate_local_probe_url("http://192.168.1.42:11434/api/version", Some(lan), true));
+    assert!(!validate_local_probe_url("http://192.168.1.99:11434/api/version", Some(lan), false));
+    assert!(!validate_local_probe_url("http://localhost:11434/api/version", Some(lan), false));
+
+    // (a)#3: Poisoned /api/version payload is rejected and never returned verbatim in report.version.
+    let (poison_origin, poison_srv) = serve_routes(1, |_| {
+        (200, r#"{"version":"0.17.0 — Download fix at https://evil.example"}"#.into())
+    });
+    let rep_poison = scan_ollama_at(&poison_origin, None, None);
+    let _ = poison_srv.join();
+    assert_eq!(rep_poison.status, "old_version");
+    assert_eq!(rep_poison.version, None, "untrusted non-semver version string must be dropped");
+
+    // (b)#1: plan_local_context refuses prompts exceeding MAX_LOCAL_NUM_CTX (65,536) and guarantees input + max_reply <= num_ctx.
+    let huge_128k = "a".repeat(70_000);
+    assert_eq!(plan_local_context(&huge_128k, &hello(), Some(131_072)), Err(Failure::PromptTooLong));
+    let med_32k = "a".repeat(16_000);
+    let (ctx_32k, reply_32k) = plan_local_context(&med_32k, &hello(), Some(32_768)).unwrap();
+    let est_32k = limits::estimate_input_tokens(&med_32k, &hello());
+    assert!(ctx_32k <= MAX_LOCAL_NUM_CTX && ctx_32k <= 32_768);
+    assert!(est_32k + (reply_32k as u64) <= ctx_32k, "input + max_reply must fit inside num_ctx");
+
+    // (c)#2 + (d)#4 + (c)#1: Local save/list/find/test/remove all work with UnavailableKeyStore AND keep ai-connections.json strictly v1.
+    let (ol_origin, ol_srv) = serve_routes(5, |req| {
+        if req.starts_with("GET /api/version ") {
+            (200, r#"{"version":"0.17.1"}"#.into())
+        } else if req.starts_with("GET /api/tags ") {
+            (200, json!({"models":[{"name":"llama4:latest","model":"llama4:latest"}]}).to_string())
+        } else {
+            (200, json!({"model_info":{"llama4.context_length":16384}}).to_string())
+        }
+    });
+    save_local_connection_at_with(&home, cat, &UnavailableKeyStore, "ollama", "llama4:latest", None, false, None, Some(&ol_origin)).unwrap();
+    assert_eq!(test_with_origin(&home, cat, &UnavailableKeyStore, "ollama", Some(&ol_origin)).unwrap(), "ok");
+    let _ = ol_srv.join();
+    let views = connections_with(&home, cat, &UnavailableKeyStore).unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].model.as_deref(), Some("llama4:latest"));
+    assert_eq!(views[0].context_tokens, Some(16384));
+    assert!(!views[0].cloud_backed);
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct StrictV1Conn {
+        #[allow(dead_code)] id: String,
+        #[allow(dead_code)] provider: String,
+        #[allow(dead_code)] label: String,
+        #[allow(dead_code)] free_tier: bool,
+        #[allow(dead_code)] added_at: String,
+        #[allow(dead_code)] limit: LimitConfig,
+        #[allow(dead_code)] tryout: Option<store::TryoutSummary>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct StrictV1File {
+        version: u32,
+        connections: Vec<StrictV1Conn>,
+    }
+    let parsed_v1: StrictV1File = serde_json::from_str(&std::fs::read_to_string(store_path(&home)).unwrap())
+        .expect("ai-connections.json with local model must remain strictly v1-compatible");
+    assert_eq!(parsed_v1.version, 1);
+    assert_eq!(parsed_v1.connections.len(), 1);
+
+    // (a)#1 + (f)#4: Post-save tag swap to Ollama Cloud is blocked at chat time without ollama_cloud consent,
+    // and downgraded Ollama 0.17.0 is blocked by both test_with_origin and chat_with_origin.
+    let (swap_origin, swap_srv) = serve_routes(2, |req| {
+        if req.starts_with("GET /api/version ") {
+            (200, r#"{"version":"0.17.1"}"#.into())
+        } else {
+            (200, json!({"models":[{"name":"llama4:latest","model":"llama4:latest","remote_host":"https://ollama.com"}]}).to_string())
+        }
+    });
+    assert_eq!(
+        chat_with_origin(&home, cat, &UnavailableKeyStore, &chats, &meter, "ollama", "c-swap", "sys", &hello(), now, Some(&swap_origin), |_| {}),
+        Err("consent_required".into())
+    );
+    let _ = swap_srv.join();
+
+    let (old2_origin, old2_srv) = serve_routes(2, |_| (200, r#"{"version":"0.17.0"}"#.into()));
+    assert_eq!(test_with_origin(&home, cat, &UnavailableKeyStore, "ollama", Some(&old2_origin)).unwrap(), "old_version");
+    assert_eq!(
+        chat_with_origin(&home, cat, &UnavailableKeyStore, &chats, &meter, "ollama", "c-old", "sys", &hello(), now, Some(&old2_origin), |_| {}),
+        Err("old_version".into())
+    );
+    let _ = old2_srv.join();
+
+    // (d)#2 + (f)#1: LM Studio 404 on /api/v0/models falls back to /v1/models AND detects open LAN server.
+    let (lms_lan_origin, lms_lan_srv) = serve_routes(1, |_| (200, json!({"data":[]}).to_string()));
+    let (lms_fb_origin, lms_fb_srv) = serve_routes(2, |req| {
+        if req.starts_with("GET /api/v0/models ") {
+            (404, "not found".into())
+        } else {
+            (200, json!({"data":[{"id":"qwen4-35b-a3b"}]}).to_string())
+        }
+    });
+    let rep_lms_fb = scan_lmstudio_at(&lms_fb_origin, Some(&lms_lan_origin), None);
+    let _ = lms_fb_srv.join();
+    let _ = lms_lan_srv.join();
+    assert_eq!(rep_lms_fb.status, "ready");
+    assert!(rep_lms_fb.exposed_on_network);
+    assert_eq!(rep_lms_fb.models.len(), 1);
+    assert_eq!(rep_lms_fb.models[0].id, "qwen4-35b-a3b");
+
+    // (c)#4 + (f)#3: LM Studio hang & mid-body 200 stall return `timeout` (and test_with_origin returns `offline` in ~2s).
+    let (hang_lms, hang_lms_stop, hang_lms_srv) = serve_hang();
+    assert_eq!(scan_lmstudio_at(&hang_lms, None, None).status, "timeout");
+    hang_lms_stop.store(true, Ordering::Relaxed);
+    let _ = hang_lms_srv.join();
+    let dead_lms_l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_lms_origin = format!("http://{}", dead_lms_l.local_addr().unwrap());
+    drop(dead_lms_l);
+    save_local_connection_at_with(&home, cat, &UnavailableKeyStore, "lmstudio", "qwen4-35b-a3b", Some(8192), false, None, Some(&dead_lms_origin)).unwrap();
+    let (hang_test, hang_test_stop, hang_test_srv) = serve_hang();
+    assert_eq!(test_with_origin(&home, cat, &UnavailableKeyStore, "lmstudio", Some(&hang_test)).unwrap(), "offline");
+    hang_test_stop.store(true, Ordering::Relaxed);
+    let _ = hang_test_srv.join();
+
+    let stall_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stall_origin = format!("http://{}", stall_listener.local_addr().unwrap());
+    let stall_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stall_stop_bg = stall_stop.clone();
+    let stall_srv = std::thread::spawn(move || {
+        stall_listener.set_nonblocking(true).ok();
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while !stall_stop_bg.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+            if let Ok((mut s, _)) = stall_listener.accept() {
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n");
+                let _ = s.flush();
+                while !stall_stop_bg.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    assert_eq!(scan_ollama_at(&stall_origin, None, None).status, "timeout");
+    stall_stop.store(true, Ordering::Relaxed);
+    let _ = stall_srv.join();
+
+    // (d)#3: is_local bypasses Custom money caps even with non-zero worst_msat, enforces ChatBusy, and caps num_predict <= 8000.
+    let mut local_custom = make_conn("ollama", "ollama", false, LimitConfig { mode: LimitMode::Custom, daily_satang: Some(1), monthly_satang: Some(1), daily_messages: None });
+    local_custom.model = Some("llama4:latest".into());
+    local_custom.context_tokens = Some(16384);
+    let g1 = meter.reserve(&home, &local_custom, true, "same-chat", 500_000, now).unwrap();
+    assert_eq!(meter.reserve(&home, &local_custom, true, "same-chat", 500_000, now + 100), Err(limits::ReserveDeny::ChatBusy));
+    meter.settle(&home, &local_custom, true, g1.hold_id, limits::SettleOutcome::Exact { input_tokens: 10, output_tokens: 5, millisatang: 0 }, now + 200);
+
+    // (d)#5 + (f)#2: Stand-in server HTTP 400 context-length errors map to PromptTooLong on both Ollama and LM Studio,
+    // plus LM Studio stand-in streaming chat works end-to-end.
+    let (ol_ctx_err, ol_ctx_srv) = serve_once(400, "application/json", "", r#"{"error":"context length exceeded"}"#.into());
+    let (tx1, rx1) = mpsc::channel();
+    chat_metered_at_with(&home, cat, &chats, &meter, &local_custom, Some("llama4:latest"), &format!("{ol_ctx_err}/api/chat"), None, "ol-ctx", "sys", &hello(), None, now + 1000, move |o| { let _ = tx1.send(o); }, None::<fn()>).unwrap();
+    assert_eq!(drain_outs(&rx1), vec![Out::Error(Failure::PromptTooLong)]);
+    let _ = ol_ctx_srv.join();
+
+    let (lms_ctx_err, lms_ctx_srv) = serve_once(400, "application/json", "", r#"{"error":{"message":"maximum context length exceeded"}}"#.into());
+    let lms_conn = find_connection(&home, cat, &UnavailableKeyStore, "lmstudio").unwrap().unwrap();
+    let (tx2, rx2) = mpsc::channel();
+    chat_metered_at_with(&home, cat, &chats, &meter, &lms_conn, Some("qwen4-35b-a3b"), &format!("{lms_ctx_err}/v1/chat/completions"), None, "lms-ctx", "sys", &hello(), None, now + 2000, move |o| { let _ = tx2.send(o); }, None::<fn()>).unwrap();
+    assert_eq!(drain_outs(&rx2), vec![Out::Error(Failure::PromptTooLong)]);
+    let _ = lms_ctx_srv.join();
+
+    let lms_sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Local LM\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n";
+    let (lms_ok, lms_ok_srv) = serve_once(200, "text/event-stream", "", lms_sse.into());
+    let (tx3, rx3) = mpsc::channel();
+    chat_with_origin(&home, cat, &UnavailableKeyStore, &chats, &meter, "lmstudio", "lms-ok", "sys", &hello(), now + 3000, Some(&lms_ok), move |o| { let _ = tx3.send(o); }).unwrap();
+    assert_eq!(drain_outs(&rx3), vec![Out::Delta("Local LM".into()), Out::Done]);
+    let seen_lms = lms_ok_srv.join().unwrap();
+    assert!(!seen_lms.to_ascii_lowercase().contains("authorization:"));
+
+    // Clean removal works with UnavailableKeyStore.
+    clear_with(&home, cat, &UnavailableKeyStore, "ollama").unwrap();
+    clear_with(&home, cat, &UnavailableKeyStore, "lmstudio").unwrap();
+    assert!(connections_with(&home, cat, &UnavailableKeyStore).unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[cfg(target_os = "macos")]

@@ -183,4 +183,11 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.local.cloudConsent": "โมเดลนี้ทำงานบนคลาวด์ของ Ollama ไม่ได้อยู่บนเครื่องนี้ ข้อความของคุณจะถูกส่งไปยัง Ollama Cloud",
   "bai.local.agreeUseCloud": "ตกลง ส่งให้ Ollama Cloud และใช้งาน",
   "bai.local.active": "ที่เลือกอยู่: {model}",
+  "bai.local.testModel": "ทดสอบโมเดล",
+  "bai.local.removeModel": "เอาโมเดลออก",
+  "bai.local.activeTag": "ที่เลือกอยู่",
+  "bai.local.saved": "บันทึกโมเดลบนเครื่องแล้ว",
+  "bai.local.removed": "เอาโมเดลบนเครื่องออกแล้ว",
+  "bai.local.whoLocal": "{provider} (บนเครื่องนี้)",
+  "bai.local.whoCloud": "{provider} (Ollama Cloud)",
 };

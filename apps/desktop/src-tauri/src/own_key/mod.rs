@@ -31,9 +31,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use store::{
-    find_connection, has_consent, list_consents, list_views, load_or_upgrade, record_consent, remove_connection,
-    set_connection_untested, unseal_key, update_connection_limit, upsert_connection, upsert_connection_with_untested,
-    CompanyConsent, ConnectionRecord, ConnectionView, KeyStore, LimitConfig, OsKeyStore,
+    find_connection, has_consent, has_consent_for_note, list_consents, list_views, load_or_upgrade, record_consent,
+    remove_connection, set_connection_untested, unseal_key, update_connection_limit, upsert_connection,
+    upsert_connection_with_untested, CompanyConsent, ConnectionRecord, ConnectionView, KeyStore, LimitConfig, OsKeyStore,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -995,6 +995,9 @@ pub fn save_box_at_with(
     let Some(spec) = catalog.provider(provider_id) else {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     };
+    if spec.local {
+        return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
+    }
     if spec.auth.kind != "none" && catalog.checked_key(provider_id, key).is_err() {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     }
@@ -1071,6 +1074,9 @@ pub fn save_box(
 /// provider limit and reads a fresh one if the provider exposes a limit endpoint.
 pub fn save(home: &Path, meter: &KeyMeter, provider: &str, key: &str) -> Result<(), String> {
     let cat = Catalog::builtin();
+    if cat.provider(provider).is_none_or(|p| p.local) {
+        return Err("refused".into());
+    }
     if !has_consent(home, cat, provider)? {
         return Err("consent_required".into());
     }
@@ -1189,8 +1195,14 @@ pub fn bump_today(
 }
 
 /// Tests the key kept for `id_or_provider` against its compiled-in test endpoint (`paths.test` or `paths.models`)
-/// after verifying provider seal (S2) and per-company consent (S9).
-pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<&'static str, String> {
+/// after verifying provider seal (S2) and per-company consent (S9). Local providers use the 2-second probe.
+pub(crate) fn test_with_origin(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    origin_override: Option<&str>,
+) -> Result<&'static str, String> {
     let conn = find_connection(home, catalog, keys, id_or_provider)?;
     let (conn_id, provider_id) = match conn {
         Some(c) => (c.id, c.provider),
@@ -1201,15 +1213,13 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
             return Ok("none");
         }
     };
-    let url = catalog.endpoint_url(&provider_id, "test", None).ok_or("provider")?;
     let spec = catalog.provider(&provider_id).ok_or("provider")?;
+    if spec.local {
+        return Ok(local::test_local_at(catalog, &provider_id, origin_override));
+    }
+    let url = catalog.endpoint_url(&provider_id, "test", None).ok_or("provider")?;
     if spec.auth.kind == "none" {
-        if spec.id == "ollama" {
-            if let Err(f) = local::verify_ollama_version_at(local::OLLAMA_ORIGIN) {
-                return Ok(f.word());
-            }
-        }
-        if !spec.local && !has_consent(home, catalog, &provider_id)? {
+        if !has_consent(home, catalog, &provider_id)? {
             return Err("consent_required".into());
         }
         return Ok(test_at_with(catalog, &provider_id, &url, None));
@@ -1217,7 +1227,7 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
     match keys.read(&conn_id)? {
         Some(stored) => {
             let key = unseal_key(&conn_id, &provider_id, stored)?;
-            if !spec.local && !has_consent(home, catalog, &provider_id)? {
+            if !has_consent(home, catalog, &provider_id)? {
                 return Err("consent_required".into());
             }
             let res = test_at_with(catalog, &provider_id, &url, Some(&key));
@@ -1230,14 +1240,19 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
     }
 }
 
+pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<&'static str, String> {
+    test_with_origin(home, catalog, keys, id_or_provider, None)
+}
+
 pub fn test(home: &Path, id_or_provider: &str) -> Result<&'static str, String> {
     test_with(home, Catalog::builtin(), &OsKeyStore, id_or_provider)
 }
 
 /// Streams Buddy's answer through connection `id_or_provider` to its compiled-in chat endpoint after verifying the
-/// keychain item's provider seal (S2), per-company consent (S9), and the per-key meter and runaway brake (item 395).
+/// keychain item's provider seal (S2), per-company consent (S9), Ollama 0.17.1 + authoritative `/api/tags` cloud
+/// check (S8/S9), and the per-key meter and runaway brake (item 395).
 #[allow(clippy::too_many_arguments)]
-pub fn chat_with<F>(
+pub(crate) fn chat_with_origin<F>(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
@@ -1248,12 +1263,13 @@ pub fn chat_with<F>(
     system: &str,
     lines: &[Line],
     at_ms: u64,
+    origin_override: Option<&str>,
     sink: F,
 ) -> Result<u32, String>
 where
     F: FnMut(Out) + Send + 'static,
 {
-    let conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| {
+    let mut conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| {
         if catalog.provider(id_or_provider).is_some() {
             "none".to_string()
         } else {
@@ -1262,9 +1278,24 @@ where
     })?;
     let spec = catalog.provider(&conn.provider).ok_or("provider")?;
     if spec.id == "ollama" {
-        local::verify_ollama_version_at(local::OLLAMA_ORIGIN).map_err(|f| f.word().to_string())?;
+        let model_id = conn.model.as_deref().ok_or_else(|| "model".to_string())?;
+        let origin = origin_override.unwrap_or(local::OLLAMA_ORIGIN);
+        let (server_cloud, server_ctx) =
+            local::verify_ollama_model_at(origin, model_id).map_err(|f| f.word().to_string())?;
+        if server_cloud || conn.cloud_backed {
+            if !has_consent_for_note(home, "ollama", "ollama_cloud")? {
+                return Err("consent_required".into());
+            }
+        }
+        conn.cloud_backed = server_cloud;
+        if conn.context_tokens.is_none() {
+            conn.context_tokens = server_ctx;
+        }
     }
-    let url = catalog.endpoint_url(&conn.provider, "chat", None).ok_or("provider")?;
+    let url = match (origin_override, spec.local) {
+        (Some(orig), true) => format!("{}{}", orig.trim_end_matches('/'), spec.paths.chat),
+        _ => catalog.endpoint_url(&conn.provider, "chat", None).ok_or("provider")?,
+    };
     let key = if spec.auth.kind == "none" {
         None
     } else {
@@ -1305,6 +1336,26 @@ where
         sink,
         on_no_credit,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn chat_with<F>(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    chats: &Arc<Chats>,
+    meter: &Arc<KeyMeter>,
+    id_or_provider: &str,
+    chat_key: &str,
+    system: &str,
+    lines: &[Line],
+    at_ms: u64,
+    sink: F,
+) -> Result<u32, String>
+where
+    F: FnMut(Out) + Send + 'static,
+{
+    chat_with_origin(home, catalog, keys, chats, meter, id_or_provider, chat_key, system, lines, at_ms, None, sink)
 }
 
 #[allow(clippy::too_many_arguments)]

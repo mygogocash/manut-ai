@@ -188,4 +188,11 @@ export const bai = {
   "bai.local.cloudConsent": "This model runs in Ollama's cloud, not on this computer. Your messages will be sent to Ollama Cloud.",
   "bai.local.agreeUseCloud": "Yes, send to Ollama Cloud and use",
   "bai.local.active": "Selected: {model}",
+  "bai.local.testModel": "Test model",
+  "bai.local.removeModel": "Remove model",
+  "bai.local.activeTag": "Selected",
+  "bai.local.saved": "Local model saved.",
+  "bai.local.removed": "Local model removed.",
+  "bai.local.whoLocal": "{provider} (on this computer)",
+  "bai.local.whoCloud": "{provider} (Ollama Cloud)",
 };

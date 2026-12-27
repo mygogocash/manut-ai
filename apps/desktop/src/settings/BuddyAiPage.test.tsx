@@ -258,5 +258,38 @@ describe("Settings › Manut's AI", () => {
     expect(words(oldHtml)).toContain("CVE-2026-7482");
     expect(words(oldHtml)).toContain("best for sorting and short summaries only");
     expect(words(oldHtml)).toContain("Not running on 127.0.0.1:1234.");
+
+    // Local models render their own status/error notes, keyless button copy, and remain selectable when keychain is unavailable.
+    const savedLocalHtml = draw({
+      kept: "unavailable",
+      connections: {
+        ollama: {
+          id: "ollama",
+          provider: "ollama",
+          label: "Ollama (gemma4:26b)",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "unlimited" },
+          tryout: null,
+          model: "gemma4:26b",
+          contextTokens: 32768,
+          cloudBacked: false,
+          kept: true,
+        },
+      },
+      notes: { ollama: noteOf("ollama", "old_version"), lmstudio: noteOf("lmstudio", "local_saved") },
+      onLocalScan: noop,
+      onLocalSave: noop,
+    });
+    const savedText = words(savedLocalHtml);
+    expect(savedLocalHtml).toContain('data-testid="bai-note-ollama"');
+    expect(savedLocalHtml).toContain('role="alert"');
+    expect(savedText).toContain("0.17.1");
+    expect(savedText).toContain("Local model saved.");
+    expect(savedText).toContain("Test model");
+    expect(savedText).toContain("Remove model");
+    expect(savedText).not.toContain("Test key");
+    expect(savedText).not.toContain("Remove key");
+    expect(noteOf("ollama", "local_removed")?.text).toBe("Local model removed.");
   });
 });

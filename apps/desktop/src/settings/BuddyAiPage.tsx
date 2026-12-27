@@ -11,7 +11,7 @@
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CATALOG, type Catalog } from "@manut/model-catalog";
+import { CATALOG, findProvider, type Catalog } from "@manut/model-catalog";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -156,7 +156,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
   const cloudProviders = providers.filter((spec) => !spec.local);
   const kept = typeof p.kept === "object" ? p.kept : null;
   const selectableProviders = providers.filter(
-    (spec) => !spec.local || !!kept?.[spec.id] || p.choice.provider === spec.id,
+    (spec) => !spec.local || !!kept?.[spec.id] || !!p.connections?.[spec.id]?.kept || p.choice.provider === spec.id,
   );
   const roads: { value: Runtime; label: string }[] = [
     { value: "auto", label: t("bai.auto") },
@@ -305,6 +305,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           scanError={p.localError ?? null}
           connections={p.connections ?? {}}
           consents={p.consents ?? []}
+          notes={p.notes}
           busy={p.busy}
           onScan={p.onLocalScan}
           onSaveLocal={p.onLocalSave}
@@ -319,14 +320,25 @@ export function BuddyAiView(p: BuddyAiViewProps) {
 /** The words for what the shell answered a Save, a Test, a Limit change or a Remove with. */
 export function noteOf(
   provider: Provider,
-  found: KeyTest | "saved" | "limit_saved" | "invalid_limit" | "removed" | "refused",
+  found:
+    | KeyTest
+    | "saved"
+    | "local_saved"
+    | "limit_saved"
+    | "invalid_limit"
+    | "removed"
+    | "local_removed"
+    | "refused"
+    | "consent_required",
   catalog: Catalog = CATALOG,
 ): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
+  if (found === "local_saved") return { kind: "ok", text: t("bai.local.saved") };
   if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
   if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
+  if (found === "local_removed") return { kind: "ok", text: t("bai.local.removed") };
   return { kind: "error", text: failureSaid(found, provider, catalog) };
 }
 
@@ -421,47 +433,49 @@ export function BuddyAiPage({
   const read = useCallback(
     async (refreshLimits = false) => {
       const mine = ++generation.current;
+      let statusOk = false;
       try {
         const result = await host.ownKeyStatus();
         if (mine !== generation.current) return;
-        const ok = validKeyStatus(result, catalog);
-        setKept(ok ? result : "unknown");
-        if (ok) {
-          let usageFailed = false;
-          const [connList, consentList, usageList] = await Promise.all([
-            host.ownKeyConnections ? host.ownKeyConnections().catch(() => null) : Promise.resolve(null),
-            host.ownKeyConsents ? host.ownKeyConsents().catch(() => null) : Promise.resolve(null),
-            host.ownKeyUsage
-              ? host.ownKeyUsage(refreshLimits).catch(() => {
-                  usageFailed = true;
-                  return null;
-                })
-              : Promise.resolve(null),
-          ]);
-          if (mine !== generation.current) return;
-          if (Array.isArray(connList)) {
-            const byProvider: Record<Provider, ConnectionView> = {};
-            for (const row of connList) {
-              if (!byProvider[row.provider]) byProvider[row.provider] = row;
-            }
-            setConnections(byProvider);
-          }
-          if (Array.isArray(consentList)) setConsents(consentList);
-          if (host.ownKeyUsage) {
-            if (!usageFailed && Array.isArray(usageList)) {
-              const byProvider: Record<Provider, ConnectionUsageView> = {};
-              for (const row of usageList) {
-                if (!byProvider[row.provider]) byProvider[row.provider] = row;
-              }
-              setUsage(byProvider);
-              setUsageError(false);
-            } else {
-              setUsageError(true);
-            }
-          }
-        }
+        statusOk = validKeyStatus(result, catalog);
+        setKept(statusOk ? result : "unknown");
       } catch (error) {
-        if (mine === generation.current) setKept(classifyKeyStatusError(error));
+        if (mine !== generation.current) return;
+        setKept(classifyKeyStatusError(error));
+      }
+      // Always read connections and consents even when the OS keychain is locked or unavailable so saved
+      // keyless local models (Ollama / LM Studio) stay visible and usable.
+      let usageFailed = false;
+      const [connList, consentList, usageList] = await Promise.all([
+        host.ownKeyConnections ? host.ownKeyConnections().catch(() => null) : Promise.resolve(null),
+        host.ownKeyConsents ? host.ownKeyConsents().catch(() => null) : Promise.resolve(null),
+        statusOk && host.ownKeyUsage
+          ? host.ownKeyUsage(refreshLimits).catch(() => {
+              usageFailed = true;
+              return null;
+            })
+          : Promise.resolve(null),
+      ]);
+      if (mine !== generation.current) return;
+      if (Array.isArray(connList)) {
+        const byProvider: Record<Provider, ConnectionView> = {};
+        for (const row of connList) {
+          if (!byProvider[row.provider]) byProvider[row.provider] = row;
+        }
+        setConnections(byProvider);
+      }
+      if (Array.isArray(consentList)) setConsents(consentList);
+      if (statusOk && host.ownKeyUsage) {
+        if (!usageFailed && Array.isArray(usageList)) {
+          const byProvider: Record<Provider, ConnectionUsageView> = {};
+          for (const row of usageList) {
+            if (!byProvider[row.provider]) byProvider[row.provider] = row;
+          }
+          setUsage(byProvider);
+          setUsageError(false);
+        } else {
+          setUsageError(true);
+        }
       }
     },
     [host, catalog],
@@ -481,7 +495,10 @@ export function BuddyAiPage({
     return invalidate;
   }, [read, host]);
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
-  const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "limit_saved" | "removed">) => {
+  const run = async (
+    x: Provider,
+    work: () => Promise<KeyTest | "saved" | "local_saved" | "limit_saved" | "removed" | "local_removed">,
+  ) => {
     setBusy(x);
     note(x, null);
     try {
@@ -489,7 +506,16 @@ export function BuddyAiPage({
     } catch (e) {
       const word = String(e instanceof Error ? e.message : e);
       // a keychain this computer lacks shows as the keys' own note once `read` below finds it
-      const mapped = word === "refused" ? "refused" : word === "invalid_limit" ? "invalid_limit" : "failed";
+      const mapped =
+        word === "refused" ||
+        word === "invalid_limit" ||
+        word === "old_version" ||
+        word === "offline" ||
+        word === "consent_required" ||
+        word === "prompt_too_long" ||
+        word === "model"
+          ? word
+          : "failed";
       note(x, noteOf(x, mapped, catalog));
     } finally {
       setBusy(null);
@@ -612,7 +638,7 @@ export function BuddyAiPage({
               void run(provider, async () => {
                 await host.ownKeyLocalSave?.(provider, model, contextTokens, cloudBacked, consentWords);
                 setAiChoice({ runtime: "own", provider });
-                return "saved";
+                return "local_saved";
               });
             }
           : undefined
@@ -628,7 +654,7 @@ export function BuddyAiPage({
       onRemove={(x) =>
         void run(x, async () => {
           await host.ownKeyClear(x);
-          return "removed";
+          return findProvider(x, catalog)?.local ? "local_removed" : "removed";
         })
       }
       onGetKey={(x) => {

@@ -16,7 +16,7 @@
 
 use super::catalog::Catalog;
 use super::limits::estimate_input_tokens;
-use super::store::{has_consent, record_consent, upsert_local_connection, KeyStore, LimitConfig, LimitMode, OsKeyStore};
+use super::store::{has_consent_for_note, record_consent, upsert_local_connection, KeyStore, LimitConfig, LimitMode, OsKeyStore};
 use super::{Failure, Line, MAX_TOKENS, STATUS_MARK, STRIPPED_CURL_ENV};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -145,6 +145,20 @@ pub fn is_ollama_version_safe(raw: &str) -> bool {
     }
 }
 
+/// Sanitizes an untrusted server version string before returning it to the UI (S8): accepts only bounded ASCII semver
+/// tokens so a poisoned local server cannot inject URLs or spoofed messages into the refusal alert.
+pub(crate) fn sanitize_version_display(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 32
+        || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        || parse_semver_triple(trimmed).is_none()
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 /// Validates a discovered or user-selected local model id: non-empty, bounded length, no control chars or whitespace.
 pub fn valid_local_model_id(id: &str) -> bool {
     !id.is_empty()
@@ -237,34 +251,38 @@ pub fn recommend_for_memory_gb(memory_gb: Option<u64>) -> MemoryRecommendation {
 }
 
 /// Plans `num_ctx` and `max_reply_tokens` for a local model call, refusing with `Failure::PromptTooLong` when the
-/// prompt plus minimum reply budget does not fit in the model's context window.
+/// prompt plus minimum reply budget does not fit inside the effective context window (`available.min(MAX_LOCAL_NUM_CTX)`),
+/// and guaranteeing `input_est + max_reply <= num_ctx` so Ollama never evicts Manut's instructions mid-reply.
 pub fn plan_local_context(system: &str, lines: &[Line], known_context_tokens: Option<u64>) -> Result<(u64, u32), Failure> {
     let available = known_context_tokens.filter(|&c| c > 0).unwrap_or(DEFAULT_UNKNOWN_LOCAL_CTX);
+    let effective_max = available.min(MAX_LOCAL_NUM_CTX);
     let input_est = estimate_input_tokens(system, lines);
-    if input_est.saturating_add(MIN_LOCAL_REPLY_TOKENS) > available {
+    if input_est.saturating_add(MIN_LOCAL_REPLY_TOKENS) > effective_max {
         return Err(Failure::PromptTooLong);
     }
     let desired = input_est
-        .saturating_add(MIN_LOCAL_REPLY_TOKENS)
+        .saturating_add(MAX_TOKENS as u64)
         .max(TARGET_LOCAL_NUM_CTX)
-        .min(available)
-        .min(MAX_LOCAL_NUM_CTX);
-    let max_reply = available.saturating_sub(input_est).min(MAX_TOKENS as u64).max(1) as u32;
+        .min(effective_max);
+    let max_reply = desired.saturating_sub(input_est).min(MAX_TOKENS as u64).max(1) as u32;
     Ok((desired, max_reply))
 }
 
-/// Discovers this computer's own non-loopback IPv4 interface address (preferring RFC1918 private LAN addresses) so we
-/// can check whether a local model server is reachable by other machines on the network. Never reads env or files.
-pub fn discover_local_lan_ipv4() -> Option<Ipv4Addr> {
+const MAX_LAN_INTERFACES: usize = 8;
+
+/// Discovers all active non-loopback, non-link-local IPv4 addresses on this computer (private RFC1918 addresses first,
+/// bounded to `MAX_LAN_INTERFACES`), so multi-interface hosts (VPN/Docker + Wi-Fi) and Windows still detect LAN-open
+/// local model servers. Never reads environment variables or files.
+pub fn discover_local_lan_ipv4s() -> Vec<Ipv4Addr> {
     #[cfg(unix)]
     {
         let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
         // SAFETY: `ifap` is a valid out-pointer; freed via `freeifaddrs` below.
         if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
-            return None;
+            return Vec::new();
         }
-        let mut private_hit: Option<Ipv4Addr> = None;
-        let mut other_hit: Option<Ipv4Addr> = None;
+        let mut private_ips = Vec::new();
+        let mut other_ips = Vec::new();
         let mut cur = ifap;
         while !cur.is_null() {
             // SAFETY: `cur` is a valid node in the linked list returned by `getifaddrs`.
@@ -280,11 +298,11 @@ pub fn discover_local_lan_ipv4() -> Option<Ipv4Addr> {
                     let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
                     if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
                         if ip.is_private() {
-                            if private_hit.is_none() {
-                                private_hit = Some(ip);
+                            if !private_ips.contains(&ip) {
+                                private_ips.push(ip);
                             }
-                        } else if other_hit.is_none() {
-                            other_hit = Some(ip);
+                        } else if !other_ips.contains(&ip) {
+                            other_ips.push(ip);
                         }
                     }
                 }
@@ -293,17 +311,30 @@ pub fn discover_local_lan_ipv4() -> Option<Ipv4Addr> {
         }
         // SAFETY: `ifap` was returned by `getifaddrs`.
         unsafe { libc::freeifaddrs(ifap) };
-        private_hit.or(other_hit)
+        private_ips.extend(other_ips);
+        private_ips.truncate(MAX_LAN_INTERFACES);
+        private_ips
     }
     #[cfg(not(unix))]
     {
-        None
+        // Routing-table lookup via an unconnected-style UDP socket bind+connect sends zero packets and needs no crate.
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect("192.0.2.1:80").is_ok() {
+                if let Ok(std::net::SocketAddr::V4(addr)) = sock.local_addr() {
+                    let ip = *addr.ip();
+                    if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
+                        return vec![ip];
+                    }
+                }
+            }
+        }
+        Vec::new()
     }
 }
 
 /// Validates a plain-http local probe URL: permits ONLY `http://127.0.0.1:<port>/<path>` (never `localhost`) or,
 /// exclusively for the read-only LAN exposure check with `body.is_none()`, `http://<lan_ip>:<port>/<path>`.
-fn validate_local_probe_url(url: &str, allow_lan_ipv4: Option<Ipv4Addr>, has_body: bool) -> bool {
+pub(crate) fn validate_local_probe_url(url: &str, allow_lan_ipv4: Option<Ipv4Addr>, has_body: bool) -> bool {
     if url.is_empty() || url.bytes().any(|b| b < 0x20 || b == b'"' || b == b' ' || b == 0x7f) {
         return false;
     }
@@ -414,26 +445,27 @@ fn local_curl(url: &str, body: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -
         return LocalHttpOutcome::Error;
     }
     match (status, exit_code) {
-        (Some(s), _) if s != 0 => LocalHttpOutcome::Ok { status: s, body: out },
         (_, Some(28)) => LocalHttpOutcome::Timeout,
+        (Some(s), Some(0)) if s != 0 => LocalHttpOutcome::Ok { status: s, body: out },
         (_, Some(7)) => LocalHttpOutcome::NotFound,
+        (Some(s), _) if s != 0 => LocalHttpOutcome::Ok { status: s, body: out },
         _ => LocalHttpOutcome::Error,
     }
 }
 
-/// Checks whether a server answers on `lan_probe_origin` (this computer's own network address on the same port).
-fn check_lan_exposure(lan_probe_origin: Option<&str>, probe_path: &str, allow_lan_ipv4: Option<Ipv4Addr>) -> (bool, Option<String>) {
-    let Some(origin) = lan_probe_origin else {
-        return (false, None);
-    };
-    let url = format!("{}{}", origin.trim_end_matches('/'), probe_path);
-    match local_curl(&url, None, allow_lan_ipv4) {
-        LocalHttpOutcome::Ok { status, .. } if (200..500).contains(&status) => {
-            let addr = origin.strip_prefix("http://").unwrap_or(origin).to_owned();
-            (true, Some(addr))
+/// Checks whether a server answers on any of `lan_probes` (this computer's own network addresses on the same port).
+fn check_lan_exposure_many(lan_probes: &[(String, Option<Ipv4Addr>)], probe_path: &str) -> (bool, Option<String>) {
+    for (origin, allow_ip) in lan_probes {
+        let url = format!("{}{}", origin.trim_end_matches('/'), probe_path);
+        match local_curl(&url, None, *allow_ip) {
+            LocalHttpOutcome::Ok { status, .. } if (200..500).contains(&status) => {
+                let addr = origin.strip_prefix("http://").unwrap_or(origin).to_owned();
+                return (true, Some(addr));
+            }
+            _ => {}
         }
-        _ => (false, None),
     }
+    (false, None)
 }
 
 /// Extracts context length from Ollama's `/api/show` JSON (`model_info["*.context_length"]` or `parameters` `num_ctx`).
@@ -530,9 +562,84 @@ pub fn verify_ollama_version_at(origin: &str) -> Result<String, Failure> {
     }
 }
 
+/// Verifies Ollama at `origin` is `>= 0.17.1`, looks up `model_id` in `/api/tags`, and authoritatively returns
+/// `(cloud_backed, discovered_context_tokens)` so neither a client nor a post-save tag swap can hide Ollama Cloud.
+pub fn verify_ollama_model_at(origin: &str, model_id: &str) -> Result<(bool, Option<u64>), Failure> {
+    let base = origin.trim_end_matches('/');
+    verify_ollama_version_at(base)?;
+    let tags_url = format!("{base}/api/tags");
+    let models = match local_curl(&tags_url, None, None) {
+        LocalHttpOutcome::Ok { status: 200, body } => parse_ollama_tags(&body).ok_or(Failure::Failed)?,
+        LocalHttpOutcome::NotFound | LocalHttpOutcome::Timeout => return Err(Failure::Offline),
+        _ => return Err(Failure::Failed),
+    };
+    let found = models.into_iter().find(|m| m.id == model_id).ok_or(Failure::Model)?;
+    let ctx = if found.cloud {
+        None
+    } else {
+        let show_url = format!("{base}/api/show");
+        let req = json!({"model": found.id}).to_string();
+        match local_curl(&show_url, Some(&req), None) {
+            LocalHttpOutcome::Ok { status: 200, body } => parse_ollama_show_context(&body),
+            _ => None,
+        }
+    };
+    Ok((found.cloud, ctx))
+}
+
+/// Bounded 2-second test for a local provider (`ollama`, `lmstudio`, or custom `local: true` catalog row).
+pub fn test_local_at(catalog: &Catalog, provider_id: &str, origin_override: Option<&str>) -> &'static str {
+    if provider_id == "ollama" {
+        let base = origin_override.unwrap_or(OLLAMA_ORIGIN).trim_end_matches('/');
+        if let Err(f) = verify_ollama_version_at(base) {
+            return f.word();
+        }
+        return match local_curl(&format!("{base}/api/tags"), None, None) {
+            LocalHttpOutcome::Ok { status: 200, .. } => "ok",
+            LocalHttpOutcome::NotFound | LocalHttpOutcome::Timeout => Failure::Offline.word(),
+            _ => Failure::Failed.word(),
+        };
+    }
+    if provider_id == "lmstudio" {
+        let base = origin_override.unwrap_or(LMSTUDIO_ORIGIN).trim_end_matches('/');
+        let first = local_curl(&format!("{base}/api/v0/models"), None, None);
+        let outcome = match first {
+            LocalHttpOutcome::Ok { status: 200, .. } | LocalHttpOutcome::NotFound | LocalHttpOutcome::Timeout => first,
+            _ => local_curl(&format!("{base}/v1/models"), None, None),
+        };
+        return match outcome {
+            LocalHttpOutcome::Ok { status: 200, .. } => "ok",
+            LocalHttpOutcome::NotFound | LocalHttpOutcome::Timeout => Failure::Offline.word(),
+            _ => Failure::Failed.word(),
+        };
+    }
+    let Some(spec) = catalog.provider(provider_id) else {
+        return Failure::BadKey.word();
+    };
+    let url = match origin_override {
+        Some(o) => format!("{}{}", o.trim_end_matches('/'), spec.paths.test.as_deref().unwrap_or(&spec.paths.models)),
+        None => match catalog.endpoint_url(provider_id, "test", None) {
+            Some(u) => u,
+            None => return Failure::BadKey.word(),
+        },
+    };
+    match local_curl(&url, None, None) {
+        LocalHttpOutcome::Ok { status: 200, .. } => "ok",
+        LocalHttpOutcome::NotFound | LocalHttpOutcome::Timeout => Failure::Offline.word(),
+        _ => Failure::Failed.word(),
+    }
+}
+
 /// Scans an Ollama server at `origin` (always `127.0.0.1:<port>`), enforcing the 0.17.1 minimum version, checking LAN
 /// exposure on `lan_probe_origin`, flagging cloud models (`remote_host`/`remote_model`), and reading context windows.
 pub fn scan_ollama_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -> LocalServerReport {
+    let probes: Vec<(String, Option<Ipv4Addr>)> = lan_probe_origin
+        .map(|o| vec![(o.to_owned(), allow_lan_ipv4)])
+        .unwrap_or_default();
+    scan_ollama_with_probes(origin, &probes)
+}
+
+fn scan_ollama_with_probes(origin: &str, lan_probes: &[(String, Option<Ipv4Addr>)]) -> LocalServerReport {
     let base = origin.trim_end_matches('/');
     let ver_url = format!("{base}/api/version");
     let version = match local_curl(&ver_url, None, None) {
@@ -574,9 +681,9 @@ pub fn scan_ollama_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ip
         }
     };
 
-    let (exposed_on_network, exposed_address) = check_lan_exposure(lan_probe_origin, "/api/version", allow_lan_ipv4);
+    let (exposed_on_network, exposed_address) = check_lan_exposure_many(lan_probes, "/api/version");
 
-    let Some(ver) = version else {
+    let Some(ver_raw) = version else {
         return LocalServerReport {
             provider: "ollama".into(),
             status: "old_version".into(),
@@ -588,17 +695,19 @@ pub fn scan_ollama_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ip
         };
     };
 
-    if !is_ollama_version_safe(&ver) {
+    let safe_ver = sanitize_version_display(&ver_raw);
+    if !is_ollama_version_safe(&ver_raw) {
         return LocalServerReport {
             provider: "ollama".into(),
             status: "old_version".into(),
-            version: Some(ver),
+            version: safe_ver,
             min_version: Some(MIN_OLLAMA_VERSION_STR.into()),
             exposed_on_network,
             exposed_address,
             models: Vec::new(),
         };
     }
+    let ver = safe_ver.unwrap_or(ver_raw);
 
     let tags_url = format!("{base}/api/tags");
     let mut models = match local_curl(&tags_url, None, None) {
@@ -643,8 +752,12 @@ pub fn scan_ollama_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ip
     let show_url = format!("{base}/api/show");
     for m in models.iter_mut().filter(|m| !m.cloud).take(MAX_SHOW_MODELS) {
         let req = json!({"model": m.id}).to_string();
-        if let LocalHttpOutcome::Ok { status: 200, body } = local_curl(&show_url, Some(&req), None) {
-            m.context_tokens = parse_ollama_show_context(&body);
+        match local_curl(&show_url, Some(&req), None) {
+            LocalHttpOutcome::Ok { status: 200, body } => {
+                m.context_tokens = parse_ollama_show_context(&body);
+            }
+            LocalHttpOutcome::Timeout => break,
+            _ => {}
         }
     }
 
@@ -692,6 +805,13 @@ pub fn parse_lmstudio_models(body: &str) -> Option<Vec<LocalModelInfo>> {
 /// Scans an LM Studio server at `origin` (always `127.0.0.1:<port>`), trying `/api/v0/models` for context metadata
 /// before falling back to `/v1/models`, and probing LAN exposure on `lan_probe_origin`.
 pub fn scan_lmstudio_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -> LocalServerReport {
+    let probes: Vec<(String, Option<Ipv4Addr>)> = lan_probe_origin
+        .map(|o| vec![(o.to_owned(), allow_lan_ipv4)])
+        .unwrap_or_default();
+    scan_lmstudio_with_probes(origin, &probes)
+}
+
+fn scan_lmstudio_with_probes(origin: &str, lan_probes: &[(String, Option<Ipv4Addr>)]) -> LocalServerReport {
     let base = origin.trim_end_matches('/');
     let v0_url = format!("{base}/api/v0/models");
     let v1_url = format!("{base}/v1/models");
@@ -705,7 +825,7 @@ pub fn scan_lmstudio_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_
 
     match outcome {
         LocalHttpOutcome::Ok { status: 200, body } => {
-            let (exposed_on_network, exposed_address) = check_lan_exposure(lan_probe_origin, "/v1/models", allow_lan_ipv4);
+            let (exposed_on_network, exposed_address) = check_lan_exposure_many(lan_probes, "/v1/models");
             match parse_lmstudio_models(&body) {
                 Some(models) => LocalServerReport {
                     provider: "lmstudio".into(),
@@ -761,18 +881,25 @@ pub fn scan_lmstudio_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_
 pub fn scan_local_models() -> LocalScanResult {
     let memory_gb = system_memory_gb();
     let recommendation = recommend_for_memory_gb(memory_gb);
-    let lan_ip = discover_local_lan_ipv4();
-    let ollama_lan = lan_ip.map(|ip| format!("http://{ip}:{OLLAMA_PORT}"));
-    let lms_lan = lan_ip.map(|ip| format!("http://{ip}:{LMSTUDIO_PORT}"));
+    let lan_ips = discover_local_lan_ipv4s();
+    let ollama_probes: Vec<(String, Option<Ipv4Addr>)> = lan_ips
+        .iter()
+        .map(|&ip| (format!("http://{ip}:{OLLAMA_PORT}"), Some(ip)))
+        .collect();
+    let lms_probes: Vec<(String, Option<Ipv4Addr>)> = lan_ips
+        .iter()
+        .map(|&ip| (format!("http://{ip}:{LMSTUDIO_PORT}"), Some(ip)))
+        .collect();
     let servers = vec![
-        scan_ollama_at(OLLAMA_ORIGIN, ollama_lan.as_deref(), lan_ip),
-        scan_lmstudio_at(LMSTUDIO_ORIGIN, lms_lan.as_deref(), lan_ip),
+        scan_ollama_with_probes(OLLAMA_ORIGIN, &ollama_probes),
+        scan_lmstudio_with_probes(LMSTUDIO_ORIGIN, &lms_probes),
     ];
     LocalScanResult { memory_gb, recommendation, servers }
 }
 
-/// Saves a local model connection (`ollama` or `lmstudio`) in `~/.manut/ai-connections.json` without touching the OS
-/// keychain. Enforces Ollama's 0.17.1 minimum version and S9 consent when saving a cloud-backed Ollama model.
+/// Saves a local model connection (`ollama` or `lmstudio`) without touching the OS keychain.
+/// For Ollama, authoritatively checks `/api/version >= 0.17.1`, derives `cloud_backed` from `/api/tags`
+/// (`remote_host`/`remote_model`), reads context from `/api/show`, and enforces `(ollama, ollama_cloud)` S9 consent.
 #[allow(clippy::too_many_arguments)]
 pub fn save_local_connection_at_with(
     home: &Path,
@@ -795,20 +922,31 @@ pub fn save_local_connection_at_with(
     if !valid_local_model_id(model_id) {
         return Err("model".into());
     }
-    if provider_id == "ollama" {
+    let (effective_cloud, effective_ctx) = if provider_id == "ollama" {
         let origin = ollama_origin_override.unwrap_or(OLLAMA_ORIGIN);
-        if let Err(f) = verify_ollama_version_at(origin) {
-            return Err(f.word().into());
-        }
-    }
-    if cloud_backed {
+        let (server_cloud, server_ctx) = verify_ollama_model_at(origin, model_id).map_err(|f| f.word().to_string())?;
+        (server_cloud, server_ctx.or(context_tokens.filter(|&c| c > 0)))
+    } else if provider_id == "lmstudio" {
+        let origin = ollama_origin_override.unwrap_or(LMSTUDIO_ORIGIN);
+        let server_ctx = match local_curl(&format!("{}/api/v0/models", origin.trim_end_matches('/')), None, None) {
+            LocalHttpOutcome::Ok { status: 200, body } => parse_lmstudio_models(&body)
+                .and_then(|list| list.into_iter().find(|m| m.id == model_id))
+                .and_then(|m| m.context_tokens),
+            _ => None,
+        };
+        (false, server_ctx.or(context_tokens.filter(|&c| c > 0)))
+    } else {
+        (cloud_backed, context_tokens.filter(|&c| c > 0))
+    };
+
+    if effective_cloud {
         if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
             record_consent(home, catalog, provider_id, "ollama_cloud", words)?;
-        } else if !has_consent(home, catalog, provider_id)? {
+        } else if !has_consent_for_note(home, provider_id, "ollama_cloud")? {
             return Err("consent_required".into());
         }
     }
-    let label = if cloud_backed {
+    let label = if effective_cloud {
         format!("Ollama Cloud ({model_id})")
     } else {
         format!("{} ({model_id})", spec.name)
@@ -827,8 +965,8 @@ pub fn save_local_connection_at_with(
         provider_id,
         &label,
         model_id,
-        context_tokens.filter(|&c| c > 0),
-        cloud_backed,
+        effective_ctx,
+        effective_cloud,
         limit,
     )
 }

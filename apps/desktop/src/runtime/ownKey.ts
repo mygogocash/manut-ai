@@ -351,6 +351,7 @@ export function failureSaid(
   kind: KeyFailure | "none" | "refused" | "consent_required" | "locked" | "unavailable",
   provider: Provider,
   catalog: Catalog = CATALOG,
+  modelOverride?: string,
 ): string {
   const name = providerName(provider, catalog);
   switch (kind) {
@@ -364,7 +365,7 @@ export function failureSaid(
     case "busy":
       return t("bai.err.busy", { provider: name });
     case "model":
-      return t("bai.err.model", { provider: name, model: providerModel(provider, catalog) });
+      return t("bai.err.model", { provider: name, model: modelOverride?.trim() || providerModel(provider, catalog) || name });
     case "offline":
       return t("bai.err.offline", { provider: name });
     case "declined":
@@ -450,6 +451,7 @@ const noop = () => {};
 export class KeyBuddy implements BuddyMind {
   private provider: Provider;
   private readonly running = new Map<string, { id: Promise<number>; out: BuddyOut | null }>();
+  private readonly localMeta = new Map<Provider, { model?: string; cloudBacked?: boolean }>();
   private readonly whoListeners = new Set<() => void>();
   private readonly boxListeners = new Set<() => void>();
 
@@ -470,7 +472,16 @@ export class KeyBuddy implements BuddyMind {
   }
 
   who(): BuddyWho {
-    return { model: t("bai.who", { provider: providerName(this.provider, this.catalog) }), provider: this.provider };
+    const spec = findProvider(this.provider, this.catalog);
+    const name = providerName(this.provider, this.catalog);
+    if (spec?.local) {
+      const cloud = this.localMeta.get(this.provider)?.cloudBacked;
+      return {
+        model: t(cloud ? "bai.local.whoCloud" : "bai.local.whoLocal", { provider: name }),
+        provider: this.provider,
+      };
+    }
+    return { model: t("bai.who", { provider: name }), provider: this.provider };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);
@@ -499,10 +510,29 @@ export class KeyBuddy implements BuddyMind {
         const host = this.host();
         let prompt = turn.prompt;
         let sentLines = linesFor(turn.before, turn.text);
+        let activeModel = this.localMeta.get(provider)?.model;
         // Free Gemini key guard (item 396): also check custom connection ids (`!findProvider(...)`) and fail closed
         // when `ownKeyConnections` is absent or fails for Gemini / custom ids. Strip workspace memory, carried
         // context and attached files from both `prompt` and `sentLines`, and scan both for personal info before send.
-        const mayBeGemini = provider === "gemini" || !findProvider(provider, this.catalog);
+        const spec = findProvider(provider, this.catalog);
+        const mayBeGemini = provider === "gemini" || !spec;
+        if (spec?.local && host.ownKeyConnections) {
+          const conns = await host.ownKeyConnections().catch(() => null);
+          if (!run.out) return 0;
+          const active =
+            conns?.find((c) => c.id === provider) ??
+            conns?.find((c) => c.provider === provider && c.kept);
+          if (active) {
+            const prev = this.localMeta.get(provider);
+            const next = { model: active.model, cloudBacked: active.cloudBacked };
+            activeModel = active.model;
+            if (prev?.model !== next.model || prev?.cloudBacked !== next.cloudBacked) {
+              this.localMeta.set(provider, next);
+              for (const fn of [...this.whoListeners]) fn();
+              for (const fn of [...this.boxListeners]) fn();
+            }
+          }
+        }
         if (mayBeGemini) {
           if (!host.ownKeyConnections) throw new Error("keychain");
           const conns = await host.ownKeyConnections();
@@ -577,7 +607,8 @@ export class KeyBuddy implements BuddyMind {
               }
               finish((o) => {
                 // what came before the failure stays, and the reason follows it
-                o.say(said.trim() ? `${said}\n\n${failureSaid(ev.kind, provider, this.catalog)}` : failureSaid(ev.kind, provider, this.catalog));
+                const reason = failureSaid(ev.kind, provider, this.catalog, activeModel);
+                o.say(said.trim() ? `${said}\n\n${reason}` : reason);
                 o.end("error");
               });
             }
@@ -615,7 +646,7 @@ export class KeyBuddy implements BuddyMind {
           reportKeyLimitStop(noticeKey, provider, kind);
         }
         finish((o) => {
-          o.say(failureSaid(kind, provider, this.catalog));
+          o.say(failureSaid(kind, provider, this.catalog, this.localMeta.get(provider)?.model));
           o.end("error");
         });
         return 0;
@@ -643,7 +674,7 @@ export class KeyBuddy implements BuddyMind {
   }
 
   box(_key: string): AgentBox {
-    const model = providerModel(this.provider, this.catalog);
+    const model = this.localMeta.get(this.provider)?.model || providerModel(this.provider, this.catalog);
     return {
       agent: this.provider,
       label: this.who().model,

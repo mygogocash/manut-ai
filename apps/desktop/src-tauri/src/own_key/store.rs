@@ -78,9 +78,22 @@ pub struct CompanyConsent {
     pub words: String,
 }
 
+/// Local-only metadata stored in companion `~/.manut/ai-consents.json` so `~/.manut/ai-connections.json` stays
+/// strictly v1-compatible for older builds (`deny_unknown_fields`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalConnectionMeta {
+    pub id: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    #[serde(default)]
+    pub cloud_backed: bool,
+}
+
 /// One saved AI connection record in `~/.manut/ai-connections.json`. Never holds an API key.
-/// `untested` is hydrated from the companion `~/.manut/ai-consents.json` so `ai-connections.json` stays 100%
-/// schema-compatible with older v1 builds (`deny_unknown_fields`).
+/// `untested` and local-model fields are hydrated from `~/.manut/ai-consents.json` so `ai-connections.json` stays
+/// 100% schema-compatible with older v1 builds (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionRecord {
@@ -98,13 +111,13 @@ pub struct ConnectionRecord {
     #[serde(skip)]
     pub untested: bool,
     /// Selected model id for local connections (Ollama / LM Studio) or level overrides (item 397).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub model: Option<String>,
     /// Discovered context window in tokens for local models, used to set `num_ctx` and refuse oversized prompts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub context_tokens: Option<u64>,
     /// True when an Ollama model runs in Ollama's cloud (`remote_host`/`remote_model`) rather than on this computer.
-    #[serde(default)]
+    #[serde(skip)]
     pub cloud_backed: bool,
 }
 
@@ -115,8 +128,8 @@ pub struct ConnectionsFile {
     pub connections: Vec<ConnectionRecord>,
 }
 
-/// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents and offline-untested ids so
-/// older app versions reading v1 `ai-connections.json` never fail with `store_corrupt`.
+/// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents, offline-untested ids, and
+/// local-model metadata so older app versions reading v1 `ai-connections.json` never fail with `store_corrupt`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConsentsFile {
@@ -125,6 +138,8 @@ pub struct ConsentsFile {
     pub consents: Vec<CompanyConsent>,
     #[serde(default)]
     pub untested_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_meta: Vec<LocalConnectionMeta>,
 }
 
 /// Connection metadata handed to the page: includes only whether the keychain item is present, never the key.
@@ -429,7 +444,10 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
     if file.version != CONSENTS_VERSION {
         return Err("store_version".into());
     }
-    if file.consents.len() > MAX_CONNECTIONS || file.untested_ids.len() > MAX_CONNECTIONS {
+    if file.consents.len() > MAX_CONNECTIONS
+        || file.untested_ids.len() > MAX_CONNECTIONS
+        || file.local_meta.len() > MAX_CONNECTIONS
+    {
         return Err("store_invalid".into());
     }
     Ok(Some(file))
@@ -437,7 +455,11 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
 
 /// Writes `~/.manut/ai-consents.json` atomically with mode 0600, refusing symlinks and syncing file + directory.
 pub fn write_consents_store(home: &Path, file: &ConsentsFile) -> Result<(), String> {
-    if file.version != CONSENTS_VERSION || file.consents.len() > MAX_CONNECTIONS || file.untested_ids.len() > MAX_CONNECTIONS {
+    if file.version != CONSENTS_VERSION
+        || file.consents.len() > MAX_CONNECTIONS
+        || file.untested_ids.len() > MAX_CONNECTIONS
+        || file.local_meta.len() > MAX_CONNECTIONS
+    {
         return Err("store_invalid".into());
     }
     let dir = home.join(".manut");
@@ -515,6 +537,20 @@ pub fn load_or_upgrade(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> R
     load_or_upgrade_locked(home, catalog, keys)
 }
 
+fn hydrate_from_consents(home: &Path, file: &mut ConnectionsFile) -> Result<(), String> {
+    if let Some(meta) = read_consents_store(home)? {
+        for conn in &mut file.connections {
+            conn.untested = meta.untested_ids.iter().any(|id| id == &conn.id);
+            if let Some(lm) = meta.local_meta.iter().find(|m| m.id == conn.id) {
+                conn.model = Some(lm.model.clone());
+                conn.context_tokens = lm.context_tokens;
+                conn.cloud_backed = lm.cloud_backed;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<ConnectionsFile, String> {
     let existing = read_store(home)?;
     let mut file = existing.unwrap_or_else(|| ConnectionsFile {
@@ -528,7 +564,12 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
             continue;
         }
         let Some(spec) = catalog.provider(legacy_id) else { continue };
-        if keys.kept(legacy_id)? {
+        let kept = match keys.kept(legacy_id) {
+            Ok(v) => v,
+            Err(e) if e == "unavailable" => false,
+            Err(e) => return Err(e),
+        };
+        if kept {
             if file.connections.len() < MAX_CONNECTIONS {
                 file.connections.push(ConnectionRecord {
                     id: legacy_id.to_owned(),
@@ -550,22 +591,40 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
     if added {
         write_store(home, &file)?;
     }
-    if let Some(meta) = read_consents_store(home)? {
-        for conn in &mut file.connections {
-            conn.untested = meta.untested_ids.iter().any(|id| id == &conn.id);
-        }
-    }
+    hydrate_from_consents(home, &mut file)?;
     Ok(file)
 }
 
 /// Lists all connections alongside whether their keychain item is present (never returning any key).
+/// When the OS keychain is locked or unavailable, still returns saved keyless local connections so Ollama/LM Studio
+/// remain usable without touching the keychain.
 pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Vec<ConnectionView>, String> {
-    let file = load_or_upgrade(home, catalog, keys)?;
+    let (file, keychain_failed) = match load_or_upgrade(home, catalog, keys) {
+        Ok(f) => (f, false),
+        Err(e) if e == "keychain" || e == "unavailable" => {
+            let mut f = read_store(home)?.unwrap_or(ConnectionsFile {
+                version: STORE_VERSION,
+                connections: Vec::new(),
+            });
+            hydrate_from_consents(home, &mut f)?;
+            (f, true)
+        }
+        Err(e) => return Err(e),
+    };
     let mut out = Vec::with_capacity(file.connections.len());
     for conn in file.connections {
-        let kept = match catalog.provider(&conn.provider) {
-            Some(p) if p.auth.kind == "none" => true,
-            _ => keys.kept(&conn.id)?,
+        let is_keyless = catalog.provider(&conn.provider).is_some_and(|p| p.auth.kind == "none");
+        if keychain_failed && !is_keyless {
+            continue;
+        }
+        let kept = if is_keyless {
+            true
+        } else {
+            match keys.kept(&conn.id) {
+                Ok(v) => v,
+                Err(e) if e == "keychain" || e == "unavailable" => continue,
+                Err(e) => return Err(e),
+            }
         };
         out.push(ConnectionView {
             id: conn.id,
@@ -737,6 +796,7 @@ fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Res
         version: CONSENTS_VERSION,
         consents: Vec::new(),
         untested_ids: Vec::new(),
+        local_meta: Vec::new(),
     });
     let had = meta.untested_ids.iter().any(|x| x == id);
     if untested && !had {
@@ -749,6 +809,34 @@ fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Res
     Ok(())
 }
 
+fn upsert_local_meta_locked(home: &Path, entry: LocalConnectionMeta) -> Result<(), String> {
+    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
+        version: CONSENTS_VERSION,
+        consents: Vec::new(),
+        untested_ids: Vec::new(),
+        local_meta: Vec::new(),
+    });
+    meta.untested_ids.retain(|x| x != &entry.id);
+    if let Some(pos) = meta.local_meta.iter().position(|m| m.id == entry.id) {
+        meta.local_meta[pos] = entry;
+    } else {
+        meta.local_meta.push(entry);
+    }
+    write_consents_store(home, &meta)
+}
+
+fn remove_local_meta_locked(home: &Path, id: &str) {
+    if let Ok(Some(mut meta)) = read_consents_store(home) {
+        let before_u = meta.untested_ids.len();
+        let before_l = meta.local_meta.len();
+        meta.untested_ids.retain(|x| x != id);
+        meta.local_meta.retain(|m| m.id != id);
+        if meta.untested_ids.len() != before_u || meta.local_meta.len() != before_l {
+            let _ = write_consents_store(home, &meta);
+        }
+    }
+}
+
 /// Removes connection `id` (or all connections for provider `id` when no exact connection id matches) from both
 /// `ai-connections.json` and the keychain.
 pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<(), String> {
@@ -756,21 +844,23 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
         return Err("connection".into());
     }
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
-    let exact = file.connections.iter().any(|c| c.id == id_or_provider);
-    if exact {
-        let is_keyless = file
-            .connections
-            .iter()
-            .find(|c| c.id == id_or_provider)
-            .and_then(|c| catalog.provider(&c.provider))
-            .is_some_and(|p| p.auth.kind == "none");
+    let is_keyless_target = catalog.provider(id_or_provider).is_some_and(|p| p.auth.kind == "none");
+    let mut file = if is_keyless_target {
+        read_store(home)?.unwrap_or(ConnectionsFile {
+            version: STORE_VERSION,
+            connections: Vec::new(),
+        })
+    } else {
+        load_or_upgrade_locked(home, catalog, keys)?
+    };
+    if let Some(exact_conn) = file.connections.iter().find(|c| c.id == id_or_provider).cloned() {
+        let is_keyless = catalog.provider(&exact_conn.provider).is_some_and(|p| p.auth.kind == "none");
         if !is_keyless {
             keys.clear(id_or_provider)?;
         }
         file.connections.retain(|c| c.id != id_or_provider);
         write_store(home, &file)?;
-        let _ = set_untested_in_consents_locked(home, id_or_provider, false);
+        remove_local_meta_locked(home, id_or_provider);
         return Ok(());
     }
     let matching_ids: Vec<(String, bool)> = file
@@ -790,8 +880,8 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
         }
         file.connections.retain(|c| c.provider != id_or_provider);
         write_store(home, &file)?;
-        for cid in &matching_ids {
-            let _ = set_untested_in_consents_locked(home, cid, false);
+        for (cid, _) in &matching_ids {
+            remove_local_meta_locked(home, cid);
         }
         return Ok(());
     }
@@ -809,7 +899,7 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
 pub fn upsert_local_connection(
     home: &Path,
     catalog: &Catalog,
-    keys: &dyn KeyStore,
+    _keys: &dyn KeyStore,
     id: &str,
     provider_id: &str,
     label: &str,
@@ -823,7 +913,11 @@ pub fn upsert_local_connection(
         return Err("refused".into());
     }
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let mut file = read_store(home)?.unwrap_or(ConnectionsFile {
+        version: STORE_VERSION,
+        connections: Vec::new(),
+    });
+    let prev_file = file.clone();
     let existed_idx = file.connections.iter().position(|c| c.id == id);
     if existed_idx.is_none() && file.connections.len() >= MAX_CONNECTIONS {
         return Err("too many connections".into());
@@ -855,17 +949,49 @@ pub fn upsert_local_connection(
             cloud_backed,
         }),
     }
-    write_store(home, &file)
+    write_store(home, &file)?;
+    if let Err(e) = upsert_local_meta_locked(
+        home,
+        LocalConnectionMeta {
+            id: id.to_owned(),
+            model: model_id.to_owned(),
+            context_tokens,
+            cloud_backed,
+        },
+    ) {
+        let _ = write_store(home, &prev_file);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Finds a connection by exact id, or falls back to the first connection for that provider whose key is actually kept
-/// in the keychain (so `status` and `chat`/`test` always agree).
+/// in the keychain (so `status` and `chat`/`test` always agree). Keyless local connections are returned without
+/// touching the OS keychain.
 pub fn find_connection(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
     id_or_provider: &str,
 ) -> Result<Option<ConnectionRecord>, String> {
+    if let Some(mut raw) = read_store(home)? {
+        hydrate_from_consents(home, &mut raw)?;
+        if let Some(exact) = raw.connections.iter().find(|c| c.id == id_or_provider) {
+            if catalog.provider(&exact.provider).is_some_and(|p| p.auth.kind == "none") {
+                return Ok(Some(exact.clone()));
+            }
+        }
+        if let Some(local_match) = raw
+            .connections
+            .iter()
+            .find(|c| c.provider == id_or_provider && catalog.provider(&c.provider).is_some_and(|p| p.auth.kind == "none"))
+        {
+            return Ok(Some(local_match.clone()));
+        }
+    }
+    if catalog.provider(id_or_provider).is_some_and(|p| p.auth.kind == "none") {
+        return Ok(None);
+    }
     let file = load_or_upgrade(home, catalog, keys)?;
     if let Some(exact) = file.connections.iter().find(|c| c.id == id_or_provider) {
         return Ok(Some(exact.clone()));
@@ -931,6 +1057,12 @@ pub fn list_consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
     Ok(read_consents_store(home)?.map(|f| f.consents).unwrap_or_default())
 }
 
+/// True when the person has consented to sending words to `provider` under its exact `note_id` (S9).
+pub fn has_consent_for_note(home: &Path, provider: &str, note_id: &str) -> Result<bool, String> {
+    Ok(read_consents_store(home)?
+        .is_some_and(|f| f.consents.iter().any(|c| c.provider == provider && c.note_id == note_id)))
+}
+
 /// True when the person has consented to sending words to `provider` under its current `data_note.id` (S9).
 /// Local-only providers do not send words to a cloud company and return true.
 pub fn has_consent(home: &Path, catalog: &Catalog, provider: &str) -> Result<bool, String> {
@@ -940,8 +1072,7 @@ pub fn has_consent(home: &Path, catalog: &Catalog, provider: &str) -> Result<boo
     if spec.local {
         return Ok(true);
     }
-    Ok(read_consents_store(home)?
-        .is_some_and(|f| f.consents.iter().any(|c| c.provider == provider && c.note_id == spec.data_note.id)))
+    has_consent_for_note(home, provider, &spec.data_note.id)
 }
 
 /// Records per-company data-handling consent with its UTC date and exact words shown (S9, item 396).
@@ -960,6 +1091,7 @@ pub fn record_consent(
         version: CONSENTS_VERSION,
         consents: Vec::new(),
         untested_ids: Vec::new(),
+        local_meta: Vec::new(),
     });
     let entry = CompanyConsent {
         provider: provider.to_owned(),
