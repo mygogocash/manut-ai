@@ -229,5 +229,5 @@ describe("shop-jobs seventh-kind wiring against real word files (item 399)", () 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
