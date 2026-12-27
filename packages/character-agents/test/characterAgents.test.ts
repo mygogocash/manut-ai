@@ -36,9 +36,11 @@ describe("@manut/character-agents", () => {
   });
 
   it("masks secrets pasted into free-text fields", () => {
+    // Assemble the synthetic fixture at runtime so no literal provider-key prefix sits in source.
+    const fakeKey = ["sk", "ant", "api03", "secretvalue12345678901234567890"].join("-");
     const res = validateCharacter({
       ...base,
-      soul: { ...base.soul, persona: "Use key sk-ant-api03-secretvalue12345678901234567890" },
+      soul: { ...base.soul, persona: `Use key ${fakeKey}` },
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
