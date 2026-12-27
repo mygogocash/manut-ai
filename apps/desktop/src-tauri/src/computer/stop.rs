@@ -615,7 +615,7 @@ impl Control {
     #[cfg(test)]
     pub fn wait_abandoned(&self) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = self.cv.wait_while(st, |s| s.abandoned > 0).unwrap_or_else(|e| e.into_inner());
+        drop(self.cv.wait_while(st, |s| s.abandoned > 0).unwrap_or_else(|e| e.into_inner()));
     }
 
     /// True while Manut is actively bringing `pid` to the front (or within the short grace window right after), so

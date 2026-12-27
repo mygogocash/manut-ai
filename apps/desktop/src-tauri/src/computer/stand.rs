@@ -204,6 +204,8 @@ pub struct Stand {
     fail_tree: AtomicBool,
     /// When true, `window_numbers()` returns `Err` to test unreadable window enumeration handling.
     fail_window_numbers: AtomicBool,
+    /// Optional window ID returned by `capture_rgba_by_number` instead of `target_wid` to test mismatch refusal.
+    capture_window_id_override: Mutex<Option<u32>>,
 }
 
 impl Stand {
@@ -283,6 +285,7 @@ impl Stand {
             no_window_at_point: AtomicBool::new(false),
             fail_tree: AtomicBool::new(false),
             fail_window_numbers: AtomicBool::new(false),
+            capture_window_id_override: Mutex::new(None),
         }
     }
 
@@ -362,6 +365,11 @@ impl Stand {
     /// Makes `window_numbers()` fail with an AX error so tests verify unreadable enumeration never claims window closed.
     pub fn set_fail_window_numbers(&self, fail: bool) {
         self.fail_window_numbers.store(fail, Ordering::SeqCst);
+    }
+
+    /// Overrides the window ID reported by `capture_rgba_by_number` to test fail-closed window-identity mismatch checks.
+    pub fn set_capture_window_id_override(&self, wid: Option<u32>) {
+        *self.capture_window_id_override.lock_or_recover() = wid;
     }
 
     fn slots_for(&self, pid: i32) -> Vec<usize> {
@@ -620,6 +628,28 @@ impl Desk for Stand {
             .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
             .unwrap_or([100.0, 80.0, 600.0, 400.0]);
         Ok(Some(RgbaFrame::new_solid(region[2].max(1.0) as u32, region[3].max(1.0) as u32, region, [245, 245, 245, 255])))
+    }
+    fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        self.note(format!("capture_wid {pid} {target_wid}"));
+        let slot = self
+            .slots_for(pid)
+            .into_iter()
+            .find(|&s| window_number(pid, s) == target_wid)
+            .ok_or("that window is no longer open")?;
+        let frame = if let Some(hook) = self.frame_hook.lock_or_recover().clone() {
+            hook(pid, slot)
+        } else {
+            let region = self
+                .nodes
+                .lock_or_recover()
+                .get(&(pid, slot))
+                .and_then(|l| l.first())
+                .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
+                .unwrap_or([100.0, 80.0, 600.0, 400.0]);
+            Some(RgbaFrame::new_solid(region[2].max(1.0) as u32, region[3].max(1.0) as u32, region, [245, 245, 245, 255]))
+        };
+        let reported_wid = self.capture_window_id_override.lock_or_recover().unwrap_or(target_wid);
+        Ok(frame.map(|f| (f, reported_wid)))
     }
     fn text_bounds(&self, handle: &Handle, utf16_start: usize, utf16_len: usize) -> Option<[i64; 4]> {
         let (pid, w, i) = Stand::at(handle);

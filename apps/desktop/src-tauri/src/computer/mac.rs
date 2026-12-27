@@ -738,6 +738,17 @@ impl Desk for Mac {
         sck::capture_window_rgba_within(id, None, budget).map(Some)
     }
 
+    fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        let belongs = app.elements("AXWindows").iter().any(|w| window_number(w) == Some(target_wid));
+        if !belongs {
+            return Err("that window is no longer open".into());
+        }
+        let frame = sck::capture_window_rgba(target_wid, None)?;
+        Ok(Some((frame, target_wid)))
+    }
+
     fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
         let list = unsafe { CGWindowListCopyWindowInfo(LIST_ON_SCREEN, 0) };
         if list.is_null() {
@@ -985,10 +996,19 @@ impl Desk for Mac {
     }
 
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
-        // Defense in depth: never post a key unless the target app is currently active, and always use
-        // `CGEventPostToPid` (never `CGEventPost`, which targets whichever app happens to be active).
+        // Defense in depth at the Mac event boundary: never post a key unless the target app is currently active,
+        // never post into a terminal emulator or a focused password field, and always use `CGEventPostToPid` (never
+        // `CGEventPost`, which targets whichever app happens to be active).
         if self.front() != Some(pid) {
             return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+        }
+        let path = path_of(pid);
+        let bundle = bundle_of(pid, &path);
+        if super::room::is_key_refused_terminal(&bundle, &path) {
+            return Err("Computer use never sends keys or paste shortcuts to terminal apps; use Manut AI's terminal tool instead.".into());
+        }
+        if self.focus(pid).is_some_and(|f| f.control.as_ref().is_some_and(|(n, _)| n.secure())) {
+            return Err("The keyboard is in a password field, and computer use never types into one.".into());
         }
         for down in [true, false] {
             let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) };

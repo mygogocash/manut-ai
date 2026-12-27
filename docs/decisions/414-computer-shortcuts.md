@@ -16,24 +16,30 @@ force quit, empty Trash) must be refused uniformly whether requested as a key or
      `AXMenuItemCmdModifiers`, respecting `kAXMenuItemModifierNoCommand = 1 << 3`).
    - If ANY enabled menu item matching the chord is in the Apple menu or matches `blocked_menu_name`, `room.rs` refuses
      immediately with no card (even when there are multiple matches or a truncated walk; it never falls back to a raw key).
-   - Otherwise, when the menu walk is untruncated (`!truncated`, neither hitting the 500-item cap nor `MENU_DEPTH`) and
-     finds exactly one enabled matching item whose path is valid and unique in the menu bar, the ask converts into
-     `Target::Menu` with `expected_chord: Some(chord)`, shows both the menu path and shortcut on the card (`Choose File ›
-     Save… (Cmd+S) in TextEdit?`), inherits the menu item's refusals and risk class, re-checks at run time that the menu
-     item still carries the approved chord, and runs `Desk::menu` with zero key events posted.
-   - Zero matches, two or more enabled matches, a truncated walk, a duplicate title path, or keys without
-     Cmd/Control/Option stay on `Target::Key` (which also re-checks menu-derived refusals at run time).
+   - If the menu walk is truncated (hitting the 500-item cap or `MENU_DEPTH`), modified shortcuts fail closed at both ask
+     and run time so a blocked menu item past the walk cap can never receive a raw chord.
+   - Otherwise, when the menu walk is untruncated (`!truncated`) and finds exactly one enabled matching item whose path
+     is valid and unique in the menu bar, the ask converts into `Target::Menu` with `expected_chord: Some(chord)`, shows
+     both the menu path and shortcut on the card (`Choose File › Save… (Cmd+S) in TextEdit?`), inherits the menu item's
+     refusals and risk class, re-checks at run time that the menu item still carries the approved chord, and runs
+     `Desk::menu` with zero key events posted.
+   - Zero matches, two or more enabled matches, a duplicate title path, or keys without Cmd/Control/Option stay on
+     `Target::Key` (which also re-checks menu-derived refusals and truncation at run time).
 
-2. **Active-app key delivery only (`Desk::activate`, `ensure_target_active_for_key_on`, `Mac::key`).**
+2. **Active-app key delivery and terminal refusal (`Desk::activate`, `REFUSED_KEY_TERMINALS`, `ensure_target_active_for_key_on`, `Mac::key`).**
+   - `press_key` and paste shortcuts into terminal emulators (`REFUSED_KEY_TERMINALS`: Terminal, iTerm2, Warp, Alacritty,
+     Kitty, Ghostty, WezTerm, Hyper, Tabby) are refused fail-closed at ask time, run time, and `Mac::key` (Manut AI uses
+     its own gated terminal tool instead).
    - `Target::Key` cards disclose `{app} will be brought to the front.` (`bringsFront: true`).
    - At run time, `room.rs` brings `pid` forward only when Manut AI itself is currently frontmost (`front == own_pid`).
      If the person has moved on to a third app (or does so during the 500 ms wait), nothing is activated and no key is
      pressed.
-   - After `pid` becomes active, `room.rs` re-checks the run number, app refusal list, keyboard layout, focused window
-     and control, own-window and password rules, Accessibility, screen lock, and `front == pid` right before
-     `begin_mutation()`.
-   - `Mac::key` posts strictly via `CGEventPostToPid` (never `CGEventPost`) with a defense-in-depth `self.front() ==
-     Some(pid)` guard.
+   - Both before activation, after activation, and again immediately before `begin_mutation()` (after pre-action
+     observation), `room.rs` re-checks the run number, app and terminal refusal lists, menu-derived refusals and
+     truncation, keyboard layout, focused window and control, `Aim`, own-window and password rules, Accessibility, screen
+     lock, and `front == pid`.
+   - `Mac::key` posts strictly via `CGEventPostToPid` (never `CGEventPost`) with defense-in-depth checks for
+     `self.front() == Some(pid)`, terminal bundle refusal, and focused password fields.
    - `MutationGate::begin_self_activate(pid)` marks Manut's own activation window on `Control` so C4 take-over ignores
      Manut's own activation / AppKit modifier-flag transition for `pid` while keeping genuine user keys, clicks, scrolls,
      and Esc-Esc Stop active.
@@ -68,5 +74,5 @@ force quit, empty Trash) must be refused uniformly whether requested as a key or
 | AX menu shortcut parser & 5-language menu blocklist | `apps/desktop/src-tauri/src/computer/keys.rs` | Remove `AX_MOD_*`, `from_ax_menu_shortcut`, `blocked_menu_name`, and their tests. |
 | Self-activation C4 exemption | `apps/desktop/src-tauri/src/computer/stop.rs`, `hub.rs` | Remove `self_activating`, `SelfActivateGuard`, `begin_self_activate`, `is_self_activating`, `InputArbiter::note_flags`, and the ignore check in `Hub::on_user_event`. |
 | Structured `Outcome { changed, summary }` | `apps/desktop/src-tauri/src/computer/outcome.rs` | Restore `summarize_outcome` as the sole entry point and remove `Observation::window_closed`, unfocus reporting, and `is_caret_rect` pixel filtering. |
-| Menu shortcut conversion, active-app activation, 1s watch, unified refusals, wording | `apps/desktop/src-tauri/src/computer/room.rs`, `mac.rs`, `stand.rs`, `c6_tests.rs`, `SKILL.md`, `apps/desktop/src-tauri/tests/fixtures/computer_fixture.swift` | Remove `MenuShortcut`, `Desk::menu_shortcuts`, `Desk::menu_item_shortcut`, `Desk::activate`, `brings_front`, `expected_chord`, `ensure_target_active_for_key_on`, `observe_after_window_on`, `observe_window_on_within`, `poll_outcome_after_action_on`, `blocked_menu_item_on`, the `--shortcut-proof` fixture mode, and the item 414 tests in `c6_tests.rs`; restore prior `KEY`/`MENU` handling. |
+| Menu shortcut conversion, active-app activation, terminal key refusal, 1s watch, unified refusals, wording | `apps/desktop/src-tauri/src/computer/room.rs`, `mac.rs`, `stand.rs`, `c6_tests.rs`, `SKILL.md`, `apps/desktop/src-tauri/tests/fixtures/computer_fixture.swift` | Remove `MenuShortcut`, `REFUSED_KEY_TERMINALS`, `is_key_refused_terminal`, `Desk::menu_shortcuts`, `Desk::menu_item_shortcut`, `Desk::activate`, `brings_front`, `expected_chord`, `ensure_target_active_for_key_on`, `observe_after_window_on`, `observe_window_on_within`, `poll_outcome_after_action_on`, `blocked_menu_item_on`, the `--shortcut-proof` fixture mode, and the item 414 tests in `c6_tests.rs`; restore prior `KEY`/`MENU` handling. |
 | Card fields, localized strings, plain step verbs | `apps/desktop/src/lib/protocol.ts`, `computerAsk.ts`, `computerCard.ts`, `computerCard.test.ts`, `computer.test.ts`, `StepRow.tsx`, `i18n/*/{computer,act}.ts`, `StepRow.test.tsx` | Remove `bringsFront`, `computer.ask.{menuShortcut,bringsFront}`, and `act.computer.*` mappings and update `computerCard.test.ts`, `computer.test.ts`, and `StepRow.test.tsx`. |
