@@ -35,6 +35,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::keys::{self, Chord, Keyboard};
+use super::places;
 
 /// A control on the Mac, as the desk holds it (an accessibility element there, a number in a test).
 pub type Handle = Arc<dyn Any + Send + Sync>;
@@ -341,21 +342,101 @@ fn normalized(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().map(|b| if *b == b'\\' { b'/' } else { b.to_ascii_lowercase() }).collect()
 }
 
+/// The host(s) and path read from an address after decoding (`decode_all`) and normalizing (`normalized`): `hosts`
+/// holds the host of the fully decoded address and, when different, the decoded host from the raw authority so
+/// percent-encoded slashes in userinfo (such as `https://x%2fy@bank.example/`) cannot mask the true host.
+pub(crate) struct DecodedAddress {
+    pub hosts: Vec<String>,
+    pub path: String,
+}
+
+/// Splits the host (without userinfo, port or trailing dots) and path (without query or fragment) from a lowercased,
+/// slash-normalized address string.
+fn split_host_and_path(a: &str) -> (&str, &str) {
+    let rest = a.split_once("://").map_or(a, |(_, r)| r);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.');
+    let path = tail.split(['?', '#']).next().unwrap_or("");
+    (host, path)
+}
+
+/// Decodes `address` once for both `own_address` and `places::refused_address`: strips invisible format characters and
+/// WHATWG URL tab/newline characters, folds fullwidth ASCII and Unicode dot separators, runs `decode_all` up to
+/// `DECODE_ROUNDS` rounds, and returns `None` if anything stays encoded past `DECODE_ROUNDS`.
+pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
+    let cleaned: String = clean(address)
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+        .map(|c| match c {
+            '\u{3002}' | '\u{FF0E}' | '\u{FF61}' => '.',
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect();
+    let (decoded, _) = decode_all(cleaned.as_bytes())?;
+    let stripped: Vec<u8> = normalized(&decoded)
+        .into_iter()
+        .filter(|b| !matches!(b, b'\t' | b'\r' | b'\n'))
+        .collect();
+    let full = String::from_utf8_lossy(&stripped).trim().to_string();
+    let (full_host, path) = split_host_and_path(&full);
+    let mut hosts = Vec::with_capacity(2);
+    if !full_host.is_empty() {
+        hosts.push(full_host.to_string());
+    }
+    // Also read the host from the raw authority before decoding `%2f`/`%3f`/`%23`, then decode that host, so an
+    // encoded delimiter inside userinfo cannot move the authority boundary past the real host.
+    let raw_norm = String::from_utf8_lossy(&normalized(cleaned.as_bytes())).trim().to_string();
+    let (raw_host, _) = split_host_and_path(&raw_norm);
+    if let Some((raw_dec, _)) = decode_all(raw_host.as_bytes()) {
+        let raw_stripped: Vec<u8> = normalized(&raw_dec)
+            .into_iter()
+            .filter(|b| !matches!(b, b'\t' | b'\r' | b'\n'))
+            .collect();
+        let raw_text = String::from_utf8_lossy(&raw_stripped);
+        let h = raw_text
+            .trim()
+            .rsplit('@')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('.');
+        if !h.is_empty() && !hosts.iter().any(|existing| existing == h) {
+            hosts.push(h.to_string());
+        }
+    }
+    Some(DecodedAddress { hosts, path: path.to_string() })
+}
+
+/// Whether `host` equals `domain` or is a subdomain of `domain` (never a suffix like `notexample.com`).
+pub(crate) fn host_matches(host: &str, domain: &str) -> bool {
+    !host.is_empty()
+        && !domain.is_empty()
+        && (host == domain
+            || (host.len() > domain.len()
+                && host.ends_with(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.'))
+}
+
 /// Whether `address` is one of Manut AI's own web pages: any page of its host, or a link page on any host. It is read
 /// decoded, as a browser reads it (`%61pprove`, `d%65v.manut.xyz`, a backslash for a slash); one still encoded after
 /// `DECODE_ROUNDS` counts as Manut AI's own.
 pub fn own_address(address: &str) -> bool {
-    let Some((decoded, _)) = decode_all(clean(address).as_bytes()) else { return true };
-    let a = String::from_utf8_lossy(&normalized(&decoded)).trim().to_string();
-    let rest = a.split_once("://").map_or(a.as_str(), |(_, r)| r);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, path) = rest.split_at(end);
-    let host = authority.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").trim_end_matches('.');
-    if host == OWN_HOST || host.ends_with(&format!(".{OWN_HOST}")) {
+    let Some(decoded) = decoded_address(address) else { return true };
+    if decoded.hosts.iter().any(|h| host_matches(h, OWN_HOST)) {
         return true;
     }
-    let path = path.split(['?', '#']).next().unwrap_or("");
-    LINK_PATHS.iter().any(|p| path.starts_with(p) && path.len() > p.len())
+    LINK_PATHS.iter().any(|p| decoded.path.starts_with(p) && decoded.path.len() > p.len())
 }
 
 /// Whether a window shows one of Manut AI's own windows or pages, where the person answers what agents ask: by a page
@@ -775,23 +856,31 @@ impl Room {
     }
 
     /// The window a control is in now, its title and addresses without invisible format characters; an error when it
-    /// cannot be told or it shows one of Manut AI's own windows or pages.
+    /// cannot be told, it shows one of Manut AI's own windows or pages, or it shows a refused place (`places.rs`).
     fn window_of(&self, handle: &Handle) -> Result<Win, String> {
         let w = self.desk.window_of(handle).ok_or(NO_WINDOW)?;
         let w = Win { title: clean(&w.title), addresses: w.addresses.iter().map(|a| clean(a)).collect(), ..w };
         if own_window(&w.title, &w.addresses) {
             return Err(OWN_PAGE.into());
         }
+        if let Some(why) = places::refused_window(&w.title, &w.addresses) {
+            return Err(why);
+        }
         Ok(w)
     }
 
     /// An error when the window that has the app's keyboard, as far as the Mac can tell, shows one of Manut AI's own
-    /// windows or pages: a menu item acts there.
+    /// windows or pages or a refused place (`places.rs`): a menu item acts there.
     fn front_not_own(&self, pid: i32) -> Result<(), String> {
-        match self.desk.focus(pid) {
-            Some(f) if own_window(&f.window.title, &f.window.addresses) => Err(OWN_PAGE.into()),
-            _ => Ok(()),
+        if let Some(f) = self.desk.focus(pid) {
+            if own_window(&f.window.title, &f.window.addresses) {
+                return Err(OWN_PAGE.into());
+            }
+            if let Some(why) = places::refused_window(&f.window.title, &f.window.addresses) {
+                return Err(why);
+            }
         }
+        Ok(())
     }
 
     /// A small picture of the control at `place` for its card, in base64, when Screen capture is on and the control is
@@ -827,6 +916,9 @@ impl Room {
         if let Some(why) = refused(&app, self.desk.own_pid()) {
             return Err(format!("Computer use never looks at or works {why}."));
         }
+        if let Some(why) = places::refused_app(&app) {
+            return Err(why);
+        }
         Ok(app)
     }
 
@@ -854,6 +946,29 @@ impl Room {
             LOOK => {
                 let key = app_key(&app);
                 if self.state.lock().unwrap().allowed.contains(&key) {
+                    if let Ok(titles) = self.windows(app.pid) {
+                        let w = match args.get("window") {
+                            None | Some(Value::Null) => Some(1),
+                            Some(_) => index_arg(args, "window"),
+                        };
+                        if let Some(w) = w.filter(|w| *w >= 1 && *w <= titles.len()) {
+                            if own_window(&titles[w - 1], &[]) {
+                                return Err(OWN_PAGE.into());
+                            }
+                            if let Some(why) = places::refused_window(&titles[w - 1], &[]) {
+                                return Err(why);
+                            }
+                            if let Ok(nodes) = self.desk.tree(app.pid, w - 1) {
+                                let addresses: Vec<String> = nodes.into_iter().filter_map(|n| n.address.map(|a| clean(&a))).collect();
+                                if own_window(&titles[w - 1], &addresses) {
+                                    return Err(OWN_PAGE.into());
+                                }
+                                if let Some(why) = places::refused_window(&titles[w - 1], &addresses) {
+                                    return Err(why);
+                                }
+                            }
+                        }
+                    }
                     return Ok(Decision::Free);
                 }
                 Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key } })))
@@ -912,6 +1027,9 @@ impl Room {
                 let focus = self.focus(app.pid).ok_or(NO_FOCUS)?;
                 if own_window(&focus.window.title, &focus.window.addresses) {
                     return Err(OWN_PAGE.into());
+                }
+                if let Some(why) = places::refused_window(&focus.window.title, &focus.window.addresses) {
+                    return Err(why);
                 }
                 if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
@@ -999,13 +1117,29 @@ impl Room {
         let own = self.desk.own_pid();
         let allowed = self.state.lock().unwrap().allowed.clone();
         let mut out = vec!["Apps with windows on this Mac. You may look at an app with `get_app_state`; the first look at each app in this chat asks the person.".to_string()];
-        for app in self.apps().iter().filter(|a| refused(a, own).is_none()) {
+        for app in self.apps().iter().filter(|a| refused(a, own).is_none() && places::refused_app(a).is_none()) {
             let id = if app.bundle.is_empty() { String::new() } else { format!(" ({})", app.bundle) };
             if allowed.contains(&app_key(app)) {
                 let titles = self.windows(app.pid).unwrap_or_default();
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, titles.len()));
                 for (i, t) in titles.iter().enumerate() {
-                    out.push(format!("  {}. {}", i + 1, if t.trim().is_empty() { "(untitled)".to_string() } else { short(t, SHOWN_CHARS) }));
+                    let hidden = own_window(t, &[])
+                        || places::refused_window(t, &[]).is_some()
+                        || match self.desk.tree(app.pid, i) {
+                            Ok(nodes) => {
+                                let addresses: Vec<String> = nodes.into_iter().filter_map(|n| n.address.map(|a| clean(&a))).collect();
+                                own_window(t, &addresses) || places::refused_window(t, &addresses).is_some()
+                            }
+                            Err(_) => true,
+                        };
+                    let shown = if hidden {
+                        "(not shown)".to_string()
+                    } else if t.trim().is_empty() {
+                        "(untitled)".to_string()
+                    } else {
+                        short(t, SHOWN_CHARS)
+                    };
+                    out.push(format!("  {}. {shown}", i + 1));
                 }
             } else {
                 // a window's title can say private things: only an app the person allowed shows them
@@ -1033,10 +1167,13 @@ impl Room {
         }
         let mut nodes: Vec<Node> = self.desk.tree(app.pid, w - 1)?.into_iter().map(Room::tidy).collect();
         nodes.truncate(MAX_NODES);
-        // a window that shows one of Manut AI's own windows or pages is never read out, by its title or any page in it
+        // a window that shows one of Manut AI's own windows or pages or a refused place is never read out
         let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
         if own_window(&titles[w - 1], &addresses) {
             return Err(OWN_PAGE.into());
+        }
+        if let Some(why) = places::refused_window(&titles[w - 1], &addresses) {
+            return Err(why);
         }
         for n in nodes.iter_mut().filter(|n| n.secure()) {
             n.value = None;
@@ -1063,6 +1200,9 @@ impl Room {
         let app = self.apps().into_iter().find(|a| a.pid == pid).ok_or("The app is no longer open, so nothing was done.")?;
         if let Some(why) = refused(&app, self.desk.own_pid()) {
             return Err(format!("Computer use never looks at or works {why}."));
+        }
+        if let Some(why) = places::refused_app(&app) {
+            return Err(why);
         }
         Ok(app)
     }
@@ -1119,6 +1259,9 @@ impl Room {
                 let now = self.focus(pid).ok_or(NO_FOCUS)?;
                 if own_window(&now.window.title, &now.window.addresses) {
                     return Err(OWN_PAGE.into());
+                }
+                if let Some(why) = places::refused_window(&now.window.title, &now.window.addresses) {
+                    return Err(why);
                 }
                 if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
@@ -1988,5 +2131,171 @@ mod tests {
         assert!(secret_spans("").is_empty());
         assert!(secret_spans("/approve/").is_empty());
         assert_eq!(secret_spans("/approve/secret-token-123").len(), 1);
+    }
+
+    /// Every place group (bank, payment, no_bots, passwords, remote_control) is refused for look, click, typing,
+    /// key and menu before any card, and hidden from the window list (both refused apps and refused window titles).
+    #[test]
+    fn every_place_group_refuses_look_click_typing_key_and_menu_before_any_card() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        let (s, r) = room();
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        s.add_app(App { pid: 700, name: "1Password".into(), bundle: "com.1password.1password".into(), path: "/Applications/1Password.app/Contents/MacOS/1Password".into(), mine: true });
+        s.add_app(App { pid: 701, name: "AnyDesk".into(), bundle: "com.philandro.anydesk".into(), path: "/Applications/AnyDesk.app/Contents/MacOS/AnyDesk".into(), mine: true });
+        s.add_window(700, "Private Vault", vec![f("AXWindow", "Private Vault"), f("AXButton", "Copy")]);
+        s.add_window(701, "Remote Desk 123", vec![f("AXWindow", "Remote Desk 123"), f("AXButton", "Connect")]);
+
+        // Password managers and remote control apps are refused before any card and omitted from list_windows.
+        for (app_name, expected_word) in [("1Password", "password managers"), ("AnyDesk", "remote control")] {
+            for (tool, args) in [
+                (LOOK, json!({"app": app_name})),
+                (CLICK, json!({"app": app_name, "element_index": 2})),
+                (SET, json!({"app": app_name, "element_index": 2, "value": "hi"})),
+                (KEY, json!({"app": app_name, "key": "Return"})),
+                (MENU, json!({"app": app_name, "menu": ["File", "Open"]})),
+            ] {
+                let why = refused(&r, tool, &args);
+                assert!(why.contains(expected_word), "{app_name} {tool}: {why}");
+            }
+        }
+        let list_before = r.run(LIST, &json!({})).text;
+        assert!(!list_before.contains("1Password") && !list_before.contains("AnyDesk"));
+
+        // Allow Safari on a neutral page, then test all five groups in browser windows (address and no-address titles).
+        let mut page = f("AXWebArea", "Docs");
+        page.address = Some("https://docs.example.test/".into());
+        let mut field = f("AXTextField", "Note");
+        field.value = Some(String::new());
+        s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), page, f("AXButton", "Next"), field]);
+        s.add_window(SAFARI, "Sibling Notes", vec![f("AXWindow", "Sibling Notes"), f("AXButton", "Open")]);
+        assert!(!look(&r, "Safari").error);
+
+        let click = json!({"app": "Safari", "element_index": 3});
+        let typing = json!({"app": "Safari", "element_index": 4, "value": "hello"});
+        let key = json!({"app": "Safari", "key": "Return"});
+        let menu = json!({"app": "Safari", "menu": ["File", "Reload"]});
+
+        for (title, address, expected_words) in [
+            ("Account Summary", Some("https://kbiz.kasikornbank.com/"), vec!["bank", "themselves"]),
+            ("Checkout Page", Some("https://checkout.stripe.com/pay/demo"), vec!["payment", "themselves"]),
+            ("Seller Portal", Some("https://seller.shopee.co.th/"), vec!["automated use", "file", "connector"]),
+            ("Vault", Some("https://my.1password.com/vaults"), vec!["password managers"]),
+            ("Host Access", Some("https://remotedesktop.google.com/access"), vec!["remote control"]),
+            ("K BIZ - Secret Account 9999", None, vec!["bank", "themselves"]),
+            ("Stripe Checkout - Secret Order", None, vec!["payment", "themselves"]),
+            ("FlowAccount - Secret Invoice", None, vec!["automated use"]),
+            ("Bitwarden - Secret Vault", None, vec!["password managers"]),
+            ("Chrome Remote Desktop - Demo Mac", None, vec!["remote control"]),
+        ] {
+            s.set_title(SAFARI, 0, title);
+            s.change(SAFARI, 0, 1, |x| x.address = address.map(str::to_string));
+
+            let list_text = r.run(LIST, &json!({})).text;
+            assert!(!list_text.contains(title), "title leaked in list_windows for {title}: {list_text}");
+            assert!(list_text.contains("1. (not shown)") && list_text.contains("2. Sibling Notes"), "{list_text}");
+
+            let look_ask_why = refused(&r, LOOK, &json!({"app": "Safari"}));
+            let look_run = r.run(LOOK, &json!({"app": "Safari"}));
+            assert!(look_run.error, "look {title}");
+            for w in &expected_words {
+                assert!(look_ask_why.contains(w), "ask look {title}: {look_ask_why}");
+                assert!(look_run.text.contains(w), "run look {title}: {}", look_run.text);
+            }
+            for (tool, args) in [(CLICK, &click), (SET, &typing), (KEY, &key), (MENU, &menu)] {
+                let why = refused(&r, tool, args);
+                for w in &expected_words {
+                    assert!(why.contains(w), "{tool} {title}: {why}");
+                }
+            }
+        }
+        assert!(s.acts().is_empty());
+    }
+
+    /// Thaimart (`thaimart.com`, `seller.thaimart.com`, encoded addresses and title-only windows) is refused in `no_bots`
+    /// for look and every action before any card; look-alikes (`notthaimart.com`, `thaimart.com.example.org`) are not.
+    #[test]
+    fn thaimart_hosts_subdomains_encoded_and_titles_are_refused_and_lookalikes_are_not() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        let (s, r) = room();
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        let mut page = f("AXWebArea", "Docs");
+        page.address = Some("https://docs.example.test/".into());
+        let mut field = f("AXTextField", "Search");
+        field.value = Some(String::new());
+        s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), page, f("AXButton", "Next"), field]);
+        assert!(!look(&r, "Safari").error);
+
+        let click = json!({"app": "Safari", "element_index": 3});
+        let typing = json!({"app": "Safari", "element_index": 4, "value": "demo"});
+        let key = json!({"app": "Safari", "key": "Return"});
+        let menu = json!({"app": "Safari", "menu": ["File", "Reload"]});
+
+        for (title, address) in [
+            ("Home", Some("https://thaimart.com/")),
+            ("Orders", Some("https://seller.thaimart.com/orders")),
+            ("Encoded", Some("https://th%61imart.com/")),
+            ("Encoded Subdomain", Some("https%3A%2F%2Fseller.thaimart.com%2Flogin")),
+            ("Thaimart - Safari", None),
+        ] {
+            s.set_title(SAFARI, 0, title);
+            s.change(SAFARI, 0, 1, |x| x.address = address.map(str::to_string));
+            assert!(refused(&r, LOOK, &json!({"app": "Safari"})).contains("automated use"), "ask look {title}");
+            let look_reply = r.run(LOOK, &json!({"app": "Safari"}));
+            assert!(look_reply.error && look_reply.text.contains("automated use"), "run look {title}");
+            for (tool, args) in [(CLICK, &click), (SET, &typing), (KEY, &key), (MENU, &menu)] {
+                let why = refused(&r, tool, args);
+                assert!(why.contains("automated use") && why.contains("Thaimart"), "{tool} {title}: {why}");
+            }
+        }
+
+        // Look-alikes are not matched by the Thaimart entry.
+        for lookalike in ["https://notthaimart.com/", "https://thaimart.com.example.org/"] {
+            s.set_title(SAFARI, 0, "Sample Page");
+            s.change(SAFARI, 0, 1, |x| x.address = Some(lookalike.into()));
+            assert!(!r.run(LOOK, &json!({"app": "Safari"})).error, "lookalike refused: {lookalike}");
+            assert!(matches!(r.ask(CLICK, &click), Decision::Card(_)), "click lookalike: {lookalike}");
+        }
+        assert!(s.acts().is_empty());
+    }
+
+    /// A yes granted while a tab showed an ordinary page is never used if the tab navigates to a listed host (including
+    /// subdomains, userinfo/ports and encoded URLs) before the action runs.
+    #[test]
+    fn a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        let (s, r) = room();
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        let mut page = f("AXWebArea", "Docs");
+        page.address = Some("https://docs.example.test/".into());
+        let mut field = f("AXTextField", "Note");
+        field.value = Some(String::new());
+        s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), page, f("AXButton", "Continue"), field]);
+        assert!(!look(&r, "Safari").error);
+
+        let click = json!({"app": "Safari", "element_index": 3});
+        let typing = json!({"app": "Safari", "element_index": 4, "value": "demo"});
+        let key = json!({"app": "Safari", "key": "Return"});
+        let menu = json!({"app": "Safari", "menu": ["File", "Reload"]});
+
+        for next_url in [
+            "https://kbiz.kasikornbank.com/transfer",
+            "https://user:pass@seller.shopee.co.th:8443/orders",
+            "https://s%65ller.th%61imart.com/payouts",
+            "https://x%2fy@checkout.stripe.com/pay",
+        ] {
+            s.set_title(SAFARI, 0, "Docs");
+            s.change(SAFARI, 0, 1, |x| x.address = Some("https://docs.example.test/".into()));
+            for (tool, args) in [(CLICK, &click), (SET, &typing), (KEY, &key), (MENU, &menu)] {
+                let a = card(&r, tool, args);
+                r.answered(tool, args, &a);
+            }
+            // Tab navigates to the listed host before any action runs, keeping the same title and control tree.
+            s.change(SAFARI, 0, 1, |x| x.address = Some(next_url.into()));
+            for (tool, args) in [(CLICK, &click), (SET, &typing), (KEY, &key), (MENU, &menu)] {
+                let reply = r.run(tool, args);
+                assert!(reply.error, "{tool} ran after navigating to {next_url}: {}", reply.text);
+            }
+        }
+        assert!(s.acts().is_empty());
     }
 }

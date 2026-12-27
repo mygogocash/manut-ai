@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| next | 393. Places computer use never touches (`apps/desktop/src-tauri/src/computer/places.json`, `places.rs`, `room.rs`): compile-time data list of `bank`, `payment`, `no_bots` (including Thaimart), `passwords` and `remote_control` hosts, macOS bundle identifiers and window titles, reusing `room.rs`'s address decoder and refusing look, actions and window titles before any card and again before acting (`docs/decisions/393-computer-places.md`). Size M | 82 | Opus |
 
 ## Queue for cloud routines
 

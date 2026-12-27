@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 2, ready to build 3, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
 ## In flight (2)
 
@@ -17,7 +17,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
 
-## Ready to build (2)
+## Ready to build (3)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -25,6 +25,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 383a | Team first, step 4 (`docs/design/team-first/README.md`): the contract by which Manut gives out work, an owner-only route that reads the owner's own words into a known ... | Opus |
 | 386a | Team first, step 7 (`docs/design/team-first/README.md`): a page for each member with what they may do, as sentences. Size M | Sonnet |
+| 393 | Places computer use never touches (`apps/desktop/src-tauri/src/computer/places.json`, `places.rs`, `room.rs`): compile-time data list of `bank`, `payment`, `no_bots` ... | Opus |
 
 ## Waiting on another item (19)
 

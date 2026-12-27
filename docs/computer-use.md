@@ -176,6 +176,20 @@ Reads (`room.rs` tests unless named):
   (`macos_helpers_that_are_not_apps_a_person_opens_are_refused_by_where_they_run`). On this Mac, UserNotificationCenter
   and AuthorizationPromptService declare no agent key in their `Info.plist`, so a rule on agents alone would have missed
   them: that is why the rule names where apps are, not what a helper is.
+- Listed places computer use never touches (item 393, `computer/places.json` and `computer/places.rs`): Thai commercial
+  and state web banking (`bank`), payment and wallet checkouts (`payment`), sites whose terms bar automated use
+  (`no_bots`, including Shopee, Lazada and TikTok Shop Thai seller/sign-in hosts, Thaimart, Facebook/Meta Business
+  Suite, Instagram and FlowAccount), password managers (`passwords`, started from Freefall `b619728` plus macOS bundle
+  identifiers and web vaults), and remote control apps (`remote_control`). Host matching reuses `room.rs`'s single
+  decoded address helper (`decoded_address`, refusing addresses still encoded past `DECODE_ROUNDS`, matching exact host
+  and subdomains, and checking raw authority so percent-encoded slashes in userinfo cannot mask the host). Refused for
+  looks and every write before any card, re-checked right before acting when a tab navigates to a listed place, and
+  hidden from `list_windows` (refused apps omitted, refused window titles shown as `(not shown)`). Reasons name the
+  group in plain words (`no_bots` points to a file or connector instead; `bank` and `payment` say the person does the
+  step themselves). The snapshot key (`snap.rs`, item 104) is not changed by this list
+  (`places::tests::*`, `room.rs` `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
+  `thaimart_hosts_subdomains_encoded_and_titles_are_refused_and_lookalikes_are_not`,
+  `a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused`).
 - At most 400 elements and 30 levels a look; a picture only with Screen capture
   (`a_picture_comes_only_with_screen_capture`).
 

@@ -388,3 +388,10 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+Item 393 (places computer use never touches, `apps/desktop/src-tauri/src/computer/places.json` and `places.rs`) starts
+its password-manager list and punctuation-stripped executable matching idea from Freefall (MIT, Copyright (c) 2026
+Walid Boulanouar, `walidboulanouar/freefall` at `b619728`, `clients/core/src/privacy.rs`, `PASSWORD_MANAGER_APPS` and
+`PASSWORD_MANAGER_TITLES`, read in a read-only clone on 27 Dec 2026 and never run). Rewritten here as a compile-time
+JSON data list (`places.json`) with verified macOS bundle identifiers, web vault hosts, banking, payment, remote-control
+and no-bots entries; no code was copied.
