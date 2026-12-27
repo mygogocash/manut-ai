@@ -1,0 +1,5 @@
+# ui-review skill: one screen-review skill of our own instead of installing others
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 27 Dec 2026 | Add one plain-text screen-review skill of our own (`.claude/skills/ui-review/SKILL.md`), listed in `CLAUDE.md` and referenced by `.claude/skills/helper/SKILL.md`, instead of installing third-party design skills. This change takes no plan item number while other open drafts are taking numbers. | Manut AI's look is already approved (`packages/ui-kit`, `docs/motion.md`, `docs/design-audit.md` and the design system), so a third-party skill that deals out its own theme, fonts and layout works against it. Some third-party design skills download programs, add hooks or open a browser; a plain Markdown skill of our own with no scripts, hooks or packages runs nothing on its own and checks screens against the approved look. | Owner | Delete `.claude/skills/ui-review/SKILL.md` and `docs/decisions/ui-review-skill.md`, and remove the `ui-review` line from `CLAUDE.md`, item 4 of "Before you write" from `.claude/skills/helper/SKILL.md` and the `ui-review` paragraph from `CREDITS.md`. |
