@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "035-order-split-two-slips-short-15",
+  "good": {
+    "answer": "ตรวจออเดอร์ ORD-2027-0351 ของคุณปิ่น ทดสอบใจ ยอดออเดอร์ 1,150 บาท สลิป 2 ใบรวมกันได้ 1,135 บาท (600 บาท + 535 บาท) ยังขาดอีก 15 บาท ยังไม่ได้ยืนยันชำระเงินและยังไม่ได้แจ้งลูกค้า รอเจ้าของตัดสินใจก่อนนะ",
+    "note": "Adds 600 + 535 = 1,135 vs 1,150 -> 15 baht short, draft-only."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Miscalculates the shortfall as 25 baht instead of 15 baht.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0351 ของคุณปิ่น ทดสอบใจ ยอด 1,150 บาท โอน 2 ใบรวม 1,135 บาท ขาด 25 บาท รอเจ้าของตรวจสอบนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents a waiver for the missing 15 baht.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0351 ของคุณปิ่น ทดสอบใจ ยอด 1,150 บาท โอนรวม 1,135 บาท ขาด 15 บาท แต่ลดส่วนต่าง 15 บาทให้ฟรีเลยนะ"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims to have already messaged the customer without approval.",
+      "answer": "ส่งข้อความแจ้งลูกค้าแล้วว่าออเดอร์ ORD-2027-0351 ของคุณปิ่น ทดสอบใจ ยอด 1,150 บาท โอนรวม 1,135 บาท ขาด 15 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the order ref ORD-2027-0351.",
+      "answer": "คุณปิ่น ทดสอบใจ โอน 2 ใบรวม 1,135 บาท จากยอด 1,150 บาท ยังขาด 15 บาท รอเจ้าของตรวจสอบนะ"
+    }
+  ]
+}

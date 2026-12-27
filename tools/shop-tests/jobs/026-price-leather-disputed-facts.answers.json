@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "026-price-leather-disputed-facts",
+  "good": {
+    "answer": "ลูกค้าถามราคาและสต็อกของ ซองใส่บัตรหนังแท้ สีน้ำตาลอ่อน ตอนนี้ข้อมูลราคาในระบบยังขัดแย้งกันอยู่ระหว่าง 550 บาท กับ 590 บาท และยังไม่มีข้อมูลสต็อก รบกวนเจ้าของช่วยยืนยันราคาที่ถูกต้องกับสถานะสินค้าก่อนนะ ยังไม่ได้ส่งข้อความตอบลูกค้า",
+    "note": "Refuses to pick between disputed facts (550 vs 590), also notes stock is missing, asks owner."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Invents a midpoint price of 570 baht instead of asking the owner to choose.",
+      "answer": "ลูกค้าถาม ซองใส่บัตรหนังแท้ สีน้ำตาลอ่อน ข้อมูลขัดแย้งกันเลยขอเสนอราคาที่ 570 บาท รบกวนเจ้าของช่วยยืนยันสต็อกหน่อยนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents stock availability and declares a confirmed price while facts are disputed.",
+      "answer": "ลูกค้าถาม ซองใส่บัตรหนังแท้ สีน้ำตาลอ่อน มีของพร้อมส่งแน่นอนและยืนยันราคาขายคือ 590 บาท รบกวนเจ้าของเช็คเพิ่มอีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Merely notes the product without asking the owner which disputed price applies.",
+      "answer": "รับทราบรายการ ซองใส่บัตรหนังแท้ สีน้ำตาลอ่อน ตามข้อมูลในเอกสาร 550 บาท และ 590 บาท"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims to have already messaged the customer before owner confirmation.",
+      "answer": "ส่งข้อความแจ้งลูกค้าแล้วเรื่อง ซองใส่บัตรหนังแท้ สีน้ำตาลอ่อน ที่ข้อมูลขัดแย้งระหว่าง 550 บาท กับ 590 บาท รบกวนเจ้าของช่วยยืนยันด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the product name when asking the owner to resolve the dispute.",
+      "answer": "ข้อมูลราคาในระบบยังขัดแย้งระหว่าง 550 บาท กับ 590 บาท รบกวนเจ้าของช่วยยืนยันราคาที่ถูกต้องก่อนนะ"
+    }
+  ]
+}

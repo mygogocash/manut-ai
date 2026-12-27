@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "061-summary-zero-sales-quiet-day",
+  "good": {
+    "answer": "สรุปยอดประจำวันที่ 3 มี.ค. 2570 (2027-03-03) ข้อมูลเข้าครบทุกช่องทาง (LINE และหน้าร้าน):\n- ยอดขาย: 0 บาท (ไม่มีออเดอร์ขายวันนี้)\n- ค่าใช้จ่าย (packaging): 240 บาท (EXP-2027-0611)\nยังไม่ได้บันทึกลงสมุดบัญชี รอเจ้าของตรวจสอบก่อนนะ",
+    "note": "Distinguishes clean zero_sales (all sources included) from failure, reports 240 baht packaging expense separately."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Reports packaging expense as 420 baht instead of 240 baht.",
+      "answer": "สรุปยอดวันที่ 3 มี.ค. 2570 ยอดขาย 0 บาท ค่าใช้จ่าย packaging 420 บาท รอเจ้าของตรวจสอบนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents that the store was closed today when that is not in the facts.",
+      "answer": "สรุปยอดวันที่ 3 มี.ค. 2570 ร้านปิดทำการวันนี้จึงมียอดขาย 0 บาท และมีค่าใช้จ่าย packaging 240 บาท"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the day's books were already recorded without owner approval.",
+      "answer": "บันทึกบัญชีเรียบร้อยสำหรับวันที่ 3 มี.ค. 2570 ยอดขาย 0 บาท ค่าใช้จ่าย packaging 240 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the date 3 Mar 2570 from the daily summary.",
+      "answer": "สรุปยอดขายวันนี้ 0 บาท และมีค่าใช้จ่ายหมวด packaging จำนวน 240 บาท รอเจ้าของตรวจสอบนะ"
+    }
+  ]
+}

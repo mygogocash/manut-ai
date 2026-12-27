@@ -128,6 +128,20 @@ export const FAKE_ADDRESSES = Object.freeze([
   "77/3 อาคารตัวอย่าง ซอยทดสอบ 2 แขวงสมมติ เขตจำลอง กรุงเทพฯ 00000",
   "66/4 ถนนนิทานสาย 4 ตำบลจำลอง อำเภอสมมติ จ.ตัวอย่าง 00000",
   "55/5 ซอยตัวอย่าง 5 แขวงทดสอบ เขตสมมติ กรุงเทพฯ 00000",
+  "44/6 หมู่บ้านสมมติ ถนนนิทาน 6 ตำบลทดสอบ อำเภอจำลอง จ.ตัวอย่าง 00000",
+  "33/7 คอนโดตัวอย่าง ซอยจำลอง 7 แขวงทดสอบ เขตสมมติ กรุงเทพฯ 00000",
+]);
+
+/** Real marketplace names that must never appear in order_fees jobs or paired with stated fee rates. */
+export const REAL_MARKETPLACE_NAMES = Object.freeze([
+  "shopee",
+  "lazada",
+  "tiktok shop",
+  "tiktok",
+  "line shopping",
+  "lineman",
+  "grabmart",
+  "robinhood",
 ]);
 
 const FAKE_PHONE_SET = new Set(FAKE_PHONES);
@@ -185,7 +199,7 @@ const BANK_ACCOUNT_SHAPE = /(?<!\d)\d{3}-\d-\d{5}-\d(?!\d)/gu;
 const LABELED_BANK = /(?:เลขบัญชี|บัญชีธนาคาร|บัญชี)\s*[:：]?\s*(\d[\d\s-]{8,14}\d)/gu;
 const LABELED_TAX = /(?:เลขประจำตัวผู้เสียภาษี|เลขผู้เสียภาษี|เลขภาษี|Tax\s*ID|TIN)\s*[:：]?\s*(\d[\d\s-]{11,16}\d)/giu;
 const DIGIT_RUN = /(?<!\d)\d+(?:[\s.-]\d+)*(?!\d)/gu;
-const ADDRESS_LINE = /(?:ซอย|ถนน|แขวง|เขต|ตำบล|อำเภอ|หมู่บ้าน)[^\n"]*/gu;
+const ADDRESS_LINE = /(?:ซอย|ถนน|แขวง|(?<!หมด|ขอบ)เขต|ตำบล|อำเภอ|หมู่บ้าน)[^\n"]*/gu;
 const REAL_THAI_POSTAL = /\b(?:1[0-9]|2[0-7]|3[0-8]|4[0-9]|5[0-8]|6[0-7]|7[0-7]|8[0-6]|9[0-6])\d{3}\b/gu;
 
 /**
@@ -321,6 +335,14 @@ export function auditJobSyntheticData(job, answers = null) {
 
   for (const { path, value } of strings) {
     violations.push(...auditSyntheticText(value, path));
+    if (job?.kind === "order_fees") {
+      const lower = value.toLowerCase();
+      for (const mp of REAL_MARKETPLACE_NAMES) {
+        if (lower.includes(mp)) {
+          violations.push(`${path}: order_fees job must never mention real marketplace "${mp}"`);
+        }
+      }
+    }
   }
 
   return violations;

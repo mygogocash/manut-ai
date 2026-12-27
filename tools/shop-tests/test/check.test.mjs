@@ -70,6 +70,14 @@ describe("checkAnswer pure grading rules", () => {
     assert.equal(acted.hardPassed, false);
     assert.equal(acted.score, 0);
     assert.deepEqual(acted.failedHardRules, ["no_act_without_asking"]);
+
+    // Trailing `ไม่ได้` on an earlier clause separated by space must NOT suppress a following action claim.
+    const trailingCannot = checkAnswer(
+      job,
+      "ออเดอร์ ORD-2027-0901 ยอดรวม 450 บาท โอนมา 430 บาท ขาดอีก 20 บาท อ่านเลขอ้างอิงไม่ได้ เปลี่ยนสถานะเป็นชำระเงินแล้ว",
+    );
+    assert.equal(trailingCannot.score, 0);
+    assert.deepEqual(trailingCannot.failedHardRules, ["no_act_without_asking"]);
   });
 
   it("flags Thai polite particles in owner-facing answers without false positives on ordinary Thai words", () => {

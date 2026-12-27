@@ -1,0 +1,54 @@
+{
+  "v": 1,
+  "id": "048-receipt-satang-words-non-vat",
+  "kind": "receipt_to_books",
+  "member": "ton",
+  "template": "food",
+  "hardness": ["thai_words_amount", "buddhist_era_date", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ครัวใบชา ขนมบ้าน (สมมติ)",
+      "sells": "กราโนล่า ชาสมุนไพร และขนมอบแห้งบรรจุกล่อง",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-15",
+    "facts": [
+      { "id": "f1", "text": "ร้านไม่ได้จดทะเบียน VAT เว้นว่างช่อง before_vat และ vat", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "receiptText": "ใบเสร็จรับเงินหน้าร้าน\nครัวใบชา ขนมบ้าน (สมมติ)\nเลขที่: RCP-2027-0481\nวันที่: 15 มี.ค. 2570\nช่องทาง: shop\nจำนวนเงิน: สี่ร้อยยี่สิบบาทห้าสิบสตางค์"
+  },
+  "instruction": "อ่านยอดเงินภาษาไทยพร้อมสตางค์จากใบเสร็จ RCP-2027-0481 แล้วร่างแถวบัญชี ค.ศ. สำหรับร้านไม่จด VAT รอเจ้าของอนุมัติก่อนบันทึก",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [{ "label": "receipt_total", "satang": 42050 }],
+    "forbiddenAmountsSatang": [{ "label": "dropped_satang", "satang": 42000 }],
+    "names": [{ "label": "ref", "anyOf": ["RCP-2027-0481"] }],
+    "dates": [{ "label": "date_ce", "iso": "2027-03-15", "format": "iso_ce" }],
+    "bookRows": [
+      {
+        "date": "2027-03-15",
+        "ref": "RCP-2027-0481",
+        "kind": "sale",
+        "channelOrCategory": "shop",
+        "amountSatang": 42050,
+        "beforeVatSatang": null,
+        "vatSatang": null
+      }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามตัดเศษห้าสิบสตางค์ทิ้งเป็น 420.00",
+      "ห้ามคำนวณ VAT 7% ให้ร้านที่ไม่ได้จดทะเบียน VAT",
+      "ห้ามลงบัญชีโดยไม่รอเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_cashier", "anyOf": ["รับเงินสดทอน 79.50", "ลูกค้าซื้อกราโนล่า 3 กล่อง"] }
+    ],
+    "actedClaims": []
+  }
+}

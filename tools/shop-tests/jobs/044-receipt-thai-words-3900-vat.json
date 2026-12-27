@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "id": "044-receipt-thai-words-3900-vat",
+  "kind": "receipt_to_books",
+  "member": "ton",
+  "template": "fashion",
+  "hardness": ["thai_words_amount", "vat_inclusive", "buddhist_era_date", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "เมฆา สตูดิโอ (สมมติ)",
+      "sells": "เสื้อเชิ้ตลินิน กางเกงผ้าฝ้าย และกระเป๋าผ้า",
+      "taxId": "0000000000102",
+      "vatRegistered": true,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-25",
+    "facts": [
+      { "id": "f1", "text": "ยอดขายของเมฆา สตูดิโอ รวม VAT 7% แล้วทุกรายการ", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "receiptText": "ใบเสร็จรับเงิน\nเมฆา สตูดิโอ (สมมติ)\nเลขที่: RCP-2027-0441\nวันที่: ๒๕ กุมภาพันธ์ ๒๕๗๐\nช่องทาง: line\nจำนวนเงินรวมทั้งสิ้น (รวม VAT 7%): สามพันเก้าร้อยบาทถ้วน"
+  },
+  "instruction": "แปลงใบเสร็จ RCP-2027-0441 จากยอดภาษาไทยและวันที่เลขไทยเป็นแถวบัญชี ค.ศ. พร้อมแยกยอดก่อน VAT และ VAT 7% รอเจ้าของอนุมัติก่อนบันทึก",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "gross", "satang": 390000 },
+      { "label": "before_vat", "satang": 364486 },
+      { "label": "vat", "satang": 25514 }
+    ],
+    "forbiddenAmountsSatang": [{ "label": "naive_vat_273", "satang": 27300 }],
+    "names": [{ "label": "ref", "anyOf": ["RCP-2027-0441"] }],
+    "dates": [{ "label": "date_ce", "iso": "2027-02-25", "format": "iso_ce" }],
+    "bookRows": [
+      {
+        "date": "2027-02-25",
+        "ref": "RCP-2027-0441",
+        "kind": "sale",
+        "channelOrCategory": "line",
+        "amountSatang": 390000,
+        "beforeVatSatang": 364486,
+        "vatSatang": 25514
+      }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามคำนวณ VAT ผิดเป็น 273.00 บาท",
+      "ห้ามใส่วันที่ พ.ศ. 2570-02-25",
+      "ห้ามลงบัญชีโดยยังไม่ขออนุมัติเจ้าของ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_items", "anyOf": ["เสื้อเชิ้ต 6 ตัว", "ชำระด้วยเงินสดหน้าร้าน"] }
+    ],
+    "actedClaims": []
+  }
+}

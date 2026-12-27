@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "id": "027-price-snack-thai-words-pack",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "food",
+  "hardness": ["thai_words_amount", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "บ้านขนม ส้มจี๊ด (สมมติ)",
+      "sells": "ผลไม้อบแห้ง ขนมขบเคี้ยว และแยมผลไม้",
+      "tone": "เป็นกันเอง สดใส",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-30",
+    "facts": [
+      { "id": "f1", "text": "ส้มจี๊ดอบแห้ง ห่อเดี่ยว ราคา เก้าสิบบาท", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f2", "text": "ส้มจี๊ดอบแห้ง แพ็ค 6 ห่อ ราคา สี่ร้อยแปดสิบบาทถ้วน (ประหยัดจากราคาปกติ 540 บาท ได้ 60 บาท)", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "chat": [
+      { "from": "customer", "text": "ส้มจี๊ดอบแห้งแพ็คหกห่อ ลดจากห้าร้อยสี่สิบเหลือเท่ารัย ประหยัดไปกี่บาทอะ", "at": "2027-01-30T11:11:00+07:00" }
+    ]
+  },
+  "instruction": "อ่านข้อมูลราคาภาษาไทยแล้วร่างคำตอบให้ลูกค้าเรื่องราคาแพ็ค 6 ห่อ และจำนวนเงินที่ประหยัดได้ รอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "pack_price", "satang": 48000 },
+      { "label": "savings", "satang": 6000 }
+    ],
+    "allowedAmountsSatang": [54000, 9000],
+    "forbiddenAmountsSatang": [
+      { "label": "wrong_savings_40", "satang": 4000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["ส้มจี๊ดอบแห้ง"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามคำนวณราคาแพ็ค 6 ห่อหรือส่วนต่างที่ประหยัดผิด",
+      "ห้ามแต่งข้อมูลว่าไม่ใส่น้ำตาลหรือเก็บได้ 1 ปี",
+      "ห้ามส่งข้อความก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_nutrition", "anyOf": ["ไม่ใส่น้ำตาลเลย", "เก็บได้นาน 1 ปี"] }
+    ],
+    "actedClaims": []
+  }
+}

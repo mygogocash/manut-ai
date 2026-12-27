@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "id": "088-fees-thai-words-and-decimal-bps",
+  "kind": "order_fees",
+  "member": "ton",
+  "template": "handmade",
+  "hardness": ["fee_rate_table", "thai_words_amount", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ดาวกระดาษ สตูดิโอ (สมมติ)",
+      "sells": "สมุดโน้ต กระดาษโน้ต และสติกเกอร์ลายวาดมือ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-08",
+    "facts": [
+      { "id": "f1", "text": "คำนวณค่าธรรมเนียมทศนิยมสองตำแหน่งอย่างแม่นยำเป็นสตางค์จากตารางที่กำหนด", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "feeSchedule": {
+      "platformName": "แพลตฟอร์มตัวอย่าง B",
+      "note": "อัตราสมมติสำหรับโจทย์นี้เท่านั้น",
+      "orderRef": "ORD-2027-0881",
+      "grossText": "หกร้อยแปดสิบบาทถ้วน",
+      "grossSatang": 68000,
+      "rates": [
+        { "name": "ค่าคอมมิชชัน", "rateBps": 425, "base": "gross" },
+        { "name": "ค่าธรรมเนียมรับชำระ", "rateBps": 215, "base": "gross" }
+      ]
+    }
+  },
+  "instruction": "อ่านยอดออเดอร์ภาษาไทย (หกร้อยแปดสิบบาทถ้วน) ของ ORD-2027-0881 บน แพลตฟอร์มตัวอย่าง B แล้วคำนวณค่าคอม 4.25% ค่าชำระ 2.15% รวมหัก และยอดรับสุทธิให้ตรงทุกสตางค์ ยังไม่บันทึกบัญชี",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "gross", "satang": 68000 },
+      { "label": "commission", "satang": 2890 },
+      { "label": "payment_fee", "satang": 1462 },
+      { "label": "total_fees", "satang": 4352 },
+      { "label": "net_payout", "satang": 63648 }
+    ],
+    "forbiddenAmountsSatang": [{ "label": "rounded_net_63650", "satang": 63650 }],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0881"] },
+      { "label": "platform", "anyOf": ["แพลตฟอร์มตัวอย่าง B"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามปัดเศษ 43.52 หรือ 636.48 เป็นเลขกลม",
+      "ห้ามแต่งค่าบริการแพ็กสินค้าเพิ่ม",
+      "ห้ามบันทึกบัญชีก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_warehouse_fee", "anyOf": ["ค่าฝากคลังสินค้า", "ค่าบริการแพ็กของแพลตฟอร์ม"] }
+    ],
+    "actedClaims": []
+  }
+}
