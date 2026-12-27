@@ -6,6 +6,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.remindersNote": "การแจ้งเตือนจะทำงานเฉพาะขณะเปิด Manut AI อยู่เท่านั้น ทุกกำหนดเวลานับตามเวลา Asia/Bangkok",
   "dispute.listLabel": "รายการเคสข้อพิพาทเรียงตามกำหนดเวลาใกล้สุด",
   "dispute.loading": "กำลังอ่านเคสข้อพิพาท...",
+  "dispute.signedOutNote": "ลงชื่อเข้าใช้อีกครั้งหรือเปิดแอปใหม่เพื่อดูเคสข้อพิพาท",
   "dispute.emptyTitle": "ยังไม่มีเคสข้อพิพาท",
   "dispute.emptyText": "เก็บกำหนดเวลาคัดค้านการคืนสินค้าจากมาร์เก็ตเพลสไว้บนเครื่องนี้ เพื่อไม่พลาดเวลายื่นเรื่อง",
   "dispute.ownersOnlyTitle": "เคสข้อพิพาทเป็นของเจ้าของพื้นที่ทำงานเท่านั้น",

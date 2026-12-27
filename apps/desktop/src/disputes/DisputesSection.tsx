@@ -911,6 +911,9 @@ export function DisputesView(p: DisputesViewProps) {
             {t("dispute.heading")}
           </div>
         </div>
+        <p className="dispute-note" role="status" data-testid="dispute-signed-out">
+          {t("dispute.signedOutNote")}
+        </p>
       </section>
     );
   }

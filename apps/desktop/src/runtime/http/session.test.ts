@@ -844,3 +844,56 @@ describe("a write whose body crosses once (the owner's new password for a site)"
     expect(session.shopSession("pilot:shop-a")?.accessToken).toBe(ownerTok);
   });
 });
+
+describe("onSignIn hook", () => {
+  it("fires once on a good sign-in, and never on keychain load, token refresh, refused sign-in, keychain refusal, or sign-out", async () => {
+    const fired: number[] = [];
+    const api = fakeApi();
+    const c = clock();
+    const vault = memoryVault(JSON.stringify(stored(c.now())));
+    let devices = 0;
+    const session = new ApiSession({
+      origin: ORIGIN,
+      fetch: api.fetch,
+      vault,
+      now: c.now,
+      deviceId: () => `device-${++devices}`,
+      onSignIn: () => fired.push(c.now()),
+    });
+
+    // Keychain load does NOT fire onSignIn.
+    await session.load();
+    expect(session.state.kind).toBe("signed_in");
+    expect(fired).toEqual([]);
+
+    // Token refresh does NOT fire onSignIn.
+    api
+      .on("POST", "/v1/auth/refresh", { status: 200, json: tokens(2) })
+      .on("GET", "/v1/shops", { status: 200, json: { shops: [] } });
+    c.pass(3600_000 - REFRESH_EARLY_MS + 1);
+    expect((await session.read("/v1/shops")).kind).toBe("ok");
+    expect(fired).toEqual([]);
+
+    // Sign-out does NOT fire onSignIn.
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: {} });
+    await session.signOut();
+    expect(fired).toEqual([]);
+
+    // Refused sign-in does NOT fire onSignIn.
+    api.on("POST", "/v1/auth/exchange", { status: 401, json: { error: "bad_code" } });
+    expect(await session.signIn(IDENTITY, NONCE)).toMatchObject({ kind: "signed_out" });
+    expect(fired).toEqual([]);
+
+    // Keychain write refusal during sign-in does NOT fire onSignIn.
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(3) });
+    vault.refuse = true;
+    expect(await session.signIn(IDENTITY, NONCE)).toEqual({ kind: "signed_out", failure: "keychain" });
+    expect(fired).toEqual([]);
+
+    // Good sign-in fires onSignIn exactly once.
+    vault.refuse = false;
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(4) });
+    expect((await session.signIn(IDENTITY, NONCE)).kind).toBe("signed_in");
+    expect(fired).toHaveLength(1);
+  });
+});

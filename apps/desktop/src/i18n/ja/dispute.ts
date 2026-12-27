@@ -6,6 +6,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.remindersNote": "リマインダーは Manut AI の起動中のみ届きます。すべての期限は Asia/Bangkok 時間で計算されます。",
   "dispute.listLabel": "期限が近い順の返品異議ケース一覧",
   "dispute.loading": "返品異議ケースを読み込み中...",
+  "dispute.signedOutNote": "返品異議ケースを表示するには、もう一度サインインするかアプリを再起動してください。",
   "dispute.emptyTitle": "まだ返品異議ケースがありません",
   "dispute.emptyText": "マーケットプレイスの返品期限をこのパソコンに記録して、異議申し立ての期限切れを防ぎます。",
   "dispute.ownersOnlyTitle": "返品異議ケースはワークスペース所有者専用です",
