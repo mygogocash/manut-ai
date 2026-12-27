@@ -306,13 +306,7 @@ export function PaletteView(p: PaletteViewProps) {
                           )}
                           <span className="pal-n">{highlightLabel(r.label, p.query)}</span>
                           {r.lane && <span className="vh">{`, ${markWords(r.lane)}`}</span>}
-                          {(r.hint || r.when) && (
-                            <span className="pal-sub">
-                              {r.hint}
-                              {r.hint && r.when ? " · " : ""}
-                              {r.when}
-                            </span>
-                          )}
+                          {(r.hint || r.when) && <span className="pal-sub">{[r.hint, r.when].filter(Boolean).join(" · ")}</span>}
                           {shown && <KeyCaps shown={shown} />}
                         </li>
                       );

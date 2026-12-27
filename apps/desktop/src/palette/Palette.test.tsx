@@ -224,12 +224,13 @@ describe("search match highlighting and timestamps (U1)", () => {
 
   it("caps highlighted tokens safely and escapes HTML special characters in labels", () => {
     const html = draw({
-      query: "a b c d e f g h i",
-      groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [row("chat:x", "<script>a i</script>")] }],
+      query: "k1 k2 k3 k4 k5 k6 k7 k8 k9",
+      groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [row("chat:x", "<script>k1 k9</script>")] }],
     });
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
-    // First 8 tokens (a..h) are highlighted; 9th token (i) stays plain text under MAX_HIGHLIGHT_TOKENS.
-    expect(html).toContain('<mark class="pal-mark">a</mark>');
+    // First 8 tokens (k1..k8) are highlighted; 9th token (k9) stays plain text under MAX_HIGHLIGHT_TOKENS.
+    expect(html).toContain('<mark class="pal-mark">k1</mark>');
+    expect(html).not.toContain('<mark class="pal-mark">k9</mark>');
   });
 });
