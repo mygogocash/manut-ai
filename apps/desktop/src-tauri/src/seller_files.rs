@@ -2044,11 +2044,44 @@ fn abs_satang(v: i64) -> Result<i64, &'static str> {
     v.checked_abs().ok_or("invalid_money_value")
 }
 
+/// Validate strict thousands grouping (`1,234` / `12,345,678` or plain ASCII digits with no commas)
+/// and return the digit-only integer string. Refuses decimal commas (`1,25`), malformed groups
+/// (`12,34`, `1234,567`, `1,,000`), and leading/trailing commas (`,100`, `100,`).
+fn strip_valid_thousands_commas(raw_int: &str, err: &'static str) -> Result<String, &'static str> {
+    if !raw_int.contains(',') {
+        if !raw_int.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(err);
+        }
+        return Ok(raw_int.to_string());
+    }
+    let groups: Vec<&str> = raw_int.split(',').collect();
+    if groups.len() < 2 {
+        return Err(err);
+    }
+    let first = groups[0];
+    if first.is_empty()
+        || first.len() > 3
+        || first.starts_with('0')
+        || !first.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(err);
+    }
+    let mut out = String::with_capacity(raw_int.len());
+    out.push_str(first);
+    for g in &groups[1..] {
+        if g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(err);
+        }
+        out.push_str(g);
+    }
+    Ok(out)
+}
+
 /// Parse a baht decimal string into integer satang using exact integer arithmetic (zero floats).
-/// Accepts optional `฿` / `THB`, thousands commas, `+`/`-`, accounting parentheses `(21.60)`,
+/// Accepts optional `฿` / `THB`, strict thousands commas, `+`/`-`, accounting parentheses `(21.60)`,
 /// and exact scientific notation (such as Excel's `5.5511151231257827E-17`).
-/// Allows IEEE-754 `<v>` noise within `1e-8` of a whole satang (`>= 7` trailing zeros or nines),
-/// refuses genuine sub-satang values (`10.125`), formulas (`=SUM(...)`), and values outside JS safe integer range.
+/// Refuses malformed/decimal commas (`1,25`, `12,34`), genuine sub-satang values (`10.125`),
+/// formulas (`=SUM(...)`), and values outside JS safe integer range.
 fn parse_baht_to_satang_inner(raw: &str, allow_blank: bool) -> Result<i64, &'static str> {
     let mut s = raw.trim();
     if s.is_empty() || s == "-" || s == "—" {
@@ -2077,16 +2110,15 @@ fn parse_baht_to_satang_inner(raw: &str, allow_blank: bool) -> Result<i64, &'sta
         negative = !negative;
         s = rest.trim();
     }
-    let cleaned: String = s.chars().filter(|&c| c != ',').collect();
-    if cleaned.is_empty() {
+    if s.is_empty() {
         return Err("invalid_money_value");
     }
 
-    // Split optional exponent (`e`/`E`).
-    let (mantissa, exp10): (&str, i32) = if let Some(pos) = cleaned.find(['e', 'E']) {
-        let m = &cleaned[..pos];
-        let e_raw = &cleaned[pos + 1..];
-        if e_raw.is_empty() {
+    // Split optional exponent (`e`/`E`) before comma stripping so malformed grouping or commas in exponent are rejected.
+    let (raw_mantissa, exp10): (&str, i32) = if let Some(pos) = s.find(['e', 'E']) {
+        let m = &s[..pos];
+        let e_raw = &s[pos + 1..];
+        if e_raw.is_empty() || m.contains(',') || e_raw.contains(',') {
             return Err("invalid_money_value");
         }
         let e_val: i32 = e_raw.parse().map_err(|_| "invalid_money_value")?;
@@ -2095,25 +2127,26 @@ fn parse_baht_to_satang_inner(raw: &str, allow_blank: bool) -> Result<i64, &'sta
         }
         (m, e_val)
     } else {
-        (cleaned.as_str(), 0)
+        (s, 0)
     };
 
-    let mut parts = mantissa.split('.');
-    let int_part = parts.next().unwrap_or("");
+    let mut parts = raw_mantissa.split('.');
+    let raw_int = parts.next().unwrap_or("");
     let frac_part = parts.next();
     if parts.next().is_some() {
         return Err("invalid_money_value");
     }
-    if (int_part.is_empty() && frac_part.map_or(true, str::is_empty))
-        || !int_part.bytes().all(|b| b.is_ascii_digit())
-        || frac_part.map_or(false, |f| !f.bytes().all(|b| b.is_ascii_digit()))
-    {
+    if raw_int.is_empty() && frac_part.map_or(true, str::is_empty) {
         return Err("invalid_money_value");
     }
+    if frac_part.map_or(false, |f| !f.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("invalid_money_value");
+    }
+    let int_part = strip_valid_thousands_commas(raw_int, "invalid_money_value")?;
 
     // Build normalized digit string with decimal exponent shifted into satang units (+2).
     let mut digits = String::with_capacity(int_part.len() + frac_part.map_or(0, str::len));
-    digits.push_str(int_part);
+    digits.push_str(&int_part);
     let frac_len = frac_part.map_or(0, str::len);
     if let Some(f) = frac_part {
         digits.push_str(f);
@@ -2197,11 +2230,10 @@ fn parse_quantity_exact(raw: &str) -> Result<i64, &'static str> {
     if s.starts_with('=') {
         return Err("formula_value_refused");
     }
-    let cleaned: String = s.chars().filter(|&c| c != ',').collect();
-    let mut parts = cleaned.split('.');
-    let int_part = parts.next().unwrap_or("");
+    let mut parts = s.split('.');
+    let raw_int = parts.next().unwrap_or("");
     let frac_part = parts.next();
-    if parts.next().is_some() || int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+    if parts.next().is_some() || raw_int.is_empty() {
         return Err("invalid_quantity");
     }
     if let Some(frac) = frac_part {
@@ -2209,6 +2241,7 @@ fn parse_quantity_exact(raw: &str) -> Result<i64, &'static str> {
             return Err("invalid_quantity");
         }
     }
+    let int_part = strip_valid_thousands_commas(raw_int, "invalid_quantity")?;
     let parsed: i64 = int_part.parse().map_err(|_| "invalid_quantity")?;
     if parsed <= 0 || parsed > 1_000_000 {
         return Err("invalid_quantity");
@@ -4067,6 +4100,23 @@ mod tests {
         assert_eq!(parse_baht_to_satang("1000000.2200000001"), Ok(100_000_022));
         assert_eq!(parse_baht_to_satang("1.25E+2"), Ok(12_500));
         assert_eq!(parse_baht_to_satang("1.25E-3"), Err("invalid_money_value"));
+        // Strict thousands grouping: valid commas parse, decimal/malformed commas refuse.
+        assert_eq!(parse_baht_to_satang("1,234"), Ok(123_400));
+        assert_eq!(parse_baht_to_satang("12,345,678.90"), Ok(1_234_567_890));
+        assert_eq!(parse_baht_to_satang("(1,234.50)"), Ok(-123_450));
+        assert_eq!(parse_baht_to_satang("1,25"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("12,34"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("0,125"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("00,500"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("1,234e2"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("1,23.45"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("1234,567"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("1,,000"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang(",100"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("100,"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("100.1,2"), Err("invalid_money_value"));
+        assert_eq!(parse_quantity_exact("1,000"), Ok(1_000));
+        assert_eq!(parse_quantity_exact("1,25"), Err("invalid_quantity"));
 
         // 2. Timestamp parsing: Buddhist Era (-543), leap year, invalid calendar date, and huge tz offset (no panic).
         let expected_2026_dec_20_1430_bkk = parse_timestamp_ms("2026-12-20 14:30:00").unwrap();
@@ -4298,6 +4348,29 @@ mod tests {
             not_a_file,
             SellerReadOutcome::Refused { reason } if reason.code == "not_a_file"
         ));
+
+        // 4. Fee-only Lazada statement without an explicit Order Payout column carries
+        // `has_explicit_payout_total: false` so cross-file reconciliation refuses to let it overwrite a full sale.
+        let fee_only_lzd = dir.join("lazada-fee-only.csv");
+        std::fs::write(
+            &fee_only_lzd,
+            "Order No.,Freename,Amount\r\nLZD-SPLIT-1,Return Shipping Fee,-35.00\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&fee_only_lzd, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok {
+                has_explicit_payout_total,
+                paid_orders,
+                ..
+            } => {
+                assert!(!has_explicit_payout_total);
+                assert_eq!(paid_orders.len(), 1);
+                assert_eq!(paid_orders[0].has_explicit_payout_total, Some(false));
+                assert_eq!(paid_orders[0].gross_satang, 0);
+                assert_eq!(paid_orders[0].paid_out_satang, -3_500);
+            }
+            other => panic!("expected Ok from fee-only Lazada CSV, got {other:?}"),
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -74,6 +74,12 @@ export interface DeduplicationResult {
   readonly unkeyed: readonly OrderOccurrence[];
   /** Conflicting rows for the same `(marketplace, orderId)` inside one file; refused fail-closed. */
   readonly sameFileConflicts: readonly OrderOccurrence[];
+  /**
+   * Differing cross-file repeats where at least one copy had its payout inferred without an
+   * explicit per-order payout column (e.g. a later fee-only ledger file); refused fail-closed
+   * so a partial fee-only file never replaces a complete earlier sale in verified totals.
+   */
+  readonly inferredCrossFileConflicts: readonly OrderOccurrence[];
   /** Every order that appeared more than once across files (or identically within one file). */
   readonly repeated: readonly RepeatedOrder[];
 }
@@ -271,13 +277,21 @@ function compareNewerFirst(a: IndexedOccurrence, b: IndexedOccurrence): number {
   return b.rowIndex - a.rowIndex;
 }
 
+function isInferredPayout(entry: IndexedOccurrence, files: readonly PayoutFile[]): boolean {
+  if (entry.occurrence.order.hasExplicitPayoutTotal === false) return true;
+  if (entry.occurrence.order.hasExplicitPayoutTotal === true) return false;
+  return files[entry.fileIndex]?.hasExplicitPayoutTotal === false;
+}
+
 /**
  * Collapse repeated `(marketplace, orderId)` entries across payout files so every order
  * counts once.
  *
  * - Across different files: the newer file wins (by `statementAt`, then `importedAt`, then
  *   later file index), and every version is preserved in `repeated` so differing copies
- *   can be shown side by side.
+ *   can be shown side by side. If the copies differ and at least one copy had its payout
+ *   inferred without an explicit per-order payout column, fail closed into
+ *   `inferredCrossFileConflicts` so a later fee-only statement never replaces a complete sale.
  * - Inside the SAME file: identical repeated rows collapse once; differing rows for the
  *   same order inside one file are never allowed to overwrite each other and go to
  *   `sameFileConflicts` (fail-closed into "Does not add up").
@@ -321,6 +335,7 @@ export function deduplicatePayoutFiles(files: readonly PayoutFile[]): Deduplicat
 
   const active: OrderOccurrence[] = [];
   const sameFileConflicts: OrderOccurrence[] = [];
+  const inferredCrossFileConflicts: OrderOccurrence[] = [];
   const repeated: RepeatedOrder[] = [];
 
   for (const key of keyOrder) {
@@ -360,11 +375,18 @@ export function deduplicatePayoutFiles(files: readonly PayoutFile[]): Deduplicat
     }
 
     const selected = sortedAll[0]!.occurrence;
-    active.push(selected);
     const versions = sortedAll.map((entry) => entry.occurrence);
     const differs = versions.some((version) => !paidOrdersEqual(selected.order, version.order));
+    if (differs && sortedAll.some((entry) => isInferredPayout(entry, files))) {
+      for (const entry of sortedAll) {
+        inferredCrossFileConflicts.push(entry.occurrence);
+      }
+      repeated.push({ key, differs: true, selected, versions });
+      continue;
+    }
+    active.push(selected);
     repeated.push({ key, differs, selected, versions });
   }
 
-  return { active, unkeyed, sameFileConflicts, repeated };
+  return { active, unkeyed, sameFileConflicts, inferredCrossFileConflicts, repeated };
 }
