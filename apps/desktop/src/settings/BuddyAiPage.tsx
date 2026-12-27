@@ -511,20 +511,28 @@ export function BuddyAiPage({
     consentWords?: string;
   }) => {
     const key = boxDraft.trim();
+    const startChoice = aiChoice(catalog);
     // Empty the field immediately so the page keeps no copy once the key is on its way to the shell (S3).
     setBoxDraft("");
+    note(provider, null);
     setBusy(provider);
     setBoxStatus({ kind: "testing", provider });
     let shouldTryout = false;
+    const switchIfUnchanged = () => {
+      const cur = aiChoice(catalog);
+      if (cur.runtime === startChoice.runtime && cur.provider === startChoice.provider) {
+        setAiChoice({ runtime: "own", provider });
+      }
+    };
     try {
       if (host.ownKeySaveBox) {
         const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords);
         if (res.kept && res.untested) {
           setBoxStatus({ kind: "offline", provider });
-          setAiChoice({ runtime: "own", provider });
+          switchIfUnchanged();
         } else if (res.kept) {
           setBoxStatus({ kind: "saved", provider });
-          setAiChoice({ runtime: "own", provider });
+          switchIfUnchanged();
           shouldTryout = true;
         } else if (res.test === "bad_key" || res.test === "refused") {
           setBoxStatus({
@@ -544,7 +552,7 @@ export function BuddyAiPage({
         const found = await host.ownKeyTest(provider);
         if (found === "ok") {
           setBoxStatus({ kind: "saved", provider });
-          setAiChoice({ runtime: "own", provider });
+          switchIfUnchanged();
           shouldTryout = true;
         } else {
           setBoxStatus({ kind: "error", provider, text: failureSaid(found, provider, catalog) });
@@ -552,13 +560,20 @@ export function BuddyAiPage({
       }
     } catch (e) {
       const err = classifyKeyStatusError(e);
+      const word = String(e instanceof Error ? e.message : e);
       if (err === "locked" || err === "unavailable") {
         setBoxStatus({ kind: "error", provider, text: failureSaid(err, provider, catalog) });
-      } else {
+      } else if (word === "refused" || word === "consent_required") {
         setBoxStatus({
           kind: "refused",
           provider,
           text: t("bai.box.refusedNotKept", { provider: providerName(provider, catalog) }),
+        });
+      } else {
+        setBoxStatus({
+          kind: "error",
+          provider,
+          text: failureSaid("failed", provider, catalog),
         });
       }
     } finally {

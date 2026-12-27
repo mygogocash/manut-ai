@@ -33,19 +33,21 @@ export function NoAiSetupButton({ botName, host = getHost(), onOpenKeyBox }: NoA
       return;
     }
     let live = true;
-    void Promise.all([
-      host.ownKeyStatus().catch(() => null),
-      host.agents().catch(() => []),
-    ]).then(([keys, agents]) => {
+    void Promise.allSettled([host.ownKeyStatus(), host.agents()]).then(([keysRes, agentsRes]) => {
       if (!live) return;
-      const hasAnyKey = !!keys && typeof keys === "object" && Object.values(keys).some((v) => v === true);
-      const hasAgent = answering(agents) !== null;
+      const keysKnown = keysRes.status === "fulfilled" && !!keysRes.value && typeof keysRes.value === "object";
+      const agentsKnown = agentsRes.status === "fulfilled" && Array.isArray(agentsRes.value);
+      const keys = keysKnown ? keysRes.value : null;
+      const agents = agentsKnown ? agentsRes.value : null;
+      const hasAnyKey = !!keys && Object.values(keys).some((v) => v === true);
+      const hasAgent = !!agents && answering(agents) !== null;
+      // Never misreport a locked keychain or failed read as "No AI is set up yet."
       if (choice.runtime === "own") {
-        setMissing(!keys || !keys[choice.provider]);
+        setMissing(keysKnown && !keys![choice.provider]);
       } else if (choice.runtime === "agent") {
-        setMissing(!hasAgent);
+        setMissing(agentsKnown && !hasAgent);
       } else {
-        setMissing(!hasAnyKey && !hasAgent);
+        setMissing(keysKnown && agentsKnown && !hasAnyKey && !hasAgent);
       }
     });
     return () => {

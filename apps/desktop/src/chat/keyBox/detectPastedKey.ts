@@ -10,29 +10,45 @@ export interface PastedKeyMatch {
   maskedText: string;
 }
 
+const TOKEN_RE = /[^\s"'`<>()[\]{},;]+/g;
+
 /** Checks pasted text for any AI provider key shape from `@manut/model-catalog` or secret recognized by `maskSecrets`.
- *  Pure and local: nothing leaves the computer. */
+ *  Pure, local, and linear-time in a single pass: nothing leaves the computer. */
 export function detectPastedApiKey(text: string, catalog: Catalog = CATALOG): PastedKeyMatch {
   if (!text) return { detected: false, maskedText: text };
   const masked = maskSecrets(text);
-  const tokens = text.split(/[\s"'`<>()[\]{},;]+/).filter((tok) => tok.length >= MIN_KEY_LENGTH);
-
   let provider: string | undefined;
   let catalogHit = false;
-  let maskedOut = masked;
 
-  for (const raw of tokens) {
-    // Strip trailing sentence punctuation without losing dots inside `AQ.` keys.
-    const tok = raw.replace(/[.!?:]+$/, "");
-    if (tok.length < MIN_KEY_LENGTH) continue;
-    const det = detectKeyPrefix(tok, catalog);
+  // Single linear pass over non-delimiter tokens; replace any catalog-matched token not already masked.
+  const maskedOut = masked.replace(TOKEN_RE, (raw) => {
+    if (raw.length < MIN_KEY_LENGTH) return raw;
+    const stripped = raw.replace(/[.!?:]+$/, "");
+    if (stripped.length < MIN_KEY_LENGTH) return raw;
+    const suffix = raw.slice(stripped.length);
+    const det = detectKeyPrefix(stripped, catalog);
     if (det.kind === "certain" || det.kind === "refused") {
       catalogHit = true;
       provider ??= det.provider;
-      maskedOut = maskedOut.replaceAll(tok, MASK);
-    } else if (det.kind === "uncertain" && /[A-Z0-9]/.test(tok.slice(3)) && /^[A-Za-z0-9_.-]+$/.test(tok)) {
+      return `${MASK}${suffix}`;
+    }
+    if (det.kind === "uncertain" && /[A-Z0-9]/.test(stripped.slice(3)) && /^[A-Za-z0-9_.-]+$/.test(stripped)) {
       catalogHit = true;
-      maskedOut = maskedOut.replaceAll(tok, MASK);
+      return `${MASK}${suffix}`;
+    }
+    return raw;
+  });
+
+  // Also check original tokens to report `provider` when `maskSecrets` already hid a known provider key.
+  if (!provider && masked !== text) {
+    for (const m of text.matchAll(TOKEN_RE)) {
+      const stripped = m[0].replace(/[.!?:]+$/, "");
+      if (stripped.length < MIN_KEY_LENGTH) continue;
+      const det = detectKeyPrefix(stripped, catalog);
+      if (det.kind === "certain" || det.kind === "refused") {
+        provider = det.provider;
+        break;
+      }
     }
   }
 

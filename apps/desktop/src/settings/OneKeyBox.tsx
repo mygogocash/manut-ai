@@ -57,9 +57,12 @@ export function OneKeyBox({
   const cloudProviders = catalog.providers.filter((p) => !p.local);
   const detection = trimmed ? detectKeyPrefix(trimmed, catalog) : null;
 
-  // Reset manual pick when the user clears or changes to a certain/refused prefix.
+  // Reset manual pick and Gemini tier when the user clears the input so a new key never inherits a prior paid pick.
   useEffect(() => {
-    if (!trimmed || detection?.kind === "certain" || detection?.kind === "refused") {
+    if (!trimmed) {
+      setPicked(null);
+      setGeminiTier("unsure");
+    } else if (detection?.kind === "certain" || detection?.kind === "refused") {
       setPicked(null);
     }
   }, [trimmed, detection?.kind]);
@@ -231,14 +234,29 @@ export function OneKeyBox({
                 ["paid", "bai.box.tierPaid"],
                 ["unsure", "bai.box.tierUnsure"],
               ] as const
-            ).map(([val, key]) => (
+            ).map(([val, key], idx, list) => (
               <button
                 key={val}
                 type="button"
                 role="radio"
                 aria-checked={geminiTier === val}
+                tabIndex={geminiTier === val ? 0 : -1}
                 className="st-btn"
                 onClick={() => setGeminiTier(val)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                    e.preventDefault();
+                    const next = list[(idx + 1) % list.length][0];
+                    setGeminiTier(next);
+                    (e.currentTarget.parentElement?.children[(idx + 1) % list.length] as HTMLElement | undefined)?.focus();
+                  } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    const prevIdx = (idx - 1 + list.length) % list.length;
+                    const prev = list[prevIdx][0];
+                    setGeminiTier(prev);
+                    (e.currentTarget.parentElement?.children[prevIdx] as HTMLElement | undefined)?.focus();
+                  }
+                }}
                 data-testid={`one-key-tier-${val}`}
               >
                 {t(key)}

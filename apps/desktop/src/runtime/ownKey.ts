@@ -30,6 +30,13 @@ import type { AgentCommand } from "../chat/parts/commands";
 import { reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
 import { askFreeGeminiPii, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
 import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
+import { threadKey } from "../threads/types";
+
+/** Maps Practice's internal `bot\0session` turn key to the UI chat/thread key (`bot` or `fold:bot:session`). */
+function uiChatKey(key: string): string {
+  const at = key.indexOf("\u0000");
+  return at < 0 ? key : threadKey(key.slice(0, at), key.slice(at + 1));
+}
 
 /** Provider id from the compiled-in catalogue (`packages/model-catalog/src/catalog.json`). */
 export type Provider = string;
@@ -492,15 +499,22 @@ export class KeyBuddy implements BuddyMind {
       .then(async () => {
         const host = this.host();
         let prompt = turn.prompt;
-        // Free Gemini key guard (item 396): strip customer-sourced workspace memory/files and ask before sending PII.
+        const sentLines = linesFor(turn.before, turn.text);
+        // Free Gemini key guard (item 396): fail closed if connection metadata cannot be read, strip workspace memory
+        // and files, check cancellation before prompting, and scan every message line actually sent for PII.
         if (provider === "gemini" && host.ownKeyConnections) {
-          const conns = await host.ownKeyConnections().catch(() => []);
+          const conns = await host.ownKeyConnections();
+          if (!run.out) return 0;
           const active = conns.find((c) => c.provider === "gemini" && c.kept);
           if (active?.freeTier) {
             prompt = stripWorkspaceMemoryForFreeTier(prompt);
-            const piiKinds = detectPersonalInfo(turn.text);
+            const seenKinds = new Set<ReturnType<typeof detectPersonalInfo>[number]>();
+            for (const line of sentLines) {
+              for (const k of detectPersonalInfo(line.text)) seenKinds.add(k);
+            }
+            const piiKinds = [...seenKinds];
             if (piiKinds.length > 0) {
-              const allowed = await askFreeGeminiPii(turn.key, piiKinds);
+              const allowed = await askFreeGeminiPii(uiChatKey(turn.key), piiKinds);
               if (!run.out) return 0;
               if (!allowed) {
                 finish((o) => {
@@ -515,11 +529,11 @@ export class KeyBuddy implements BuddyMind {
         return host.ownKeyChat(
           provider,
           prompt,
-          linesFor(turn.before, turn.text),
+          sentLines,
           (ev) => {
             if (!run.out) return;
             if (ev.event === "warning" && ev.kind === "near_limit") {
-              reportKeyLimitWarning(turn.key, provider);
+              reportKeyLimitWarning(uiChatKey(turn.key), provider);
               return;
             }
             if (ev.event === "delta") {
@@ -549,7 +563,7 @@ export class KeyBuddy implements BuddyMind {
               });
             } else {
               if (ev.kind === "cap_reached" || ev.kind === "no_credit" || ev.kind === "rate_brake") {
-                reportKeyLimitStop(turn.key, provider, ev.kind);
+                reportKeyLimitStop(uiChatKey(turn.key), provider, ev.kind);
               }
               finish((o) => {
                 // what came before the failure stays, and the reason follows it
@@ -584,7 +598,7 @@ export class KeyBuddy implements BuddyMind {
                         ? "locked"
                         : "failed";
         if (kind === "cap_reached" || kind === "rate_brake") {
-          reportKeyLimitStop(turn.key, provider, kind);
+          reportKeyLimitStop(uiChatKey(turn.key), provider, kind);
         }
         finish((o) => {
           o.say(failureSaid(kind, provider, this.catalog));
@@ -595,7 +609,7 @@ export class KeyBuddy implements BuddyMind {
   }
 
   interrupt(key: string): void {
-    clearFreeGeminiPii(key);
+    clearFreeGeminiPii(uiChatKey(key));
     const run = this.running.get(key);
     if (!run) return;
     run.out = null;

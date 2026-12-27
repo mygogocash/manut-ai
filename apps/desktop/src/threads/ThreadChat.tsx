@@ -24,6 +24,8 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
+import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { WorkspaceModeBadge } from "../chat/parts/Header";
@@ -99,6 +101,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
+        <FreeGeminiPiiCard chatKey={key} />
+        <KeyLimitStopCard chatKey={key} />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}
