@@ -1054,12 +1054,12 @@ pub(crate) mod tests {
             "exec /usr/bin/yes 'x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x'",
             true,
         );
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while !t.live[&id].blocked {
             let out = t.tick(Instant::now());
             assert!(
                 Instant::now() < deadline,
-                "terminal did not reach FLOW_HIGH ({} bytes) within 30s (unacked: {} bytes)",
+                "terminal did not reach FLOW_HIGH ({} bytes) within 20s (unacked: {} bytes)",
                 crate::sessions::FLOW_HIGH,
                 t.live[&id].unacked,
             );
@@ -1067,6 +1067,15 @@ pub(crate) mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
+        // Drain any trailing bytes held by the stream masker from the final read before FLOW_HIGH;
+        // release_held intentionally delivers held bytes once HOLD_TIME elapses even while blocked.
+        for _ in 0..4 {
+            let Some(due) = t.deadline() else {
+                break;
+            };
+            let _ = t.tick(due.max(Instant::now()));
+        }
+        assert!(t.deadline().is_none());
         let before = t.live[&id].unacked;
         assert!(before >= crate::sessions::FLOW_HIGH);
         assert!(t.tick(Instant::now()).is_empty());
