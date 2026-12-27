@@ -716,7 +716,18 @@ fn read_zip_entry_capped(
     let remaining = caps.max_unpacked_bytes.saturating_sub(*total_unpacked);
     let mut buf = Vec::new();
     let take_limit = remaining.saturating_add(1);
-    if file.take(take_limit).read_to_end(&mut buf).is_err() {
+    if let Err(err) = file.take(take_limit).read_to_end(&mut buf) {
+        // `zip` refuses entries whose decompressed stream exceeds a forged/smaller declared header size.
+        if err.kind() == std::io::ErrorKind::InvalidData
+            && err.to_string().contains("larger than its declared uncompressed size")
+        {
+            return Err(RefusalDetail::cap_hit(
+                "unpacked_too_large",
+                Some(file_name.to_string()),
+                caps.max_unpacked_bytes,
+                caps.max_unpacked_bytes.saturating_add(1),
+            ));
+        }
         return Err(RefusalDetail::simple("broken_archive", Some(file_name.to_string())));
     }
     *total_unpacked = total_unpacked.saturating_add(buf.len() as u64);
@@ -4152,8 +4163,20 @@ mod tests {
             "unpacked_too_large"
         );
 
-        // 8. Forged ZIP header (declared uncompressed size of sheet1.xml patched to 0) still hits `read_zip_entry_capped`.
-        let mut raw_zip = build_xlsx(&[("S1", vec![vec!["A".repeat(4000).as_str()]])], &[]);
+        // 8. Streaming unpacked cap: both direct `read_zip_entry_capped` on an honest archive AND
+        //    a forged ZIP header (declared uncompressed size of sheet1.xml patched to 0) return `unpacked_too_large`.
+        let honest_zip = build_xlsx(&[("S1", vec![vec!["A".repeat(4000).as_str()]])], &[]);
+        let tight_stream = ReaderCaps { max_unpacked_bytes: 2000, ..ReaderCaps::default() };
+        {
+            let mut arch = ZipArchive::new(Cursor::new(honest_zip.as_slice())).unwrap();
+            let sheet_idx = (0..arch.len())
+                .find(|&idx| arch.by_index_raw(idx).ok().and_then(|r| r.name().ok().map(|n| n == "xl/worksheets/sheet1.xml")).unwrap_or(false))
+                .expect("sheet1.xml entry");
+            let mut total = 0u64;
+            let err = read_zip_entry_capped(&mut arch, sheet_idx, &mut total, tight_stream, "stream.xlsx").unwrap_err();
+            assert_eq!(err.code, "unpacked_too_large");
+        }
+        let mut raw_zip = honest_zip;
         // Patch ONLY `sheet1.xml`'s local header (offset 22..26) and central directory (offset 24..28) uncompressed_size to 0,
         // so the central-directory sum stays under 2000 bytes while streaming decompression of `sheet1.xml` trips the cap.
         let mut i = 0;
@@ -4176,7 +4199,6 @@ mod tests {
         }
         let forged_bomb = dir.join("forged-bomb.xlsx");
         std::fs::write(&forged_bomb, &raw_zip).unwrap();
-        let tight_stream = ReaderCaps { max_unpacked_bytes: 2000, ..ReaderCaps::default() };
         assert!(matches!(
             read_picked_path(&forged_bomb, &owner_req(SellerFileKind::Income), tight_stream),
             SellerReadOutcome::Refused { reason } if reason.code == "unpacked_too_large"
