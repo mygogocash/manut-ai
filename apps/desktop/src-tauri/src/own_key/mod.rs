@@ -397,13 +397,14 @@ impl Chats {
         self.live.lock().map(|mut m| m.remove(&id).is_some()).unwrap_or(false)
     }
 
-    /// Ends every chat's request. A dropped `Child` handle does not end its process, so quit and a page reload call this,
-    /// or a provider connection would outlive the page that wanted its answer and keep spending the person's key.
+    /// Ends every chat's request and any in-flight try-out checks. A dropped `Child` handle does not end its process,
+    /// so quit and a page reload call this, or a provider connection would outlive the page and keep spending the key.
     pub fn stop_all(&self) {
         let ids: Vec<u32> = self.live.lock().map(|m| m.keys().copied().collect()).unwrap_or_default();
         for id in ids {
             self.stop(id);
         }
+        tryout::cancel_all_tryouts();
     }
 }
 
@@ -429,16 +430,16 @@ pub(crate) fn settle_outcome_for(model: &ModelSpec, info: &StreamInfo) -> Settle
 }
 
 /// Panic-safe guard around a reserved meter hold so an unexpected thread exit always settles and frees `active_chats`.
-struct HoldGuard {
-    meter: Arc<KeyMeter>,
-    home: PathBuf,
-    conn: ConnectionRecord,
-    is_local: bool,
-    hold_id: Option<u64>,
+pub(crate) struct HoldGuard {
+    pub(crate) meter: Arc<KeyMeter>,
+    pub(crate) home: PathBuf,
+    pub(crate) conn: ConnectionRecord,
+    pub(crate) is_local: bool,
+    pub(crate) hold_id: Option<u64>,
 }
 
 impl HoldGuard {
-    fn settle(&mut self, outcome: SettleOutcome, at_ms: u64) -> bool {
+    pub(crate) fn settle(&mut self, outcome: SettleOutcome, at_ms: u64) -> bool {
         if let Some(id) = self.hold_id.take() {
             return self.meter.settle(&self.home, &self.conn, self.is_local, id, outcome, at_ms);
         }
@@ -1104,15 +1105,17 @@ pub fn save(home: &Path, meter: &KeyMeter, provider: &str, key: &str) -> Result<
 /// in-flight save-box test for that provider so a slow test cannot resurrect a removed key.
 pub fn clear_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id: &str) -> Result<(), String> {
     let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let providers_to_bump: Vec<String> = find_connection(home, catalog, keys, id)
-        .ok()
-        .flatten()
-        .map(|c| c.provider)
-        .into_iter()
-        .chain(std::iter::once(id.to_owned()))
-        .collect();
+    let mut ids_to_cancel = vec![id.to_owned()];
+    let mut providers_to_bump = vec![id.to_owned()];
+    if let Ok(Some(c)) = find_connection(home, catalog, keys, id) {
+        ids_to_cancel.push(c.id.clone());
+        providers_to_bump.push(c.provider);
+    }
     for p in providers_to_bump {
         let _ = bump_save_gen_locked(home, &p);
+    }
+    for cid in ids_to_cancel {
+        tryout::cancel_tryout(home, &cid);
     }
     remove_connection(home, catalog, keys, id)
 }

@@ -43,6 +43,7 @@
     { "provider": "openai", "what": "test", "url": "https://api.openai.com/v1/models" },
     { "provider": "openai", "what": "limit", "url": null },
     { "provider": "anthropic", "what": "chat", "url": "https://api.anthropic.com/v1/messages" },
+    { "provider": "openai", "what": "responses", "url": "https://api.openai.com/v1/responses" },
     { "provider": "anthropic", "what": "models", "url": "https://api.anthropic.com/v1/models" },
     { "provider": "anthropic", "what": "limit", "url": null },
     { "provider": "gemini", "what": "chat", "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse" },

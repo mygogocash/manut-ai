@@ -19,6 +19,7 @@ import {
   CATALOG,
   defaultModelOf,
   findProvider,
+  modelForLevel,
   providerIds,
   type Catalog,
   type ModelLevel,
@@ -63,6 +64,13 @@ export function providerName(provider: Provider, catalog: Catalog = CATALOG): st
 export function providerModel(provider: Provider, catalog: Catalog = CATALOG): string {
   const spec = findProvider(provider, catalog);
   return (spec ? defaultModelOf(spec)?.id : undefined) ?? "";
+}
+
+/** Looks up a provider's model id for `level` in `catalog`, falling back to its default model. */
+export function providerModelForLevel(provider: Provider, level?: ModelLevel, catalog: Catalog = CATALOG): string {
+  const spec = findProvider(provider, catalog);
+  if (!spec) return "";
+  return (level ? modelForLevel(spec, level)?.id : defaultModelOf(spec)?.id) ?? "";
 }
 
 /** TODO(owner): default daily cap in whole satang (5,000 satang = 50 baht/day) when a paid key's provider limit
@@ -466,7 +474,7 @@ const noop = () => {};
 export class KeyBuddy implements BuddyMind {
   private provider: Provider;
   private readonly running = new Map<string, { id: Promise<number>; out: BuddyOut | null }>();
-  private readonly localMeta = new Map<Provider, { model?: string; cloudBacked?: boolean }>();
+  private readonly connMeta = new Map<Provider, { model?: string; level?: ModelLevel; cloudBacked?: boolean }>();
   private readonly whoListeners = new Set<() => void>();
   private readonly boxListeners = new Set<() => void>();
 
@@ -476,6 +484,12 @@ export class KeyBuddy implements BuddyMind {
     private readonly catalog: Catalog = CATALOG,
   ) {
     this.provider = provider;
+  }
+
+  private activeModelFor(provider: Provider): string {
+    const meta = this.connMeta.get(provider);
+    if (meta?.model) return meta.model;
+    return providerModelForLevel(provider, meta?.level, this.catalog);
   }
 
   /** Which provider's key answers. */
@@ -490,7 +504,7 @@ export class KeyBuddy implements BuddyMind {
     const spec = findProvider(this.provider, this.catalog);
     const name = providerName(this.provider, this.catalog);
     if (spec?.local) {
-      const cloud = this.localMeta.get(this.provider)?.cloudBacked;
+      const cloud = this.connMeta.get(this.provider)?.cloudBacked;
       return {
         model: t(cloud ? "bai.local.whoCloud" : "bai.local.whoLocal", { provider: name }),
         provider: this.provider,
@@ -525,37 +539,46 @@ export class KeyBuddy implements BuddyMind {
         const host = this.host();
         let prompt = turn.prompt;
         let sentLines = linesFor(turn.before, turn.text);
-        let activeModel = this.localMeta.get(provider)?.model;
+        let activeModel = this.activeModelFor(provider);
         // Free Gemini key guard (item 396): also check custom connection ids (`!findProvider(...)`) and fail closed
         // when `ownKeyConnections` is absent or fails for Gemini / custom ids. Strip workspace memory, carried
         // context and attached files from both `prompt` and `sentLines`, and scan both for personal info before send.
         const spec = findProvider(provider, this.catalog);
         const mayBeGemini = provider === "gemini" || !spec;
-        if (spec?.local && host.ownKeyConnections) {
-          const conns = await host.ownKeyConnections().catch(() => null);
-          if (!run.out) return 0;
-          const active =
-            conns?.find((c) => c.id === provider) ??
-            conns?.find((c) => c.provider === provider && c.kept);
-          if (active) {
-            const prev = this.localMeta.get(provider);
-            const next = { model: active.model, cloudBacked: active.cloudBacked };
-            activeModel = active.model;
-            if (prev?.model !== next.model || prev?.cloudBacked !== next.cloudBacked) {
-              this.localMeta.set(provider, next);
-              for (const fn of [...this.whoListeners]) fn();
-              for (const fn of [...this.boxListeners]) fn();
-            }
-          }
-        }
+        let activeConn: ConnectionView | undefined;
         if (mayBeGemini) {
           if (!host.ownKeyConnections) throw new Error("keychain");
           const conns = await host.ownKeyConnections();
           if (!run.out) return 0;
-          const active =
+          activeConn =
             conns.find((c) => c.id === provider) ??
             conns.find((c) => c.provider === provider && c.kept);
-          if (active?.provider === "gemini" && active.freeTier) {
+        } else if (host.ownKeyConnections) {
+          const conns = await host.ownKeyConnections().catch(() => null);
+          if (!run.out) return 0;
+          activeConn =
+            conns?.find((c) => c.id === provider) ??
+            conns?.find((c) => c.provider === provider && c.kept);
+        }
+        if (activeConn) {
+          const prev = this.connMeta.get(provider);
+          const next = {
+            model: activeConn.model,
+            level: activeConn.level,
+            cloudBacked: activeConn.cloudBacked,
+          };
+          if (
+            prev?.model !== next.model ||
+            prev?.level !== next.level ||
+            prev?.cloudBacked !== next.cloudBacked
+          ) {
+            this.connMeta.set(provider, next);
+            for (const fn of [...this.whoListeners]) fn();
+            for (const fn of [...this.boxListeners]) fn();
+          }
+          activeModel = this.activeModelFor(provider);
+        }
+        if (mayBeGemini && activeConn?.provider === "gemini" && activeConn.freeTier) {
             prompt = stripWorkspaceMemoryForFreeTier(prompt);
             const strippedBefore = turn.before
               .map((l) => ({ role: l.role, text: stripMessageForFreeTier(l.text) }))
@@ -579,7 +602,6 @@ export class KeyBuddy implements BuddyMind {
                 return 0;
               }
             }
-          }
         }
         return host.ownKeyChat(
           provider,
@@ -661,7 +683,7 @@ export class KeyBuddy implements BuddyMind {
           reportKeyLimitStop(noticeKey, provider, kind);
         }
         finish((o) => {
-          o.say(failureSaid(kind, provider, this.catalog, this.localMeta.get(provider)?.model));
+          o.say(failureSaid(kind, provider, this.catalog, this.activeModelFor(provider)));
           o.end("error");
         });
         return 0;
@@ -689,7 +711,7 @@ export class KeyBuddy implements BuddyMind {
   }
 
   box(_key: string): AgentBox {
-    const model = this.localMeta.get(this.provider)?.model || providerModel(this.provider, this.catalog);
+    const model = this.activeModelFor(this.provider);
     return {
       agent: this.provider,
       label: this.who().model,

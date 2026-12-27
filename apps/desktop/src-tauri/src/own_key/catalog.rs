@@ -91,6 +91,8 @@ pub struct PathsSpec {
     pub test: Option<String>,
     #[serde(default)]
     pub limit: Option<String>,
+    #[serde(default)]
+    pub responses: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -259,6 +261,11 @@ impl Catalog {
                     return Err(format!("catalog: unsafe limit path {limit} for {}", p.id));
                 }
             }
+            if let Some(responses) = &p.paths.responses {
+                if !safe_path(responses) {
+                    return Err(format!("catalog: unsafe responses path {responses} for {}", p.id));
+                }
+            }
             match p.auth.kind.as_str() {
                 "header" => {
                     if p.local {
@@ -385,6 +392,7 @@ impl Catalog {
             "models" => p.paths.models.as_str(),
             "test" => p.paths.test.as_deref().unwrap_or(p.paths.models.as_str()),
             "limit" => p.paths.limit.as_deref()?,
+            "responses" => p.paths.responses.as_deref()?,
             _ => return None,
         };
         let path = if raw_path.contains("{model}") {

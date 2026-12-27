@@ -857,4 +857,30 @@ describe("the stand-in shell", () => {
     expect(rOld.seen.end).toBe("error");
     expect(rOld.seen.said[0]).toContain("0.17.1");
   });
+
+  it("resolves KeyBuddy.box() and model failure text from the connection's chosen tier level (item 398)", async () => {
+    const strongHost: OwnKeyHost = {
+      ...shell([{ event: "error", kind: "model" }]),
+      ownKeyConnections: async () => [
+        {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: null,
+          kept: true,
+        },
+      ],
+    };
+    const kb = new KeyBuddy(() => strongHost, "openai");
+    const r = recorder();
+    kb.send(turn("hi strongest"), r.out);
+    await r.ended;
+    expect(kb.box("buddy").model).toBe("gpt-6.2-sol");
+    expect(r.seen.end).toBe("error");
+    expect(r.seen.said[0]).toContain("(gpt-6.2-sol)");
+  });
 });

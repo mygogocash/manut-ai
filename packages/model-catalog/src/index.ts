@@ -28,6 +28,7 @@ export interface PathsSpec {
   readonly models: string;
   readonly test?: string;
   readonly limit?: string;
+  readonly responses?: string;
 }
 
 export interface DataNoteSpec {
@@ -230,11 +231,14 @@ export function parseCatalog(raw: unknown): Catalog {
     const modelsPath = assertSafePath(entry.paths.models, `${id}.paths.models`);
     const testPath = entry.paths.test === undefined ? undefined : assertSafePath(entry.paths.test, `${id}.paths.test`);
     const limitPath = entry.paths.limit === undefined ? undefined : assertSafePath(entry.paths.limit, `${id}.paths.limit`);
+    const responsesPath =
+      entry.paths.responses === undefined ? undefined : assertSafePath(entry.paths.responses, `${id}.paths.responses`);
     const paths: PathsSpec = Object.freeze({
       chat: chatPath,
       models: modelsPath,
       ...(testPath !== undefined ? { test: testPath } : {}),
       ...(limitPath !== undefined ? { limit: limitPath } : {}),
+      ...(responsesPath !== undefined ? { responses: responsesPath } : {}),
     });
 
     if (!isRecord(entry.auth)) throw new Error(`catalog: ${id}.auth must be an object`);
@@ -524,7 +528,7 @@ export function validateKeyFormat(providerId: string, key: string, catalog: Cata
  *  Cloud providers always use https://; only `local: true` providers on 127.0.0.1 use http://. */
 export function endpointUrl(
   providerId: string,
-  what: "chat" | "models" | "test" | "limit",
+  what: "chat" | "models" | "test" | "limit" | "responses",
   catalog: Catalog = CATALOG,
   modelId?: string,
 ): string | null {
@@ -537,7 +541,9 @@ export function endpointUrl(
         ? provider.paths.models
         : what === "test"
           ? (provider.paths.test ?? provider.paths.models)
-          : provider.paths.limit;
+          : what === "responses"
+            ? provider.paths.responses
+            : provider.paths.limit;
   if (!rawPath) return null;
   let path = rawPath;
   if (path.includes("{model}")) {

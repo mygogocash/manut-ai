@@ -1,7 +1,7 @@
 // Three-level model picker and 5-check smoke test ("try-out") card (item 398).
 // Shows Save money / Recommended / Strongest for cloud providers, and the plain-word smoke test result
 // (`ready`, `draft_only`, or `not_ready`) with a "Run check again" button. Never calls the check a quality score.
-import { modelForLevel, type ModelLevel, type ProviderSpec } from "@manut/model-catalog";
+import { modelForLevel, type ModelLevel, type ModelSpec, type ProviderSpec } from "@manut/model-catalog";
 import { t, type Key } from "../i18n";
 import type { ConnectionTryout } from "../runtime/ownKey";
 
@@ -37,6 +37,16 @@ function statusWords(tryout: ConnectionTryout | null, running: boolean): string 
   return t("bai.try.notReady");
 }
 
+function modelDisplayLabel(model: ModelSpec): string {
+  const r = model.reasoning;
+  if (!r) return model.id;
+  if (r.kind === "deepseek_thinking") {
+    if (r.enabled === false) return `${model.id} (thinking off)`;
+    return r.value ? `${model.id} (thinking ${r.value})` : `${model.id} (thinking on)`;
+  }
+  return r.value ? `${model.id} (${r.value})` : model.id;
+}
+
 export function KeyTryoutCard({
   spec,
   level,
@@ -62,7 +72,7 @@ export function KeyTryoutCard({
             <b>{t("bai.lvl.title")}</b>
             {chosenModel && (
               <span data-testid={`bai-level-model-${spec.id}`}>
-                {t("bai.lvl.activeModel", { model: chosenModel.id })}
+                {t("bai.lvl.activeModel", { model: modelDisplayLabel(chosenModel) })}
               </span>
             )}
           </div>
@@ -105,10 +115,15 @@ export function KeyTryoutCard({
               onClick={onRunTryout}
               data-testid={`bai-tryout-run-${spec.id}`}
             >
-              {t("bai.try.runAgain")}
+              {tryout ? t("bai.try.runAgain") : t("bai.try.run")}
             </button>
           </div>
           <div style={{ marginTop: 4 }}>{t("bai.try.note")}</div>
+          {tryout?.model && chosenModel && tryout.model !== chosenModel.id && (
+            <div style={{ marginTop: 4 }} data-testid={`bai-tryout-model-${spec.id}`}>
+              {t("bai.try.checkedModel", { model: tryout.model })}
+            </div>
+          )}
           {tryout?.checks && tryout.checks.length > 0 && (
             <ul
               style={{ margin: "6px 0 0", paddingLeft: 18 }}

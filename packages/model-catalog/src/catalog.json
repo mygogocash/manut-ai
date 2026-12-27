@@ -10,7 +10,8 @@
       "local": false,
       "paths": {
         "chat": "/v1/chat/completions",
-        "models": "/v1/models"
+        "models": "/v1/models",
+        "responses": "/v1/responses"
       },
       "auth": {
         "kind": "header",

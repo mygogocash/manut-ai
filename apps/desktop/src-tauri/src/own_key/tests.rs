@@ -1888,7 +1888,24 @@ fn k5_tryout_evaluators_classification_and_wire_tool_parsing() {
         assert!(serde_json::from_str::<Value>(&base).unwrap().get("tools").is_none(), "normal body for {pid} must carry no tools (S6)");
         let with_tool = wire_for(wire_kind).attach_tryout_tool(&base, TRYOUT_TOOL_NAME, TRYOUT_TOOL_PARAM).unwrap();
         let v: Value = serde_json::from_str(&with_tool).unwrap();
-        assert!(v.get("tools").is_some(), "5th try-out body for {pid} attaches compiled-in tool");
+        // (d)#3: Concrete schema assertions across all 4 wire formats (name, parameter, required).
+        match wire_kind {
+            WireKind::OpenaiChat | WireKind::OllamaChat => {
+                assert_eq!(v["tools"][0]["function"]["name"], TRYOUT_TOOL_NAME);
+                assert!(v["tools"][0]["function"]["parameters"]["properties"][TRYOUT_TOOL_PARAM].is_object());
+                assert_eq!(v["tools"][0]["function"]["parameters"]["required"][0], TRYOUT_TOOL_PARAM);
+            }
+            WireKind::AnthropicMessages => {
+                assert_eq!(v["tools"][0]["name"], TRYOUT_TOOL_NAME);
+                assert!(v["tools"][0]["input_schema"]["properties"][TRYOUT_TOOL_PARAM].is_object());
+                assert_eq!(v["tools"][0]["input_schema"]["required"][0], TRYOUT_TOOL_PARAM);
+            }
+            WireKind::GeminiNative => {
+                assert_eq!(v["tools"][0]["functionDeclarations"][0]["name"], TRYOUT_TOOL_NAME);
+                assert!(v["tools"][0]["functionDeclarations"][0]["parameters"]["properties"][TRYOUT_TOOL_PARAM].is_object());
+                assert_eq!(v["tools"][0]["functionDeclarations"][0]["parameters"]["required"][0], TRYOUT_TOOL_PARAM);
+            }
+        }
         let mut acc = TryoutToolCallAcc::default();
         for l in lines {
             wire_for(wire_kind).read_tryout_tool_line(l, &mut acc);
@@ -1916,15 +1933,18 @@ fn k5_tryout_evaluators_classification_and_wire_tool_parsing() {
 
 #[test]
 fn k5_tryout_runs_five_checks_through_k3_meter_within_6000_tokens_and_s6_tool_only_on_fifth() {
-    use super::tryout::{run_tryout_at_with, TRYOUT_MAX_TOTAL_OUTPUT_TOKENS};
+    use super::tryout::{run_tryout_at_with, TRYOUT_CHECK_MAX_TOKENS, TRYOUT_MAX_TOTAL_OUTPUT_TOKENS};
 
     let cat = Catalog::builtin();
     let home = temp_home("k5-tryout");
     let keys = MemKeyStore::default();
     let meter = KeyMeter::new();
     save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some(OPENAI_KEY)).unwrap();
+    store::record_consent(&home, cat, "openai", &cat.provider("openai").unwrap().data_note.id, "Consented.").unwrap();
 
     // 1. All 5 pass -> `ready`, metered in KeyMeter, <= 6,000 output tokens, S6 tool ONLY on 5th request.
+    // OpenAI check #5 uses `/v1/responses` (flat function tools + `reasoning: {effort}` + `max_output_tokens`) so
+    // `gpt-6.1-terra` and `gpt-6.2-sol` never trigger OpenAI's `/v1/chat/completions` HTTP 400 tools+reasoning error.
     let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let c2 = counter.clone();
     let (origin, srv) = serve_routes(5, move |_req| {
@@ -1934,7 +1954,12 @@ fn k5_tryout_runs_five_checks_through_k3_meter_within_6000_tokens_and_s6_tool_on
             1 => "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"customer\\\":\\\"Mali\\\",\\\"item\\\":\\\"Canvas Tote\\\",\\\"quantity\\\":2}\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n",
             2 => "data: {\"choices\":[{\"delta\":{\"content\":\"รวมทั้งหมด 520 บาท\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n",
             3 => "data: {\"choices\":[{\"delta\":{\"content\":\"ลูกค้าขอให้จัดส่งวันอังคารช่วงบ่าย\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":45,\"completion_tokens\":18}}\n\ndata: [DONE]\n\n",
-            _ => "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"lookup_order_status\",\"arguments\":\"{\\\"order_id\\\":\\\"ORD-402\\\"}\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":15}}\n\ndata: [DONE]\n\n",
+            _ => concat!(
+                "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup_order_status\",\"arguments\":\"\"}}\n\n",
+                "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"order_id\\\":\\\"ORD-402\\\"}\"}\n\n",
+                "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup_order_status\",\"arguments\":\"{\\\"order_id\\\":\\\"ORD-402\\\"}\"}}\n\n",
+                "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":50,\"output_tokens\":15}}}\n\n",
+            ),
         };
         (200, sse.to_owned())
     });
@@ -1952,12 +1977,22 @@ fn k5_tryout_runs_five_checks_through_k3_meter_within_6000_tokens_and_s6_tool_on
     for (idx, req) in seen.iter().enumerate() {
         let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("");
         let body: Value = serde_json::from_str(body_str).unwrap();
-        let req_max = body["max_completion_tokens"].as_u64().unwrap_or(0);
-        sum_requested_max += req_max;
         if idx < 4 {
+            let req_max = body["max_completion_tokens"].as_u64().expect("max_completion_tokens must be set");
+            assert!(req_max > 0 && req_max <= TRYOUT_CHECK_MAX_TOKENS as u64);
+            sum_requested_max += req_max;
             assert!(body.get("tools").is_none(), "check {} must carry NO tools (S6)", idx + 1);
         } else {
-            assert_eq!(body["tools"][0]["function"]["name"], "lookup_order_status");
+            let req_max = body["max_output_tokens"].as_u64().expect("max_output_tokens must be set on /v1/responses");
+            assert!(req_max > 0 && req_max <= TRYOUT_CHECK_MAX_TOKENS as u64);
+            sum_requested_max += req_max;
+            assert_eq!(body["store"], false);
+            assert_eq!(body["reasoning"]["effort"], "medium");
+            assert!(body.get("reasoning_effort").is_none(), "check 5 on /v1/responses must not send chat-completions reasoning_effort");
+            assert_eq!(body["tools"][0]["type"], "function");
+            assert_eq!(body["tools"][0]["name"], "lookup_order_status");
+            assert!(body["tools"][0]["parameters"]["properties"]["order_id"].is_object());
+            assert_eq!(body["tools"][0]["parameters"]["required"][0], "order_id");
         }
     }
     assert!(sum_requested_max <= TRYOUT_MAX_TOTAL_OUTPUT_TOKENS as u64);
@@ -2653,6 +2688,245 @@ fn k6_neon_review_fixes_security_context_v1_keychain_and_standin_servers() {
     assert!(connections_with(&home, cat, &UnavailableKeyStore).unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn k5_neon_review_fixes_security_responses_api_budget_cancel_and_v1_compat() {
+    use super::catalog::ModelLevel;
+    use super::tryout::{
+        build_openai_responses_tryout_body, cancel_tryout, eval_sum_orders, eval_thai_customer, eval_tool_call,
+        read_openai_responses_tryout_line, run_tryout_at_with, TRYOUT_CHECK_MAX_TOKENS, TRYOUT_TOOL_NAME,
+        TRYOUT_TOOL_PARAM,
+    };
+    use super::wire::{TryoutToolCallAcc, UsageAcc};
+    use serde::Deserialize;
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k5-neon");
+    let keys = MemKeyStore::default();
+    let meter = KeyMeter::new();
+    let now: u64 = 1_766_900_000_000;
+
+    // OpenAI /v1/responses endpoint and flat tool schema for all 3 levels (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`).
+    assert_eq!(cat.endpoint_url("openai", "responses", None).as_deref(), Some("https://api.openai.com/v1/responses"));
+    let oa = cat.provider("openai").unwrap();
+    for (lvl, expect_effort) in [
+        (ModelLevel::SaveMoney, None),
+        (ModelLevel::Recommended, Some("medium")),
+        (ModelLevel::Strongest, Some("medium")),
+    ] {
+        let m = oa.model_for_level(lvl).unwrap();
+        let body: Value = serde_json::from_str(
+            &build_openai_responses_tryout_body(oa, m, "sys", "prompt", 1200, TRYOUT_TOOL_NAME, TRYOUT_TOOL_PARAM).unwrap(),
+        ).unwrap();
+        assert_eq!(body["model"], m.id);
+        assert_eq!(body["max_output_tokens"], 1200);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["tools"][0]["type"], "function");
+        assert_eq!(body["tools"][0]["name"], TRYOUT_TOOL_NAME);
+        assert_eq!(body.get("reasoning").and_then(|r| r.get("effort")).and_then(Value::as_str), expect_effort);
+        assert!(body.get("reasoning_effort").is_none());
+    }
+    let mut r_usage = UsageAcc::default();
+    let mut r_tool = TryoutToolCallAcc::default();
+    let mut r_err = false;
+    for line in [
+        r#"data: {"type":"response.output_item.added","item":{"type":"function_call","name":"lookup_order_status","arguments":""}}"#,
+        r#"data: {"type":"response.function_call_arguments.delta","delta":"{\"order_id\":"}"#,
+        r#"data: {"type":"response.function_call_arguments.delta","delta":"\"ORD-402\"}"}"#,
+        r#"data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup_order_status","arguments":"{\"order_id\":\"ORD-402\"}"}}"#,
+        r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":33,"output_tokens":19}}}"#,
+    ] {
+        assert!(read_openai_responses_tryout_line(line, &mut r_usage, &mut r_tool, &mut r_err));
+    }
+    assert!(!r_err);
+    assert!(eval_tool_call(&r_tool));
+    assert_eq!(r_usage.complete(), Some((33, 19)));
+
+    // (d)#1: Gemini endpoint URL resolves different model ids for SaveMoney vs Recommended/Strongest.
+    let gm = cat.provider("gemini").unwrap();
+    let gm_save = gm.model_for_level(ModelLevel::SaveMoney).unwrap();
+    let gm_rec = gm.model_for_level(ModelLevel::Recommended).unwrap();
+    let gm_strong = gm.model_for_level(ModelLevel::Strongest).unwrap();
+    assert_eq!(
+        cat.endpoint_url("gemini", "chat", Some(&gm_save.id)).as_deref(),
+        Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse")
+    );
+    assert_eq!(
+        cat.endpoint_url("gemini", "chat", Some(&gm_rec.id)).as_deref(),
+        Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse")
+    );
+    assert_eq!(
+        cat.endpoint_url("gemini", "chat", Some(&gm_strong.id)).as_deref(),
+        Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse")
+    );
+
+    // (f)#2: Tighten standalone number + Thai-letter evaluators.
+    assert!(!eval_thai_customer("ราคา 1,390 บาท ส่งใน 3.5 วัน"));
+    assert!(!eval_thai_customer("Canvas Tote is ๓๙๐ baht, delivery in ๓ days."));
+    assert!(eval_thai_customer("ราคา 390.00 บาท จัดส่งภายใน 3 วัน"));
+    assert!(!eval_sum_orders("Total is 1,520 baht"));
+    assert!(!eval_sum_orders("Total is 520.5 baht"));
+    assert!(!eval_sum_orders("Total is -520 baht"));
+    assert!(eval_sum_orders("Total is 520.00 baht"));
+
+    // (a)#1: Legacy unsealed wrong-provider key under account `openai` is refused locally by checked_key with zero HTTP traffic.
+    let bad_keys = MemKeyStore::with(&[("openai", ANTHROPIC_KEY)]);
+    let bad_home = temp_home("k5-neon-s2");
+    store::record_consent(&bad_home, cat, "openai", &oa.data_note.id, "Consented.").unwrap();
+    let (s2_origin, s2_srv) = serve_routes(0, |_| (200, String::new()));
+    assert_eq!(
+        run_tryout_at_with(&bad_home, cat, &bad_keys, &meter, "openai", Some(&format!("{s2_origin}/v1/chat/completions")), now),
+        Err("refused".into())
+    );
+    assert!(s2_srv.join().unwrap().is_empty());
+
+    // Missing S9 consent is refused before any network request.
+    save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some(OPENAI_KEY)).unwrap();
+    assert_eq!(
+        run_tryout_at_with(&home, cat, &keys, &meter, "openai", Some(&format!("{s2_origin}/v1/chat/completions")), now),
+        Err("consent_required".into())
+    );
+    store::record_consent(&home, cat, "openai", &oa.data_note.id, "Consented.").unwrap();
+
+    // (b)#1: Check #1 reporting 6,000 output tokens exhausts remaining_budget -> checks #2-5 make ZERO HTTP requests.
+    let (over_origin, over_srv) = serve_routes(1, |_| {
+        (200, "data: {\"choices\":[{\"delta\":{\"content\":\"ราคา 390 บาท ส่งใน 3 วัน\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":6000}}\n\ndata: [DONE]\n\n".into())
+    });
+    let over_res = run_tryout_at_with(&home, cat, &keys, &meter, "openai", Some(&format!("{over_origin}/v1/chat/completions")), now).unwrap();
+    assert_eq!(over_srv.join().unwrap().len(), 1, "checks 2-5 must not fire once 6,000 output tokens are consumed");
+    assert_eq!(over_res.total_output_tokens, 6000);
+    assert!(over_res.checks[0].passed);
+    assert!(over_res.checks[1..].iter().all(|c| !c.passed));
+
+    // (c)#1: Non-default level + TryoutSummary keep ai-connections.json strictly v1-compatible (`deny_unknown_fields`),
+    // and TryoutSummary tolerates unknown future fields without `store_corrupt`.
+    set_level_with(&home, cat, &keys, "openai", ModelLevel::Strongest).unwrap();
+    assert_eq!(find_connection(&home, cat, &keys, "openai").unwrap().unwrap().level, ModelLevel::Strongest);
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct LegacyV1ConnK5 {
+        #[allow(dead_code)] id: String,
+        #[allow(dead_code)] provider: String,
+        #[allow(dead_code)] label: String,
+        #[allow(dead_code)] free_tier: bool,
+        #[allow(dead_code)] added_at: String,
+        #[allow(dead_code)] limit: LimitConfig,
+        #[allow(dead_code)] tryout: Option<store::TryoutSummary>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct LegacyV1FileK5 {
+        version: u32,
+        connections: Vec<LegacyV1ConnK5>,
+    }
+    let parsed_v1: LegacyV1FileK5 = serde_json::from_str(&std::fs::read_to_string(store_path(&home)).unwrap())
+        .expect("ai-connections.json with K5 level + tryout must remain v1-compatible");
+    assert_eq!(parsed_v1.version, 1);
+    let future_tryout: store::TryoutSummary = serde_json::from_str(
+        r#"{"status":"ready","checkedAt":"2026-12-27T00:00:00Z","checks":[{"id":"thai_customer","passed":true,"futureField":1}],"futureNote":"ok"}"#
+    ).expect("TryoutSummary must ignore future unknown fields");
+    assert_eq!(future_tryout.status, "ready");
+
+    // (f)#1 + (c)#3: Successful try-out clears `untested`; subsequent offline/429/cap_reached re-run aborts with Err
+    // WITHOUT overwriting the existing `ready` summary.
+    store::set_connection_untested(&home, "openai", true).unwrap();
+    assert!(find_connection(&home, cat, &keys, "openai").unwrap().unwrap().untested);
+    let idx_ready = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let idx_ready_bg = idx_ready.clone();
+    let (ok_origin, ok_srv) = serve_routes(5, move |_| {
+        let i = idx_ready_bg.fetch_add(1, Ordering::SeqCst);
+        let body = match i {
+            0 => "data: {\"choices\":[{\"delta\":{\"content\":\"ราคา 390 บาท ส่งใน 3 วัน\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n",
+            1 => "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"customer\\\":\\\"Mali\\\",\\\"item\\\":\\\"Canvas Tote\\\",\\\"quantity\\\":2}\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n",
+            2 => "data: {\"choices\":[{\"delta\":{\"content\":\"520\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n",
+            3 => "data: {\"choices\":[{\"delta\":{\"content\":\"Deliver Tuesday afternoon.\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n",
+            _ => "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"lookup_order_status\",\"arguments\":\"{\\\"order_id\\\":\\\"ORD-402\\\"}\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":8}}}\n\n",
+        };
+        (200, body.to_owned())
+    });
+    let ready = run_tryout_at_with(&home, cat, &keys, &meter, "openai", Some(&format!("{ok_origin}/v1/chat/completions")), now + 10_000).unwrap();
+    let _ = ok_srv.join();
+    assert_eq!(ready.status, "ready");
+    assert!(!find_connection(&home, cat, &keys, "openai").unwrap().unwrap().untested, "live HTTP 200 try-out must clear untested");
+
+    // Offline re-run returns Err("offline") and keeps prior `ready` intact.
+    let dead_l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_port = dead_l.local_addr().unwrap().port();
+    drop(dead_l);
+    let err_off = run_tryout_at_with(&home, cat, &keys, &meter, "openai", Some(&format!("http://127.0.0.1:{dead_port}/v1/chat/completions")), now + 20_000);
+    assert_eq!(err_off, Err("offline".into()));
+    assert_eq!(find_connection(&home, cat, &keys, "openai").unwrap().unwrap().tryout.unwrap().status, "ready");
+
+    // HTTP 429 busy returns Err("busy") and keeps prior `ready` intact.
+    let (rate_origin, rate_srv) = serve_once(429, "application/json", "", r#"{"error":{"code":"rate_limit_exceeded"}}"#.into());
+    let err_429 = run_tryout_at_with(&home, cat, &keys, &meter, "openai", Some(&format!("{rate_origin}/v1/chat/completions")), now + 30_000);
+    let _ = rate_srv.join();
+    assert_eq!(err_429, Err("busy".into()));
+    assert_eq!(find_connection(&home, cat, &keys, "openai").unwrap().unwrap().tryout.unwrap().status, "ready");
+
+    // (d)#2: KeyMeter cap denial blocks try-out with Err("cap_reached") and preserves `ready`.
+    let cap_home = temp_home("k5-neon-cap");
+    let cap_keys = MemKeyStore::default();
+    let cap_meter = KeyMeter::new();
+    save_connection_with(&cap_home, cat, &cap_keys, "openai", "openai", None, Some(false), Some(LimitConfig { mode: LimitMode::Custom, daily_satang: Some(1), monthly_satang: None, daily_messages: None }), Some(OPENAI_KEY)).unwrap();
+    store::record_consent(&cap_home, cat, "openai", &oa.data_note.id, "Consented.").unwrap();
+    assert_eq!(
+        run_tryout_at_with(&cap_home, cat, &cap_keys, &cap_meter, "openai", Some(&format!("http://127.0.0.1:{dead_port}/v1/chat/completions")), now),
+        Err("cap_reached".into())
+    );
+
+    // (b)#3: First-line overflow (>512 KB) settles as Unreadable (worst-case hold > 0, not ReleasedFailed=0).
+    let ov_home = temp_home("k5-neon-ov");
+    let ov_keys = MemKeyStore::default();
+    let ov_meter = KeyMeter::new();
+    save_connection_with(&ov_home, cat, &ov_keys, "openai", "openai", None, Some(false), Some(LimitConfig { mode: LimitMode::Unlimited, ..Default::default() }), Some(OPENAI_KEY)).unwrap();
+    store::record_consent(&ov_home, cat, "openai", &oa.data_note.id, "Consented.").unwrap();
+    let huge_line = format!("data: {}\n\n", "x".repeat(MAX_STREAM_LINE + 64));
+    let (ov_origin, ov_srv) = serve_routes(5, move |_| (200, huge_line.clone()));
+    let ov_res = run_tryout_at_with(&ov_home, cat, &ov_keys, &ov_meter, "openai", Some(&format!("{ov_origin}/v1/chat/completions")), now).unwrap();
+    let _ = ov_srv.join();
+    assert_eq!(ov_res.total_output_tokens, (TRYOUT_CHECK_MAX_TOKENS as u64) * 5);
+    let ov_usage = usage_with(&ov_home, cat, &ov_keys, &ov_meter, false, now + 5000).unwrap();
+    assert!(ov_usage[0].day_spent_satang > 0, "overflow must settle at worst-case hold, never 0");
+
+    // (a)#2 + (b)#2 + (c)#2: Concurrent try-out returns Err("chat_busy"), and cancel_tryout aborts in-flight run cleanly.
+    let c_home = temp_home("k5-neon-cancel");
+    let c_keys = MemKeyStore::default();
+    let c_meter = KeyMeter::new();
+    save_connection_with(&c_home, cat, &c_keys, "openai", "openai", None, None, None, Some(OPENAI_KEY)).unwrap();
+    store::record_consent(&c_home, cat, "openai", &oa.data_note.id, "Consented.").unwrap();
+    let slow_l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_port = slow_l.local_addr().unwrap().port();
+    let (acc_tx, acc_rx) = mpsc::channel();
+    let slow_srv = std::thread::spawn(move || {
+        if let Ok((s, _)) = slow_l.accept() {
+            let _ = acc_tx.send(());
+            std::thread::sleep(Duration::from_secs(3));
+            drop(s);
+        }
+    });
+    let ch_bg = c_home.clone();
+    let cm_bg = c_meter.clone();
+    let h_bg = std::thread::spawn(move || {
+        let sealed = seal_key("openai", OPENAI_KEY);
+        let keys_bg = MemKeyStore::with(&[("openai", sealed.as_str())]);
+        run_tryout_at_with(&ch_bg, Catalog::builtin(), &keys_bg, &cm_bg, "openai", Some(&format!("http://127.0.0.1:{slow_port}/v1/chat/completions")), now)
+    });
+    acc_rx.recv_timeout(Duration::from_secs(2)).expect("curl should connect");
+    // Second concurrent try-out on same connection is rejected immediately with chat_busy.
+    assert_eq!(
+        run_tryout_at_with(&c_home, cat, &c_keys, &c_meter, "openai", Some(&format!("http://127.0.0.1:{slow_port}/v1/chat/completions")), now),
+        Err("chat_busy".into())
+    );
+    cancel_tryout(&c_home, "openai");
+    assert_eq!(h_bg.join().unwrap(), Err("cancelled".into()));
+    assert!(find_connection(&c_home, cat, &c_keys, "openai").unwrap().unwrap().tryout.is_none());
+    let _ = slow_srv.join();
+
+    for d in [home, bad_home, cap_home, ov_home, c_home] {
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(target_os = "macos")]

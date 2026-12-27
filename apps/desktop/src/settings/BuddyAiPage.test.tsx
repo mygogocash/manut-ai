@@ -333,5 +333,60 @@ describe("Settings › Manut's AI", () => {
     expect(text).toContain("Not a quality score.");
     expect(html).toContain('data-testid="bai-tryout-run-openai"');
     expect(text).toContain("Run check again");
+
+    // Unchecked connection shows "Run check", non-keychain level-saved note, distinct Gemini/DeepSeek reasoning labels,
+    // and checkedModel notice when the level was switched after the last try-out.
+    expect(noteOf("openai", "level_saved")?.text).toBe("Model level saved.");
+    const switchedHtml = draw({
+      kept: { openai: true, gemini: true, deepseek: true },
+      connections: {
+        openai: {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: {
+            status: "ready",
+            checkedAt: "2026-12-27T00:01:00Z",
+            model: "gpt-6.1-terra",
+          },
+          kept: true,
+        },
+        gemini: {
+          id: "gemini",
+          provider: "gemini",
+          label: "Google Gemini",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: null,
+          kept: true,
+        },
+        deepseek: {
+          id: "deepseek",
+          provider: "deepseek",
+          label: "DeepSeek",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "save_money",
+          tryout: null,
+          kept: true,
+        },
+      },
+      tryoutRunning: new Set(["openai"]),
+      onSetLevel: noop,
+      onRunTryout: noop,
+    });
+    const switchedText = words(switchedHtml);
+    expect(switchedText).toContain("Last checked on gpt-6.1-terra");
+    expect(switchedText).toContain("Run check");
+    expect(switchedText).toContain("gemini-4-hydrogen (high)");
+    expect(switchedText).toContain("deepseek-flash (thinking off)");
+    expect(switchedHtml).toMatch(/disabled[^>]*data-testid="bai-remove-openai"/);
   });
 });

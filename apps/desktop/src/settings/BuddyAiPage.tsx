@@ -93,8 +93,8 @@ export interface BuddyAiViewProps {
   localScan?: LocalScanResult | null;
   localScanning?: boolean;
   localError?: string | null;
-  /** Provider whose 5-check smoke test is currently running (item 398). */
-  tryoutRunning?: Provider | null;
+  /** Provider(s) whose 5-check smoke test is currently running (item 398). */
+  tryoutRunning?: Provider | ReadonlySet<Provider> | null;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onBoxDraft?: (value: string) => void;
@@ -160,6 +160,8 @@ export function BuddyAiView(p: BuddyAiViewProps) {
   const providers = catalog.providers;
   const cloudProviders = providers.filter((spec) => !spec.local);
   const kept = typeof p.kept === "object" ? p.kept : null;
+  const isTryoutRunning = (x: Provider) =>
+    typeof p.tryoutRunning === "string" ? p.tryoutRunning === x : !!p.tryoutRunning?.has(x);
   const selectableProviders = providers.filter(
     (spec) => !spec.local || !!kept?.[spec.id] || !!p.connections?.[spec.id]?.kept || p.choice.provider === spec.id,
   );
@@ -270,10 +272,10 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                     </div>
                   </div>
                   <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
+                    <button type="button" className="st-btn" disabled={!has || p.busy !== null || isTryoutRunning(x)} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
                       {t("bai.test")}
                     </button>
-                    <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
+                    <button type="button" className="st-btn" disabled={!has || p.busy !== null || isTryoutRunning(x)} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
                       {t("bai.remove")}
                     </button>
                     {spec.keyPage && (
@@ -283,7 +285,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                     )}
                   </div>
                   {(p.busy === x || note) && (
-                    <div className="st-note" role="status" data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
+                    <div className="st-note" role={note?.kind === "error" ? "alert" : "status"} data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
                       {p.busy === x ? t("bai.testing") : note?.text}
                     </div>
                   )}
@@ -292,7 +294,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       spec={spec}
                       level={conn?.level ?? "recommended"}
                       tryout={conn?.tryout ?? null}
-                      running={p.tryoutRunning === x}
+                      running={isTryoutRunning(x)}
                       busy={p.busy !== null}
                       onSetLevel={p.onSetLevel ? (level) => p.onSetLevel?.(x, level) : undefined}
                       onRunTryout={p.onRunTryout ? () => p.onRunTryout?.(x) : undefined}
@@ -339,6 +341,7 @@ export function noteOf(
   found:
     | KeyTest
     | "saved"
+    | "level_saved"
     | "local_saved"
     | "limit_saved"
     | "invalid_limit"
@@ -350,6 +353,7 @@ export function noteOf(
 ): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
+  if (found === "level_saved") return { kind: "ok", text: t("bai.lvl.saved") };
   if (found === "local_saved") return { kind: "ok", text: t("bai.local.saved") };
   if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
   if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
@@ -419,7 +423,7 @@ export function BuddyAiPage({
   const [boxStatus, setBoxStatus] = useState<BoxStatus>({ kind: "idle" });
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
-  const [tryoutRunning, setTryoutRunning] = useState<Provider | null>(null);
+  const [tryoutRunning, setTryoutRunning] = useState<ReadonlySet<Provider>>(() => new Set());
   const [localScan, setLocalScan] = useState<LocalScanResult | null>(null);
   const [localScanning, setLocalScanning] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -514,7 +518,7 @@ export function BuddyAiPage({
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
   const run = async (
     x: Provider,
-    work: () => Promise<KeyTest | "saved" | "local_saved" | "limit_saved" | "removed" | "local_removed">,
+    work: () => Promise<KeyTest | "saved" | "level_saved" | "local_saved" | "limit_saved" | "removed" | "local_removed">,
   ) => {
     setBusy(x);
     note(x, null);
@@ -543,17 +547,44 @@ export function BuddyAiPage({
   const runTryout = useCallback(
     async (x: Provider) => {
       if (!host.ownKeyTryout) return;
-      setTryoutRunning(x);
+      setTryoutRunning((cur) => {
+        const next = new Set(cur);
+        next.add(x);
+        return next;
+      });
       try {
         await host.ownKeyTryout(x);
-      } catch {
-        // Keep the saved key intact; the next read refreshes whatever status persisted.
+      } catch (e) {
+        const word = String(e instanceof Error ? e.message : e);
+        if (word !== "cancelled") {
+          const mapped =
+            word === "offline" ||
+            word === "bad_key" ||
+            word === "no_credit" ||
+            word === "busy" ||
+            word === "cap_reached" ||
+            word === "rate_brake" ||
+            word === "chat_busy" ||
+            word === "consent_required" ||
+            word === "old_version" ||
+            word === "prompt_too_long" ||
+            word === "refused" ||
+            word === "model"
+              ? word
+              : "failed";
+          note(x, noteOf(x, mapped, catalog));
+        }
       } finally {
-        setTryoutRunning((cur) => (cur === x ? null : cur));
+        setTryoutRunning((cur) => {
+          if (!cur.has(x)) return cur;
+          const next = new Set(cur);
+          next.delete(x);
+          return next;
+        });
         await read();
       }
     },
-    [host, read],
+    [host, read, catalog],
   );
   const submitBox = async ({
     provider,
@@ -673,7 +704,7 @@ export function BuddyAiPage({
           ? (x, level) => {
               void run(x, async () => {
                 await host.ownKeySetLevel?.(x, level);
-                return "saved";
+                return "level_saved";
               });
             }
           : undefined
@@ -698,7 +729,19 @@ export function BuddyAiPage({
         if (boxStatus.kind !== "idle") setBoxStatus({ kind: "idle" });
       }}
       onBoxSubmit={(args) => void submitBox(args)}
-      onTest={(x) => void run(x, () => host.ownKeyTest(x))}
+      onTest={(x) => {
+        const shouldAutoTryout =
+          !findProvider(x, catalog)?.local && (!connections[x]?.tryout || !!connections[x]?.untested);
+        void (async () => {
+          let passed = false;
+          await run(x, async () => {
+            const res = await host.ownKeyTest(x);
+            passed = res === "ok";
+            return res;
+          });
+          if (passed && shouldAutoTryout) void runTryout(x);
+        })();
+      }}
       onRemove={(x) =>
         void run(x, async () => {
           await host.ownKeyClear(x);

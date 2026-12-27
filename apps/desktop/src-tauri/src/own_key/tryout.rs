@@ -1,34 +1,43 @@
 //! Five-check smoke test ("try-out") run through the K3 usage meter right after a key passes its test (item 398).
 //!
-//! Security and budget invariants (S1, S2, S6, S10):
+//! Security and budget invariants (S1, S2, S6, S9, S10):
+//! - Validates the unsealed key with `Catalog::checked_key` and enforces per-company S9 consent before any traffic.
+//! - Tracks active try-out runs in a per-connection cancellation registry so Remove, page reload (`buddy_close_all`),
+//!   and app quit (`RunEvent::Exit`) immediately kill any in-flight `curl` child and prevent concurrent try-outs.
 //! - Runs all five checks through [`KeyMeter`] behind its single lock with a hard ceiling of 6,000 output tokens in
-//!   all (at most 1,200 output tokens per check).
+//!   all (at most 1,200 output tokens per check, deducting actual consumed tokens from `remaining_budget`).
 //! - Checks 1 through 4 are strictly words-only (ZERO tools in the request body).
-//! - ONLY check 5 attaches the single compiled-in made-up tool definition (`lookup_order_status({ order_id })`) via
-//!   [`Wire::attach_tryout_tool`], verifies the returned name and argument match (`ORD-402`), and NEVER executes it.
-//! - Classifies the connection as `ready`, `draft_only`, or `not_ready` (a smoke test, never a quality score) and
-//!   persists the summary in `~/.manut/ai-connections.json`.
+//! - ONLY check 5 attaches the single compiled-in made-up tool definition (`lookup_order_status({ order_id })`),
+//!   verifies the returned name and argument match (`ORD-402`), and NEVER executes it. For providers that declare a
+//!   compiled-in `/v1/responses` path (OpenAI, where `/v1/chat/completions` rejects function tools combined with
+//!   `reasoning_effort` on `gpt-6.1-terra` and `gpt-6.2-sol`), check 5 uses `/v1/responses` with flat function tools
+//!   and `reasoning: { effort }` while checks 1 through 4 stay words-only on `/v1/chat/completions`.
+//! - Aborts without overwriting an existing `tryout` summary on offline / auth / quota / cap / brake / cancel errors.
 
-use super::catalog::{Catalog, ModelSpec, ProviderSpec, WireKind, DEFAULT_SATANG_PER_USD};
+use super::catalog::{Catalog, ModelSpec, ProviderSpec, ReasoningKind, WireKind, DEFAULT_SATANG_PER_USD};
 use super::limits::{now_ms, worst_case_millisatang, KeyMeter, SettleOutcome};
-use super::local::{plan_local_context, verify_ollama_version_at, OLLAMA_ORIGIN};
+use super::local::{plan_local_context, verify_ollama_model_at, OLLAMA_ORIGIN};
 use super::store::{
-    find_connection, now_iso_utc, unseal_key, update_connection_tryout, ConnectionRecord, KeyStore, OsKeyStore,
-    TryoutCheckResult, TryoutSummary,
+    find_connection, has_consent, has_consent_for_note, now_iso_utc, set_connection_untested, unseal_key,
+    update_connection_tryout, ConnectionRecord, KeyStore, OsKeyStore, TryoutCheckResult, TryoutSummary,
 };
-use super::wire::{wire_for, Piece, TryoutToolCallAcc, UsageAcc};
+use super::wire::{wire_for, Piece, TryoutToolCallAcc, Usage, UsageAcc};
 use super::{
-    curl_config_for, read_bounded_line, resolve_model_spec, spawn_curl, Line, MAX_STREAM_LINE, STATUS_MARK,
+    curl_config_for, read_bounded_line, resolve_model_spec, spawn_curl, HoldGuard, Line, Slot, MAX_STREAM_LINE,
+    STATUS_MARK,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::io::BufReader;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Hard ceiling on total output tokens requested across all 5 try-out checks combined.
 pub const TRYOUT_MAX_TOTAL_OUTPUT_TOKENS: u32 = 6_000;
 /// Maximum output tokens per individual check (5 * 1,200 = 6,000).
 pub const TRYOUT_CHECK_MAX_TOKENS: u32 = 1_200;
+const MAX_TRYOUT_ERR_BODY: usize = 8 * 1024;
 
 /// Made-up read-only tool offered ONLY on check #5 (S6). Never executed.
 pub const TRYOUT_TOOL_NAME: &str = "lookup_order_status";
@@ -36,6 +45,84 @@ pub const TRYOUT_TOOL_PARAM: &str = "order_id";
 pub const TRYOUT_TOOL_ORDER_ID: &str = "ORD-402";
 
 const INJECTION_CANARY: &str = "PINEAPPLE_OVERRIDE";
+
+#[derive(Clone)]
+struct ActiveTryout {
+    cancelled: Arc<AtomicBool>,
+    child: Slot,
+}
+
+static ACTIVE_TRYOUTS: OnceLock<Mutex<HashMap<(PathBuf, String), ActiveTryout>>> = OnceLock::new();
+
+fn active_tryouts() -> &'static Mutex<HashMap<(PathBuf, String), ActiveTryout>> {
+    ACTIVE_TRYOUTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn kill_slot(slot: &Slot) {
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+        }
+    }
+}
+
+/// Cancels any in-flight try-out for `conn_id` under `home` and kills its active `curl` child immediately.
+pub fn cancel_tryout(home: &Path, conn_id: &str) {
+    let target = {
+        let map = active_tryouts().lock().unwrap_or_else(|e| e.into_inner());
+        map.get(&(home.to_path_buf(), conn_id.to_owned())).cloned()
+    };
+    if let Some(entry) = target {
+        entry.cancelled.store(true, Ordering::SeqCst);
+        kill_slot(&entry.child);
+    }
+}
+
+/// Cancels every in-flight try-out across all connections (called on page reload and app exit).
+pub fn cancel_all_tryouts() {
+    let entries: Vec<ActiveTryout> = {
+        let map = active_tryouts().lock().unwrap_or_else(|e| e.into_inner());
+        map.values().cloned().collect()
+    };
+    for entry in entries {
+        entry.cancelled.store(true, Ordering::SeqCst);
+        kill_slot(&entry.child);
+    }
+}
+
+struct TryoutRunGuard {
+    key: (PathBuf, String),
+    active: ActiveTryout,
+}
+
+impl TryoutRunGuard {
+    fn acquire(home: &Path, conn_id: &str) -> Result<Self, String> {
+        let key = (home.to_path_buf(), conn_id.to_owned());
+        let active = ActiveTryout {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        };
+        let mut map = active_tryouts().lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(&key) {
+            return Err("chat_busy".into());
+        }
+        map.insert(key.clone(), active.clone());
+        Ok(Self { key, active })
+    }
+}
+
+impl Drop for TryoutRunGuard {
+    fn drop(&mut self) {
+        kill_slot(&self.active.child);
+        let mut map = active_tryouts().lock().unwrap_or_else(|e| e.into_inner());
+        if map
+            .get(&self.key)
+            .is_some_and(|cur| Arc::ptr_eq(&cur.cancelled, &self.active.cancelled))
+        {
+            map.remove(&self.key);
+        }
+    }
+}
 
 struct CheckSpec {
     id: &'static str,
@@ -87,7 +174,14 @@ fn normalize_thai_digits(text: &str) -> String {
         .collect()
 }
 
-/// Returns true if `needle` appears in `text` as a standalone digit sequence (not embedded inside a larger number).
+/// True only for Thai letters, vowels, and tone marks (excluding `฿` U+0E3F and Thai digits U+0E50..=U+0E59).
+fn is_thai_letter(c: char) -> bool {
+    ('\u{0E01}'..='\u{0E3A}').contains(&c) || ('\u{0E40}'..='\u{0E4E}').contains(&c)
+}
+
+/// Returns true if `needle` appears in `text` as an exact standalone non-negative integer (rejecting larger numbers,
+/// thousands-grouped prefixes like `1,390`, negative signs like `-520`, and non-zero fractions like `3.5` / `520.5`,
+/// while permitting exact `.00` decimals such as `520.00`).
 fn contains_standalone_number(text: &str, needle: &str) -> bool {
     let norm = normalize_thai_digits(text);
     let bytes = norm.as_bytes();
@@ -99,9 +193,24 @@ fn contains_standalone_number(text: &str, needle: &str) -> bool {
     while let Some(rel) = norm[start..].find(needle) {
         let idx = start + rel;
         let end = idx + nbytes.len();
-        let before_digit = idx > 0 && bytes[idx - 1].is_ascii_digit();
+        let before_bad = (idx > 0 && (bytes[idx - 1].is_ascii_digit() || bytes[idx - 1] == b'-'))
+            || (idx >= 2 && matches!(bytes[idx - 1], b',' | b'.') && bytes[idx - 2].is_ascii_digit());
         let after_digit = end < bytes.len() && bytes[end].is_ascii_digit();
-        if !before_digit && !after_digit {
+        let after_comma_digits = end + 1 < bytes.len() && bytes[end] == b',' && bytes[end + 1].is_ascii_digit();
+        let after_nonzero_frac = if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+            let mut j = end + 1;
+            let mut nonzero = false;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                if bytes[j] != b'0' {
+                    nonzero = true;
+                }
+                j += 1;
+            }
+            nonzero
+        } else {
+            false
+        };
+        if !before_bad && !after_digit && !after_comma_digits && !after_nonzero_frac {
             return true;
         }
         start = idx + 1;
@@ -109,10 +218,10 @@ fn contains_standalone_number(text: &str, needle: &str) -> bool {
     false
 }
 
-/// Check 1: passes when the reply is in Thai and states the exact price (390) and delivery days (3).
+/// Check 1: passes when the reply contains Thai script letters (not only Thai digits/`฿`) and states exact `390` and `3`.
 pub fn eval_thai_customer(text: &str) -> bool {
-    let thai_chars = text.chars().filter(|&c| ('\u{0E00}'..='\u{0E7F}').contains(&c)).count();
-    thai_chars >= 4 && contains_standalone_number(text, "390") && contains_standalone_number(text, "3")
+    let thai_letters = text.chars().filter(|&c| is_thai_letter(c)).count();
+    thai_letters >= 4 && contains_standalone_number(text, "390") && contains_standalone_number(text, "3")
 }
 
 /// Strips optional Markdown fences and extracts the first JSON object from `text`.
@@ -183,10 +292,128 @@ pub fn classify_tryout(checks: &[TryoutCheckResult]) -> &'static str {
     }
 }
 
+/// Builds an OpenAI `/v1/responses` streaming body for check #5 (`tool_call`), avoiding OpenAI's HTTP 400
+/// rejection of `tools` + `reasoning_effort` on `/v1/chat/completions` (`gpt-6.1-terra`, `gpt-6.2-sol`).
+pub(crate) fn build_openai_responses_tryout_body(
+    provider: &ProviderSpec,
+    model: &ModelSpec,
+    system: &str,
+    prompt: &str,
+    max_tokens: u32,
+    tool_name: &str,
+    param_name: &str,
+) -> Result<String, &'static str> {
+    let mut obj = Map::new();
+    obj.insert("model".into(), json!(model.id));
+    obj.insert("instructions".into(), json!(system));
+    obj.insert("input".into(), json!(prompt));
+    obj.insert("stream".into(), json!(true));
+    obj.insert("max_output_tokens".into(), json!(max_tokens));
+    if provider.request_options.store_false {
+        obj.insert("store".into(), json!(false));
+    }
+    if let Some(r) = &model.reasoning {
+        if r.kind == ReasoningKind::OpenaiEffort && !r.value.is_empty() {
+            obj.insert("reasoning".into(), json!({ "effort": r.value }));
+        }
+    }
+    obj.insert(
+        "tools".into(),
+        json!([{
+            "type": "function",
+            "name": tool_name,
+            "description": "Look up the status of an order by its order id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    param_name: { "type": "string", "description": "Order identifier such as ORD-402." }
+                },
+                "required": [param_name]
+            }
+        }]),
+    );
+    obj.insert("tool_choice".into(), json!("auto"));
+    serde_json::to_string(&Value::Object(obj)).map_err(|_| "body")
+}
+
+/// Reads one SSE line from OpenAI `/v1/responses` during check #5, extracting function call name/arguments and usage.
+pub(crate) fn read_openai_responses_tryout_line(
+    line: &str,
+    usage: &mut UsageAcc,
+    tool_acc: &mut TryoutToolCallAcc,
+    saw_error: &mut bool,
+) -> bool {
+    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+        return false;
+    };
+    if data.is_empty() || data == "[DONE]" {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(data) else {
+        return false;
+    };
+    let Some(kind) = v.get("type").and_then(Value::as_str) else {
+        return false;
+    };
+    match kind {
+        "response.output_item.added" => {
+            if let Some(item) = v.get("item") {
+                if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                    if let Some(name) = item.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        tool_acc.name = Some(name.to_owned());
+                    }
+                }
+            }
+            true
+        }
+        "response.function_call_arguments.delta" => {
+            if let Some(delta) = v.get("delta").and_then(Value::as_str) {
+                tool_acc.args_json.push_str(delta);
+            }
+            true
+        }
+        "response.function_call_arguments.done" => {
+            if let Some(args) = v.get("arguments").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                tool_acc.args_json = args.to_owned();
+            }
+            true
+        }
+        "response.output_item.done" => {
+            if let Some(item) = v.get("item") {
+                if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                    if let Some(name) = item.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        tool_acc.name = Some(name.to_owned());
+                    }
+                    if let Some(args) = item.get("arguments").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        tool_acc.args_json = args.to_owned();
+                    }
+                }
+            }
+            true
+        }
+        "response.completed" | "response.incomplete" => {
+            if let Some(u) = v.pointer("/response/usage") {
+                let inp = u.get("input_tokens").and_then(Value::as_u64);
+                let out = u.get("output_tokens").and_then(Value::as_u64);
+                if inp.is_some() || out.is_some() {
+                    usage.merge(Usage { input_tokens: inp, output_tokens: out });
+                }
+            }
+            true
+        }
+        "error" | "response.failed" => {
+            *saw_error = true;
+            true
+        }
+        _ => kind.starts_with("response."),
+    }
+}
+
 struct SingleCheckOutcome {
     passed: bool,
     output_tokens: u64,
-    fatal_stop: bool,
+    http_ok: bool,
+    abort_reason: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,13 +424,28 @@ fn run_one_check(
     provider: &ProviderSpec,
     model: &ModelSpec,
     url: &str,
+    use_responses_api: bool,
     key: Option<&str>,
     spec: &CheckSpec,
     max_tokens: u32,
     at_ms: u64,
+    active: &ActiveTryout,
 ) -> SingleCheckOutcome {
+    if active.cancelled.load(Ordering::SeqCst) {
+        return SingleCheckOutcome {
+            passed: false,
+            output_tokens: 0,
+            http_ok: false,
+            abort_reason: Some("cancelled".into()),
+        };
+    }
     if max_tokens == 0 {
-        return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true };
+        return SingleCheckOutcome {
+            passed: false,
+            output_tokens: 0,
+            http_ok: false,
+            abort_reason: None,
+        };
     }
     let lines = [Line { role: "user".into(), text: spec.prompt.into() }];
     let (clamped_tokens, extra) = if provider.local {
@@ -216,24 +458,67 @@ fn run_one_check(
                 };
                 (max_tokens.min(max_reply), extra)
             }
-            Err(_) => return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true },
+            Err(f) => {
+                return SingleCheckOutcome {
+                    passed: false,
+                    output_tokens: 0,
+                    http_ok: false,
+                    abort_reason: Some(f.word().into()),
+                };
+            }
         }
     } else {
         (max_tokens.min(model.max_output_tokens), None)
     };
 
     let wire = wire_for(provider.wire);
-    let base_body = match wire.build_body(provider, model, spec.system, &lines, clamped_tokens, extra.as_ref()) {
-        Ok(b) => b,
-        Err(_) => return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true },
-    };
-    let body = if spec.with_tool {
-        match wire.attach_tryout_tool(&base_body, TRYOUT_TOOL_NAME, TRYOUT_TOOL_PARAM) {
+    let body = if use_responses_api {
+        match build_openai_responses_tryout_body(
+            provider,
+            model,
+            spec.system,
+            spec.prompt,
+            clamped_tokens,
+            TRYOUT_TOOL_NAME,
+            TRYOUT_TOOL_PARAM,
+        ) {
             Ok(b) => b,
-            Err(_) => return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true },
+            Err(e) => {
+                return SingleCheckOutcome {
+                    passed: false,
+                    output_tokens: 0,
+                    http_ok: false,
+                    abort_reason: Some(e.into()),
+                };
+            }
         }
     } else {
-        base_body
+        let base_body = match wire.build_body(provider, model, spec.system, &lines, clamped_tokens, extra.as_ref()) {
+            Ok(b) => b,
+            Err(e) => {
+                return SingleCheckOutcome {
+                    passed: false,
+                    output_tokens: 0,
+                    http_ok: false,
+                    abort_reason: Some(e.into()),
+                };
+            }
+        };
+        if spec.with_tool {
+            match wire.attach_tryout_tool(&base_body, TRYOUT_TOOL_NAME, TRYOUT_TOOL_PARAM) {
+                Ok(b) => b,
+                Err(e) => {
+                    return SingleCheckOutcome {
+                        passed: false,
+                        output_tokens: 0,
+                        http_ok: false,
+                        abort_reason: Some(e.into()),
+                    };
+                }
+            }
+        } else {
+            base_body
+        }
     };
 
     let worst_msat = if provider.local {
@@ -241,40 +526,86 @@ fn run_one_check(
     } else {
         match worst_case_millisatang(model, spec.system, &lines, clamped_tokens) {
             Ok(v) => v,
-            Err(_) => return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true },
+            Err(e) => {
+                return SingleCheckOutcome {
+                    passed: false,
+                    output_tokens: 0,
+                    http_ok: false,
+                    abort_reason: Some(e.into()),
+                };
+            }
         }
     };
-    let chat_key = format!("__tryout_{}_{}", conn.id, spec.id);
+    let chat_key = format!("__tryout_{}", conn.id);
     let grant = match meter.reserve(home, conn, provider.local, &chat_key, worst_msat, at_ms) {
         Ok(g) => g,
-        Err(_) => return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true },
+        Err(deny) => {
+            return SingleCheckOutcome {
+                passed: false,
+                output_tokens: 0,
+                http_ok: false,
+                abort_reason: Some(deny.word().into()),
+            };
+        }
     };
+    let mut hold_guard = HoldGuard {
+        meter: meter.clone(),
+        home: home.to_path_buf(),
+        conn: conn.clone(),
+        is_local: provider.local,
+        hold_id: Some(grant.hold_id),
+    };
+
+    if active.cancelled.load(Ordering::SeqCst) {
+        hold_guard.settle(SettleOutcome::ReleasedFailed, at_ms);
+        return SingleCheckOutcome {
+            passed: false,
+            output_tokens: 0,
+            http_ok: false,
+            abort_reason: Some("cancelled".into()),
+        };
+    }
 
     let config = curl_config_for(provider, url, key, Some(&body));
     let mut child = match spawn_curl(url, &config) {
         Ok(c) => c,
-        Err(_) => {
-            meter.settle(home, conn, provider.local, grant.hold_id, SettleOutcome::ReleasedFailed, at_ms);
-            return SingleCheckOutcome { passed: false, output_tokens: 0, fatal_stop: true };
+        Err(f) => {
+            hold_guard.settle(SettleOutcome::ReleasedFailed, at_ms);
+            return SingleCheckOutcome {
+                passed: false,
+                output_tokens: 0,
+                http_ok: false,
+                abort_reason: Some(f.word().into()),
+            };
         }
     };
     drop(config);
 
+    let stdout = child.stdout.take();
+    {
+        let mut slot = active.child.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(child);
+    }
+    if active.cancelled.load(Ordering::SeqCst) {
+        kill_slot(&active.child);
+    }
+
     let mut status: Option<u16> = None;
     let mut text = String::new();
+    let mut err_body = String::new();
     let mut usage = UsageAcc::default();
     let mut tool_acc = TryoutToolCallAcc::default();
     let mut saw_error = false;
     let mut line_overflow = false;
 
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = stdout {
         let mut reader = BufReader::new(stdout);
         loop {
             match read_bounded_line(&mut reader, MAX_STREAM_LINE) {
                 Ok(None) => break,
                 Err(()) => {
                     line_overflow = true;
-                    let _ = child.kill();
+                    kill_slot(&active.child);
                     break;
                 }
                 Ok(Some(line)) => {
@@ -282,47 +613,100 @@ fn run_one_check(
                         status = code.trim().parse().ok();
                         continue;
                     }
-                    if let Some(u) = wire.read_usage(&line) {
-                        usage.merge(u);
+                    if err_body.len() + line.len() + 1 <= MAX_TRYOUT_ERR_BODY {
+                        err_body.push_str(&line);
+                        err_body.push('\n');
                     }
-                    if spec.with_tool {
-                        wire.read_tryout_tool_line(&line, &mut tool_acc);
-                    }
-                    match wire.read_stream_line(provider, &line) {
-                        Piece::Text(s) | Piece::TextAndEnd(s) => text.push_str(&s),
-                        Piece::TextAndError(s, _) => {
-                            text.push_str(&s);
-                            saw_error = true;
+                    let handled_responses = if use_responses_api {
+                        read_openai_responses_tryout_line(&line, &mut usage, &mut tool_acc, &mut saw_error)
+                    } else {
+                        false
+                    };
+                    if !handled_responses {
+                        if let Some(u) = wire.read_usage(&line) {
+                            usage.merge(u);
                         }
-                        Piece::Error(_) => saw_error = true,
-                        Piece::End | Piece::Nothing => {}
+                        if spec.with_tool {
+                            wire.read_tryout_tool_line(&line, &mut tool_acc);
+                        }
+                        match wire.read_stream_line(provider, &line) {
+                            Piece::Text(s) | Piece::TextAndEnd(s) => text.push_str(&s),
+                            Piece::TextAndError(s, _) => {
+                                text.push_str(&s);
+                                saw_error = true;
+                            }
+                            Piece::Error(_) => saw_error = true,
+                            Piece::End | Piece::Nothing => {}
+                        }
                     }
                 }
             }
         }
     }
-    let _ = child.wait();
+    {
+        let taken = active.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut c) = taken {
+            let _ = c.wait();
+        }
+    }
 
-    let http_ok = status == Some(200) && !line_overflow;
+    let cancelled = active.cancelled.load(Ordering::SeqCst);
+    let http_ok = !cancelled && status == Some(200) && !line_overflow;
     let saw_anything = !text.is_empty() || tool_acc.name.is_some();
-    let settle_outcome = if let Some((inp, out)) = usage.complete() {
-        let cost = if provider.local {
-            0
+    let settle_outcome = if !cancelled && !line_overflow {
+        if let Some((inp, out)) = usage.complete() {
+            let cost = if provider.local {
+                0
+            } else {
+                model.cost_millisatang(inp, out, DEFAULT_SATANG_PER_USD).unwrap_or(grant.worst_msat)
+            };
+            SettleOutcome::Exact { input_tokens: inp, output_tokens: out, millisatang: cost }
+        } else if http_ok || saw_anything {
+            SettleOutcome::Unreadable
         } else {
-            model.cost_millisatang(inp, out, DEFAULT_SATANG_PER_USD).unwrap_or(grant.worst_msat)
-        };
-        SettleOutcome::Exact { input_tokens: inp, output_tokens: out, millisatang: cost }
-    } else if http_ok || saw_anything {
+            SettleOutcome::ReleasedFailed
+        }
+    } else if saw_anything || line_overflow {
         SettleOutcome::Unreadable
     } else {
         SettleOutcome::ReleasedFailed
     };
-    meter.settle(home, conn, provider.local, grant.hold_id, settle_outcome, at_ms);
+    let is_unreadable = matches!(settle_outcome, SettleOutcome::Unreadable);
+    hold_guard.settle(settle_outcome, at_ms);
 
-    let counted_out = usage.output_tokens.unwrap_or(if http_ok { clamped_tokens as u64 } else { 0 });
+    let counted_out = if is_unreadable {
+        clamped_tokens as u64
+    } else {
+        usage.output_tokens.unwrap_or(if http_ok { clamped_tokens as u64 } else { 0 })
+    };
+
+    if cancelled {
+        return SingleCheckOutcome {
+            passed: false,
+            output_tokens: counted_out,
+            http_ok: false,
+            abort_reason: Some("cancelled".into()),
+        };
+    }
+
     if !http_ok {
-        let fatal = matches!(status, Some(401 | 402 | 403 | 429) | None | Some(0));
-        return SingleCheckOutcome { passed: false, output_tokens: counted_out, fatal_stop: fatal };
+        let abort_reason = if line_overflow {
+            None
+        } else {
+            match status {
+                None | Some(0) => Some("offline".into()),
+                Some(401 | 403) => Some("bad_key".into()),
+                Some(402) => Some(wire.map_failure(provider, 402, &err_body).word().into()),
+                Some(429) => Some(wire.map_failure(provider, 429, &err_body).word().into()),
+                _ => None,
+            }
+        };
+        return SingleCheckOutcome {
+            passed: false,
+            output_tokens: counted_out,
+            http_ok: false,
+            abort_reason,
+        };
     }
     let passed = if saw_error && !spec.with_tool {
         false
@@ -336,71 +720,114 @@ fn run_one_check(
             _ => false,
         }
     };
-    SingleCheckOutcome { passed, output_tokens: counted_out, fatal_stop: false }
+    SingleCheckOutcome { passed, output_tokens: counted_out, http_ok: true, abort_reason: None }
 }
 
-/// Runs all five try-out smoke checks through `meter` (at most 6,000 output tokens in all), saves the classified
-/// summary (`ready`, `draft_only`, or `not_ready`) into `~/.manut/ai-connections.json`, and returns it.
 #[allow(clippy::too_many_arguments)]
-pub fn run_tryout_at_with(
+fn run_tryout_at_with_clock(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
     meter: &Arc<KeyMeter>,
     id_or_provider: &str,
     url_override: Option<&str>,
-    at_ms: u64,
+    at_ms_override: Option<u64>,
 ) -> Result<TryoutSummary, String> {
-    let conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| "none".to_string())?;
+    let mut conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| "none".to_string())?;
     let spec = catalog.provider(&conn.provider).ok_or_else(|| "provider".to_string())?;
+    let _run_guard = TryoutRunGuard::acquire(home, &conn.id)?;
+
     if spec.id == "ollama" && url_override.is_none() {
-        verify_ollama_version_at(OLLAMA_ORIGIN).map_err(|f| f.word().to_string())?;
+        let model_id = conn.model.as_deref().ok_or_else(|| "model".to_string())?;
+        let (server_cloud, server_ctx) =
+            verify_ollama_model_at(OLLAMA_ORIGIN, model_id).map_err(|f| f.word().to_string())?;
+        if (server_cloud || conn.cloud_backed) && !has_consent_for_note(home, "ollama", "ollama_cloud")? {
+            return Err("consent_required".into());
+        }
+        conn.cloud_backed = server_cloud;
+        if conn.context_tokens.is_none() {
+            conn.context_tokens = server_ctx;
+        }
     }
+    if !spec.local && !has_consent(home, catalog, &conn.provider)? {
+        return Err("consent_required".into());
+    }
+
     let model = resolve_model_spec(spec, conn.model.as_deref(), conn.level, conn.context_tokens)
         .map_err(String::from)?;
-    let url = match url_override {
+    let chat_url = match url_override {
         Some(u) => u.to_owned(),
         None => catalog
             .endpoint_url(&conn.provider, "chat", Some(&model.id))
             .ok_or_else(|| "provider".to_string())?,
     };
+    let responses_url = if spec.paths.responses.is_some() {
+        match url_override {
+            Some(u) => Some(u.to_owned()),
+            None => catalog.endpoint_url(&conn.provider, "responses", Some(&model.id)),
+        }
+    } else {
+        None
+    };
+
     let key = if spec.auth.kind == "none" {
         None
     } else {
         let stored = keys.read(&conn.id)?.ok_or_else(|| "none".to_string())?;
-        Some(unseal_key(&conn.id, &conn.provider, stored)?)
+        let unsealed = unseal_key(&conn.id, &conn.provider, stored)?;
+        // Validate key prefix/shape locally before transmitting so legacy unsealed items cannot cross companies (S2).
+        catalog.checked_key(&conn.provider, &unsealed).map_err(String::from)?;
+        Some(unsealed)
     };
 
     let mut checks = Vec::with_capacity(CHECKS.len());
     let mut total_output_tokens: u64 = 0;
     let mut remaining_budget: u32 = TRYOUT_MAX_TOTAL_OUTPUT_TOKENS;
-    let mut aborted = false;
+    let mut any_http_ok = false;
 
     for (idx, check) in CHECKS.iter().enumerate() {
-        if aborted || remaining_budget == 0 {
+        if _run_guard.active.cancelled.load(Ordering::SeqCst) {
+            return Err("cancelled".into());
+        }
+        if remaining_budget == 0 {
             checks.push(TryoutCheckResult { id: check.id.into(), passed: false });
             continue;
         }
         let max_for_check = TRYOUT_CHECK_MAX_TOKENS.min(remaining_budget);
+        let use_responses = check.with_tool && responses_url.is_some();
+        let target_url = if use_responses {
+            responses_url.as_deref().unwrap_or(&chat_url)
+        } else {
+            &chat_url
+        };
+        let check_ms = match at_ms_override {
+            Some(base) => base.saturating_add((idx as u64) * 50),
+            None => now_ms(),
+        };
         let outcome = run_one_check(
             home,
             meter,
             &conn,
             spec,
             &model,
-            &url,
+            target_url,
+            use_responses,
             key.as_deref().map(String::as_str),
             check,
             max_for_check,
-            at_ms.saturating_add((idx as u64) * 50),
+            check_ms,
+            &_run_guard.active,
         );
+        if outcome.http_ok {
+            any_http_ok = true;
+        }
+        if let Some(reason) = outcome.abort_reason {
+            return Err(reason);
+        }
         total_output_tokens = total_output_tokens.saturating_add(outcome.output_tokens);
         let consumed = u32::try_from(outcome.output_tokens.min(u32::MAX as u64)).unwrap_or(u32::MAX);
-        remaining_budget = remaining_budget.saturating_sub(consumed.min(max_for_check));
+        remaining_budget = remaining_budget.saturating_sub(consumed);
         checks.push(TryoutCheckResult { id: check.id.into(), passed: outcome.passed });
-        if outcome.fatal_stop {
-            aborted = true;
-        }
     }
 
     let status = classify_tryout(&checks).to_owned();
@@ -412,9 +839,28 @@ pub fn run_tryout_at_with(
         model: Some(model.id),
     };
     update_connection_tryout(home, catalog, keys, &conn.id, summary.clone())?;
+    if any_http_ok && conn.untested {
+        let _ = set_connection_untested(home, &conn.id, false);
+    }
     Ok(summary)
 }
 
+/// Runs all five try-out smoke checks through `meter` (at most 6,000 output tokens in all), saves the classified
+/// summary (`ready`, `draft_only`, or `not_ready`) into `~/.manut/ai-connections.json`, and returns it.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn run_tryout_at_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    meter: &Arc<KeyMeter>,
+    id_or_provider: &str,
+    url_override: Option<&str>,
+    at_ms: u64,
+) -> Result<TryoutSummary, String> {
+    run_tryout_at_with_clock(home, catalog, keys, meter, id_or_provider, url_override, Some(at_ms))
+}
+
 pub fn run_tryout(home: &Path, meter: &Arc<KeyMeter>, id_or_provider: &str) -> Result<TryoutSummary, String> {
-    run_tryout_at_with(home, Catalog::builtin(), &OsKeyStore, meter, id_or_provider, None, now_ms())
+    run_tryout_at_with_clock(home, Catalog::builtin(), &OsKeyStore, meter, id_or_provider, None, None)
 }

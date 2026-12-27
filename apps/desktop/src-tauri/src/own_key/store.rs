@@ -63,14 +63,14 @@ impl Default for LimitConfig {
 
 /// Result of one individual check in the 5-check try-out smoke test (item 398).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TryoutCheckResult {
     pub id: String,
     pub passed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TryoutSummary {
     /// `"ready"`, `"draft_only"`, or `"not_ready"`.
     pub status: String,
@@ -106,9 +106,18 @@ pub struct LocalConnectionMeta {
     pub cloud_backed: bool,
 }
 
+/// Per-connection model-tier override stored in companion `~/.manut/ai-consents.json` so
+/// `~/.manut/ai-connections.json` stays strictly v1-compatible for older builds (`deny_unknown_fields`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectionLevelMeta {
+    pub id: String,
+    pub level: ModelLevel,
+}
+
 /// One saved AI connection record in `~/.manut/ai-connections.json`. Never holds an API key.
-/// `untested` and local-model fields are hydrated from `~/.manut/ai-consents.json` so `ai-connections.json` stays
-/// 100% schema-compatible with older v1 builds (`deny_unknown_fields`).
+/// `untested`, `level`, and local-model fields are hydrated from `~/.manut/ai-consents.json` so `ai-connections.json`
+/// stays 100% schema-compatible with older v1 builds (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionRecord {
@@ -129,7 +138,7 @@ pub struct ConnectionRecord {
     #[serde(skip)]
     pub model: Option<String>,
     /// Chosen tier level (`save_money`, `recommended`, `strongest`) for cloud connections (item 398).
-    #[serde(default)]
+    #[serde(skip)]
     pub level: ModelLevel,
     /// Discovered context window in tokens for local models, used to set `num_ctx` and refuse oversized prompts.
     #[serde(skip)]
@@ -146,8 +155,8 @@ pub struct ConnectionsFile {
     pub connections: Vec<ConnectionRecord>,
 }
 
-/// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents, offline-untested ids, and
-/// local-model metadata so older app versions reading v1 `ai-connections.json` never fail with `store_corrupt`.
+/// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents, offline-untested ids,
+/// local-model metadata, and model-level overrides so older builds reading v1 `ai-connections.json` never fail.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConsentsFile {
@@ -158,6 +167,8 @@ pub struct ConsentsFile {
     pub untested_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_meta: Vec<LocalConnectionMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<ConnectionLevelMeta>,
 }
 
 /// Connection metadata handed to the page: includes only whether the keychain item is present, never the key.
@@ -466,6 +477,7 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
     if file.consents.len() > MAX_CONNECTIONS
         || file.untested_ids.len() > MAX_CONNECTIONS
         || file.local_meta.len() > MAX_CONNECTIONS
+        || file.levels.len() > MAX_CONNECTIONS
     {
         return Err("store_invalid".into());
     }
@@ -478,6 +490,7 @@ pub fn write_consents_store(home: &Path, file: &ConsentsFile) -> Result<(), Stri
         || file.consents.len() > MAX_CONNECTIONS
         || file.untested_ids.len() > MAX_CONNECTIONS
         || file.local_meta.len() > MAX_CONNECTIONS
+        || file.levels.len() > MAX_CONNECTIONS
     {
         return Err("store_invalid".into());
     }
@@ -564,6 +577,9 @@ fn hydrate_from_consents(home: &Path, file: &mut ConnectionsFile) -> Result<(), 
                 conn.model = Some(lm.model.clone());
                 conn.context_tokens = lm.context_tokens;
                 conn.cloud_backed = lm.cloud_backed;
+            }
+            if let Some(lv) = meta.levels.iter().find(|l| l.id == conn.id) {
+                conn.level = lv.level;
             }
         }
     }
@@ -819,6 +835,7 @@ fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Res
         consents: Vec::new(),
         untested_ids: Vec::new(),
         local_meta: Vec::new(),
+        levels: Vec::new(),
     });
     let had = meta.untested_ids.iter().any(|x| x == id);
     if untested && !had {
@@ -831,12 +848,37 @@ fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Res
     Ok(())
 }
 
+fn set_level_in_consents_locked(home: &Path, id: &str, level: ModelLevel) -> Result<(), String> {
+    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
+        version: CONSENTS_VERSION,
+        consents: Vec::new(),
+        untested_ids: Vec::new(),
+        local_meta: Vec::new(),
+        levels: Vec::new(),
+    });
+    if level == ModelLevel::Recommended {
+        let before = meta.levels.len();
+        meta.levels.retain(|l| l.id != id);
+        if meta.levels.len() != before {
+            write_consents_store(home, &meta)?;
+        }
+        return Ok(());
+    }
+    if let Some(pos) = meta.levels.iter().position(|l| l.id == id) {
+        meta.levels[pos].level = level;
+    } else {
+        meta.levels.push(ConnectionLevelMeta { id: id.to_owned(), level });
+    }
+    write_consents_store(home, &meta)
+}
+
 fn upsert_local_meta_locked(home: &Path, entry: LocalConnectionMeta) -> Result<(), String> {
     let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
         version: CONSENTS_VERSION,
         consents: Vec::new(),
         untested_ids: Vec::new(),
         local_meta: Vec::new(),
+        levels: Vec::new(),
     });
     meta.untested_ids.retain(|x| x != &entry.id);
     if let Some(pos) = meta.local_meta.iter().position(|m| m.id == entry.id) {
@@ -851,9 +893,14 @@ fn remove_local_meta_locked(home: &Path, id: &str) {
     if let Ok(Some(mut meta)) = read_consents_store(home) {
         let before_u = meta.untested_ids.len();
         let before_l = meta.local_meta.len();
+        let before_lv = meta.levels.len();
         meta.untested_ids.retain(|x| x != id);
         meta.local_meta.retain(|m| m.id != id);
-        if meta.untested_ids.len() != before_u || meta.local_meta.len() != before_l {
+        meta.levels.retain(|l| l.id != id);
+        if meta.untested_ids.len() != before_u
+            || meta.local_meta.len() != before_l
+            || meta.levels.len() != before_lv
+        {
             let _ = write_consents_store(home, &meta);
         }
     }
@@ -1070,6 +1117,7 @@ pub fn update_connection_limit(
 }
 
 /// Updates the tier level (`save_money`, `recommended`, `strongest`) on an existing connection (item 398).
+/// Stored in companion `~/.manut/ai-consents.json` so `~/.manut/ai-connections.json` stays strictly v1-compatible.
 pub fn update_connection_level(
     home: &Path,
     catalog: &Catalog,
@@ -1078,15 +1126,15 @@ pub fn update_connection_level(
     level: ModelLevel,
 ) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let file = load_or_upgrade_locked(home, catalog, keys)?;
     let idx = file
         .connections
         .iter()
         .position(|c| c.id == id_or_provider)
         .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
         .ok_or_else(|| "none".to_string())?;
-    file.connections[idx].level = level;
-    write_store(home, &file)
+    let conn_id = file.connections[idx].id.clone();
+    set_level_in_consents_locked(home, &conn_id, level)
 }
 
 /// Persists the latest try-out smoke-test summary on an existing connection (item 398).
@@ -1155,6 +1203,7 @@ pub fn record_consent(
         consents: Vec::new(),
         untested_ids: Vec::new(),
         local_meta: Vec::new(),
+        levels: Vec::new(),
     });
     let entry = CompanyConsent {
         provider: provider.to_owned(),
