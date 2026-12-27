@@ -4190,6 +4190,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         photo_read_grant::photo_read_grant_revoke,
         disputes::dispute_sync_roles,
         disputes::dispute_list,
+        disputes::dispute_get,
         disputes::dispute_save,
         disputes::dispute_mark_reminded,
         disputes::dispute_delete,

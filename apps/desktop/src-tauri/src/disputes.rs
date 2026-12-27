@@ -30,6 +30,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const CASE_VERSION: u32 = 1;
 /// Hard cap on cases stored per workspace so directory scans stay bounded.
 pub const MAX_CASES_PER_WORKSPACE: usize = 500;
+/// Hard cap on total directory entries inspected in a single scan of `<workspace>/disputes` (including hidden and
+/// skipped entries) so listing and creation never perform unbounded work under `io_lock()`.
+pub const MAX_SCAN_ENTRIES: usize = 1000;
 /// Maximum byte size accepted for a single `case.json` file (256 KiB).
 pub const MAX_CASE_BYTES: u64 = 256 * 1024;
 /// Maximum UTF-8 byte length of a workspace identifier.
@@ -184,9 +187,12 @@ pub struct DamagedCase {
 pub struct DisputeListResult {
     pub cases: Vec<DisputeCase>,
     pub damaged: Vec<DamagedCase>,
-    /// True when the disputes folder holds more than `MAX_CASES_PER_WORKSPACE` entries and extra entries were omitted.
+    /// True when the disputes folder holds more than `MAX_CASES_PER_WORKSPACE` entries or hit `MAX_SCAN_ENTRIES`.
     #[serde(default)]
     pub truncated: bool,
+    /// True when directory scanning stopped early after inspecting `MAX_SCAN_ENTRIES` entries.
+    #[serde(default)]
+    pub scan_limited: bool,
 }
 
 /// Request to list cases for one workspace.
@@ -195,6 +201,15 @@ pub struct DisputeListResult {
 pub struct ListRequest {
     pub workspace: String,
     pub role: String,
+}
+
+/// Request to read a single case by validated workspace and case id (used for targeted reminder freshness checks).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetRequest {
+    pub workspace: String,
+    pub role: String,
+    pub case_id: String,
 }
 
 /// Request to create or update one case.
@@ -235,6 +250,7 @@ pub struct WorkspaceRoleEntry {
 }
 
 /// Request to synchronize known workspace roles (or clear them on sign-out).
+/// `seq` must be strictly increasing across calls so an older async sync arriving late can never reopen a revoked gate.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncRolesRequest {
@@ -242,13 +258,28 @@ pub struct SyncRolesRequest {
     pub entries: Vec<WorkspaceRoleEntry>,
     #[serde(default)]
     pub clear: bool,
+    pub seq: u64,
 }
 
-/// In-shell gate recording every known workspace's role. Fail-closed: any workspace not explicitly synchronized as
-/// `"owner"` (including helper workspaces and unknown workspaces after sign-out) is refused with `"owner_only"`.
+#[derive(Default)]
+struct RoleGateState {
+    last_seq: u64,
+    roles: HashMap<String, String>,
+}
+
+/// In-shell gate recording every known workspace's role and the highest accepted sync sequence number.
+/// Fail-closed: any workspace not explicitly synchronized as `"owner"` (including helper workspaces and unknown
+/// workspaces after sign-out) is refused with `"owner_only"`.
+///
+/// Lock order invariant (strictly acyclic across `disputes.rs` and `dispute_evidence.rs`):
+///   `io_lock()` -> `WorkspaceRoleGate::state`.
+/// No code path ever acquires `io_lock()` while holding `WorkspaceRoleGate::state`.
+/// `sync` applies and releases `state` first, then acquires and releases `io_lock()` as a drain barrier (holding no
+/// other lock) so that once a revoke returns, no earlier call can still read or write files and every queued call
+/// waiting on `io_lock()` observes the revocation when it re-checks `check_owner` under `io_lock()`.
 #[derive(Default)]
 pub struct WorkspaceRoleGate {
-    roles: Mutex<HashMap<String, String>>,
+    state: Mutex<RoleGateState>,
 }
 
 impl WorkspaceRoleGate {
@@ -257,7 +288,7 @@ impl WorkspaceRoleGate {
     }
 
     pub fn sync(&self, req: SyncRolesRequest) -> Result<(), &'static str> {
-        if req.entries.len() > MAX_TRACKED_WORKSPACES {
+        if req.seq == 0 || req.entries.len() > MAX_TRACKED_WORKSPACES {
             return Err("bad_input");
         }
         // Validate every entry BEFORE touching the stored map so a malformed call never wipes valid roles.
@@ -269,16 +300,27 @@ impl WorkspaceRoleGate {
             }
             validated.push((ws, entry.role));
         }
-        let mut guard = self.roles.lock().unwrap_or_else(|e| e.into_inner());
-        if req.clear {
-            guard.clear();
-        }
-        for (ws, role) in validated {
-            if guard.len() >= MAX_TRACKED_WORKSPACES && !guard.contains_key(&ws) {
-                continue;
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if req.seq <= guard.last_seq {
+                return Err("stale_sync");
             }
-            guard.insert(ws, role);
+            guard.last_seq = req.seq;
+            if req.clear {
+                guard.roles.clear();
+            }
+            for (ws, role) in validated {
+                if guard.roles.len() >= MAX_TRACKED_WORKSPACES && !guard.roles.contains_key(&ws) {
+                    continue;
+                }
+                guard.roles.insert(ws, role);
+            }
         }
+        #[cfg(test)]
+        fire_test_hook_after_role_sync();
+        // Drain barrier: wait for any in-flight filesystem operation that checked ownership before the role update to
+        // finish and release `io_lock()`, guaranteeing no earlier call can still read or write once `sync` returns.
+        let _drain = io_lock().lock().unwrap_or_else(|e| e.into_inner());
         Ok(())
     }
 
@@ -287,8 +329,8 @@ impl WorkspaceRoleGate {
             return Err("owner_only");
         }
         let ws = validate_workspace(workspace)?;
-        let guard = self.roles.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.get(&ws).map(String::as_str) != Some("owner") {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.roles.get(&ws).map(String::as_str) != Some("owner") {
             return Err("owner_only");
         }
         Ok(())
@@ -302,9 +344,41 @@ fn global_role_gate() -> &'static WorkspaceRoleGate {
 
 /// Process-wide lock serializing every dispute filesystem read/write/delete so overlapping reminder marks, saves, and
 /// deletes can never overwrite each other or resurrect a deleted case (mirrors `shop_cache.rs`).
+///
+/// Lock order invariant: always acquire `io_lock()` before `WorkspaceRoleGate::state`, never the reverse.
 pub(crate) fn io_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_BEFORE_IO_LOCK: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::RefCell::new(None) };
+    static TEST_AFTER_ROLE_SYNC: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn fire_test_hook_before_io_lock() {
+    TEST_BEFORE_IO_LOCK.with(|slot| {
+        if let Some(tx) = slot.borrow_mut().take() {
+            let _ = tx.send(());
+        }
+    });
+}
+
+#[cfg(test)]
+fn fire_test_hook_after_role_sync() {
+    TEST_AFTER_ROLE_SYNC.with(|slot| {
+        if let Some(tx) = slot.borrow_mut().take() {
+            let _ = tx.send(());
+        }
+    });
+}
+
+pub(crate) fn acquire_io_lock() -> std::sync::MutexGuard<'static, ()> {
+    #[cfg(test)]
+    fire_test_hook_before_io_lock();
+    io_lock().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(unix)]
@@ -876,7 +950,9 @@ pub fn list_cases_in(
     req: ListRequest,
 ) -> Result<DisputeListResult, &'static str> {
     gate.check_owner(&req.workspace, &req.role)?;
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
+    // Re-check ownership under `io_lock()` right before touching files so a queued call cannot run after revoke.
+    gate.check_owner(&req.workspace, &req.role)?;
     let chain = check_chain_no_links(home, &req.workspace, &[])?;
     let root = &chain[3];
     if !root.exists() {
@@ -884,6 +960,7 @@ pub fn list_cases_in(
             cases: Vec::new(),
             damaged: Vec::new(),
             truncated: false,
+            scan_limited: false,
         });
     }
     for dir in &chain[1..] {
@@ -896,8 +973,15 @@ pub fn list_cases_in(
     if !meta.is_dir() {
         return Err("io_failed");
     }
+    let mut inspected: usize = 0;
+    let mut scan_limited = false;
     let mut names: Vec<String> = Vec::new();
     for entry in fs::read_dir(root).map_err(|_| "io_failed")? {
+        if inspected >= MAX_SCAN_ENTRIES {
+            scan_limited = true;
+            break;
+        }
+        inspected += 1;
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -906,7 +990,7 @@ pub fn list_cases_in(
         names.push(name);
     }
     names.sort();
-    let truncated = names.len() > MAX_CASES_PER_WORKSPACE;
+    let truncated = scan_limited || names.len() > MAX_CASES_PER_WORKSPACE;
 
     let mut cases = Vec::new();
     let mut damaged = Vec::new();
@@ -976,7 +1060,43 @@ pub fn list_cases_in(
         cases,
         damaged,
         truncated,
+        scan_limited,
     })
+}
+
+/// Read one dispute case by validated workspace and case id without scanning the whole workspace folder.
+/// Returns `Ok(None)` when the case folder or `case.json` does not exist; refuses symlinks and reports damaged files.
+pub fn get_case_in(
+    home: &Path,
+    gate: &WorkspaceRoleGate,
+    req: GetRequest,
+) -> Result<Option<DisputeCase>, &'static str> {
+    gate.check_owner(&req.workspace, &req.role)?;
+    validate_case_id(&req.case_id)?;
+    let _io = acquire_io_lock();
+    gate.check_owner(&req.workspace, &req.role)?;
+    let root = disputes_root(home, &req.workspace)?;
+    let case_dir = root.join(&req.case_id);
+    check_chain_no_links(home, &req.workspace, &[&case_dir])?;
+    let meta = match fs::symlink_metadata(&case_dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("io_failed"),
+    };
+    if meta.file_type().is_symlink() {
+        return Err("symlink_refused");
+    }
+    if !meta.is_dir() {
+        return Err("damaged_case");
+    }
+    match read_case_file(&case_dir.join("case.json")) {
+        Ok(c) if c.id == req.case_id => Ok(Some(c)),
+        Ok(_) => Err("damaged_case"),
+        Err("missing_case_file") => Ok(None),
+        Err("symlink_refused") => Err("symlink_refused"),
+        Err("not_owner") => Err("not_owner"),
+        Err(_) => Err("damaged_case"),
+    }
 }
 
 /// Create or update one dispute case in `workspace` under `home`.
@@ -1018,7 +1138,9 @@ pub fn save_case_in(
     let manual_deadline = clean_optional_ts(&input.manual_deadline)?;
     let now = now_iso_utc();
 
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
+    // Re-check ownership under `io_lock()` right before touching files so a queued save cannot run after revoke.
+    gate.check_owner(&req.workspace, &req.role)?;
     let root = ensure_disputes_root(home, &req.workspace)?;
 
     let (case_id, existing) = match input.id {
@@ -1037,14 +1159,23 @@ pub fn save_case_in(
             }
         }
         _ => {
-            // Enforce case cap before creating a new case folder.
-            let count = fs::read_dir(&root)
-                .map_err(|_| "io_failed")?
-                .flatten()
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .count();
-            if count >= MAX_CASES_PER_WORKSPACE {
-                return Err("too_many_cases");
+            // Enforce both total entry scan cap and visible case cap while iterating so a crowded folder never does
+            // unbounded work under `io_lock()`.
+            let mut inspected: usize = 0;
+            let mut visible: usize = 0;
+            for entry in fs::read_dir(&root).map_err(|_| "io_failed")? {
+                if inspected >= MAX_SCAN_ENTRIES {
+                    return Err("too_many_entries");
+                }
+                inspected += 1;
+                let Ok(entry) = entry else { continue };
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                visible += 1;
+                if visible >= MAX_CASES_PER_WORKSPACE {
+                    return Err("too_many_cases");
+                }
             }
             (generate_case_id(), None)
         }
@@ -1117,7 +1248,9 @@ pub fn mark_reminded_in(
             return Err("bad_input");
         }
     }
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
+    // Re-check ownership under `io_lock()` right before reading or writing the case file.
+    gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
     let chain = check_chain_no_links(home, &req.workspace, &[&case_dir])?;
@@ -1166,7 +1299,9 @@ pub fn delete_case_in(
 ) -> Result<(), &'static str> {
     gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
+    // Re-check ownership under `io_lock()` right before touching files so a queued delete cannot run after revoke.
+    gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
     check_chain_no_links(home, &req.workspace, &[&case_dir])?;
@@ -1193,7 +1328,9 @@ pub async fn dispute_sync_roles(
     req: SyncRolesRequest,
 ) -> Result<(), String> {
     crate::main_window_only(webview.label())?;
-    global_role_gate().sync(req).map_err(String::from)
+    tauri::async_runtime::spawn_blocking(move || global_role_gate().sync(req).map_err(String::from))
+        .await
+        .map_err(|_| "io_failed".to_string())?
 }
 
 #[tauri::command]
@@ -1205,6 +1342,20 @@ pub async fn dispute_list(
     let home = crate::user_home()?;
     tauri::async_runtime::spawn_blocking(move || {
         list_cases_in(&home, global_role_gate(), req).map_err(String::from)
+    })
+    .await
+    .map_err(|_| "io_failed".to_string())?
+}
+
+#[tauri::command]
+pub async fn dispute_get(
+    webview: tauri::Webview,
+    req: GetRequest,
+) -> Result<Option<DisputeCase>, String> {
+    crate::main_window_only(webview.label())?;
+    let home = crate::user_home()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        get_case_in(&home, global_role_gate(), req).map_err(String::from)
     })
     .await
     .map_err(|_| "io_failed".to_string())?
@@ -1302,6 +1453,7 @@ mod tests {
                 })
                 .collect(),
             clear: true,
+            seq: 1,
         })
         .unwrap();
         gate
@@ -1581,10 +1733,11 @@ mod tests {
                 },
             ],
             clear: true,
+            seq: 1,
         })
         .unwrap();
 
-        // A failed sync (invalid role or bad workspace) must NOT wipe existing valid roles.
+        // A failed sync (invalid role or seq == 0) must NOT wipe existing valid roles or advance last_seq.
         assert_eq!(
             gate.sync(SyncRolesRequest {
                 entries: vec![WorkspaceRoleEntry {
@@ -1592,6 +1745,15 @@ mod tests {
                     role: "admin".into(),
                 }],
                 clear: true,
+                seq: 2,
+            }),
+            Err("bad_input")
+        );
+        assert_eq!(
+            gate.sync(SyncRolesRequest {
+                entries: vec![],
+                clear: true,
+                seq: 0,
             }),
             Err("bad_input")
         );
@@ -1622,12 +1784,38 @@ mod tests {
             Err("owner_only")
         );
 
-        // Sign-out clear revokes previously owned workspaces immediately.
+        // Sign-out clear with seq 2 revokes previously owned workspaces immediately.
         gate.sync(SyncRolesRequest {
             entries: vec![],
             clear: true,
+            seq: 2,
         })
         .unwrap();
+        assert_eq!(gate.check_owner("shop-o", "owner"), Err("owner_only"));
+
+        // A late older owner sync (seq 1 <= last_seq 2) is refused with stale_sync and cannot reopen the gate.
+        assert_eq!(
+            gate.sync(SyncRolesRequest {
+                entries: vec![WorkspaceRoleEntry {
+                    workspace: "shop-o".into(),
+                    role: "owner".into(),
+                }],
+                clear: true,
+                seq: 1,
+            }),
+            Err("stale_sync")
+        );
+        assert_eq!(
+            gate.sync(SyncRolesRequest {
+                entries: vec![WorkspaceRoleEntry {
+                    workspace: "shop-o".into(),
+                    role: "owner".into(),
+                }],
+                clear: true,
+                seq: 2,
+            }),
+            Err("stale_sync")
+        );
         assert_eq!(gate.check_owner("shop-o", "owner"), Err("owner_only"));
         let _ = fs::remove_dir_all(&home);
     }
@@ -1994,7 +2182,211 @@ mod tests {
         )
         .unwrap();
         assert!(listed.truncated);
+        assert!(!listed.scan_limited);
         assert_eq!(listed.damaged.len(), MAX_CASES_PER_WORKSPACE);
+
+        // Exceeding MAX_SCAN_ENTRIES with hidden/stray entries triggers `scan_limited: true` on list and refuses
+        // creating new cases with `too_many_entries` without scanning unboundedly.
+        let home_scan = scratch_home("scan-cap");
+        let root_scan = ensure_disputes_root(&home_scan, "local").unwrap();
+        for i in 0..=MAX_SCAN_ENTRIES {
+            fs::write(root_scan.join(format!(".stray-{i}")), b"x").unwrap();
+        }
+        let scanned = list_cases_in(
+            &home_scan,
+            &gate,
+            ListRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert!(scanned.scan_limited);
+        assert!(scanned.truncated);
+        assert_eq!(
+            save_case_in(
+                &home_scan,
+                &gate,
+                SaveRequest {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                    item: sample_input("ORD-OVER-SCAN"),
+                },
+            ),
+            Err("too_many_entries")
+        );
+        let _ = fs::remove_dir_all(&home_scan);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn get_case_reads_single_case_and_refuses_unknown_fields_and_missing_returns_none() {
+        let home = scratch_home("get-one");
+        let gate = owner_gate(&["local"]);
+        assert!(serde_json::from_str::<GetRequest>(
+            r#"{"workspace":"local","role":"owner","caseId":"dc-1","path":"/tmp"}"#
+        )
+        .is_err());
+
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                item: sample_input("ORD-ONE"),
+            },
+        )
+        .unwrap();
+        let fetched = get_case_in(
+            &home,
+            &gate,
+            GetRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: saved.id.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(fetched, Some(saved));
+        let missing = get_case_in(
+            &home,
+            &gate,
+            GetRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: "dc-does-not-exist".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(missing, None);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn queued_ops_see_revocation_under_io_lock_and_leave_files_unchanged() {
+        use std::sync::{mpsc, Arc};
+
+        let home = scratch_home("revoke-queued");
+        let gate = Arc::new(owner_gate(&["local"]));
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                item: sample_input("ORD-LOCK-ORIG"),
+            },
+        )
+        .unwrap();
+        let case_file = disputes_root(&home, "local").unwrap().join(&saved.id).join("case.json");
+        let orig_bytes = fs::read(&case_file).unwrap();
+
+        let mut seq = 1u64;
+        for op_name in ["list", "get", "save", "mark", "delete"] {
+            seq += 1;
+            gate.sync(SyncRolesRequest {
+                entries: vec![WorkspaceRoleEntry {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                }],
+                clear: true,
+                seq,
+            })
+            .unwrap();
+
+            // Hold io_lock() so the queued operation passes its pre-check and blocks waiting for io_lock().
+            let hold = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let (before_tx, before_rx) = mpsc::channel();
+            let h_op = home.clone();
+            let g_op = gate.clone();
+            let cid = saved.id.clone();
+            let op_thread = std::thread::spawn(move || {
+                TEST_BEFORE_IO_LOCK.with(|slot| *slot.borrow_mut() = Some(before_tx));
+                match op_name {
+                    "list" => list_cases_in(
+                        &h_op,
+                        &g_op,
+                        ListRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                        },
+                    )
+                    .map(|_| ()),
+                    "get" => get_case_in(
+                        &h_op,
+                        &g_op,
+                        GetRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                        },
+                    )
+                    .map(|_| ()),
+                    "save" => {
+                        let mut upd = sample_input("ORD-SHOULD-NOT-SAVE");
+                        upd.id = Some(cid);
+                        save_case_in(
+                            &h_op,
+                            &g_op,
+                            SaveRequest {
+                                workspace: "local".into(),
+                                role: "owner".into(),
+                                item: upd,
+                            },
+                        )
+                        .map(|_| ())
+                    }
+                    "mark" => mark_reminded_in(
+                        &h_op,
+                        &g_op,
+                        MarkRemindedRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                            deadline_iso: "2026-12-28T07:30:00Z".into(),
+                            buckets: vec!["now".into()],
+                        },
+                    )
+                    .map(|_| ()),
+                    "delete" => delete_case_in(
+                        &h_op,
+                        &g_op,
+                        DeleteRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                        },
+                    ),
+                    _ => unreachable!(),
+                }
+            });
+
+            // Wait deterministically until the queued op has passed its pre-check and is about to block on io_lock().
+            before_rx.recv().unwrap();
+
+            // Revoke ownership concurrently: role state clears immediately while sync waits on the io_lock() barrier.
+            seq += 1;
+            let revoke_seq = seq;
+            let (revoked_tx, revoked_rx) = mpsc::channel();
+            let g_rev = gate.clone();
+            let rev_thread = std::thread::spawn(move || {
+                TEST_AFTER_ROLE_SYNC.with(|slot| *slot.borrow_mut() = Some(revoked_tx));
+                g_rev.sync(SyncRolesRequest {
+                    entries: vec![],
+                    clear: true,
+                    seq: revoke_seq,
+                })
+            });
+            revoked_rx.recv().unwrap();
+            assert_eq!(gate.check_owner("local", "owner"), Err("owner_only"));
+
+            // Release io_lock(): queued op must wake up, re-check under lock, return owner_only, and change nothing.
+            drop(hold);
+            assert_eq!(op_thread.join().unwrap(), Err("owner_only"), "queued {op_name} must fail after revoke");
+            assert_eq!(rev_thread.join().unwrap(), Ok(()));
+            assert_eq!(fs::read(&case_file).unwrap(), orig_bytes, "queued {op_name} must not modify files");
+        }
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -2004,6 +2396,7 @@ mod tests {
         for command in [
             "pub async fn dispute_sync_roles(",
             "pub async fn dispute_list(",
+            "pub async fn dispute_get(",
             "pub async fn dispute_save(",
             "pub async fn dispute_mark_reminded(",
             "pub async fn dispute_delete(",

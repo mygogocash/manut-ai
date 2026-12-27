@@ -73,6 +73,11 @@ describe("deadline rules table (all rows)", () => {
     }
     // Only Shopee other-carrier is a third-party seller service source.
     expect(DEADLINE_RULES.filter((r) => r.thirdParty).map((r) => r.id)).toEqual(["shopee_return_other_carrier"]);
+    // All three Lazada rows were verified in a rendered browser on 27 Dec 2026.
+    for (const r of DEADLINE_RULES.filter((row) => row.marketplace === "lazada")) {
+      expect(r.checkedDate).toBe("2026-12-27");
+      expect(r.rechecked).toBe(true);
+    }
     expect(MARKETPLACE_NAME).toEqual({
       shopee: "Shopee",
       lazada: "Lazada",

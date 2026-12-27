@@ -385,10 +385,12 @@ async function actionType(n: Plugin, actions: ShownAction[]): Promise<string | u
 /** macOS names its sounds; the other systems have their own default, which a notification with a sound just gets. */
 const SOUND = "Ping";
 
-async function toSystem(shown: Shown, handlers: Handlers): Promise<void> {
+async function toSystem(shown: Shown, handlers: Handlers, stillValid?: () => boolean | Promise<boolean>): Promise<boolean> {
   const n = await loadPlugin();
   // If the plugin cannot listen or register, the notification still shows, with no buttons: a click is Look first
   const buttons = (await listen(n)) ? await actionType(n, shown.actions).catch(() => undefined) : undefined;
+  // Re-check caller validity right before OS display after async plugin/listener setup.
+  if (stillValid && !(await stillValid())) return false;
   lastId = (lastId % 0x7fffffff) + 1;
   const id = lastId;
   delivered.set(id, { shown, handlers, answered: false });
@@ -400,6 +402,7 @@ async function toSystem(shown: Shown, handlers: Handlers): Promise<void> {
     ...(shown.sound && isMacPlatform() ? { sound: SOUND } : {}),
     ...(buttons ? { actionTypeId: buttons } : {}),
   });
+  return true;
 }
 
 // ---- showing ---------------------------------------------------------------------------------------------------------------
@@ -413,8 +416,16 @@ let lastWaitedShownAt: number | undefined;
 const notified = new Set<string>();
 
 /** The one way anything is shown outside the window: notify-rules rules on it (quiet hours, hidden details, sound and
- *  buttons), then it goes to the system. True when it was shown. Never throws: notifications are best effort. */
-export async function showOutside(src: Outside, handlers: Handlers = {}, tag = "", focusOpen = false, waiting = 1): Promise<boolean> {
+ *  buttons), then it goes to the system. Optional `stillValid` is checked after async permission/plugin waits right
+ *  before OS display so stale or signed-out notifications never appear. True when it was shown. Never throws. */
+export async function showOutside(
+  src: Outside,
+  handlers: Handlers = {},
+  tag = "",
+  focusOpen = false,
+  waiting = 1,
+  stillValid?: () => boolean | Promise<boolean>,
+): Promise<boolean> {
   const settings = outsideSettings();
   const context: PresentContext = { hideDetails: settings.hideDetails, quiet: settings.quiet, now: Date.now(), waiting, lastWaitedShownAt };
   const shown = presentOutside(src, context);
@@ -425,9 +436,10 @@ export async function showOutside(src: Outside, handlers: Handlers = {}, tag = "
     noteNotifyWanted();
     return false;
   }
+  if (stillValid && !(await stillValid())) return false;
   try {
     if (isTauri()) {
-      await toSystem(shown, handlers);
+      if (!(await toSystem(shown, handlers, stillValid))) return false;
       if (focusOpen && handlers.open && !windowWatched()) armFocusOpen(handlers.open);
     } else {
       const n = new Notification(shown.title, { body: shown.body, tag });

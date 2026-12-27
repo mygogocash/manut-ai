@@ -8,7 +8,7 @@
 // page storage, and never overwrites a damaged case file.
 import { Banner, Button, Tag } from "@manut/ui-kit";
 import { plainBaht } from "@manut/format";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
 import { runtimeKind, startedRuntime } from "../runtime";
@@ -30,7 +30,17 @@ import {
   type DisputeUrgency,
   type EffectiveDeadline,
 } from "./deadlines";
-import { getDisputesHost, resolveDisputeScope, syncDisputeRoles, type DisputesHost } from "./host";
+import {
+  disputeSessionEpoch,
+  disputeSessionPhase,
+  getDisputesHost,
+  isDisputeSessionShut,
+  observeDisputeShops,
+  onDisputeSessionChange,
+  resolveDisputeScope,
+  syncDisputeRoles,
+  type DisputesHost,
+} from "./host";
 import {
   consumeNotificationCaseSelection,
   formatDurationText,
@@ -57,8 +67,8 @@ export type DisputesLoadState =
   | { kind: "signed_out" }
   | { kind: "owner_only" }
   | { kind: "loading" }
-  | { kind: "failed"; code: string }
-  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean };
+  | { kind: "failed"; code: string; roleSync?: boolean }
+  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean; scanLimited?: boolean };
 
 export interface DisputeFormDraft {
   id?: string;
@@ -235,6 +245,17 @@ function urgencyText(u: DisputeUrgency, c: DisputeCase, eff: EffectiveDeadline, 
   const diff = eff.deadlineMs - nowMs;
   if (diff <= 0) return t("dispute.status.past_due", { time: formatDurationText(Math.abs(diff)) });
   return t(`dispute.status.${u}` as Key, { time: formatDurationText(diff) });
+}
+
+/** Localized source caption for an effective deadline; distinguishes verified vs not-checked-again rules. */
+export function deadlineSourceText(eff: EffectiveDeadline): string {
+  if (eff.kind === "known" && eff.source === "manual") {
+    return t("dispute.deadline.manualSource");
+  }
+  if (!eff.rule.rechecked) {
+    return t("dispute.deadline.ruleUnverifiedSource", { checked: eff.rule.checkedDate, url: eff.rule.sourceUrl });
+  }
+  return t("dispute.deadline.ruleSource", { checked: eff.rule.checkedDate, url: eff.rule.sourceUrl });
 }
 
 function DeleteConfirmDialog({
@@ -728,9 +749,7 @@ function DisputeDetail({
               : t("dispute.deadline.unknownValue")}
         </span>
         <p className="dispute-source" data-testid="dispute-deadline-source">
-          {eff.kind === "known" && eff.source === "manual"
-            ? t("dispute.deadline.manualSource")
-            : t("dispute.deadline.ruleSource", { checked: eff.rule.checkedDate, url: eff.rule.sourceUrl })}
+          {deadlineSourceText(eff)}
         </p>
         {eff.rule.thirdParty && (eff.kind === "unknown" || eff.source === "rule") && (
           <p className="dispute-warn" data-testid="dispute-third-party-note">
@@ -921,7 +940,7 @@ export function DisputesView(p: DisputesViewProps) {
         <button
           type="button"
           className="btn dark"
-          disabled={p.busy || p.state.kind === "loading" || p.editing !== null}
+          disabled={p.busy || p.state.kind !== "ready" || p.editing !== null}
           onClick={p.onStartNew}
           data-testid="dispute-new"
         >
@@ -961,13 +980,13 @@ export function DisputesView(p: DisputesViewProps) {
             </Button>
           }
         >
-          {t("dispute.readFailed", { code: p.state.code })}
+          {p.state.roleSync ? t("dispute.err.roleSyncFailed") : t("dispute.readFailed", { code: p.state.code })}
         </Banner>
       )}
 
-      {p.state.kind === "ready" && p.state.truncated && (
-        <Banner tone="warn" testId="dispute-truncated-banner">
-          {t("dispute.truncatedBanner")}
+      {p.state.kind === "ready" && (p.state.scanLimited || p.state.truncated) && (
+        <Banner tone="warn" testId={p.state.scanLimited ? "dispute-scan-limited-banner" : "dispute-truncated-banner"}>
+          {p.state.scanLimited ? t("dispute.scanLimitedBanner") : t("dispute.truncatedBanner")}
         </Banner>
       )}
 
@@ -1112,12 +1131,15 @@ export interface DisputesSectionProps {
 export function DisputesSection({ host: providedHost, renderCaseExtra }: DisputesSectionProps = {}) {
   const host = providedHost ?? getDisputesHost();
   const storeState = useStore();
+  const sessionPhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
   const connected = runtimeKind(startedRuntime()) === "http";
   const scope = resolveDisputeScope(storeState.shops, connected);
 
-  const [loadState, setLoadState] = useState<DisputesLoadState>(() =>
-    scope.pending || scope.owner ? { kind: "loading" } : { kind: "owner_only" },
-  );
+  const [loadState, setLoadState] = useState<DisputesLoadState>(() => {
+    if (sessionPhase === "shut") return { kind: "signed_out" };
+    if (sessionPhase === "awaiting_shops") return { kind: "loading" };
+    return scope.pending || scope.owner ? { kind: "loading" } : { kind: "owner_only" };
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DisputeFormDraft | null>(null);
   const [pendingOpen, setPendingOpen] = useState<PendingCaseOpen | null>(null);
@@ -1125,6 +1147,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DeleteConfirmTarget | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -1155,7 +1178,18 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     return () => clearInterval(id);
   }, []);
 
+  // Once a fresh sign-in is waiting for new workspace roles, advance back to active when the store delivers them.
+  useEffect(() => {
+    if (sessionPhase === "awaiting_shops") {
+      observeDisputeShops(storeState.shops);
+    }
+  }, [sessionPhase, storeState.shops]);
+
   const load = useCallback(async () => {
+    if (isDisputeSessionShut()) {
+      setLoadState(disputeSessionPhase() === "awaiting_shops" ? { kind: "loading" } : { kind: "signed_out" });
+      return;
+    }
     const cur = scopeRef.current;
     if (cur.pending) {
       setLoadState({ kind: "loading" });
@@ -1166,14 +1200,43 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       return;
     }
     const scopeAtStart = scopeGen.current;
+    const epochAtStart = disputeSessionEpoch();
     const gen = ++loadGen.current;
     const ws = cur.workspace;
+    const stale = () =>
+      gen !== loadGen.current ||
+      scopeAtStart !== scopeGen.current ||
+      epochAtStart !== disputeSessionEpoch() ||
+      isDisputeSessionShut() ||
+      scopeRef.current.workspace !== ws ||
+      !scopeRef.current.owner;
+
     try {
       await syncDisputeRoles(host, shopsRef.current, connected);
-      if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+    } catch {
+      if (stale()) return;
+      setLoadState((prev) => {
+        if (prev.kind === "ready") {
+          setReadError(t("dispute.err.roleSyncFailed"));
+          return prev;
+        }
+        return { kind: "failed", code: "role_sync_failed", roleSync: true };
+      });
+      return;
+    }
+
+    if (stale()) return;
+    try {
       const res = await host.list(ws, "owner");
-      if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
-      setLoadState({ kind: "ready", cases: res.cases, damaged: res.damaged, truncated: res.truncated });
+      if (stale()) return;
+      setReadError(null);
+      setLoadState({
+        kind: "ready",
+        cases: res.cases,
+        damaged: res.damaged,
+        truncated: res.truncated,
+        scanLimited: res.scanLimited,
+      });
       setNowMs(Date.now());
       const fromNotif = consumeNotificationCaseSelection(ws);
       if (fromNotif) {
@@ -1189,17 +1252,18 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       }
       setSelectedId((prev) => (prev && res.cases.some((c) => c.id === prev) ? prev : null));
     } catch (e) {
-      if (gen !== loadGen.current || scopeAtStart !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       if (code === "owner_only") {
+        setReadError(null);
         setLoadState({ kind: "owner_only" });
         return;
       }
       // Never overwrite an already-loaded good list with an empty one on refresh error.
-      // Only show the inline error line when keeping a prior ready list; initial load failures use the dedicated Banner.
+      // Only show the inline read error when keeping a prior ready list; initial load failures use the Banner.
       setLoadState((prev) => {
         if (prev.kind === "ready") {
-          setError(t("dispute.readFailed", { code }));
+          setReadError(t("dispute.readFailed", { code }));
           return prev;
         }
         return { kind: "failed", code };
@@ -1207,10 +1271,12 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     }
   }, [host, connected]);
 
-  // Keep the shell's workspace role gate in sync and reload whenever workspace, ownership, or shops list changes.
+  // Keep the shell's workspace role gate in sync whenever the active session's shops change (never while shut).
   useEffect(() => {
-    void syncDisputeRoles(host, storeState.shops, connected);
-  }, [host, storeState.shops, connected]);
+    if (sessionPhase !== "active" || scope.pending) return;
+    // Ensures non-owner downgrades and other-workspace role changes reach the shell; failures stay uncached in host.ts.
+    void syncDisputeRoles(host, storeState.shops, connected).catch(() => undefined);
+  }, [host, storeState.shops, connected, sessionPhase, scope.pending]);
 
   useEffect(() => {
     scopeGen.current += 1;
@@ -1222,8 +1288,13 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     setConfirmDelete(null);
     setNotice(null);
     setError(null);
+    setReadError(null);
     setBusy(false);
-    if (scope.pending) {
+    if (sessionPhase === "shut") {
+      setLoadState({ kind: "signed_out" });
+      return;
+    }
+    if (sessionPhase === "awaiting_shops" || scope.pending) {
       setLoadState({ kind: "loading" });
       return;
     }
@@ -1233,11 +1304,12 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
     }
     setLoadState({ kind: "loading" });
     void load();
-  }, [scope.workspace, scope.owner, scope.pending, load]);
+  }, [sessionPhase, scope.workspace, scope.owner, scope.pending, load]);
 
   // React to notification clicks, reminder data updates, and deliberate sign-out.
   useEffect(() => {
     const offSelect = onDisputeSelectionRequest(() => {
+      if (isDisputeSessionShut()) return;
       const ws = scopeRef.current.workspace;
       if (!scopeRef.current.owner || scopeRef.current.pending) return;
       const targetId = consumeNotificationCaseSelection(ws);
@@ -1252,6 +1324,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       }
     });
     const offData = onDisputeDataChanged(() => {
+      if (isDisputeSessionShut()) return;
       if (!scopeRef.current.owner || scopeRef.current.pending) return;
       void load();
     });
@@ -1266,6 +1339,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       setConfirmDelete(null);
       setNotice(null);
       setError(null);
+      setReadError(null);
       setBusy(false);
       setLoadState({ kind: "signed_out" });
     });
@@ -1279,7 +1353,8 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   }, [load]);
 
   const handleStartNew = () => {
-    if (!scopeRef.current.owner || scopeRef.current.pending || busy) return;
+    if (isDisputeSessionShut() || !scopeRef.current.owner || scopeRef.current.pending || busy) return;
+    if (loadStateRef.current.kind !== "ready") return;
     setConfirmDelete(null);
     setPendingOpen(null);
     setFormError(null);
@@ -1289,7 +1364,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   };
 
   const handleStartEdit = (item: DisputeCase) => {
-    if (!scopeRef.current.owner || scopeRef.current.pending || busy) return;
+    if (isDisputeSessionShut() || !scopeRef.current.owner || scopeRef.current.pending || busy) return;
     setConfirmDelete(null);
     setPendingOpen(null);
     setFormError(null);
@@ -1320,7 +1395,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
   };
 
   const handleSubmitForm = async () => {
-    if (!editing || busy) return;
+    if (!editing || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setFormError(t("dispute.err.ownerOnly"));
@@ -1332,54 +1407,88 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       return;
     }
     const gen = scopeGen.current;
+    const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
+    const stale = () =>
+      gen !== scopeGen.current ||
+      epochAtStart !== disputeSessionEpoch() ||
+      isDisputeSessionShut() ||
+      scopeRef.current.workspace !== ws ||
+      !scopeRef.current.owner;
     setBusy(true);
     setFormError(null);
     setError(null);
     setNotice(null);
     try {
-      await syncDisputeRoles(host, shopsRef.current, connected);
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      try {
+        await syncDisputeRoles(host, shopsRef.current, connected);
+      } catch {
+        if (stale()) return;
+        setFormError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const saved = await host.save(ws, "owner", validated.input);
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      if (stale()) return;
+      // Insert or replace the saved case locally before closing the form so a failed follow-up read still shows it.
+      setLoadState((prev) => {
+        if (prev.kind !== "ready") return { kind: "ready", cases: [saved], damaged: [] };
+        const idx = prev.cases.findIndex((c) => c.id === saved.id);
+        const nextCases = idx >= 0 ? prev.cases.map((c, i) => (i === idx ? saved : c)) : [...prev.cases, saved];
+        return { ...prev, cases: nextCases };
+      });
       setEditing(null);
       setPendingOpen(null);
       setSelectedId(saved.id);
       setNotice(t("dispute.saved"));
       await load();
-      triggerDisputeReminderCheck();
+      if (!stale()) triggerDisputeReminderCheck();
       requestAnimationFrame(() => {
         focusIfLost(document.querySelector<HTMLElement>(`[data-testid="dispute-row"][data-case-id="${CSS.escape(saved.id)}"]`));
       });
     } catch (e) {
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       if (code === "owner_only") setFormError(t("dispute.err.ownerOnly"));
       else if (code === "damaged_case") setFormError(t("dispute.err.damaged"));
+      else if (code === "too_many_entries") setFormError(t("dispute.err.tooManyEntries"));
       else setFormError(t("dispute.err.saveFailed", { code }));
     } finally {
-      if (gen === scopeGen.current) setBusy(false);
+      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDelete || busy) return;
+    if (!confirmDelete || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setError(t("dispute.err.ownerOnly"));
       return;
     }
     const gen = scopeGen.current;
+    const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
     const targetId = confirmDelete.id;
+    const stale = () =>
+      gen !== scopeGen.current ||
+      epochAtStart !== disputeSessionEpoch() ||
+      isDisputeSessionShut() ||
+      scopeRef.current.workspace !== ws ||
+      !scopeRef.current.owner;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await syncDisputeRoles(host, shopsRef.current, connected);
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      try {
+        await syncDisputeRoles(host, shopsRef.current, connected);
+      } catch {
+        if (stale()) return;
+        setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       await host.delete(ws, "owner", targetId);
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      if (stale()) return;
       // Remove the deleted entry locally first so a subsequent read failure never leaves a deleted case visible.
       setLoadState((prev) =>
         prev.kind === "ready"
@@ -1400,13 +1509,13 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
         focusIfLost(nextRow ?? fallback);
       });
     } catch (e) {
-      if (gen !== scopeGen.current || scopeRef.current.workspace !== ws || !scopeRef.current.owner) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(t("dispute.err.deleteFailed", { code }));
       // Re-read after a failed delete so the screen reflects the true disk state.
       void load();
     } finally {
-      if (gen === scopeGen.current) setBusy(false);
+      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
     }
   };
 
@@ -1427,7 +1536,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       formError={formError}
       busy={busy}
       notice={notice}
-      error={error}
+      error={error ?? readError}
       confirmDelete={confirmDelete}
       nowMs={nowMs}
       onSelect={handleSelectRow}
@@ -1455,6 +1564,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra }: Dispute
       onCancelDelete={handleCancelDelete}
       onRetry={() => {
         setError(null);
+        setReadError(null);
         setLoadState({ kind: "loading" });
         void load();
       }}
