@@ -30,6 +30,7 @@ import {
   writeChoice,
   type AiChoice,
   type KeyEvent,
+  type MeterMember,
   type OwnKeyHost,
 } from "./ownKey";
 
@@ -450,9 +451,8 @@ describe("the spend by team member", () => {
     ];
     expect(decodeByMember(sample)).toEqual(sample);
     expect(decodeByMember([])).toEqual([]);
-    expect(
-      [METER_BEFORE_MEMBERS, "ch-z-1111" as const, METER_NO_MEMBER, "ton" as const, "ch-a-1111" as const, "manut" as const].sort(compareMeterMembers),
-    ).toEqual(["manut", "ton", "ch-a-1111", "ch-z-1111", METER_NO_MEMBER, METER_BEFORE_MEMBERS]);
+    const unsorted: MeterMember[] = [METER_BEFORE_MEMBERS, "ch-z-1111", METER_NO_MEMBER, "ton", "ch-a-1111", "manut"];
+    expect([...unsorted].sort(compareMeterMembers)).toEqual(["manut", "ton", "ch-a-1111", "ch-z-1111", METER_NO_MEMBER, METER_BEFORE_MEMBERS]);
   });
 
   it("is unknown for anything invalid, duplicated, or past the row limit, never zero", () => {
