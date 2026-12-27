@@ -100,7 +100,8 @@ async function stubConnectedHosted(page: Page, hosted: HostedFixture) {
           });
         }
         if (cmd === "shop_cache_write" || cmd === "shop_cache_read" || cmd === "shop_cache_clear") return null;
-        if (cmd === "characters_list") return characters;
+        // Local disk has no characters: Connected mode must resolve active custom character names from GET /v1/team/characters.
+        if (cmd === "characters_list") return [];
         if (cmd === "own_key_status") return { openai: false, anthropic: false };
         if (cmd !== "api_request") return null;
         const url = new URL(String(args.url));
@@ -122,6 +123,7 @@ async function stubConnectedHosted(page: Page, hosted: HostedFixture) {
         if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
         if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
         if (key === "GET /v1/routines") return reply(200, { tenant: shop.id, team, routines: [] });
+        if (key === "GET /v1/team/characters") return reply(200, { characters });
         if (key === "GET /v1/chat/threads") return reply(200, { threads: [] });
         if (key === "GET /v1/chat/companion") return reply(200, { current: null, earlier: [], canSend: true });
         if (key === "GET /v1/budget") {

@@ -176,6 +176,13 @@ type Hold = {
   expiresAt: number;
 };
 
+/// A hold as every read returns it: legacy or rolled-back holds without a known
+/// feature or member read as `before_features` / `before_members`.
+export type MeterHold = Omit<Hold, "feature" | "member"> & {
+  feature: MeterFeature;
+  member: MeterMember;
+};
+
 /// What `GET /model/usage` answers: one month as stored. The Worker applies the
 /// default cap and rounds for people (model-gateway.ts).
 export type UsageState = {
@@ -184,7 +191,7 @@ export type UsageState = {
   /// read as the month, so a reader applies the free cap exactly as the reserve does (self-serve-cap.ts, `shownCap`).
   teamWaits?: true;
   totals: MonthTotals & { features: FeatureShares; members: MemberShares };
-  holds: Hold[];
+  holds: MeterHold[];
   calls: MeterRecord[];
 };
 
@@ -201,8 +208,12 @@ export function isRequestKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 }
 
+function isWholeNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function isAmount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_AMOUNT;
+  return isWholeNonNegative(value) && value <= MAX_AMOUNT;
 }
 
 function isTime(value: unknown): value is number {
@@ -279,7 +290,8 @@ export function memberShares(totals: MonthTotals): MemberShares {
     const valid = orderMeterMembers(Object.keys(raw).filter(isMeterMember));
     for (const member of valid) {
       const share = raw[member];
-      if (!share || !isAmount(share.spentMillisatang) || !isAmount(share.calls)) continue;
+      // Cumulative monthly totals can exceed a single call's `MAX_AMOUNT`, so check safe non-negative integers only.
+      if (!share || !isWholeNonNegative(share.spentMillisatang) || !isWholeNonNegative(share.calls)) continue;
       shares[member] = { spentMillisatang: share.spentMillisatang, calls: share.calls };
       spent += share.spentMillisatang;
       calls += share.calls;
@@ -315,13 +327,23 @@ function readRecord(record: MeterRecord): MeterRecord {
   return feature === record.feature && member === record.member ? record : { ...record, feature, member };
 }
 
+/// A hold as every read and settlement sees it: one written before item 304f or
+/// carrying an unrecognised rolled-back feature reads as `before_features`; one
+/// written before item 412 or carrying an unrecognised rolled-back member reads
+/// as `before_members`.
+function readHold(hold: Hold | MeterHold): MeterHold {
+  const feature: MeterFeature = isModelFeature(hold.feature) || hold.feature === BEFORE_FEATURES ? hold.feature : BEFORE_FEATURES;
+  const member: MeterMember = isMeterMember(hold.member) ? hold.member : BEFORE_MEMBERS;
+  return feature === hold.feature && member === hold.member ? (hold as MeterHold) : { ...hold, feature, member };
+}
+
 /// A month as every read gives it, with its spend by feature and by member filled in.
 function readMonthTotals(totals: MonthTotals): MonthTotals & { features: FeatureShares; members: MemberShares } {
   return { ...totals, features: featureShares(totals), members: memberShares(totals) };
 }
 
-function readHolds(kv: SyncKvStorage, tenant: string): Hold[] {
-  return [...kv.list<Hold>({ prefix: keys.holds(tenant) })].map(([, hold]) => hold);
+function readHolds(kv: SyncKvStorage, tenant: string): MeterHold[] {
+  return [...kv.list<Hold>({ prefix: keys.holds(tenant) })].map(([, hold]) => readHold(hold));
 }
 
 /// Settles `hold` as `record` in one step: the record, the month's total, its
@@ -420,13 +442,14 @@ function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: num
   checkCrossings(kv, tenant, month, nowMs);
 }
 
-function recordOf(hold: Hold, outcome: MeterOutcome, tokens: { inputTokens: number; outputTokens: number }, millisatang: number): MeterRecord {
+function recordOf(hold: Hold | MeterHold, outcome: MeterOutcome, tokens: { inputTokens: number; outputTokens: number }, millisatang: number): MeterRecord {
+  const normalized = readHold(hold);
   return {
     id: hold.callId,
     at: new Date(hold.at).toISOString(),
     model: hold.model,
-    feature: hold.feature ?? BEFORE_FEATURES,
-    member: hold.member ?? BEFORE_MEMBERS,
+    feature: normalized.feature,
+    member: normalized.member,
     inputTokens: tokens.inputTokens,
     outputTokens: tokens.outputTokens,
     millisatang,

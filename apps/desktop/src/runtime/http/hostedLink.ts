@@ -15,14 +15,41 @@
 //   (`streamingFetch`), sent by the session layer as every write of the workspace is, so a session opened first and the second
 //   try after a 401 carry the same body and the same `requestId`. Each piece reaches `onText` as it comes, until Stop. How it
 //   ended is said as what is known: the API's own end line when it came, this app's limit, or a stream broken part way.
-import { decodeHostedStatus, HOSTED_PATH, type HostedStatus } from "../ownKey";
+import { isCharacterId } from "@manut/character-agents";
+import { decodeHostedStatus, HOSTED_PATH, MAX_BY_MEMBER_ROWS, type HostedStatus } from "../ownKey";
 import { HOSTED_CHAT_PATH, HOSTED_STREAM_PATH, HostedLines, type HostedChat, type HostedEnd, type HostedLink, type HostedReply } from "../hosted";
 import type { OwnerLink } from "./connections";
 import { shellStream, streamingFetch, type StreamHow, type StreamShell } from "./shell";
 import type { ShopAnswer } from "./shops";
 
-/** What a read of the allowance found: its state, or that it could not be told. */
-export type HostedRead = HostedStatus | { on: "unknown" };
+const TEAM_CHARACTERS_PATH = "/v1/team/characters";
+
+/** What a read of the allowance found: its state (plus cloud character names when custom characters appear in `byMember`),
+ *  or that it could not be told. */
+export type HostedRead =
+  | (Extract<HostedStatus, { on: true }> & { memberNames?: Readonly<Record<string, string>> })
+  | { on: false }
+  | { on: "unknown" };
+
+/** Extracts validated `{ characterId: displayName }` entries from `GET /v1/team/characters`, bounded by `MAX_BY_MEMBER_ROWS`. */
+function decodeTeamCharacterNames(json: unknown): Record<string, string> | undefined {
+  if (!json || typeof json !== "object") return undefined;
+  const raw = (json as { characters?: unknown }).characters;
+  if (!Array.isArray(raw)) return undefined;
+  const names: Record<string, string> = {};
+  let count = 0;
+  for (const one of raw) {
+    if (count >= MAX_BY_MEMBER_ROWS) break;
+    if (!one || typeof one !== "object") continue;
+    const { id, name } = one as { id?: unknown; name?: unknown };
+    if (!isCharacterId(id) || typeof name !== "string") continue;
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    names[id] = trimmed;
+    count += 1;
+  }
+  return count > 0 ? names : undefined;
+}
 
 /** The workspace a request goes to: the one shown, which the person owns; or why there is none. */
 async function ownedShop(link: OwnerLink): Promise<{ shop: string } | { kind: "not_sent" | "no_shop" | "owner_only" }> {
@@ -116,7 +143,22 @@ export function hostedLink(link: OwnerLink, streams: StreamShell | null = shellS
       // A helper's 403 while it is on: the allowance is not this person's to use.
       if (answer.kind === "refused" && answer.code === "owner_only") return { on: false };
       if (answer.kind !== "ok") return { on: "unknown" };
-      return decodeHostedStatus(answer.json) ?? { on: "unknown" };
+      const decoded = decodeHostedStatus(answer.json);
+      if (!decoded) return { on: "unknown" };
+      if (decoded.on === true && Array.isArray(decoded.byMember) && decoded.byMember.some((one) => isCharacterId(one.member))) {
+        // Resolve active custom character names from the cloud workspace (same `at.shop`), failing soft if unavailable so
+        // Settings never mislabels a cloud-created character as a former member or breaks the spend read.
+        try {
+          const chars = await link.read(at.shop, TEAM_CHARACTERS_PATH);
+          if (chars.kind === "ok") {
+            const memberNames = decodeTeamCharacterNames(chars.json);
+            if (memberNames) return { ...decoded, memberNames };
+          }
+        } catch {
+          // Soft-fail to local character names and neutral fallback.
+        }
+      }
+      return decoded;
     },
   };
 }

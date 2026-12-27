@@ -2,7 +2,7 @@
 // Settings › Manut's AI asking the backend about the free allowance (item 304b): on, it is a road and the page says how much of
 // this month's allowance is used, in baht from whole satang; a read that fails says it could not tell rather than "off"; and
 // Practice (no read) keeps it as coming soon.
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
@@ -10,7 +10,7 @@ import { satangText } from "../pages/job";
 import { clearCharactersCache, saveCharacter } from "../runtime/characters";
 import type { HostedRead } from "../runtime/http/hostedLink";
 import type { OwnKeyHost } from "../runtime/ownKey";
-import { getStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import { BuddyAiPage, connectedHosted } from "./BuddyAiPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -122,6 +122,80 @@ describe("the free allowance in Settings", () => {
     ]);
     // Raw internal character id never leaks onto the screen.
     expect(byMember()?.textContent).not.toContain("ch-gone-9999aaaa");
+  });
+
+  it("names active cloud custom characters from HostedRead.memberNames even when local disk has none", async () => {
+    const store = getStore();
+    store.dispatch({ type: "shops", list: [], current: "shop-cloud", left: [] });
+    store.dispatch({ type: "bots", bots: [] });
+    await draw(async () => ({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+        { member: "ch-gone-9999bbbb", spentSatang: 100 },
+      ],
+      memberNames: { "ch-mali-1a2b3c4d": "Mali" },
+    }));
+
+    expect(members().map((li) => li.textContent)).toEqual([
+      t("bai.m.line", { member: t("bai.m.former"), spent: satangText(100) }),
+      t("bai.m.line", { member: "Mali", spent: satangText(200) }),
+    ]);
+  });
+
+  it("never paints the previous workspace's spend on the render frame when switching workspaces", async () => {
+    const store = getStore();
+    store.dispatch({ type: "shops", list: [], current: "shop-one", left: [] });
+    store.dispatch({
+      type: "bots",
+      bots: [{ name: "ton", display_name: "Ton One", is_default: false, description: "", status: "online", running: false, model: "", provider: "" }],
+    });
+    const seenForShopTwo: string[] = [];
+    function CommitObserver() {
+      const current = useStore().shops.current;
+      // Runs synchronously after DOM commit and before passive useEffect cleanup/resets.
+      useLayoutEffect(() => {
+        if (current === "shop-two") seenForShopTwo.push(el.textContent ?? "");
+      });
+      return null;
+    }
+    let call = 0;
+    const hosted = () =>
+      call++ === 0
+        ? Promise.resolve<HostedRead>({
+            on: true,
+            allowanceSatang: 9900,
+            spentSatang: 9000,
+            byFeature: [{ feature: "team_work", spentSatang: 9000 }],
+            byMember: [{ member: "ton", spentSatang: 9000 }],
+          })
+        : new Promise<HostedRead>(() => {});
+    await act(async () =>
+      root.render(
+        <>
+          <BuddyAiPage host={keys} hosted={hosted} />
+          <CommitObserver />
+        </>,
+      ),
+    );
+    expect(members().map((li) => li.textContent)).toEqual([t("bai.m.line", { member: "Ton One", spent: satangText(9000) })]);
+
+    await act(async () => {
+      store.dispatch({
+        type: "bots",
+        bots: [{ name: "ton", display_name: "Ton Two", is_default: false, description: "", status: "online", running: false, model: "", provider: "" }],
+      });
+      store.dispatch({ type: "shops", list: [], current: "shop-two", left: [] });
+    });
+
+    expect(seenForShopTwo.length).toBeGreaterThan(0);
+    for (const snapshot of seenForShopTwo) {
+      expect(snapshot).not.toContain(satangText(9000));
+      expect(snapshot).not.toContain("Ton Two");
+    }
   });
 
   it("says nothing was spent for a month with no call, and that it could not tell for an unread breakdown, never zero", async () => {

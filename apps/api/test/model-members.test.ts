@@ -17,7 +17,7 @@ import {
   type ModelMember,
 } from "../src/model-members";
 import { HOLD_TTL_MS, type FeatureShares, type MemberShares, type MeterRecord } from "../src/model-meter";
-import { bangkokMonth } from "../src/model-price";
+import { bangkokMonth, MAX_CAP_SATANG } from "../src/model-price";
 import type { ChatRequest, ChatResult, ModelProvider, StreamPiece } from "../src/model-provider";
 import { emptyState, routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
@@ -86,13 +86,13 @@ async function meter<T = Record<string, unknown>>(tenant: string, path: string, 
   return { status: response.status, body: (await response.json()) as T };
 }
 
-async function reserve(tenant: string, feature: unknown, member: unknown, worstMillisatang: number, nowMs = NOW) {
+async function reserve(tenant: string, feature: unknown, member: unknown, worstMillisatang: number, nowMs = NOW, defaultCapSatang = 20_000) {
   return meter<{ callId: string; error?: string }>(tenant, "/model/reserve", {
     model: "claude-sonnet-5-5",
     feature,
     member,
     worstMillisatang,
-    defaultCapSatang: 20_000,
+    defaultCapSatang,
     nowMs,
   });
 }
@@ -401,11 +401,18 @@ describe("a month, hold and record written before item 412", () => {
       });
     });
 
-    // Read before any write: reads as `before_members` without mutating storage.
+    // Read before any write: reads as `before_members` without mutating storage, including open pre-412 holds and export.
     let read = await usage(tenant);
     expect(read.totals.members).toEqual({ before_members: { spentMillisatang: 9_000, calls: 3 } });
     expect(read.totals.features).toEqual({ manut_chat: { spentMillisatang: 9_000, calls: 3 } });
     expect(read.calls).toEqual([expect.objectContaining({ id: "call-pre-412", feature: "manut_chat", member: "before_members" })]);
+    expect(read.holds).toEqual([expect.objectContaining({ callId: "call-hold-pre-412", feature: "team_work", member: "before_members" })]);
+    const legacyExport = (await tenantExport(bindings, tenant)) as {
+      model: { months: { members: MemberShares }[]; calls: MeterRecord[]; holds: { callId: string; feature?: string; member?: string }[] };
+    };
+    expect(legacyExport.model.months[0]!.members).toEqual({ before_members: { spentMillisatang: 9_000, calls: 3 } });
+    expect(legacyExport.model.calls).toEqual([expect.objectContaining({ id: "call-pre-412", feature: "manut_chat", member: "before_members" })]);
+    expect(legacyExport.model.holds).toEqual([expect.objectContaining({ callId: "call-hold-pre-412", feature: "team_work", member: "before_members" })]);
     expect((await stored(tenant))?.members).toBeUndefined();
 
     // New call for pim beside the old spend.
@@ -461,6 +468,75 @@ describe("a month, hold and record written before item 412", () => {
       manut: { spentMillisatang: 5_000, calls: 2 },
       before_members: { spentMillisatang: 3_000, calls: 2 },
     });
+  });
+
+  it("reads and settles a rolled-back hold with an unrecognised future member or feature as before_members / before_features", async () => {
+    const tenant = fresh("rollback-hold");
+    const enc = encodeURIComponent(tenant);
+    await runInDurableObject(tenantStub(bindings, tenant), (_instance, state) => {
+      state.storage.kv.put(`model-hold:${enc}:call-future-hold`, {
+        callId: "call-future-hold",
+        month: MONTH,
+        model: "claude-sonnet-5-5",
+        feature: "future_feature",
+        member: "future_bot",
+        worstMillisatang: 2_000,
+        at: NOW,
+        expiresAt: NOW + HOLD_TTL_MS,
+      });
+    });
+
+    const before = await usage(tenant);
+    expect(before.holds).toEqual([
+      expect.objectContaining({ callId: "call-future-hold", feature: "before_features", member: "before_members" }),
+    ]);
+
+    const settled = await meter<{ record: MeterRecord }>(tenant, "/model/settle", {
+      callId: "call-future-hold",
+      inputTokens: 5,
+      outputTokens: 5,
+      millisatang: 600,
+      nowMs: NOW,
+    });
+    expect(settled.status).toBe(200);
+    expect(settled.body.record).toMatchObject({ id: "call-future-hold", feature: "before_features", member: "before_members" });
+
+    const after = await addsUp(tenant);
+    expect(after.members).toEqual({ before_members: { spentMillisatang: 600, calls: 1 } });
+    expect(after.features).toEqual({ before_features: { spentMillisatang: 600, calls: 1 } });
+    expect((await stored(tenant))?.members).toEqual({ before_members: { spentMillisatang: 600, calls: 1 } });
+  });
+
+  it("keeps cumulative monthly member spend above the single-call MAX_AMOUNT ceiling on its member", async () => {
+    const tenant = fresh("above-max-amount");
+    const first = await reserve(tenant, "manut_chat", "manut", 500_000_000_000, NOW, MAX_CAP_SATANG);
+    expect(first.status).toBe(200);
+    expect(
+      (await meter(tenant, "/model/settle", {
+        callId: first.body.callId,
+        inputTokens: 1,
+        outputTokens: 1,
+        millisatang: 500_000_000_001,
+        nowMs: NOW,
+      })).status,
+    ).toBe(200);
+
+    const second = await reserve(tenant, "manut_chat", "manut", 499_999_999_999, NOW, MAX_CAP_SATANG);
+    expect(second.status).toBe(200);
+    expect(
+      (await meter(tenant, "/model/settle", {
+        callId: second.body.callId,
+        inputTokens: 1,
+        outputTokens: 1,
+        millisatang: 500_000_000_000,
+        nowMs: NOW,
+      })).status,
+    ).toBe(200);
+
+    const totals = await addsUp(tenant);
+    expect(totals.spentMillisatang).toBe(1_000_000_000_001);
+    expect(totals.members).toEqual({ manut: { spentMillisatang: 1_000_000_000_001, calls: 2 } });
+    expect(totals.features).toEqual({ manut_chat: { spentMillisatang: 1_000_000_000_001, calls: 2 } });
   });
 });
 

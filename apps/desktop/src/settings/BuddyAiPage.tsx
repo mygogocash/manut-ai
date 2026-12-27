@@ -392,17 +392,27 @@ export function connectedHosted(setting: RuntimeSetting = startedRuntime()): (()
 /** The page, over `host` (the shell in the app, the stand-in in a browser). */
 export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = connectedHosted() }: { host?: OwnKeyHost; hostedOn?: boolean; hosted?: (() => Promise<HostedRead>) | null }) {
   const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
-  const [read0, setRead0] = useState<HostedRead | null>(null);
+  // Key the resolved read by the workspace it was loaded for so a workspace switch never paints the previous shop's
+  // spend on the render frame before the effect resets it. `hostedRoadOn` stays up for that frame only so the effect can
+  // move focus off the static "hosted" radio before removing it.
+  const [readState, setReadState] = useState<{ shop: string | null; read: HostedRead } | null>(null);
+  const [hostedRoadOn, setHostedRoadOn] = useState(false);
   // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
   const store = useStore();
   const shop = store.shops.current;
   const { characters } = useCharacterList(shop ?? "");
+  const read0 = readState && readState.shop === shop ? readState.read : null;
   const memberNames: Record<string, string> = {};
   for (const bot of store.bots) {
     if (bot.name !== "buddy" && bot.display_name.trim()) memberNames[bot.name] = bot.display_name.trim();
   }
   for (const character of characters) {
     if (character.name.trim()) memberNames[character.id] = character.name.trim();
+  }
+  if (read0 && read0.on === true && read0.memberNames) {
+    for (const [id, name] of Object.entries(read0.memberNames)) {
+      if (name.trim()) memberNames[id] = name.trim();
+    }
   }
   useEffect(() => {
     if (!hosted) return;
@@ -412,13 +422,22 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
       const at = radios.findIndex((b) => b === document.activeElement && b.textContent?.startsWith(t("bai.hosted")));
       if (at >= 0) (radios[0] === radios[at] ? radios[1] : radios[0])?.focus();
     }
-    setRead0(null);
+    setHostedRoadOn(false);
+    setReadState(null);
     // A read that finishes after the page closed or the workspace moved (the cleanup runs on both) is dropped, so it never
     // draws on a page that is gone or another workspace's usage in this one.
     let live = true;
     hosted().then(
-      (r) => live && setRead0(r),
-      () => live && setRead0({ on: "unknown" }),
+      (r) => {
+        if (!live) return;
+        setReadState({ shop, read: r });
+        setHostedRoadOn(r.on === true);
+      },
+      () => {
+        if (!live) return;
+        setReadState({ shop, read: { on: "unknown" } });
+        setHostedRoadOn(false);
+      },
     );
     return () => {
       live = false;
@@ -468,7 +487,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
   return (
     <BuddyAiView
       choice={choice}
-      hostedOn={hostedOn || !!hostedUse}
+      hostedOn={hostedOn || hostedRoadOn || !!hostedUse}
       hostedUse={hostedUse}
       memberNames={memberNames}
       hostedUnknown={read0?.on === "unknown"}
