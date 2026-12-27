@@ -1613,7 +1613,7 @@ function ComposerBox({
           setFocused(false);
         }}
         onPaste={(e) => {
-          const pastedText = e.clipboardData.getData("text/plain");
+          const pastedText = typeof e.clipboardData?.getData === "function" ? e.clipboardData.getData("text/plain") : "";
           if (pastedText) {
             const match = detectPastedApiKey(pastedText);
             if (match.detected) {
