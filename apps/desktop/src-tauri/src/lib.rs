@@ -73,6 +73,7 @@ mod review;
 mod preview;
 mod preview_secrets;
 mod secret_move;
+mod seller_files;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -4187,6 +4188,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         photo_read_grant::photo_read_grant_issue,
         photo_read_grant::photo_read_grant_consume,
         photo_read_grant::photo_read_grant_revoke,
+        seller_files::seller_read_file,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,

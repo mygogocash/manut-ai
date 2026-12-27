@@ -1,0 +1,64 @@
+{
+  "id": "lazada-income-v1",
+  "marketplace": "lazada",
+  "fileKind": "income",
+  "version": 1,
+  "checked": false,
+  "source": "https://intercom.help/peak/en/articles/13608959",
+  "rowModel": "one_row_per_fee",
+  "sheetNames": ["Transaction", "Statement", "Finance"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["Order No.", "Order Number", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "feeName",
+      "required": true,
+      "headers": ["Freename", "Fee Name", "ชื่อค่าธรรมเนียม"]
+    },
+    {
+      "field": "amount",
+      "required": true,
+      "headers": ["Amount", "Amount(Include Tax)", "จำนวนเงิน"]
+    },
+    {
+      "field": "paidAt",
+      "required": false,
+      "headers": ["Transaction Date", "Statement Date", "วันที่ทำรายการ"]
+    },
+    {
+      "field": "paidOut",
+      "required": false,
+      "headers": ["Order Payout", "Payout Amount", "ยอดโอนเงิน"]
+    }
+  ],
+  "feeColumns": [],
+  "feeRowKindMap": {
+    "Item Price Credit": "gross",
+    "Item Price": "gross",
+    "Promotional Charges Vouchers": "seller_discount",
+    "Seller Voucher": "seller_discount",
+    "Flexi Combo": "seller_discount",
+    "Reversal Item Price": "refund",
+    "Refund": "refund",
+    "Lazada Bonus": "platform_support",
+    "Co-funded Voucher": "platform_support",
+    "Shipping Fee (Paid By Customer)": "buyer_shipping",
+    "Commission": "commission",
+    "Commission Fee": "commission",
+    "Payment Fee": "payment",
+    "Free Shipping Max Fee": "service",
+    "Everyday Cashback Fee": "service",
+    "Service Fee": "service",
+    "Shipping Fee": "shipping",
+    "Shipping Fee Voucher (by Lazada)": "shipping",
+    "Return Shipping Fee": "return_shipping",
+    "Sponsored Affiliates": "affiliate",
+    "Sponsored Solutions": "ads",
+    "Withholding Tax": "tax",
+    "VAT": "tax",
+    "Adjustment": "adjustment"
+  }
+}

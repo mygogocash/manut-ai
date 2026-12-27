@@ -1,0 +1,88 @@
+{
+  "id": "shopee-orders-v1",
+  "marketplace": "shopee",
+  "fileKind": "orders",
+  "version": 1,
+  "checked": false,
+  "source": "https://www.peakaccount.com/peak-manual/api-integration/shopee-integration/shopee-reconciliation",
+  "rowModel": "order_lines",
+  "sheetNames": ["orders", "Orders", "รายการคำสั่งซื้อ"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["Order ID", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "quantity",
+      "required": true,
+      "headers": ["Quantity", "จำนวน"]
+    },
+    {
+      "field": "price",
+      "required": true,
+      "headers": ["Original Price", "Deal Price", "ราคาสินค้า", "ราคาขาย"]
+    },
+    {
+      "field": "platformDiscount",
+      "required": true,
+      "headers": ["Shopee Discount", "Shopee Voucher", "ส่วนลดจาก Shopee"]
+    },
+    {
+      "field": "sellerVoucher",
+      "required": true,
+      "headers": ["Seller Voucher", "Voucher Sponsored by Seller", "โค้ดส่วนลดจากผู้ขาย", "ส่วนลดจากผู้ขาย"]
+    },
+    {
+      "field": "buyerShipping",
+      "required": true,
+      "headers": ["Buyer Paid Shipping Fee", "ค่าจัดส่งที่ชำระโดยผู้ซื้อ"]
+    },
+    {
+      "field": "sku",
+      "required": false,
+      "headers": ["SKU Reference No.", "Parent SKU Reference No.", "เลขอ้างอิง SKU (SKU Reference No.)", "SKU"]
+    },
+    {
+      "field": "productName",
+      "required": false,
+      "headers": ["Product Name", "ชื่อสินค้า"]
+    },
+    {
+      "field": "orderStatus",
+      "required": false,
+      "headers": ["Order Status", "สถานะการสั่งซื้อ"]
+    },
+    {
+      "field": "shipByDate",
+      "required": false,
+      "headers": ["Ship By Date", "ต้องจัดส่งภายใน", "วันครบกำหนดจัดส่ง"]
+    },
+    {
+      "field": "shippedDate",
+      "required": false,
+      "headers": ["Ship Time", "Order Shipped Date", "วันที่จัดส่ง"]
+    },
+    {
+      "field": "deliveredDate",
+      "required": false,
+      "headers": ["Order Complete Time", "Delivered Date", "วันที่ส่งมอบสำเร็จ", "เวลาที่ทำการสั่งซื้อสำเร็จ"]
+    },
+    {
+      "field": "carrier",
+      "required": false,
+      "headers": ["Shipping Option", "Shipment Method", "ตัวเลือกการจัดส่ง", "บริษัทขนส่ง"]
+    },
+    {
+      "field": "trackingNumber",
+      "required": false,
+      "headers": ["Tracking Number*", "Tracking Number", "หมายเลขติดตามพัสดุ"]
+    },
+    {
+      "field": "returnStatus",
+      "required": false,
+      "headers": ["Return / Refund Status", "สถานะการคืนเงิน/คืนสินค้า"]
+    }
+  ],
+  "feeColumns": []
+}
