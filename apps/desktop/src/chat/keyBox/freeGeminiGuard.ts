@@ -4,8 +4,8 @@
 export type PersonalInfoKind = "phone" | "email" | "id_number" | "bank_account";
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
-// Bank account numbers: 10-12 digits (often formatted 123-4-56789-0 or 123-456-7890), checked after stripping phone/ID matches.
-const BANK_FORMATTED_RE = /(?:^|[^\d])\d{3}-\d-\d{5}-\d(?:$|[^\d])/;
+// Bank account numbers: 10-12 digits (123-4-56789-0, 123-456-7890, or plain 10-12 digits), checked after phone/ID matches.
+const BANK_FORMATTED_RE = /(?:^|[^\d])(?:\d{3}-\d-\d{5}-\d|[1-9]\d{2}-\d{3}-\d{4})(?:$|[^\d])/;
 const BANK_PLAIN_RE = /(?:^|[^\d])([1-9]\d{9,11})(?:$|[^\d])/;
 
 /** Returns which personal-info categories appear in `text`, in stable display order. */
@@ -44,11 +44,24 @@ const MEMORY_BLOCK_RE =
 const MEMORY_SECTION_RE =
   /\n##\s*(?:workspace memory|shop memory|customer memory|memory|workspace files?|attached files?)\b[\s\S]*?(?=\n##\s|$)/gi;
 
+// Matches buddyPrompt's actual memory block ("What the team knows about the owner's work:\n- ...") and fenced facts/files.
+const BUDDY_MEMORY_BLOCK_RE =
+  /(?:^|\n)What the team knows about the owner's work:\n(?:(?:- [^\n]*|Nothing yet\.)(?:\n|$))*/g;
+
+const FENCED_FACTS_RE = /(?:^|\n)<<<facts\n[\s\S]*?\nfacts>>>(?:\n|$)/g;
+const FENCED_FILE_RE =
+  /(?:^|\n)(?:\[Manut AI: the owner attached the file below\.[^\n]*\]\n)?<<<file[^\n]*\n[\s\S]*?\nfile>>>(?:\n|$)/g;
+const ATTACHED_LINE_RE = /(?:^|\n)\[Manut AI: the owner attached [^\n]*\](?:\n|$)/g;
+
 /** Removes customer-sourced workspace memory and file blocks from `prompt` when answering through a free Gemini key. */
 export function stripWorkspaceMemoryForFreeTier(prompt: string): string {
   return prompt
     .replace(MEMORY_BLOCK_RE, "")
     .replace(MEMORY_SECTION_RE, "")
+    .replace(BUDDY_MEMORY_BLOCK_RE, "\n")
+    .replace(FENCED_FACTS_RE, "\n")
+    .replace(FENCED_FILE_RE, "\n")
+    .replace(ATTACHED_LINE_RE, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }

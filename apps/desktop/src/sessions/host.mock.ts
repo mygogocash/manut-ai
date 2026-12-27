@@ -1655,7 +1655,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         id,
         provider: spec.id,
         label: spec.name,
-        freeTier: false,
+        freeTier: this.ownKeyFreeTier.get(id) ?? false,
         limit,
         day: "2026-12-27",
         month: "2026-12",

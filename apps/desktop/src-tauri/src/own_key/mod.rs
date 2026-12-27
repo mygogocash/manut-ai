@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
     find_connection, has_consent, list_consents, list_views, load_or_upgrade, record_consent, remove_connection,
-    set_connection_untested, unseal_key, update_connection_limit, upsert_connection, CompanyConsent, ConnectionRecord,
-    ConnectionView, KeyStore, LimitConfig, OsKeyStore,
+    set_connection_untested, unseal_key, update_connection_limit, upsert_connection, upsert_connection_with_untested,
+    CompanyConsent, ConnectionRecord, ConnectionView, KeyStore, LimitConfig, OsKeyStore,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -910,8 +910,7 @@ pub fn save_box_at_with(
     let test_result = test_at_with(catalog, provider_id, &url, if spec.auth.kind == "none" { None } else { Some(key) });
     match test_result {
         "ok" => {
-            save_connection_with(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(key))?;
-            set_connection_untested(home, catalog, keys, provider_id, false)?;
+            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(false), Some(key))?;
             meter.clear_provider_limit(provider_id);
             if test_url_override.is_none() {
                 refresh_provider_limit_with(home, catalog, keys, meter, provider_id, true, now_ms());
@@ -919,8 +918,7 @@ pub fn save_box_at_with(
             Ok(SaveBoxResult { kept: true, test: "ok".into(), untested: false })
         }
         "offline" => {
-            save_connection_with(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(key))?;
-            set_connection_untested(home, catalog, keys, provider_id, true)?;
+            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(true), Some(key))?;
             meter.clear_provider_limit(provider_id);
             Ok(SaveBoxResult { kept: true, test: "offline".into(), untested: true })
         }

@@ -303,7 +303,7 @@ function ComposerBox({
     }
   }, [keepDraft, text, bot.name, home, bornGen]);
   const [chips, setChips] = useState<Chip[]>([]);
-  const [pastedKeyMasked, setPastedKeyMasked] = useState<string | null>(null);
+  const [pastedKeyGuard, setPastedKeyGuard] = useState<{ masked: string; start: number; end: number } | null>(null);
   /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
    *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
@@ -1618,7 +1618,9 @@ function ComposerBox({
             const match = detectPastedApiKey(pastedText);
             if (match.detected) {
               e.preventDefault();
-              setPastedKeyMasked(match.maskedText);
+              const start = e.currentTarget.selectionStart ?? text.length;
+              const end = e.currentTarget.selectionEnd ?? start;
+              setPastedKeyGuard({ masked: match.maskedText, start, end });
               return;
             }
           }
@@ -2075,14 +2077,21 @@ function ComposerBox({
           )}
         </div>
       )}
-      {pastedKeyMasked !== null && (
+      {pastedKeyGuard !== null && (
         <KeyPasteGuard
-          maskedText={pastedKeyMasked}
+          maskedText={pastedKeyGuard.masked}
           onInsertHidden={(masked) => {
-            setPastedKeyMasked(null);
-            edit(text ? `${text}${masked}` : masked);
+            const { start, end } = pastedKeyGuard;
+            const s = Math.max(0, Math.min(start, text.length));
+            const e = Math.max(s, Math.min(end, text.length));
+            setPastedKeyGuard(null);
+            edit(`${text.slice(0, s)}${masked}${text.slice(e)}`);
+            requestAnimationFrame(() => ref.current?.focus());
           }}
-          onDismiss={() => setPastedKeyMasked(null)}
+          onDismiss={() => {
+            setPastedKeyGuard(null);
+            requestAnimationFrame(() => ref.current?.focus());
+          }}
         />
       )}
       {waitNote && (
