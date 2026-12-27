@@ -166,6 +166,16 @@ export const MAX_FILE_CHARS = 20_000;
 export const MAX_FILE_NAME_CHARS = 120;
 /// The most files one conversation keeps. The eleventh is refused (409 `files_full`): the owner starts a new conversation.
 export const MAX_THREAD_FILES = 10;
+/// The most files all task threads keep together (companion segments not counted), preserving the pre-383c1 ceiling
+/// (`50 * 10`) after MAX_THREADS rose to 500.
+export const MAX_TASK_FILES = 500;
+/// The most UTF-8 bytes of kept text files across all task threads together (16 MiB, companion segments not counted), so the
+/// tenant export stays inside Cloudflare's 128 MiB Worker memory limit even under JSON serialization amplification.
+export const MAX_TASK_FILE_BYTES = 16 * 1024 * 1024;
+/// Maximum UTF-8 bytes one kept text file can take: MAX_FILE_CHARS code points at up to 4 UTF-8 bytes each.
+export const MAX_TEXT_FILE_BYTES = MAX_FILE_CHARS * 4;
+const utf8 = new TextEncoder();
+const utf8Bytes = (text: string): number => utf8.encode(text).byteLength;
 /// The owner's text as the Worker sends it, masked, is at most 8,000 characters, a file's name 120 and its words 20,000, and
 /// Manut's answer at most MAX_ANSWER_CHARS: JSON can write a character as six bytes, so the four come to 360,720 bytes, and
 /// this is room for them with the rest of the body. Only the Worker reaches these paths.
@@ -182,12 +192,14 @@ export const isThreadTarget = (value: unknown): value is string | null =>
 /// A message's id within its thread: `m` and its number.
 export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 
-/// `files` is how many of the thread's messages came with a file, left out while there are none. A companion segment says
-/// so (`companion`), its number from 1 (`segment`), and the segment it continues, if any (`continues`), which may name one
-/// the owner has since removed. `titleCustom` marks a title the owner set by hand (item 366) so an auto-generated title
-/// never replaces it; `titleGenerated` records that an auto-generated title was already settled once.
+/// `files` is how many of the thread's messages came with a file, left out while there are none, and `fileBytes` is the
+/// cumulative UTF-8 byte length of kept text files in the thread (0 for media-only threads; omitted before this field existed,
+/// where `threadFileBytes` falls back conservatively). A companion segment says so (`companion`), its number from 1 (`segment`),
+/// and the segment it continues, if any (`continues`), which may name one the owner has since removed. `titleCustom` marks a
+/// title the owner set by hand (item 366) so an auto-generated title never replaces it; `titleGenerated` records that an
+/// auto-generated title was already settled once.
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
-  files?: number; companion?: true; segment?: number; continues?: string; pinned?: true;
+  files?: number; fileBytes?: number; companion?: true; segment?: number; continues?: string; pinned?: true;
   titleCustom?: true; titleGenerated?: true; titleClaim?: { nonce: string; until: number } };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
 export type KeptTextFile = { name: string; text: string };
@@ -252,7 +264,9 @@ export type Unstarted = { unclear: string; found?: number; before?: true };
 /// How a press of Send that was read as a job ended when it started none (item 383b): why it could not be told, or the refusal, with
 /// the status it was answered with, the switch it named and the job it was for.
 export type JobEnd = Unstarted | { error: string; status: number; feature?: string; kind?: string };
-type JobPress = { id: string; at: number; end?: JobEnd };
+/// A press recorded in `chat-job-hour`: bound to its normalized thread target (`COMPANION` or task thread id; omitted for a new
+/// task chat, which matches `null`) and marked `used` once its `unstarted` reason has been committed to a chat message.
+type JobPress = { id: string; at: number; target?: string; end?: JobEnd; used?: true };
 
 const enc = encodeURIComponent;
 const keys = {
@@ -445,10 +459,24 @@ type Answer = { status: number; body: unknown; headers?: Record<string, string> 
 /// when `companion` is set. Or the refusal to give.
 type Target = { thread: ThreadRecord | null; companion: boolean; previous: ThreadRecord | null } | { refused: Answer };
 
+/// Stored UTF-8 bytes of kept text files in `thread`. A pre-existing thread that recorded `files > 0` without `fileBytes`
+/// falls back conservatively to 3 UTF-8 bytes per allowed character per file (fail closed, zero migration).
+function threadFileBytes(thread: ThreadRecord): number {
+  if (thread.fileBytes !== undefined) return thread.fileBytes;
+  const count = thread.files ?? 0;
+  return count > 0 ? count * MAX_FILE_CHARS * 3 : 0;
+}
+
+/// Normalized target for binding a `JobPress` to the conversation it was read in: `COMPANION` for any companion segment, the
+/// task thread's id for an existing task thread, or `null` for a new task chat.
+function pressTarget(target: Exclude<Target, { refused: Answer }>, id: string | null): string | null {
+  return target.companion ? COMPANION : id;
+}
+
 /// Where the next exchange goes, from what the shop keeps now. `admit` and `commit` both ask, each in its own transaction,
 /// so the commit decides again with whatever was written while Buddy answered: a companion segment another message filled
 /// meanwhile is rolled over at this commit, not refused.
-function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean): Target {
+function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean, fileBytes = 0): Target {
   const named = id === null || id === COMPANION ? null : threads.find((one) => one.id === id) ?? null;
   if (id !== null && id !== COMPANION && !named) return { refused: { status: 404, body: { error: "thread_not_found" } } };
   if (id === COMPANION || named?.companion) {
@@ -463,15 +491,22 @@ function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean)
   if (named && named.count + 2 > MAX_THREAD_MESSAGES) {
     return { refused: { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } } };
   }
-  if (withFile && named && (named.files ?? 0) >= MAX_THREAD_FILES) {
-    return { refused: { status: 409, body: { error: "files_full", maxFiles: MAX_THREAD_FILES } } };
-  }
   const tasks = threads.filter((one) => !one.companion);
   if (!named && tasks.length >= MAX_THREADS) {
     return { refused: { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } } };
   }
   if (tasks.reduce((sum, one) => sum + one.count, 0) + 2 > MAX_TASK_MESSAGES) {
     return { refused: { status: 409, body: { error: "chats_full", maxMessages: MAX_TASK_MESSAGES } } };
+  }
+  if (withFile) {
+    const taskFiles = tasks.reduce((sum, one) => sum + (one.files ?? 0), 0);
+    const taskFileBytes = tasks.reduce((sum, one) => sum + threadFileBytes(one), 0);
+    if (taskFiles + 1 > MAX_TASK_FILES || taskFileBytes + fileBytes > MAX_TASK_FILE_BYTES) {
+      return { refused: { status: 409, body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES } } };
+    }
+    if (named && (named.files ?? 0) >= MAX_THREAD_FILES) {
+      return { refused: { status: 409, body: { error: "files_full", maxFiles: MAX_THREAD_FILES } } };
+    }
   }
   return { thread: named, companion: false, previous: null };
 }
@@ -560,12 +595,15 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       return json(searchChat(storage.kv, tenant, foldQuery(body.q), limit, Date.now));
     }
     case "/chat/admit": {
-      const { nowMs, press } = body;
-      if (!isTime(nowMs) || (body.withFile !== undefined && body.withFile !== true) || (press !== undefined && !isRequestKey(press))) {
+      const { nowMs, press, fileBytes } = body;
+      const withFile = body.withFile === true;
+      if (!isTime(nowMs) || (body.withFile !== undefined && body.withFile !== true) ||
+          (press !== undefined && !isRequestKey(press)) ||
+          (fileBytes !== undefined && (!withFile || !isWhole(fileBytes, 0, MAX_TEXT_FILE_BYTES)))) {
         return json({ error: "invalid_request" }, 400);
       }
-      const withFile = body.withFile === true;
-      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile, press));
+      const incomingFileBytes = fileBytes ?? 0;
+      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile, incomingFileBytes, press));
       break;
     }
     case "/chat/jobs/admit": {
@@ -718,15 +756,18 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
 /// segment may be made (`targetOf`); nothing is made here, since the commit decides again.
 /// A message whose words were read as a request first names the `press` they were read for, and why it started no job comes back too
 /// (`unstarted`, item 383c2). Nothing does for a press the hour does not hold, or one that ended any other way.
-function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean, press: string | undefined): Answer {
+function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean, fileBytes: number,
+  press: string | undefined): Answer {
   const threads = readThreads(kv, tenant);
-  const target = targetOf(threads, id, withFile);
+  const target = targetOf(threads, id, withFile, fileBytes);
   if ("refused" in target) return target.refused;
   const hour = hourOf(kv, tenant, nowMs);
   if (hour.length >= MESSAGES_PER_HOUR) return hourFull(hour[0]!, nowMs, MESSAGES_PER_HOUR);
   kv.put(keys.hour(tenant), [...hour, nowMs]);
   const history = historyOf(kv, tenant, threads, target, HISTORY_READ);
-  const end = press === undefined ? undefined : jobHourOf(kv, tenant, nowMs).find((one) => one.id === press)?.end;
+  const wantTarget = pressTarget(target, id);
+  const entry = press === undefined ? undefined : jobHourOf(kv, tenant, nowMs).find((one) => one.id === press);
+  const end = entry && entry.used !== true && (entry.target ?? null) === wantTarget ? entry.end : undefined;
   return { status: 200, body: { history: history.map((message) => ({ from: message.from, text: message.text,
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.file !== undefined ? { file: message.file } : {}),
@@ -769,7 +810,8 @@ function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: str
   if ("refused" in target) return target.refused;
   if (!known) {
     if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
-    kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
+    const bound = pressTarget(target, thread);
+    kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs, ...(bound !== null ? { target: bound } : {}) }]);
   }
   // Each of the owner's messages has Manut's answer after it.
   const before = requestSoFar(historyOf(kv, tenant, threads, target, 2 * MAX_BEFORE));
@@ -862,6 +904,8 @@ type Exchange = {
   job?: KeptJob;
   /// Why the app started nothing for the owner's words, when it read them first (item 383c2).
   unstarted?: Unstarted;
+  /// The `JobPress` id whose `unstarted` reason is being committed, so the press is marked `used` once in the commit transaction.
+  press?: string;
   nowMs: number;
 };
 
@@ -876,9 +920,10 @@ const isOwnerText = (text: unknown): text is string =>
 /// times), and why the app started nothing for the words if it read them first (`unstarted`, a press's end that is no refusal).
 /// Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
-  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, nowMs } = body;
+  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, press, nowMs } = body;
   const unstarted = body.unstarted === undefined ? undefined : jobEndOf(body.unstarted);
   if (unstarted === null || (unstarted && !("unclear" in unstarted))) return null;
+  if (press !== undefined && (!isRequestKey(press) || unstarted === undefined)) return null;
   if (!isOwnerText(owner)) return null;
   if (sentOnFrom !== undefined && !isSentOnFrom(sentOnFrom)) return null;
   if (noted !== undefined && noted !== true) return null;
@@ -889,7 +934,8 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
     ...(file !== undefined ? { file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } } : {}), sentAtMs,
-    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, ...(unstarted ? { unstarted } : {}), nowMs };
+    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, ...(unstarted ? { unstarted } : {}),
+    ...(press !== undefined ? { press } : {}), nowMs };
 }
 
 /// Keeps one exchange: the owner's message and Buddy's answer, in the thread named or a new one, with the thread's record
@@ -899,8 +945,23 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
 /// (`kept.job`) goes the record of where its line is.
 function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exchange, actor: AuditActor | undefined): Answer {
   const threads = readThreads(kv, tenant);
-  const target = targetOf(threads, id, kept.file !== undefined);
+  const addedBytes = kept.file && !isMediaFile(kept.file) ? utf8Bytes(kept.file.text) : 0;
+  const target = targetOf(threads, id, kept.file !== undefined, addedBytes);
   if ("refused" in target) return target.refused;
+  let unstarted = kept.unstarted;
+  let markUsed: JobPress[] | null = null;
+  if (unstarted !== undefined && kept.press !== undefined) {
+    const jobHour = kv.get<JobPress[]>(keys.jobHour(tenant)) ?? [];
+    const entry = jobHour.find((one) => one.id === kept.press);
+    if (entry) {
+      // Drop `unstarted` if another concurrent commit already consumed this press or the target thread disagrees.
+      if (entry.used === true || (entry.target ?? null) !== pressTarget(target, id)) {
+        unstarted = undefined;
+      } else {
+        markUsed = jobHour.map((one) => (one === entry ? { ...one, used: true as const } : one));
+      }
+    }
+  }
   const thread: ThreadRecord = target.thread ?? {
     id: sortableId("cht", kept.sentAtMs, 0), title: titleOf(kept.owner), createdAt: kept.sentAtMs,
     updatedAt: kept.sentAtMs, count: 0, next: 1,
@@ -910,16 +971,19 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   const mine: MessageRecord = { id: `m${thread.next}`, from: "owner", text: kept.owner, at: kept.sentAtMs,
     ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}),
     ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}),
-    ...(kept.unstarted ? { unstarted: kept.unstarted } : {}) };
+    ...(unstarted ? { unstarted } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
     ...(kept.stopReason !== undefined ? { stopReason: kept.stopReason } : {}), ...(kept.job ? { job: kept.job } : {}) };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
   kv.put(keys.message(tenant, thread.id, thread.next + 1), buddys);
   if (kept.job) kv.put(keys.jobLine(tenant, kept.job.taskId), { thread: thread.id, n: thread.next } satisfies JobLine);
   const files = (thread.files ?? 0) + (kept.file ? 1 : 0);
+  const keepFileBytes = files > 0 && (kept.file !== undefined || thread.fileBytes !== undefined);
+  const fileBytes = keepFileBytes ? threadFileBytes(thread) + addedBytes : undefined;
   const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs,
-    ...(files > 0 ? { files } : {}) };
+    ...(files > 0 ? { files } : {}), ...(fileBytes !== undefined ? { fileBytes } : {}) };
   kv.put(keys.threads(tenant), [updated, ...threads.filter((one) => one.id !== updated.id)]);
+  if (markUsed) kv.put(keys.jobHour(tenant), markUsed);
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.message_sent",
     subject: { threadId: updated.id, messageId: mine.id }, outcome: "ok" } : null, "chat.message_sent");
   return { status: 200, body: { thread: threadView(updated), message: messageView(mine), answer: messageView(buddys) } };

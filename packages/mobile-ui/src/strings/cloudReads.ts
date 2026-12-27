@@ -97,6 +97,7 @@ const SEND_FAILED: Readonly<Record<TaskReplyRefusal, string>> = {
   unavailable: "Didn't send. Try again in a moment.",
   thread_full: "Didn't send: this chat is full. Start a new one.",
   chats_full: "Didn't send: your chats with Manut are full. Remove one to go on.",
+  chat_files_full: "Didn't send: your chats with Manut have reached their file limit. Remove a chat with files to attach another.",
   thread_gone: "Didn't send: this chat is no longer in your workspace.",
 };
 

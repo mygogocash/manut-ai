@@ -3,7 +3,7 @@
 // person is there. The rules of what is said, when the list is read again and what is heard are given.ts's.
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useConnection } from "../../app/connection";
-import { getStoppedFence, getStopStatus, isStopInFlight, isStopQueued, readBeforeStop, recordStoppedFence, useStopQueueVersion } from "../../canvas/stopQueue";
+import { getStoppedFence, getStopStatus, isStopInFlight, isStopQueued, readBeforeStop, recordStoppedFence, useStopQueueVersion, type StoppedJobFence } from "../../canvas/stopQueue";
 import { onStopSettled } from "../../canvas/stopSender";
 import { t } from "../../i18n";
 import { BUDDY, memberName } from "../../lib/lead";
@@ -20,6 +20,8 @@ export interface GivenView {
   readonly now: GivenNow | null;
   /** how a Stop of the person's stands, until it is answered */
   readonly stop: StopNow | null;
+  /** last observed job timestamp and revision so a Stop settling away from this chat records a monotonic fence */
+  readonly seen?: StoppedJobFence;
 }
 
 const NOTHING: GivenView = { now: null, stop: null };
@@ -66,6 +68,7 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
     views.set(line.id, {
       now: givenNow({ line, row, unseen: away || failed, answered, nowMs }),
       stop: stopNow({ kept: isStopQueued(shop, job), going: isStopInFlight(shop, job), status }),
+      ...(row ? { seen: { at: row.at, rev: row.rev ?? null } } : {}),
     });
   }
 

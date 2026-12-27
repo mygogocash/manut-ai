@@ -158,6 +158,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.oneFile": "Manut อ่านได้ทีละ 1 ไฟล์ต่อข้อความ ส่งไฟล์อื่นแยกอีกข้อความนะ",
   "rt.chat.fileGone": "ไฟล์ไม่ได้แนบอยู่แล้ว จึงไม่ได้ส่งออกไป ลองแนบใหม่อีกครั้ง",
   "rt.chat.filesFull": "แชตนี้มีครบ {max} ไฟล์แล้ว เปิดแชตใหม่ได้เลย",
+  "rt.chat.chatFilesFull": "พื้นที่ทำงานเก็บไฟล์ในทุกแชตกับ Manut รวมกันได้สูงสุด {max} ไฟล์ ลบแชตที่มีไฟล์ออกก่อนเพื่อแนบเพิ่ม",
   "rt.chat.fileRefused": "API ไม่รับไฟล์นี้ Manut จึงไม่ได้ตอบ",
   "rt.chat.fileHeic": "แปลง {name} เป็น JPEG ที่นี่ไม่ได้ จึงไม่ได้ส่งออกไป บันทึกเป็น JPEG หรือ PNG แล้วแนบใหม่นะ",
   "rt.chat.mediaTooBig": "รูปหรือ PDF ใหญ่ได้ไม่เกิน {max} MB จึงไม่ได้ส่งออกไป",
