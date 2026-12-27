@@ -31,7 +31,7 @@ node tools/shop-tests/src/summary.mjs --check
 ## Counts
 
 <!-- BEGIN GENERATED COUNTS -->
-Total jobs: **100** (every job has `v: 1` and `readBy: null` until two Thai readers confirm it apart from each other).
+Total jobs: **100** (all `v: 1`; confirmed by two Thai readers: **0**, awaiting Thai readers: **100**).
 
 ### Jobs by kind
 
@@ -68,6 +68,7 @@ A job can carry more than one tag when several real-world twists appear together
 | `fee_rate_table` | Synthetic fee schedule supplied inside job material | 10 |
 | `policy_window` | Return/exchange time window, condition, or non-returnable rule | 12 |
 | `courier_delay_or_loss` | Late, stalled, misrouted, or lost parcel tracking | 10 |
+
 <!-- END GENERATED COUNTS -->
 
 ## Layout
@@ -83,7 +84,7 @@ A job can carry more than one tag when several real-world twists appear together
 | `src/summary.mjs` | Generates and checks (`--write` / `--check`) the README counts tables by kind and by what makes each job hard |
 | `jobs/<id>.json` | One job definition (`v: 1`, `readBy: null` until confirmed by two Thai readers) |
 | `jobs/<id>.answers.json` | Companion test answers: one good answer that must pass (`score: 1`) and at least three bad answers (one per applicable hard rule) that must fail with `score: 0` for their exact named rule |
-| `test/*.test.mjs` | Node test suites proving schema refusal, parsers, grading rules, fixtures, synthetic data, and zero network use |
+| `test/*.test.mjs` | Node test suites proving schema refusal, parsers, grading rules, fixtures, uniqueness across all 4,950 pairs, README table sync, synthetic data, and zero network use |
 
 ## How a job is written
 
@@ -93,9 +94,12 @@ A job can carry more than one tag when several real-world twists appear together
    `packages/format`, `packages/sheets-rows`, `packages/slip-rules`) without importing from the workspace:
    - `given.shop` carries the workspace name (from `FAKE_SHOPS`), what it sells, `vatRegistered`, and `timeZone: "Asia/Bangkok"`.
    - `given.facts` carries `id`, `text`, `status` (`confirmed`, `waiting`, `disputed`, `stale`, `overruled`), and `source`.
-   - Kind-specific inputs (`priceList`, `chat`, `receiptText`, `order`, `slip`, `ordersOfDay`, `sources`, `postBrief`)
-     provide the exact raw material the team member receives.
-   - `instruction` is written in natural Thai without polite particles.
+   - Kind-specific inputs (`priceList`, `chat`, `receiptText`, `order`, `slip`, `ordersOfDay`, `sources`, `postBrief`,
+     `returnRequest`, `feeSchedule`, `parcel`) provide the exact raw material the team member receives. For
+     `order_fees` jobs, `given.feeSchedule` always supplies the synthetic fee rates to use; never cite a real
+     marketplace's fees as a fact.
+   - `instruction` is written in natural Thai without polite particles. Each job JSON is bounded to `MAX_JOB_BYTES`
+     (64 KiB) and answers passed to `checkAnswer` are bounded to `MAX_CHECK_INPUT_CHARS` (50,000 UTF-16 code units).
 3. **Record every expected fact cleanly**:
    - Money is always integer satang in `expected.amountsSatang`, `allowedAmountsSatang`, `forbiddenAmountsSatang`, and
      `expected.bookRows` (never a float).

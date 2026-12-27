@@ -6,8 +6,9 @@
 //   node tools/shop-tests/src/summary.mjs --write   # updates the generated block in README.md atomically
 //   node tools/shop-tests/src/summary.mjs --check   # exits 0 if README.md matches the files, 1 if stale
 
-import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadAllJobs } from "./loader.mjs";
 import { HARDNESS_TAGS, KINDS } from "./schema.mjs";
@@ -44,25 +45,32 @@ const HARDNESS_LABELS = Object.freeze({
   courier_delay_or_loss: "Late, stalled, misrouted, or lost parcel tracking",
 });
 
-/** Computes exact counts by kind and by hardness tag from loaded job entries. */
+/** Computes exact counts by kind, by hardness tag, and by Thai-reader confirmation state. */
 export function computeCounts(entries) {
   const byKind = Object.fromEntries(KINDS.map((k) => [k, 0]));
   const byHardness = Object.fromEntries(HARDNESS_TAGS.map((h) => [h, 0]));
+  let confirmed = 0;
+  let unconfirmed = 0;
   for (const { job } of entries) {
     byKind[job.kind] = (byKind[job.kind] ?? 0) + 1;
     for (const tag of job.hardness) {
       byHardness[tag] = (byHardness[tag] ?? 0) + 1;
     }
+    if (job.readBy === null) {
+      unconfirmed += 1;
+    } else {
+      confirmed += 1;
+    }
   }
-  return { total: entries.length, byKind, byHardness };
+  return { total: entries.length, confirmed, unconfirmed, byKind, byHardness };
 }
 
 /** Renders the Markdown tables between BEGIN_MARKER and END_MARKER. */
 export function renderCountsSection(entries) {
-  const { total, byKind, byHardness } = computeCounts(entries);
+  const { total, confirmed, unconfirmed, byKind, byHardness } = computeCounts(entries);
   const lines = [
     BEGIN_MARKER,
-    `Total jobs: **${total}** (every job has \`v: 1\` and \`readBy: null\` until two Thai readers confirm it apart from each other).`,
+    `Total jobs: **${total}** (all \`v: 1\`; confirmed by two Thai readers: **${confirmed}**, awaiting Thai readers: **${unconfirmed}**).`,
     "",
     "### Jobs by kind",
     "",
@@ -78,6 +86,7 @@ export function renderCountsSection(entries) {
     "| Tag | What makes it hard | Jobs |",
     "| --- | --- | --- |",
     ...HARDNESS_TAGS.map((h) => `| \`${h}\` | ${HARDNESS_LABELS[h] ?? h} | ${byHardness[h]} |`),
+    "",
     END_MARKER,
   ];
   return lines.join("\n");
@@ -103,7 +112,49 @@ export function readmeCountsMatch(readmeText, entries) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+function assertOwnedNonSymlink(targetPath, expectedType) {
+  const stat = lstatSync(targetPath);
+  if (stat.isSymbolicLink()) {
+    throw new Error(`refusing symlink: ${targetPath}`);
+  }
+  if (expectedType === "dir" && !stat.isDirectory()) {
+    throw new Error(`expected directory: ${targetPath}`);
+  }
+  if (expectedType === "file" && !stat.isFile()) {
+    throw new Error(`expected regular file: ${targetPath}`);
+  }
+  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+    throw new Error(`refusing path not owned by current user: ${targetPath}`);
+  }
+}
+
+/** Atomically rewrites the generated counts block in `readmePath` after refusing symlinks and foreign owners. */
+export function writeCountsToReadme(readmePath, entries) {
+  const dir = dirname(readmePath);
+  assertOwnedNonSymlink(dir, "dir");
+  assertOwnedNonSymlink(readmePath, "file");
+  const current = readFileSync(readmePath, "utf8");
+  const updated = replaceCountsInReadme(current, entries);
+  const tmpPath = join(dir, `.README.md.tmp.${process.pid}.${randomBytes(6).toString("hex")}`);
+  let written = false;
+  try {
+    writeFileSync(tmpPath, updated, { encoding: "utf8", flag: "wx", mode: 0o644 });
+    written = true;
+    renameSync(tmpPath, readmePath);
+    written = false;
+  } finally {
+    if (written) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort cleanup if rename failed.
+      }
+    }
+  }
+  return updated;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const mode = process.argv[2];
   if (mode !== "--write" && mode !== "--check") {
     console.error("usage: node tools/shop-tests/src/summary.mjs <--write|--check>");
@@ -111,26 +162,24 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   }
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
   const readmePath = join(root, "README.md");
-  const stat = lstatSync(readmePath);
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    console.error(`refusing symlink or non-file: ${readmePath}`);
+  try {
+    assertOwnedNonSymlink(root, "dir");
+    assertOwnedNonSymlink(readmePath, "file");
+    const entries = loadAllJobs(join(root, "jobs"));
+    if (mode === "--check") {
+      const current = readFileSync(readmePath, "utf8");
+      const updated = replaceCountsInReadme(current, entries);
+      if (current !== updated) {
+        console.error("tools/shop-tests/README.md counts table is out of date; run: node tools/shop-tests/src/summary.mjs --write");
+        process.exit(1);
+      }
+      console.log(`README.md counts match ${entries.length} jobs.`);
+      process.exit(0);
+    }
+    writeCountsToReadme(readmePath, entries);
+    console.log(`updated tools/shop-tests/README.md for ${entries.length} jobs.`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-  const entries = loadAllJobs(join(root, "jobs"));
-  const current = readFileSync(readmePath, "utf8");
-  const updated = replaceCountsInReadme(current, entries);
-
-  if (mode === "--check") {
-    if (current !== updated) {
-      console.error("tools/shop-tests/README.md counts table is out of date; run: node tools/shop-tests/src/summary.mjs --write");
-      process.exit(1);
-    }
-    console.log(`README.md counts match ${entries.length} jobs.`);
-    process.exit(0);
-  }
-
-  const tmpPath = join(root, `.README.md.tmp.${process.pid}`);
-  writeFileSync(tmpPath, updated, "utf8");
-  renameSync(tmpPath, readmePath);
-  console.log(`updated tools/shop-tests/README.md for ${entries.length} jobs.`);
 }
