@@ -52,7 +52,7 @@ is something a real person could have.
 
 | Kind | Use |
 | --- | --- |
-| Long Thai name, no spaces | คุณพิมพ์ชนกนันท์ ศิริวัฒนานุกูลกิจเจริญ |
+| Long Thai name, no spaces | คุณพิมพ์ชนกนันท์ศิริวัฒนานุกูลกิจเจริญ |
 | Shortest name | อ้อ |
 | Marks above and below | ปี่ ที่ นี้ กู้ ญู น้ำผึ้ง |
 | Business name | บ้านขนมฝ้าย เบเกอรี่โฮมเมด สาขาหน้าวิทยาลัยเทคนิค |
@@ -68,10 +68,11 @@ is something a real person could have.
 
 ## 5. Forms and keys
 
-- [ ] Enter while an input method is composing never sends, saves or adds. Use `composing` or `holdImeEnter` from
-      `apps/desktop/src/lib/ime.ts` on every Enter handler. The app speaks Japanese, Korean and Chinese.
-- [ ] Pasting works in every field, keys and codes included. Spaces at the ends are trimmed; spaces and hyphens in a phone
-      number or a code are accepted.
+- [ ] Enter while an input method is composing never sends, saves or adds. A handler that calls its own action on Enter
+      checks `composing(e)` from `apps/desktop/src/lib/ime.ts` before the call. `holdImeEnter`, in the same file, only
+      stops a form's own submit, not the handler's call. The app speaks Japanese, Korean and Chinese.
+- [ ] Pasting works in every field, keys and codes included. Spaces at the ends are trimmed, but never in a password: it
+      is kept exactly as typed or pasted. Spaces and hyphens in a phone number or a code are accepted.
 - [ ] An error goes away as soon as the value is right. A failed save keeps everything the person typed.
 - [ ] After a failed save the focus goes to the first field with a problem.
 - [ ] On a phone, words typed into a field are 16px or more, or iPhones zoom the page.
