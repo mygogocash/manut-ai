@@ -40,17 +40,18 @@ import { useBotReady } from "./connect/ready";
 export type RouteProbeHost = Pick<OwnKeyHost, "ownKeyStatus"> & Pick<BuddyHost, "agents">;
 
 function previousRoute(provider: string | undefined): RouteProbeInput["previous"] {
-  switch (provider) {
-    case "openai":
-    case "anthropic":
-      return { routeKind: "own_key", responder: t("bai.who", { provider: PROVIDER_NAME[provider] }) };
-    case "sample":
-      return { routeKind: "practice_sample", responder: t("chat.route.responder.sample") };
-    case "claude":
-      return { routeKind: "coding_agent", responder: agentDef("claude").label };
-    default:
-      return null;
+  if (!provider) return null;
+  if (provider === "sample") {
+    return { routeKind: "practice_sample", responder: t("chat.route.responder.sample") };
   }
+  if (provider === "claude") {
+    return { routeKind: "coding_agent", responder: agentDef("claude").label };
+  }
+  const ownName = PROVIDER_NAME[provider];
+  if (ownName) {
+    return { routeKind: "own_key", responder: t("bai.who", { provider: ownName }) };
+  }
+  return null;
 }
 
 function readinessTone(r: RouteReadiness): TagTone {

@@ -29,7 +29,6 @@ import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { WorkspaceModeBadge } from "../chat/parts/Header";
-import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { BUDDY } from "../lib/lead";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
