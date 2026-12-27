@@ -7,7 +7,7 @@
 // wears the look the person chose for them in the look editor (the store's `ui.faces`, kept on this computer for the team
 // it was chosen in: Practice, or a shop), else its own default, else a free colour no one else on the team has, wearing
 // nothing. A person (the owner, a helper) is round and wears nothing, so nobody mistakes an AI member for a person.
-import { MANUT_LOOK, OWNER_LOOK, SWATCH_IDS, lookOf, parsePick, personLook, type FaceLook, type FacePick, type FaceState, type SwatchId } from "@manut/faces";
+import { MANUT_LOOK, OWNER_LOOK, SWATCH_IDS, lookOf, parsePick, personLook, swatch, type FaceLook, type FacePick, type FaceState, type SwatchId } from "@manut/faces";
 import { BUDDY } from "../lib/lead";
 import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
@@ -82,6 +82,12 @@ export function pickOf(member: string, chosen: Readonly<Record<string, FacePick>
   return own(DEFAULT_PICKS, member) ?? null;
 }
 
+/** Plain member look in a swatch colour (no cast head, wearing nothing), used for unknown/unassigned members. */
+function plainMemberLook(colour: SwatchId): FaceLook {
+  const s = swatch(colour);
+  return { ground: s.ground, figure: s.figure, wear: s.wear, accessory: "none", plain: true };
+}
+
 /** Every member's look on a team (`members`: the ids the runtime lists). Manut wears Manut's own head. A member with a look
  *  of its own (chosen, or the app's default for it) wears it; the others, in the order of their ids, take the colours the
  *  team leaves free, wearing nothing, so two members never look alike in a list. */
@@ -102,7 +108,7 @@ export function teamLooks(members: readonly string[], chosen: Readonly<Record<st
   }
   const free = SWATCH_IDS.filter((c) => !taken.has(c));
   const pool = free.length ? free : SWATCH_IDS;
-  rest.sort().forEach((m, i) => out.set(m, lookOf({ colour: pool[i % pool.length], accessory: "none" })));
+  rest.sort().forEach((m, i) => out.set(m, plainMemberLook(pool[i % pool.length])));
   return out;
 }
 
@@ -111,7 +117,7 @@ export function teamLooks(members: readonly string[], chosen: Readonly<Record<st
 export function memberLook(member: string, chosen: Readonly<Record<string, FacePick>> = {}): FaceLook {
   if (member === BUDDY) return MANUT_LOOK;
   const pick = pickOf(member, chosen);
-  return lookOf(pick ?? { colour: SWATCH_IDS[hashOf(member) % SWATCH_IDS.length], accessory: "none" });
+  return pick ? lookOf(pick) : plainMemberLook(SWATCH_IDS[hashOf(member) % SWATCH_IDS.length]);
 }
 
 /** What of the store a member's look is read from: the team the runtime lists, the person's choices and the shop being

@@ -64,9 +64,9 @@ describe("a member's face", () => {
     expect(box(sideMenu)).not.toContain(" round");
     expect(sideMenu).toContain('width="36" height="36"');
     expect(sideMenu).toContain('data-head="manut"');
-    expect(sideMenu).toContain('rx="133.8"');
+    expect(sideMenu).toContain(`rx="${PORTRAIT_CORNER}"`);
     const large = renderToString(<Avatar bot="buddy" size={64} />);
-    expect(large).toContain(`<rect x="0" y="0" width="512" height="512" rx="${PORTRAIT_CORNER}"/>`);
+    expect(large).toContain(`<rect width="512" height="512" rx="${PORTRAIT_CORNER}"/>`);
     for (const size of [20, 36, 56, 144]) {
       const sized = renderToString(<Avatar bot="nam" size={size} />);
       expect(sized, String(size)).toContain(`width="${size}" height="${size}"`);

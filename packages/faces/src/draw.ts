@@ -417,9 +417,12 @@ export function face(member: string | FaceLook, state: FaceState = "idle", size 
     );
   }
 
-  // Three portrait crops: close crop under 28px and 28-55px so heads stay legible at 16-36px, full 512 at >=56px.
+  // Three portrait crops inside a uniform 512x512 frame (30% corner = 153.6 at every size): close crop under 28px and
+  // 28-55px so heads stay legible at 16-36px, full 512x512 at >=56px. Keeping the 512x512 frame ensures faces.css keyframe
+  // offsets (4px bob, 240px hand rise) and ground rects stay uniform across all sizes.
   const [vx, vy, vw, vh] = detail === "sm" ? [86, 14, 420, 420] : detail === "md" ? [74, 4, 446, 446] : [0, 0, 512, 512];
-  const rx = Math.round(vw * 0.3 * 10) / 10;
+  const cropTransform =
+    detail === "lg" ? null : `scale(${(512 / vw).toFixed(4)}) translate(${-vx} ${-vy})`;
   const dx = head === "ploy" ? (detail === "sm" ? -3 : 0) : detail === "sm" ? 6 : detail === "md" ? 2 : 0;
   const eyeScale = head === "nok" && worn ? 0.84 : head === "ploy" && detail === "sm" ? 0.86 : 1;
   const rawEye = eyeMarkup(st, c, detail);
@@ -465,12 +468,13 @@ export function face(member: string | FaceLook, state: FaceState = "idle", size 
     simplifySmall(wearMarkup, detail) +
     laptop +
     hands;
+  const croppedBody = cropTransform ? `<g transform="${cropTransform}">${figureMarkup}</g>` : figureMarkup;
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${side}" height="${side}" class="mf" data-s="${st}" data-head="${head}" data-d="${detail}" aria-hidden="true" focusable="false">` +
-    `<defs><clipPath id="c${id}"><rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" rx="${rx}"/></clipPath>${bodyClipDef}</defs>` +
-    `<g clip-path="url(#c${id})"${paused ? ` opacity=".7"` : ""}><rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${c.g}"/>` +
-    `<g class="mf-body">${figureMarkup}</g>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="${side}" height="${side}" class="mf" data-s="${st}" data-head="${head}" data-d="${detail}" aria-hidden="true" focusable="false">` +
+    `<defs><clipPath id="c${id}"><rect width="512" height="512" rx="${PORTRAIT_CORNER}"/></clipPath>${bodyClipDef}</defs>` +
+    `<g clip-path="url(#c${id})"${paused ? ` opacity=".7"` : ""}><rect width="512" height="512" fill="${c.g}"/>` +
+    `<g class="mf-body">${croppedBody}</g>` +
     `</g></svg>`
   );
 }

@@ -65,7 +65,7 @@ describe("the brand mark keeps 22.5% while portraits use 30%", () => {
     expect(manut).toContain(`fill="${MANUT_LOOK.ground}"`);
     expect(manut).toContain(`fill="${MANUT_LOOK.figure}"`);
     expect(has(manut, TICK)).toBe(true);
-    expect(manut).toContain(`<rect x="0" y="0" width="512" height="512" rx="${PORTRAIT_CORNER}"/>`);
+    expect(manut).toContain(`<rect width="512" height="512" rx="${PORTRAIT_CORNER}"/>`);
     expect(manut).not.toContain(`rx="${CORNER}"`);
   });
 });
@@ -93,9 +93,9 @@ describe("six distinct cast heads and three size tiers", () => {
       const look: FaceLook = head === "manut" ? MANUT_LOOK : lookOf(makePick("sky", head, true));
       const svg = face(look, "idle", 36, { id: head });
       expect(svg).toContain(`data-head="${head}"`);
-      // At 36px (md tier, viewBox width 446), 30% corner is 133.8
-      expect(svg).toContain('viewBox="74 4 446 446"');
-      expect(svg).toContain('rx="133.8"');
+      // Every portrait uses the 512x512 frame with 30% corner (153.6) and applies the md crop transform at 36px.
+      expect(svg).toContain(`rx="${PORTRAIT_CORNER}"`);
+      expect(svg).toContain('transform="scale(1.1480) translate(-74 -4)"');
       svgs.add(svg.replaceAll(head, "X"));
     }
     expect(svgs.size).toBe(7);
@@ -114,13 +114,13 @@ describe("six distinct cast heads and three size tiers", () => {
     const md = face(mali, "idle", 36, { id: "m" });
     const lg = face(mali, "idle", 144, { id: "l" });
     expect(sm).toContain('data-d="sm"');
-    expect(sm).toContain('viewBox="86 14 420 420"');
-    expect(sm).toContain('rx="126"');
+    expect(sm).toContain('transform="scale(1.2190) translate(-86 -14)"');
+    expect(sm).toContain(`rx="${PORTRAIT_CORNER}"`);
     expect(md).toContain('data-d="md"');
-    expect(md).toContain('viewBox="74 4 446 446"');
-    expect(md).toContain('rx="133.8"');
+    expect(md).toContain('transform="scale(1.1480) translate(-74 -4)"');
+    expect(md).toContain(`rx="${PORTRAIT_CORNER}"`);
     expect(lg).toContain('data-d="lg"');
-    expect(lg).toContain('viewBox="0 0 512 512"');
+    expect(lg).not.toContain('transform="scale(1.');
     expect(lg).toContain(`rx="${PORTRAIT_CORNER}"`);
     // Small size strips thin 8px hair-strand lines for clarity at 16-24px.
     expect(sm).not.toContain('stroke-width="8"');
@@ -179,7 +179,7 @@ describe("each state draws its own parts", () => {
 describe("a face's look", () => {
   it("draws in the member's colours: the ground, the figure and the thing worn", () => {
     const svg = face(mali, "work", 34);
-    expect(svg).toContain(`<rect x="74" y="4" width="446" height="446" fill="${mali.ground}"/>`);
+    expect(svg).toContain(`<rect width="512" height="512" fill="${mali.ground}"/>`);
     expect(svg).toContain(`fill="${mali.figure}"`);
     expect(svg).toContain(`stroke="${mali.wear}" stroke-width="28"`);
   });
