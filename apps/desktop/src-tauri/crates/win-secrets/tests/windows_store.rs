@@ -1144,10 +1144,7 @@ fn refuses_account_file_with_permissive_dacl_on_read_and_kept_and_tightens_on_wr
     assert_dacl_is_only_current_user_and_system(&sealed);
     assert_eq!(store.kept("acct"), Ok(true));
     let val = store.read("acct").expect("read after re-seal");
-    assert_eq!(
-        val.as_deref().map(String::as_str),
-        Some("re-sealed-secret")
-    );
+    assert_eq!(val.as_deref().map(String::as_str), Some("re-sealed-secret"));
 }
 
 #[test]
