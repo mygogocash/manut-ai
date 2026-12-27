@@ -97,6 +97,7 @@ import {
   type PromoDraftState,
 } from "./promoPublish";
 import { MoneyReceivedSection } from "../sellerPayout/MoneyReceivedSection";
+import { ParcelsAttentionSection } from "../sellerPayout/ParcelsAttentionSection";
 import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
@@ -145,6 +146,8 @@ export interface ArtifactsViewProps {
   made?: ReactNode;
   /** local money received per order (item 405, S3), drawn beside what the team made */
   sellerPayout?: ReactNode;
+  /** local parcels that need attention (item 406, S6), beside Money Received */
+  parcels?: ReactNode;
   /** seller dispute cases and deadline clock (item 390, S4), beside the sales report in Library */
   disputes?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
@@ -360,6 +363,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
         )}
         {p.made}
         {p.sellerPayout}
+        {p.parcels}
         {p.disputes}
         {ready && p.links.length === 0 && (
           <Empty
@@ -1488,6 +1492,7 @@ export function ArtifactsPage() {
           />
         }
         sellerPayout={<MoneyReceivedSection />}
+        parcels={<ParcelsAttentionSection />}
       />
     </>
   );

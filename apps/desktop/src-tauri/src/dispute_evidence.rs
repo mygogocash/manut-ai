@@ -43,8 +43,8 @@ pub const MAX_EVIDENCE_ID_LEN: usize = 64;
 /// Sanity cap for video clip duration reporting (12 hours); corrupt/all-ones headers return `None`.
 pub const MAX_CLIP_DURATION_SEC: u64 = 12 * 3600;
 
-/// Closed allowlist of evidence checklist slots covering all six dispute reasons.
-pub const EVIDENCE_SLOTS: [&str; 12] = [
+/// Closed allowlist of evidence checklist slots covering all dispute reasons.
+pub const EVIDENCE_SLOTS: [&str; 13] = [
     "packing_item_label",
     "return_parcel_outside_label",
     "returned_item",
@@ -57,10 +57,11 @@ pub const EVIDENCE_SLOTS: [&str; 12] = [
     "sent_weight",
     "invoice_or_dealer",
     "tracking_status",
+    "pickup_wait_photo",
 ];
 
-/// Closed allowlist of factual, non-accusatory statement checkbox identifiers across all six reasons.
-pub const FACT_IDS: [&str; 18] = [
+/// Closed allowlist of factual, non-accusatory statement checkbox identifiers across all dispute reasons.
+pub const FACT_IDS: [&str; 20] = [
     // wrong_item
     "packed_correct_item_before_ship",
     "label_matches_order_on_pack",
@@ -85,6 +86,9 @@ pub const FACT_IDS: [&str; 18] = [
     // never_arrived
     "return_parcel_not_delivered",
     "tracking_status_captured",
+    // carrier_no_pickup (S6)
+    "parcels_ready_at_pickup_time",
+    "carrier_did_not_arrive_pickup",
 ];
 
 /// Allowed file extensions (lowercase ASCII) for original evidence files.

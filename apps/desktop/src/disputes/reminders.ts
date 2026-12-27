@@ -399,6 +399,17 @@ export function onDisputeDataChanged(fn: () => void): () => void {
   return () => dataListeners.delete(fn);
 }
 
+/** Notify mounted dispute views (such as `DisputesSection`) that a case or evidence pack changed elsewhere. */
+export function emitDisputeDataChanged(): void {
+  for (const fn of [...dataListeners]) {
+    try {
+      fn();
+    } catch {
+      /* keep notifying remaining listeners */
+    }
+  }
+}
+
 /** Subscribe to deliberate sign-out so mounted UI drops case data and open drafts immediately without reloading. */
 export function onDisputeSignOut(fn: () => void): () => void {
   signOutListeners.add(fn);

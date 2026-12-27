@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 7, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 8, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (7)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -21,6 +21,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 403 | `feat/seller-payout` | Pure whole-satang math for what each marketplace order really paid in `packages/seller-payout` (`docs/decisions/403-seller-payout.md`): check each order to the satang ... | Gemini 4 Neon |
 | 404 | `feat/seller-files` | Local spreadsheet reader for Shopee, Lazada and TikTok income and order files in `apps/desktop/src-tauri/src/seller_files.rs` and shared column maps in ... | Gemini 4 Neon |
 | 405 | `feat/money-received` | Money received screen in Library beside what the team made (`docs/decisions/405-money-received.md`): shown by Ton, team chat requests and spreadsheet attachments open ... | Gemini 4 Neon |
+| 406 | `feat/parcels-attention` | Parcels that need attention in Library (`docs/decisions/406-parcels-attention.md`): reads order files through `seller_files.rs` with optional parcel columns, shows four ... | Gemini 4 Neon |
 
 ## Ready to build (2)
 

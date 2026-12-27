@@ -38,6 +38,7 @@ export const REASON_CHECKLIST: Readonly<Record<DisputeReason, readonly EvidenceS
   missing_item: ["packing_clip", "sent_weight"],
   counterfeit_claim: ["invoice_or_dealer"],
   never_arrived: ["tracking_status"],
+  carrier_no_pickup: ["pickup_wait_photo"],
 };
 
 export interface ChecklistSlotStatus {

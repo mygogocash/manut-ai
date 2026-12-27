@@ -123,6 +123,7 @@ import { pal } from "./en/pal";
 import { panel } from "./en/panel";
 import { paste } from "./en/paste";
 import { pause } from "./en/pause";
+import { parcels } from "./en/parcels";
 import { payout } from "./en/payout";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
@@ -338,6 +339,7 @@ export const en = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

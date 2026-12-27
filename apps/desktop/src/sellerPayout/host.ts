@@ -144,6 +144,26 @@ export function onSellerPayoutSignOut(listener: () => void): () => void {
   };
 }
 
+/** Listeners notified when payout/order files change in memory so Money Received and Parcels stay in sync. */
+const dataListeners = new Set<(source: "payout" | "parcels") => void>();
+
+export function onSellerPayoutDataChanged(listener: (source: "payout" | "parcels") => void): () => void {
+  dataListeners.add(listener);
+  return () => {
+    dataListeners.delete(listener);
+  };
+}
+
+export function emitSellerPayoutDataChanged(source: "payout" | "parcels"): void {
+  for (const fn of [...dataListeners]) {
+    try {
+      fn(source);
+    } catch {
+      // Keep notifying remaining listeners.
+    }
+  }
+}
+
 /** Called from `clearHalfDone` on deliberate sign-out: drops mounted state and revokes the shell role gate. */
 export function clearSellerPayoutSession(): void {
   for (const fn of [...signOutListeners]) {

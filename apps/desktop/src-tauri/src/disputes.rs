@@ -60,14 +60,15 @@ pub const MAX_TRACKED_WORKSPACES: usize = 256;
 /// Closed list of supported marketplaces.
 pub const MARKETPLACES: [&str; 3] = ["shopee", "lazada", "tiktok_shop"];
 
-/// Closed list of dispute reasons (the six reasons used across S4 and S5).
-pub const REASONS: [&str; 6] = [
+/// Closed list of dispute reasons (the six return reasons plus carrier pickup no-show from S6).
+pub const REASONS: [&str; 7] = [
     "wrong_item",
     "empty_or_incomplete",
     "used_or_damaged",
     "missing_item",
     "counterfeit_claim",
     "never_arrived",
+    "carrier_no_pickup",
 ];
 
 /// Closed list of marketplace deadline steps (the rows of the S4 deadline table).

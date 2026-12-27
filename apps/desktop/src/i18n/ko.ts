@@ -122,6 +122,7 @@ import { pal } from "./ko/pal";
 import { panel } from "./ko/panel";
 import { paste } from "./ko/paste";
 import { pause } from "./ko/pause";
+import { parcels } from "./ko/parcels";
 import { payout } from "./ko/payout";
 import { peer } from "./ko/peer";
 import { people } from "./ko/people";
@@ -337,6 +338,7 @@ export const ko: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,
