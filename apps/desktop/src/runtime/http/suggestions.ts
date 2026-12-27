@@ -5,10 +5,11 @@
 //   with `owner_only`.
 // - When the API answers `403 feature_disabled` or `404 not_found` (`chatJobs` stays off by default), this workspace is
 //   quietly backed off in memory for `OFF_MS` (10 minutes) so opening Manut's chat does not spam requests; sign-out
-//   clears the backoff via `onForget`.
+//   clears the backoff and advances `forgetGen` so a late 403/404 from the previous session cannot poison the next one.
 // - Strictly decodes every field of `JobSuggestion` and rejects `books_sheet` or unknown job kinds.
 // - `chat.suggestion.accept` sends ONLY `{ key, requestId, expectedShop }` — never job kind, member, topic, or messageId.
-//   A write whose reply was lost returns `UNCONFIRMED` rather than pretending nothing started.
+//   Definite pre-start 503 refusals (`BEFORE_START`) report unavailable; only `start_unconfirmed`, codeless 5xx, or a
+//   lost reply after leaving reports `UNCONFIRMED`.
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { Msg } from "../../lib/protocol";
@@ -34,6 +35,18 @@ const EVENTS: ReadonlySet<string> = new Set<SuggestionEvent>([
 ]);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_CUSTOMER = 64;
+
+/** Server 5xx codes that fail deterministically before any job is started (mirroring `chatAsk.ts`), so the UI does not
+ *  claim the start was unconfirmed when nothing started. */
+const BEFORE_START = new Set([
+  "suggestions_unavailable",
+  "rate_limit_unavailable",
+  "people_unavailable",
+  "not_configured",
+  "meter_unavailable",
+  "team_unavailable",
+  "chat_unavailable",
+]);
 
 /** Decodes `{ suggestion }` from `GET /v1/chat/suggestions`, returning null for none, malformed shapes, or `books_sheet`. */
 export function decodeSuggestion(json: unknown): JobSuggestion | null {
@@ -104,15 +117,21 @@ function isoMs(value: unknown): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function decodeAccept(shop: string, json: unknown, nowMs: number): SuggestionAcceptResult | null {
+function decodeAccept(
+  shop: string,
+  json: unknown,
+  nowMs: number,
+  rememberThread?: (shop: string, threadJson: unknown) => string | null,
+): SuggestionAcceptResult | null {
   if (!isObj(json) || typeof json.taskId !== "string" || !API_ID.test(json.taskId)) return null;
   const job = jobGiven(json.job);
   if (!job || job.kind === "books_sheet") return null;
   const taskId = json.taskId;
   const already = json.already === true;
 
-  // Decode the kept owner message + given-work line in Manut's main chat when present.
-  const threadId = isObj(json.thread) && typeof json.thread.id === "string" && API_ID.test(json.thread.id) ? json.thread.id : null;
+  // Register the created non-companion task chat in BuddyChat so openThread + Recents see it immediately.
+  const registeredId = rememberThread ? rememberThread(shop, json.thread) : null;
+  const threadId = registeredId ?? (isObj(json.thread) && typeof json.thread.id === "string" && API_ID.test(json.thread.id) && json.thread.companion !== true ? json.thread.id : null);
   const msg = isObj(json.message) ? json.message : null;
   const ans = isObj(json.answer) ? json.answer : null;
   if (
@@ -137,13 +156,14 @@ function decodeAccept(shop: string, json: unknown, nowMs: number): SuggestionAcc
       shop,
       job,
       task_id: taskId,
+      thread_id: threadId,
       ...(already ? { already: true } : {}),
       user: { id: `${threadId}/${msg.id}`, text: msg.text, ts: msgAt / 1000 },
       given: { line },
     };
   }
 
-  // Job started, even if writing the chat line failed (e.g. companion_full): report honestly with note.
+  // Job started, even if writing the chat line failed (e.g. threads_full): report honestly with note.
   const unkept = `${UNKEPT_LINE}${taskId}`;
   const line: Msg = {
     id: unkept,
@@ -168,6 +188,7 @@ export interface SuggestionHandlerOpts {
   now: () => number;
   called: (shop: string, member: string) => string;
   accepted: () => void;
+  rememberThread?: (shop: string, threadJson: unknown) => string | null;
   onForget: (clear: () => void) => void;
 }
 
@@ -175,7 +196,15 @@ export interface SuggestionHandlerOpts {
 export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts): Handlers {
   // Back off workspaces where `chatJobs` is switched off so revisiting Manut's chat does not spam 403/404.
   const offUntil = new Map<string, number>();
-  opts.onForget(() => offUntil.clear());
+  let forgetGen = 0;
+  opts.onForget(() => {
+    forgetGen += 1;
+    offUntil.clear();
+  });
+
+  const markOff = (shop: string, gen: number): void => {
+    if (forgetGen === gen) offUntil.set(shop, opts.now() + OFF_MS);
+  };
 
   const ownedShop = (shop: unknown): string => {
     if (typeof shop !== "string" || !shop) throw new OpError("invalid_request", t("rt.notFound"));
@@ -185,7 +214,7 @@ export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts)
     return shop;
   };
 
-  const refuseWrite = (answer: Exclude<ShopAnswer, { kind: "ok" }>, shop: string, kind: "dismiss" | "accept"): OpError => {
+  const refuseWrite = (answer: Exclude<ShopAnswer, { kind: "ok" }>, shop: string, kind: "dismiss" | "accept", gen: number): OpError => {
     if (answer.kind === "left") return link.departed(shop, answer.departure);
     if (answer.kind === "signed_out") return new OpError("signed_out", t("rt.signedOut"));
     if (answer.kind === "offline") {
@@ -194,15 +223,18 @@ export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts)
         : new OpError("offline", t("rt.offline"));
     }
     if (answer.kind === "unavailable") {
-      if (kind === "accept" && (answer.code === "start_unconfirmed" || !answer.unsent)) {
-        return new OpError(UNCONFIRMED, t("chat.suggest.unconfirmed"));
+      if (kind === "accept") {
+        if (answer.code && BEFORE_START.has(answer.code)) {
+          return new OpError(answer.code, t("rt.unavailable"));
+        }
+        if (!answer.unsent) return new OpError(UNCONFIRMED, t("chat.suggest.unconfirmed"));
       }
-      return new OpError("unavailable", kind === "dismiss" ? t("chat.suggest.dismissFailed") : t("rt.unavailable"));
+      return new OpError(answer.code || "unavailable", kind === "dismiss" ? t("chat.suggest.dismissFailed") : t("rt.unavailable"));
     }
     const code = answer.code;
     if (code === "shop_mismatch") return new OpError(code, t("chat.notSentMoved"));
     if (code === "feature_disabled" || code === "not_found") {
-      offUntil.set(shop, opts.now() + OFF_MS);
+      markOff(shop, gen);
       return new OpError(code, t("chat.suggest.stale"));
     }
     if (code === "suggestion_stale") return new OpError(code, t("chat.suggest.stale"));
@@ -222,14 +254,16 @@ export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts)
       } catch {
         return { shop: null, suggestion: null };
       }
+      const myGen = forgetGen;
       const viewed = await link.viewed();
       if (!viewed || viewed.role !== "owner") return { shop: viewed?.shop ?? null, suggestion: null };
       if (p.shop && p.shop !== viewed.shop) return { shop: viewed.shop, suggestion: null };
       const until = offUntil.get(viewed.shop);
       if (until !== undefined && opts.now() < until) return { shop: viewed.shop, suggestion: null };
       const answer = await link.read(viewed.shop, CHAT_SUGGESTIONS_PATH);
+      if (forgetGen !== myGen) return { shop: null, suggestion: null };
       if (answer.kind === "refused" && (answer.code === "feature_disabled" || answer.code === "not_found")) {
-        offUntil.set(viewed.shop, opts.now() + OFF_MS);
+        markOff(viewed.shop, myGen);
         return { shop: viewed.shop, suggestion: null };
       }
       if (answer.kind !== "ok") return { shop: viewed.shop, suggestion: null };
@@ -238,17 +272,19 @@ export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts)
 
     "chat.suggestion.dismiss": async (p) => {
       link.live();
+      const myGen = forgetGen;
       const shop = ownedShop(p.shop);
       if (typeof p.key !== "string" || !SUGGESTION_KEY_RE.test(p.key)) {
         throw new OpError("invalid_request", t("chat.suggest.dismissFailed"));
       }
       const answer = await link.write(shop, CHAT_SUGGESTIONS_DISMISS_PATH, { key: p.key, expectedShop: shop });
-      if (answer.kind !== "ok") throw refuseWrite(answer, shop, "dismiss");
+      if (answer.kind !== "ok") throw refuseWrite(answer, shop, "dismiss", myGen);
       return { ok: true, key: p.key };
     },
 
     "chat.suggestion.accept": async (p) => {
       link.live();
+      const myGen = forgetGen;
       const shop = ownedShop(p.shop);
       if (typeof p.key !== "string" || !SUGGESTION_KEY_RE.test(p.key) || typeof p.request_id !== "string" || !API_ID.test(p.request_id)) {
         throw new OpError("invalid_request", t("rt.unavailable"));
@@ -258,10 +294,10 @@ export function suggestionHandlers(link: OwnerLink, opts: SuggestionHandlerOpts)
         requestId: p.request_id,
         expectedShop: shop,
       });
-      if (answer.kind !== "ok") throw refuseWrite(answer, shop, "accept");
-      const decoded = decodeAccept(shop, answer.json, opts.now());
+      if (answer.kind !== "ok") throw refuseWrite(answer, shop, "accept", myGen);
+      const decoded = decodeAccept(shop, answer.json, opts.now(), forgetGen === myGen ? opts.rememberThread : undefined);
       if (!decoded) throw new OpError(UNCONFIRMED, t("chat.suggest.unconfirmed"));
-      opts.accepted();
+      if (forgetGen === myGen) opts.accepted();
       return decoded;
     },
   };

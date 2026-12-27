@@ -1,6 +1,7 @@
 // Manut may suggest a job (item 383e; docs/design/team-first/README.md, "383e"; $HO/drawings/Manut.png):
 // one suggestion at a time in Manut's main chat from dates and what the team already knows, waiting for the
-// owner's word, keeping "Not yet" across reloads, never shown to helpers, black primary button (never Mangosteen),
+// owner's word, keeping "Not yet" across reloads, opening accepted work in a persisted chat listed in Recents,
+// showing real HttpRuntime refusals cleanly, never shown to helpers, black primary button (never Mangosteen),
 // and zero overflow at 1280x880 and 900x600 across all five languages.
 //
 // Shots: MANUT_SHOTS=<dir> -> manut-suggestion-{season-en,accepted,narrow-en,narrow-th}.png
@@ -63,11 +64,19 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-async function stubConnected(page: Page, opts: { role?: "owner" | "helper"; suggestion?: StubSuggestion | null } = {}) {
+async function stubConnected(
+  page: Page,
+  opts: {
+    role?: "owner" | "helper";
+    suggestion?: StubSuggestion | null;
+    acceptErrors?: { status: number; json: Record<string, unknown> }[];
+  } = {},
+) {
   const role = opts.role ?? "owner";
   const suggestion = opts.suggestion === undefined ? SEASON_SUG : opts.suggestion;
+  const acceptErrors = opts.acceptErrors ?? [];
   await page.addInitScript(
-    ({ role, suggestion }) => {
+    ({ role, suggestion, acceptErrors }) => {
       localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
       const w = window as unknown as { __calls: Call[] };
       w.__calls = [];
@@ -76,19 +85,24 @@ async function stubConnected(page: Page, opts: { role?: "owner" | "helper"; sugg
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
       const shop = { id: "pilot:shop-a", name: "Ban Khanom", ownerName: "Fon" };
       const STORAGE_KEY = "manut.e2e.suggestions.dismissed";
-      const readDismissed = (): Record<string, string> => {
+      const THREADS_KEY = "manut.e2e.suggestions.threads";
+      const TASKS_KEY = "manut.e2e.suggestions.tasks";
+      const readJson = <T,>(k: string, fallback: T): T => {
         try {
-          return JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "{}") as Record<string, string>;
+          const raw = sessionStorage.getItem(k);
+          return raw ? (JSON.parse(raw) as T) : fallback;
         } catch {
-          return {};
+          return fallback;
         }
       };
+      const writeJson = (k: string, v: unknown) => sessionStorage.setItem(k, JSON.stringify(v));
+      const readDismissed = () => readJson<Record<string, string>>(STORAGE_KEY, {});
       const markDismissed = (k: string, how: string) => {
         const cur = readDismissed();
         cur[k] = how;
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(cur));
+        writeJson(STORAGE_KEY, cur);
       };
-      const tasks: unknown[] = [];
+      let acceptIdx = 0;
 
       let n = 0;
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -126,13 +140,23 @@ async function stubConnected(page: Page, opts: { role?: "owner" | "helper"; sugg
             });
           }
           if (key === "POST /v1/feed/ticket") return reply(404, { error: "not_found" });
-          if (key === "GET /v1/tasks") return reply(200, { tasks });
+          if (key === "GET /v1/tasks") return reply(200, { tasks: readJson<unknown[]>(TASKS_KEY, []) });
           if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
           if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
           if (key === "GET /v1/routines") {
             return reply(200, { tenant: shop.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
           }
-          if (key === "GET /v1/chat/threads") return reply(200, { threads: [] });
+          if (key === "GET /v1/chat/threads") {
+            const threads = readJson<{ thread: Record<string, unknown>; messages: unknown[] }[]>(THREADS_KEY, []);
+            return reply(200, { threads: threads.map((x) => x.thread) });
+          }
+          const oneThread = /^\/v1\/chat\/threads\/([^/]+)$/.exec(url.pathname);
+          if (args.method === "GET" && oneThread) {
+            const tid = decodeURIComponent(oneThread[1]!);
+            const found = readJson<{ thread: { id: string }; messages: unknown[] }[]>(THREADS_KEY, []).find((x) => x.thread.id === tid);
+            if (!found) return reply(404, { error: "thread_not_found" });
+            return reply(200, { thread: found.thread, messages: found.messages, next: null });
+          }
           if (key === "GET /v1/chat/models") return reply(200, { models: [], current: "" });
           if (key === "GET /v1/approvals") return reply(200, { state: url.searchParams.get("state") || "open", approvals: [] });
           if (key === "GET /v1/chat/suggestions") {
@@ -145,14 +169,19 @@ async function stubConnected(page: Page, opts: { role?: "owner" | "helper"; sugg
             return reply(200, { ok: true, key: body?.key });
           }
           if (key === "POST /v1/chat/suggestions/accept") {
+            if (acceptIdx < acceptErrors.length) {
+              const err = acceptErrors[acceptIdx++]!;
+              return reply(err.status, err.json);
+            }
             const k = String(body?.key ?? "");
             markDismissed(k, "started");
             const taskId = "worker-task-sug-1";
+            const tasks = readJson<unknown[]>(TASKS_KEY, []);
             tasks.push({
               task: {
                 id: taskId,
                 title: "Draft a post about New Year 2027",
-                objective: "Prepare a New Year 2027 post",
+                objective: "New Year 2027 post",
                 state: "inProgress",
                 location: "cloud",
                 funding: "cloudBYOK",
@@ -166,19 +195,29 @@ async function stubConnected(page: Page, opts: { role?: "owner" | "helper"; sugg
               attemptsTruncated: false,
               drafts: [],
             });
+            writeJson(TASKS_KEY, tasks);
+
+            const createdAt = iso(Date.now());
+            const thread = { id: "t-sug-1", title: "New Year 2027 post", messageCount: 2, createdAt, updatedAt: createdAt };
+            const message = { id: "m-1", from: "owner", text: "New Year 2027 post", at: createdAt };
+            const answer = { id: "m-2", from: "buddy", text: "", at: createdAt, job: { kind: "post", member: "pim", taskId } };
+            const threads = readJson<{ thread: Record<string, unknown>; messages: unknown[] }[]>(THREADS_KEY, []);
+            threads.unshift({ thread, messages: [message, answer] });
+            writeJson(THREADS_KEY, threads);
+
             return reply(200, {
               job: suggestion?.job ?? { kind: "post", member: "pim" },
               taskId,
-              thread: { id: "t-comp-1", companion: true, title: "Manut", messageCount: 2, createdAt: iso(now), updatedAt: iso(Date.now()) },
-              message: { id: "m-1", from: "owner", text: "Prepare a New Year 2027 post", at: iso(Date.now()) },
-              answer: { id: "m-2", from: "buddy", text: "", at: iso(Date.now()), job: { kind: "post", member: "pim", taskId } },
+              thread,
+              message,
+              answer,
             });
           }
           return reply(404, { error: "not_found" });
         },
       };
     },
-    { role, suggestion },
+    { role, suggestion, acceptErrors },
   );
 }
 
@@ -226,7 +265,7 @@ test("shows one suggestion in Manut's chat with black primary button, persists N
   await expect(block).toHaveCount(0);
 });
 
-test("accepting starts the job once with only { key, requestId, expectedShop } and shows the given-work line in Manut's chat", async ({ page }) => {
+test("accepting starts the job once with only { key, requestId, expectedShop }, opens its own chat, and preserves the given-work line across reload", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 880 });
   await stubConnected(page);
   await page.goto(`http://127.0.0.1:${PORT}/`);
@@ -245,11 +284,46 @@ test("accepting starts the job once with only { key, requestId, expectedShop } a
   expect(body.expectedShop).toBe("pilot:shop-a");
   expect(typeof body.requestId).toBe("string");
 
-  // Given-work row appears right in Manut's main chat and focus moves to composer.
+  // Opens the created chat of its own with the given-work row, listed in Recents.
+  await expect(page.getByTestId("thread-title")).toContainText("New Year 2027 post");
   await expect(page.getByTestId("given-line")).toBeVisible();
   await expect(page.getByTestId("given-to")).toContainText("Manut gave this to Pim");
-  await expect(page.locator('.pane[data-pane="buddy"] textarea')).toBeFocused();
   await shot(page, "accepted");
+
+  // Reloading keeps the chat and its given-work line intact!
+  await page.reload();
+  await expect(page.getByTestId("given-line")).toBeVisible();
+  await expect(page.getByTestId("given-to")).toContainText("Manut gave this to Pim");
+});
+
+test("shows real HttpRuntime refusal messages for paused team and stale suggestion, keeping focus on refusal", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await stubConnected(page, {
+    acceptErrors: [
+      { status: 409, json: { error: "team_paused", job: { kind: "post", member: "pim" } } },
+      { status: 409, json: { error: "suggestion_stale" } },
+    ],
+  });
+  await page.goto(`http://127.0.0.1:${PORT}/`);
+  await openChat(page, "buddy", "Manut");
+
+  const yes = page.getByTestId("manut-suggestion-yes");
+  await expect(yes).toBeVisible();
+  await yes.focus();
+  await page.keyboard.press("Enter");
+
+  // Must show the real paused-team message (NOT generic API unavailable) and keep keyboard focus on Yes.
+  const err = page.getByTestId("manut-suggestion-error");
+  await expect(err).toBeVisible();
+  await expect(err).toContainText(/paused/i);
+  await expect(err).not.toContainText("not answering right now");
+  await expect(yes).toBeFocused();
+
+  // Second press hits suggestion_stale -> shows stale message and removes Yes while keeping Not yet.
+  await page.keyboard.press("Enter");
+  await expect(err).toContainText("This suggestion is no longer current.");
+  await expect(yes).toHaveCount(0);
+  await expect(page.getByTestId("manut-suggestion-not-yet")).toBeVisible();
 });
 
 test("helpers never see or fetch suggestions", async ({ page }) => {

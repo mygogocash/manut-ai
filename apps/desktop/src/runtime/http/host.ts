@@ -2610,6 +2610,7 @@ export class HttpHost {
         now: () => this.now(),
         called: (shop, name) => this.nameHeld(shop, name) ?? memberName(name),
         accepted: () => void this.refresh().catch(() => undefined),
+        rememberThread: (shop, thread) => this.chat.acceptThread(shop, thread),
         onForget: (clear) => this.onForget.push(clear),
       }),
       // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).

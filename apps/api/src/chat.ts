@@ -297,8 +297,8 @@ export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string
 
 /// Whether a path is the chat's: `/v1/chat` and everything under `/v1/chat/`. The Worker's ingress gate counts every call to
 /// one of these against `CHAT_LIMITER` before the session is read (index.ts, item 143), and `chatRoute` answers exactly these,
-/// so the limit and the route can never disagree about which paths are the chat's. One is taken before `chatRoute` sees it,
-/// `/v1/chat/jobs` (chat-jobs.ts).
+/// so the limit and the route can never disagree about which paths are the chat's. Two are taken before `chatRoute` sees them:
+/// `/v1/chat/jobs` (chat-jobs.ts) and `/v1/chat/suggestions*` (chat-suggestions.ts).
 export function isChatPath(pathname: string): boolean {
   return pathname === "/v1/chat" || pathname.startsWith("/v1/chat/");
 }

@@ -6,21 +6,25 @@
 ///   non-private facts in `packages/shop-memory`, yesterday's recorded payments, and waiting unanswered customer
 ///   messages). Zero model calls on GET.
 /// - At most one suggestion at a time, waiting for the owner's word.
-/// - Owner-only, behind `chatJobs`, `buddyChat`, and `officeCloud` switches (`chatJobs` stays off by default).
+/// - Owner-only, behind `chatJobs`, `buddyChat`, and `officeCloud` switches (`chatJobs` stays off by default), and
+///   skipped/refused for self-serve workspaces waiting for operator inclusion (`waitsForOperator`).
 /// - Never suggests `books_sheet` (waits for the owner's decision on creating the first Drive spreadsheet).
-/// - Never exposes customer message text or unconfirmed/private facts.
-/// - "Not yet" persists in TenantObject (`suggestion-store.ts`), wiped on tenant deletion.
+/// - Never exposes customer message text or unconfirmed/private facts, and never puts a customer's LINE display name
+///   into `asked.words` (which reaches the worker inside `owner-note` instruction markers).
+/// - "Not yet" persists in TenantObject (`suggestion-store.ts`), included in workspace export and wiped atomically
+///   on tenant deletion.
 /// - Saying yes (`POST /v1/chat/suggestions/accept`) takes ONLY `{ key, requestId, expectedShop }` — never client-
-///   supplied job kind, member, topic, or messageId — re-validates live state server-side, and starts work strictly
-///   through `startRun` / `runWorker` under a deterministic task id per suggestion key so duplicate presses start at
-///   most one job.
+///   supplied job kind, member, topic, or messageId — re-validates live state (caller, switches, consent, shop wait,
+///   team pause, and Bangkok calendar day) right before starting work strictly through `startRun` / `runWorker` under
+///   a deterministic task id per suggestion key and try count. Keeps the given-work line in a chat of its own
+///   (`thread: null`) so Recents lists it and reloads keep it.
 
 import { maskSecrets } from "@manut/mask-secrets";
 import type { Fact } from "@manut/shop-memory";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
-import { chatWrite, expectedShopRefusal, shopConsented, shopOf, type ChatEnv } from "./chat";
+import { chatWrite, expectedShopRefusal, shopConsented, type ChatEnv } from "./chat";
 import { jobTaskId, type ChatJobsEnv, type ChatJobsFlags, type ChatJobsOptions } from "./chat-jobs";
 import { CHAT_SWITCHES, startRun } from "./job-run-object";
 import { usableFacts } from "./memory";
@@ -30,7 +34,7 @@ import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage } from "./pilot-store";
 import { readRoutines } from "./routine-setup";
 import { heldFor, type Team } from "./routine-store";
-import { waitsForOperator } from "./shop-waits";
+import { NOT_COUNTED_IN, waitsForOperator } from "./shop-waits";
 import { isSuggestionKey, type StoredSuggestions } from "./suggestion-store";
 import { readListing } from "./task-list";
 import { neverStarted } from "./task-listing";
@@ -46,7 +50,8 @@ const MAX_BODY_BYTES = 4 * 1024;
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SEASON_LEAD_DAYS = 21;
-const RECENT_TASK_LOOKBACK = 15;
+const MAX_RECENT_JOB_SCAN = 60;
+const JOB_SCAN_BATCH = 15;
 const MAX_CUSTOMER_LABEL = 64;
 
 export type SeasonalEvent = "new_year" | "valentine" | "songkran" | "mothers_day" | "double_11" | "double_12";
@@ -85,6 +90,8 @@ export type SuggestionInput = {
   readonly usableFacts: readonly Fact[];
   readonly waitingMessages: readonly InboundMessage[];
   readonly recentJobs: readonly RecentJobSummary[];
+  /** Message ids already drafted by a recent reply task (e.g. in practice mode before an approval action exists). */
+  readonly draftedMessageIds?: ReadonlySet<string>;
   readonly hasYesterdayPayments: boolean;
   readonly dismissed: ReadonlySet<string>;
   readonly team: Team;
@@ -93,58 +100,24 @@ export type SuggestionInput = {
 type ResolvedSuggestion = {
   readonly suggestion: JobSuggestion;
   readonly workerJob: WorkerJob;
+  /** Fixed neutral words passed as both the chat request line and `asked.words` — never contains customer text or names. */
   readonly ownerWords: string;
 };
 
+// One neutral topic used for both `workerJob.topic` and `ownerWords` so the started job matches what the owner agreed
+// to without inventing business-specific offers (such as gift sets for a clinic).
 const SEASONAL_MILESTONES: readonly {
   readonly event: SeasonalEvent;
   readonly month: number; // 1..12
   readonly day: number;   // 1..31
-  readonly topic: (year: number) => string;
-  readonly ownerWords: (year: number) => string;
+  readonly label: (year: number) => string;
 }[] = [
-  {
-    event: "new_year",
-    month: 1,
-    day: 1,
-    topic: (y) => `New Year ${y} promotion and gift sets`,
-    ownerWords: (y) => `Prepare a New Year ${y} post`,
-  },
-  {
-    event: "valentine",
-    month: 2,
-    day: 14,
-    topic: (y) => `Valentine's Day ${y} special offer`,
-    ownerWords: (y) => `Prepare a Valentine's Day ${y} post`,
-  },
-  {
-    event: "songkran",
-    month: 4,
-    day: 13,
-    topic: (y) => `Songkran ${y} holiday hours and promotion`,
-    ownerWords: (y) => `Prepare a Songkran ${y} post`,
-  },
-  {
-    event: "mothers_day",
-    month: 8,
-    day: 12,
-    topic: (y) => `Mother's Day ${y} gift promotion`,
-    ownerWords: (y) => `Prepare a Mother's Day ${y} post`,
-  },
-  {
-    event: "double_11",
-    month: 11,
-    day: 11,
-    topic: (y) => `11.11 ${y} sale post`,
-    ownerWords: (y) => `Prepare an 11.11 ${y} sale post`,
-  },
-  {
-    event: "double_12",
-    month: 12,
-    day: 12,
-    topic: (y) => `12.12 ${y} sale post`,
-    ownerWords: (y) => `Prepare a 12.12 ${y} sale post`,
-  },
+  { event: "new_year", month: 1, day: 1, label: (y) => `New Year ${y} post` },
+  { event: "valentine", month: 2, day: 14, label: (y) => `Valentine's Day ${y} post` },
+  { event: "songkran", month: 4, day: 13, label: (y) => `Songkran ${y} post` },
+  { event: "mothers_day", month: 8, day: 12, label: (y) => `Mother's Day ${y} post` },
+  { event: "double_11", month: 11, day: 11, label: (y) => `11.11 ${y} post` },
+  { event: "double_12", month: 12, day: 12, label: (y) => `12.12 ${y} post` },
 ];
 
 function json(data: unknown, status = 200): Response {
@@ -173,18 +146,17 @@ function upcomingMilestone(nowMs: number): {
   readonly event: SeasonalEvent;
   readonly year: number;
   readonly daysUntil: number;
-  readonly topic: string;
-  readonly ownerWords: string;
+  readonly label: string;
 } | null {
   const today = bangkokDate(nowMs);
-  let best: { event: SeasonalEvent; year: number; daysUntil: number; topic: string; ownerWords: string } | null = null;
+  let best: { event: SeasonalEvent; year: number; daysUntil: number; label: string } | null = null;
   for (const m of SEASONAL_MILESTONES) {
     for (const y of [today.year, today.year + 1]) {
       const targetDay = bangkokDayOf(y, m.month, m.day);
       const diff = targetDay - today.dayNum;
       if (diff >= 1 && diff <= SEASON_LEAD_DAYS) {
         if (!best || diff < best.daysUntil) {
-          best = { event: m.event, year: y, daysUntil: diff, topic: m.topic(y), ownerWords: m.ownerWords(y) };
+          best = { event: m.event, year: y, daysUntil: diff, label: m.label(y) };
         }
       }
     }
@@ -199,16 +171,40 @@ function safeCustomerName(name: string | undefined): string | undefined {
   return [...clean].slice(0, MAX_CUSTOMER_LABEL).join("");
 }
 
-/** Distinct waiting customers (newest message per customer that has no proposed reply yet), oldest-waiting first. */
-function waitingCustomers(messages: readonly InboundMessage[]): InboundMessage[] {
-  const newestByCustomer = new Map<string, InboundMessage>();
+/** Distinct waiting customers whose newest message has no proposed or drafted reply yet, ordered by when their
+ *  unbroken unanswered wait began (`since`, oldest first) so sending a follow-up message never drops their place.
+ *  `messages` arrives newest-first from `/pilot/messages`. */
+function waitingCustomers(
+  messages: readonly InboundMessage[],
+  draftedMessageIds: ReadonlySet<string>,
+  dismissed: ReadonlySet<string>,
+): InboundMessage[] {
+  const byCustomer = new Map<string, { newest: InboundMessage; sinceMs: number; closed: boolean }>();
   for (const m of messages) {
     const k = JSON.stringify([m.connectionId, m.lineUserId]);
-    if (!newestByCustomer.has(k)) newestByCustomer.set(k, m);
+    const answered = m.replyActionId !== undefined || draftedMessageIds.has(m.id);
+    const ms = Date.parse(m.receivedAt);
+    const ts = Number.isFinite(ms) ? ms : 0;
+    const entry = byCustomer.get(k);
+    if (!entry) {
+      byCustomer.set(k, { newest: m, sinceMs: ts, closed: answered });
+    } else if (!entry.closed) {
+      if (answered) {
+        // Older messages before an already-answered message belong to an earlier exchange, not this wait.
+        entry.closed = true;
+      } else if (ts < entry.sinceMs) {
+        entry.sinceMs = ts;
+      }
+    }
   }
-  return [...newestByCustomer.values()]
-    .filter((m) => m.replyActionId === undefined)
-    .sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+  return [...byCustomer.values()]
+    .filter((entry) => {
+      if (entry.newest.replyActionId !== undefined || draftedMessageIds.has(entry.newest.id)) return false;
+      const key = `reply:${entry.newest.id}`;
+      return isSuggestionKey(key) && !dismissed.has(key);
+    })
+    .sort((a, b) => a.sinceMs - b.sinceMs)
+    .map((entry) => entry.newest);
 }
 
 /** Builds ordered candidate suggestions ignoring team pause so accept can distinguish a paused team from a stale key. */
@@ -233,8 +229,8 @@ function orderedCandidates(input: Omit<SuggestionInput, "team">): ResolvedSugges
           daysUntil: milestone.daysUntil,
           job: { kind: "post", member: "pim" },
         },
-        workerJob: { kind: "post", topic: milestone.topic },
-        ownerWords: milestone.ownerWords,
+        workerJob: { kind: "post", topic: milestone.label },
+        ownerWords: milestone.label,
       });
     }
   }
@@ -254,16 +250,19 @@ function orderedCandidates(input: Omit<SuggestionInput, "team">): ResolvedSugges
           job: { kind: "daily_summary", member: "ton" },
         },
         workerJob: { kind: "daily_summary" },
-        ownerWords: `Summarize yesterday's sales (${yesterday.iso})`,
+        ownerWords: `Yesterday's sales summary (${yesterday.iso})`,
       });
     }
   }
 
-  // 3. Waiting unanswered customer message -> Nam reply (never leaks customer message text).
-  const waiting = waitingCustomers(input.waitingMessages);
-  for (const first of waiting) {
+  // 3. Waiting unanswered customer message -> Nam reply.
+  // Never leaks customer message text, and NEVER places a customer's LINE displayName into `ownerWords`
+  // (which reaches Nam inside `owner-note` instruction markers); `messageId` already identifies the customer.
+  const drafted = input.draftedMessageIds ?? new Set<string>();
+  const waiting = waitingCustomers(input.waitingMessages, drafted, input.dismissed);
+  if (waiting.length > 0) {
+    const first = waiting[0]!;
     const key = `reply:${first.id}`;
-    if (!isSuggestionKey(key) || input.dismissed.has(key)) continue;
     const customerName = safeCustomerName(first.displayName);
     out.push({
       suggestion: {
@@ -274,9 +273,8 @@ function orderedCandidates(input: Omit<SuggestionInput, "team">): ResolvedSugges
         job: { kind: "reply", member: "nam" },
       },
       workerJob: { kind: "reply", messageId: first.id },
-      ownerWords: customerName ? `Draft a reply to ${customerName}` : "Draft a reply to the waiting customer",
+      ownerWords: "Draft a reply to the waiting customer",
     });
-    break;
   }
 
   return out;
@@ -317,21 +315,48 @@ async function readWaitingMessages(env: ChatEnv, tenant: string): Promise<Inboun
   return Array.isArray(body?.messages) ? (body.messages as InboundMessage[]) : null;
 }
 
-async function readRecentJobs(env: ChatJobsEnv, tenant: string): Promise<RecentJobSummary[] | null> {
+/** Scans recent worker tasks (bounded to `MAX_RECENT_JOB_SCAN` newest `worker-task-` ids, stopping early past the
+ *  21-day seasonal window) to collect recent finished/started job summaries and any customer message ids already
+ *  drafted by Nam (even when no approval action was proposed, e.g. in practice mode). */
+async function readRecentJobs(
+  env: ChatJobsEnv,
+  tenant: string,
+  nowMs: number,
+): Promise<{ jobs: RecentJobSummary[]; draftedMessageIds: Set<string> } | null> {
   const index = await readIndex(env, tenant);
   if (!index) return null;
-  const recentIds = [...index].reverse().slice(0, RECENT_TASK_LOOKBACK);
-  const listings = await Promise.all(recentIds.map((id) => readListing(env, tenant, id)));
-  const out: RecentJobSummary[] = [];
-  for (const item of listings) {
-    if (item === undefined) return null;
-    if (!item || neverStarted(item)) continue;
-    const kind = kindOfTitle(item.task.title);
-    const beganAt = item.events.find((e) => e.kind === "created")?.at ?? item.task.updatedAt;
-    const createdAt = Date.parse(beganAt);
-    if (kind && Number.isFinite(createdAt)) out.push({ kind, createdAt });
+  const workerIds = [...index].filter((id) => id.startsWith("worker-task-")).reverse().slice(0, MAX_RECENT_JOB_SCAN);
+  const cutoffMs = nowMs - SEASON_LEAD_DAYS * DAY_MS;
+  const jobs: RecentJobSummary[] = [];
+  const draftedMessageIds = new Set<string>();
+
+  for (let i = 0; i < workerIds.length; i += JOB_SCAN_BATCH) {
+    const batch = workerIds.slice(i, i + JOB_SCAN_BATCH);
+    const listings = await Promise.all(batch.map((id) => readListing(env, tenant, id)));
+    let allOlderThanCutoff = batch.length > 0;
+    for (const item of listings) {
+      if (item === undefined) return null;
+      if (!item || neverStarted(item)) continue;
+      const kind = kindOfTitle(item.task.title);
+      const beganAt = item.events.find((e) => e.kind === "created")?.at ?? item.task.updatedAt;
+      const createdAt = Date.parse(beganAt);
+      if (Number.isFinite(createdAt)) {
+        if (createdAt >= cutoffMs) allOlderThanCutoff = false;
+        if (kind) jobs.push({ kind, createdAt });
+      }
+      if (kind === "reply") {
+        if (typeof item.task.asked?.messageId === "string" && item.task.asked.messageId) {
+          draftedMessageIds.add(item.task.asked.messageId);
+        }
+        for (const draft of item.drafts) {
+          const msgId = draft.about?.messageId;
+          if (typeof msgId === "string" && msgId) draftedMessageIds.add(msgId);
+        }
+      }
+    }
+    if (allOlderThanCutoff) break;
   }
-  return out;
+  return { jobs, draftedMessageIds };
 }
 
 async function gatherContext(env: ChatJobsEnv, tenant: string, nowMs: number): Promise<{
@@ -339,15 +364,15 @@ async function gatherContext(env: ChatJobsEnv, tenant: string, nowMs: number): P
   readonly team: Team;
   readonly input: Omit<SuggestionInput, "team">;
 } | null> {
-  const [stored, factsRes, routines, messages, payments, recentJobs] = await Promise.all([
+  const [stored, factsRes, routines, messages, payments, recent] = await Promise.all([
     readStoredSuggestions(env, tenant),
     usableFacts(env, tenant),
     readRoutines(env, tenant),
     readWaitingMessages(env, tenant),
     readPayments(env, tenant),
-    readRecentJobs(env, tenant),
+    readRecentJobs(env, tenant, nowMs),
   ]);
-  if (!stored || !factsRes.ok || !routines || messages === null || payments === null || recentJobs === null) {
+  if (!stored || !factsRes.ok || !routines || messages === null || payments === null || recent === null) {
     return null;
   }
   const yesterdayDay = bangkokDay(nowMs - DAY_MS);
@@ -362,16 +387,19 @@ async function gatherContext(env: ChatJobsEnv, tenant: string, nowMs: number): P
       nowMs,
       usableFacts: factsRes.facts,
       waitingMessages: messages,
-      recentJobs,
+      recentJobs: recent.jobs,
+      draftedMessageIds: recent.draftedMessageIds,
       hasYesterdayPayments,
       dismissed: new Set(Object.keys(stored.dismissed)),
     },
   };
 }
 
-/// Deterministic task id for one accepted suggestion so duplicate presses never start a second job.
-export function suggestionTaskId(tenant: string, key: string): Promise<string> {
-  return jobTaskId(tenant, `suggestion:${key}`);
+/// Deterministic task id for one accepted suggestion and attempt number so duplicate presses never start a second job,
+/// while a definite pre-start refusal (e.g. paused team) advances `attempt` so a later retry starts cleanly.
+export function suggestionTaskId(tenant: string, key: string, attempt = 0): Promise<string> {
+  const seed = attempt > 0 ? `suggestion:${key}:try:${attempt}` : `suggestion:${key}`;
+  return jobTaskId(tenant, seed);
 }
 
 async function suggestionKeepRequestId(key: string): Promise<string> {
@@ -389,9 +417,10 @@ async function keepSuggestionInChat(
   actor: ReturnType<typeof ownerActor>,
 ): Promise<Record<string, unknown>> {
   const keepReqId = await suggestionKeepRequestId(suggestionKey);
+  // Keep in a chat of its own (`thread: null`), as `/v1/chat/jobs` does, so desktop Recents lists it and reloads preserve it.
   const kept = await chatWrite(env, tenant, "/chat/jobs/keep", {
     requestId: keepReqId,
-    thread: "companion",
+    thread: null,
     owner: ownerWords,
     job,
     nowMs,
@@ -418,6 +447,29 @@ async function recordStarted(
       tenant,
       key: suggestionKey,
       taskId,
+      nowMs,
+      ...(sessionHash === undefined ? {} : { sessionHash }),
+    }),
+  })
+    .then((r) => r.body?.cancel())
+    .catch(() => undefined);
+}
+
+async function recordPreStartRefusal(
+  env: ChatEnv,
+  tenant: string,
+  suggestionKey: string,
+  expectedTry: number,
+  nowMs: number,
+  sessionHash: string | undefined,
+): Promise<void> {
+  await tenantCall(env, tenant, "/suggestions/fail", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-suggestions": "1" },
+    body: JSON.stringify({
+      tenant,
+      key: suggestionKey,
+      expectedTry,
       nowMs,
       ...(sessionHash === undefined ? {} : { sessionHash }),
     }),
@@ -454,7 +506,6 @@ async function handleSuggestions(
   options: ChatJobsOptions,
 ): Promise<Response> {
   const path = url.pathname;
-
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
@@ -500,8 +551,12 @@ async function handleSuggestions(
     if (elsewhere) return elsewhere;
     const off = await switchedOff(flags);
     if (off) return json({ error: "feature_disabled", feature: off }, 403);
-    const shop = await shopOf(env, tenant);
-    if (shop instanceof Response) return shop;
+    let shop: Awaited<ReturnType<typeof readShop>>;
+    try {
+      shop = await readShop(env, tenant);
+    } catch {
+      return json({ error: "suggestions_unavailable" }, 503);
+    }
     if (!shop) return json({ error: "not_found" }, 404);
     const res = await tenantCall(env, tenant, "/suggestions/dismiss", {
       method: "POST",
@@ -532,9 +587,14 @@ async function handleSuggestions(
   if (elsewhere) return elsewhere;
   const off = await switchedOff(flags);
   if (off) return json({ error: "feature_disabled", feature: off }, 403);
-  const shop = await shopOf(env, tenant);
-  if (shop instanceof Response) return shop;
+  let shop: Awaited<ReturnType<typeof readShop>>;
+  try {
+    shop = await readShop(env, tenant);
+  } catch {
+    return json({ error: "suggestions_unavailable" }, 503);
+  }
   if (!shop) return json({ error: "not_found" }, 404);
+  if (waitsForOperator(shop)) return json({ error: NOT_COUNTED_IN }, 403);
   const consented = await shopConsented(env, tenant);
   if (consented === null) return json({ error: "suggestions_unavailable" }, 503);
   if (!consented) return json({ error: "consent_required" }, 403);
@@ -542,7 +602,12 @@ async function handleSuggestions(
   const suggestionKey = body.key;
   const actor = ownerActor(caller);
   const nowMs = now();
-  const deterministicTaskId = await suggestionTaskId(tenant, suggestionKey);
+
+  const stored = await readStoredSuggestions(env, tenant);
+  if (!stored) return json({ error: "suggestions_unavailable" }, 503);
+  const attempt = stored.tries?.[suggestionKey] ?? 0;
+  const storedStarted = stored.dismissed[suggestionKey]?.how === "started" ? stored.dismissed[suggestionKey]?.taskId : undefined;
+  const deterministicTaskId = storedStarted ?? (await suggestionTaskId(tenant, suggestionKey, attempt));
 
   // Idempotency: if this suggestion key already started its deterministic task, return it without starting a second job.
   const existingTask = await readListing(env, tenant, deterministicTaskId);
@@ -573,18 +638,25 @@ async function handleSuggestions(
   const match = candidates.find((c) => c.suggestion.key === suggestionKey);
   if (!match) return json({ error: "suggestion_stale" }, 409);
 
-  // Re-check auth, switches, consent, and team/member pause after reading context and before starting work.
-  const [still, offNow, consentedNow] = await Promise.all([
+  // Re-check auth, switches, consent, shop wait, team pause, and Bangkok midnight right before starting work.
+  const [still, offNow, consentedNow, routinesNow, shopNow] = await Promise.all([
     callerOf(request, env),
     switchedOff(flags),
     shopConsented(env, tenant),
+    readRoutines(env, tenant),
+    readShop(env, tenant).catch(() => undefined),
   ]);
   if (still instanceof Response) return still;
   if (still.role !== "owner" || still.shop !== tenant) return json({ error: "owner_only" }, 403);
   if (offNow) return json({ error: "feature_disabled", feature: offNow }, 403);
-  if (consentedNow === null) return json({ error: "suggestions_unavailable" }, 503);
+  if (consentedNow === null || !routinesNow || shopNow === undefined) return json({ error: "suggestions_unavailable" }, 503);
+  if (!shopNow) return json({ error: "not_found" }, 404);
+  if (waitsForOperator(shopNow)) return json({ error: NOT_COUNTED_IN }, 403);
   if (!consentedNow) return json({ error: "consent_required" }, 403);
-  const held = heldFor(ctx.team, match.suggestion.job.member);
+  if (match.suggestion.reason === "yesterday_sales" && bangkokDate(now() - DAY_MS).iso !== match.suggestion.day) {
+    return json({ error: "suggestion_stale" }, 409);
+  }
+  const held = heldFor(routinesNow.team, match.suggestion.job.member);
   if (held) return json({ error: held, job: match.suggestion.job }, 409);
 
   const started = await startRun(
@@ -603,13 +675,16 @@ async function handleSuggestions(
     if (started.error === "start_unconfirmed") {
       return json({ error: started.error, job: match.suggestion.job, taskId: deterministicTaskId }, started.status);
     }
+    // Definite pre-start refusal (e.g. pause raced inside runWorker): bump try count so the next press after lifting
+    // the refusal gets a fresh task id instead of hitting the refused task or cached JobRunObject.
+    await recordPreStartRefusal(env, tenant, suggestionKey, attempt, now(), sessionHash);
     return json(
       { error: started.error, ...(started.feature ? { feature: started.feature } : {}), job: match.suggestion.job },
       started.status,
     );
   }
 
-  // Persist "started" so GET no longer offers this suggestion, and keep the given-work line in Manut's main chat.
+  // Persist "started" so GET no longer offers this suggestion, and keep the given-work line in its own chat.
   await recordStarted(env, tenant, suggestionKey, deterministicTaskId, now(), sessionHash);
 
   const kept = await keepSuggestionInChat(

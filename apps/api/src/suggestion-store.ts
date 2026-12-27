@@ -1,10 +1,12 @@
 /// Per-workspace state for Manut's job suggestions (item 383e), kept in the workspace's TenantObject (`t:${tenant}`)
-/// beside its memory, chat and answer style so tenant wipe removes it atomically with the tombstone.
+/// beside its memory, chat and answer style so tenant export reads it and tenant deletion wipes it atomically with
+/// the tombstone.
 ///
-/// Stores only bounded suggestion keys that the owner dismissed ("not_yet") or already started ("started", with taskId).
-/// Never stores raw customer messages or workspace facts. Writes require the Worker's `x-suggestions: 1` header,
-/// verify a live linked shop session (`sessionHash`) when present, and refuse tombstoned tenants atomically inside
-/// `transactionSync`.
+/// Stores only bounded suggestion keys that the owner dismissed ("not_yet") or already started ("started", with
+/// taskId), plus a bounded retry counter (`tries`) incremented only after definite pre-start refusals so one paused
+/// press never permanently blocks a suggestion once the pause lifts. Never stores raw customer messages or workspace
+/// facts. Writes require the Worker's `x-suggestions: 1` header, verify a live linked shop session (`sessionHash`)
+/// when present, and refuse tombstoned tenants atomically inside `transactionSync`.
 
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -18,6 +20,9 @@ export type SuggestionEntry = {
 
 export type StoredSuggestions = {
   readonly dismissed: Readonly<Record<string, SuggestionEntry>>;
+  /** Count of definite pre-start refusals per suggestion key, advancing the deterministic task id so a later press
+   *  after the refusal clears starts cleanly. Never incremented on `start_unconfirmed`. */
+  readonly tries?: Readonly<Record<string, number>>;
 };
 
 export const MAX_SUGGESTION_KEYS = 200;
@@ -47,25 +52,29 @@ export function isSuggestionKey(value: unknown): value is string {
 function readStored(kv: SyncKvStorage, tenant: string): StoredSuggestions {
   const stored = kv.get<StoredSuggestions>(key(tenant));
   if (!stored || !isRecord(stored.dismissed)) return { dismissed: {} };
-  return stored;
+  const tries = isRecord(stored.tries) ? stored.tries : undefined;
+  return tries && Object.keys(tries).length > 0 ? { dismissed: stored.dismissed, tries } : { dismissed: stored.dismissed };
 }
 
-function boundedRecord(entries: readonly [string, SuggestionEntry][]): Record<string, SuggestionEntry> {
+function boundedRecord<T>(entries: readonly [string, T][]): Record<string, T> {
   const kept = entries.length > MAX_SUGGESTION_KEYS ? entries.slice(-MAX_SUGGESTION_KEYS) : entries;
   return Object.fromEntries(kept);
 }
 
 /// `/suggestions*` on a TenantObject:
-/// - `GET /suggestions?tenant=`: returns `{ dismissed }` (empty object when never written or wiped).
+/// - `GET /suggestions?tenant=` and `GET /suggestions/export?tenant=`: returns `{ dismissed, tries? }` (empty when
+///   never written or wiped).
 /// - `POST /suggestions/dismiss` (`x-suggestions: 1`): atomically records `{ at, how: "not_yet" }` for `key`.
 /// - `POST /suggestions/start` (`x-suggestions: 1`): atomically records `{ at, how: "started", taskId }` for `key`,
 ///   preserving an existing `started` entry so duplicate starts never overwrite the first task id.
+/// - `POST /suggestions/fail` (`x-suggestions: 1`): atomically increments `tries[key]` after a definite pre-start
+///   refusal (never on `start_unconfirmed` and never for a key already marked `started`).
 export async function suggestionTenantRoute(
   storage: DurableObjectStorage,
   request: Request,
   url: URL,
 ): Promise<Response> {
-  if (request.method === "GET" && url.pathname === "/suggestions") {
+  if (request.method === "GET" && (url.pathname === "/suggestions" || url.pathname === "/suggestions/export")) {
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
     try {
@@ -75,7 +84,12 @@ export async function suggestionTenantRoute(
     }
   }
   if (request.headers.get("x-suggestions") !== "1") return json({ error: "forbidden" }, 403);
-  if (request.method !== "POST" || (url.pathname !== "/suggestions/dismiss" && url.pathname !== "/suggestions/start")) {
+  if (
+    request.method !== "POST" ||
+    (url.pathname !== "/suggestions/dismiss" &&
+      url.pathname !== "/suggestions/start" &&
+      url.pathname !== "/suggestions/fail")
+  ) {
     return json({ error: "not_found" }, 404);
   }
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
@@ -89,10 +103,16 @@ export async function suggestionTenantRoute(
     return json({ error: "invalid_request" }, 400);
   }
   const isStart = url.pathname === "/suggestions/start";
+  const isFail = url.pathname === "/suggestions/fail";
   const taskId = isStart ? body.taskId : undefined;
   if (isStart && (typeof taskId !== "string" || taskId.length === 0 || taskId.length > MAX_TASK_ID)) {
     return json({ error: "invalid_request" }, 400);
   }
+  const rawExpectedTry = isFail ? body.expectedTry : undefined;
+  if (isFail && rawExpectedTry !== undefined && (typeof rawExpectedTry !== "number" || !Number.isSafeInteger(rawExpectedTry) || rawExpectedTry < 0)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const expectedTry = typeof rawExpectedTry === "number" ? rawExpectedTry : undefined;
 
   const tenant = body.tenant;
   const suggestionKey = body.key;
@@ -108,6 +128,23 @@ export async function suggestionTenantRoute(
     }
     const current = readStored(storage.kv, tenant);
     const existing = Object.hasOwn(current.dismissed, suggestionKey) ? current.dismissed[suggestionKey] : undefined;
+
+    if (isFail) {
+      if (existing?.how === "started") {
+        return { status: 200, body: { ok: true, key: suggestionKey, already: true } };
+      }
+      const prevTries = current.tries ?? {};
+      const curTry = Object.hasOwn(prevTries, suggestionKey) ? (prevTries[suggestionKey] ?? 0) : 0;
+      const nextTry = expectedTry !== undefined && curTry > expectedTry ? curTry : curTry + 1;
+      const restTries = Object.entries(prevTries).filter(([k]) => k !== suggestionKey);
+      const next: StoredSuggestions = {
+        dismissed: current.dismissed,
+        tries: boundedRecord([...restTries, [suggestionKey, nextTry]]),
+      };
+      storage.kv.put(key(tenant), next);
+      return { status: 200, body: { ok: true, key: suggestionKey, tries: nextTry } };
+    }
+
     if (isStart && existing?.how === "started" && existing.taskId) {
       return { status: 200, body: { ok: true, key: suggestionKey, taskId: existing.taskId, already: true } };
     }
@@ -117,7 +154,11 @@ export async function suggestionTenantRoute(
         ? existing
         : { at: nowMs, how: "not_yet" };
     const rest = Object.entries(current.dismissed).filter(([k]) => k !== suggestionKey);
-    const next: StoredSuggestions = { dismissed: boundedRecord([...rest, [suggestionKey, nextEntry]]) };
+    const restTries = current.tries ? Object.entries(current.tries).filter(([k]) => k !== suggestionKey) : [];
+    const next: StoredSuggestions = {
+      dismissed: boundedRecord([...rest, [suggestionKey, nextEntry]]),
+      ...(restTries.length > 0 ? { tries: boundedRecord(restTries) } : {}),
+    };
     storage.kv.put(key(tenant), next);
     return {
       status: 200,
