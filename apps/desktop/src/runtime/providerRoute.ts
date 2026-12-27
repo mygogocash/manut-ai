@@ -20,7 +20,7 @@ import type { RuntimeKind } from "./adapter";
 import type { LinkState } from "./http";
 import { pendingRestart } from "./link";
 import { answering } from "./mock/buddy";
-import { providerName, PROVIDERS, type AiChoice, type Provider } from "./ownKey";
+import { PROVIDER_NAME, providerName, PROVIDERS, type AiChoice, type Provider } from "./ownKey";
 import { hostOf, type RuntimeSetting } from "./setting";
 
 /** Where a message will actually be answered. Practice sample is always separate from Connected. */
@@ -236,7 +236,7 @@ function practiceAlternatives(
   if (keys.state === "ready") {
     for (const p of PROVIDERS) {
       if (exclude.own === p || !keys.kept[p]) continue;
-      out.push({ kind: "use_own_key", provider: p, label: t("chat.route.act.useOwnKey", { provider: providerName(p) }) });
+      out.push({ kind: "use_own_key", provider: p, label: t("chat.route.act.useOwnKey", { provider: PROVIDER_NAME[p] ?? providerName(p) }) });
     }
   }
   if (!exclude.agent && readyAgent) {

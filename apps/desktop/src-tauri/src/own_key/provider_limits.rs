@@ -39,34 +39,104 @@ pub enum ProviderLimitState {
     Unread,
 }
 
-/// Converts a non-negative USD decimal value into whole satang, rounding down (for remaining budget / cap) or up
-/// (for spent usage) with saturation so negative or NaN values fail closed.
-fn usd_to_satang_floor(usd: f64) -> Option<u64> {
-    if !usd.is_finite() {
+const USD_MICRO_SCALE: u128 = 1_000_000;
+
+/// Parses a base-10 decimal literal (from a JSON number or string) into integer micro-USD (`1 USD = 1_000_000 micros`)
+/// without IEEE-754 floating-point drift.
+/// - When `clamp_negative_to_zero` is `false`, negative inputs return `None` (`Unread`, never zero).
+/// - When `clamp_negative_to_zero` is `true`, negative inputs clamp to `0` (for overdrawn remaining balances).
+/// - `round_up` controls rounding of fractional sub-micro digits (`true` for spent usage, `false` for remaining/cap).
+fn parse_decimal_usd_micros(raw: &str, clamp_negative_to_zero: bool, round_up: bool) -> Option<u128> {
+    let s = raw.trim();
+    if s.is_empty() {
         return None;
     }
-    if usd <= 0.0 {
+    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, s)
+    };
+    if rest.is_empty() {
+        return None;
+    }
+
+    let (mantissa, exp_part) = match rest.find(['e', 'E']) {
+        Some(idx) => (&rest[..idx], Some(&rest[idx + 1..])),
+        None => (rest, None),
+    };
+    let exp: i32 = match exp_part {
+        Some(ep) => ep.parse::<i32>().ok()?,
+        None => 0,
+    };
+    if !(-18..=18).contains(&exp) {
+        return None;
+    }
+
+    let mut parts = mantissa.split('.');
+    let int_part = parts.next()?;
+    let frac_part = parts.next().unwrap_or("");
+    if parts.next().is_some() {
+        return None;
+    }
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.bytes().all(|b| b.is_ascii_digit()) || !frac_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+
+    let mut digits = String::with_capacity(int_part.len() + frac_part.len());
+    digits.push_str(int_part);
+    digits.push_str(frac_part);
+    let trimmed_digits = digits.trim_start_matches('0');
+    if trimmed_digits.is_empty() {
         return Some(0);
     }
-    let satang = (usd * (DEFAULT_SATANG_PER_USD as f64)).floor();
-    if !satang.is_finite() || satang < 0.0 || satang > (u64::MAX as f64) {
-        return None;
+    if neg {
+        return if clamp_negative_to_zero { Some(0) } else { None };
     }
-    Some(satang as u64)
+
+    // Value = trimmed_digits * 10^(exp - frac_part.len()); we want Value * 10^6.
+    let shift: i32 = exp.checked_sub(frac_part.len() as i32)?.checked_add(6)?;
+    if shift >= 0 {
+        if shift > 18 {
+            return None;
+        }
+        let base: u128 = trimmed_digits.parse().ok()?;
+        let pow = 10u128.checked_pow(shift as u32)?;
+        base.checked_mul(pow)
+    } else {
+        let drop = (-shift) as usize;
+        if drop >= trimmed_digits.len() {
+            return Some(if round_up { 1 } else { 0 });
+        }
+        let split = trimmed_digits.len() - drop;
+        let head: u128 = trimmed_digits[..split].parse().ok()?;
+        let has_nonzero_tail = trimmed_digits[split..].bytes().any(|b| b != b'0');
+        if round_up && has_nonzero_tail {
+            head.checked_add(1)
+        } else {
+            Some(head)
+        }
+    }
 }
 
-fn usd_to_satang_ceil(usd: f64) -> Option<u64> {
-    if !usd.is_finite() {
-        return None;
-    }
-    if usd <= 0.0 {
-        return Some(0);
-    }
-    let satang = (usd * (DEFAULT_SATANG_PER_USD as f64)).ceil();
-    if !satang.is_finite() || satang < 0.0 || satang > (u64::MAX as f64) {
-        return None;
-    }
-    Some(satang as u64)
+fn value_usd_to_satang(val: &Value, clamp_negative_to_zero: bool, round_up: bool) -> Option<u64> {
+    let raw = match val {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        _ => return None,
+    };
+    let micros = parse_decimal_usd_micros(&raw, clamp_negative_to_zero, round_up)?;
+    let scaled = micros.checked_mul(DEFAULT_SATANG_PER_USD as u128)?;
+    let satang = if round_up {
+        scaled.checked_add(USD_MICRO_SCALE - 1)? / USD_MICRO_SCALE
+    } else {
+        scaled / USD_MICRO_SCALE
+    };
+    u64::try_from(satang).ok()
 }
 
 /// Parses OpenRouter `GET /api/v1/key` JSON (`data.{limit, limit_remaining, usage_daily, free_model_daily_requests}`).
@@ -80,21 +150,21 @@ pub fn parse_openrouter_key(body: &str) -> ProviderLimitState {
     };
     let limit_satang = match data.get("limit") {
         Some(Value::Null) | None => None,
-        Some(val) => match val.as_f64().and_then(usd_to_satang_floor) {
+        Some(val) => match value_usd_to_satang(val, false, false) {
             Some(s) => Some(s),
             None => return ProviderLimitState::Unread,
         },
     };
     let remaining_satang = match data.get("limit_remaining") {
         Some(Value::Null) | None => None,
-        Some(val) => match val.as_f64().and_then(usd_to_satang_floor) {
+        Some(val) => match value_usd_to_satang(val, true, false) {
             Some(s) => Some(s),
             None => return ProviderLimitState::Unread,
         },
     };
     let usage_daily_satang = match data.get("usage_daily") {
         Some(Value::Null) | None => None,
-        Some(val) => match val.as_f64().and_then(usd_to_satang_ceil) {
+        Some(val) => match value_usd_to_satang(val, false, true) {
             Some(s) => Some(s),
             None => return ProviderLimitState::Unread,
         },
@@ -137,28 +207,48 @@ pub fn parse_deepseek_balance(body: &str) -> ProviderLimitState {
         return ProviderLimitState::Unread;
     };
 
-    // Prefer USD entry for exact satang conversion; fall back to first balance entry if only CNY is listed.
+    // Prefer USD entry for exact integer satang conversion.
     let mut usd_balance: Option<u64> = None;
     let mut currency: Option<String> = None;
     for info in infos {
         let cur = info.get("currency").and_then(Value::as_str).unwrap_or("");
-        let total = info
-            .get("total_balance")
-            .and_then(|t| t.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| t.as_f64()));
         if cur.eq_ignore_ascii_case("USD") {
-            if let Some(amount) = total.and_then(usd_to_satang_floor) {
-                usd_balance = Some(amount);
-                currency = Some("USD".into());
-                break;
-            }
+            let Some(val) = info.get("total_balance") else {
+                return ProviderLimitState::Unread;
+            };
+            let Some(amount) = value_usd_to_satang(val, true, false) else {
+                return ProviderLimitState::Unread;
+            };
+            usd_balance = Some(amount);
+            currency = Some("USD".into());
+            break;
         } else if currency.is_none() && !cur.is_empty() {
             currency = Some(cur.to_ascii_uppercase());
         }
     }
 
+    // Non-USD accounts (e.g. CNY) cannot be converted at 3,500 satang/USD: return `Unread` when available
+    // (never claim "no spending cap"), and report exhausted when `is_available` is false.
+    if usd_balance.is_none() {
+        if is_available {
+            return ProviderLimitState::Unread;
+        }
+        return ProviderLimitState::Known(ProviderLimitInfo {
+            has_provider_cap: true,
+            limit_satang: None,
+            remaining_satang: Some(0),
+            usage_daily_satang: None,
+            free_daily_limit: None,
+            free_daily_used: None,
+            free_daily_remaining: None,
+            exhausted: true,
+            currency,
+        });
+    }
+
     let exhausted = !is_available || usd_balance == Some(0);
     ProviderLimitState::Known(ProviderLimitInfo {
-        has_provider_cap: usd_balance.is_some(),
+        has_provider_cap: true,
         limit_satang: None,
         remaining_satang: usd_balance,
         usage_daily_satang: None,

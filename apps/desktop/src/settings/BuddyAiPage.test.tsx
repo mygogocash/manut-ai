@@ -175,4 +175,18 @@ describe("Settings › Manut's AI", () => {
     expect(text).toContain("Set a limit at OpenAI");
     expect(text).toContain("60 calls in 10 minutes");
   });
+
+  it("shows unread state rather than zero when usage read fails, and uses limit-saved note instead of keychain-saved", () => {
+    const html = draw({
+      kept: { openai: true, anthropic: false },
+      usageError: true,
+      notes: { openai: noteOf("openai", "limit_saved"), anthropic: noteOf("anthropic", "invalid_limit") },
+      onSaveLimit: noop,
+    });
+    const text = words(html);
+    expect(text).toContain("Could not read OpenAI's limit right now.");
+    expect(text).not.toContain("No usage recorded in Manut yet.");
+    expect(text).toContain("Usage limit saved.");
+    expect(text).toContain("Enter a whole number of satang or messages.");
+  });
 });

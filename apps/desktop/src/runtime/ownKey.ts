@@ -26,7 +26,7 @@ import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
-import { reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
+import { clearKeyLimitNotice, reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
 import { askFreeGeminiPii, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
 import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
 import { threadKey } from "../threads/types";
@@ -65,8 +65,11 @@ export function providerModel(provider: Provider, catalog: Catalog = CATALOG): s
 }
 
 /** TODO(owner): default daily cap in whole satang (5,000 satang = 50 baht/day) when a paid key's provider limit
- *  cannot be read. Mirrors `DEFAULT_PAID_DAILY_CAP_SATANG` in `src-tauri/src/own_key/limits.rs`. */
+ *  cannot be read. Mirrors `DEFAULT_PAID_DAILY_CAP_SATANG` in `src-tauri/src/own_key/limits.rs` (also returned on
+ *  `ConnectionUsageView.defaultDailyCapSatang`). */
 export const DEFAULT_PAID_DAILY_CAP_SATANG = 5_000;
+export const MAX_CAP_SATANG = 1_000_000_000;
+export const MAX_DAILY_MESSAGES = 100_000;
 
 /** Looks up a provider's key-creation URL in `catalog`. */
 export function keyPageOf(provider: Provider, catalog: Catalog = CATALOG): string {
@@ -164,6 +167,7 @@ export interface ConnectionUsageView {
   effectiveDailyCapSatang: number | null;
   effectiveMonthlyCapSatang: number | null;
   effectiveDailyMessages: number | null;
+  defaultDailyCapSatang?: number;
   todayBumpSatang: number;
   nearLimit: boolean;
   atLimit: boolean;
@@ -409,6 +413,8 @@ export class KeyBuddy implements BuddyMind {
 
   send(turn: BuddyTurn, out: BuddyOut): void {
     const provider = this.provider;
+    const noticeKey = uiChatKey(turn.key);
+    clearKeyLimitNotice(noticeKey);
     let said = "";
     const run = { id: Promise.resolve(0), out: out as BuddyOut | null };
     this.running.set(turn.key, run);
@@ -457,7 +463,7 @@ export class KeyBuddy implements BuddyMind {
           (ev) => {
             if (!run.out) return;
             if (ev.event === "warning" && ev.kind === "near_limit") {
-              reportKeyLimitWarning(uiChatKey(turn.key), provider);
+              reportKeyLimitWarning(noticeKey, provider);
               return;
             }
             if (ev.event === "delta") {
@@ -487,7 +493,7 @@ export class KeyBuddy implements BuddyMind {
               });
             } else {
               if (ev.kind === "cap_reached" || ev.kind === "no_credit" || ev.kind === "rate_brake") {
-                reportKeyLimitStop(uiChatKey(turn.key), provider, ev.kind);
+                reportKeyLimitStop(noticeKey, provider, ev.kind);
               }
               finish((o) => {
                 // what came before the failure stays, and the reason follows it
@@ -508,17 +514,19 @@ export class KeyBuddy implements BuddyMind {
               ? "refused"
               : word === "cap_reached"
                 ? "cap_reached"
-                : word === "rate_brake"
-                  ? "rate_brake"
-                  : word === "chat_busy"
-                    ? "chat_busy"
-                    : word === "unavailable"
-                      ? "unavailable"
-                      : classifyKeyStatusError(e) === "locked"
-                        ? "locked"
-                        : "failed";
-        if (kind === "cap_reached" || kind === "rate_brake") {
-          reportKeyLimitStop(uiChatKey(turn.key), provider, kind);
+                : word === "no_credit"
+                  ? "no_credit"
+                  : word === "rate_brake"
+                    ? "rate_brake"
+                    : word === "chat_busy"
+                      ? "chat_busy"
+                      : word === "unavailable"
+                        ? "unavailable"
+                        : classifyKeyStatusError(e) === "locked"
+                          ? "locked"
+                          : "failed";
+        if (kind === "cap_reached" || kind === "no_credit" || kind === "rate_brake") {
+          reportKeyLimitStop(noticeKey, provider, kind);
         }
         finish((o) => {
           o.say(failureSaid(kind, provider, this.catalog));
@@ -755,10 +763,10 @@ export class ChoosingBuddy implements BuddyMind {
     else if (choice.runtime === "hosted") next = "hosted";
     else if (choice.runtime === "agent") next = this.agent;
     else if (keyError) {
-      if (seq === this.picks) this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.connectionId ?? choice.provider);
       next = keyError;
     } else if (choice.runtime === "own") {
-      if (seq === this.picks) this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.connectionId ?? choice.provider);
       next = this.key;
     } else {
       const provider = keys[choice.provider] ? choice.provider : ids.find((p) => keys[p]);
