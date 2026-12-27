@@ -997,4 +997,138 @@ describe("@manut/seller-payout", () => {
       expect(productsCsv).toContain('\'=SKU-1,"\'=HYPERLINK(""https://example.invalid"",""open"")",1,1,270.00,43.77,226.23,cost_not_set,,');
     });
   });
+
+  describe("inferred payout cross-file conflict guard (Lazada fee-only follow-up statements)", () => {
+    it("never lets a later fee-only inferred Lazada statement replace a complete earlier sale in verified totals", () => {
+      const completeSale: PaidOrder = {
+        marketplace: "lazada",
+        orderId: "LZD-SPLIT-1",
+        paidAt: AS_OF_MS - 10 * DAY_MS,
+        grossSatang: 29_000,
+        sellerDiscountSatang: 0,
+        refundSatang: 0,
+        platformSupportSatang: 0,
+        buyerShippingSatang: 0,
+        fees: [{ kind: "commission", label: "Commission", satang: 2_160, credit: false }],
+        paidOutSatang: 26_840,
+        hasExplicitPayoutTotal: false,
+      };
+      const laterFeeOnly: PaidOrder = {
+        marketplace: "lazada",
+        orderId: "LZD-SPLIT-1",
+        paidAt: AS_OF_MS - 2 * DAY_MS,
+        grossSatang: 0,
+        sellerDiscountSatang: 0,
+        refundSatang: 0,
+        platformSupportSatang: 0,
+        buyerShippingSatang: 0,
+        fees: [{ kind: "return_shipping", label: "Return Shipping Fee", satang: 3_500, credit: false }],
+        paidOutSatang: -3_500,
+        hasExplicitPayoutTotal: false,
+      };
+      const untouchedOrder: PaidOrder = {
+        marketplace: "lazada",
+        orderId: "LZD-CLEAN-2",
+        paidAt: AS_OF_MS - 5 * DAY_MS,
+        grossSatang: 10_000,
+        sellerDiscountSatang: 0,
+        refundSatang: 0,
+        platformSupportSatang: 0,
+        buyerShippingSatang: 0,
+        fees: [{ kind: "commission", label: "Commission", satang: 500, credit: false }],
+        paidOutSatang: 9_500,
+        hasExplicitPayoutTotal: false,
+      };
+
+      const rec = reconcilePayouts({
+        files: [
+          {
+            fileId: "lzd-nov",
+            fileName: "lazada-nov.csv",
+            importedAt: AS_OF_MS - 8 * DAY_MS,
+            statementAt: AS_OF_MS - 10 * DAY_MS,
+            hasExplicitPayoutTotal: false,
+            orders: [completeSale, untouchedOrder],
+          },
+          {
+            fileId: "lzd-dec",
+            fileName: "lazada-dec.csv",
+            importedAt: AS_OF_MS - DAY_MS,
+            statementAt: AS_OF_MS - 2 * DAY_MS,
+            hasExplicitPayoutTotal: false,
+            orders: [laterFeeOnly],
+          },
+        ],
+      });
+
+      // Only LZD-CLEAN-2 stays in verified totals; LZD-SPLIT-1 must NOT be overwritten to -3,500.
+      expect(rec.verifiedOrders.map((v) => v.order.orderId)).toEqual(["LZD-CLEAN-2"]);
+      expect(rec.summary.paidOutSatang).toBe(9_500);
+      expect(rec.doesNotAddUp.filter((m) => m.order.orderId === "LZD-SPLIT-1")).toHaveLength(2);
+      expect(
+        rec.doesNotAddUp
+          .filter((m) => m.order.orderId === "LZD-SPLIT-1")
+          .every((m) => m.reason === "inferred_cross_file_conflict"),
+      ).toBe(true);
+      expect(rec.conflictingRepeats.map((r) => r.key)).toEqual(["lazada:LZD-SPLIT-1"]);
+
+      // Also fails closed when only the later file has an inferred payout (file-level fallback).
+      const mixedRec = reconcilePayouts({
+        files: [
+          {
+            fileId: "lzd-exp",
+            fileName: "lazada-full.csv",
+            importedAt: AS_OF_MS - 8 * DAY_MS,
+            hasExplicitPayoutTotal: true,
+            orders: [{ ...completeSale, hasExplicitPayoutTotal: true }],
+          },
+          {
+            fileId: "lzd-partial",
+            fileName: "lazada-fee-only.csv",
+            importedAt: AS_OF_MS - DAY_MS,
+            hasExplicitPayoutTotal: false,
+            orders: [
+              {
+                marketplace: "lazada",
+                orderId: "LZD-SPLIT-1",
+                paidAt: AS_OF_MS - 2 * DAY_MS,
+                grossSatang: 0,
+                sellerDiscountSatang: 0,
+                refundSatang: 0,
+                platformSupportSatang: 0,
+                buyerShippingSatang: 0,
+                fees: [{ kind: "commission", label: "Commission", satang: 500, credit: false }],
+                paidOutSatang: -500,
+              },
+            ],
+          },
+        ],
+      });
+      expect(mixedRec.verifiedOrders).toEqual([]);
+      expect(mixedRec.doesNotAddUp.every((m) => m.reason === "inferred_cross_file_conflict")).toBe(true);
+
+      // Re-importing an IDENTICAL inferred Lazada file still deduplicates cleanly and counts once.
+      const dupIdentical = reconcilePayouts({
+        files: [
+          {
+            fileId: "lzd-1",
+            fileName: "lazada-nov.csv",
+            importedAt: AS_OF_MS - 2 * DAY_MS,
+            hasExplicitPayoutTotal: false,
+            orders: [completeSale],
+          },
+          {
+            fileId: "lzd-2",
+            fileName: "lazada-nov-copy.csv",
+            importedAt: AS_OF_MS - DAY_MS,
+            hasExplicitPayoutTotal: false,
+            orders: [completeSale],
+          },
+        ],
+      });
+      expect(dupIdentical.verifiedOrders).toHaveLength(1);
+      expect(dupIdentical.summary.paidOutSatang).toBe(26_840);
+      expect(dupIdentical.doesNotAddUp).toEqual([]);
+    });
+  });
 });
