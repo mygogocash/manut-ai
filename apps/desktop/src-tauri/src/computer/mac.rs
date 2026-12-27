@@ -29,10 +29,12 @@ use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::CFURL;
 
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_DEPTH, MAX_NODES, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_ADDRESS_SCAN, MAX_DEPTH, MAX_NODES, SECURE};
 
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
+const AX_ERR_ATTR_UNSUPPORTED: AXError = -25205;
+const AX_ERR_NO_VALUE: AXError = -25212;
 type AXError = i32;
 type CGImageRef = *const c_void;
 type CGEventRef = *const c_void;
@@ -281,17 +283,28 @@ impl Ax {
     }
 
     fn attr(&self, name: &str) -> Option<CFType> {
+        self.attr_checked(name).ok().flatten()
+    }
+
+    /// Reads an accessibility attribute while distinguishing absent or unsupported optional attributes (`-25205`,
+    /// `-25212`) from genuine read failures (timeouts, invalid elements, disabled API).
+    fn attr_checked(&self, name: &str) -> Result<Option<CFType>, AXError> {
         let key = CFString::new(name);
         let mut v: CFTypeRef = std::ptr::null();
         let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
-        if err != 0 || v.is_null() {
-            return None;
+        match err {
+            0 => Ok((!v.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(v) })),
+            AX_ERR_ATTR_UNSUPPORTED | AX_ERR_NO_VALUE => Ok(None),
+            other => Err(other),
         }
-        Some(unsafe { CFType::wrap_under_create_rule(v) })
     }
 
     fn string(&self, name: &str) -> Option<String> {
         self.attr(name)?.downcast::<CFString>().map(|s| s.to_string())
+    }
+
+    fn string_checked(&self, name: &str) -> Result<Option<String>, AXError> {
+        Ok(self.attr_checked(name)?.and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()))
     }
 
     fn boolean(&self, name: &str) -> Option<bool> {
@@ -303,9 +316,32 @@ impl Ax {
         arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect()
     }
 
+    fn elements_checked(&self, name: &str) -> Result<Vec<Ax>, AXError> {
+        let Some(v) = self.attr_checked(name)? else { return Ok(Vec::new()) };
+        let Some(arr) = v.downcast::<CFArray>() else { return Err(-25200) };
+        Ok(arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect())
+    }
+
+    /// Reads child elements only when the array fits within `limit`; otherwise returns `(empty, true)` without
+    /// converting an oversized `AXChildren` array.
+    fn elements_bounded(&self, name: &str, limit: usize) -> Result<(Vec<Ax>, bool), AXError> {
+        let Some(v) = self.attr_checked(name)? else { return Ok((Vec::new(), false)) };
+        let Some(arr) = v.downcast::<CFArray>() else { return Err(-25200) };
+        let len = usize::try_from(arr.len()).unwrap_or(usize::MAX);
+        if len > limit {
+            return Ok((Vec::new(), true));
+        }
+        let items = arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect();
+        Ok((items, false))
+    }
+
     fn element(&self, name: &str) -> Option<Ax> {
         let v = self.attr(name)?;
         Some(Ax(v))
+    }
+
+    fn element_checked(&self, name: &str) -> Result<Option<Ax>, AXError> {
+        Ok(self.attr_checked(name)?.map(Ax))
     }
 
     /// An `AXValue` attribute (`AXPosition`, `AXSize`) as the structure it wraps.
@@ -326,30 +362,106 @@ impl Ax {
 
     /// An address attribute (`AXURL`, `AXDocument`) as text, whether the app gives a URL or a string.
     fn address(&self, name: &str) -> Option<String> {
-        let v = self.attr(name)?;
-        if let Some(u) = v.downcast::<CFURL>() {
-            return Some(u.get_string().to_string());
-        }
-        v.downcast::<CFString>().map(|s| s.to_string())
+        self.address_checked(name).ok().flatten()
     }
 
-    /// The window this element is in, its title, and the addresses it shows there: the window's document and the page
-    /// of every web area the element is in, read up its parents to the window.
+    fn address_checked(&self, name: &str) -> Result<Option<String>, AXError> {
+        let Some(v) = self.attr_checked(name)? else { return Ok(None) };
+        if let Some(u) = v.downcast::<CFURL>() {
+            return Ok(Some(u.get_string().to_string()));
+        }
+        Ok(v.downcast::<CFString>().map(|s| s.to_string()))
+    }
+
+    /// All document and top-level web-area page addresses inside this window, found by a bounded breadth-first walk of
+    /// non-web-area chrome up to [`MAX_ADDRESS_SCAN`] elements and [`MAX_DEPTH`] levels. Stops descending at each
+    /// `AXWebArea` so large page DOMs do not trigger false failures; fails closed (`Err`) if the chrome budget or depth
+    /// limit is exceeded or if any accessibility read fails.
+    fn web_addresses(&self) -> Result<Vec<String>, String> {
+        let mut addresses = Vec::new();
+        let mut push = |addr: Option<String>| {
+            if let Some(a) = addr.filter(|a| !a.trim().is_empty()) {
+                if !addresses.contains(&a) {
+                    addresses.push(a);
+                }
+            }
+        };
+        push(self.address_checked("AXDocument").map_err(|e| ax_error(e, "reading the window's address"))?);
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((Ax(self.0.clone()), 0usize));
+        let mut seen = 1usize;
+        while let Some((el, depth)) = queue.pop_front() {
+            let role = el
+                .string_checked("AXRole")
+                .map_err(|e| ax_error(e, "reading the window's controls"))?
+                .unwrap_or_default();
+            if role == "AXWebArea" {
+                push(el.address_checked("AXURL").map_err(|e| ax_error(e, "reading the page's address"))?);
+                continue;
+            }
+            if depth >= MAX_DEPTH {
+                let (_, has_more) = el
+                    .elements_bounded("AXChildren", 0)
+                    .map_err(|e| ax_error(e, "reading the window's controls"))?;
+                if has_more {
+                    return Err("That window's structure is too deep to verify every page address, so computer use will not touch it.".into());
+                }
+                continue;
+            }
+            let remaining = MAX_ADDRESS_SCAN.saturating_sub(seen);
+            let (children, truncated) = el
+                .elements_bounded("AXChildren", remaining)
+                .map_err(|e| ax_error(e, "reading the window's controls"))?;
+            if truncated {
+                return Err("That window has too many controls to verify every page address, so computer use will not touch it.".into());
+            }
+            seen += children.len();
+            for child in children {
+                queue.push_back((child, depth + 1));
+            }
+        }
+        Ok(addresses)
+    }
+
+    /// Reads this window's stable number, title and verified page addresses from one `AXWindow` handle.
+    fn window_state_self(&self) -> Result<Win, String> {
+        let addresses = self.web_addresses()?;
+        let title = self
+            .string_checked("AXTitle")
+            .map_err(|e| ax_error(e, "reading the window's title"))?
+            .unwrap_or_default();
+        Ok(Win { number: window_number(self), title, addresses })
+    }
+
+    /// The window this element is in, its title, and every verified address it shows: the window's document, every
+    /// top-level web area in window chrome, and every web area ancestor containing the element. Returns None if
+    /// discovery is incomplete or any accessibility read fails.
     fn window_facts(&self) -> Option<Win> {
-        let win = if self.string("AXRole")? == "AXWindow" { Ax(self.0.clone()) } else { self.element("AXWindow")? };
-        let mut addresses: Vec<String> = win.address("AXDocument").into_iter().collect();
+        let role = self.string_checked("AXRole").ok()??;
+        let win = if role == "AXWindow" { Ax(self.0.clone()) } else { self.element_checked("AXWindow").ok()?? };
+        let mut addresses = win.web_addresses().ok()?;
         let mut here = Ax(self.0.clone());
+        let mut reached_win = false;
         for _ in 0..=MAX_DEPTH + 1 {
             if here.0 == win.0 {
+                reached_win = true;
                 break;
             }
-            if here.string("AXRole").as_deref() == Some("AXWebArea") {
-                addresses.extend(here.address("AXURL"));
+            if here.string_checked("AXRole").ok()?.as_deref() == Some("AXWebArea") {
+                if let Some(a) = here.address_checked("AXURL").ok()?.filter(|a| !a.trim().is_empty()) {
+                    if !addresses.contains(&a) {
+                        addresses.push(a);
+                    }
+                }
             }
-            let Some(parent) = here.element("AXParent") else { break };
+            let parent = here.element_checked("AXParent").ok()??;
             here = parent;
         }
-        Some(Win { number: window_number(&win), title: win.string("AXTitle").unwrap_or_default(), addresses })
+        if !reached_win {
+            return None;
+        }
+        let title = win.string_checked("AXTitle").ok()?.unwrap_or_default();
+        Some(Win { number: window_number(&win), title, addresses })
     }
 
     /// What the element holds, as text, when it is text, a number or a check box's state. Never called for a
@@ -581,7 +693,52 @@ impl Mac {
 
     fn window(pid: i32, window: usize) -> Result<Ax, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        app.elements("AXWindows").into_iter().nth(window).ok_or_else(|| "that window is no longer open".to_string())
+        app.elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .into_iter()
+            .nth(window)
+            .ok_or_else(|| "that window is no longer open".to_string())
+    }
+
+    fn window_by_id(pid: i32, id: u32) -> Result<Ax, String> {
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        app.elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .into_iter()
+            .find(|w| window_number(w) == Some(id))
+            .ok_or_else(|| "that window is no longer open".to_string())
+    }
+
+    fn walk_tree(root: Ax) -> Vec<Node> {
+        let mut out = Vec::new();
+        let mut stack = vec![(root, 0usize)];
+        while let Some((el, depth)) = stack.pop() {
+            if out.len() >= MAX_NODES {
+                break;
+            }
+            let children = if depth < MAX_DEPTH { el.elements("AXChildren") } else { Vec::new() };
+            if let Some(n) = el.node(depth) {
+                out.push(n);
+            }
+            for c in children.into_iter().rev() {
+                stack.push((c, depth + 1));
+            }
+        }
+        out
+    }
+
+    fn capture_window_id(id: u32) -> Result<Vec<u8>, String> {
+        let image = unsafe { CGWindowListCreateImage(CGRectNull, LIST_ONE, id, IMAGE_OPTIONS) };
+        if image.is_null() {
+            return Err("macOS gave no picture of this window".into());
+        }
+        let out = png(image);
+        unsafe { CFRelease(image) };
+        let out = out?;
+        if out.len() > PICTURE_BYTES {
+            return Err("the picture is too large to send".into());
+        }
+        Ok(out)
     }
 }
 
@@ -666,43 +823,37 @@ impl Desk for Mac {
 
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        Ok(app.elements("AXWindows").iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
+        let wins = app.elements_checked("AXWindows").map_err(|e| ax_error(e, "reading the app's windows"))?;
+        Ok(wins.iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
+    }
+
+    fn window_state(&self, pid: i32, window: usize) -> Result<Win, String> {
+        Mac::window(pid, window)?.window_state_self()
+    }
+
+    fn window_state_by_id(&self, pid: i32, id: u32) -> Result<Win, String> {
+        Mac::window_by_id(pid, id)?.window_state_self()
     }
 
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
-        let root = Mac::window(pid, window)?;
-        let mut out = Vec::new();
-        let mut stack = vec![(root, 0usize)];
-        while let Some((el, depth)) = stack.pop() {
-            if out.len() >= MAX_NODES {
-                break;
-            }
-            let children = if depth < MAX_DEPTH { el.elements("AXChildren") } else { Vec::new() };
-            if let Some(n) = el.node(depth) {
-                out.push(n);
-            }
-            for c in children.into_iter().rev() {
-                stack.push((c, depth + 1));
-            }
-        }
-        Ok(out)
+        Ok(Mac::walk_tree(Mac::window(pid, window)?))
+    }
+
+    fn tree_by_id(&self, pid: i32, id: u32) -> Result<Vec<Node>, String> {
+        Ok(Mac::walk_tree(Mac::window_by_id(pid, id)?))
     }
 
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
         let win = Mac::window(pid, window)?;
         get_window().ok_or("this macOS does not say which window it is")?;
         let id = window_number(&win).ok_or("this window has no picture (it may be minimized)")?;
-        let image = unsafe { CGWindowListCreateImage(CGRectNull, LIST_ONE, id, IMAGE_OPTIONS) };
-        if image.is_null() {
-            return Err("macOS gave no picture of this window".into());
-        }
-        let out = png(image);
-        unsafe { CFRelease(image) };
-        let out = out?;
-        if out.len() > PICTURE_BYTES {
-            return Err("the picture is too large to send".into());
-        }
-        Ok(out)
+        Mac::capture_window_id(id)
+    }
+
+    fn picture_by_id(&self, pid: i32, id: u32) -> Result<Vec<u8>, String> {
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let _win = Mac::window_by_id(pid, id)?;
+        Mac::capture_window_id(id)
     }
 
     fn again(&self, handle: &Handle) -> Option<Node> {

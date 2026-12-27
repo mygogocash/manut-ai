@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{App, Desk, Focus, Handle, Node, Place, Win};
+use super::room::{App, Desk, Focus, Handle, Node, Place, Win, MAX_ADDRESS_SCAN};
 use crate::lock::LockOrRecover;
 
 #[derive(Clone)]
@@ -125,13 +125,20 @@ pub const THAI: [(u16, Option<char>, Option<char>); 48] = [
     (0x2D, Some('\u{E37}'), Some('n')), (0x2E, Some('\u{E17}'), Some('m')), (0x2F, Some('\u{E43}'), Some('.')), (0x32, Some('-'), Some('`')),
 ];
 
+struct StandWin {
+    id: u32,
+    title: String,
+    nodes: Vec<Facts>,
+    fail_addresses: bool,
+}
+
 pub struct Stand {
     ax: bool,
     screen: bool,
     locked: AtomicBool,
     apps: Mutex<Vec<App>>,
-    windows: Mutex<HashMap<i32, Vec<String>>>,
-    nodes: Mutex<HashMap<(i32, usize), Vec<Facts>>>,
+    windows: Mutex<HashMap<i32, Vec<StandWin>>>,
+    next_slot: Mutex<HashMap<i32, usize>>,
     /// Which window of each app has the keyboard, by its index; None for none that can be told. An app not here has
     /// its first window focused.
     focused: Mutex<HashMap<i32, Option<usize>>>,
@@ -141,7 +148,22 @@ pub struct Stand {
     keyboard: Mutex<Option<Keyboard>>,
     /// The app that has the keyboard on the Mac, by its process; None for none that can be told.
     front: Mutex<Option<i32>>,
+    /// Optional hook run right after `tree_by_id` to simulate windows closing or reordering before capture.
+    on_after_tree: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
+    /// Optional hook run during `picture` / `picture_by_id` to simulate navigation or window closure during capture.
+    on_picture: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
     calls: Mutex<Vec<String>>,
+}
+
+fn layout_controls(controls: &mut [Facts]) {
+    for (i, x) in controls.iter_mut().enumerate() {
+        if i > 0 {
+            x.path = vec![i - 1];
+            x.frame = [100, 100 + 30 * i as i64, 80, 24];
+        } else {
+            x.frame = [100, 80, 600, 400];
+        }
+    }
 }
 
 impl Stand {
@@ -154,13 +176,6 @@ impl Stand {
             app(KEYCHAIN, "Keychain Access", "com.apple.keychainaccess"),
             app(NOTES, "Notes", "com.apple.Notes"),
         ];
-        let mut windows = HashMap::new();
-        windows.insert(OWN, vec!["Manut AI".to_string()]);
-        windows.insert(TEXTEDIT, vec!["Untitled".to_string(), "Letter to the bank.rtf".to_string()]);
-        windows.insert(SETTINGS, vec!["Privacy & Security".to_string()]);
-        windows.insert(KEYCHAIN, vec!["login".to_string()]);
-        windows.insert(NOTES, vec!["Groceries".to_string()]);
-        let mut nodes = HashMap::new();
         let mut secure = f("AXTextField", "Password");
         secure.subrole = "AXSecureTextField";
         // the stand-in hands back a password field's value, which a real look never reads, so the room's own scrub shows
@@ -172,35 +187,46 @@ impl Stand {
         // an empty text field holds the empty text, as the Mac reads one
         let mut name = f("AXTextField", "Name");
         name.value = Some(String::new());
-        nodes.insert((TEXTEDIT, 0), vec![f("AXWindow", "Untitled"), f("AXButton", "Save"), area, secure, cancel, name]);
-        nodes.insert((TEXTEDIT, 1), vec![f("AXWindow", "Letter to the bank.rtf")]);
-        nodes.insert((NOTES, 0), vec![f("AXWindow", "Groceries"), f("AXButton", "New Note")]);
-        nodes.insert((OWN, 0), vec![f("AXWindow", "Manut AI"), f("AXButton", "Allow once")]);
-        nodes.insert((SETTINGS, 0), vec![f("AXWindow", "Privacy & Security"), f("AXCheckBox", "Manut AI")]);
-        // each control at its own place: the window is the root, the rest its children in order, one under another
-        for list in nodes.values_mut() {
-            for (i, x) in list.iter_mut().enumerate() {
-                if i > 0 {
-                    x.path = vec![i - 1];
-                    x.frame = [100, 100 + 30 * i as i64, 80, 24];
-                } else {
-                    x.frame = [100, 80, 600, 400];
-                }
-            }
-        }
+        let make_win = |pid: i32, slot: usize, title: &str, mut nodes: Vec<Facts>| {
+            layout_controls(&mut nodes);
+            StandWin { id: window_number(pid, slot), title: title.into(), nodes, fail_addresses: false }
+        };
+        let mut windows: HashMap<i32, Vec<StandWin>> = HashMap::new();
+        windows.insert(OWN, vec![make_win(OWN, 0, "Manut AI", vec![f("AXWindow", "Manut AI"), f("AXButton", "Allow once")])]);
+        windows.insert(
+            TEXTEDIT,
+            vec![
+                make_win(TEXTEDIT, 0, "Untitled", vec![f("AXWindow", "Untitled"), f("AXButton", "Save"), area, secure, cancel, name]),
+                make_win(TEXTEDIT, 1, "Letter to the bank.rtf", vec![f("AXWindow", "Letter to the bank.rtf")]),
+            ],
+        );
+        windows.insert(SETTINGS, vec![make_win(SETTINGS, 0, "Privacy & Security", vec![f("AXWindow", "Privacy & Security"), f("AXCheckBox", "Manut AI")])]);
+        windows.insert(KEYCHAIN, vec![make_win(KEYCHAIN, 0, "login", Vec::new())]);
+        windows.insert(NOTES, vec![make_win(NOTES, 0, "Groceries", vec![f("AXWindow", "Groceries"), f("AXButton", "New Note")])]);
+        let next_slot: HashMap<i32, usize> = windows.iter().map(|(&pid, list)| (pid, list.len())).collect();
         Stand {
             ax: true,
             screen: true,
             locked: AtomicBool::new(false),
             apps: Mutex::new(apps),
             windows: Mutex::new(windows),
-            nodes: Mutex::new(nodes),
+            next_slot: Mutex::new(next_slot),
             focused: Mutex::new(HashMap::new()),
             focused_control: Mutex::new(HashMap::new()),
             keyboard: Mutex::new(Some(Keyboard { current: layout("U.S.", &US), others: Vec::new() })),
             front: Mutex::new(Some(TEXTEDIT)),
+            on_after_tree: Mutex::new(None),
+            on_picture: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn on_after_tree(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_after_tree.lock_or_recover() = Some(Box::new(hook));
+    }
+
+    pub fn on_picture(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_picture.lock_or_recover() = Some(Box::new(hook));
     }
 
     pub fn no_accessibility(mut self) -> Stand {
@@ -228,16 +254,32 @@ impl Stand {
     }
 
     pub fn change(&self, pid: i32, window: usize, i: usize, edit: impl FnOnce(&mut Facts)) {
-        edit(&mut self.nodes.lock_or_recover().get_mut(&(pid, window)).unwrap()[i]);
+        edit(&mut self.windows.lock_or_recover().get_mut(&pid).unwrap()[window].nodes[i]);
     }
 
     pub fn remove(&self, pid: i32, window: usize, i: usize) {
-        self.nodes.lock_or_recover().get_mut(&(pid, window)).unwrap().truncate(i);
+        self.windows.lock_or_recover().get_mut(&pid).unwrap()[window].nodes.truncate(i);
+    }
+
+    /// Closes window `window` of app `pid`, preserving the stable IDs of every remaining window.
+    pub fn close_window(&self, pid: i32, window: usize) {
+        if let Some(list) = self.windows.lock_or_recover().get_mut(&pid) {
+            if window < list.len() {
+                list.remove(window);
+            }
+        }
+    }
+
+    /// Simulates a failed accessibility address read on window `window` of app `pid`.
+    pub fn fail_addresses(&self, pid: i32, window: usize, fail: bool) {
+        if let Some(w) = self.windows.lock_or_recover().get_mut(&pid).and_then(|l| l.get_mut(window)) {
+            w.fail_addresses = fail;
+        }
     }
 
     /// The app's first window with this title gets the keyboard.
     pub fn focus(&self, pid: i32, title: &str) {
-        let w = self.windows.lock_or_recover().get(&pid).and_then(|t| t.iter().position(|x| x == title));
+        let w = self.windows.lock_or_recover().get(&pid).and_then(|t| t.iter().position(|x| x.title == title));
         self.focused.lock_or_recover().insert(pid, w);
     }
 
@@ -267,24 +309,31 @@ impl Stand {
 
     /// Another window for app `pid`, its controls laid out as the first window's are: the root, then one under another.
     pub fn add_window(&self, pid: i32, title: &str, mut controls: Vec<Facts>) {
-        for (i, x) in controls.iter_mut().enumerate() {
-            if i > 0 {
-                x.path = vec![i - 1];
-                x.frame = [100, 100 + 30 * i as i64, 80, 24];
-            } else {
-                x.frame = [100, 80, 600, 400];
-            }
-        }
+        layout_controls(&mut controls);
+        let slot = {
+            let mut next = self.next_slot.lock_or_recover();
+            let entry = next.entry(pid).or_insert(0);
+            let s = *entry;
+            *entry += 1;
+            s
+        };
         let mut windows = self.windows.lock_or_recover();
-        let list = windows.entry(pid).or_default();
-        list.push(title.into());
-        self.nodes.lock_or_recover().insert((pid, list.len() - 1), controls);
+        windows.entry(pid).or_default().push(StandWin {
+            id: window_number(pid, slot),
+            title: title.into(),
+            nodes: controls,
+            fail_addresses: false,
+        });
     }
 
     /// Window `w` of app `pid` is now called `title` (a document renamed, a browser gone to another page).
     pub fn set_title(&self, pid: i32, w: usize, title: &str) {
-        self.windows.lock_or_recover().get_mut(&pid).unwrap()[w] = title.into();
-        self.change(pid, w, 0, |x| x.label = title.into());
+        let mut windows = self.windows.lock_or_recover();
+        let win = &mut windows.get_mut(&pid).unwrap()[w];
+        win.title = title.into();
+        if let Some(root) = win.nodes.first_mut() {
+            root.label = title.into();
+        }
     }
 
     pub fn add_app(&self, app: App) {
@@ -299,22 +348,50 @@ impl Stand {
         self.calls.lock_or_recover().push(c);
     }
 
-    fn node(&self, pid: i32, window: usize, i: usize) -> Option<Node> {
-        let nodes = self.nodes.lock_or_recover();
-        let x = nodes.get(&(pid, window))?.get(i)?.clone();
-        Some(Node { depth: x.depth.unwrap_or(usize::from(i > 0)), role: x.role.into(), subrole: x.subrole.into(), label: x.label, value: x.value, enabled: x.enabled, address: x.address, handle: Arc::new((pid, window, i)) as Handle })
+    fn collect_addresses(w: &StandWin) -> Result<Vec<String>, String> {
+        if w.fail_addresses {
+            return Err("reading the window's address failed (accessibility error -25204).".into());
+        }
+        let non_web = w.nodes.iter().filter(|x| x.role != "AXWebArea").count();
+        if non_web > MAX_ADDRESS_SCAN {
+            return Err("That window has too many controls to verify every page address, so computer use will not touch it.".into());
+        }
+        let mut out = Vec::new();
+        for a in w.nodes.iter().filter_map(|x| x.address.as_ref()).filter(|a| !a.trim().is_empty()) {
+            if !out.contains(a) {
+                out.push(a.clone());
+            }
+        }
+        Ok(out)
     }
 
-    /// Window `w` of app `pid` as the Mac says it is: the stand-in's windows are flat, so every address any of its
-    /// controls shows counts as one the control is in.
-    fn win(&self, pid: i32, w: usize) -> Option<Win> {
-        let title = self.windows.lock_or_recover().get(&pid)?.get(w).cloned()?;
-        let addresses = self.nodes.lock_or_recover().get(&(pid, w)).map(|l| l.iter().filter_map(|x| x.address.clone()).collect()).unwrap_or_default();
-        Some(Win { number: Some(window_number(pid, w)), title, addresses })
+    fn make_node(pid: i32, win_id: u32, i: usize, x: Facts) -> Node {
+        Node {
+            depth: x.depth.unwrap_or(usize::from(i > 0)),
+            role: x.role.into(),
+            subrole: x.subrole.into(),
+            label: x.label,
+            value: x.value,
+            enabled: x.enabled,
+            address: x.address,
+            handle: Arc::new((pid, win_id, i)) as Handle,
+        }
     }
 
-    fn at(handle: &Handle) -> (i32, usize, usize) {
-        *handle.downcast_ref::<(i32, usize, usize)>().unwrap()
+    fn node_by_id(&self, pid: i32, win_id: u32, i: usize) -> Option<Node> {
+        let windows = self.windows.lock_or_recover();
+        let w = windows.get(&pid)?.iter().find(|w| w.id == win_id)?;
+        let x = w.nodes.get(i)?.clone();
+        Some(Stand::make_node(pid, win_id, i, x))
+    }
+
+    fn win_state_from(w: &StandWin) -> Result<Win, String> {
+        let addresses = Stand::collect_addresses(w)?;
+        Ok(Win { number: Some(w.id), title: w.title.clone(), addresses })
+    }
+
+    fn at(handle: &Handle) -> (i32, u32, usize) {
+        *handle.downcast_ref::<(i32, u32, usize)>().unwrap()
     }
 }
 
@@ -336,43 +413,96 @@ impl Desk for Stand {
     }
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         self.note(format!("windows {pid}"));
-        Ok(self.windows.lock_or_recover().get(&pid).cloned().unwrap_or_default())
+        Ok(self.windows.lock_or_recover().get(&pid).map(|l| l.iter().map(|w| w.title.clone()).collect()).unwrap_or_default())
+    }
+    fn window_state(&self, pid: i32, window: usize) -> Result<Win, String> {
+        self.note(format!("window_state {pid} {window}"));
+        let windows = self.windows.lock_or_recover();
+        let w = windows.get(&pid).and_then(|l| l.get(window)).ok_or("That window is no longer open.")?;
+        Stand::win_state_from(w)
+    }
+    fn window_state_by_id(&self, pid: i32, id: u32) -> Result<Win, String> {
+        self.note(format!("window_state_id {pid} {id}"));
+        let windows = self.windows.lock_or_recover();
+        let w = windows.get(&pid).and_then(|l| l.iter().find(|w| w.id == id)).ok_or("That window is no longer open.")?;
+        Stand::win_state_from(w)
     }
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
         self.note(format!("tree {pid} {window}"));
-        let n = self.nodes.lock_or_recover().get(&(pid, window)).map_or(0, Vec::len);
-        Ok((0..n).filter_map(|i| self.node(pid, window, i)).collect())
+        let windows = self.windows.lock_or_recover();
+        let Some(w) = windows.get(&pid).and_then(|l| l.get(window)) else { return Ok(Vec::new()) };
+        Ok(w.nodes.iter().cloned().enumerate().map(|(i, x)| Stand::make_node(pid, w.id, i, x)).collect())
+    }
+    fn tree_by_id(&self, pid: i32, id: u32) -> Result<Vec<Node>, String> {
+        let out = {
+            let windows = self.windows.lock_or_recover();
+            let list = windows.get(&pid).ok_or("That window is no longer open.")?;
+            let (idx, w) = list.iter().enumerate().find(|(_, w)| w.id == id).ok_or("That window is no longer open.")?;
+            self.note(format!("tree {pid} {idx}"));
+            w.nodes.iter().cloned().enumerate().map(|(i, x)| Stand::make_node(pid, w.id, i, x)).collect()
+        };
+        let hook = self.on_after_tree.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
+        Ok(out)
     }
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
         self.note(format!("picture {pid} {window}"));
+        let hook = self.on_picture.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
+        Ok(b"\x89PNG stand-in".to_vec())
+    }
+    fn picture_by_id(&self, pid: i32, id: u32) -> Result<Vec<u8>, String> {
+        {
+            let windows = self.windows.lock_or_recover();
+            let exists = windows.get(&pid).is_some_and(|l| l.iter().any(|w| w.id == id));
+            if !exists {
+                return Err("That window is no longer open.".into());
+            }
+        }
+        self.note(format!("picture {pid} {id}"));
+        let hook = self.on_picture.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
         Ok(b"\x89PNG stand-in".to_vec())
     }
     fn again(&self, handle: &Handle) -> Option<Node> {
-        let (pid, w, i) = Stand::at(handle);
-        self.node(pid, w, i)
+        let (pid, win_id, i) = Stand::at(handle);
+        self.node_by_id(pid, win_id, i)
     }
     fn place(&self, handle: &Handle) -> Option<Place> {
-        let (pid, w, i) = Stand::at(handle);
-        let nodes = self.nodes.lock_or_recover();
-        let x = nodes.get(&(pid, w))?.get(i)?;
-        Some(Place { window: Some(window_number(pid, w)), path: x.path.clone(), frame: Some(x.frame) })
+        let (pid, win_id, i) = Stand::at(handle);
+        let windows = self.windows.lock_or_recover();
+        let w = windows.get(&pid)?.iter().find(|w| w.id == win_id)?;
+        let x = w.nodes.get(i)?;
+        Some(Place { window: Some(w.id), path: x.path.clone(), frame: Some(x.frame) })
     }
     fn window_of(&self, handle: &Handle) -> Option<Win> {
-        let (pid, w, i) = Stand::at(handle);
-        self.nodes.lock_or_recover().get(&(pid, w))?.get(i)?;
-        self.win(pid, w)
+        let (pid, win_id, i) = Stand::at(handle);
+        let windows = self.windows.lock_or_recover();
+        let w = windows.get(&pid)?.iter().find(|w| w.id == win_id)?;
+        w.nodes.get(i)?;
+        Stand::win_state_from(w).ok()
     }
     fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String> {
         self.note(format!("snapshot {} {:?}", place.window.unwrap_or(0), place.frame.unwrap_or_default()));
         Ok(b"\x89PNG control".to_vec())
     }
     fn focus(&self, pid: i32) -> Option<Focus> {
-        let w = self.focused.lock_or_recover().get(&pid).copied().unwrap_or(Some(0))?;
-        let window = self.win(pid, w)?;
-        let i = self.focused_control.lock_or_recover().get(&(pid, w)).copied();
+        let w_idx = self.focused.lock_or_recover().get(&pid).copied().unwrap_or(Some(0))?;
+        let (window, win_id) = {
+            let windows = self.windows.lock_or_recover();
+            let w = windows.get(&pid)?.get(w_idx)?;
+            (Stand::win_state_from(w).ok()?, w.id)
+        };
+        let i = self.focused_control.lock_or_recover().get(&(pid, w_idx)).copied();
         let control = match i {
             Some(i) => {
-                let n = self.node(pid, w, i)?;
+                let n = self.node_by_id(pid, win_id, i)?;
                 let p = self.place(&n.handle)?;
                 Some((n, p))
             }
@@ -384,14 +514,21 @@ impl Desk for Stand {
         *self.front.lock_or_recover()
     }
     fn press(&self, handle: &Handle) -> Result<(), String> {
-        let (pid, w, i) = Stand::at(handle);
+        let (pid, win_id, i) = Stand::at(handle);
+        let w = self.windows.lock_or_recover().get(&pid).and_then(|l| l.iter().position(|w| w.id == win_id)).unwrap_or(0);
         self.note(format!("press {pid} {w} {i}"));
         Ok(())
     }
     fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String> {
-        let (pid, w, i) = Stand::at(handle);
+        let (pid, win_id, i) = Stand::at(handle);
+        let w = {
+            let mut windows = self.windows.lock_or_recover();
+            let list = windows.get_mut(&pid).unwrap();
+            let idx = list.iter().position(|w| w.id == win_id).unwrap();
+            list[idx].nodes[i].value = Some(text.into());
+            idx
+        };
         self.note(format!("set {pid} {w} {i} {text}"));
-        self.change(pid, w, i, |x| x.value = Some(text.into()));
         Ok(())
     }
     fn keyboard(&self) -> Result<Keyboard, String> {
