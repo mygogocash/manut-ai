@@ -42,10 +42,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_WRITE_THROUGH, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, FindClose, FindFirstFileW,
     FindNextFileW, FlushFileBuffers, GetDriveTypeW, GetFileAttributesW, GetFileInformationByHandle,
-    GetFileSizeEx, INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_ALWAYS, OPEN_EXISTING,
-    READ_CONTROL, ReadFile, SetFileInformationByHandle, UnlockFileEx, WIN32_FIND_DATAW, WRITE_DAC,
-    WriteFile,
+    GetFileSizeEx, INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    LockFileEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_ALWAYS,
+    OPEN_EXISTING, READ_CONTROL, ReadFile, SetFileInformationByHandle, UnlockFileEx,
+    WIN32_FIND_DATAW, WRITE_DAC, WriteFile,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 use windows_sys::Win32::System::SystemServices::{
