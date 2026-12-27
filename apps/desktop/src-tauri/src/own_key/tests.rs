@@ -181,66 +181,8 @@ fn custom_catalog_with_acme() -> Catalog {
 fn catalog_with_all_four_wires() -> Catalog {
     let mut raw: Value = serde_json::from_str(BUILTIN_JSON).unwrap();
     let providers = raw["providers"].as_array_mut().unwrap();
-    providers.push(json!({
-        "id": "gemini",
-        "name": "Gemini",
-        "wire": "gemini_native",
-        "host": "generativelanguage.googleapis.com",
-        "local": false,
-        "paths": {
-            "chat": "/v1beta/models/{model}:streamGenerateContent?alt=sse",
-            "models": "/v1beta/models"
-        },
-        "auth": {
-            "kind": "header",
-            "header": "x-goog-api-key",
-            "prefix": "",
-            "extraHeaders": {}
-        },
-        "keyPrefixes": [
-            { "prefix": "AIza", "certain": true },
-            { "prefix": "AQ.", "certain": true }
-        ],
-        "refusedPrefixes": [],
-        "keyChars": "alnum_dash_underscore_dot",
-        "keyHintPrefix": "AIza",
-        "keyPage": "https://aistudio.google.com/apikey",
-        "limitPage": "https://aistudio.google.com/spend",
-        "limitReader": "none",
-        "dataNote": {
-            "id": "gemini_paid",
-            "sourceUrl": "https://ai.google.dev/gemini-api/terms",
-            "checkedAt": "2026-12-27",
-            "summary": "Paid Gemini API requests do not train models."
-        },
-        "requestOptions": {
-            "tokenLimitField": "max_tokens",
-            "storeFalse": false,
-            "includeUsage": true,
-            "extraBody": {}
-        },
-        "stopCodes": {
-            "sourceUrl": "https://ai.google.dev/gemini-api/docs/troubleshooting",
-            "checkedAt": "2026-12-27",
-            "noCreditHttp": [402],
-            "noCreditMatches": ["resource_exhausted"],
-            "declinedMatches": [],
-            "temporary402Matches": []
-        },
-        "defaultModel": "gemini-4-hydrogen",
-        "models": [{
-            "id": "gemini-4-hydrogen",
-            "name": "Gemini 4 Hydrogen",
-            "level": "recommended",
-            "inputMicrosUsd": 1500000,
-            "outputMicrosUsd": 7500000,
-            "maxOutputTokens": 8000,
-            "contextTokens": 1000000,
-            "reasoning": { "kind": "gemini_level", "value": "medium" },
-            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
-            "checkedAt": "2026-12-27"
-        }]
-    }));
+    // Built-in catalog already covers openai_chat, anthropic_messages, and gemini_native;
+    // append ollama_chat so wire tests exercise all four formats.
     providers.push(json!({
         "id": "ollama",
         "name": "Ollama",
@@ -614,7 +556,17 @@ fn made_up_provider_in_test_catalogue_saves_tests_and_chats_through_store_with_n
     // Save the made-up provider's key; verify ai-connections.json holds metadata only, mode 0600, and never the key.
     save_connection_with(&home, &cat, &keys, "acme", "acme", None, None, None, Some(ACME_KEY)).unwrap();
     let st = status_with(&home, &cat, &keys).unwrap();
-    assert_eq!(st, json!({"openai": false, "anthropic": false, "acme": true}));
+    assert_eq!(
+        st,
+        json!({
+            "openai": false,
+            "anthropic": false,
+            "gemini": false,
+            "deepseek": false,
+            "openrouter": false,
+            "acme": true
+        })
+    );
 
     // Verify keychain item is sealed to provider `acme` (S2).
     assert_eq!(keys.raw_value("acme").as_deref(), Some(seal_key("acme", ACME_KEY).as_str()));
