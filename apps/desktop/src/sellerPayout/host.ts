@@ -84,23 +84,29 @@ function checkWorkspace(ws: string): void {
 
 /** Resolve the active workspace, ownership, and whether workspace ownership is still loading. */
 export function resolveSellerScope(
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current?: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: SellerCallerRole; owner: boolean; pending: boolean } {
-  const pending = connected && shops.loaded === false;
+  const safeShops = {
+    list: Array.isArray(shops?.list) ? shops.list : [],
+    current: shops?.current ?? null,
+    loaded: shops?.loaded,
+  };
+  const pending = connected && safeShops.loaded === false;
   const hook = browserMockSellerPayout();
-  const owner = hook?.forceRole ? hook.forceRole === "owner" : !pending && isWorkspaceOwner(shops, connected);
-  const workspace = shops.current ?? "local";
+  const owner = hook?.forceRole ? hook.forceRole === "owner" : !pending && isWorkspaceOwner(safeShops, connected);
+  const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }
 
 /** Build workspace role entries to synchronize with the shell's fail-closed role gate. */
 export function buildSellerRoleEntries(
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current?: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: SellerCallerRole }[] | null {
-  if (connected && shops.loaded === false) return null;
-  const entries: { workspace: string; role: SellerCallerRole }[] = shops.list.map((s) => ({
+  if (connected && shops?.loaded === false) return null;
+  const list = Array.isArray(shops?.list) ? shops.list : [];
+  const entries: { workspace: string; role: SellerCallerRole }[] = list.map((s) => ({
     workspace: s.id,
     role: s.role === "owner" ? "owner" : "helper",
   }));

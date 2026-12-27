@@ -51,7 +51,9 @@
     .lp-hint-x,
     .second-pane-hint-x,
     .cs-chip-btn,
-    .cs-chip-x
+    .cs-chip-x,
+    .mp-link-btn,
+    .mp-metric-btn
   ) {
   transition: scale var(--tr-press);
 }
@@ -99,7 +101,9 @@
     .lp-hint-x,
     .second-pane-hint-x,
     .cs-chip-btn,
-    .cs-chip-x
+    .cs-chip-x,
+    .mp-link-btn,
+    .mp-metric-btn
   ):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by);
 }

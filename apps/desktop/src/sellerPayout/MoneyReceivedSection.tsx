@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
-import { runtimeKind } from "../runtime";
+import { runtimeKind, startedRuntime } from "../runtime";
 import { memberName } from "../runtime/http/view";
 import { useStore } from "../state/store";
 import { getSellerFilesHost, type RefusalDetail, type SellerReadOk } from "../sellerFiles/host";
@@ -159,8 +159,13 @@ export interface MoneyReceivedSectionProps {
 
 export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {}) {
   const { shops } = useStore();
-  const connected = runtimeKind() === "http";
+  const connected = runtimeKind(startedRuntime()) === "http";
   const scope = resolveSellerScope(shops, connected);
+  const rolesKey = (Array.isArray(shops?.list) ? shops.list : [])
+    .map((s) => `${s.id}:${s.role}`)
+    .join("|");
+  const shopsRef = useRef(shops);
+  shopsRef.current = shops;
 
   const [incomeFiles, setIncomeFiles] = useState<readonly StoredIncomeFile[]>([]);
   const [orderFiles, setOrderFiles] = useState<readonly StoredOrderFile[]>([]);
@@ -244,14 +249,14 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
     const payoutHost = getSellerPayoutHost();
     if (!scope.owner) {
       setPhase("ready");
-      void syncSellerRoles(payoutHost, shops, connected).catch(() => undefined);
+      void syncSellerRoles(payoutHost, shopsRef.current, connected).catch(() => undefined);
       return;
     }
 
     setPhase("loading");
     void (async () => {
       try {
-        await syncSellerRoles(payoutHost, shops, connected);
+        await syncSellerRoles(payoutHost, shopsRef.current, connected);
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
         const loaded = await payoutHost.load(myWs, "owner");
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
@@ -274,7 +279,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         setPhase("error");
       }
     })();
-  }, [scope.workspace, scope.owner, scope.pending, shops, connected, resetLocalView]);
+  }, [scope.workspace, scope.owner, scope.pending, rolesKey, connected, resetLocalView]);
 
   // Close delete confirm or cost editor on Escape and restore focus to the control that opened it.
   useEffect(() => {
