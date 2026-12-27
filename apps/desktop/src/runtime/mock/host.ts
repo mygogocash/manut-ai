@@ -344,6 +344,8 @@ export class MockHost {
   private asked = new Map<string, MockEvent>();
   private folders = new Map<string, Folder>();
   private threadHistory = new Map<string, Msg[]>();
+  /** Message ids kept visible in the chat but omitted from future `before()` model context (e.g. a refused turn). */
+  private omittedFromHistory = new Set<string>();
   private late = new Set<Timer>();
   /** Moves on at every reset, so a planned-step timer from an earlier staged start knows it is late (item 325c). */
   private planGen = 0;
@@ -473,6 +475,7 @@ export class MockHost {
     this.asked = new Map();
     this.folders = new Map();
     this.threadHistory = new Map();
+    this.omittedFromHistory = new Set();
     this.seq = 0;
     this.paused = null;
     this.pausedAlone = new Map();
@@ -1518,11 +1521,12 @@ export class MockHost {
     }
   }
 
-  private say(key: string, text: string): void {
+  private say(key: string, text: string, omitFromHistory = false): void {
     const id = this.nextId("a");
     const [bot, session] = splitKey(key);
     const rows = session === undefined ? this.history[bot] : this.threadHistory.get(session);
     rows?.push({ id, role: "assistant", text, ts: this.now() });
+    if (omitFromHistory) this.omittedFromHistory.add(id);
     this.ev(key, "message", { id, text });
   }
 
@@ -1563,9 +1567,15 @@ export class MockHost {
     const [bot, session] = splitKey(key);
     const rows = (session === undefined ? this.history[bot] : this.threadHistory.get(session)) ?? [];
     let last = rows.length - 1;
-    while (last >= 0 && !(rows[last].role === "user" && rows[last].text === text)) last -= 1;
-    // the staged welcome is no part of what was said
-    return rows.slice(0, Math.max(last, 0)).flatMap((m) => ((m.role === "user" || m.role === "assistant") && !m.id.startsWith("seed-") ? [{ role: m.role, text: m.text }] : []));
+    while (last >= 0 && !(rows[last].role === "user" && rows[last].text === text && !this.omittedFromHistory.has(rows[last].id))) last -= 1;
+    // the staged welcome and omitted (e.g. refused) turns are no part of what is sent to the model
+    return rows
+      .slice(0, Math.max(last, 0))
+      .flatMap((m) =>
+        (m.role === "user" || m.role === "assistant") && !m.id.startsWith("seed-") && !this.omittedFromHistory.has(m.id)
+          ? [{ role: m.role, text: m.text }]
+          : [],
+      );
   }
 
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
@@ -1591,9 +1601,20 @@ export class MockHost {
     const turn = this.turns[key];
     turn.agent = true;
     const live = () => this.turns[key] === turn;
+    // Capture the triggering user message id now so a refusal can omit this exact turn even if later messages queue.
+    const [bot, session] = splitKey(key);
+    const rows = (session === undefined ? this.history[bot] : this.threadHistory.get(session)) ?? [];
+    let userIdx = rows.length - 1;
+    while (userIdx >= 0 && !(rows[userIdx].role === "user" && rows[userIdx].text === text && !this.omittedFromHistory.has(rows[userIdx].id))) userIdx -= 1;
+    const userId = userIdx >= 0 ? rows[userIdx].id : undefined;
     const out: BuddyOut = {
       step: (event, fields) => live() && this.ev(key, event, fields),
-      say: (said) => live() && this.say(key, said),
+      say: (said, options) => {
+        if (!live()) return;
+        const omit = options?.omitFromHistory === true;
+        if (omit && userId) this.omittedFromHistory.add(userId);
+        this.say(key, said, omit);
+      },
       ask: (a) => {
         if (!live()) return;
         const request_id = this.nextId("buddy-ask");

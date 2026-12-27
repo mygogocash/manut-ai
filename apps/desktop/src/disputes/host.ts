@@ -74,22 +74,25 @@ export interface DisputesHost {
 
 /** Determine the active workspace id, ownership, and whether ownership is still loading. */
 export function resolveDisputeScope(
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: DisputeCallerRole; owner: boolean; pending: boolean } {
-  const pending = connected && shops.loaded === false;
-  const owner = !pending && isWorkspaceOwner(shops, connected);
-  const workspace = shops.current ?? "local";
+  const list = Array.isArray(shops?.list) ? shops.list : [];
+  const current = shops?.current ?? null;
+  const pending = connected && shops?.loaded === false;
+  const owner = !pending && isWorkspaceOwner({ list, current }, connected);
+  const workspace = current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }
 
 /** Build the workspace role entries to synchronize with the shell's fail-closed role gate. */
 export function buildDisputeRoleEntries(
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: DisputeCallerRole }[] | null {
-  if (connected && shops.loaded === false) return null;
-  const entries: { workspace: string; role: DisputeCallerRole }[] = shops.list.map((s) => ({
+  if (connected && shops?.loaded === false) return null;
+  const list = Array.isArray(shops?.list) ? shops.list : [];
+  const entries: { workspace: string; role: DisputeCallerRole }[] = list.map((s) => ({
     workspace: s.id,
     role: s.role === "owner" ? "owner" : "helper",
   }));
@@ -261,10 +264,10 @@ export function beginDisputeSession(currentShops?: unknown): void {
 
 /** Advance `"awaiting_shops"` -> `"active"` once the store delivers a fresh, loaded workspace snapshot for the new session. */
 export function observeDisputeShops(
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
 ): boolean {
   if (sessionPhase !== "awaiting_shops") return false;
-  if (shops.loaded === false) return false;
+  if (!shops || shops.loaded === false) return false;
   if (shops === shopsAtResume || shops === shopsAtShut) return false;
   shopsAtShut = null;
   shopsAtResume = null;
@@ -282,7 +285,7 @@ export function observeDisputeShops(
  */
 export function syncDisputeRoles(
   host: DisputesHost,
-  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): Promise<void> {
   if (isDisputeSessionShut()) return Promise.reject(new Error("signed_out"));
