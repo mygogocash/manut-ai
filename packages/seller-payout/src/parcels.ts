@@ -1,7 +1,7 @@
-// Pure parcel-attention classification and deterministic carrier message drafting (item 406, S6).
+// Pure parcel-attention classification and deterministic carrier message drafting (item 406).
 //
 // Rules:
-// - Reads order lines already parsed through S1 (`seller_files.rs`), using optional parcel columns
+// - Reads order lines already parsed through the local reader (`seller_files.rs`), using optional parcel columns
 //   when present: status, ship-by date, shipped date, delivered date, carrier, tracking number, and
 //   return status. Never guesses missing columns; reports which columns were absent.
 // - Four independent lists (an order can sit in more than one list):
@@ -15,7 +15,7 @@
 // - Carrier messages are drafted deterministically from facts only (no buyer details, no AI model,
 //   no network calls, no Thai polite particles).
 
-import { orderKey, type IncomeFileBatch, type Marketplace, type OrderKey, type OrderLine } from "./types";
+import { orderKey, type Marketplace, type OrderKey, type OrderLine, type PayoutFile } from "./types";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const HOUR_MS = 60 * 60 * 1000;
@@ -41,7 +41,7 @@ export type ParcelListId =
   | "delivered_not_in_income"
   | "returns_in_transit";
 
-/** Order line carrying optional parcel tracking fields read through S1 (never buyer personal details). */
+/** Order line carrying optional parcel tracking fields read through the local reader (never buyer personal details). */
 export interface ParcelOrderLine extends OrderLine {
   readonly orderStatus?: string;
   readonly shipByAt?: number;
@@ -112,7 +112,7 @@ export interface ParcelListResult {
 
 export interface ParcelsAttentionInput {
   readonly orderFiles: readonly ParcelOrderFile[];
-  readonly incomeFiles?: readonly IncomeFileBatch[];
+  readonly incomeFiles?: readonly PayoutFile[];
   /** Optional direct set of income order keys when caller already reconciled income files. */
   readonly incomeOrderKeys?: ReadonlySet<OrderKey>;
   readonly nowMs: number;
@@ -316,7 +316,7 @@ function aggregateOrders(orderFiles: readonly ParcelOrderFile[]): ParcelOrderRec
   return [...byKey.values()];
 }
 
-/** Classify orders from S1 order files (and optional income files) into the four parcel-attention lists. */
+/** Classify orders from local order files (and optional income files) into the four parcel-attention lists. */
 export function buildParcelsAttention(input: ParcelsAttentionInput): ParcelsAttentionResult {
   const sentNotDeliveredDays = clampDays(input.sentNotDeliveredDays, DEFAULT_SENT_NOT_DELIVERED_DAYS);
   const deliveredUnpaidDays = clampDays(input.deliveredUnpaidDays, DEFAULT_DELIVERED_UNPAID_DAYS);

@@ -60,7 +60,7 @@ pub const MAX_TRACKED_WORKSPACES: usize = 256;
 /// Closed list of supported marketplaces.
 pub const MARKETPLACES: [&str; 3] = ["shopee", "lazada", "tiktok_shop"];
 
-/// Closed list of dispute reasons (the six return reasons plus carrier pickup no-show from S6).
+/// Closed list of dispute reasons (the six return reasons plus carrier pickup no-show).
 pub const REASONS: [&str; 7] = [
     "wrong_item",
     "empty_or_incomplete",

@@ -1,4 +1,4 @@
-// Unit tests for S6 parcels that need attention (item 406):
+// Unit tests for parcels that need attention (item 406):
 // Covers all four lists, custom day thresholds (5 / 14), >24h stale file stopping late flags,
 // missing columns reported without guessing, an order sitting in two lists simultaneously,
 // duplicate order files picking the newest export, and deterministic carrier message drafting.
@@ -8,13 +8,13 @@ import {
   HOUR_MS,
   buildCarrierMessage,
   buildParcelsAttention,
-  type IncomeFileBatch,
   type ParcelOrderFile,
+  type PayoutFile,
 } from "../src/index";
 
 const NOW = Date.UTC(2026, 11, 27, 5, 0, 0); // 2026-12-27 12:00 Asia/Bangkok
 
-function makeIncome(orderIds: string[]): IncomeFileBatch {
+function makeIncome(orderIds: string[]): PayoutFile {
   return {
     fileId: "inc-1",
     fileName: "shopee-income.xlsx",

@@ -86,7 +86,7 @@ pub const FACT_IDS: [&str; 20] = [
     // never_arrived
     "return_parcel_not_delivered",
     "tracking_status_captured",
-    // carrier_no_pickup (S6)
+    // carrier_no_pickup (item 406)
     "parcels_ready_at_pickup_time",
     "carrier_did_not_arrive_pickup",
 ];
@@ -2054,5 +2054,74 @@ mod tests {
                 .unwrap_or_else(|| panic!("{command} missing spawn_blocking"));
             assert!(guard < work, "{command} checks main_window_only too late");
         }
+    }
+
+    #[test]
+    fn accepts_carrier_no_pickup_reason_pickup_wait_photo_slot_and_facts() {
+        let home = scratch_home("carrier-no-pickup");
+        let gate = owner_gate(&["local"]);
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                item: DisputeCaseInput {
+                    id: None,
+                    marketplace: "shopee".into(),
+                    step: "shopee_answer_request".into(),
+                    order_number: "SHP-PICKUP-01".into(),
+                    reason: "carrier_no_pickup".into(),
+                    request_at: None,
+                    notice_at: None,
+                    refund_at: None,
+                    return_sent_at: None,
+                    return_arrived_at: None,
+                    staff_asked_at: None,
+                    manual_deadline: Some("2026-12-28T17:00".into()),
+                    outcome: "open".into(),
+                    outcome_at: None,
+                    amount_satang: None,
+                    notes: "Pickup no-show at 2026-12-27 16:30".into(),
+                    ticked_facts: Some(vec![
+                        "parcels_ready_at_pickup_time".into(),
+                        "carrier_did_not_arrive_pickup".into(),
+                    ]),
+                    fact_values: None,
+                    retention_dismissed_at: None,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.reason, "carrier_no_pickup");
+        assert_eq!(
+            saved.ticked_facts,
+            vec!["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"]
+        );
+
+        let src = home.join("waiting-parcels.jpg");
+        fs::write(&src, b"\xFF\xD8\xFF\xE0synthetic-pickup-photo").unwrap();
+        let PickEvidenceResult::Added { case: updated, file } = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: saved.id.clone(),
+                slot: "pickup_wait_photo".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src.clone()),
+            copy_and_hash_stream,
+            write_case_atomic,
+        )
+        .unwrap() else {
+            panic!("expected Added");
+        };
+        assert_eq!(file.slot, "pickup_wait_photo");
+        assert_eq!(file.stored_name, "SHP-PICKUP-01-pickup_wait_photo-01.jpg");
+        assert_eq!(updated.evidence.len(), 1);
+        let _ = fs::remove_dir_all(&home);
     }
 }

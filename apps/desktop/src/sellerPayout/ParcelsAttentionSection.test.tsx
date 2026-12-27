@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Parcels that need attention component tests (item 406, S6):
+// Parcels that need attention component tests (item 406):
 // Verifies all four lists, editable day thresholds (5 / 14), file age & >24h stale suppression,
 // missing columns, an order in two lists, factual carrier message drafting, carrier pickup no-show
 // appeal integrated with the dispute evidence pack (item 391), helper refusal, and sign-out clear.

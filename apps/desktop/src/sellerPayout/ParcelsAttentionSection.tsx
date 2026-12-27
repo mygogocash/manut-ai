@@ -1,6 +1,6 @@
-// Parcels that need attention in Library beside Money Received (item 406, S6).
+// Parcels that need attention in Library beside Money Received (item 406).
 //
-// - Reads marketplace order files through S1 (`seller_files.rs`), sharing the local mode-0600
+// - Reads marketplace order files through the local reader (`seller_files.rs`), sharing the local mode-0600
 //   store (`seller_payout_store.rs`) with Money Received so files never leave this computer and
 //   never touch page storage or any AI model.
 // - Four independent lists (an order can sit in more than one list):

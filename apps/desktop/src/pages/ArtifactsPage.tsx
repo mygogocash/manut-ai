@@ -146,7 +146,7 @@ export interface ArtifactsViewProps {
   made?: ReactNode;
   /** local money received per order (item 405, S3), drawn beside what the team made */
   sellerPayout?: ReactNode;
-  /** local parcels that need attention (item 406, S6), beside Money Received */
+  /** local parcels that need attention (item 406), beside Money Received */
   parcels?: ReactNode;
   /** seller dispute cases and deadline clock (item 390, S4), beside the sales report in Library */
   disputes?: ReactNode;

@@ -78,7 +78,7 @@ export const FACT_IDS = [
   // never_arrived
   "return_parcel_not_delivered",
   "tracking_status_captured",
-  // carrier_no_pickup (S6)
+  // carrier_no_pickup (item 406)
   "parcels_ready_at_pickup_time",
   "carrier_did_not_arrive_pickup",
 ] as const;

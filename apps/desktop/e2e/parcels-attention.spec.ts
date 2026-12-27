@@ -1,4 +1,4 @@
-// Parcels that need attention in Library / Artifacts (item 406, S6).
+// Parcels that need attention in Library / Artifacts (item 406).
 // Verifies all four lists, editable day thresholds, >24h stale file rule, missing column notice,
 // overlapping order in two lists, factual carrier message draft, carrier pickup no-show appeal
 // using the dispute evidence pack folder & Thai statement (item 391), zero network requests,
