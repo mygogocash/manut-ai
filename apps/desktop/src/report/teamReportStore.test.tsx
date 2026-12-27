@@ -7,6 +7,8 @@ import {
   REPORT_TYPES,
 } from "@manut/report-rules";
 import { DICT, LANGS, setLang, t } from "../i18n";
+import type { Job } from "../runtime/mission";
+import type { ShopPeople } from "../runtime/people";
 import type { AppState, ChatItem } from "../state/types";
 import {
   closeTeamReportCard,
@@ -17,12 +19,15 @@ import {
   deleteSentReportCopy,
   detectChatReportOffer,
   dismissWaitingReportOffer,
+  extractKnownNamesFromRuntime,
   getTeamReportSnapshot,
   offerTeamReport,
   openTeamReportCard,
+  reportApiOrigin,
   resetTeamReportStore,
   sendActiveTeamReport,
   setTeamReportPreference,
+  syncTeamReportsFromStorage,
   TEAM_REPORTS_STORAGE_KEY,
   updateActiveTeamReportDraft,
   type ReportTransport,
@@ -403,5 +408,232 @@ describe("teamReportStore and TeamReportCard", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("Practice mode returns null API origin even when the build carries a builtInOrigin (Findings E2/F2)", () => {
+    expect(reportApiOrigin({ mode: "practice" }, "https://api.manut.xyz")).toBeNull();
+    expect(reportApiOrigin({ mode: "connected", origin: "https://dev.manut.xyz" }, "https://api.manut.xyz")).toBe(
+      "https://dev.manut.xyz",
+    );
+  });
+
+  it("inferSafeErrorCode refuses path segments and workspace names while keeping explicit codes (Finding A3)", () => {
+    const fromPath: ChatItem[] = [
+      {
+        kind: "activity",
+        id: "a-path",
+        ts: 1,
+        turn: {
+          id: "t-path",
+          startedAt: 1,
+          endedAt: 2,
+          outcome: "error",
+          error: "Cannot open /Users/napa/napa_coffee_bkk/orders.xlsx",
+          status: "",
+          steps: [],
+          skills: [],
+          streaming: "",
+        },
+      },
+    ];
+    expect(detectChatReportOffer(fromPath)?.draft.errorCode).toBeNull();
+
+    const fromShop: ChatItem[] = [
+      { kind: "user", id: "u-shop", ts: 1, text: "hi", error: "Account SOMCHAI_SHOP rejected" },
+    ];
+    expect(detectChatReportOffer(fromShop)?.draft.errorCode).toBeNull();
+
+    const fromKnownCode: ChatItem[] = [
+      { kind: "user", id: "u-known", ts: 1, text: "hi", error: "request failed: provider_unreachable" },
+    ];
+    expect(detectChatReportOffer(fromKnownCode)?.draft.errorCode).toBe("provider_unreachable");
+  });
+
+  it("extracts helpers, invites, away cover, and job recipients from runtime data for scrubbing (Finding A1)", () => {
+    const people: ShopPeople = {
+      shop: "s1",
+      owner: { name: "คุณอร", devices: 1 },
+      helpers: [
+        {
+          id: "h1",
+          name: "คุณมานี",
+          identity: { kind: "email", address: "manee@example.test" },
+          joinedAt: 1,
+          devices: 1,
+          hours: null,
+          mayHours: false,
+          sees: { sales: false, chats: true },
+        },
+      ],
+      invites: [
+        {
+          id: "i1",
+          name: "น้องบีม",
+          identity: { kind: "email", address: "beam@example.test" },
+          state: "pending",
+          createdAt: 1,
+          expiresAt: 2,
+          link: null,
+        },
+      ],
+      away: { helperId: "h1", name: "คุณมานี", until: 1_800_000_000, inForce: true },
+    };
+    const jobs: Job[] = [
+      {
+        id: "j1",
+        title: "Reply",
+        bot: "nam",
+        stage: "sent",
+        at: 1,
+        goal: "",
+        again: null,
+        steps: [],
+        summary: "",
+        recipients: [{ name: "คุณพลอย", status: "delivered" }],
+        costSatang: 0,
+        tookSeconds: 1,
+        trace: [],
+      },
+    ];
+    const extra = extractKnownNamesFromRuntime(people, jobs);
+    expect(extra.people).toContain("คุณมานี");
+    expect(extra.people).toContain("น้องบีม");
+    expect(extra.customers).toContain("คุณพลอย");
+
+    const built = buildReportPayload(
+      defaultDraft({ happened: "ส่งงานให้คุณมานีช่วยตอบลูกค้าคุณพลอยแล้วค้าง" }),
+      { workspaces: [], people: extra.people, customers: extra.customers },
+    );
+    expect(built.report.happened).not.toContain("มานี");
+    expect(built.report.happened).not.toContain("พลอย");
+  });
+
+  it("syncs across two windows without clobbering Never, losing sent history, or duplicating same-day offers (Findings B1/D1)", async () => {
+    const t0 = Date.UTC(2026, 11, 27, 6, 0, 0);
+    // Window B starts in "ask" with an active offer.
+    expect(offerTeamReport({ trigger: "job_failed", problemKey: "job_failed:w1", chatKey: "buddy" }, t0)).toBe(true);
+    expect(getTeamReportSnapshot().waitingOffer).not.toBeNull();
+
+    // Window A writes "never" directly into shared localStorage.
+    storage.setItem(
+      TEAM_REPORTS_STORAGE_KEY,
+      JSON.stringify({ version: 1, preference: "never", offeredAtByProblem: {}, sent: [] }),
+    );
+
+    // Window B receives a new failed job without a storage event firing first: must NOT overwrite "never" back to "ask".
+    expect(offerTeamReport({ trigger: "cannot_do", problemKey: "cannot_do:w2", chatKey: "buddy" }, t0 + 1000)).toBe(false);
+    expect(getTeamReportSnapshot().local.preference).toBe("never");
+    expect(getTeamReportSnapshot().waitingOffer).toBeNull();
+    expect(JSON.parse(storage.getItem(TEAM_REPORTS_STORAGE_KEY)!).preference).toBe("never");
+
+    // Reset to "ask" and simulate Window A saving R1 while Window B holds stale memory and sends R2.
+    storage.clear();
+    resetTeamReportStore(storage);
+    openTeamReportCard({ happened: "report two" });
+    const p1 = buildReportPayload(defaultDraft({ happened: "report one" })).report;
+    const p2 = buildReportPayload(getTeamReportSnapshot().activeCard!.draft);
+    // Window A saves R1 and a cooldown entry to localStorage while Window B's card is open.
+    storage.setItem(
+      TEAM_REPORTS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        preference: "ask",
+        offeredAtByProblem: { "job_failed:shared_day": t0 },
+        sent: [{ version: 1, id: "rep_win_a", sentAtMs: t0, report: p1 }],
+      }),
+    );
+    // Window B sends R2: both R1 and R2 must be preserved!
+    const sent = await sendActiveTeamReport(p2.wire, p2.report, async () => ({ ok: true, id: "rep_win_b" }), t0 + 5000);
+    expect(sent).toEqual({ ok: true, id: "rep_win_b" });
+    const mergedIds = getTeamReportSnapshot().local.sent.map((c) => c.id);
+    expect(mergedIds).toContain("rep_win_a");
+    expect(mergedIds).toContain("rep_win_b");
+    // Same-day cooldown written by Window A must also block Window B.
+    closeTeamReportCard();
+    expect(
+      offerTeamReport({ trigger: "job_failed", problemKey: "job_failed:shared_day", chatKey: "buddy" }, t0 + 60_000),
+    ).toBe(false);
+  });
+
+  it("fails closed on storage getItem/setItem errors (Finding B2)", () => {
+    // 1. Throwing getItem fails closed to "never".
+    const baseBroken = memoryStorage();
+    const brokenRead: Storage = {
+      get length() {
+        return baseBroken.length;
+      },
+      clear: () => baseBroken.clear(),
+      key: (i) => baseBroken.key(i),
+      removeItem: (k) => baseBroken.removeItem(k),
+      setItem: (k, v) => baseBroken.setItem(k, v),
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+    };
+    resetTeamReportStore(brokenRead);
+    expect(getTeamReportSnapshot().local.preference).toBe("never");
+
+    // 2. Throwing setItem when switching to "never" STILL updates in-memory state and clears waiting offer/card.
+    storage = memoryStorage();
+    Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
+    resetTeamReportStore(storage);
+    expect(offerTeamReport({ trigger: "job_failed", problemKey: "job_failed:q", chatKey: "buddy" }, 1000)).toBe(true);
+    const throwingWrite: Storage = {
+      get length() {
+        return storage.length;
+      },
+      clear: () => storage.clear(),
+      key: (i) => storage.key(i),
+      removeItem: (k) => storage.removeItem(k),
+      getItem: (k) => storage.getItem(k),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: throwingWrite, configurable: true, writable: true });
+    expect(setTeamReportPreference("never")).toBe(false);
+    expect(getTeamReportSnapshot().local.preference).toBe("never");
+    expect(getTeamReportSnapshot().waitingOffer).toBeNull();
+    expect(openTeamReportCard()).toBe(false);
+  });
+
+  it("latches unsupportedVersion when another window writes v2 and preserves confirmed in-flight copies (Findings D3/D4)", async () => {
+    const t0 = Date.UTC(2026, 11, 27, 7, 0, 0);
+    // D3: Window starts in v1; another app writes v2 to localStorage.
+    storage.setItem(TEAM_REPORTS_STORAGE_KEY, JSON.stringify({ version: 2, preference: "ask", offeredAtByProblem: {}, sent: [] }));
+    syncTeamReportsFromStorage();
+    expect(getTeamReportSnapshot().unsupportedVersion).toBe(true);
+    expect(getTeamReportSnapshot().local.preference).toBe("never");
+    // Subsequent writes must refuse and leave v2 untouched on disk.
+    expect(setTeamReportPreference("ask")).toBe(false);
+    expect(offerTeamReport({ trigger: "job_failed", problemKey: "job_failed:v2", chatKey: "buddy" }, t0)).toBe(false);
+    expect(JSON.parse(storage.getItem(TEAM_REPORTS_STORAGE_KEY)!).version).toBe(2);
+
+    // D4: In-flight transport confirms 201 after user switches to "never" -> copy is STILL saved while preference stays "never".
+    storage.clear();
+    resetTeamReportStore(storage);
+    openTeamReportCard({ happened: "in-flight confirmed" });
+    const payload = buildReportPayload(getTeamReportSnapshot().activeCard!.draft);
+    let resolveTransport!: (r: { ok: true; id: string }) => void;
+    const inflight = sendActiveTeamReport(
+      payload.wire,
+      payload.report,
+      () => new Promise((res) => { resolveTransport = res; }),
+      t0,
+    );
+    expect(setTeamReportPreference("never")).toBe(true);
+    expect(getTeamReportSnapshot().activeCard).toBeNull();
+    resolveTransport({ ok: true, id: "rep_inflight_ok" });
+    expect(await inflight).toEqual({ ok: true, id: "rep_inflight_ok" });
+    expect(getTeamReportSnapshot().local.preference).toBe("never");
+    expect(getTeamReportSnapshot().activeCard).toBeNull();
+    expect(getTeamReportSnapshot().local.sent.some((c) => c.id === "rep_inflight_ok")).toBe(true);
+  });
+
+  it("matches Never button wording to Settings and gives an honest preview note (Findings F3/F4)", () => {
+    expect(DICT.en["trp.offer.never"]).toBe(DICT.en["trp.pref.never"]);
+    expect(DICT.th["trp.offer.never"]).toBe(DICT.th["trp.pref.never"]);
+    expect(DICT.en["trp.card.previewNote"]).toContain("review");
+    expect(DICT.th["trp.card.previewNote"]).toContain("ตรวจ");
   });
 });

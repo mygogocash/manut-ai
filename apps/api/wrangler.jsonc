@@ -396,7 +396,7 @@
           "name": "REPORT_LIMITER",
           "namespace_id": "2026112370",
           "simple": {
-            "limit": 20,
+            "limit": 5,
             "period": 60
           }
         }
@@ -578,7 +578,7 @@
           "name": "REPORT_LIMITER",
           "namespace_id": "2026112371",
           "simple": {
-            "limit": 20,
+            "limit": 5,
             "period": 60
           }
         }
@@ -760,7 +760,7 @@
           "name": "REPORT_LIMITER",
           "namespace_id": "2026112372",
           "simple": {
-            "limit": 20,
+            "limit": 5,
             "period": 60
           }
         }
@@ -962,7 +962,7 @@
       "name": "REPORT_LIMITER",
       "namespace_id": "2026112369",
       "simple": {
-        "limit": 20,
+        "limit": 5,
         "period": 60
       }
     }

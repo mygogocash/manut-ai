@@ -172,7 +172,7 @@
       "name": "REPORT_LIMITER",
       "namespace_id": "2026100469",
       "simple": {
-        "limit": 20,
+        "limit": 5,
         "period": 60
       }
     }

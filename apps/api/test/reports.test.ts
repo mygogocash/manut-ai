@@ -1,15 +1,14 @@
-import {
-  buildReportPayload,
-  REPORT_FORMAT_VERSION,
-  REPORT_RETENTION_DAYS,
-  type ReportArea,
-  type ReportStuckAt,
-  type ReportType,
-} from "@manut/report-rules";
-import { SELF } from "cloudflare:test";
+import { buildReportPayload, REPORT_FORMAT_VERSION, REPORT_RETENTION_DAYS, type ReportArea, type ReportStuckAt, type ReportType } from "@manut/report-rules";
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
+import worker, { type Env } from "../src/index";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
-import type { ReportsPage } from "../src/reports-store";
+import {
+  MAX_DAILY_REPORTS,
+  pruneExpiredReportTexts,
+  reportsAuthRoute,
+  type ReportsPage,
+} from "../src/reports-store";
 
 const OPERATOR = { authorization: "Bearer test-key" };
 
@@ -249,7 +248,7 @@ describe("POST /v1/reports and operator reports list", () => {
       const before = await adminList();
       const prefix = `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 8).match(/.{4}/g)!.join(":")}`;
       const statuses: number[] = [];
-      for (let i = 1; i <= 25; i++) {
+      for (let i = 1; i <= 8; i++) {
         const res = await postReport(validWire({ workaround: `burst item ${i}` }), {
           ip: `${prefix}::${i.toString(16)}`,
         });
@@ -261,15 +260,125 @@ describe("POST /v1/reports and operator reports list", () => {
     };
     let result = await runBurst();
     // Retry once if the real 60-second limiter window rolled over mid-burst.
-    if (!result.statuses.slice(20).every((s) => s === 429)) {
+    if (!result.statuses.slice(5).every((s) => s === 429)) {
       result = await runBurst();
     }
-    expect(result.statuses.slice(0, 20).every((s) => s === 201)).toBe(true);
-    expect(result.statuses.slice(20).every((s) => s === 429)).toBe(true);
-    expect(result.storedDelta).toBe(20);
+    expect(result.statuses.slice(0, 5).every((s) => s === 201)).toBe(true);
+    expect(result.statuses.slice(5).every((s) => s === 429)).toBe(true);
+    expect(result.storedDelta).toBe(5);
   });
 
-  it("paginates newest-first and deletes texts after 90 days while keeping aggregate counts", async () => {
+  it("isolates reports in their own Durable Object instance separate from 'auth' and enforces a daily cap", async () => {
+    await setReportsFlag(true);
+    const res = await postReport(validWire({ workaround: "isolated-do-check" }));
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as { id: string };
+    // The global "auth" DO instance must hold no report items.
+    const authOnlyList = await (env as unknown as Env).AUTH.get((env as unknown as Env).AUTH.idFromName("auth")).fetch(
+      new Request("https://auth/reports/list"),
+    );
+    const authOnlyPage = (await authOnlyList.json()) as ReportsPage;
+    expect(authOnlyPage.items.find((item) => item.id === created.id)).toBeUndefined();
+
+    // Direct store-level proof of the global daily cap (429 daily_limit_reached) and >500-row prune + early stop.
+    const backing = new Map<string, unknown>();
+    let listCalls = 0;
+    const stubStorage = {
+      get: async (k: string) => backing.get(k),
+      put: async (k: string, v: unknown) => {
+        backing.set(k, v);
+      },
+      delete: async (keys: string | string[]) => {
+        if (Array.isArray(keys)) {
+          let count = 0;
+          for (const k of keys) if (backing.delete(k)) count += 1;
+          return count;
+        }
+        return backing.delete(keys);
+      },
+      list: async (opts: { prefix?: string; startAfter?: string; end?: string; limit?: number; reverse?: boolean } = {}) => {
+        listCalls += 1;
+        let keys = [...backing.keys()].filter((k) => !opts.prefix || k.startsWith(opts.prefix)).sort();
+        if (opts.startAfter) keys = keys.filter((k) => k > opts.startAfter!);
+        if (opts.end) keys = keys.filter((k) => k < opts.end!);
+        if (opts.reverse) keys.reverse();
+        if (opts.limit !== undefined) keys = keys.slice(0, opts.limit);
+        return new Map(keys.map((k) => [k, backing.get(k)]));
+      },
+      transaction: async <T>(fn: (txn: DurableObjectStorage) => Promise<T>) => fn(stubStorage as unknown as DurableObjectStorage),
+    } as unknown as DurableObjectStorage;
+
+    const nowMs = Date.UTC(2026, 11, 27, 8, 0, 0);
+    const day = "2026-12-27";
+    backing.set("reports:seq", MAX_DAILY_REPORTS);
+    backing.set("reports:counts", {
+      version: 1,
+      total: MAX_DAILY_REPORTS,
+      byType: { other: MAX_DAILY_REPORTS },
+      byArea: { other: MAX_DAILY_REPORTS },
+      byStuckAt: { chat: MAX_DAILY_REPORTS },
+      byDay: { [day]: MAX_DAILY_REPORTS },
+    });
+    const capRes = await reportsAuthRoute(
+      stubStorage,
+      new Request("https://reports/reports/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: JSON.parse(validWire()), nowMs }),
+      }),
+      new URL("https://reports/reports/submit"),
+    );
+    expect(capRes.status).toBe(429);
+    expect(await capRes.json()).toEqual({ error: "daily_limit_reached" });
+
+    // Seed 650 expired rows followed by 300 active rows: a single prune removes all 650 expired rows and stops
+    // on the first active row without scanning the remaining active rows.
+    const expiredAt = nowMs - (REPORT_RETENTION_DAYS + 2) * 86_400_000;
+    for (let seq = 1; seq <= 650; seq++) {
+      backing.set(`reports:item:${String(seq).padStart(12, "0")}`, {
+        version: 1,
+        seq,
+        id: `rep_exp_${seq}`,
+        receivedAt: new Date(expiredAt).toISOString(),
+        receivedAtMs: expiredAt,
+        type: "other",
+        area: "other",
+        stuckAt: "chat",
+        errorCode: null,
+        appVersion: "2.0.0",
+        model: null,
+        expected: "old",
+        happened: "old",
+        workaround: "",
+      });
+    }
+    for (let seq = 651; seq <= 950; seq++) {
+      backing.set(`reports:item:${String(seq).padStart(12, "0")}`, {
+        version: 1,
+        seq,
+        id: `rep_cur_${seq}`,
+        receivedAt: new Date(nowMs).toISOString(),
+        receivedAtMs: nowMs,
+        type: "other",
+        area: "other",
+        stuckAt: "chat",
+        errorCode: null,
+        appVersion: "2.0.0",
+        model: null,
+        expected: "fresh",
+        happened: "fresh",
+        workaround: "",
+      });
+    }
+    const deleted = await pruneExpiredReportTexts(stubStorage, nowMs);
+    expect(deleted).toBe(650);
+    // Second prune sees the first active row immediately and stops in 1 list call instead of scanning all 300 active rows.
+    listCalls = 0;
+    expect(await pruneExpiredReportTexts(stubStorage, nowMs)).toBe(0);
+    expect(listCalls).toBe(1);
+  });
+
+  it("paginates newest-first, actually deletes expired texts from storage while keeping counts, and runs scheduled cron prune", async () => {
     await setReportsFlag(true);
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) {
@@ -299,7 +408,7 @@ describe("POST /v1/reports and operator reports list", () => {
     const pdfBefore = page1.counts.byStuckAt.pdf ?? 0;
     expect(totalBeforePrune).toBeGreaterThanOrEqual(3);
 
-    // Advance past 90 days: prune deletes all report texts while preserving every aggregate count.
+    // Advance past 90 days: prune physically deletes all report texts while preserving every aggregate count.
     const futureMs = Date.now() + REPORT_RETENTION_DAYS * 86_400_000 + 60_000;
     const pruneRes = await adminFetch("https://test/v1/admin/reports/prune", {
       method: "POST",
@@ -311,11 +420,21 @@ describe("POST /v1/reports and operator reports list", () => {
     expect(prunedBody.ok).toBe(true);
     expect(prunedBody.pruned).toBeGreaterThanOrEqual(3);
 
-    const afterPrune = await adminList(`?nowMs=${futureMs}`);
-    expect(afterPrune.items).toEqual([]);
-    expect(afterPrune.counts.total).toBe(totalBeforePrune);
-    expect(afterPrune.counts.byType.unclear).toBe(unclearBefore);
-    expect(afterPrune.counts.byArea.tax_invoices).toBe(taxBefore);
-    expect(afterPrune.counts.byStuckAt.pdf).toBe(pdfBefore);
+    // Query at current wall clock (NO ?nowMs= override!) so any undeleted row would immediately reappear.
+    const afterPruneNow = await adminList();
+    expect(afterPruneNow.items).toEqual([]);
+    expect(afterPruneNow.counts.total).toBe(totalBeforePrune);
+    expect(afterPruneNow.counts.byType.unclear).toBe(unclearBefore);
+    expect(afterPruneNow.counts.byArea.tax_invoices).toBe(taxBefore);
+    expect(afterPruneNow.counts.byStuckAt.pdf).toBe(pdfBefore);
+
+    // Also exercise worker.scheduled() directly to verify cron retention runs cleanly.
+    const schedCtx = createExecutionContext();
+    await worker.scheduled(
+      { scheduledTime: futureMs, cron: "0,30 1 * * *", noRetry() {} } as ScheduledController,
+      env as unknown as Env,
+      schedCtx,
+    );
+    await waitOnExecutionContext(schedCtx);
   });
 });

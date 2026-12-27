@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { REPORT_AREAS, REPORT_STUCK_AT, REPORT_TYPES } from "@manut/report-rules";
-import { ApiError, useApi, type AdminReportCounts, type AdminReportItem } from "../api";
+import { REPORT_AREAS, REPORT_FORMAT_VERSION, REPORT_STUCK_AT, REPORT_TYPES } from "@manut/report-rules";
+import { ApiError, useApi, type AdminReportCounts, type AdminReportItem, type AdminReportsPage } from "../api";
 import { formatStamp } from "../format";
 import { useLoad } from "./useLoad";
 import { errorText, isAuthError, reportsWords } from "./words";
@@ -27,9 +27,13 @@ export function ReportsView({ onForget }: { onForget: () => void }) {
     setOlderError(null);
   }
 
-  const items = [...(first.data?.items ?? []), ...(older?.items ?? [])];
-  const nextCursor = older ? older.nextCursor : (first.data?.nextCursor ?? null);
-  const counts = first.data?.counts ?? null;
+  const unsupported = first.data ? hasUnsupportedReportVersion(first.data) : false;
+  const loadError = first.error ?? (unsupported ? new ApiError(409, "unsupported_version") : null);
+  const validFirst = unsupported ? null : first.data;
+
+  const items = [...(validFirst?.items ?? []), ...(older?.items ?? [])];
+  const nextCursor = older ? older.nextCursor : (validFirst?.nextCursor ?? null);
+  const counts = validFirst?.counts ?? null;
 
   async function showOlder() {
     if (!nextCursor || olderBusy) return;
@@ -39,6 +43,10 @@ export function ReportsView({ onForget }: { onForget: () => void }) {
     try {
       const page = await api.listReports({ before: nextCursor, limit: REPORTS_PAGE_SIZE });
       if (reading.current !== at) return;
+      if (hasUnsupportedReportVersion(page)) {
+        setOlderError(new ApiError(409, "unsupported_version"));
+        return;
+      }
       setOlder((current) => ({
         items: [...(current?.items ?? []), ...page.items],
         nextCursor: page.nextCursor,
@@ -70,11 +78,11 @@ export function ReportsView({ onForget }: { onForget: () => void }) {
         </div>
       </div>
 
-      {first.error ? (
+      {loadError ? (
         <div style={{ padding: "16px 16px 0" }}>
           <div className="banner err" role="alert">
-            <span className="grow">{reportsErrorText(first.error)}</span>
-            {isAuthError(first.error) ? (
+            <span className="grow">{reportsErrorText(loadError)}</span>
+            {isAuthError(loadError) ? (
               <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onForget}>
                 {reportsWords.anotherKey}
               </button>
@@ -103,7 +111,7 @@ export function ReportsView({ onForget }: { onForget: () => void }) {
           <span className="grow">{reportsWords.untrustedNotice}</span>
         </div>
 
-        {!first.data && !first.error ? (
+        {!validFirst && !loadError ? (
           <div className="skel" style={{ height: 140 }} aria-label={reportsWords.loading} />
         ) : counts ? (
           <>
@@ -147,6 +155,12 @@ export function ReportsView({ onForget }: { onForget: () => void }) {
       </div>
     </>
   );
+}
+
+function hasUnsupportedReportVersion(page: AdminReportsPage): boolean {
+  if (page.version > REPORT_FORMAT_VERSION) return true;
+  if (page.counts.version > REPORT_FORMAT_VERSION) return true;
+  return page.items.some((item) => item.version > REPORT_FORMAT_VERSION);
 }
 
 function reportsErrorText(error: unknown): string {

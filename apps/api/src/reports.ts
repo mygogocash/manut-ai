@@ -32,13 +32,14 @@ function noStoreJson(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
-function authStub(env: ReportsEnv): DurableObjectStub {
-  return env.AUTH.get(env.AUTH.idFromName("auth"));
+/** Separate `AuthObject` instance dedicated to reports so unauthenticated intake never contends with sign-in/session traffic. */
+function reportsStub(env: ReportsEnv): DurableObjectStub {
+  return env.AUTH.get(env.AUTH.idFromName("reports"));
 }
 
-/** Runs the 90-day report text retention sweep against `AuthObject` (used by cron and admin prune). */
+/** Runs the 90-day report text retention sweep against the reports Durable Object (used by cron and admin prune). */
 export async function pruneExpiredReports(env: ReportsEnv, nowMs: number): Promise<number> {
-  const response = await authStub(env).fetch(
+  const response = await reportsStub(env).fetch(
     new Request("https://auth/reports/prune", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -75,7 +76,7 @@ export async function reportsRoute(
 
     // Re-scrub as defense-in-depth and forward ONLY the validated report object (never IP, headers, or tenant ids).
     const clean = scrubValidatedReport(parsed.report);
-    const stored = await authStub(env).fetch(
+    const stored = await reportsStub(env).fetch(
       new Request("https://auth/reports/submit", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -104,7 +105,7 @@ export async function reportsRoute(
       query.set("nowMs", nowOverride);
     }
     const qs = query.toString();
-    const response = await authStub(env).fetch(
+    const response = await reportsStub(env).fetch(
       new Request(`https://auth/reports/list${qs ? `?${qs}` : ""}`, { method: "GET" }),
     );
     return noStoreJson(await response.json(), response.status);
@@ -126,7 +127,7 @@ export async function reportsRoute(
         }
       }
     }
-    const response = await authStub(env).fetch(
+    const response = await reportsStub(env).fetch(
       new Request("https://auth/reports/prune", {
         method: "POST",
         headers: { "content-type": "application/json" },

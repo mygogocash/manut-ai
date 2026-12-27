@@ -97,4 +97,18 @@ describe("ReportsView (operator console)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
     expect(onForget).toHaveBeenCalledTimes(1);
   });
+
+  it("refuses to render a newer report format version returned by the API", async () => {
+    const newer = {
+      ...pageOf([sampleItem()]),
+      version: 2,
+    };
+    renderWithApi(
+      <ReportsView onForget={() => undefined} />,
+      stubApi({ listReports: vi.fn(async () => newer) }),
+    );
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("newer format version");
+    expect(screen.queryByRole("list", { name: "Problem reports" })).toBeNull();
+  });
 });

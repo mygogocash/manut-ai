@@ -1,6 +1,6 @@
 // Report card dialog for sending a private, scrubbed problem report to the Manut team (item 402).
 // Shows every character that will leave the computer in a read-only preview and sends those exact bytes on Send.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   buildReportPayload,
@@ -12,12 +12,14 @@ import {
   type ReportStuckAt,
   type ReportType,
 } from "@manut/report-rules";
+import { draftGen, onDraftGen } from "../app/draftScope";
 import { t, type Key } from "../i18n";
 import { useCharacters } from "../runtime/characters";
 import { useStore } from "../state/store";
 import {
   closeTeamReportCard,
   collectKnownScrubContext,
+  loadRuntimeKnownNames,
   sendActiveTeamReport,
   updateActiveTeamReportDraft,
   useTeamReports,
@@ -70,13 +72,47 @@ function TeamReportDialog({
   transport?: ReportTransport;
 }) {
   const s = useStore();
+  const { peopleList, missionJobs, missionJob } = s;
+  const currentShop = s.shops.current;
   const box = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(card.sending);
   sendingRef.current = card.sending;
+  const [runtimeNames, setRuntimeNames] = useState<{ people: string[]; customers: string[] }>({
+    people: [],
+    customers: [],
+  });
+
+  useEffect(() => {
+    let live = true;
+    const startGen = draftGen();
+    setRuntimeNames({ people: [], customers: [] });
+    const offSignOut = onDraftGen(() => {
+      live = false;
+      setRuntimeNames({ people: [], customers: [] });
+    });
+    void loadRuntimeKnownNames({
+      peopleList,
+      missionJobs,
+      missionJob,
+    }).then((loaded) => {
+      if (live && draftGen() === startGen) setRuntimeNames(loaded);
+    });
+    return () => {
+      live = false;
+      offSignOut();
+    };
+    // Re-read when the active workspace changes so another workspace's names never leak across switches.
+  }, [currentShop, peopleList, missionJobs, missionJob]);
 
   const scrubContext = useMemo(
-    () => collectKnownScrubContext(s, customCharNames, card.extraCustomers ?? []),
-    [s, customCharNames, card.extraCustomers],
+    () =>
+      collectKnownScrubContext(
+        s,
+        customCharNames,
+        [...runtimeNames.customers, ...(card.extraCustomers ?? [])],
+        runtimeNames.people,
+      ),
+    [s, customCharNames, card.extraCustomers, runtimeNames],
   );
   const payload = useMemo(() => buildReportPayload(card.draft, scrubContext), [card.draft, scrubContext]);
 

@@ -1,12 +1,21 @@
 // Private problem reports to the Manut team (item 402):
 // - Settings › General: "Ask me each time" (default) and "Never", proposed Thai ask text, local copies & delete
-// - Report card: live scrubbing of Thai private details + known workspace name, exact byte-for-byte wire preview === sent body
-// - Chat offer + "Never" cancels waiting offers and sends nothing
+// - Report card: live scrubbing of Thai private details + known workspace name, real HTTP POST /v1/reports via
+//   defaultReportTransport whose raw UTF-8 body equals the card preview byte for byte with no Authorization header
+// - Automatic chat offer via TeamReportOffer after a real chat turn + "Never" cancels waiting offers and sends nothing
 // - Keyboard Escape closes card and restores focus
 // - "Draft an issue" stays under Under the hood › Report
 import { expect, test } from "@playwright/test";
 import { chatOpen, leaveSettings, openSettings } from "./start";
 import { MOCK_PORT } from "./mockPort";
+
+const REPORT_API_ORIGIN = "http://127.0.0.1:18787";
+
+interface CapturedReportPost {
+  readonly method: string;
+  readonly body: Buffer;
+  readonly headers: Record<string, string>;
+}
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK_PORT}/?token=e2e`);
@@ -21,15 +30,28 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
   ws.close();
 }
 
+let capturedPosts: CapturedReportPost[] = [];
+
 test.beforeEach(async ({ page }) => {
+  capturedPosts = [];
   await mock("mock.reset");
-  await page.addInitScript(() => {
-    const w = window as unknown as Record<string, unknown>;
-    w.__sentReports = [];
-    w.__manutReportTransport = async (wireBody: string) => {
-      (w.__sentReports as string[]).push(wireBody);
-      return { ok: true, id: `rep_e2e_${(w.__sentReports as string[]).length}` };
-    };
+  await page.route(`${REPORT_API_ORIGIN}/v1/reports`, async (route) => {
+    const req = route.request();
+    capturedPosts.push({
+      method: req.method(),
+      body: req.postDataBuffer() ?? Buffer.alloc(0),
+      headers: req.headers(),
+    });
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, id: `rep_e2e_http_${capturedPosts.length}` }),
+    });
+  });
+  await page.addInitScript((origin: string) => {
+    // Configure a loopback Connected origin so defaultReportTransport sends real HTTP POST /v1/reports (intercepted
+    // above via page.route), while E2E chat still uses the WebSocket mock bridge.
+    localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin }));
     // Seed a made-up workspace profile so known workspace and owner names are passed to the scrubber.
     localStorage.setItem(
       "manut.shop",
@@ -42,12 +64,12 @@ test.beforeEach(async ({ page }) => {
         main: "line",
       }),
     );
-  });
+  }, REPORT_API_ORIGIN);
   await page.goto("/");
   await chatOpen(page);
 });
 
-test("card preview scrubs private Thai details, sends exact byte-for-byte body on Send, and saves deletable local copy", async ({ page }) => {
+test("card preview scrubs private Thai details, sends exact byte-for-byte HTTP POST body on Send, and saves deletable local copy", async ({ page }) => {
   await openSettings(page, "general");
   const pref = page.getByTestId("team-report-pref");
   await expect(pref).toBeVisible();
@@ -64,7 +86,7 @@ test("card preview scrubs private Thai details, sends exact byte-for-byte body o
   await page.getByTestId("team-report-expected").fill("อยากให้คำนวณค่าธรรมเนียมของบ้านกาแฟดาวเหนือให้ตรง");
   await page
     .getByTestId("team-report-happened")
-    .fill("คุณนภา โทร 081-234-5678 บัตร 1100701234569 ยอด 15,400 บาท ไลน์ @napa99");
+    .fill("คุณนภา โทร 081-234-5678 บัตร 1100701234569 ยอด 15,400 บาท ไลน์ @napa99 บ้านเลขที่ 88/9 เขตวัฒนา กรุงเทพฯ 10110");
   await page.getByTestId("team-report-workaround").fill("ตรวจตารางเอง");
 
   await expect(page.getByTestId("team-report-redacted")).toBeVisible();
@@ -73,19 +95,23 @@ test("card preview scrubs private Thai details, sends exact byte-for-byte body o
   expect(displayedWire).not.toContain("1100701234569");
   expect(displayedWire).not.toContain("15,400");
   expect(displayedWire).not.toContain("@napa99");
+  expect(displayedWire).not.toContain("88/9");
+  expect(displayedWire).not.toContain("วัฒนา");
+  expect(displayedWire).not.toContain("10110");
   expect(displayedWire).not.toContain("บ้านกาแฟดาวเหนือ");
   expect(displayedWire).not.toContain("นภา");
 
   // Nothing has been sent before pressing Send.
-  const beforeSend = await page.evaluate(() => (window as unknown as { __sentReports: string[] }).__sentReports);
-  expect(beforeSend).toHaveLength(0);
+  expect(capturedPosts).toHaveLength(0);
 
-  // Press Send and verify the request body equals the card preview byte for byte.
+  // Press Send and verify the real HTTP POST body equals the card preview byte for byte, with no Authorization header.
   await page.getByTestId("team-report-send").click();
   await expect(card).toHaveAttribute("data-step", "sent");
-  const afterSend = await page.evaluate(() => (window as unknown as { __sentReports: string[] }).__sentReports);
-  expect(afterSend).toHaveLength(1);
-  expect(afterSend[0]).toBe(displayedWire);
+  expect(capturedPosts).toHaveLength(1);
+  expect(capturedPosts[0]!.method).toBe("POST");
+  expect(capturedPosts[0]!.headers.authorization).toBeUndefined();
+  expect(capturedPosts[0]!.headers["content-type"]).toContain("application/json");
+  expect(Buffer.compare(capturedPosts[0]!.body, Buffer.from(displayedWire, "utf8"))).toBe(0);
 
   // Close the confirmation card; local copy appears in Settings › General and can be deleted.
   await page.getByTestId("team-report-done").click();
@@ -126,16 +152,15 @@ test("shows the proposed Thai ask text in Thai locale, Escape closes card with f
   await expect(page.getByTestId("report-hood-note")).toBeVisible();
 });
 
-test("switching to Never cancels any waiting offer and sends nothing", async ({ page }) => {
-  // Trigger a waiting offer directly in the open chat.
-  const offered = await page.evaluate(async () => {
-    const mod = (await import(/* @vite-ignore */ "/src/report/teamReportStore.ts" as string)) as {
-      offerTeamReport(input: { trigger: string; problemKey: string; chatKey: string }): boolean;
-    };
-    return mod.offerTeamReport({ trigger: "job_failed", problemKey: "job_failed:e2e", chatKey: "kami" });
-  });
-  expect(offered).toBe(true);
-  await expect(page.getByTestId("team-report-offer")).toBeVisible();
+test("real chat reply triggers TeamReportOffer automatically, and switching to Never cancels it and sends nothing", async ({ page }) => {
+  // Queue a real "cannot do" assistant reply and send a prompt through the composer to exercise TeamReportOffer's effect.
+  await mock("mock.answer", { bot: "kami", text: "Sorry, I cannot do that with PDF invoices yet." });
+  await page.getByTestId("composer").fill("Please split this PDF invoice");
+  await page.getByTestId("composer").press("Enter");
+
+  const offer = page.getByTestId("team-report-offer");
+  await expect(offer).toBeVisible();
+  await expect(page.getByTestId("team-report-offer-never")).toHaveText("Never");
 
   // Switch to Never in Settings › General while the offer is waiting.
   await openSettings(page, "general");
@@ -145,6 +170,5 @@ test("switching to Never cancels any waiting offer and sends nothing", async ({ 
 
   // The waiting offer is gone and zero requests were sent.
   await expect(page.getByTestId("team-report-offer")).toHaveCount(0);
-  const sent = await page.evaluate(() => (window as unknown as { __sentReports: string[] }).__sentReports);
-  expect(sent).toHaveLength(0);
+  expect(capturedPosts).toHaveLength(0);
 });

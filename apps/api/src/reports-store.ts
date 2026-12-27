@@ -24,11 +24,13 @@ import {
 export const REPORTS_STORE_VERSION = 1 as const;
 /** Maximum individual report text records kept in Durable Object storage; oldest texts drop while counts remain. */
 export const MAX_STORED_REPORT_TEXTS = 2_000;
+/** Global daily submission cap across all callers so no flood can fill the store or poison aggregate counts. */
+export const MAX_DAILY_REPORTS = 500;
 /** Maximum UTC calendar days kept in `counts.byDay`; total/byType/byArea/byStuckAt always retain full totals. */
 export const MAX_COUNT_DAYS = 366;
 export const DEFAULT_REPORTS_PAGE_LIMIT = 50;
 export const MAX_REPORTS_PAGE_LIMIT = 100;
-const MAX_PRUNE_BATCH = 500;
+const MAX_PRUNE_BATCH = MAX_STORED_REPORT_TEXTS + 500;
 
 const SEQ_KEY = "reports:seq";
 const COUNTS_KEY = "reports:counts";
@@ -181,7 +183,8 @@ function trimDays(byDay: Record<string, number>): Record<string, number> {
 
 /**
  * Deletes report text records older than 90 days in bounded batches, leaving aggregate counts (`reports:counts`)
- * untouched.
+ * untouched. Because items are keyed by monotonic `seq` in chronological order, stops early on the first valid
+ * unexpired item so operator list reads avoid scanning all active records.
  */
 export async function pruneExpiredReportTexts(storage: DurableObjectStorage, nowMs: number): Promise<number> {
   let pruned = 0;
@@ -194,18 +197,22 @@ export async function pruneExpiredReportTexts(storage: DurableObjectStorage, now
     });
     if (batch.size === 0) break;
     const toDelete: string[] = [];
+    let hitUnexpired = false;
     for (const [key, value] of batch) {
       after = key;
       const item = readStoredReport(value);
       if (item === null || isReportTextExpired(item.receivedAtMs, nowMs)) {
         toDelete.push(key);
+      } else {
+        hitUnexpired = true;
+        break;
       }
     }
     if (toDelete.length > 0) {
       await storage.delete(toDelete);
       pruned += toDelete.length;
     }
-    if (batch.size < 128) break;
+    if (hitUnexpired || batch.size < 128) break;
   }
   return pruned;
 }
@@ -258,8 +265,13 @@ export async function reportsAuthRoute(
     try {
       const result = await storage.transaction(async (txn) => {
         const currentSeq = (await txn.get<number>(SEQ_KEY)) ?? 0;
-        const nextSeq = currentSeq + 1;
         const counts = readCounts(await txn.get(COUNTS_KEY));
+        const day = utcDay(nowMs);
+        const dayCount = Object.hasOwn(counts.byDay, day) ? counts.byDay[day]! : 0;
+        if (dayCount >= MAX_DAILY_REPORTS) {
+          return { limited: true as const };
+        }
+        const nextSeq = currentSeq + 1;
         const nextId = `rep_${String(nextSeq).padStart(8, "0")}_${crypto.randomUUID().slice(0, 8)}`;
         const record: StoredReport = {
           version: REPORTS_STORE_VERSION,
@@ -283,13 +295,16 @@ export async function reportsAuthRoute(
           byType: increment(counts.byType, clean.type),
           byArea: increment(counts.byArea, clean.area),
           byStuckAt: increment(counts.byStuckAt, clean.stuckAt),
-          byDay: trimDays(increment(counts.byDay, utcDay(nowMs))),
+          byDay: trimDays(increment(counts.byDay, day)),
         };
         await txn.put(SEQ_KEY, nextSeq);
         await txn.put(COUNTS_KEY, nextCounts);
         await txn.put(itemKey(nextSeq), record);
-        return { id: nextId, seq: nextSeq };
+        return { limited: false as const, id: nextId, seq: nextSeq };
       });
+      if (result.limited) {
+        return noStoreJson({ error: "daily_limit_reached" }, 429);
+      }
       id = result.id;
       await enforceStoredTextCap(storage, result.seq);
     } catch (error) {

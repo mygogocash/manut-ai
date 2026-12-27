@@ -149,9 +149,9 @@ for (const [where, limiters] of limiterSets) {
   // Stripe's webhook counts 300 deliveries a minute per source address, as LINE's and Linear's do.
   assert.deepEqual(limiters.find((limiter) => limiter.name === "STRIPE_INBOUND_LIMITER")?.simple, { limit: 300, period: 60 },
     `${where}: STRIPE_INBOUND_LIMITER is bound at 300 a minute`);
-  // Reports to the Manut team count 20 requests a minute per source group, before reading the body or switch.
-  assert.deepEqual(limiters.find((limiter) => limiter.name === "REPORT_LIMITER")?.simple, { limit: 20, period: 60 },
-    `${where}: REPORT_LIMITER is bound at 20 a minute`);
+  // Reports to the Manut team count 5 requests a minute per source group, before reading the body or switch.
+  assert.deepEqual(limiters.find((limiter) => limiter.name === "REPORT_LIMITER")?.simple, { limit: 5, period: 60 },
+    `${where}: REPORT_LIMITER is bound at 5 a minute`);
   checked++;
 }
 

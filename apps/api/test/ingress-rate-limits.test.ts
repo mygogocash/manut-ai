@@ -161,7 +161,7 @@ describe("public ingress rate limits", () => {
   it.each([
     ["AUTH_EXCHANGE_LIMITER", 10], ["AUTH_CODE_LIMITER", 10], ["AUTH_SESSION_LIMITER", 60], ["LINEAR_INBOUND_LIMITER", 300],
     ["HOOK_INBOUND_LIMITER", 300], ["OUTPOST_LIMITER", 300], ["SELF_SERVE_SHOP_LIMITER", 10], ["CHAT_LIMITER", 60],
-    ["STRIPE_INBOUND_LIMITER", 300], ["REPORT_LIMITER", 20],
+    ["STRIPE_INBOUND_LIMITER", 300], ["REPORT_LIMITER", 5],
   ] as const)("uses the real workerd %s binding at its configured boundary", async (binding, limit) => {
     const actual = bindings[binding];
     expect(actual).toBeDefined();

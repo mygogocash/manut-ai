@@ -30,7 +30,7 @@ import {
   type ScrubContext,
 } from "@manut/report-rules";
 import conf from "../../src-tauri/tauri.conf.json";
-import { builtInOrigin, readRuntimeSetting } from "../runtime/setting";
+import { readRuntimeSetting, type RuntimeSetting } from "../runtime/setting";
 import { shellFetch } from "../runtime/http/shell";
 import type { AppState, ChatItem } from "../state/types";
 
@@ -74,6 +74,8 @@ export interface TeamReportSnapshot {
 interface InternalStore {
   local: ReportLocalState;
   unsupportedVersion: boolean;
+  /** True when the person switched to "never" in this window and `localStorage.setItem` threw, so later reads keep failing closed. */
+  localNeverUnsaved: boolean;
   sessionOfferCount: number;
   waitingOffer: PendingReportOffer | null;
   activeCard: ActiveReportCard | null;
@@ -95,11 +97,13 @@ function loadFromStorage(storage: Storage | undefined = browserStorage()): {
   local: ReportLocalState;
   unsupportedVersion: boolean;
 } {
+  if (!storage) return { local: emptyReportLocalState(), unsupportedVersion: false };
   let raw: string | null = null;
   try {
-    raw = storage?.getItem(TEAM_REPORTS_STORAGE_KEY) ?? null;
+    raw = storage.getItem(TEAM_REPORTS_STORAGE_KEY);
   } catch {
-    return { local: emptyReportLocalState(), unsupportedVersion: false };
+    // Fail closed to "never" when storage cannot be read so an unreadable preference never prompts.
+    return { local: emptyReportLocalState("never"), unsupportedVersion: false };
   }
   if (raw === null) return { local: emptyReportLocalState(), unsupportedVersion: false };
   const parsed = parseReportLocalState(raw);
@@ -119,12 +123,27 @@ function loadFromStorage(storage: Storage | undefined = browserStorage()): {
 }
 
 function saveToStorage(local: ReportLocalState, storage: Storage | undefined = browserStorage()): boolean {
+  if (!storage) return true;
   try {
-    storage?.setItem(TEAM_REPORTS_STORAGE_KEY, JSON.stringify(local));
+    storage.setItem(TEAM_REPORTS_STORAGE_KEY, JSON.stringify(local));
     return true;
   } catch {
     return false;
   }
+}
+
+function mergeOfferedAt(
+  a: Readonly<Record<string, number>>,
+  b: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const merged: Record<string, number> = { ...a };
+  for (const [key, at] of Object.entries(b)) {
+    const existing = Object.hasOwn(merged, key) ? merged[key] : undefined;
+    if (existing === undefined || at > existing) {
+      merged[key] = at;
+    }
+  }
+  return merged;
 }
 
 function initInternal(): InternalStore {
@@ -132,6 +151,7 @@ function initInternal(): InternalStore {
   return {
     local: loaded.local,
     unsupportedVersion: loaded.unsupportedVersion,
+    localNeverUnsaved: false,
     sessionOfferCount: 0,
     waitingOffer: null,
     activeCard: null,
@@ -144,6 +164,54 @@ let store: InternalStore = initInternal();
 function emit(): void {
   snapshotCache = null;
   for (const fn of listeners) fn();
+}
+
+/**
+ * Re-reads shared `localStorage` so changes from another window ("never", sent copies, same-day cooldowns,
+ * or a newer storage version) take effect immediately without clobbering across windows.
+ */
+export function syncTeamReportsFromStorage(storage: Storage | undefined = browserStorage()): void {
+  if (!storage) return;
+  const loaded = loadFromStorage(storage);
+  if (loaded.unsupportedVersion) {
+    if (
+      !store.unsupportedVersion ||
+      store.local.preference !== "never" ||
+      store.waitingOffer !== null ||
+      store.activeCard !== null
+    ) {
+      store.unsupportedVersion = true;
+      store.local = emptyReportLocalState("never");
+      store.waitingOffer = null;
+      store.activeCard = null;
+      store.generation += 1;
+      emit();
+    }
+    return;
+  }
+  if (store.unsupportedVersion) return;
+
+  const effectivePref: ReportPreference = store.localNeverUnsaved ? "never" : loaded.local.preference;
+  const nextLocal: ReportLocalState =
+    effectivePref === loaded.local.preference ? loaded.local : { ...loaded.local, preference: effectivePref };
+  const changed = JSON.stringify(store.local) !== JSON.stringify(nextLocal);
+  store.local = nextLocal;
+  let clearedUi = false;
+  if (nextLocal.preference === "never" && (store.waitingOffer !== null || store.activeCard !== null)) {
+    store.waitingOffer = null;
+    store.activeCard = null;
+    store.generation += 1;
+    clearedUi = true;
+  }
+  if (changed || clearedUi) emit();
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e: StorageEvent) => {
+    if (e.key === null || e.key === TEAM_REPORTS_STORAGE_KEY) {
+      syncTeamReportsFromStorage();
+    }
+  });
 }
 
 export function getTeamReportSnapshot(): TeamReportSnapshot {
@@ -176,6 +244,7 @@ export function resetTeamReportStore(storage?: Storage): void {
   store = {
     local: loaded.local,
     unsupportedVersion: loaded.unsupportedVersion,
+    localNeverUnsaved: false,
     sessionOfferCount: 0,
     waitingOffer: null,
     activeCard: null,
@@ -184,18 +253,26 @@ export function resetTeamReportStore(storage?: Storage): void {
   emit();
 }
 
-/** Updates preference (`"ask"` or `"never"`). Switching to `"never"` cancels waiting offers and open cards at once. */
+/** Updates preference (`"ask"` or `"never"`). Switching to `"never"` cancels waiting offers and open cards at once,
+ *  even if `localStorage.setItem` throws. */
 export function setTeamReportPreference(preference: ReportPreference): boolean {
+  syncTeamReportsFromStorage();
   if (store.unsupportedVersion) return false;
   const nextLocal: ReportLocalState = { ...store.local, preference };
-  const kept = saveToStorage(nextLocal);
-  if (!kept) return false;
-  store.local = nextLocal;
   if (preference === "never") {
+    store.local = nextLocal;
     store.waitingOffer = null;
     store.activeCard = null;
     store.generation += 1;
+    const kept = saveToStorage(nextLocal);
+    store.localNeverUnsaved = !kept;
+    emit();
+    return kept;
   }
+  const kept = saveToStorage(nextLocal);
+  if (!kept) return false;
+  store.localNeverUnsaved = false;
+  store.local = nextLocal;
   emit();
   return true;
 }
@@ -227,7 +304,8 @@ export function offerTeamReport(
   },
   nowMs = Date.now(),
 ): boolean {
-  if (store.unsupportedVersion) return false;
+  syncTeamReportsFromStorage();
+  if (store.unsupportedVersion || store.local.preference === "never") return false;
   if (store.activeCard !== null) return false;
   if (store.waitingOffer && store.waitingOffer.problemKey === input.problemKey) return false;
   const decision = shouldOfferReport({
@@ -269,6 +347,7 @@ export function openTeamReportCard(
   draft: Partial<ReportDraft> = {},
   opts: { extraCustomers?: readonly string[] } = {},
 ): boolean {
+  syncTeamReportsFromStorage();
   if (store.unsupportedVersion || store.local.preference === "never") return false;
   const fromWaiting = store.waitingOffer?.draft;
   store.waitingOffer = null;
@@ -301,6 +380,7 @@ export function closeTeamReportCard(): void {
 }
 
 export function deleteSentReportCopy(id: string): void {
+  syncTeamReportsFromStorage();
   if (store.unsupportedVersion) return;
   const nextSent = store.local.sent.filter((item) => item.id !== id);
   if (nextSent.length === store.local.sent.length) return;
@@ -311,6 +391,7 @@ export function deleteSentReportCopy(id: string): void {
 }
 
 export function deleteAllSentReportCopies(): void {
+  syncTeamReportsFromStorage();
   if (store.unsupportedVersion || store.local.sent.length === 0) return;
   const nextLocal: ReportLocalState = { ...store.local, sent: [] };
   saveToStorage(nextLocal);
@@ -322,22 +403,16 @@ function inTauriShell(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function testTransportOverride(): ReportTransport | null {
-  if (typeof window === "undefined" || inTauriShell()) return null;
-  const candidate = (window as unknown as { __manutReportTransport?: unknown }).__manutReportTransport;
-  return typeof candidate === "function" ? (candidate as ReportTransport) : null;
-}
-
-export function reportApiOrigin(): string | null {
-  const setting = readRuntimeSetting();
-  if (setting.mode === "connected") return setting.origin;
-  return builtInOrigin();
+/** Returns the Connected API origin for `POST /v1/reports`, or `null` in Practice mode so Practice never touches the network. */
+export function reportApiOrigin(
+  setting: RuntimeSetting = readRuntimeSetting(),
+  _builtIn?: string | null,
+): string | null {
+  return setting.mode === "connected" ? setting.origin : null;
 }
 
 /** Sends `wireBody` byte-for-byte to `POST /v1/reports` with no sign-in token. */
 export async function defaultReportTransport(wireBody: string): Promise<ReportTransportResult> {
-  const override = testTransportOverride();
-  if (override) return override(wireBody);
   const origin = reportApiOrigin();
   if (!origin) return { ok: false, error: "not_connected" };
   const url = `${origin}/v1/reports`;
@@ -391,14 +466,9 @@ export async function sendActiveTeamReport(
   transport: ReportTransport = defaultReportTransport,
   nowMs = Date.now(),
 ): Promise<ReportTransportResult> {
-  // Re-check persisted preference fail-closed right before sending.
-  const persisted = loadFromStorage();
-  if (
-    store.unsupportedVersion ||
-    persisted.unsupportedVersion ||
-    store.local.preference === "never" ||
-    persisted.local.preference === "never"
-  ) {
+  // Re-check persisted state fail-closed right before sending so another window's Never or v2 stops the send.
+  syncTeamReportsFromStorage();
+  if (store.unsupportedVersion || store.local.preference === "never") {
     store.waitingOffer = null;
     store.activeCard = null;
     store.generation += 1;
@@ -413,16 +483,35 @@ export async function sendActiveTeamReport(
   emit();
 
   const result = await transport(wireBody);
-  // If preference flipped to "never" or the card closed while sending, do not reopen or claim sent.
-  if (store.generation !== gen || !store.activeCard) return result;
   if (!result.ok) {
+    if (store.generation !== gen || !store.activeCard) return result;
     store.activeCard = { ...store.activeCard, sending: false, error: result.error };
     emit();
     return result;
   }
+
+  // Always record a server-confirmed send in local history even if the user switched to Never or closed the card
+  // while in flight, while keeping the newer preference and leaving the closed card closed.
+  const latest = loadFromStorage();
+  if (latest.unsupportedVersion) {
+    store.unsupportedVersion = true;
+    store.local = emptyReportLocalState("never");
+    store.waitingOffer = null;
+    store.activeCard = null;
+    store.generation += 1;
+    emit();
+    return result;
+  }
+  const currentPreference = getTeamReportSnapshot().local.preference;
+  const mergedPreference: ReportPreference =
+    store.localNeverUnsaved || currentPreference === "never" || latest.local.preference === "never"
+      ? "never"
+      : latest.local.preference;
   const nextLocal: ReportLocalState = {
-    ...store.local,
-    sent: appendSentCopy(store.local.sent, {
+    ...latest.local,
+    preference: mergedPreference,
+    offeredAtByProblem: mergeOfferedAt(latest.local.offeredAtByProblem, store.local.offeredAtByProblem),
+    sent: appendSentCopy(latest.local.sent, {
       id: result.id,
       sentAtMs: nowMs,
       report,
@@ -430,9 +519,70 @@ export async function sendActiveTeamReport(
   };
   saveToStorage(nextLocal);
   store.local = nextLocal;
-  store.activeCard = { ...store.activeCard, sending: false, sent: true, error: null };
+  if (store.generation === gen && store.activeCard !== null) {
+    store.activeCard = { ...store.activeCard, sending: false, sent: true, error: null };
+  }
   emit();
   return result;
+}
+
+export interface RuntimePeopleNamesInput {
+  readonly owner?: { readonly name?: string | null } | null;
+  readonly helpers?: readonly { readonly name?: string | null }[];
+  readonly invites?: readonly { readonly name?: string | null }[];
+  readonly away?: { readonly name?: string | null } | null;
+}
+
+export interface RuntimeJobNamesInput {
+  readonly recipients?: readonly { readonly name?: string | null }[];
+}
+
+/** Extracts known workspace people and customer recipient names from runtime `people.list` and `jobs.get` records. */
+export function extractKnownNamesFromRuntime(
+  people: RuntimePeopleNamesInput | null | undefined,
+  jobs: readonly (RuntimeJobNamesInput | null | undefined)[] = [],
+): { people: string[]; customers: string[] } {
+  const peopleSet = new Set<string>();
+  const customerSet = new Set<string>();
+  const add = (target: Set<string>, raw: string | null | undefined, skipBrand = false) => {
+    const v = raw?.trim();
+    if (!v) return;
+    if (skipBrand && /^(?:manut|manut ai|buddy)$/i.test(v)) return;
+    target.add(v);
+  };
+
+  if (people) {
+    add(peopleSet, people.owner?.name, true);
+    for (const h of people.helpers ?? []) add(peopleSet, h.name, true);
+    for (const inv of people.invites ?? []) add(peopleSet, inv.name, true);
+    add(peopleSet, people.away?.name, true);
+  }
+  for (const job of jobs) {
+    if (!job) continue;
+    for (const r of job.recipients ?? []) add(customerSet, r.name);
+  }
+  return { people: [...peopleSet], customers: [...customerSet] };
+}
+
+/** Loads workspace helpers, invites, away cover, and recent job recipients best-effort without caching in the store. */
+export async function loadRuntimeKnownNames(
+  sources: {
+    readonly peopleList?: () => Promise<RuntimePeopleNamesInput>;
+    readonly missionJobs?: () => Promise<{ readonly jobs: readonly { readonly id: string }[] }>;
+    readonly missionJob?: (id: string) => Promise<RuntimeJobNamesInput>;
+  },
+  maxJobs = 12,
+): Promise<{ people: string[]; customers: string[] }> {
+  const [people, jobsList] = await Promise.all([
+    sources.peopleList ? sources.peopleList().catch(() => null) : Promise.resolve(null),
+    sources.missionJobs ? sources.missionJobs().catch(() => null) : Promise.resolve(null),
+  ]);
+  const recentIds = (jobsList?.jobs ?? []).slice(0, maxJobs).map((j) => j.id);
+  const jobs =
+    sources.missionJob && recentIds.length > 0
+      ? await Promise.all(recentIds.map((id) => sources.missionJob!(id).catch(() => null)))
+      : [];
+  return extractKnownNamesFromRuntime(people, jobs);
 }
 
 /** Collects known workspace, people, and customer names from live app state for the scrubber. */
@@ -440,6 +590,7 @@ export function collectKnownScrubContext(
   state: AppState,
   customCharNames: readonly string[] = [],
   extraCustomers: readonly string[] = [],
+  extraPeople: readonly string[] = [],
 ): ScrubContext {
   const workspaces: string[] = [];
   const people: string[] = [];
@@ -463,6 +614,7 @@ export function collectKnownScrubContext(
   add(people, state.ui.shop.person, true);
   for (const b of state.bots) add(people, b.display_name, true);
   for (const c of customCharNames) add(people, c, true);
+  for (const p of extraPeople) add(people, p, true);
 
   for (const chat of Object.values(state.chats)) {
     for (const item of chat.items) {
@@ -548,10 +700,61 @@ function inferStuckAt(items: readonly ChatItem[]): ReportStuckAt {
   return "chat";
 }
 
+const KNOWN_SAFE_ERROR_CODES: ReadonlySet<string> = new Set([
+  "provider_unreachable",
+  "rate_limited",
+  "daily_limit_reached",
+  "not_configured",
+  "not_enabled",
+  "not_connected",
+  "feature_disabled",
+  "allowance_used",
+  "not_counted_in",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "timeout",
+  "timed_out",
+  "network_error",
+  "disconnected",
+  "offline",
+  "unavailable",
+  "bad_response",
+  "invalid_json",
+  "body_too_large",
+  "storage_failed",
+  "unsupported_version",
+  "conflict",
+  "method_not_allowed",
+  "turn_failed",
+  "tool_failed",
+  "model_error",
+  "context_too_long",
+  "upstream_error",
+  "server_error",
+  "internal_error",
+  "quota_exceeded",
+  "permission_denied",
+  "approval_expired",
+  "approval_denied",
+  "budget_exceeded",
+]);
+
 function inferSafeErrorCode(raw: string | undefined): string | null {
   if (!raw) return null;
-  const codeMatch = raw.match(/\b([A-Z][A-Z0-9_]{2,40}|ERR_[A-Z0-9_]{2,40}|[a-z][a-z0-9]*(?:_[a-z0-9]+){1,4})\b/);
-  return codeMatch ? scrubErrorCode(codeMatch[1]) : null;
+  // Strip URLs and filesystem paths first so folder or workspace names never become an error code.
+  const withoutPaths = raw
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/(?:[A-Za-z]:\\|\/|~\/)[^\s"'<>|]+/g, " ");
+  const explicitErr = withoutPaths.match(/\b(ERR_[A-Z0-9_]{2,40})\b/);
+  if (explicitErr) return scrubErrorCode(explicitErr[1]);
+  const tokens = withoutPaths.match(/\b[a-z][a-z0-9_]{2,40}\b/g);
+  if (tokens) {
+    for (const token of tokens) {
+      if (KNOWN_SAFE_ERROR_CODES.has(token)) return scrubErrorCode(token);
+    }
+  }
+  return null;
 }
 
 /**

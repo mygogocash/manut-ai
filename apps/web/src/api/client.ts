@@ -1,3 +1,4 @@
+import { REPORT_FORMAT_VERSION } from "@manut/report-rules";
 import {
   ApiError,
   type AdminReportsPage,
@@ -435,21 +436,23 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         admin: true,
       }),
 
-    listReports: (query = {}) =>
-      request<AdminReportsPage>({
-        method: "GET",
-        path: "/v1/admin/reports",
-        ...(query.before !== undefined || query.limit !== undefined
-          ? {
-              query: {
-                ...(query.before !== undefined ? { before: query.before } : {}),
-                ...(query.limit !== undefined ? { limit: String(query.limit) } : {}),
-              },
-            }
-          : {}),
-        admin: true,
-        noStore: true,
-      }),
+    listReports: async (query = {}) =>
+      validateReportsPage(
+        await request<AdminReportsPage>({
+          method: "GET",
+          path: "/v1/admin/reports",
+          ...(query.before !== undefined || query.limit !== undefined
+            ? {
+                query: {
+                  ...(query.before !== undefined ? { before: query.before } : {}),
+                  ...(query.limit !== undefined ? { limit: String(query.limit) } : {}),
+                },
+              }
+            : {}),
+          admin: true,
+          noStore: true,
+        }),
+      ),
 
     // What the team knows about a shop. A change sends the tenant and exactly what its route takes, and answers the
     // fact (Forget answers the id of the one it removed); a refusal is an ApiError with the API's code.
@@ -968,6 +971,38 @@ function deletionRequesterOf(value: unknown): DeletionRequester | undefined {
 
 function deletionLifetimeOf(value: unknown): DeletionLifetimeHours | undefined {
   return value === 1 || value === 24 ? value : undefined;
+}
+
+/** Validates `GET /v1/admin/reports` version fields, refusing any newer page, counts, or item version fail-closed. */
+function validateReportsPage(page: unknown): AdminReportsPage {
+  if (typeof page !== "object" || page === null || Array.isArray(page)) {
+    throw new ApiError(500, "bad_response");
+  }
+  const obj = page as Record<string, unknown>;
+  checkReportVersion(obj.version);
+  if (typeof obj.counts !== "object" || obj.counts === null || Array.isArray(obj.counts)) {
+    throw new ApiError(500, "bad_response");
+  }
+  checkReportVersion((obj.counts as Record<string, unknown>).version);
+  if (!Array.isArray(obj.items)) {
+    throw new ApiError(500, "bad_response");
+  }
+  for (const item of obj.items) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new ApiError(500, "bad_response");
+    }
+    checkReportVersion((item as Record<string, unknown>).version);
+  }
+  return page as AdminReportsPage;
+}
+
+function checkReportVersion(version: unknown): void {
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new ApiError(500, "bad_response");
+  }
+  if (version > REPORT_FORMAT_VERSION) {
+    throw new ApiError(409, "unsupported_version");
+  }
 }
 
 function normalizeDeletionView(view: DeletionView): DeletionView {
