@@ -40,7 +40,7 @@ import { Loading } from "../pages/Loading";
 import { jobResult, markResultRead } from "../pages/unreadResults";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
-import { useConnection } from "../app/connection";
+import { reaches, useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
 import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
 import {
@@ -49,13 +49,17 @@ import {
   currentStopEpoch,
   getStoppedFence,
   isStopEpoch,
+  noteStopObserved,
   queueStop,
   recordStoppedFence,
+  setStopSettled,
   setStopStatus,
-  takeQueuedStopAttempt,
+  takeQueuedStopEntry,
+  takeStopObserved,
   unqueueStop,
   useStopQueued,
   useStopStatus,
+  type StoppedJobFence,
 } from "./stopQueue";
 import { STOP_MAX_RETRIES, STOP_RETRY_MS } from "./stopSender";
 import {
@@ -1521,14 +1525,17 @@ export function JobCanvas({
   }, [panel, eligibleForRoutine]);
 
   // Sends Stop once, automatically retrying once after STOP_RETRY_MS ("Trying again…") before surfacing the error and
-  // Pause everyone. If the connection drops offline while waiting to retry, the stop moves into the offline queue.
+  // Pause everyone. If the connection drops offline or enters server trouble while waiting to retry, the stop moves into the queue.
   const sendStop = useCallback(
-    async (jobId: string, sentShop: string | null, attempt: number) => {
+    async (jobId: string, sentShop: string | null, attempt: number, queuedObserved?: StoppedJobFence) => {
       if (stoppingRef.current) return;
       // One Stop request per job across the canvas and the host: a request the host still has out (this job was reopened while it
       // was) owns the sequence, so this one sends nothing and shows what the host's answer settles.
       const release = claimStopFlight(sentShop, jobId);
       if (!release) return;
+      const observed: StoppedJobFence | undefined =
+        jobLoadedRef.current ? { at: jobAtRef.current, rev: jobRevRef.current } : queuedObserved;
+      if (observed) noteStopObserved(sentShop, jobId, observed);
       clearStopRetry();
       clearStopStatus(sentShop, jobId);
       disarmEsc();
@@ -1544,12 +1551,20 @@ export function JobCanvas({
       setStopError(null);
       try {
         const r = await getStore().actions.missionStop(jobId);
-        if (!current() || shopRef.current !== sentShop || shown.current !== jobId) return;
+        // A sign-out while the request was out ended the session: no fence, no note, and no read started for it.
+        if (!isStopEpoch(epoch)) return;
+        const saved = takeStopObserved(sentShop, jobId);
+        const stillSame = current() && shopRef.current === sentShop && shown.current === jobId;
+        const liveLoaded = stillSame && jobLoadedRef.current;
+        const fenceAt = liveLoaded ? jobAtRef.current : (saved?.at ?? observed?.at ?? Math.floor(Date.now() / 1000));
+        const fenceRev = liveLoaded ? jobRevRef.current : (saved ? saved.rev : (observed ? observed.rev : null));
+        recordStoppedFence(sentShop, jobId, fenceAt, fenceRev);
+        if (!stillSame) {
+          setStopSettled(sentShop, jobId, r.already);
+          return;
+        }
         stoppingRef.current = false;
         setStopping(false);
-        // A sign-out while the request was out ended the session: no note, and no read started for it.
-        if (!isStopEpoch(epoch)) return;
-        recordStoppedFence(sentShop, jobId, jobAtRef.current, jobRevRef.current);
         setStopNote(r.already ? "already" : "stopped");
         setReads((n) => n + 1);
       } catch (e) {
@@ -1559,8 +1574,12 @@ export function JobCanvas({
           // but the failure is not lost: the host takes it over under the workspace and attempt it began with, as a retry when
           // one remains and as the final error when not.
           if (!isStopEpoch(epoch)) return;
-          if (attempt < STOP_MAX_RETRIES) onHandoffStopRetryRef.current?.(sentShop, jobId, epoch);
-          else setStopStatus(sentShop, jobId, { kind: "error", message: failure });
+          if (attempt < STOP_MAX_RETRIES) {
+            onHandoffStopRetryRef.current?.(sentShop, jobId, epoch);
+          } else {
+            takeStopObserved(sentShop, jobId);
+            setStopStatus(sentShop, jobId, { kind: "error", message: failure });
+          }
           return;
         }
         if (shopRef.current !== sentShop || shown.current !== jobId) return;
@@ -1572,13 +1591,14 @@ export function JobCanvas({
         // The last attempt failed: show the error even if the link has since dropped, and queue nothing, so reconnecting never
         // sends one more Stop than the limit allows.
         if (attempt >= STOP_MAX_RETRIES) {
+          takeStopObserved(sentShop, jobId);
           setStopRetrying(false);
           setStopError(failure);
           return;
         }
-        // A retry remains, so offline it waits in the queue as the next attempt, not the one that just failed.
-        if (connRef.current.offline) {
-          queueStop(sentShop, jobId, attempt + 1);
+        // A retry remains, so while unreachable (offline, closed, or server trouble) it waits in the queue as the next attempt.
+        if (!reaches(connRef.current)) {
+          queueStop(sentShop, jobId, attempt + 1, observed);
           return;
         }
         setStopRetrying(true);
@@ -1592,13 +1612,12 @@ export function JobCanvas({
             setStopRetrying(false);
             return;
           }
-          // Offline, a closed link (`offline` lags it by up to 1.5 s), or a workspace switch under way (the runtime may already
-          // point at the other workspace while this one still reads as current): keep the retry for this workspace's return
-          // instead of sending through the wrong runtime. This is checked before `working`, because a read refused during the
-          // switch clears the job, and that must not silently drop a Stop the person asked for.
-          if (!connRef.current.open || connRef.current.offline || switchingRef.current) {
+          // Offline, a closed link (`offline` lags it by up to 1.5 s), server trouble (showing cached data), or a workspace
+          // switch under way: keep the retry for this workspace's return instead of burning it against an unreachable runtime.
+          // Checked before `working`, because a read refused during a switch clears the job without proving it stopped.
+          if (!reaches(connRef.current) || switchingRef.current) {
             setStopRetrying(false);
-            queueStop(sentShop, jobId, attempt + 1);
+            queueStop(sentShop, jobId, attempt + 1, observed);
             return;
           }
           // Only a job read as no longer working ends the retry. One that is not loaded (a read refused during a switch cleared
@@ -1607,7 +1626,7 @@ export function JobCanvas({
             setStopRetrying(false);
             return;
           }
-          void sendStop(jobId, sentShop, attempt + 1);
+          void sendStop(jobId, sentShop, attempt + 1, observed);
         }, STOP_RETRY_MS);
       } finally {
         release();
@@ -1616,7 +1635,7 @@ export function JobCanvas({
     [clearStopRetry, disarmEsc, guard],
   );
 
-  // Entry point for clicking Stop or pressing Esc twice: queues while offline, otherwise sends now.
+  // Entry point for clicking Stop or pressing Esc twice: queues while unreachable, otherwise sends now.
   const requestStop = useCallback(() => {
     if (!workingRef.current || !mayStopRef.current || stoppingRef.current || stopQueuedRef.current || bgStopRetryingRef.current) return;
     const jobId = shown.current;
@@ -1625,9 +1644,9 @@ export function JobCanvas({
     if (switchingRef.current) return;
     clearStopRetry();
     disarmEsc();
-    // `offline` lags a closed link by up to 1.5 s, and a request on a closed link is refused before it is sent, so either one
-    // queues the first attempt as attempt 0 and the retry the person was promised stays whole.
-    if (!connRef.current.open || connRef.current.offline) {
+    // `offline` lags a closed link by up to 1.5 s, and server trouble shows cached data where writes are refused immediately,
+    // so any `!reaches` state queues attempt 0 and preserves the automatic retry for when the runtime can be reached again.
+    if (!reaches(connRef.current)) {
       // Move focus off Stop before React disables it so focus never drops to document.body while the Cancel control mounts.
       if (document.activeElement?.getAttribute("data-testid") === "job-stop") {
         focusUnqueueAfterQueue.current = true;
@@ -1636,25 +1655,26 @@ export function JobCanvas({
       setStopNote(null);
       setStopError(null);
       clearStopStatus(shopRef.current, jobId);
-      queueStop(shopRef.current, jobId);
+      queueStop(shopRef.current, jobId, 0, jobLoadedRef.current ? { at: jobAtRef.current, rev: jobRevRef.current } : undefined);
       return;
     }
     void sendStop(jobId, shopRef.current, 0);
   }, [clearStopRetry, disarmEsc, sendStop]);
 
-  // Flush a stop queued while offline the moment this workspace's connection returns and the job is still working.
+  // Flush a stop queued while unreachable the moment this workspace's connection can send writes again and the job is still working.
+  const reachable = reaches(conn);
   useEffect(() => {
     // A job that is loaded and not working has its queued Stop cleared by the effect above. One that is not loaded (a read refused
     // during a switch dropped it, and nothing re-reads it) is unknown, so the Stop waits for no read that may never come.
-    if (!conn.open || conn.offline || switchingShop || !stopQueued || (job !== null && !working) || !mayStop) return;
+    if (!reachable || switchingShop || !stopQueued || (job !== null && !working) || !mayStop) return;
     // Cancel is about to go with the queue entry: move focus to the pane first, unless focus has already moved elsewhere.
     if (document.activeElement?.getAttribute("data-testid") === "canvas-stop-unqueue") {
       document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus();
     }
-    const attempt = takeQueuedStopAttempt(shop, id);
-    if (attempt === null) return;
-    void sendStop(id, shop, attempt);
-  }, [conn.open, conn.offline, switchingShop, stopQueued, working, job, mayStop, shop, id, sendStop]);
+    const entry = takeQueuedStopEntry(shop, id);
+    if (entry === null) return;
+    void sendStop(id, shop, entry.attempt, entry.observed);
+  }, [reachable, switchingShop, stopQueued, working, job, mayStop, shop, id, sendStop]);
 
   // Esc twice to stop a working job (item 325b): first Esc arms a 2-second window with a status hint, second distinct
   // Esc triggers Stop (ignoring key repeat so holding Esc never stops by accident). Non-working jobs, helpers, and

@@ -162,9 +162,82 @@ describe("a message the app started nothing for", () => {
     expect((await post(one.headers, sent, scripted({ unclear: "about" }), { now: () => at })).body.unclear).toBe("about");
     const inTime = await say(one, "Write a post", { press: sent.requestId }, { now: () => at + HOUR_MS - 1 });
     expect(inTime.body.message.unstarted).toEqual({ unclear: "about" });
-    const late = await say(one, "Write a post", { press: sent.requestId }, { now: () => at + HOUR_MS });
+    // Test expiry on a fresh unused press so the boundary checks the hour window rather than `used: true`.
+    const expiring = press(one, "Write a page");
+    expect((await post(one.headers, expiring, scripted({ unclear: "about" }), { now: () => at })).body.unclear).toBe("about");
+    const late = await say(one, "Write a page", { press: expiring.requestId }, { now: () => at + HOUR_MS });
     expect(late.system).toContain(OWNER_STARTS);
     expect(late.body.message).not.toHaveProperty("unstarted");
+  });
+
+  it("binds a press to its target thread and marks it used on commit so cross-thread or retried deliveries cannot misattribute or duplicate unstarted", async () => {
+    const one = await askingShop();
+    const threadA = (await say(one, "Hello A")).body.thread;
+    const threadB = (await say(one, "Hello B")).body.thread;
+
+    // 1. Press read in Thread A does not apply to Thread B, a new chat, or companion, and remains available for Thread A.
+    const pressA = press(one, "Write a post", threadA.id);
+    expect((await post(one.headers, pressA, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    for (const wrong of [{ thread: threadB.id }, {}, { thread: "companion" }]) {
+      const other = await say(one, "Write a post", { press: pressA.requestId, ...wrong });
+      expect(other.status, JSON.stringify(wrong)).toBe(200);
+      expect(other.system, JSON.stringify(wrong)).toContain(OWNER_STARTS);
+      expect(other.body.message, JSON.stringify(wrong)).not.toHaveProperty("unstarted");
+    }
+    // Pre-commit model failure leaves the press unused so a retry in Thread A still carries `unstarted`.
+    const failed = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id },
+      { provider: scripted("", new ProviderError({ status: 503, retryable: true })) });
+    expect(failed.status).toBe(503);
+    const committed = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id });
+    expect(committed.status).toBe(200);
+    expect(committed.body.message.unstarted).toEqual({ unclear: "about" });
+
+    // 2. Once committed, a lost-response retry with the same press in Thread A is treated as ordinary (no duplicate unstarted).
+    const retryAfterCommit = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id });
+    expect(retryAfterCommit.status).toBe(200);
+    expect(retryAfterCommit.system).toContain(OWNER_STARTS);
+    expect(retryAfterCommit.body.message).not.toHaveProperty("unstarted");
+
+    // 3. Companion target normalizes `"companion"` and companion segment ids together, and never matches a task thread.
+    const compFirst = await say(one, "Hi companion", { thread: "companion" });
+    const compSegId = compFirst.body.thread.id;
+    const pressComp = press(one, "Write a post", "companion");
+    expect((await post(one.headers, pressComp, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    const wrongTask = await say(one, "Write a post", { press: pressComp.requestId, thread: threadB.id });
+    expect(wrongTask.body.message).not.toHaveProperty("unstarted");
+    const compById = await say(one, "Write a post", { press: pressComp.requestId, thread: compSegId });
+    expect(compById.body.message.unstarted).toEqual({ unclear: "about" });
+
+    // 4. Concurrent double-delivery passing admit together only commits `unstarted` once.
+    const pressRace = press(one, "Write a post", threadA.id);
+    expect((await post(one.headers, pressRace, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    let releaseRace!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseRace = resolve;
+    });
+    let entered = 0;
+    let bothIn!: () => void;
+    const bothReady = new Promise<void>((resolve) => {
+      bothIn = resolve;
+    });
+    const gated: ModelProvider = {
+      id: "gated",
+      missing: null,
+      async complete() {
+        entered += 1;
+        if (entered === 2) bothIn();
+        await gate;
+        return { text: "Which one?", stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    };
+    const p1 = say(one, "Write a post", { press: pressRace.requestId, thread: threadA.id }, { provider: gated });
+    const p2 = say(one, "Write a post", { press: pressRace.requestId, thread: threadA.id }, { provider: gated });
+    await bothReady;
+    releaseRace();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect([r1.status, r2.status]).toEqual([200, 200]);
+    const stamped = [r1.body.message.unstarted, r2.body.message.unstarted].filter(Boolean);
+    expect(stamped).toEqual([{ unclear: "about" }]);
   });
 
   it("may go with a note to Manut, which comes last", async () => {

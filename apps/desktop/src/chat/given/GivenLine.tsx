@@ -69,7 +69,7 @@ function useHeld(next: () => HTMLElement | null) {
 }
 
 /** One line of the chat `chat`, with what is known of its job. */
-export function GivenLine({ item, chat, view: { now, stop } }: { item: GivenItem; chat: string; view: GivenView }) {
+export function GivenLine({ item, chat, view: { now, stop, seen } }: { item: GivenItem; chat: string; view: GivenView }) {
   const s = useStore();
   const own = useId();
   const line = useRef<HTMLDivElement>(null);
@@ -148,7 +148,7 @@ export function GivenLine({ item, chat, view: { now, stop } }: { item: GivenItem
                       busy={stop?.kind === "going" || stop?.kind === "retrying"}
                       busyLabel={t("job.stopping")}
                       why={kept ? stopWords(stop) : undefined}
-                      onClick={() => askStop(shop, job)}
+                      onClick={() => askStop(shop, job, seen)}
                       testId="given-stop"
                     >
                       {t(kept ? "canvas.stopWaiting" : "job.stop")}
