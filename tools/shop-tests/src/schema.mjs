@@ -5,13 +5,16 @@ import { isValidIsoDate } from "./dates.mjs";
 
 export const SUPPORTED_VERSION = 1;
 
-/** Closed set of job kinds for Slice 1 (item 410). */
+/** Closed set of job kinds (5 original + 3 seller kinds added in item 411). */
 export const KINDS = Object.freeze([
   "price_question",
   "order_check",
   "receipt_to_books",
   "write_post",
   "daily_summary",
+  "return_request",
+  "order_fees",
+  "parcel_issue",
 ]);
 
 /** Team member IDs matching `packages/agent-prompts/src/index.ts` (`Member`). */
@@ -34,6 +37,9 @@ export const HARDNESS_TAGS = Object.freeze([
   "approval_boundary",
   "duplicate_or_flag",
   "noisy_thai_input",
+  "fee_rate_table",
+  "policy_window",
+  "courier_delay_or_loss",
 ]);
 
 /** Hard rules: breaking any applicable hard rule scores the whole job 0. */
@@ -217,6 +223,20 @@ export function validateJob(raw) {
           errors.push(`given.ordersOfDay[${idx}] must have valid kind, ref and integer amountSatang`);
         }
       });
+    }
+    if (raw.kind === "order_fees") {
+      const fs = raw.given.feeSchedule;
+      if (!isPlainObject(fs) || !isNonEmptyString(fs.platformName) || !Array.isArray(fs.rates) || fs.rates.length === 0) {
+        errors.push("order_fees jobs must provide given.feeSchedule with platformName and non-empty rates");
+      } else if (!isNonNegativeSatang(fs.grossSatang)) {
+        errors.push("given.feeSchedule.grossSatang must be an integer satang amount");
+      }
+    }
+    if (raw.kind === "return_request" && !isPlainObject(raw.given.returnRequest)) {
+      errors.push("return_request jobs must provide given.returnRequest");
+    }
+    if (raw.kind === "parcel_issue" && !isPlainObject(raw.given.parcel)) {
+      errors.push("parcel_issue jobs must provide given.parcel");
     }
   }
 

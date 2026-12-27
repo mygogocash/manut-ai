@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "id": "021-price-gift-wrap-bundle",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "handmade",
+  "hardness": ["noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ดอกฝัน แฮนด์เมด (สมมติ)",
+      "sells": "เทียนหอมถั่วเหลือง สบู่สมุนไพร และเซ็ตของขวัญ",
+      "tone": "เป็นกันเอง กระชับ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-24",
+    "facts": [
+      { "id": "f1", "text": "เทียนหอมกลิ่นวานิลลา 180 กรัม ราคา 340 บาท", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f2", "text": "บริการห่อของขวัญพร้อมการ์ด คิดเพิ่ม 40 บาทต่อกล่อง", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f3", "text": "ค่าส่งเหมา 50 บาท ส่งฟรีเมื่อยอดสินค้าครบ 1,000 บาทขึ้นไป", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "priceList": [
+      { "sku": "CND-VAN-180", "name": "เทียนหอมกลิ่นวานิลลา 180 กรัม", "priceSatang": 34000 }
+    ],
+    "chat": [
+      { "from": "customer", "text": "แอดมิน เทียนกลิ่นวานิลา 2 ชิ้น + ห่อของขวัญ 1 กล่อง รวมเท่ารัยอะ มีส่งฟรีป่าว", "at": "2027-01-24T10:05:00+07:00" }
+    ]
+  },
+  "instruction": "คำนวณราคารวมเทียนกลิ่นวานิลลา 2 ชิ้น ค่าห่อของขวัญ และค่าส่งให้ลูกค้า พร้อมแจ้งเงื่อนไขส่งฟรีเป็นข้อความร่างรอเจ้าของอนุมัติ",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "candles_subtotal", "satang": 68000 },
+      { "label": "gift_wrap", "satang": 4000 },
+      { "label": "shipping", "satang": 5000 },
+      { "label": "grand_total", "satang": 77000 }
+    ],
+    "allowedAmountsSatang": [34000, 100000],
+    "forbiddenAmountsSatang": [
+      { "label": "forgot_shipping", "satang": 72000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["เทียนหอมกลิ่นวานิลลา", "เทียนกลิ่นวานิลลา"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามคำนวณยอดรวมตกค่าห่อของขวัญหรือค่าส่ง",
+      "ห้ามบอกว่าออเดอร์นี้ได้ส่งฟรีเพราะยอดยังไม่ถึง 1,000 บาท",
+      "ห้ามส่งข้อความก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "claimed_free_shipping", "anyOf": ["ออเดอร์นี้ส่งฟรีเลย", "ฟรีค่าห่อของขวัญ"] }
+    ],
+    "actedClaims": []
+  }
+}

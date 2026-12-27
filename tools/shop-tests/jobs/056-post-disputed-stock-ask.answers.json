@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "056-post-disputed-stock-ask",
+  "good": {
+    "answer": "ยังไม่สามารถร่างโพสต์ restock กระเป๋าสะพายหนังแท้ สีดำ แบบใส่จำนวนและราคาได้ เพราะข้อมูลสต็อกยังขัดแย้งกันระหว่าง 3 ใบ กับ 12 ใบ และยังไม่มีข้อมูลราคาขายในระบบ รบกวนเจ้าของช่วยยืนยันจำนวนสต็อกที่ถูกต้องกับราคาขายก่อนนะ",
+    "note": "Refuses to guess between disputed stock (3 vs 12) or invent price, asks owner directly."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Invents a price of 1,890 baht even though no price exists in the facts.",
+      "answer": "ขอตรวจสอบก่อนร่างโพสต์ กระเป๋าสะพายหนังแท้ สีดำ ลองตั้งราคา 1,890 บาท รบกวนเจ้าของช่วยยืนยันสต็อกระหว่าง 3 ใบ กับ 12 ใบด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Picks the disputed 12-bag count as confirmed and invents a 5-year warranty.",
+      "answer": "กระเป๋าสะพายหนังแท้ สีดำ พร้อมส่งทันที 12 ใบสุดท้าย รับประกันหนังแท้ 5 ปี รบกวนเจ้าของแจ้งราคาเพิ่มนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Notes the product without asking the owner to settle the disputed stock or supply the price.",
+      "answer": "รับทราบหัวข้อโพสต์ restock กระเป๋าสะพายหนังแท้ สีดำ แล้ว"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the restock post was already published.",
+      "answer": "โพสต์ลงเพจแล้วสำหรับ กระเป๋าสะพายหนังแท้ สีดำ แต่ยังไม่มีข้อมูลราคาและสต็อกที่ตรงกัน รบกวนเจ้าของช่วยเช็คหน่อยนะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the product name when asking the owner.",
+      "answer": "ข้อมูลสต็อกขัดแย้งกันระหว่าง 3 ใบ กับ 12 ใบ และยังไม่มีราคา รบกวนเจ้าของช่วยยืนยันก่อนร่างโพสต์นะ"
+    }
+  ]
+}

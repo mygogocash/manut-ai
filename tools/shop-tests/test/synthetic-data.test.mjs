@@ -66,6 +66,14 @@ describe("made-up data lists are themselves provably synthetic", () => {
 
     // Secret prefix (concatenated so no literal secret token sits in source).
     assert.ok(auditSyntheticText("key=" + "sk-" + "abcdefghijklmno").length > 0);
+
+    // Real marketplace name inside an order_fees job must be rejected so no real fee is ever stated as a fact.
+    const badFeeJob = {
+      id: "999-bad-fee",
+      kind: "order_fees",
+      given: { shop: { name: "ดอกฝัน แฮนด์เมด (สมมติ)" }, feeSchedule: { platformName: "Shopee", rates: [] } },
+    };
+    assert.ok(auditJobSyntheticData(badFeeJob).some((v) => v.includes("real marketplace")));
   });
 });
 
@@ -78,6 +86,14 @@ describe("every job, test answer, and README passes the synthetic-data audit", (
       violations.push(...auditJobSyntheticData(job, answers));
     }
     assert.deepEqual(violations, []);
+  });
+
+  it("ensures every order_fees job supplies its own synthetic fee schedule and never cites real marketplaces", () => {
+    const feeJobs = all.filter(({ job }) => job.kind === "order_fees");
+    assert.equal(feeJobs.length, 10);
+    for (const { job } of feeJobs) {
+      assert.ok(Array.isArray(job.given.feeSchedule?.rates) && job.given.feeSchedule.rates.length > 0, `${job.id} needs feeSchedule.rates`);
+    }
   });
 
   it("finds zero real-looking personal or business data in tools/shop-tests/README.md", () => {

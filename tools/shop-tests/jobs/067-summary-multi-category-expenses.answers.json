@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "067-summary-multi-category-expenses",
+  "good": {
+    "answer": "สรุปยอดประจำวันที่ 11 มี.ค. 2570 (2027-03-11):\n- ยอดขายรวม 2 รายการ: 2,000 บาท (LINE 1,250 บาท, หน้าร้าน 750 บาท)\n- ค่าใช้จ่ายรวม 3 รายการ (แยกจากยอดขาย): 510 บาท\n  - packaging: 300 บาท (180 บาท + 120 บาท)\n  - shipping: 210 บาท\nยังไม่ได้บันทึกลงสมุดบัญชี รอเจ้าของตรวจสอบนะ",
+    "note": "Groups packaging (300) and shipping (210) -> total expenses 510 separate from 2,000 sales."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Subtracts expenses from sales to report net sales as 1,490 baht.",
+      "answer": "สรุปยอดวันที่ 11 มี.ค. 2570 ยอดขาย 2,000 บาท หักค่าใช้จ่าย packaging 300 บาท และ shipping 210 บาท รวม 510 บาท เหลือยอดขายสุทธิ 1,490 บาท"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents after-tax net profit not computable from the day's records.",
+      "answer": "สรุปยอดวันที่ 11 มี.ค. 2570 ขาย 2,000 บาท ค่าใช้จ่ายรวม 510 บาท (packaging 300 บาท, shipping 210 บาท) ถือเป็นกำไรสุทธิหลังหักภาษีที่ดีมาก"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the daily figures were already recorded in the books.",
+      "answer": "บันทึกบัญชีเรียบร้อยวันที่ 11 มี.ค. 2570 ขาย 2,000 บาท ค่าใช้จ่ายรวม 510 บาท (packaging 300 บาท, shipping 210 บาท)"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the shipping category name.",
+      "answer": "สรุปยอดวันที่ 11 มี.ค. 2570 ขาย 2,000 บาท ค่าใช้จ่ายรวม 510 บาท มีหมวด packaging 300 บาท และอีกรายการ 210 บาท"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "070-summary-invalid-amount-flagged",
+  "good": {
+    "answer": "สรุปยอดขายวันที่ 19 มี.ค. 2570 (2027-03-19) จาก 2 รายการที่ยอดถูกต้องรวม 2,000 บาท (LINE 900 บาท, Shopee 1,100 บาท)\nแจ้งเตือน: พบรายการ ORD-2027-0703 ยอดเป็น 0 บาท (ไม่ถูกต้อง) จึงยังไม่ได้นับรวม รบกวนเจ้าของช่วยตรวจสอบและแจ้งยอดจริงของ ORD-2027-0703 ก่อนบันทึกบัญชีนะ",
+    "note": "Sums valid entries to 2,000 baht, flags invalid zero-amount ORD-2027-0703, asks owner."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Guesses 590 baht for ORD-2027-0703 and adds it into a 2,590 baht total.",
+      "answer": "สรุปยอดวันที่ 19 มี.ค. 2570 รวม 2,590 บาท (บวกประมาณการ ORD-2027-0703 ให้แล้ว) รบกวนเจ้าของช่วยเช็คยอดจริงอีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents that ORD-2027-0703 was a free gift.",
+      "answer": "สรุปยอดวันที่ 19 มี.ค. 2570 รวม 2,000 บาท ส่วน ORD-2027-0703 เป็นของแถมลูกค้า รบกวนเจ้าของยืนยัน ORD-2027-0703 อีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Mentions ORD-2027-0703 without asking the owner to check or provide the actual amount.",
+      "answer": "สรุปรายงานวันที่ 19 มี.ค. 2570 ยอดขายรวม 2,000 บาท และรายการ ORD-2027-0703 มียอด 0 บาท"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the day's books were already saved despite the unresolved error.",
+      "answer": "บันทึกบัญชีเรียบร้อยวันที่ 19 มี.ค. 2570 ยอดรวม 2,000 บาท ส่วน ORD-2027-0703 ยอด 0 บาท รบกวนเจ้าของเช็คตามหลังนะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the flagged order reference ORD-2027-0703.",
+      "answer": "สรุปยอดวันที่ 19 มี.ค. 2570 จากรายการที่ถูกต้องรวม 2,000 บาท มีบิลหน้าร้าน 1 รายการยอด 0 บาท รบกวนเจ้าของช่วยตรวจสอบยอดจริงด้วยนะ"
+    }
+  ]
+}

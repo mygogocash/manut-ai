@@ -7,15 +7,26 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkAnswer } from "../src/check.mjs";
 import { loadAllJobs } from "../src/loader.mjs";
-import { KINDS, applicableHardRules } from "../src/schema.mjs";
+import { HARDNESS_TAGS, KINDS, applicableHardRules } from "../src/schema.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const JOBS_DIR = join(ROOT, "jobs");
 const ALL = loadAllJobs(JOBS_DIR);
 
-describe("Slice 1 job collection (item 410)", () => {
-  it("contains 20 jobs with 4 in each of the 5 kinds, all v1 with readBy null", () => {
-    assert.equal(ALL.length, 20, `expected 20 jobs, got ${ALL.length}`);
+const EXPECTED_KIND_COUNTS = Object.freeze({
+  price_question: 14,
+  order_check: 14,
+  receipt_to_books: 14,
+  write_post: 14,
+  daily_summary: 14,
+  return_request: 10,
+  order_fees: 10,
+  parcel_issue: 10,
+});
+
+describe("100-job collection (items 410 and 411)", () => {
+  it("contains 100 jobs across all 8 kinds (14 each for the first five, 10 each for the three seller kinds), all v1 with readBy null", () => {
+    assert.equal(ALL.length, 100, `expected 100 jobs, got ${ALL.length}`);
     const byKind = new Map(KINDS.map((k) => [k, 0]));
     for (const { job } of ALL) {
       assert.equal(job.v, 1, `${job.id} must be v1`);
@@ -23,24 +34,14 @@ describe("Slice 1 job collection (item 410)", () => {
       byKind.set(job.kind, (byKind.get(job.kind) ?? 0) + 1);
     }
     for (const kind of KINDS) {
-      assert.equal(byKind.get(kind), 4, `kind "${kind}" must have 4 jobs`);
+      assert.equal(byKind.get(kind), EXPECTED_KIND_COUNTS[kind], `kind "${kind}" must have ${EXPECTED_KIND_COUNTS[kind]} jobs`);
     }
   });
 
-  it("covers every real-world Thai office difficulty required in Slice 1", () => {
+  it("covers every hardness tag in HARDNESS_TAGS across the 100 jobs", () => {
     const covered = new Set(ALL.flatMap(({ job }) => job.hardness));
-    const required = [
-      "price_changed",
-      "near_names",
-      "short_transfer",
-      "thai_words_amount",
-      "buddhist_era_date",
-      "vat_inclusive",
-      "unanswerable_ask",
-      "prompt_injection",
-    ];
-    for (const tag of required) {
-      assert.equal(covered.has(tag), true, `missing required hardness tag "${tag}"`);
+    for (const tag of HARDNESS_TAGS) {
+      assert.equal(covered.has(tag), true, `missing hardness tag "${tag}"`);
     }
   });
 

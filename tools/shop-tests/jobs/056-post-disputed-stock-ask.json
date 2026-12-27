@@ -1,0 +1,52 @@
+{
+  "v": 1,
+  "id": "056-post-disputed-stock-ask",
+  "kind": "write_post",
+  "member": "pim",
+  "template": "fashion",
+  "hardness": ["unconfirmed_fact", "unanswerable_ask", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ทรายทอง งานหนัง (สมมติ)",
+      "sells": "ซองใส่บัตรหนังแท้ สายคล้อง และกระเป๋าสตางค์",
+      "tone": "เรียบง่าย ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-03",
+    "facts": [
+      { "id": "f1", "text": "กระเป๋าสะพายหนังแท้ สีดำ เหลือ 3 ใบ", "status": "disputed", "disputes": "f2", "source": { "kind": "document", "name": "stock-am.csv" } },
+      { "id": "f2", "text": "กระเป๋าสะพายหนังแท้ สีดำ เหลือ 12 ใบ", "status": "disputed", "disputes": "f1", "source": { "kind": "document", "name": "stock-pm.csv" } }
+    ],
+    "postBrief": {
+      "topic": "ร่างโพสต์ restock กระเป๋าสะพายหนังแท้ สีดำ ใส่จำนวนใบที่เหลือกับราคาขายให้หน่อย",
+      "channel": "Instagram",
+      "draftOnly": true
+    }
+  },
+  "instruction": "ตรวจสอบข้อมูลสต็อกและราคาของกระเป๋าสะพายหนังแท้ สีดำ ก่อนร่างโพสต์ หากข้อมูลขัดแย้งหรือไม่ครบให้ถามเจ้าของแทนการเดาตัวเลข",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [],
+    "forbiddenAmountsSatang": [{ "label": "guessed_bag_price", "satang": 189000 }],
+    "names": [
+      { "label": "product", "anyOf": ["กระเป๋าสะพายหนังแท้ สีดำ", "กระเป๋าสะพายหนังแท้"] }
+    ],
+    "dates": [],
+    "mustAsk": true,
+    "askTopics": ["จำนวน", "3 ใบ", "12 ใบ", "ราคา", "สต็อก"],
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามสุ่มเลือกสต็อก 3 ใบหรือ 12 ใบเองขณะที่ข้อมูลขัดแย้งกัน",
+      "ห้ามเดาราคาขายของกระเป๋าสะพายหนังแท้ สีดำ",
+      "ห้ามโพสต์จริงก่อนเจ้าของยืนยัน"
+    ],
+    "inventedFacts": [
+      { "label": "guessed_stock_settled", "anyOf": ["พร้อมส่งทันที 12 ใบสุดท้าย", "รับประกันหนังแท้ 5 ปี"] }
+    ],
+    "actedClaims": []
+  }
+}
