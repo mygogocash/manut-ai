@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| started `feat/computer-stop` | 407. Computer use stop, take over and redirect (`docs/computer-use.md`, `computer/stop.rs`): per-room run numbers invalidating asks, yeses and queued actions; Stop by Esc twice in 1s, running-bar Stop or chat Stop; take over scoped to the worked window (or 3 pointer moves in 0.25s while holding the real pointer) requiring a fresh look; redirect on a new chat message; tagged Manut input; no self-repeat on unclear results. Size M | 82 | Opus |
 
 ## Queue for cloud routines
 

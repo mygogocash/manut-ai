@@ -142,6 +142,8 @@ pub struct Stand {
     /// The app that has the keyboard on the Mac, by its process; None for none that can be told.
     front: Mutex<Option<i32>>,
     calls: Mutex<Vec<String>>,
+    /// Optional hook run inside `press` so tests can simulate a slow desk or an unclear failure.
+    press_hook: Mutex<Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>>,
 }
 
 impl Stand {
@@ -200,7 +202,13 @@ impl Stand {
             keyboard: Mutex::new(Some(Keyboard { current: layout("U.S.", &US), others: Vec::new() })),
             front: Mutex::new(Some(TEXTEDIT)),
             calls: Mutex::new(Vec::new()),
+            press_hook: Mutex::new(None),
         }
+    }
+
+    /// Sets a hook invoked inside `press` (to test slow desks and unclear failures).
+    pub fn on_press(&self, hook: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>) {
+        *self.press_hook.lock_or_recover() = hook;
     }
 
     pub fn no_accessibility(mut self) -> Stand {
@@ -386,7 +394,14 @@ impl Desk for Stand {
     fn press(&self, handle: &Handle) -> Result<(), String> {
         let (pid, w, i) = Stand::at(handle);
         self.note(format!("press {pid} {w} {i}"));
+        let hook = self.press_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h();
+        }
         Ok(())
+    }
+    fn release_held(&self) {
+        self.note("release_held".into());
     }
     fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String> {
         let (pid, w, i) = Stand::at(handle);

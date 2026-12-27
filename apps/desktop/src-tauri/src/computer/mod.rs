@@ -24,6 +24,7 @@ pub mod keys;
 pub mod mcp;
 pub mod room;
 pub mod snap;
+pub mod stop;
 pub mod tap;
 
 #[cfg(test)]
@@ -111,6 +112,44 @@ pub async fn computer_open(pane: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(address, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Current active computer use job snapshot for the small running bar, if any (main window only).
+#[tauri::command]
+pub fn computer_job_status(webview: tauri::Webview) -> Result<Option<stop::ComputerJob>, String> {
+    crate::main_window_only(webview.label())?;
+    Ok(hub::job_status())
+}
+
+/// Main window subscribes to computer use job status updates on a private channel (never an app-wide event).
+#[tauri::command]
+pub fn computer_job_listen(webview: tauri::Webview, on_state: tauri::ipc::Channel<Option<stop::ComputerJob>>) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    hub::listen_jobs(std::sync::Arc::new(move |job| {
+        let _ = on_state.send(job);
+    }));
+    Ok(())
+}
+
+/// Stop button on the running bar: stops every active computer use room immediately, drops waiting actions and releases
+/// held keys/buttons (main window only).
+#[tauri::command]
+pub async fn computer_stop(webview: tauri::Webview) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(hub::stop_all).await.map_err(|e| e.to_string())
+}
+
+/// New message sent in chat `scope` (`"agent:<session>"` or `"buddy:<chat_id>"`) while a computer use job runs: lets
+/// the action in hand finish, raises the run number on that chat's room alone, and tells the agent "the person said
+/// more" on its next call (main window only).
+#[tauri::command]
+pub async fn computer_redirect(webview: tauri::Webview, scope: String) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    let scope = scope.trim().to_string();
+    if scope.is_empty() || scope.len() > 256 {
+        return Err("invalid computer redirect scope".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || hub::redirect_scope(&scope)).await.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,7 +170,7 @@ mod tests {
     /// grant either permission, in System Settings.
     #[test]
     fn reading_the_permissions_never_prompts() {
-        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs")];
+        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs"), include_str!("stop.rs")];
         for src in files {
             // the code, without the comments that name what is not here
             let code: String = src.split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");

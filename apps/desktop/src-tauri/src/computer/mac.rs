@@ -17,7 +17,8 @@
 //! level, at least 48 points each way, not see-through).
 
 use std::ffi::{c_void, CString};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -30,6 +31,7 @@ use core_foundation::url::CFURL;
 
 use super::keys::{char_codes, Chord, Keyboard, Layout};
 use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_DEPTH, MAX_NODES, SECURE};
+use super::stop::{UserEventKind, EVENT_TAG};
 
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
@@ -83,7 +85,11 @@ extern "C" {
     fn CGWindowListCreateImage(screen_bounds: CGRect, list_option: u32, window_id: u32, image_option: u32) -> CGImageRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
     fn CGEventCreateKeyboardEvent(source: *const c_void, virtual_key: u16, key_down: bool) -> CGEventRef;
+    fn CGEventCreateMouseEvent(source: *const c_void, mouse_type: u32, pos: CGPoint, button: u32) -> CGEventRef;
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
+    fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
+    fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+    fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGEventPostToPid(pid: i32, event: CGEventRef);
     static CGRectNull: CGRect;
     static kCGWindowLayer: CFStringRef;
@@ -526,6 +532,56 @@ mod tests {
         assert!(!keys.is_empty(), "macOS turns some on by default (Spotlight, the screenshots)");
         assert!(keys.iter().all(|(_, mods)| *mods < 1 << 24), "{keys:?}");
     }
+
+    #[test]
+    fn classifies_nsevent_types_and_monitor_masks_accurately() {
+        assert_eq!(classify_nsevent(1, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(3, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(25, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(2, 0, 0), Some(UserEventKind::MouseUp));
+        assert_eq!(classify_nsevent(5, 0, 0), Some(UserEventKind::MouseMove));
+        assert_eq!(classify_nsevent(10, ESCAPE_KEY_CODE, 0), Some(UserEventKind::KeyDown { escape: true }));
+        assert_eq!(classify_nsevent(10, 0, 0), Some(UserEventKind::KeyDown { escape: false }));
+        assert_eq!(classify_nsevent(11, 0, 0), Some(UserEventKind::KeyUp));
+        assert_eq!(classify_nsevent(12, 0, NS_MODIFIER_MASK | 0xFF), Some(UserEventKind::FlagsChanged { flags: Some(NS_MODIFIER_MASK) }));
+        assert_eq!(classify_nsevent(22, 0, 0), Some(UserEventKind::Scroll));
+        assert_eq!(classify_nsevent(99, 0, 0), None);
+        // Every subscribed bit maps cleanly to a known event type.
+        for bit in [1u64, 3, 5, 10, 12, 22, 25] {
+            assert_ne!(GLOBAL_MONITOR_MASK & (1 << bit), 0, "missing bit {bit}");
+        }
+        assert_eq!(LOCAL_MONITOR_MASK, 1 << 10);
+    }
+
+    #[test]
+    fn resolves_window_under_pointer_when_nsevent_window_number_is_zero() {
+        assert_eq!(resolve_event_window(42, 99, 77), Some(42));
+        assert_eq!(resolve_event_window(0, 99, 77), Some(99));
+        assert_eq!(resolve_event_window(-1, 0, 77), Some(77));
+        assert_eq!(resolve_event_window(0, 0, 0), None);
+        assert_eq!(resolve_event_window(0, -5, -1), None);
+    }
+
+    #[test]
+    fn global_input_monitor_stays_off_until_explicitly_enabled() {
+        // Without MANUT_COMPUTER_GLOBAL_MONITOR=1, the unverified global monitor stays off so no user sees an
+        // unexpected Input Monitoring prompt before real-Mac verification (owner check 19) passes.
+        assert!(!global_monitor_enabled_from(None));
+        assert!(!global_monitor_enabled_from(Some("0")));
+        assert!(!global_monitor_enabled_from(Some("true")));
+        assert!(global_monitor_enabled_from(Some("1")));
+    }
+
+    #[test]
+    fn mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure() {
+        let src = include_str!("mac.rs");
+        let start = src.rfind("fn key(&self, pid: i32").unwrap();
+        let end = src[start..].find("fn release_held(&self)").unwrap();
+        let key_fn = &src[start..start + end];
+        assert!(key_fn.contains("CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG)"), "Mac::key must tag events");
+        assert!(key_fn.contains("UNCLEAR_GUIDANCE"), "key-up creation failure must report unclear outcome");
+        assert!(key_fn.contains("may still be held"), "key-up failure must warn key may remain held");
+    }
 }
 
 /// `_AXUIElementGetWindow`, which HIServices exports without declaring: the window number of a window element, found
@@ -562,8 +618,42 @@ fn png(image: CGImageRef) -> Result<Vec<u8>, String> {
     }
 }
 
+/// `kCGEventSourceUserData` (`CGEventTypes.h`): carries [`EVENT_TAG`] on every input event Manut AI posts itself.
+const EVENT_SOURCE_USER_DATA: u32 = 42;
+/// `kCGMouseEventWindowUnderMousePointer` and `kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent`
+/// (`CGEventTypes.h`): resolve the target window of global mouse/scroll events when `NSEvent.windowNumber` is 0.
+const MOUSE_EVENT_WINDOW_UNDER_POINTER: u32 = 91;
+const MOUSE_EVENT_WINDOW_UNDER_POINTER_CAN_HANDLE: u32 = 92;
+/// `kCGHIDEventTap` (`CGEventTypes.h`): used only when releasing stuck modifier keys or mouse buttons on Stop.
+const HID_EVENT_TAP: u32 = 0;
+/// `kCGEventLeftMouseUp`, `kCGEventRightMouseUp`, `kCGEventOtherMouseUp` (`CGEventTypes.h`).
+const CG_LEFT_MOUSE_UP: u32 = 2;
+const CG_RIGHT_MOUSE_UP: u32 = 4;
+const CG_OTHER_MOUSE_UP: u32 = 26;
+/// Modifier virtual key codes (`HIToolbox/Events.h`): Command, Shift, Option, Control.
+const MODIFIER_KEY_CODES: [u16; 4] = [0x37, 0x38, 0x3A, 0x3B];
+/// Escape virtual key code (`HIToolbox/Events.h`: `kVK_Escape`, layout-independent).
+const ESCAPE_KEY_CODE: u16 = 0x35;
+/// Device-independent modifier bits of `NSEventModifierFlags` (CapsLock, Shift, Control, Option, Command, Function).
+const NS_MODIFIER_MASK: u64 = (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 23);
+/// Global `NSEvent` mask: Left/Right/OtherMouseDown, MouseMoved, KeyDown, FlagsChanged, ScrollWheel.
+const GLOBAL_MONITOR_MASK: u64 = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 10) | (1 << 12) | (1 << 22) | (1 << 25);
+/// Local `NSEvent` mask: KeyDown only, so Esc twice inside Manut AI's own windows stops a busy job without touching TCC.
+const LOCAL_MONITOR_MASK: u64 = 1 << 10;
+
+/// Keys and mouse buttons currently held down by Manut AI, so Stop / take over can release every one of them.
+#[derive(Default)]
+struct HeldInput {
+    /// `(pid, virtual_key_code)` pairs whose key-down has been posted and whose key-up has not finished yet.
+    keys: Vec<(i32, u16)>,
+    /// Mouse buttons (`0` left, `1` right, `2` middle) currently held down, with their last point.
+    buttons: Vec<(u32, CGPoint)>,
+}
+
 /// The Mac.
-pub struct Mac;
+pub struct Mac {
+    held: Mutex<HeldInput>,
+}
 
 impl Mac {
     /// The desk, with the accessibility API's wait for another app's answer set for this process (two seconds), so an
@@ -572,7 +662,7 @@ impl Mac {
         if let Some(sys) = Ax::created(unsafe { AXUIElementCreateSystemWide() }) {
             unsafe { AXUIElementSetMessagingTimeout(sys.ptr(), 2.0) };
         }
-        Mac
+        Mac { held: Mutex::new(HeldInput::default()) }
     }
 
     fn app(pid: i32) -> Option<Ax> {
@@ -798,15 +888,74 @@ impl Desk for Mac {
         for down in [true, false] {
             let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) };
             if e.is_null() {
+                if !down {
+                    // Key-down was already posted: keep (pid, code) in `held.keys` so Stop / release_held can still
+                    // release it, and tell the caller the outcome is unclear.
+                    return Err(format!("macOS could not release the key press, so the key may still be held. {}", super::stop::UNCLEAR_GUIDANCE));
+                }
                 return Err("macOS could not make the key press".into());
+            }
+            if down {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).keys.push((pid, code));
             }
             unsafe {
                 CGEventSetFlags(e, chord.flags());
+                // Tag every event Manut AI posts so the input monitor never mistakes our own keys (including Esc) for
+                // the person's.
+                CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
                 CGEventPostToPid(pid, e);
                 CFRelease(e);
             }
+            if !down {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).keys.retain(|k| *k != (pid, code));
+            }
         }
         Ok(())
+    }
+
+    fn release_held(&self) {
+        let (keys, buttons) = {
+            let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            (std::mem::take(&mut h.keys), std::mem::take(&mut h.buttons))
+        };
+        for (pid, code) in keys {
+            let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, false) };
+            if !e.is_null() {
+                unsafe {
+                    CGEventSetFlags(e, 0);
+                    CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                    CGEventPostToPid(pid, e);
+                    CFRelease(e);
+                }
+            }
+            // Also post key-up for standard modifier keys to that process so no modifier stays stuck.
+            for mcode in MODIFIER_KEY_CODES {
+                let m = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), mcode, false) };
+                if !m.is_null() {
+                    unsafe {
+                        CGEventSetFlags(m, 0);
+                        CGEventSetIntegerValueField(m, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                        CGEventPostToPid(pid, m);
+                        CFRelease(m);
+                    }
+                }
+            }
+        }
+        for (button, pos) in buttons {
+            let mouse_type = match button {
+                1 => CG_RIGHT_MOUSE_UP,
+                2 => CG_OTHER_MOUSE_UP,
+                _ => CG_LEFT_MOUSE_UP,
+            };
+            let e = unsafe { CGEventCreateMouseEvent(std::ptr::null(), mouse_type, pos, button) };
+            if !e.is_null() {
+                unsafe {
+                    CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                    CGEventPost(HID_EVENT_TAP, e);
+                    CFRelease(e);
+                }
+            }
+        }
     }
 
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String> {
@@ -830,5 +979,215 @@ impl Desk for Mac {
             here = item.elements("AXChildren").into_iter().next().ok_or_else(|| format!("“{title}” has no menu under it."))?;
         }
         Err("No menu item was named.".into())
+    }
+}
+
+/// Callback invoked on observed user input: `(kind, tag, timestamp_s, event_pid, event_window)`.
+pub type InputCallback = Arc<dyn Fn(UserEventKind, i64, f64, Option<i32>, Option<u32>) + Send + Sync>;
+
+/// Observes user keyboard and mouse input on macOS through AppKit's `NSEvent` monitors
+/// (`addGlobalMonitorForEventsMatchingMask:handler:` and `addLocalMonitorForEventsMatchingMask:handler:`), which use the
+/// existing Accessibility permission (`AXIsProcessTrusted`) and never add Input Monitoring.
+///
+/// Installed on the main thread only while at least one computer-use chat is attached and Accessibility is granted, and
+/// removed when the last chat detaches.
+pub struct InputMonitor {
+    /// Opaque `NSEvent` monitor handles as raw addresses so they can be removed on the main thread on Drop.
+    handles: Arc<Mutex<Vec<usize>>>,
+    /// Keeps the Objective-C blocks alive until `removeMonitor:` runs.
+    _blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+}
+
+/// `NSEventType` -> `UserEventKind` mapping (`AppKit/NSEvent.h`).
+fn classify_nsevent(ty: usize, key_code: u16, flags: u64) -> Option<UserEventKind> {
+    match ty {
+        1 | 3 | 25 => Some(UserEventKind::MouseDown),
+        2 | 4 | 26 => Some(UserEventKind::MouseUp),
+        5 => Some(UserEventKind::MouseMove),
+        10 => Some(UserEventKind::KeyDown { escape: key_code == ESCAPE_KEY_CODE }),
+        11 => Some(UserEventKind::KeyUp),
+        12 => Some(UserEventKind::FlagsChanged { flags: Some(flags & NS_MODIFIER_MASK) }),
+        22 => Some(UserEventKind::Scroll),
+        _ => None,
+    }
+}
+
+/// Resolves the window number for an `NSEvent`: prefers a positive `windowNumber`, falling back to `CGEvent`'s
+/// window-under-pointer fields for global mouse/scroll events whose `NSEvent.windowNumber` is 0.
+fn resolve_event_window(ns_window: isize, cg_handle_window: i64, cg_under_window: i64) -> Option<u32> {
+    u32::try_from(ns_window)
+        .ok()
+        .filter(|&n| n > 0)
+        .or_else(|| u32::try_from(cg_handle_window).ok().filter(|&n| n > 0))
+        .or_else(|| u32::try_from(cg_under_window).ok().filter(|&n| n > 0))
+}
+
+fn global_monitor_enabled_from(val: Option<&str>) -> bool {
+    val == Some("1")
+}
+
+/// Global `NSEvent` monitoring across other apps stays off by default until real-Mac verification (owner check 19 in
+/// `docs/computer-use.md`) confirms macOS does not prompt for Input Monitoring when only Accessibility is granted.
+/// Set `MANUT_COMPUTER_GLOBAL_MONITOR=1` when running owner check 19; the in-process local monitor always runs safely.
+fn global_monitor_enabled() -> bool {
+    let v = std::env::var("MANUT_COMPUTER_GLOBAL_MONITOR").ok();
+    global_monitor_enabled_from(v.as_deref())
+}
+
+/// Non-blocking read of the frontmost app's pid on the main thread through `NSWorkspace`.
+unsafe fn frontmost_pid() -> Option<i32> {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+    if ws.is_null() {
+        return None;
+    }
+    let app: *mut AnyObject = msg_send![ws, frontmostApplication];
+    if app.is_null() {
+        return None;
+    }
+    let pid: i32 = msg_send![app, processIdentifier];
+    (pid > 0).then_some(pid)
+}
+
+unsafe fn dispatch_nsevent(ev: &objc2::runtime::AnyObject, local: bool, holds_pointer: &AtomicBool, cb: &InputCallback) {
+    use objc2::msg_send;
+    let ty: usize = msg_send![ev, type];
+    // Fast-path: ignore MouseMove with one relaxed atomic load when Manut does not hold the real OS pointer, avoiding
+    // any ObjC/mutex work on the main thread during normal cursor movement.
+    if ty == 5 && !holds_pointer.load(Ordering::Relaxed) {
+        return;
+    }
+    let key_code: u16 = if ty == 10 || ty == 11 { msg_send![ev, keyCode] } else { 0 };
+    let flags: u64 = if ty == 12 {
+        let f: usize = msg_send![ev, modifierFlags];
+        f as u64
+    } else {
+        0
+    };
+    let Some(kind) = classify_nsevent(ty, key_code, flags) else { return };
+    let cg: CGEventRef = msg_send![ev, CGEvent];
+    let tag = if !cg.is_null() { CGEventGetIntegerValueField(cg, EVENT_SOURCE_USER_DATA) } else { 0 };
+    let t: f64 = msg_send![ev, timestamp];
+    let win_num: isize = msg_send![ev, windowNumber];
+    let is_pointer_event = matches!(kind, UserEventKind::MouseDown | UserEventKind::MouseUp | UserEventKind::MouseMove | UserEventKind::Scroll);
+    let (cg_handle_win, cg_under_win) = if win_num <= 0 && is_pointer_event && !cg.is_null() {
+        (CGEventGetIntegerValueField(cg, MOUSE_EVENT_WINDOW_UNDER_POINTER_CAN_HANDLE), CGEventGetIntegerValueField(cg, MOUSE_EVENT_WINDOW_UNDER_POINTER))
+    } else {
+        (0, 0)
+    };
+    let event_window = resolve_event_window(win_num, cg_handle_win, cg_under_win);
+    // For global mouse/scroll events where CGEvent gave us the exact window under the pointer, do not fall back to
+    // frontmost_pid() (which may still be another app on a click into a background worked window).
+    let event_pid = if local {
+        Some(std::process::id() as i32)
+    } else if is_pointer_event && event_window.is_some() {
+        None
+    } else {
+        frontmost_pid()
+    };
+    cb(kind, tag, t, event_pid, event_window);
+}
+
+impl InputMonitor {
+    /// Installs the in-process local `NSEvent` monitor (for Esc twice inside Manut AI's own windows) and, when enabled
+    /// for real-Mac verification (`MANUT_COMPUTER_GLOBAL_MONITOR=1`), the global `NSEvent` monitor for other apps.
+    /// Returns `None` if Accessibility is not granted.
+    pub fn start(holds_pointer: Arc<AtomicBool>, cb: InputCallback) -> Option<InputMonitor> {
+        if !accessibility_granted() {
+            return None;
+        }
+        let handles: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
+        let blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>> = Arc::new(Mutex::new(Vec::new()));
+        let h_install = handles.clone();
+        let b_install = blocks.clone();
+        let install_global = global_monitor_enabled();
+        struct InstallJob {
+            holds_pointer: Arc<AtomicBool>,
+            cb: InputCallback,
+            install_global: bool,
+            handles: Arc<Mutex<Vec<usize>>>,
+            blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+        }
+        extern "C" fn install_on_main(ctx: *mut c_void) {
+            use block2::RcBlock;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use std::ptr::NonNull;
+            // SAFETY: `ctx` was created by `Box::into_raw` below and runs once on the main queue.
+            let job = unsafe { Box::from_raw(ctx as *mut InstallJob) };
+            let mut hs = job.handles.lock().unwrap_or_else(|e| e.into_inner());
+            let mut bs = job.blocks.lock().unwrap_or_else(|e| e.into_inner());
+            struct SendBlock<T>(T);
+            // SAFETY: monitor blocks are only dropped after `removeMonitor:` on the main queue.
+            unsafe impl<T> Send for SendBlock<T> {}
+            if job.install_global {
+                let cb_global = job.cb.clone();
+                let hp_global = job.holds_pointer.clone();
+                let global_block = RcBlock::new(move |ev: NonNull<AnyObject>| {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        // SAFETY: AppKit passes a valid NSEvent pointer for the duration of the handler.
+                        unsafe { dispatch_nsevent(ev.as_ref(), false, &hp_global, &cb_global) };
+                    }));
+                });
+                let g_ptr: *mut AnyObject = unsafe {
+                    msg_send![class!(NSEvent), addGlobalMonitorForEventsMatchingMask: GLOBAL_MONITOR_MASK, handler: &*global_block]
+                };
+                if !g_ptr.is_null() {
+                    hs.push(g_ptr as usize);
+                }
+                bs.push(Box::new(SendBlock(global_block)));
+            }
+            let cb_local = job.cb;
+            let hp_local = job.holds_pointer;
+            let local_block = RcBlock::new(move |ev: NonNull<AnyObject>| -> *mut AnyObject {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    unsafe { dispatch_nsevent(ev.as_ref(), true, &hp_local, &cb_local) };
+                }));
+                ev.as_ptr()
+            });
+            let l_ptr: *mut AnyObject = unsafe {
+                msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: LOCAL_MONITOR_MASK, handler: &*local_block]
+            };
+            if !l_ptr.is_null() {
+                hs.push(l_ptr as usize);
+            }
+            bs.push(Box::new(SendBlock(local_block)));
+        }
+        let ctx = Box::into_raw(Box::new(InstallJob { holds_pointer, cb, install_global, handles: h_install, blocks: b_install })) as *mut c_void;
+        if unsafe { libc::pthread_main_np() } == 1 {
+            install_on_main(ctx);
+        } else {
+            unsafe { dispatch_async_f(&_dispatch_main_q, ctx, install_on_main) };
+        }
+        Some(InputMonitor { handles, _blocks: blocks })
+    }
+}
+
+impl Drop for InputMonitor {
+    fn drop(&mut self) {
+        struct RemoveJob {
+            handles: Arc<Mutex<Vec<usize>>>,
+            blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+        }
+        extern "C" fn remove_on_main(ctx: *mut c_void) {
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            let job = unsafe { Box::from_raw(ctx as *mut RemoveJob) };
+            let ptrs = std::mem::take(&mut *job.handles.lock().unwrap_or_else(|e| e.into_inner()));
+            for addr in ptrs {
+                let ptr = addr as *mut AnyObject;
+                if !ptr.is_null() {
+                    let _: () = unsafe { msg_send![class!(NSEvent), removeMonitor: ptr] };
+                }
+            }
+            job.blocks.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        let ctx = Box::into_raw(Box::new(RemoveJob { handles: self.handles.clone(), blocks: self._blocks.clone() })) as *mut c_void;
+        if unsafe { libc::pthread_main_np() } == 1 {
+            remove_on_main(ctx);
+        } else {
+            unsafe { dispatch_async_f(&_dispatch_main_q, ctx, remove_on_main) };
+        }
     }
 }

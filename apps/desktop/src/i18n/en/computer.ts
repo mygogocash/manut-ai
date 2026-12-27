@@ -45,4 +45,15 @@ export const computer = {
   "computer.ask.text": "Text: {text}",
   "computer.ask.replaceText": "Replace with: {text}",
   "computer.ask.lookNote": "It may read the text and controls of {app}'s windows and take their picture until this chat ends. Never what a password field holds.",
+  // running bar for stop, take over and redirect (item 407, src/computer/ComputerRunBar.tsx)
+  "computer.bar.region": "Computer use status",
+  "computer.bar.working": "Working on this Mac",
+  "computer.bar.escHint": "Press Esc twice to stop",
+  "computer.bar.stop": "Stop",
+  "computer.bar.stopping": "Stopping…",
+  "computer.bar.stopFailed": "Could not stop computer use. Try again or press Esc twice.",
+  "computer.bar.paused": "Paused: you took over. It will look again before acting.",
+  "computer.bar.pausedApp": "Paused in {app}: you took over. It will look again before acting.",
+  "computer.bar.stopped": "Computer use stopped.",
+  "computer.bar.dismiss": "Dismiss",
 };

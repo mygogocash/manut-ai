@@ -30,6 +30,7 @@ import { listText, t } from "../../i18n";
 import { agentDef, INSTALL, type AgentId, type AgentInfo, type BuiltinId } from "../../sessions/agents";
 import type { BuddyChatInput, BuddyHost, ChatEvent } from "../../sessions/host";
 import { parseCommands, type AgentCommand } from "../../chat/parts/commands";
+import { registerBuddyComputerChat } from "../../computer/computerRun";
 
 /** What answers Buddy now, as the model line names it: the agent's name, or that there is none. */
 export interface BuddyWho {
@@ -699,7 +700,14 @@ export class AgentBuddy implements BuddyMind {
     chat.id.catch(() => {
       chat.dead = true;
       if (this.chats.get(key) === chat) this.chats.delete(key);
+      registerBuddyComputerChat(key, null);
     });
+    void chat.id.then(
+      (id) => {
+        if (this.chats.get(key) === chat && !chat.dead) registerBuddyComputerChat(key, id);
+      },
+      () => undefined,
+    );
     this.chats.set(key, chat);
     return chat;
   }
@@ -848,6 +856,7 @@ export class AgentBuddy implements BuddyMind {
     const chat = this.chats.get(key);
     if (!chat) return;
     this.chats.delete(key);
+    registerBuddyComputerChat(key, null);
     this.ended(key, chat);
     chat.dead = true;
     chat.out = null;

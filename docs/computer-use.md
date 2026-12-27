@@ -438,6 +438,83 @@ The snapshot key (item 104), on the Mac app built from this branch:
 18. Turn the switch Off: ⌃⌥⌘M does nothing again in any app. Quit and reopen Manut AI with it On: the key works without
     opening Settings.
 
+Stop, take over and redirect (item 407), on the Mac app built from this branch:
+
+19. With Accessibility allowed and Input Monitoring NOT granted in System Settings, launch Manut AI with
+    `MANUT_COMPUTER_GLOBAL_MONITOR=1` and start a Buddy chat that uses TextEdit: confirm macOS shows no Input
+    Monitoring permission prompt when global `NSEvent` monitoring installs. If macOS prompts for Input Monitoring, stop
+    and report it instead of granting a third permission (global monitoring stays off by default until this check
+    passes; the in-process local monitor for Esc twice inside Manut AI is already on).
+20. While a computer use action is running, confirm the small running bar shows what it is doing and offers Stop; press
+    Stop on the bar (or Esc twice within one second in Manut AI, or in any app with `MANUT_COMPUTER_GLOBAL_MONITOR=1`,
+    or Stop in the chat) and confirm waiting actions stop immediately, no key stays held down, and the agent hears
+    "stopped by the person".
+21. With `MANUT_COMPUTER_GLOBAL_MONITOR=1`, while Manut AI works on a TextEdit window in the background, click and type
+    in Safari or Notes: confirm the background job does not pause. Then click, scroll or type inside the TextEdit
+    window being worked: confirm it pauses and requires a fresh look before any next action.
+22. Ask Manut AI to press Escape twice in TextEdit: confirm its own tagged Escape presses do not stop the job.
+23. While a computer use job is running, send a new message in that chat: confirm the action in hand finishes and the
+    agent's next call hears "the person said more" so it reads the new message and can follow the new instruction, and
+    confirm sending a message in a second unrelated chat does not redirect the first.
+
+## Stop, take over and redirect (item 407)
+
+Code: `apps/desktop/src-tauri/src/computer/stop.rs` (`KillSwitch`, `InputArbiter`, `Control`, `EVENT_TAG`, adapted from
+Freefall's `clients/core/src/safety.rs` and `Safety.swift`, MIT, `walidboulanouar/freefall` at `b619728`), wired into
+`room.rs`, `tap.rs`, `hub.rs`, `mac.rs`, `mod.rs` and `agent_chat/live.rs`, with the running bar in
+`apps/desktop/src/computer/ComputerRunBar.tsx` and `computerRun.ts`.
+
+- **Run numbers:** each room holds an atomic `u64` run number. Every ask (`Ask`), yes (`Grant`) and queued action
+  carries the run number it was made under. Stop, take over and redirect each raise it and drop waiting grants;
+  `Room::run` compares it inside the queue and again immediately before calling into the desk (`MutationGate::begin_mutation`
+  inside `Control::run_desk_checked`), so an old number does nothing and a yes given before a stop can never be spent
+  after it. If the person clicks Allow once on a stale card, `Tap` denies with the actual reason (stopped, paused or
+  redirected), never "The person denied this in Manut AI."
+- **Stop:** Esc twice within 1.0 second (while a job is busy; ignored while idle so vim and dialogs are unaffected),
+  Stop on the small running bar (`computer_stop`), or the chat's own Stop (`Input::Interrupt`). Drops up to
+  `MAX_QUEUED_ACTIONS` (64) waiting actions, returns within 1 second even when an AX check or desk call is slow
+  (reporting "Nothing more was done" if the OS write had not started yet, or "stopped by the person" plus that the
+  in-flight outcome is unclear if the OS write had already started, while keeping writes strictly one at a time until
+  the 2-second AX timeout finishes), calls `Desk::release_held` to release every held key, modifier and mouse button,
+  and pushes a hub-wide monotonic `seq` to the running bar so a new chat's bar always shows afterwards.
+- **Take over:** a key, mouse button or scroll in the window currently being worked (resolving global pointer targets
+  via `NSEvent.windowNumber` and `kCGMouseEventWindowUnderMousePointer*`), or 3 pointer moves within 0.25 seconds while
+  Manut holds the real pointer. Pauses and sets `needs_look`: working in another app never pauses a background job.
+  After any pause, the first call must be `get_app_state`; any write action before it is refused.
+- **Redirect:** a new user message in the same chat while its job runs (`Input::Send` / `Input::Steer` mid-turn,
+  `ChatSessions::queue_hold` for a coding lane, or chat-scoped `computer_redirect` from `store.ts`'s `onAction`).
+  Scoped strictly to that chat (`"agent:<session>"` or `"buddy:<chat_id>"`) so a message in another chat never
+  redirects an unrelated job. Lets the action in hand finish, raises the run number (dropping queued actions behind
+  it), and answers the agent's next call once with `"the person said more"` (cleared after that call or on `turn.end`)
+  so the agent reads the new message and can follow it cleanly.
+- **Tagged input, panic safety and unclear results:** every `CGEvent` Manut AI posts carries `EVENT_TAG`
+  (`kCGEventSourceUserData`), so Manut's own Escape or key events never trigger Stop or take over. If creating a key-up
+  event fails after key-down was sent, the key stays tracked for `release_held` and the error says the result is
+  unclear. AppKit monitor callbacks catch panics so nothing unwinds across FFI, and `MouseMove` fast-paths on a single
+  atomic `holds_pointer` check. Global `NSEvent` monitoring stays off by default (`MANUT_COMPUTER_GLOBAL_MONITOR=1`)
+  until owner check 19 verifies macOS does not prompt for Input Monitoring; the in-process local monitor runs safely
+  without TCC. An unclear action result is never repeated by itself and explicitly says the result is unclear.
+- **Tests:** `stop.rs` (`escape_twice_within_a_second_kills_only_while_busy_from_any_window`,
+  `manuts_own_escape_and_input_never_stop_or_pause_the_job`,
+  `take_over_scopes_to_worked_window_and_pointer_ownership`,
+  `stop_with_ten_waiting_actions_lets_none_run_in_1000_random_orders`,
+  `stop_is_felt_within_one_second_with_a_slow_desk_and_marks_in_flight_unclear`,
+  `stop_during_pre_desk_check_prevents_mutation_and_returns_under_one_second`,
+  `redirect_finishes_action_in_hand_answers_next_call_once_and_allows_follow_up`,
+  `queue_full_refuses_excess_waiting_actions`, `copied_code_opens_no_network_connection`),
+  `room.rs` (`a_yes_given_before_a_stop_cannot_be_spent_after_it`,
+  `after_take_over_first_call_must_be_a_look_and_other_apps_do_not_pause`, `manuts_own_escape_does_not_stop_the_job`,
+  `redirect_finishes_action_in_hand_and_answers_next_call_with_person_said_more`,
+  `unclear_action_result_is_never_repeated_and_says_unclear`,
+  `stop_is_felt_within_one_second_with_a_slow_fake_desk_in_room`),
+  `tap.rs` (`chat_stop_and_mid_turn_message_stop_and_redirect_the_room`),
+  `hub.rs` (`hub_routes_stop_takeover_redirect_and_job_status`),
+  `mac.rs` (`classifies_nsevent_types_and_monitor_masks_accurately`,
+  `resolves_window_under_pointer_when_nsevent_window_number_is_zero`,
+  `global_input_monitor_stays_off_until_explicitly_enabled`,
+  `mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure`),
+  `ComputerRunBar.test.tsx`, and `e2e/computer-run-bar.spec.ts`.
+
 ## Needs the owner
 
 - **The suggested keys.** ⌃⌥⌘M is the suggestion (no shortcut macOS answers on this Mac, and three modifiers keep it out

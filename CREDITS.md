@@ -388,3 +388,8 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+Item 407 (computer use stop, take over and redirect, `apps/desktop/src-tauri/src/computer/stop.rs`) adapts `KillSwitch`,
+`InputArbiter`, `EVENT_TAG` and unchanged-modifier-flag filtering from Freefall (MIT, `walidboulanouar/freefall` at
+`b619728`, `clients/core/src/safety.rs` and `app/Sources/FreefallCore/Safety.swift`), extended with target-window
+scoping, pointer-ownership gating, and per-room run numbers. Nothing from Freefall was installed, depended on or run.

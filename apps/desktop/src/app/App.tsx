@@ -26,6 +26,7 @@ import { CloseToasts } from "../sessions/CloseToasts";
 import { WindowNote } from "../windows/WindowNote";
 import { DaemonQuitCard } from "../sessions/term/DaemonCards";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
+import { ComputerRunBar } from "../computer/ComputerRunBar";
 import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
 import { LaneSwitcher } from "../code/LaneSwitcher";
@@ -265,6 +266,8 @@ export function App() {
       <DaemonQuitCard />
       {/* a press of the snapshot's key that read nothing says why, over whatever is showing (item 104) */}
       <SnapshotNotice />
+      {/* small bar shown while a computer use job runs: what it is doing and Stop (item 407) */}
+      <ComputerRunBar />
       {/* ⌘K and the menu's Search open it over whatever is showing */}
       <Palette />
       <LaneSwitcher />
