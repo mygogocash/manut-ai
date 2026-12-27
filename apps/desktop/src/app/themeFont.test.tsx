@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The interface font is applied app-wide through <html data-font> (item 99e): what useLookAttributes writes is what
-// theme/tokens.css reads, so a font chosen in Settings reaches every screen at once, and changing it back to the computer's own
-// is the same one attribute.
+// The interface font is applied app-wide through <html data-font> (item 99e, updated for New Look N2): what
+// useLookAttributes writes is what theme/tokens.css reads, so Manut is active by default and switching to the
+// computer's own font, Geist, or Source Serif reaches every screen at once through the same attribute.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
@@ -16,17 +16,19 @@ function Probe({ look }: { look: Look }) {
 }
 
 describe("the interface font on the document", () => {
-  it("is the computer's own at start, then follows the look the person chooses", async () => {
+  it("is Manut at start, then follows the look the person chooses", async () => {
     const root = createRoot(document.createElement("div"));
     const draw = (look: Look) => act(async () => root.render(<Probe look={look} />));
     await draw(DEFAULT_LOOK);
+    expect(document.documentElement.dataset.font).toBe("manut");
+    await draw({ ...DEFAULT_LOOK, font: "system" });
     expect(document.documentElement.dataset.font).toBe("system");
     await draw({ ...DEFAULT_LOOK, font: "geist" });
     expect(document.documentElement.dataset.font).toBe("geist");
     await draw({ ...DEFAULT_LOOK, font: "serif" });
     expect(document.documentElement.dataset.font).toBe("serif");
     await draw(DEFAULT_LOOK);
-    expect(document.documentElement.dataset.font).toBe("system");
+    expect(document.documentElement.dataset.font).toBe("manut");
     await act(async () => root.unmount());
   });
 });
