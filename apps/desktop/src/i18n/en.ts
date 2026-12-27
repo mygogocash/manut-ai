@@ -122,6 +122,7 @@ import { pal } from "./en/pal";
 import { panel } from "./en/panel";
 import { paste } from "./en/paste";
 import { pause } from "./en/pause";
+import { payout } from "./en/payout";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
 import { phone } from "./en/phone";
@@ -335,6 +336,7 @@ export const en = {
   ...panel,
   ...paste,
   ...pause,
+  ...payout,
   ...peer,
   ...people,
   ...phone,

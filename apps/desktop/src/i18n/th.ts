@@ -121,6 +121,7 @@ import { pal } from "./th/pal";
 import { panel } from "./th/panel";
 import { paste } from "./th/paste";
 import { pause } from "./th/pause";
+import { payout } from "./th/payout";
 import { peer } from "./th/peer";
 import { people } from "./th/people";
 import { phone } from "./th/phone";
@@ -334,6 +335,7 @@ export const th: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...payout,
   ...peer,
   ...people,
   ...phone,

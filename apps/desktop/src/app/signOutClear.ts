@@ -20,6 +20,7 @@ import { clearAnswers } from "./answers";
 import { announceDraftGen, raiseDraftGen } from "./draftScope";
 import { forgetDrafts } from "./drafts";
 import { forgetResumeDrafts } from "./resumeBoot";
+import { clearSellerPayoutSession } from "../sellerPayout/host";
 import { forgetStash } from "./stash";
 
 /** Clears what was half done on this computer, in this order:
@@ -58,6 +59,7 @@ export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): 
   resetHeld();
   forgetWaiting();
   forgetResumeDrafts();
+  clearSellerPayoutSession();
   announceDraftGen();
 }
 

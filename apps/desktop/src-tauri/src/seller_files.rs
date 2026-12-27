@@ -425,16 +425,16 @@ pub async fn seller_read_file(
     req: SellerReadFileRequest,
 ) -> Result<SellerReadOutcome, String> {
     crate::main_window_only(webview.label())?;
-    if req.role != "owner" {
-        return Err("owner_only".to_string());
-    }
+    let gate = crate::seller_payout_store::global_seller_role_gate();
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
     validate_workspace(&req.workspace).map_err(String::from)?;
     let flight_guard = DialogFlightGuard::acquire().map_err(String::from)?;
 
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = flight_guard;
-        read_seller_file_with_dialog(req, ReaderCaps::default(), || {
+        read_seller_file_gated_dialog(gate, req, ReaderCaps::default(), || {
             match app
                 .dialog()
                 .file()
@@ -453,7 +453,48 @@ pub async fn seller_read_file(
     .map_err(|_| "io_failed".to_string())?
 }
 
+/// Gate-checked core entrypoint that verifies owner access both BEFORE opening the picker and
+/// AGAIN AFTER the picker returns (closing mid-dialog sign-out or role-revocation races).
+pub fn read_seller_file_gated_dialog(
+    gate: &crate::seller_payout_store::SellerRoleGate,
+    req: SellerReadFileRequest,
+    caps: ReaderCaps,
+    pick: impl FnOnce() -> PickDialogOutcome,
+) -> Result<SellerReadOutcome, String> {
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    validate_workspace(&req.workspace).map_err(String::from)?;
+
+    let picked_path = match pick() {
+        PickDialogOutcome::Cancelled => return Ok(SellerReadOutcome::Cancelled),
+        PickDialogOutcome::NotAFile => {
+            return Ok(SellerReadOutcome::Refused {
+                reason: RefusalDetail::simple("not_a_file", None),
+            });
+        }
+        PickDialogOutcome::Picked(p) => p,
+    };
+
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    Ok(read_picked_path(&picked_path, &req, caps))
+}
+
+#[cfg(test)]
+pub fn read_seller_file_gated(
+    gate: &crate::seller_payout_store::SellerRoleGate,
+    req: SellerReadFileRequest,
+    caps: ReaderCaps,
+    pick: impl FnOnce() -> Option<PathBuf>,
+) -> Result<SellerReadOutcome, String> {
+    read_seller_file_gated_dialog(gate, req, caps, || match pick() {
+        Some(p) => PickDialogOutcome::Picked(p),
+        None => PickDialogOutcome::Cancelled,
+    })
+}
+
 /// Testable core entrypoint taking an injected dialog outcome closure and explicit caps.
+#[cfg(test)]
 pub fn read_seller_file_with_dialog(
     req: SellerReadFileRequest,
     caps: ReaderCaps,

@@ -95,6 +95,7 @@ import {
   revisePrivateDraft,
   type PromoDraftState,
 } from "./promoPublish";
+import { MoneyReceivedSection } from "../sellerPayout/MoneyReceivedSection";
 import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
@@ -141,6 +142,8 @@ export interface ArtifactsViewProps {
   onRetry: () => void;
   /** what the team made (item 237q), drawn above the links; absent where a surface has none */
   made?: ReactNode;
+  /** local money received per order (item 405, S3), drawn beside what the team made */
+  sellerPayout?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
   picking?: SkillPick | null;
   skills?: SkillsReview;
@@ -353,6 +356,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
           </p>
         )}
         {p.made}
+        {p.sellerPayout}
         {ready && p.links.length === 0 && (
           <Empty
             icon={<MenuIcon row="artifacts" />}
@@ -1478,6 +1482,7 @@ export function ArtifactsPage() {
             }}
           />
         }
+        sellerPayout={<MoneyReceivedSection />}
       />
     </>
   );

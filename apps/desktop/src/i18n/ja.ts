@@ -121,6 +121,7 @@ import { pal } from "./ja/pal";
 import { panel } from "./ja/panel";
 import { paste } from "./ja/paste";
 import { pause } from "./ja/pause";
+import { payout } from "./ja/payout";
 import { peer } from "./ja/peer";
 import { people } from "./ja/people";
 import { phone } from "./ja/phone";
@@ -334,6 +335,7 @@ export const ja: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...payout,
   ...peer,
   ...people,
   ...phone,

@@ -121,6 +121,7 @@ import { pal } from "./zh/pal";
 import { panel } from "./zh/panel";
 import { paste } from "./zh/paste";
 import { pause } from "./zh/pause";
+import { payout } from "./zh/payout";
 import { peer } from "./zh/peer";
 import { people } from "./zh/people";
 import { phone } from "./zh/phone";
@@ -334,6 +335,7 @@ export const zh: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...payout,
   ...peer,
   ...people,
   ...phone,
