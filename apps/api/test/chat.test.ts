@@ -1398,26 +1398,26 @@ describe("a text file the owner attached (item 238d)", () => {
     expect((await direct(byteShop.owner.headers, { text: "Thai fits", file: { name: "th.txt", text: "กข" } },
       { provider: byteModel.provider })).status).toBe(200);
 
-    // 3. Legacy ThreadRecord without `fileBytes` falls back conservatively (`files * MAX_FILE_CHARS * 3`).
+    // 3. Legacy ThreadRecord without `fileBytes` falls back conservatively (`files * MAX_FILE_CHARS * 4` = `MAX_TEXT_FILE_BYTES`).
     const legacyShop = await chattingShop("Legacy Studio");
     const legacyModel = quiet();
-    // 279 files * 20,000 * 3 = 16,740,000 bytes (37,216 bytes below 16 MiB).
+    // 209 files * 80,000 = 16,720,000 bytes (57,216 bytes below 16 MiB).
     const legacyThreads = [
-      ...Array.from({ length: 27 }, (_, i) => plantedThread(i + 1, { files: 10 })),
-      plantedThread(28, { files: 9 }),
+      ...Array.from({ length: 20 }, (_, i) => plantedThread(i + 1, { files: 10 })),
+      plantedThread(21, { files: 9 }),
     ];
     await plant(legacyShop.shop.tenant, () => legacyThreads);
-    // 12,406 Thai chars = 37,218 UTF-8 bytes > 37,216 remaining -> fail-closed 409 chat_files_full.
-    expect(await direct(legacyShop.owner.headers, { text: "Over legacy", file: { name: "big.txt", text: "ก".repeat(12_406) } },
+    // 14,305 astral code points = 57,220 UTF-8 bytes > 57,216 remaining -> fail-closed 409 chat_files_full.
+    expect(await direct(legacyShop.owner.headers, { text: "Over legacy", file: { name: "big.txt", text: ASTRAL.repeat(14_305) } },
       { provider: legacyModel.provider })).toMatchObject({
       status: 409,
       body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES },
     });
     expect(legacyModel.requests).toEqual([]);
     // Adding a tiny file to a legacy thread preserves the conservative base instead of resetting its estimate.
-    expect((await direct(legacyShop.owner.headers, { thread: legacyThreads[27]!.id, text: "Tiny", file: { name: "s.txt", text: "a" } },
+    expect((await direct(legacyShop.owner.headers, { thread: legacyThreads[20]!.id, text: "Tiny", file: { name: "s.txt", text: "a" } },
       { provider: legacyModel.provider })).status).toBe(200);
-    expect(await direct(legacyShop.owner.headers, { text: "Still over", file: { name: "big2.txt", text: "ก".repeat(12_406) } },
+    expect(await direct(legacyShop.owner.headers, { text: "Still over", file: { name: "big2.txt", text: ASTRAL.repeat(14_305) } },
       { provider: legacyModel.provider })).toMatchObject({ status: 409, body: { error: "chat_files_full" } });
 
     // 4. Concurrent race at commit: two sends both pass admit for the final slot, but only the first commits.

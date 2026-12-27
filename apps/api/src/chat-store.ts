@@ -460,11 +460,12 @@ type Answer = { status: number; body: unknown; headers?: Record<string, string> 
 type Target = { thread: ThreadRecord | null; companion: boolean; previous: ThreadRecord | null } | { refused: Answer };
 
 /// Stored UTF-8 bytes of kept text files in `thread`. A pre-existing thread that recorded `files > 0` without `fileBytes`
-/// falls back conservatively to 3 UTF-8 bytes per allowed character per file (fail closed, zero migration).
+/// falls back conservatively to the worst-case 4 UTF-8 bytes per allowed character per file (`MAX_TEXT_FILE_BYTES`, fail closed,
+/// zero migration).
 function threadFileBytes(thread: ThreadRecord): number {
   if (thread.fileBytes !== undefined) return thread.fileBytes;
   const count = thread.files ?? 0;
-  return count > 0 ? count * MAX_FILE_CHARS * 3 : 0;
+  return count > 0 ? count * MAX_TEXT_FILE_BYTES : 0;
 }
 
 /// Normalized target for binding a `JobPress` to the conversation it was read in: `COMPANION` for any companion segment, the
