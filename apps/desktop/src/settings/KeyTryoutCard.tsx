@@ -117,7 +117,7 @@ export function KeyTryoutCard({
             >
               {tryout.checks.map((c) => (
                 <li key={c.id} data-check={c.id} data-passed={String(c.passed)}>
-                  {c.passed ? "[OK] " : "[--] "}
+                  <span aria-hidden="true">{c.passed ? "✓ " : "× "}</span>
                   {CHECK_LABELS[c.id] ? t(CHECK_LABELS[c.id]) : c.id}
                 </li>
               ))}
