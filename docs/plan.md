@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| started `test/thai-work-jobs` | 410. Dependency-free test set of 20 everyday Thai office jobs under `tools/shop-tests/` (4 each across price questions, order checks, receipt-to-book rows, posts, and daily summaries), pure grading checks with integer-satang Thai/Arabic amount and BE/CE date parsing, companion good/bad answers, synthetic-data audit, and no-network proof (`docs/decisions/410-thai-work-jobs.md`). No model runner or API calls. Size M | | Opus |
 
 ## Queue for cloud routines
 
