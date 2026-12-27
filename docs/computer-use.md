@@ -456,6 +456,41 @@ The snapshot key (item 104), on the Mac app built from this branch:
 18. Turn the switch Off: ⌃⌥⌘M does nothing again in any app. Quit and reopen Manut AI with it On: the key works without
     opening Settings.
 
+## Risk words for controls, menus and keys (item 392)
+
+One shared list (`packages/step-risk/src/words.json`), read by `@manut/step-risk` and at compile time by the desktop
+shell (`apps/desktop/src-tauri/src/computer/risk.rs`, with Unicode 18.0 NFC in `computer/nfc.rs`), classifies a
+control's name into one of twelve risk classes (`pay`, `delete`, `run`, `install`, `send`, `publish`, `agree`,
+`overwrite`, `move`, `record`, `print`, `vague`), `plain`, or `unknown` across Thai, English, Japanese, Korean and
+Chinese. Both languages run the same shared table (`packages/step-risk/test/names.cases.json`, 331 names including 168
+Thai).
+
+- **Normalization.** Both implementations strip Unicode `Cf` format characters (`room.rs` `FORMAT`) first, apply
+  Unicode 18.0 NFC, fold Thai visual look-alikes (`ๅ` into `า` except after `ฤ`/`ฦ`, tone-before-vowel ordering such as
+  `ซ้ือ`, duplicate Thai combining marks such as `ส่่ง`), compose split Thai sara am (`\u{0E4D}` with optional Thai tone
+  mark then `\u{0E32}`) and doubled sara e (`เเ` into `แ`), convert Thai digits (`๐` to `๙`) to ASCII digits and curly
+  apostrophe (`’`) to `'`, and collapse whitespace.
+- **Matching.** Unspaced languages (`th`, `ja`, `ko`, `zh`) match inside the name longest word first (with a Thai
+  leading-vowel start check so `เปิดบัญชี` does not match `ปิดบัญชี`); English matches whole words case-insensitively
+  using ASCII word boundaries (so `Deleteรายการ` and `กดPay` still match). Phrases in `except` (such as `ขนส่ง`,
+  `ส่งออก` and `หัก ณ ที่จ่าย`) cancel only matches wholly inside their own span (checked via compacted spans in
+  O(log k)), so `ขนส่ง ลบ` stays `delete` and `ยืนยันรายการสั่งซื้อ` stays `pay`. When several risk words match, all
+  are kept and the strictest class in `order` leads (`pay`, `delete`, then the others, `vague` last).
+- **Fail-closed `plain`.** An empty name, a name longer than `MAX_NAME_CHARS` (16,384 scalar values) or a menu path
+  longer than `MAX_MENU_SEGMENTS` (32 segments) is `unknown` before normalization or scanning. Any unlisted script,
+  control character, unassigned code point, enclosing/stray combining mark or variation selector not directly following
+  an emoji base (when no risk word already matched) is `unknown`, never `plain`. State-toggling controls (`nonPlainRoles`: checkboxes, switches, ordinary radio
+  buttons, pop-ups, combo boxes, sliders, steppers) never classify as `plain` by word list, and arrow keys on those
+  controls return `unknown`. Menu paths return `plain` only when both the leaf item and every parent segment are plain
+  or listed in `plainMenuParents` (so `["Account", "Close"]` stays `unknown`). A named tab (`AXTab` or `AXTabButton`
+  subrole), menu-opening control (`AXMenuBarItem`, `AXMenuButton`), scroll bar (`AXScrollBar`), row (`AXRow`,
+  `AXTableRow`, `AXOutlineRow`) or disclosure triangle (`AXDisclosureTriangle`) with supported characters and no risk
+  word follows rule 4c (`plain`); any other action control is `plain` only when every word of its name is on the
+  `plain` list with no unlisted words, digits or currency signs.
+- **No ask changes.** The shell attaches the class as optional `risk` on `tool.computer` (`Shown` in `room.rs`) for
+  click, menu and key asks (`look`, `set` and `replace` omit it). The page's reader (`computerAsk.ts`) ignores unknown
+  fields, card wording stays unchanged, and every write still asks on its card once.
+
 ## Needs the owner
 
 - **The suggested keys.** ⌃⌥⌘M is the suggestion (no shortcut macOS answers on this Mac, and three modifiers keep it out

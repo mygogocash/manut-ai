@@ -36,6 +36,7 @@ use serde_json::{json, Value};
 
 use super::keys::{self, Chord, Keyboard};
 use super::places;
+use super::risk;
 
 /// A control on the Mac, as the desk holds it (an accessibility element there, a number in a test).
 pub type Handle = Arc<dyn Any + Send + Sync>;
@@ -617,6 +618,10 @@ pub struct Shown {
     /// A small picture of the control at the moment of the ask, a PNG in base64, when Screen capture is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// What kind of step the control, menu item or key stands for (item 392, `computer/risk.rs`), for click, menu and
+    /// key asks. Nothing runs without asking because of this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
 }
 
 impl Shown {
@@ -959,7 +964,7 @@ impl Room {
             return Ok(Decision::Free);
         }
         let app = self.target_app(args)?;
-        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None };
+        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None, risk: None };
         match tool {
             LOOK => {
                 let key = app_key(&app);
@@ -1009,7 +1014,12 @@ impl Room {
                 let place = self.desk.place(&handle).ok_or("Computer use cannot tell where that control is on the screen, so it does not ask about it. Look again.")?;
                 // the window it is in now, which must not show one of Manut AI's own windows or pages or a refused place
                 self.window_of(&app, &handle)?;
-                let mut s = Shown { window: Some(title), control: Some(control_name(&n)), ..shown(if tool == CLICK { "click" } else { "set" }) };
+                let mut s = Shown {
+                    window: Some(title),
+                    control: Some(control_name(&n)),
+                    risk: (tool == CLICK).then(|| risk::classify(&n.label, &n.role, &n.subrole).risk),
+                    ..shown(if tool == CLICK { "click" } else { "set" })
+                };
                 let mut held = None;
                 if tool == SET {
                     let t = args.get("value").and_then(Value::as_str).ok_or("Give the text to put in the field (`value`).")?;
@@ -1051,7 +1061,13 @@ impl Room {
                 if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
                 }
-                let s = Shown { window: Some(focus.window.title.clone()), control: focus.control.as_ref().map(|(n, _)| control_name(n)), keys: Some(chord.shown()), ..shown("key") };
+                let s = Shown {
+                    window: Some(focus.window.title.clone()),
+                    control: focus.control.as_ref().map(|(n, _)| control_name(n)),
+                    keys: Some(chord.shown()),
+                    risk: Some(risk::classify_key(&chord, focus.control.as_ref().map(|(n, _)| n))),
+                    ..shown("key")
+                };
                 Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code } })))
             }
             MENU => {
@@ -1072,7 +1088,7 @@ impl Room {
                     return Err("Computer use never chooses from the Apple menu, which reaches System Settings, logging out and shutting down.".into());
                 }
                 self.front_not_own(&app)?;
-                let s = Shown { menu: Some(path.clone()), ..shown("menu") };
+                let s = Shown { menu: Some(path.clone()), risk: Some(risk::classify_menu(&path).risk), ..shown("menu") };
                 Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path } })))
             }
             other => Err(format!("{other} is not a computer use tool.")),
@@ -1443,7 +1459,7 @@ mod tests {
         let (s, r) = room();
         let args = json!({"app": "textedit"});
         let a = card(&r, LOOK, &args);
-        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None });
+        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None, risk: None });
         assert_eq!(a.shown.title(), "Let the agent look at TextEdit in this chat?");
         // run before the person answered: refused, and the window was not read
         let before = r.run(LOOK, &args);
@@ -2431,5 +2447,49 @@ mod tests {
         assert!(r.run(LOOK, &look_w3).error);
         let list_text = r.run(LIST, &json!({})).text;
         assert!(list_text.contains("3. (not shown)"), "{list_text}");
+    }
+
+    /// Click, menu and key asks carry the shell's risk class on `tool.computer.risk` (item 392); look, set and replace
+    /// asks leave it absent, and every write still asks on its card as before.
+    #[test]
+    fn click_menu_and_key_asks_carry_risk_without_skipping_any_card() {
+        let (s, r) = room();
+        let look_ask = card(&r, LOOK, &json!({"app": "TextEdit"}));
+        assert_eq!(look_ask.shown.risk, None);
+        assert!(serde_json::to_value(&look_ask.shown).unwrap().get("risk").is_none());
+        r.answered(LOOK, &json!({"app": "TextEdit"}), &look_ask);
+        r.run(LOOK, &json!({"app": "TextEdit"}));
+
+        // Click on a Thai pay button, a plain button, and an unlisted button ("Save"): all still ask on a card.
+        s.change(TEXTEDIT, 0, 1, |x| x.label = "ชำระเงิน".into());
+        let pay_click = card(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+        assert_eq!(pay_click.shown.risk.as_deref(), Some("pay"));
+        assert_eq!(serde_json::to_value(&pay_click.shown).unwrap()["risk"], json!("pay"));
+
+        s.change(TEXTEDIT, 0, 1, |x| x.label = "เปิด".into());
+        let plain_click = card(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+        assert_eq!(plain_click.shown.risk.as_deref(), Some("plain"));
+
+        // Typing (set and replace) keeps risk absent.
+        let set_ask = card(&r, SET, &json!({"app": "TextEdit", "element_index": 6, "value": "Mint"}));
+        assert_eq!(set_ask.shown.risk, None);
+        let replace_ask = card(&r, SET, &json!({"app": "TextEdit", "element_index": 3, "value": "Hi"}));
+        assert_eq!(replace_ask.shown.risk, None);
+
+        // Menu asks carry risk across the menu path.
+        let print_menu = card(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Print…"]}));
+        assert_eq!(print_menu.shown.risk.as_deref(), Some("print"));
+        let open_menu = card(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Open"]}));
+        assert_eq!(open_menu.shown.risk.as_deref(), Some("plain"));
+        let save_menu = card(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Save…"]}));
+        assert_eq!(save_menu.shown.risk.as_deref(), Some("unknown"));
+
+        // Key asks carry risk from the chord and the focused control.
+        assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Escape"})).shown.risk.as_deref(), Some("plain"));
+        assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+P"})).shown.risk.as_deref(), Some("print"));
+        assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+Return"})).shown.risk.as_deref(), Some("send"));
+        s.change(TEXTEDIT, 0, 1, |x| x.label = "ลบข้อมูล".into());
+        s.focus_control(TEXTEDIT, 0, Some(1));
+        assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Return"})).shown.risk.as_deref(), Some("delete"));
     }
 }
