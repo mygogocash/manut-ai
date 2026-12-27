@@ -776,7 +776,7 @@ fn run_tryout_at_with_clock(
         let stored = keys.read(&conn.id)?.ok_or_else(|| "none".to_string())?;
         let unsealed = unseal_key(&conn.id, &conn.provider, stored)?;
         // Validate key prefix/shape locally before transmitting so legacy unsealed items cannot cross companies (S2).
-        catalog.checked_key(&conn.provider, &unsealed).map_err(String::from)?;
+        catalog.checked_key(&conn.provider, &unsealed).map_err(|_| "refused".to_string())?;
         Some(unsealed)
     };
 
