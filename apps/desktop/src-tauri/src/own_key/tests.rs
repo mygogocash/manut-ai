@@ -1424,16 +1424,16 @@ fn k4_save_box_enforces_s9_consent_refuses_bad_key_and_keeps_offline_as_untested
     let _ = h401.join();
     assert_eq!(refused, SaveBoxResult { kept: false, test: "bad_key".into(), untested: false });
     assert!(keys.raw_value("openrouter").is_none(), "a refused key must never be kept");
-    assert!(read_store(&home).unwrap().unwrap().connections.is_empty());
+    assert!(read_store(&home).unwrap().is_none_or(|f| f.connections.is_empty()));
 
-    // 3. Consent was persisted with date and exact words, and never contains any key.
+    // 3. Consent was persisted with date and exact words in ai-consents.json, and never contains any key.
     let saved_consents = consents_with(&home, cat, &keys).unwrap();
     assert_eq!(saved_consents.len(), 1);
     assert_eq!(saved_consents[0].provider, "openrouter");
     assert_eq!(saved_consents[0].words, "Words go to OpenRouter with data_collection: deny.");
     assert!(saved_consents[0].accepted_at.ends_with('Z'));
-    let raw_store = std::fs::read_to_string(store_path(&home)).unwrap();
-    assert!(!raw_store.contains("sk-or-v1-bad"));
+    let raw_consents = std::fs::read_to_string(store::consents_path(&home)).unwrap();
+    assert!(!raw_consents.contains("sk-or-v1-bad"));
 
     // 4. Offline (nothing listening on closed port): key IS kept and marked `untested: true` ("not tested yet").
     let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1797,6 +1797,327 @@ fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_co
     assert_eq!(blocked, Err(limits::ReserveDeny::RateBrake));
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn k3_neon_review_fixes_accounting_restart_validation_and_stop_paths() {
+    use limits::{ceil_satang, ledger_path, worst_case_millisatang, KeyMeter, SettleOutcome};
+    use provider_limits::{parse_deepseek_balance, parse_openrouter_key, ProviderLimitState};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k3-neon");
+    let now: u64 = 1_766_800_000_000;
+
+    // (b)#1 / (f)#1: Broken Anthropic stream whose message_start reports output_tokens: 1 must settle at worst-case hold.
+    let ant = cat.provider("anthropic").unwrap();
+    let ant_model = ant.default_model_spec().unwrap();
+    let lines = hello();
+    let ant_hold = worst_case_millisatang(ant_model, "sys", &lines, ant_model.max_output_tokens).unwrap();
+    let broken_ant_sse = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":21,\"output_tokens\":1}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"
+    );
+    let (url_ant, _) = serve_raw(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{broken_ant_sse}",
+        broken_ant_sse.len() + 500
+    ));
+    let meter_ant = KeyMeter::new();
+    let chats = Chats::new();
+    let ant_conn = make_conn("anthropic", "anthropic", false, LimitConfig { mode: store::LimitMode::Unlimited, ..Default::default() });
+    let (tx, rx) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter_ant, &ant_conn, None, &url_ant, Some(ANTHROPIC_KEY), "ant-broken", "sys", &lines, None, now,
+        move |o| { let _ = tx.send(o); }, None::<fn()>,
+    ).unwrap();
+    let _ = drain_outs(&rx);
+    let ant_snap = meter_ant.snapshot(&home, &ant_conn, false, false, now);
+    assert_eq!(
+        ant_snap.day_spent_satang,
+        ceil_satang(ant_hold),
+        "broken Anthropic stream with message_start output_tokens=1 must settle at worst-case hold"
+    );
+
+    // (b)#4 / (f)#4: Exact decimal USD conversion (0.29 -> 1015, 0.07 -> 245), negative limit/usage_daily -> Unread, DeepSeek CNY -> Unread.
+    match parse_openrouter_key(r#"{"data":{"limit":0.29,"limit_remaining":0.29,"usage_daily":0.07}}"#) {
+        ProviderLimitState::Known(info) => {
+            assert_eq!(info.limit_satang, Some(1_015));
+            assert_eq!(info.remaining_satang, Some(1_015));
+            assert_eq!(info.usage_daily_satang, Some(245));
+        }
+        other => panic!("expected Known exact decimals, got {other:?}"),
+    }
+    assert_eq!(parse_openrouter_key(r#"{"data":{"limit":-5,"limit_remaining":0,"usage_daily":0}}"#), ProviderLimitState::Unread);
+    assert_eq!(parse_openrouter_key(r#"{"data":{"limit":5,"limit_remaining":5,"usage_daily":-1}}"#), ProviderLimitState::Unread);
+    assert_eq!(
+        parse_deepseek_balance(r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"10.00"}]}"#),
+        ProviderLimitState::Unread,
+        "CNY-only available DeepSeek balance must read as Unread rather than claiming no spending cap"
+    );
+
+    // (b)#2 / (b)#3 / (b)#5: Provider-capped OpenRouter subtracts settled spend from remaining and returns non-cap_reached deny;
+    // OpenRouter free key with remaining=0 is blocked.
+    let home_or = temp_home("k3-neon-or");
+    let meter_or = KeyMeter::new();
+    let or_conn = make_conn("openrouter", "openrouter", false, LimitConfig::default());
+    let or_state = parse_openrouter_key(r#"{"data":{"limit":10.0,"limit_remaining":2.5,"usage_daily":7.5}}"#);
+    meter_or.record_provider_limit("openrouter", or_state, now);
+    let g1 = meter_or.reserve(&home_or, &or_conn, false, "c1", 5_000_000, now).unwrap();
+    let near = meter_or.settle(&home_or, &or_conn, false, g1.hold_id, SettleOutcome::Exact { input_tokens: 1, output_tokens: 1, millisatang: 5_000_000 }, now);
+    assert!(near, "35,000 limit with 3,750 left (89.3% used) must warn at 80%");
+    let deny = meter_or.reserve(&home_or, &or_conn, false, "c1", 5_000_000, now + 1_000).unwrap_err();
+    assert_eq!(deny.word(), "no_credit", "provider cap denial must not offer raising Manut cap");
+
+    let or_free = make_conn("or-free", "openrouter", true, LimitConfig::default());
+    let or_free_state = parse_openrouter_key(r#"{"data":{"limit":null,"free_model_daily_requests":{"limit":50,"used":50,"remaining":0}}}"#);
+    meter_or.record_provider_limit("or-free", or_free_state, now);
+    let deny_free = meter_or.reserve(&home_or, &or_free, false, "c-free", 0, now).unwrap_err();
+    assert_eq!(deny_free.word(), "no_credit", "exhausted free_model_daily_requests must block calls");
+
+    // (b)#6: Empty/mismatched Custom limit rejected; update_connection_limit edits kept connection.
+    let home_val = temp_home("k3-neon-val");
+    let keys = MemKeyStore::default();
+    save_connection_with(&home_val, cat, &keys, "openai", "openai", None, Some(false), None, Some(OPENAI_KEY)).unwrap();
+    assert_eq!(
+        set_limit_with(&home_val, cat, &keys, "openai", LimitConfig { mode: store::LimitMode::Custom, daily_satang: None, monthly_satang: None, daily_messages: None }),
+        Err("invalid_limit".to_string())
+    );
+    assert_eq!(
+        set_limit_with(&home_val, cat, &keys, "openai", LimitConfig { mode: store::LimitMode::Custom, daily_satang: None, monthly_satang: None, daily_messages: Some(10) }),
+        Err("invalid_limit".to_string())
+    );
+
+    // (b)#8: Untrimmed chat_key cannot bypass one-answer-at-a-time per chat.
+    let home_trim = temp_home("k3-neon-trim");
+    let meter_trim = KeyMeter::new();
+    let g_trim = meter_trim.reserve(&home_trim, &ant_conn, false, "buddy", 1_000, now).unwrap();
+    let (origin_trim, _htrim) = serve_once(200, "text/event-stream", "", "data: [DONE]\n\n".into());
+    let res_trim = chat_metered_at_with(
+        &home_trim, cat, &chats, &meter_trim, &ant_conn, None, &format!("{origin_trim}/v1/messages"), Some(ANTHROPIC_KEY), " buddy ", "sys", &lines, None, now + 1,
+        |_| {}, None::<fn()>,
+    );
+    assert_eq!(res_trim.unwrap_err(), "chat_busy");
+    meter_trim.settle(&home_trim, &ant_conn, false, g_trim.hold_id, SettleOutcome::ReleasedFailed, now + 2);
+
+    // (c)#1: Newer version ledger fails closed and is never overwritten.
+    let home_v2 = temp_home("k3-neon-v2");
+    std::fs::create_dir_all(home_v2.join(".manut")).unwrap();
+    let v2_body = r#"{"version":2,"connections":{}}"#;
+    std::fs::write(ledger_path(&home_v2), v2_body).unwrap();
+    let meter_v2 = KeyMeter::new();
+    assert!(meter_v2.reserve(&home_v2, &ant_conn, false, "c-v2", 1_000, now).is_err());
+    assert_eq!(std::fs::read_to_string(ledger_path(&home_v2)).unwrap(), v2_body, "v2 ledger must never be overwritten");
+
+    // (c)#2: Persisted in-flight hold survives restart/crash and settles at worst-case on fresh KeyMeter.
+    let home_crash = temp_home("k3-neon-crash");
+    {
+        let meter_before = KeyMeter::new();
+        let _unsettled = meter_before.reserve(&home_crash, &ant_conn, false, "c-crash", 250_000, now).unwrap();
+        // Drop without settling to simulate process crash / Cmd+Q.
+    }
+    let meter_after = KeyMeter::new();
+    let crash_snap = meter_after.snapshot(&home_crash, &ant_conn, false, false, now + 5_000);
+    assert_eq!(crash_snap.day_spent_satang, 250, "unsettled hold persisted before crash must settle at worst case on restart");
+
+    // (d)#2: 8,000-token brake clamps a catalog model declaring maxOutputTokens > 8000.
+    let mut big_cat_val: Value = serde_json::from_str(include_str!("../../../../../packages/model-catalog/src/catalog.json")).unwrap();
+    big_cat_val["providers"][0]["models"][0]["maxOutputTokens"] = json!(32_000);
+    let big_cat = Catalog::from_json(&big_cat_val.to_string()).unwrap();
+    let big_body: Value = serde_json::from_str(&chat_body_with(&big_cat, "openai", None, "sys", &lines, None).unwrap()).unwrap();
+    assert_eq!(big_body["max_completion_tokens"], json!(MAX_TOKENS));
+
+    // (c)#6 / (f)#4: on_no_credit runs AFTER Out::Error(NoCredit) is delivered to sink.
+    let home_nc = temp_home("k3-neon-nc");
+    let meter_nc = KeyMeter::new();
+    let saw_error_before_refresh = Arc::new(AtomicBool::new(false));
+    let saw_error = Arc::new(AtomicBool::new(false));
+    let saw_error_c = saw_error.clone();
+    let saw_before_c = saw_error_before_refresh.clone();
+    let (origin_402, h402) = serve_once(429, "application/json", "", r#"{"error":{"code":"project_spend_limit_exceeded"}}"#.into());
+    let (tx_nc, rx_nc) = mpsc::channel();
+    chat_metered_at_with(
+        &home_nc, cat, &chats, &meter_nc, &make_conn("openai", "openai", false, LimitConfig::default()), None,
+        &format!("{origin_402}/v1/chat/completions"), Some(OPENAI_KEY), "c-nc", "sys", &lines, None, now,
+        move |o| {
+            if o == Out::Error(Failure::NoCredit) {
+                saw_error_c.store(true, Ordering::SeqCst);
+            }
+            let _ = tx_nc.send(o);
+        },
+        Some(move || {
+            saw_before_c.store(saw_error.load(Ordering::SeqCst), Ordering::SeqCst);
+        }),
+    ).unwrap();
+    let _ = drain_outs(&rx_nc);
+    let _ = h402.join();
+    // Wait briefly for post-sink callback if spawned synchronously after sink.
+    assert!(saw_error_before_refresh.load(Ordering::SeqCst), "NoCredit must reach sink before on_no_credit runs");
+
+    for d in [home, home_or, home_val, home_trim, home_v2, home_crash, home_nc] {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn k4_neon_review_fixes_v1_compat_consent_enforcement_tier_limit_reset_cancel_and_s12() {
+    use limits::KeyMeter;
+    use serde::Deserialize;
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k4-neon");
+    let keys = MemKeyStore::default();
+    let meter = KeyMeter::new();
+    let now: u64 = 1_766_800_000_000;
+
+    // (b)#2: OpenRouter test endpoint uses /api/v1/key (authenticated), while OpenAI falls back to /v1/models.
+    assert_eq!(cat.endpoint_url("openrouter", "test", None).as_deref(), Some("https://openrouter.ai/api/v1/key"));
+    assert_eq!(cat.endpoint_url("openai", "test", None).as_deref(), Some("https://api.openai.com/v1/models"));
+
+    // (a)#5: Upgraded/saved cloud connection without S9 consent is refused by both test_with and chat_with.
+    save_connection_with(&home, cat, &keys, "openai", "openai", None, Some(false), None, Some(OPENAI_KEY)).unwrap();
+    assert_eq!(test_with(&home, cat, &keys, "openai"), Err("consent_required".into()));
+    assert_eq!(
+        chat_with(&home, cat, &keys, &Chats::new(), &Arc::new(KeyMeter::new()), "openai", "c1", "sys", &hello(), now, |_| {}),
+        Err("consent_required".into())
+    );
+
+    // (a)#5: has_consent enforces note_id match so updated provider privacy terms require re-consent.
+    store::record_consent(&home, cat, "openai", "old_terms_v0", "Old terms.").unwrap();
+    assert!(!store::has_consent(&home, cat, "openai").unwrap());
+    assert_eq!(test_with(&home, cat, &keys, "openai"), Err("consent_required".into()));
+    store::record_consent(&home, cat, "openai", &cat.provider("openai").unwrap().data_note.id, "Current terms.").unwrap();
+    assert!(store::has_consent(&home, cat, "openai").unwrap());
+
+    // (b)#1: Free Gemini with custom daily_messages replaced by Paid Gemini resets limit to FollowKey (never uncapped).
+    let (origin_ok1, h1) = serve_once(200, "application/json", "", r#"{"models":[]}"#.into());
+    let ok_free = save_box_at_with(
+        &home, cat, &keys, &meter, "gemini", GEMINI_KEY, true, Some("Words go to Google Gemini."), Some(&format!("{origin_ok1}/v1beta/models")),
+    ).unwrap();
+    let _ = h1.join();
+    assert!(ok_free.kept);
+    set_limit_with(
+        &home, cat, &keys, "gemini",
+        LimitConfig { mode: LimitMode::Custom, daily_satang: None, monthly_satang: None, daily_messages: Some(20) },
+    ).unwrap();
+    let (origin_ok2, h2) = serve_once(200, "application/json", "", r#"{"models":[]}"#.into());
+    save_box_at_with(
+        &home, cat, &keys, &meter, "gemini", GEMINI_KEY, false, None, Some(&format!("{origin_ok2}/v1beta/models")),
+    ).unwrap();
+    let _ = h2.join();
+    let paid_conn = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+    assert!(!paid_conn.free_tier);
+    assert_eq!(paid_conn.limit, LimitConfig::default(), "Free->Paid must reset message-only Custom limit to FollowKey");
+
+    // Reverse transition: Paid with custom daily_satang -> Free resets limit to FollowKey.
+    set_limit_with(
+        &home, cat, &keys, "gemini",
+        LimitConfig { mode: LimitMode::Custom, daily_satang: Some(1000), monthly_satang: None, daily_messages: None },
+    ).unwrap();
+    let (origin_ok3, h3) = serve_once(200, "application/json", "", r#"{"models":[]}"#.into());
+    save_box_at_with(
+        &home, cat, &keys, &meter, "gemini", GEMINI_KEY, true, None, Some(&format!("{origin_ok3}/v1beta/models")),
+    ).unwrap();
+    let _ = h3.join();
+    let free_again = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+    assert!(free_again.free_tier);
+    assert_eq!(free_again.limit, LimitConfig::default(), "Paid->Free must reset satang-only Custom limit to FollowKey");
+
+    // (c)#1: ai-connections.json written by K4 (even with consents + untested connection) parses under strict v1 schema.
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_port = dead.local_addr().unwrap().port();
+    drop(dead);
+    let off = save_box_at_with(
+        &home, cat, &keys, &meter, "gemini", GEMINI_KEY, true, None, Some(&format!("http://127.0.0.1:{dead_port}/v1beta/models")),
+    ).unwrap();
+    assert_eq!(off, SaveBoxResult { kept: true, test: "offline".into(), untested: true });
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct LegacyV1Conn {
+        #[allow(dead_code)] id: String,
+        #[allow(dead_code)] provider: String,
+        #[allow(dead_code)] label: String,
+        #[allow(dead_code)] free_tier: bool,
+        #[allow(dead_code)] added_at: String,
+        #[allow(dead_code)] limit: LimitConfig,
+        #[allow(dead_code)] tryout: Option<store::TryoutSummary>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct LegacyV1File {
+        version: u32,
+        connections: Vec<LegacyV1Conn>,
+    }
+    let raw_v1 = std::fs::read_to_string(store_path(&home)).unwrap();
+    let parsed_v1: LegacyV1File = serde_json::from_str(&raw_v1).expect("ai-connections.json must remain strictly v1-compatible");
+    assert_eq!(parsed_v1.version, 1);
+    assert!(!parsed_v1.connections.is_empty());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(store::consents_path(&home)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "ai-consents.json must be mode 0600");
+    }
+
+    // (c)#5: Successful live chat clears `untested` on an offline-saved connection.
+    let sse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2}}\n\n";
+    let (origin_chat, hchat) = serve_once(200, "text/event-stream", "", sse.into());
+    let gm_conn = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+    assert!(gm_conn.untested);
+    let (tx, rx) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &Chats::new(), &Arc::new(KeyMeter::new()), &gm_conn, None,
+        &format!("{origin_chat}/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"),
+        Some(GEMINI_KEY), "c-untested", "sys", &hello(), None, now,
+        move |o| { let _ = tx.send(o); }, None::<fn()>,
+    ).unwrap();
+    let outs = drain_outs(&rx);
+    let _ = hchat.join();
+    assert!(outs.contains(&Out::Done));
+    assert!(!find_connection(&home, cat, &keys, "gemini").unwrap().unwrap().untested, "live Out::Done must clear untested");
+
+    // (c)#2: Cancelling an in-flight save_box kills curl immediately and never persists the cancelled key.
+    let home_cancel = temp_home("k4-neon-cancel");
+    let keys_cancel = MemKeyStore::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_port = listener.local_addr().unwrap().port();
+    let (accepted_tx, accepted_rx) = mpsc::channel();
+    let slow_srv = std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let _ = accepted_tx.send(());
+            std::thread::sleep(Duration::from_secs(3));
+            drop(stream);
+        }
+    });
+    let home_bg = home_cancel.clone();
+    let handle = std::thread::spawn(move || {
+        let keys_bg = MemKeyStore::default();
+        save_box_at_with(
+            &home_bg, Catalog::builtin(), &keys_bg, &KeyMeter::new(), "anthropic", ANTHROPIC_KEY, false,
+            Some("Words go to Anthropic."), Some(&format!("http://127.0.0.1:{slow_port}/v1/models")),
+        )
+    });
+    accepted_rx.recv_timeout(Duration::from_secs(2)).expect("curl should connect to stand-in");
+    cancel_save_box(&home_cancel, "anthropic");
+    let cancel_res = handle.join().unwrap().unwrap();
+    assert_eq!(cancel_res, SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
+    assert!(find_connection(&home_cancel, cat, &keys_cancel, "anthropic").unwrap().is_none());
+    let _ = slow_srv.join();
+
+    // (d)#2 (S12): Serialized ConnectionView, CompanyConsent, ConnectionUsageView, SaveBoxResult never contain key bytes.
+    let views = connections_with(&home, cat, &keys).unwrap();
+    let consents = consents_with(&home, cat, &keys).unwrap();
+    let usage = usage_with(&home, cat, &keys, &meter, false, now).unwrap();
+    let blob = serde_json::to_string(&json!({ "views": views, "consents": consents, "usage": usage, "save": ok_free })).unwrap();
+    assert!(!blob.contains(GEMINI_KEY));
+    assert!(!blob.contains(OPENAI_KEY));
+    assert!(!blob.contains("AQ.Ab8RN6"));
+    assert!(!blob.contains("sk-proj-"));
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&home_cancel);
 }
 
 #[cfg(target_os = "macos")]

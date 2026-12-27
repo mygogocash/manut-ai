@@ -26,9 +26,9 @@ import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
-import { reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
+import { clearKeyLimitNotice, reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
 import { askFreeGeminiPii, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
-import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
+import { detectPersonalInfo, stripMessageForFreeTier, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
 import { threadKey } from "../threads/types";
 
 /** Maps Practice's internal `bot\0session` turn key to the UI chat/thread key (`bot` or `fold:bot:session`). */
@@ -65,8 +65,11 @@ export function providerModel(provider: Provider, catalog: Catalog = CATALOG): s
 }
 
 /** TODO(owner): default daily cap in whole satang (5,000 satang = 50 baht/day) when a paid key's provider limit
- *  cannot be read. Mirrors `DEFAULT_PAID_DAILY_CAP_SATANG` in `src-tauri/src/own_key/limits.rs`. */
+ *  cannot be read. Mirrors `DEFAULT_PAID_DAILY_CAP_SATANG` in `src-tauri/src/own_key/limits.rs` (also returned on
+ *  `ConnectionUsageView.defaultDailyCapSatang`). */
 export const DEFAULT_PAID_DAILY_CAP_SATANG = 5_000;
+export const MAX_CAP_SATANG = 1_000_000_000;
+export const MAX_DAILY_MESSAGES = 100_000;
 
 /** Looks up a provider's key-creation URL in `catalog`. */
 export function keyPageOf(provider: Provider, catalog: Catalog = CATALOG): string {
@@ -209,6 +212,7 @@ export interface ConnectionUsageView {
   effectiveDailyCapSatang: number | null;
   effectiveMonthlyCapSatang: number | null;
   effectiveDailyMessages: number | null;
+  defaultDailyCapSatang?: number;
   todayBumpSatang: number;
   nearLimit: boolean;
   atLimit: boolean;
@@ -254,6 +258,8 @@ export interface OwnKeyHost {
     freeTier?: boolean,
     consentWords?: string,
   ): Promise<SaveBoxResult>;
+  /** Cancels any in-flight `ownKeySaveBox` test for `provider`. */
+  ownKeyCancelSave?(provider: Provider): Promise<void>;
   /** Keeps `key` in the keychain; refused (`refused`) when it is not a key of that provider's shape. */
   ownKeySave(provider: Provider, key: string): Promise<void>;
   ownKeyClear(provider: Provider): Promise<void>;
@@ -341,12 +347,18 @@ export function parseChoice(raw: string | null, catalog: Catalog = CATALOG): AiC
 }
 
 /** The plain words for a key that could not answer or be tested. */
-export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "unavailable", provider: Provider, catalog: Catalog = CATALOG): string {
+export function failureSaid(
+  kind: KeyFailure | "none" | "refused" | "consent_required" | "locked" | "unavailable",
+  provider: Provider,
+  catalog: Catalog = CATALOG,
+): string {
   const name = providerName(provider, catalog);
   switch (kind) {
     case "bad_key":
     case "refused":
       return t("bai.err.badKey", { provider: name });
+    case "consent_required":
+      return t("bai.err.consentRequired", { provider: name });
     case "no_credit":
       return t("bai.err.noCredit", { provider: name });
     case "busy":
@@ -470,6 +482,8 @@ export class KeyBuddy implements BuddyMind {
 
   send(turn: BuddyTurn, out: BuddyOut): void {
     const provider = this.provider;
+    const noticeKey = uiChatKey(turn.key);
+    clearKeyLimitNotice(noticeKey);
     let said = "";
     const run = { id: Promise.resolve(0), out: out as BuddyOut | null };
     this.running.set(turn.key, run);
@@ -484,16 +498,27 @@ export class KeyBuddy implements BuddyMind {
       .then(async () => {
         const host = this.host();
         let prompt = turn.prompt;
-        const sentLines = linesFor(turn.before, turn.text);
-        // Free Gemini key guard (item 396): fail closed if connection metadata cannot be read, strip workspace memory
-        // and files, check cancellation before prompting, and scan every message line actually sent for PII.
-        if (provider === "gemini" && host.ownKeyConnections) {
+        let sentLines = linesFor(turn.before, turn.text);
+        // Free Gemini key guard (item 396): also check custom connection ids (`!findProvider(...)`) and fail closed
+        // when `ownKeyConnections` is absent or fails for Gemini / custom ids. Strip workspace memory, carried
+        // context and attached files from both `prompt` and `sentLines`, and scan both for personal info before send.
+        const mayBeGemini = provider === "gemini" || !findProvider(provider, this.catalog);
+        if (mayBeGemini) {
+          if (!host.ownKeyConnections) throw new Error("keychain");
           const conns = await host.ownKeyConnections();
           if (!run.out) return 0;
-          const active = conns.find((c) => c.provider === "gemini" && c.kept);
-          if (active?.freeTier) {
+          const active =
+            conns.find((c) => c.id === provider) ??
+            conns.find((c) => c.provider === provider && c.kept);
+          if (active?.provider === "gemini" && active.freeTier) {
             prompt = stripWorkspaceMemoryForFreeTier(prompt);
+            const strippedBefore = turn.before
+              .map((l) => ({ role: l.role, text: stripMessageForFreeTier(l.text) }))
+              .filter((l) => l.text.trim().length > 0);
+            const strippedText = stripMessageForFreeTier(turn.text);
+            sentLines = linesFor(strippedBefore, strippedText || turn.text);
             const seenKinds = new Set<ReturnType<typeof detectPersonalInfo>[number]>();
+            for (const k of detectPersonalInfo(prompt)) seenKinds.add(k);
             for (const line of sentLines) {
               for (const k of detectPersonalInfo(line.text)) seenKinds.add(k);
             }
@@ -518,7 +543,7 @@ export class KeyBuddy implements BuddyMind {
           (ev) => {
             if (!run.out) return;
             if (ev.event === "warning" && ev.kind === "near_limit") {
-              reportKeyLimitWarning(uiChatKey(turn.key), provider);
+              reportKeyLimitWarning(noticeKey, provider);
               return;
             }
             if (ev.event === "delta") {
@@ -548,7 +573,7 @@ export class KeyBuddy implements BuddyMind {
               });
             } else {
               if (ev.kind === "cap_reached" || ev.kind === "no_credit" || ev.kind === "rate_brake") {
-                reportKeyLimitStop(uiChatKey(turn.key), provider, ev.kind);
+                reportKeyLimitStop(noticeKey, provider, ev.kind);
               }
               finish((o) => {
                 // what came before the failure stays, and the reason follows it
@@ -567,23 +592,27 @@ export class KeyBuddy implements BuddyMind {
             ? "none"
             : word === "refused"
               ? "refused"
-              : word === "cap_reached"
-                ? "cap_reached"
-                : word === "prompt_too_long"
-                  ? "prompt_too_long"
-                  : word === "old_version"
-                    ? "old_version"
-                    : word === "rate_brake"
-                  ? "rate_brake"
-                  : word === "chat_busy"
-                    ? "chat_busy"
-                    : word === "unavailable"
-                      ? "unavailable"
-                      : classifyKeyStatusError(e) === "locked"
-                        ? "locked"
-                        : "failed";
-        if (kind === "cap_reached" || kind === "rate_brake") {
-          reportKeyLimitStop(uiChatKey(turn.key), provider, kind);
+              : word === "consent_required"
+                ? "consent_required"
+                : word === "cap_reached"
+                  ? "cap_reached"
+                  : word === "no_credit"
+                    ? "no_credit"
+                    : word === "prompt_too_long"
+                      ? "prompt_too_long"
+                      : word === "old_version"
+                        ? "old_version"
+                        : word === "rate_brake"
+                          ? "rate_brake"
+                          : word === "chat_busy"
+                            ? "chat_busy"
+                            : word === "unavailable"
+                              ? "unavailable"
+                              : classifyKeyStatusError(e) === "locked"
+                                ? "locked"
+                                : "failed";
+        if (kind === "cap_reached" || kind === "no_credit" || kind === "rate_brake") {
+          reportKeyLimitStop(noticeKey, provider, kind);
         }
         finish((o) => {
           o.say(failureSaid(kind, provider, this.catalog));
@@ -820,10 +849,10 @@ export class ChoosingBuddy implements BuddyMind {
     else if (choice.runtime === "hosted") next = "hosted";
     else if (choice.runtime === "agent") next = this.agent;
     else if (keyError) {
-      if (seq === this.picks) this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.connectionId ?? choice.provider);
       next = keyError;
     } else if (choice.runtime === "own") {
-      if (seq === this.picks) this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.connectionId ?? choice.provider);
       next = this.key;
     } else {
       const provider = keys[choice.provider] ? choice.provider : ids.find((p) => keys[p]);

@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import { openExternal } from "../../lib/openExternal";
 import { getHost } from "../../sessions/host";
 import {
+  aiChoice,
   DEFAULT_PAID_DAILY_CAP_SATANG,
   keysChanged,
   limitPageOf,
@@ -45,7 +46,9 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
       try {
         if (host.ownKeyConnections) {
           const all = await host.ownKeyConnections();
-          if (live) setOthers(all.filter((c) => c.kept && c.provider !== notice.provider));
+          const currentChoice = aiChoice(catalog);
+          const currentId = currentChoice.connectionId ?? notice.provider;
+          if (live) setOthers(all.filter((c) => c.kept && c.id !== currentId));
           return;
         }
         const st = await host.ownKeyStatus();

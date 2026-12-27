@@ -13,6 +13,9 @@ import { type Machines, machineOptions, projectChoices, roleLeftOut, startShown,
 import "./machines.css";
 import { t } from "../i18n";
 import { inTauri } from "../lib/tauri";
+import { detectPastedApiKey } from "../chat/keyBox/detectPastedKey";
+import { KeyPasteGuard } from "../chat/keyBox/KeyPasteGuard";
+import { getStore } from "../state/store";
 import { closeNewMachineThread, openMachineChat, useNewMachineThread } from "./chat";
 import { useMachines } from "./client";
 import { OperationNote } from "./MachineChat";
@@ -158,7 +161,19 @@ export function NewMachineThreadForm({ machines, initial, close }: { machines: M
         <Field label={t("machines.new.threadTitle")}>{(id) => <input id={id} className="input" maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} data-testid="machine-new-title" />}</Field>
         <Field label={t("machines.new.model")}>{(id) => <input id={id} className="input" maxLength={256} value={model} placeholder={t("machines.new.machineDefault")} onChange={(e) => setModel(e.target.value)} />}</Field>
         <Field label={t("machines.new.effort")}>{(id) => <input id={id} className="input" maxLength={256} value={effort} placeholder={t("machines.new.machineDefault")} onChange={(e) => setEffort(e.target.value)} />}</Field>
-        <Field label={t("machines.new.firstMessage")}>{(id) => <textarea id={id} className="input mcs-box" maxLength={32000} rows={3} value={message} onChange={(e) => setMessage(e.target.value)} data-testid="machine-new-message" />}</Field>
+        <Field label={t("machines.new.firstMessage")}>
+          {(id) => (
+            <MachineFirstMessageField
+              id={id}
+              value={message}
+              onChange={setMessage}
+              onOpenKeyBox={() => {
+                close();
+                getStore().actions.openSettings("ai");
+              }}
+            />
+          )}
+        </Field>
       </fieldset>
       {note && (
         <p className="mcs-note warn" role="alert" data-testid="machine-new-note">
@@ -175,6 +190,69 @@ export function NewMachineThreadForm({ machines, initial, close }: { machines: M
         </button>
       </div>
     </form>
+  );
+}
+
+function MachineFirstMessageField({
+  id,
+  value,
+  onChange,
+  onOpenKeyBox,
+}: {
+  id: string;
+  value: string;
+  onChange: (next: string) => void;
+  onOpenKeyBox: () => void;
+}) {
+  const [pastedGuard, setPastedGuard] = useState<{ masked: string; start: number; end: number } | null>(null);
+  const catchKey = (incoming: string, el: HTMLTextAreaElement): boolean => {
+    if (!incoming) return false;
+    const match = detectPastedApiKey(incoming);
+    if (!match.detected) return false;
+    const start = el.selectionStart ?? value.length;
+    const end = el.selectionEnd ?? start;
+    setPastedGuard({ masked: match.maskedText, start, end });
+    return true;
+  };
+  return (
+    <>
+      {pastedGuard !== null && (
+        <KeyPasteGuard
+          maskedText={pastedGuard.masked}
+          onOpenKeyBox={onOpenKeyBox}
+          onInsertHidden={(masked) => {
+            const s = Math.max(0, Math.min(pastedGuard.start, value.length));
+            const e = Math.max(s, Math.min(pastedGuard.end, value.length));
+            setPastedGuard(null);
+            onChange(`${value.slice(0, s)}${masked}${value.slice(e)}`);
+          }}
+          onDismiss={() => setPastedGuard(null)}
+        />
+      )}
+      <textarea
+        id={id}
+        className="input mcs-box"
+        maxLength={32000}
+        rows={3}
+        value={value}
+        onChange={(e) => {
+          setPastedGuard(null);
+          onChange(e.target.value);
+        }}
+        onPaste={(e) => {
+          const pasted = typeof e.clipboardData?.getData === "function" ? e.clipboardData.getData("text/plain") : "";
+          if (catchKey(pasted, e.currentTarget)) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const dropped = typeof e.dataTransfer?.getData === "function" ? e.dataTransfer.getData("text/plain") : "";
+          if (catchKey(dropped, e.currentTarget)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        data-testid="machine-new-message"
+      />
+    </>
   );
 }
 

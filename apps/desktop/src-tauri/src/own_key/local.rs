@@ -803,8 +803,8 @@ pub fn save_local_connection_at_with(
     }
     if cloud_backed {
         if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
-            record_consent(home, catalog, keys, provider_id, "ollama_cloud", words)?;
-        } else if !has_consent(home, catalog, keys, provider_id)? {
+            record_consent(home, catalog, provider_id, "ollama_cloud", words)?;
+        } else if !has_consent(home, catalog, provider_id)? {
             return Err("consent_required".into());
         }
     }

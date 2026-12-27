@@ -77,8 +77,8 @@ impl Wire for AnthropicMessages {
                 let cache_create = u.get("cache_creation_input_tokens").and_then(Value::as_u64).unwrap_or(0);
                 let cache_read = u.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0);
                 let input = base.saturating_add(cache_create).saturating_add(cache_read);
-                let output = u.get("output_tokens").and_then(Value::as_u64);
-                Some(Usage { input_tokens: Some(input), output_tokens: output })
+                // Real Anthropic SSE reports `output_tokens: 1` on `message_start`; only `message_delta` carries the final output count.
+                Some(Usage { input_tokens: Some(input), output_tokens: None })
             }
             Some("message_delta") => {
                 let u = v.get("usage")?;

@@ -43,7 +43,7 @@ describe("model-catalog shared cases", () => {
 
   it("builds compiled-in endpoints identically to the shared cases table", () => {
     for (const c of cases.endpoints) {
-      const got = endpointUrl(c.provider, c.what as "chat" | "models" | "limit");
+      const got = endpointUrl(c.provider, c.what as "chat" | "models" | "limit" | "test");
       expect(got, `${c.provider}/${c.what}`).toBe(c.url);
     }
   });

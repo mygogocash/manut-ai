@@ -772,4 +772,32 @@ describe("the stand-in shell", () => {
     expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "anthropic", reason: "rate_brake" });
     clearAllKeyLimitNotices();
   });
+
+  it("clears a stale stop card on a subsequent successful turn, maps thread keys, and handles pre-stream no_credit", async () => {
+    clearAllKeyLimitNotices();
+    const stopHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("no_credit");
+      },
+    };
+    const r1 = recorder();
+    new KeyBuddy(() => stopHost, "openai").send({ ...turn("hi"), key: "buddy\u0000t1" }, r1.out);
+    await r1.ended;
+    expect(r1.seen.said[0]).toContain("spending limit");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "stop", provider: "openai", reason: "no_credit" });
+
+    // A later successful turn clears the stale stop notice and allows an 80% warning to appear.
+    const okHost = shell([
+      { event: "delta", text: "ok" },
+      { event: "warning", kind: "near_limit" },
+      { event: "done" },
+    ]);
+    const r2 = recorder();
+    new KeyBuddy(() => okHost, "openai").send({ ...turn("again"), key: "buddy\u0000t1" }, r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("done");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "warn", provider: "openai" });
+    clearAllKeyLimitNotices();
+  });
 });

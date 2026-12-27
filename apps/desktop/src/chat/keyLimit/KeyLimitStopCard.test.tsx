@@ -155,4 +155,43 @@ describe("KeyLimitStopCard", () => {
     expect(aiChoice().provider).toBe("openai");
     expect(host.ownKeyBumpToday).not.toHaveBeenCalled();
   });
+
+  it("offers another kept connection of the same provider when connection ids differ", async () => {
+    const host = fakeHost({
+      ownKeyConnections: vi.fn().mockResolvedValue([
+        {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI personal",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          tryout: null,
+          kept: true,
+        },
+        {
+          id: "openai-work",
+          provider: "openai",
+          label: "OpenAI work",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          tryout: null,
+          kept: true,
+        },
+      ]),
+    });
+    reportKeyLimitStop("buddy", "openai", "cap_reached");
+    await act(async () => {
+      root.render(<KeyLimitStopCard chatKey="buddy" host={host} />);
+    });
+    await flush();
+
+    const alt = el.querySelector<HTMLButtonElement>('[data-testid="key-limit-switch-openai-work"]');
+    expect(alt).not.toBeNull();
+    await act(async () => {
+      alt?.click();
+    });
+    expect(aiChoice()).toEqual({ runtime: "own", provider: "openai", connectionId: "openai-work" });
+  });
 });

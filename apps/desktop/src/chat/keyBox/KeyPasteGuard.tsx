@@ -1,7 +1,7 @@
 // Inline alert shown when an API key is pasted into any chat box (S11, item 396).
-// Caught before sending or saving, with two choices: open the key box, or insert with the key hidden.
+// Caught before sending or saving, with two choices: open the key box, or send with the key hidden.
+// Pure component with zero owner-store imports so secondary windows (LaneView) can reuse it safely.
 import { t } from "../../i18n";
-import { getStore } from "../../state/store";
 import { requestKeyBoxFocus } from "./keyBoxFocus";
 
 export interface KeyPasteGuardProps {
@@ -16,8 +16,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
   const openBox = () => {
     onDismiss();
     requestKeyBoxFocus();
-    if (onOpenKeyBox) onOpenKeyBox();
-    else getStore().actions.openSettings("ai");
+    onOpenKeyBox?.();
   };
 
   return (
@@ -37,14 +36,16 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
     >
       <div>{t("bai.guard.pastedKey")}</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button
-          type="button"
-          className="st-btn"
-          onClick={openBox}
-          data-testid="paste-guard-open-box"
-        >
-          {t("bai.guard.openKeyBox")}
-        </button>
+        {onOpenKeyBox && (
+          <button
+            type="button"
+            className="st-btn"
+            onClick={openBox}
+            data-testid="paste-guard-open-box"
+          >
+            {t("bai.guard.openKeyBox")}
+          </button>
+        )}
         <button
           type="button"
           className="st-btn"
