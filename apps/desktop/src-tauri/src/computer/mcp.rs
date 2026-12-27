@@ -173,14 +173,14 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&answer("{not json", &mut none).unwrap()).unwrap()["error"]["code"], -32700);
     }
 
-    /// The six tools, the reads marked read-only and every write marked as needing a person; and no tool takes a list
+    /// The ten tools, the reads marked read-only and every write marked as needing a person; and no tool takes a list
     /// of actions, so one yes can never cover several.
     #[test]
     fn lists_six_tools_and_none_takes_a_batch() {
         let r = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &mut none);
         let tools = r["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_windows", "get_app_state", "click", "set_value", "press_key", "choose_menu_item"]);
+        assert_eq!(names, ["list_windows", "get_app_state", "wait_until", "click", "set_value", "type_text", "press_key", "choose_menu_item", "scroll", "click_at"]);
         for t in tools {
             let name = t["name"].as_str().unwrap();
             let write = room::WRITES.contains(&name);

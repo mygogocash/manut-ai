@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::capture::RgbaFrame;
 use super::keys::{char_codes, Chord, Keyboard, Layout};
 use super::room::{App, Desk, Focus, Handle, Node, Place, Win};
 use crate::lock::LockOrRecover;
@@ -144,6 +145,14 @@ pub struct Stand {
     calls: Mutex<Vec<String>>,
     /// Optional hook run inside `press` so tests can simulate a slow desk or an unclear failure.
     press_hook: Mutex<Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>>,
+    /// Optional frame producer for `(pid, window)` so tests can render custom RGBA bitmaps or moving windows.
+    frame_hook: Mutex<Option<Arc<dyn Fn(i32, usize) -> Option<RgbaFrame> + Send + Sync>>>,
+    /// Optional hook run inside `scroll` so tests can update scrolled tree/frames.
+    scroll_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>>,
+    /// Optional hook run inside `click_at` so tests can update state after a coordinate click.
+    click_at_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64) -> Result<(), String> + Send + Sync>>>,
+    /// When true, `place()` returns `frame: None` to test fail-closed picture masking when frames cannot be read.
+    hide_frames: AtomicBool,
 }
 
 impl Stand {
@@ -203,12 +212,50 @@ impl Stand {
             front: Mutex::new(Some(TEXTEDIT)),
             calls: Mutex::new(Vec::new()),
             press_hook: Mutex::new(None),
+            frame_hook: Mutex::new(None),
+            scroll_hook: Mutex::new(None),
+            click_at_hook: Mutex::new(None),
+            hide_frames: AtomicBool::new(false),
         }
     }
 
     /// Sets a hook invoked inside `press` (to test slow desks and unclear failures).
     pub fn on_press(&self, hook: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>) {
         *self.press_hook.lock_or_recover() = hook;
+    }
+
+    /// Sets a custom RGBA frame producer for `(pid, window)` (used by masking, settle, and outcome tests).
+    pub fn on_frame(&self, hook: Option<Arc<dyn Fn(i32, usize) -> Option<RgbaFrame> + Send + Sync>>) {
+        *self.frame_hook.lock_or_recover() = hook;
+    }
+
+    /// Sets a hook invoked inside `scroll`.
+    pub fn on_scroll(&self, hook: Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>) {
+        *self.scroll_hook.lock_or_recover() = hook;
+    }
+
+    /// Sets a hook invoked inside `click_at`.
+    pub fn on_click_at(&self, hook: Option<Arc<dyn Fn(i32, f64, f64) -> Result<(), String> + Send + Sync>>) {
+        *self.click_at_hook.lock_or_recover() = hook;
+    }
+
+    /// Makes `place()` report `frame: None` so tests verify fail-closed picture refusal when frames cannot be read.
+    pub fn set_hide_frames(&self, hide: bool) {
+        self.hide_frames.store(hide, Ordering::SeqCst);
+    }
+
+    /// Appends a control node to window `w` of app `pid` (e.g. simulating dynamic UI appearing for `wait_until`).
+    pub fn push_node(&self, pid: i32, window: usize, mut node: Facts) {
+        let mut nodes = self.nodes.lock_or_recover();
+        let list = nodes.get_mut(&(pid, window)).unwrap();
+        let idx = list.len();
+        if node.path.is_empty() && idx > 0 {
+            node.path = vec![idx - 1];
+        }
+        if node.frame == [0, 0, 80, 24] {
+            node.frame = [100, 100 + 30 * idx as i64, 80, 24];
+        }
+        list.push(node);
     }
 
     pub fn no_accessibility(mut self) -> Stand {
@@ -232,7 +279,7 @@ impl Stand {
 
     /// The actions alone: what changed something on the Mac.
     pub fn acts(&self) -> Vec<String> {
-        self.calls().into_iter().filter(|c| ["press", "set", "key", "menu"].iter().any(|v| c.starts_with(v))).collect()
+        self.calls().into_iter().filter(|c| ["press", "set", "type_text", "key", "menu", "scroll", "click_at"].iter().any(|v| c.starts_with(v))).collect()
     }
 
     pub fn change(&self, pid: i32, window: usize, i: usize, edit: impl FnOnce(&mut Facts)) {
@@ -355,6 +402,20 @@ impl Desk for Stand {
         self.note(format!("picture {pid} {window}"));
         Ok(b"\x89PNG stand-in".to_vec())
     }
+    fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
+        self.note(format!("capture {pid} {window}"));
+        if let Some(hook) = self.frame_hook.lock_or_recover().clone() {
+            return Ok(hook(pid, window));
+        }
+        let region = self
+            .nodes
+            .lock_or_recover()
+            .get(&(pid, window))
+            .and_then(|l| l.first())
+            .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
+            .unwrap_or([100.0, 80.0, 600.0, 400.0]);
+        Ok(Some(RgbaFrame::new_solid(region[2].max(1.0) as u32, region[3].max(1.0) as u32, region, [245, 245, 245, 255])))
+    }
     fn again(&self, handle: &Handle) -> Option<Node> {
         let (pid, w, i) = Stand::at(handle);
         self.node(pid, w, i)
@@ -363,7 +424,8 @@ impl Desk for Stand {
         let (pid, w, i) = Stand::at(handle);
         let nodes = self.nodes.lock_or_recover();
         let x = nodes.get(&(pid, w))?.get(i)?;
-        Some(Place { window: Some(window_number(pid, w)), path: x.path.clone(), frame: Some(x.frame) })
+        let frame = (!self.hide_frames.load(Ordering::SeqCst)).then_some(x.frame);
+        Some(Place { window: Some(window_number(pid, w)), path: x.path.clone(), frame })
     }
     fn window_of(&self, handle: &Handle) -> Option<Win> {
         let (pid, w, i) = Stand::at(handle);
@@ -419,5 +481,34 @@ impl Desk for Stand {
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String> {
         self.note(format!("menu {pid} {}", path.join(" › ")));
         Ok(())
+    }
+    fn scroll(&self, pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
+        self.note(format!("scroll {pid} {} {} {dx} {dy}", x.round() as i64, y.round() as i64));
+        let hook = self.scroll_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h(pid, x, y, dx, dy);
+        }
+        Ok(())
+    }
+    fn type_text(&self, handle: &Handle, pid: i32, text: &str) -> Result<(), String> {
+        let (p, w, i) = Stand::at(handle);
+        self.note(format!("type_text {pid} {w} {i} {text}"));
+        self.change(p, w, i, |x| {
+            let mut cur = x.value.clone().unwrap_or_default();
+            cur.push_str(text);
+            x.value = Some(cur);
+        });
+        Ok(())
+    }
+    fn click_at(&self, pid: i32, x: f64, y: f64) -> Result<(), String> {
+        self.note(format!("click_at {pid} {} {}", x.round() as i64, y.round() as i64));
+        let hook = self.click_at_hook.lock_or_recover().clone();
+        if let Some(h) = hook {
+            return h(pid, x, y);
+        }
+        Ok(())
+    }
+    fn fast_clock(&self) -> bool {
+        true
     }
 }

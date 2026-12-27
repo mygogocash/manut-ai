@@ -371,6 +371,25 @@ pub struct MutationGate {
 }
 
 impl MutationGate {
+    /// True once Stop or take over has woken the caller (used by pre-mutation settle loops to abort at once).
+    pub fn is_aborted(&self) -> bool {
+        if self.abandoned.load(Ordering::SeqCst) {
+            return true;
+        }
+        let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(st.phase, Phase::Stopped | Phase::Paused)
+    }
+
+    /// Message explaining why [`Self::is_aborted`] returned true.
+    pub fn abort_reason(&self) -> String {
+        let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
+        match st.phase {
+            Phase::Paused => PAUSED_MSG.into(),
+            Phase::Stopped => STOPPED_MSG.into(),
+            _ => STALE_RUN_MSG.into(),
+        }
+    }
+
     /// Compares the ticket's run number right before calling into the desk and marks the OS write as in flight under
     /// `ctrl.state`'s lock. If Stop or take over already woke the caller before this point, returns `Err` so the OS
     /// write never runs at all.
@@ -498,7 +517,6 @@ impl Control {
     }
 
     /// The window currently being worked by this room, if any.
-    #[cfg(any(target_os = "macos", test))]
     pub fn worked_target(&self) -> Option<WorkedTarget> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).worked
     }

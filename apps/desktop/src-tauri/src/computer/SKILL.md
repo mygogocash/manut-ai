@@ -18,9 +18,9 @@ files, git, HTTP, an existing CLI) whenever it can complete the task.
 
 - Looking at an app asks the person the first time in each chat ("Let the agent look at TextEdit in this chat?").
   After their yes you may look at that app again in this chat without asking.
-- Every action (`click`, `set_value`, `press_key`, `choose_menu_item`) shows the person a card that says exactly what
-  will happen and where, and runs only after their Allow once, once. One call is one action: there is no way to send
-  several under one yes, so do not try to combine them.
+- Every action (`click`, `click_at`, `set_value`, `type_text`, `press_key`, `scroll`, `choose_menu_item`) shows the
+  person a card that says exactly what will happen and where, and runs only after their Allow once, once. One call is
+  one action: there is no way to send several under one yes, so do not try to combine them.
 - If the person says no, the action did not happen. Do not ask for the same action again unless they ask you to.
 - Do not send messages, submit forms, buy, pay, delete, post or change settings unless the person asked for exactly
   that. If an app shows private things, read only what the task needs.
@@ -42,28 +42,48 @@ get_app_state {"app": "com.apple.TextEdit"}
   person let this chat look at.
 - `get_app_state` reads one window (the frontmost unless you pass `window`, its number from `list_windows`) as a tree
   of numbered elements: `[12] button “Save”`, `[3] text field “Name”: Mint`, `(disabled)` when it cannot be used.
-  Pass `"picture": true` to also get a picture of the window when the tree is not enough (needs Screen capture on).
-- Element numbers belong to the latest `get_app_state` of that app. They go stale after any change: a click, typing,
-  navigation, a new window or the app re-drawing. After every action, call `get_app_state` again before choosing the
-  next number. Never guess a number.
+  Always start with the tree alone. Pass `"picture": true` only when you need a picture because the tree is not enough
+  (needs Screen capture on). Every picture is captured one window at a time after waiting for the window to settle
+  (at most 2 seconds), and password fields plus card, bank account, national ID and phone numbers are painted over with
+  solid rectangles before the picture leaves the Mac (and masked in the tree). If element frames cannot be read, no
+  picture is sent.
+- `wait_until` polls an allowed app's window (read-only, up to 10 seconds, capped at 10000 ms) until an element
+  (`element`) or visible text (`text`, matched after sensitive masking) appears, then returns the fresh tree. Use it
+  instead of repeating `get_app_state` in a loop after opening a dialog or loading a view.
+- Element numbers belong to the latest `get_app_state` or `wait_until` of that app. They go stale after any change: a
+  click, typing, scrolling, navigation, a new window or the app re-drawing. After every action, read the outcome it
+  reports and call `get_app_state` before choosing the next number. Never guess a number.
 - A tree is cut at 400 elements; the last line says so.
 
 ## Actions
 
 ```text
 click {"app": "TextEdit", "element_index": 12}
+click_at {"app": "TextEdit", "x": 120, "y": 84}
 set_value {"app": "TextEdit", "element_index": 3, "value": "Mint Shop"}
+type_text {"app": "TextEdit", "element_index": 3, "text": " (updated)"}
 press_key {"app": "TextEdit", "key": "Return"}
 press_key {"app": "TextEdit", "key": "Cmd+S"}
+scroll {"app": "TextEdit", "direction": "down", "amount": 3}
+wait_until {"app": "TextEdit", "text": "Saved", "timeout_ms": 5000}
 choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
 ```
 
-- Prefer `set_value` for a text field and `click` for a button, check box or tab: they act on the element itself.
+- Prefer `set_value` or `type_text` for a text field and `click` for a button, check box or tab: they act on the
+  element itself.
+- `type_text` adds text to the end of what a field already holds; it never replaces existing text. If the field changed
+  between the person's yes and running, nothing is typed: look again and ask again. Never into a password field.
 - `set_value` puts the text in place of everything the field holds, and reads it back. For an empty field the
   person's card says "Type into"; for one that holds anything it says "Replace everything in" the field, with how many
-  characters it holds. To add to what a field holds, pass the whole new text. The result says whether the field now
-  holds exactly that text; if not, look before going on rather than typing again. If the field's text changed after
-  the person's yes, nothing is typed: look again and ask again.
+  characters it holds. To add to what a field holds, prefer `type_text`. The result says whether the field now holds
+  exactly that text; if not, look before going on rather than typing again. If the field's text changed after the
+  person's yes, nothing is typed: look again and ask again.
+- `scroll` scrolls the focused window (or a chosen `element_index`) in `direction` (`up`, `down`, `left`, `right`) by
+  `amount` (1 to 10 steps).
+- `click_at` clicks a point (`x`, `y`, window-relative points) ONLY for a control the accessibility tree does not hold
+  (such as a canvas or custom drawn control). Always prefer `click` by `element_index` whenever the control is in the
+  tree. `click_at` always asks and shows the person a picture of the spot before clicking. If the window is still
+  moving or animating, neither `click` nor `click_at` clicks it: wait for it to settle first.
 - `press_key` sends one key with its modifiers to the control that has the keyboard in the app's focused window, which
   the person's card names: Return, Tab, Escape, the arrows, Home, End, Page Up, Page Down, Delete, letters, digits and
   punctuation. If the keyboard moves to another window or control before the yes is used, nothing is sent; look again
@@ -74,8 +94,23 @@ choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
   button or menu item.
 - `choose_menu_item` takes the path of titles from the menu bar down, exactly as the menus show them. Never the Apple
   menu.
-- An action's result says what was done. If it says nothing was done (the control changed or went, a different window
-  came to the front, the app quit), look again and, if the task still needs it, ask again.
+- Every action looks again after running and reports what changed (new, gone or changed controls, toggle state, scroll
+  movement, focus move), or says explicitly that nothing visibly changed. If nothing changed or the result is unclear,
+  do not blindly repeat the same action: look again and decide what to tell the person.
+
+## Tree-only sample jobs
+
+The tree-only path (never passing `"picture": true`) covers standard desktop work:
+1. Read a TextEdit document and report its title and body.
+2. Fill an empty form field with `set_value` and submit via `click`.
+3. Append a note to an existing field with `type_text` without losing prior text.
+4. Toggle a settings checkbox with `click` and confirm the checked state changed.
+5. Open a file menu action with `choose_menu_item`.
+6. Save a document with `press_key` (`Cmd+S`).
+7. Scroll a long list with `scroll` and confirm new rows appeared.
+8. Trigger an async dialog with `click` and wait for confirmation text with `wait_until`.
+9. Fill a browser address bar (`set_value`) and navigate (`press_key` Return).
+10. Switch a tab (`click`) and verify the new panel controls appeared.
 
 ## Browsers
 

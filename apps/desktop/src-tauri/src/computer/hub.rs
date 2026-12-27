@@ -49,7 +49,9 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
@@ -1105,7 +1107,8 @@ mod tests {
         let r = mcp::over_socket(&socket, &a.token, "get_app_state", &args);
         assert_eq!(r["error"], false, "{r}");
         assert!(r["text"].as_str().unwrap().contains("[2] button “Save”"));
-        assert_eq!(r["image"], base64(b"\x89PNG stand-in"));
+        // The picture is a real PNG starting with the standard PNG signature (\x89PNG\r\n\x1a\n -> "iVBORw0KGgo").
+        assert!(r["image"].as_str().is_some_and(|img| img.starts_with("iVBORw0KGgo")), "{r}");
         let _ = std::fs::remove_dir_all(d);
     }
 

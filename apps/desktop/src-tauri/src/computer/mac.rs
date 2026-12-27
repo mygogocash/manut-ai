@@ -12,9 +12,8 @@
 //!
 //! Lifted from Orca (`native/computer-use-macos`, MIT): the lock check (`SessionLockProbe.swift`, the session
 //! dictionary's `CGSSessionScreenIsLocked`), the window's number through `_AXUIElementGetWindow` looked up at run time
-//! (`AccessibilityWindowIdentity.swift`), the picture through `CGWindowListCreateImage` with the window alone and its
-//! frame left out (`main.swift`, `captureImage`), and which windows count (`main.swift`, `candidate`: the normal
-//! level, at least 48 points each way, not see-through).
+//! (`AccessibilityWindowIdentity.swift`), single-window capture via ScreenCaptureKit (`capture.rs`), and which windows
+//! count (`main.swift`, `candidate`: the normal level, at least 48 points each way, not see-through).
 
 use std::ffi::{c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +28,7 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::CFURL;
 
+use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
 use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_DEPTH, MAX_NODES, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
@@ -36,7 +36,6 @@ use super::stop::{UserEventKind, EVENT_TAG};
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
 type AXError = i32;
-type CGImageRef = *const c_void;
 type CGEventRef = *const c_void;
 
 #[repr(C)]
@@ -82,16 +81,16 @@ extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
-    fn CGWindowListCreateImage(screen_bounds: CGRect, list_option: u32, window_id: u32, image_option: u32) -> CGImageRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
     fn CGEventCreateKeyboardEvent(source: *const c_void, virtual_key: u16, key_down: bool) -> CGEventRef;
     fn CGEventCreateMouseEvent(source: *const c_void, mouse_type: u32, pos: CGPoint, button: u32) -> CGEventRef;
+    fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, wheel2: i32, wheel3: i32) -> CGEventRef;
+    fn CGEventSetLocation(event: CGEventRef, location: CGPoint);
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
     fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
     fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGEventPostToPid(pid: i32, event: CGEventRef);
-    static CGRectNull: CGRect;
     static kCGWindowLayer: CFStringRef;
     static kCGWindowOwnerPID: CFStringRef;
     static kCGWindowOwnerName: CFStringRef;
@@ -246,26 +245,13 @@ fn read_symbolic_hot_keys() -> Vec<(u16, u32)> {
     out
 }
 
-#[link(name = "ImageIO", kind = "framework")]
-extern "C" {
-    fn CGImageDestinationCreateWithData(data: *mut c_void, kind: CFStringRef, count: usize, options: CFDictionaryRef) -> *const c_void;
-    fn CGImageDestinationAddImage(dest: *const c_void, image: CGImageRef, properties: CFDictionaryRef);
-    fn CGImageDestinationFinalize(dest: *const c_void) -> bool;
-}
-
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
-    fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
     fn CFRelease(cf: *const c_void);
 }
 
 /// `kCGWindowListOptionAll` (0) with `kCGWindowListExcludeDesktopElements` (1 << 4): every window, the desktop's aside.
 const LIST_ALL: u32 = 1 << 4;
-/// `kCGWindowListOptionIncludingWindow`: the one window named.
-const LIST_ONE: u32 = 1 << 3;
-/// `kCGWindowImageBoundsIgnoreFraming` with `kCGWindowImageNominalResolution`: the window without its shadow, one pixel
-/// a point, which keeps a picture small enough for the agent.
-const IMAGE_OPTIONS: u32 = 1 | (1 << 4);
 /// The largest picture sent.
 const PICTURE_BYTES: usize = 6 * 1024 * 1024;
 
@@ -595,40 +581,21 @@ fn get_window() -> Option<GetWindow> {
     (!sym.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, GetWindow>(sym) })
 }
 
-/// A PNG of `image`, through ImageIO.
-fn png(image: CGImageRef) -> Result<Vec<u8>, String> {
-    unsafe {
-        let data = CFDataCreateMutable(std::ptr::null(), 0);
-        if data.is_null() {
-            return Err("no memory for the picture".into());
-        }
-        let data = CFData::wrap_under_create_rule(data as *const _);
-        let kind = CFString::new("public.png");
-        let dest = CGImageDestinationCreateWithData(data.as_concrete_TypeRef() as *mut c_void, kind.as_concrete_TypeRef(), 1, std::ptr::null());
-        if dest.is_null() {
-            return Err("the picture could not be made".into());
-        }
-        CGImageDestinationAddImage(dest, image, std::ptr::null());
-        let done = CGImageDestinationFinalize(dest);
-        CFRelease(dest);
-        if !done {
-            return Err("the picture could not be made".into());
-        }
-        Ok(data.bytes().to_vec())
-    }
-}
-
 /// `kCGEventSourceUserData` (`CGEventTypes.h`): carries [`EVENT_TAG`] on every input event Manut AI posts itself.
 const EVENT_SOURCE_USER_DATA: u32 = 42;
 /// `kCGMouseEventWindowUnderMousePointer` and `kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent`
 /// (`CGEventTypes.h`): resolve the target window of global mouse/scroll events when `NSEvent.windowNumber` is 0.
 const MOUSE_EVENT_WINDOW_UNDER_POINTER: u32 = 91;
 const MOUSE_EVENT_WINDOW_UNDER_POINTER_CAN_HANDLE: u32 = 92;
-/// `kCGHIDEventTap` (`CGEventTypes.h`): used only when releasing stuck modifier keys or mouse buttons on Stop.
+/// `kCGHIDEventTap` (`CGEventTypes.h`): used for pointer input and releasing stuck keys or buttons on Stop.
 const HID_EVENT_TAP: u32 = 0;
-/// `kCGEventLeftMouseUp`, `kCGEventRightMouseUp`, `kCGEventOtherMouseUp` (`CGEventTypes.h`).
+/// `kCGScrollEventUnitLine` (`CGEventTypes.h`).
+const CG_SCROLL_UNIT_LINE: u32 = 1;
+/// `kCGEventLeftMouseDown`, `kCGEventLeftMouseUp`, `kCGEventRightMouseUp`, `kCGEventMouseMoved`, `kCGEventOtherMouseUp`.
+const CG_LEFT_MOUSE_DOWN: u32 = 1;
 const CG_LEFT_MOUSE_UP: u32 = 2;
 const CG_RIGHT_MOUSE_UP: u32 = 4;
+const CG_MOUSE_MOVED: u32 = 5;
 const CG_OTHER_MOUSE_UP: u32 = 26;
 /// Modifier virtual key codes (`HIToolbox/Events.h`): Command, Shift, Option, Control.
 const MODIFIER_KEY_CODES: [u16; 4] = [0x37, 0x38, 0x3A, 0x3B];
@@ -778,21 +745,24 @@ impl Desk for Mac {
         Ok(out)
     }
 
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
+    fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
         let win = Mac::window(pid, window)?;
         get_window().ok_or("this macOS does not say which window it is")?;
         let id = window_number(&win).ok_or("this window has no picture (it may be minimized)")?;
-        let image = unsafe { CGWindowListCreateImage(CGRectNull, LIST_ONE, id, IMAGE_OPTIONS) };
-        if image.is_null() {
-            return Err("macOS gave no picture of this window".into());
-        }
-        let out = png(image);
-        unsafe { CFRelease(image) };
-        let out = out?;
+        sck::capture_window_rgba(id, None).map(Some)
+    }
+
+    fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+        let out = sck::rgba_to_png_macos(frame)?;
         if out.len() > PICTURE_BYTES {
             return Err("the picture is too large to send".into());
         }
         Ok(out)
+    }
+
+    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
+        let frame = self.capture_rgba(pid, window)?.ok_or("macOS gave no picture of this window")?;
+        self.encode_png(&frame)
     }
 
     fn again(&self, handle: &Handle) -> Option<Node> {
@@ -826,14 +796,8 @@ impl Desk for Mac {
     fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String> {
         let id = place.window.ok_or("the window has no number")?;
         let [x, y, w, h] = place.frame.ok_or("the control has no frame")?;
-        let rect = CGRect { origin: CGPoint { x: x as f64, y: y as f64 }, size: CGSize { width: w as f64, height: h as f64 } };
-        let image = unsafe { CGWindowListCreateImage(rect, LIST_ONE, id, IMAGE_OPTIONS) };
-        if image.is_null() {
-            return Err("macOS gave no picture of the control".into());
-        }
-        let out = png(image);
-        unsafe { CFRelease(image) };
-        out
+        let frame = sck::capture_window_rgba(id, Some([x as f64, y as f64, w as f64, h as f64]))?;
+        sck::rgba_to_png_macos(&frame)
     }
 
     fn focus(&self, pid: i32) -> Option<Focus> {
@@ -878,6 +842,78 @@ impl Desk for Mac {
         let v = CFString::new(text);
         let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXValue").as_concrete_TypeRef(), v.as_CFTypeRef()) };
         if err == 0 { Ok(()) } else { Err(ax_error(err, "the typing")) }
+    }
+
+    fn type_text(&self, handle: &Handle, _pid: i32, text: &str) -> Result<(), String> {
+        let el = ax(handle).ok_or("not a control of this Mac")?;
+        // Never touch a password field, and never replace existing text: append to the field's current value.
+        if el.string("AXRole").as_deref() == Some(SECURE) || el.string("AXSubrole").as_deref() == Some(SECURE) {
+            return Err("Computer use never touches a password field.".into());
+        }
+        let existing = el.string("AXValue").ok_or("Computer use could not read the field's current text before appending.")?;
+        let combined = format!("{existing}{text}");
+        let v = CFString::new(&combined);
+        let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXValue").as_concrete_TypeRef(), v.as_CFTypeRef()) };
+        if err == 0 { Ok(()) } else { Err(ax_error(err, "appending text")) }
+    }
+
+    fn scroll(&self, _pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
+        let pos = CGPoint { x, y };
+        // Position the pointer at the target point with a tagged move event so the scroll lands inside the target pane.
+        let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
+        if !mv.is_null() {
+            unsafe {
+                CGEventSetIntegerValueField(mv, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                CGEventPost(HID_EVENT_TAP, mv);
+                CFRelease(mv);
+            }
+        }
+        // In CoreGraphics, positive wheel1 scrolls UP and negative wheel1 scrolls DOWN; negate our `dy`/`dx`.
+        let ev = unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), CG_SCROLL_UNIT_LINE, 2, -dy, -dx, 0) };
+        if ev.is_null() {
+            return Err("macOS could not make the scroll event".into());
+        }
+        unsafe {
+            CGEventSetLocation(ev, pos);
+            CGEventSetIntegerValueField(ev, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, ev);
+            CFRelease(ev);
+        }
+        Ok(())
+    }
+
+    fn click_at(&self, _pid: i32, x: f64, y: f64) -> Result<(), String> {
+        let pos = CGPoint { x, y };
+        let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
+        if !mv.is_null() {
+            unsafe {
+                CGEventSetIntegerValueField(mv, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                CGEventPost(HID_EVENT_TAP, mv);
+                CFRelease(mv);
+            }
+        }
+        let down = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_LEFT_MOUSE_DOWN, pos, 0) };
+        if down.is_null() {
+            return Err("macOS could not make the mouse click".into());
+        }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).buttons.push((0, pos));
+        unsafe {
+            CGEventSetIntegerValueField(down, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, down);
+            CFRelease(down);
+        }
+        let up = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_LEFT_MOUSE_UP, pos, 0) };
+        if up.is_null() {
+            // Keep button 0 tracked in `held.buttons` so Stop / release_held can release it.
+            return Err(format!("macOS could not release the mouse button, so it may still be held. {}", super::stop::UNCLEAR_GUIDANCE));
+        }
+        unsafe {
+            CGEventSetIntegerValueField(up, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, up);
+            CFRelease(up);
+        }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).buttons.retain(|(b, _)| *b != 0);
+        Ok(())
     }
 
     fn keyboard(&self) -> Result<Keyboard, String> {

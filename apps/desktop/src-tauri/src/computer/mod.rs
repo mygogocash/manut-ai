@@ -19,16 +19,23 @@
 //!
 //! Elsewhere than macOS there is no computer use: the commands say so and no chat is handed the tools.
 
+pub mod capture;
 pub mod hub;
 pub mod keys;
 pub mod mcp;
+pub mod outcome;
+pub mod privacy;
 pub mod room;
+pub mod settle;
 pub mod snap;
 pub mod stop;
 pub mod tap;
 
 #[cfg(test)]
 pub mod stand;
+
+#[cfg(test)]
+mod c6_tests;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -167,10 +174,23 @@ mod tests {
 
     /// Reading where things stand asks nothing: no function that prompts is named anywhere in computer use, and nothing
     /// asks macOS to grant anything (the two prompting calls, and Accessibility's prompt option). Only the person can
-    /// grant either permission, in System Settings.
+    /// grant either permission, in System Settings. ScreenCaptureKit (`SCShareableContent`) appears only inside
+    /// `capture.rs`, strictly gated behind `CGPreflightScreenCaptureAccess()`.
     #[test]
     fn reading_the_permissions_never_prompts() {
-        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs"), include_str!("stop.rs")];
+        let files = [
+            include_str!("mod.rs"),
+            include_str!("mac.rs"),
+            include_str!("room.rs"),
+            include_str!("hub.rs"),
+            include_str!("tap.rs"),
+            include_str!("mcp.rs"),
+            include_str!("snap.rs"),
+            include_str!("stop.rs"),
+            include_str!("privacy.rs"),
+            include_str!("settle.rs"),
+            include_str!("outcome.rs"),
+        ];
         for src in files {
             // the code, without the comments that name what is not here
             let code: String = src.split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
@@ -180,9 +200,19 @@ mod tests {
                 assert!(!code.contains(banned), "{banned}");
             }
         }
+        // `capture.rs` never names any prompting API or deprecated CGWindowListCreateImage; SCShareableContent is gated
+        // behind `screen_granted()` (`CGPreflightScreenCaptureAccess`).
+        let cap_code: String = include_str!("capture.rs").split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for banned in ["AXIsProcessTrustedWithOptions", "kAXTrustedCheckOptionPrompt", "CGRequestScreenCaptureAccess", "AXMakeProcessTrusted", "tccutil", "CGEventTapCreate", "CGRequestListenEventAccess", "CGWindowListCreateImage"] {
+            assert!(!cap_code.contains(banned), "capture.rs must not contain {banned}");
+        }
         let mac = include_str!("mac.rs");
-        assert!(mac.contains("fn AXIsProcessTrusted() -> u8"));
-        assert!(mac.contains("fn CGPreflightScreenCaptureAccess() -> bool"));
+        let mac_code: String = mac.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(mac_code.contains("fn AXIsProcessTrusted() -> u8"));
+        assert!(mac_code.contains("fn CGPreflightScreenCaptureAccess() -> bool"));
+        assert!(!mac_code.contains("CGWindowListCreateImage"), "deprecated CGWindowListCreateImage must be replaced by ScreenCaptureKit");
+        assert!(!mac_code.contains("SCShareableContent"), "SCShareableContent belongs solely in capture.rs behind screen_granted()");
+        assert!(cap_code.contains("screen_granted()"), "capture.rs must gate ScreenCaptureKit behind screen_granted()");
     }
 
     /// The signature is read from this very program: a test binary is never signed by a Developer ID, so it reads as

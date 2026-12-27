@@ -393,3 +393,19 @@ Item 407 (computer use stop, take over and redirect, `apps/desktop/src-tauri/src
 `InputArbiter`, `EVENT_TAG` and unchanged-modifier-flag filtering from Freefall (MIT, `walidboulanouar/freefall` at
 `b619728`, `clients/core/src/safety.rs` and `app/Sources/FreefallCore/Safety.swift`), extended with target-window
 scoping, pointer-ownership gating, and per-room run numbers. Nothing from Freefall was installed, depended on or run.
+
+Item 408 (computer use better eyes and hands, `apps/desktop/src-tauri/src/computer/capture.rs`, `privacy.rs`,
+`settle.rs` and `outcome.rs`) adapts:
+- Freefall (MIT, Copyright (c) 2026 Freefall contributors, `walidboulanouar/freefall` at `b619728`):
+  `app/Sources/FreefallClient/Capture.swift` (single-window ScreenCaptureKit capture),
+  `app/Sources/FreefallClient/FrameGate.swift` (in-flight capture gate),
+  `app/Sources/FreefallClient/SecureFieldMask.swift` (solid opaque painting over sensitive regions, fail-closed when
+  frames cannot be read), `clients/core/src/privacy.rs` (pattern-based sensitive field and digit redaction for cards,
+  bank accounts, national IDs and phone numbers) and `src/freefall/brain/settle.py` (wait-for-calm frame comparison
+  with caret-size filtering and a 2-second cap).
+- Opensky (MIT, Copyright (c) 2026 Saad Kamal and Opensky contributors, `saadkamal/opensky` at `6b91746`):
+  `app/controls/outcome.js` (after-action scroll verification by column matching and local click pixel comparison) and
+  `app/controls/guard.js` (post-action expected state verification for toggles and controls).
+
+Both MIT notices are in `apps/desktop/THIRD_PARTY_NOTICES.md`. Nothing from either repository was installed, depended
+on or run.

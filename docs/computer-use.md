@@ -457,6 +457,26 @@ Stop, take over and redirect (item 407), on the Mac app built from this branch:
     agent's next call hears "the person said more" so it reads the new message and can follow the new instruction, and
     confirm sending a message in a second unrelated chat does not redirect the first.
 
+Better eyes and hands (item 408), on the Mac app built from this branch:
+
+24. With Screen capture allowed, ask the agent for `get_app_state` with `"picture": true` on a TextEdit window: confirm
+    ScreenCaptureKit captures only that one window (no desktop wallpaper or overlapping windows) and produces a valid
+    PNG without prompting macOS.
+25. Open a TextEdit window or browser page containing a made-up 16-digit card number, a Thai 13-digit national ID, a
+    bank account number, a phone number and a password field, and ask the agent to look with `"picture": true`: confirm
+    every sensitive value is masked in the tree and painted over with an opaque dark rectangle (not blurred) in the
+    returned picture, leaving no digit readable.
+26. Open a window with a continuous animation or moving panel (for example a loading spinner or scrolling ticker) and
+    ask the agent to click a button in it: confirm it waits up to 2 seconds for the window to settle and refuses to
+    click while the window keeps moving.
+27. Try each new tool on TextEdit: `type_text` into a document holding existing text (confirms it appends without
+    replacing), `scroll` down a multi-page document (confirms the card asks and the outcome says the content scrolled),
+    `wait_until` waiting for text that appears a second later (confirms read-only polling returns the fresh tree), and
+    `click_at` on a spot inside the window (confirms the card asks and shows a masked picture of the spot with a
+    crosshair before clicking).
+28. Trigger a click on a no-op area or disabled/unchanged control and confirm the action's reply reports explicitly
+    that nothing visibly changed instead of repeating by itself.
+
 ## Stop, take over and redirect (item 407)
 
 Code: `apps/desktop/src-tauri/src/computer/stop.rs` (`KillSwitch`, `InputArbiter`, `Control`, `EVENT_TAG`, adapted from
@@ -515,6 +535,49 @@ Freefall's `clients/core/src/safety.rs` and `Safety.swift`, MIT, `walidboulanoua
   `mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure`),
   `ComputerRunBar.test.tsx`, and `e2e/computer-run-bar.spec.ts`.
 
+## Better eyes and hands (item 408)
+
+Code: `apps/desktop/src-tauri/src/computer/capture.rs` (ScreenCaptureKit single-window capture via `objc2` and
+`block2`, `FrameGate` and pure-Rust/ImageIO PNG encoding, adapted from Freefall's `Capture.swift` and `FrameGate.swift`,
+MIT, `walidboulanouar/freefall` at `b619728`), `privacy.rs` (card, bank account, national ID, phone and password masking
+in both the accessibility tree and solid opaque painted rectangles on pictures, fail-closed when frames cannot be read,
+adapted from Freefall's `SecureFieldMask.swift` and `privacy.rs`), `settle.rs` (wait-for-calm local frame comparison
+with 4-pixel caret filtering and a 2-second cap, adapted from Freefall's `settle.py`), and `outcome.rs` (after-action
+look-again summary, scroll column-matching and toggle verification, adapted from Opensky's `app/controls/outcome.js` and
+`app/controls/guard.js`, MIT, `saadkamal/opensky` at `6b91746`), wired into `room.rs`, `mac.rs`, `mcp.rs`, `hub.rs` and
+`stand.rs`.
+
+- **Single-window ScreenCaptureKit capture:** replaces deprecated `CGWindowListCreateImage` with `SCShareableContent`,
+  `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration` and `SCScreenshotManager` declared directly via
+  `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
+  ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
+- **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, payment card numbers (Luhn and
+  grouped), bank account numbers (IBAN, Thai formats and labeled accounts), national IDs (Thai 13-digit mod-11/grouped,
+  SSN and labeled IDs) and phone numbers in the tree text. Whenever a picture is produced (`get_app_state` with
+  `"picture": true`, or the ask card's preview for `click`, `click_at`, `set_value` or `type_text`), every password
+  field and sensitive text control's frame is painted over with a solid opaque dark rectangle (never blurred). If
+  element frames cannot be read for a window, no picture is sent (fail-closed).
+- **Wait for calm:** before returning a look or running `click` / `click_at`, `settle.rs` compares small local RGBA
+  captures of that window (never sent off the Mac) for up to 2 seconds until frames stay quiet for 300 ms (filtering
+  blinking carets up to 4 px) and the window bounds stop moving. A moving window is never clicked: `click` and `click_at`
+  refuse with a plain message instead of landing on a shifted target.
+- **Four new tools, one road:** `scroll`, `type_text` (appends to existing text, never replaces, refuses if the field
+  changed since the ask), `wait_until` (read-only poll on an allowed app for an element or masked text, capped at 10 s),
+  and `click_at` (only for controls not in the tree, always asks, and shows a masked picture of the spot with a reticle
+  on the card). Every new tool passes through `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`,
+  `own_window` and `Decision::Card(Ask)`), so existing and sibling app/window/risk rules cover all 10 tools from one
+  place without a second list.
+- **After-action outcome and tree-first pictures:** every write tool looks again after running (respecting Stop/TakeOver)
+  and appends a masked summary of what changed (added/removed/changed controls, toggle state, focus change, scroll
+  column comparison, or local click pixel diff), or explicitly reports "No visible change" without repeating itself.
+  `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+- **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
+  `unreadable_frames_refuse_to_send_any_picture`, `a_moving_window_is_never_clicked`,
+  `click_at_always_asks_shows_masked_spot_and_respects_all_refusals`, `type_text_adds_never_replaces_and_refuses_passwords`,
+  `scroll_asks_once_and_reports_scroll_outcome`, `wait_until_polls_allowed_app_without_oracle_leaking_masked_digits`,
+  `the_tree_only_road_finishes_the_ten_sample_jobs`), plus unit and no-network-grep tests in `capture.rs`, `privacy.rs`,
+  `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs` and `mod.rs`.
+
 ## Needs the owner
 
 - **The suggested keys.** ⌃⌥⌘M is the suggestion (no shortcut macOS answers on this Mac, and three modifiers keep it out
@@ -523,5 +586,5 @@ Freefall's `clients/core/src/safety.rs` and `Safety.swift`, MIT, `walidboulanoua
 - **A Developer ID signature** (item 63's Apple secrets), so both permissions survive updates.
 - **Which agents get it.** Only Claude Code chats (Buddy's and Kit's) have it: their asks are cards the shell sees.
   Codex and the ACP agents' chats, and terminal sessions, have no computer use yet.
-- **Picture engine.** `CGWindowListCreateImage` is deprecated in favour of ScreenCaptureKit, a Swift-first API; if a later
-  macOS stops answering it, pictures need a small Swift part.
+- **Real-Mac verification of ScreenCaptureKit and new tools.** Checks 24 to 28 above verify ScreenCaptureKit single-window
+  capture, live sensitive-field painting, wait-for-calm and the four new tools on a real macOS window.
