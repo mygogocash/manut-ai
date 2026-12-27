@@ -209,9 +209,7 @@ export function SideMenu({
         {r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
         <span className="nav-t">{words}</span>
         {r === "search" && shownKey && (
-          <span className="sb-nav-k" aria-hidden="true" data-testid="menu-search-key">
-            {shownKey.text}
-          </span>
+          <span className="sb-nav-k" aria-hidden="true" data-key={shownKey.text} data-testid="menu-search-key" />
         )}
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">

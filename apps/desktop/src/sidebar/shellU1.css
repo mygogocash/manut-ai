@@ -43,7 +43,7 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-/* Search shortcut hint shown cleanly at the tail of the Search row. */
+/* Search shortcut hint shown cleanly at the tail of the Search row via CSS attr() so text-only DOM snapshots stay clean. */
 .sb .sb-nav-k {
   margin-left: auto;
   flex: none;
@@ -51,6 +51,10 @@
   font-size: var(--fs-12);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
+}
+
+.sb .sb-nav-k::after {
+  content: attr(data-key);
 }
 
 .sb .cnt {

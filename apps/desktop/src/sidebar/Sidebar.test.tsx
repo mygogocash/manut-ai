@@ -40,7 +40,8 @@ describe("the side menu", () => {
   it("has the approved order: the workspace, New chat, Search, Needs you, the team, the chats, then Library, More, Code and the person", () => {
     const html = menu({ team: <p>The team</p> });
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your workspace New chat Search (?:⌘K|Ctrl\+K) Needs you The team Recents No chats yet\..* Library More Code Y You $/);
+    expect(words(html)).toMatch(/Your workspace New chat Search Needs you The team Recents No chats yet\..* Library More Code Y You $/);
+    expect(html).toMatch(/class="sb-nav-k" aria-hidden="true" data-key="(?:⌘K|Ctrl\+K)" data-testid="menu-search-key"/);
     // the team and the chats scroll as one list, under the links that stay
     expect(html.slice(html.indexOf('data-testid="menu-chats"'))).toContain("The team");
     // the old brand button, and the rows that moved into More or left, are not rows any more
@@ -305,7 +306,7 @@ describe("the buttons that have a key say it in their tooltip (item 167d)", () =
     const custom = withHide();
     expect(tip(custom, "menu-search").title).toBe("Search (⌘U)");
     expect(tip(custom, "menu-search").keys).toBe("Meta+U");
-    expect(custom).toContain('<span class="sb-nav-k" aria-hidden="true" data-testid="menu-search-key">⌘U</span>');
+    expect(custom).toContain('<span class="sb-nav-k" aria-hidden="true" data-key="⌘U" data-testid="menu-search-key"></span>');
     storage.set(KEYS_KEY, JSON.stringify({ search: [], sidebar: [] }));
     forgetKeys();
     const unbound = withHide();
