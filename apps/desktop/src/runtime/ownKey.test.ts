@@ -479,7 +479,7 @@ describe("the spend by team member", () => {
       [one, one],
       overLimit,
     ]) {
-      expect(decodeByMember(bad), JSON.stringify(bad).slice(0, 80)).toBe("unknown");
+      expect(decodeByMember(bad), String(JSON.stringify(bad)).slice(0, 80)).toBe("unknown");
     }
   });
 });
