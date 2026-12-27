@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use store::{
     find_connection, has_consent, list_consents, list_views, load_or_upgrade, record_consent, remove_connection,
@@ -667,17 +667,81 @@ pub(crate) fn settle(
     }
 }
 
-/// Per-(home, provider) generation and active test child map so cancelling Settings, removing a key, or starting a
+/// Per-save cancellation token and child-process handle so closing Settings, removing a key, or starting a newer save
+/// stops validation before `curl` spawns, or kills `curl` immediately if cancellation races with child registration.
+struct ActiveSaveTest {
+    cancelled: AtomicBool,
+    child: Mutex<Option<Child>>,
+}
+
+impl ActiveSaveTest {
+    fn new() -> Self {
+        Self { cancelled: AtomicBool::new(false), child: Mutex::new(None) }
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+/// Stores `child` into `active` unless cancellation already arrived, in which case `child` is killed and reaped
+/// immediately and `false` is returned.
+fn register_child_or_kill(active: &ActiveSaveTest, mut child: Child) -> bool {
+    {
+        let mut guard = active.child.lock().unwrap_or_else(|e| e.into_inner());
+        if active.is_cancelled() {
+            drop(guard);
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        *guard = Some(child);
+    }
+    if active.is_cancelled() {
+        if let Some(mut c) = active.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        return false;
+    }
+    true
+}
+
+/// RAII guard that unregisters this save operation's cancellation handle on exit if it is still current.
+struct SaveTestRegistration {
+    map_key: (PathBuf, String),
+    active: Arc<ActiveSaveTest>,
+}
+
+impl Drop for SaveTestRegistration {
+    fn drop(&mut self) {
+        let mut kids = test_children_map().lock().unwrap_or_else(|e| e.into_inner());
+        if kids.get(&self.map_key).is_some_and(|cur| Arc::ptr_eq(cur, &self.active)) {
+            kids.remove(&self.map_key);
+        }
+    }
+}
+
+/// Per-(home, provider) generation and active test handle map so cancelling Settings, removing a key, or starting a
 /// newer save immediately stops an in-flight test curl and prevents a stale result from persisting (item 396).
 static SAVE_APPLY_LOCK: Mutex<()> = Mutex::new(());
 static SAVE_GEN: OnceLock<Mutex<HashMap<(PathBuf, String), u64>>> = OnceLock::new();
-static TEST_CHILDREN: OnceLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<Child>>>>>> = OnceLock::new();
+static TEST_CHILDREN: OnceLock<Mutex<HashMap<(PathBuf, String), Arc<ActiveSaveTest>>>> = OnceLock::new();
 
 fn save_gen_map() -> &'static Mutex<HashMap<(PathBuf, String), u64>> {
     SAVE_GEN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn test_children_map() -> &'static Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<Child>>>>> {
+fn test_children_map() -> &'static Mutex<HashMap<(PathBuf, String), Arc<ActiveSaveTest>>> {
     TEST_CHILDREN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -689,16 +753,12 @@ fn bump_save_gen_locked(home: &Path, provider: &str) -> u64 {
         *entry += 1;
         *entry
     };
-    let old_slot = {
+    let old_active = {
         let mut kids = test_children_map().lock().unwrap_or_else(|e| e.into_inner());
         kids.remove(&key)
     };
-    if let Some(slot) = old_slot {
-        if let Ok(mut guard) = slot.lock() {
-            if let Some(child) = guard.as_mut() {
-                let _ = child.kill();
-            }
-        }
+    if let Some(active) = old_active {
+        active.cancel();
     }
     next
 }
@@ -730,8 +790,11 @@ fn test_at_with_slot(
     provider_id: &str,
     url: &str,
     key: Option<&str>,
-    slot: Option<Arc<Mutex<Option<Child>>>>,
+    active: Option<Arc<ActiveSaveTest>>,
 ) -> &'static str {
+    if active.as_ref().is_some_and(|a| a.is_cancelled()) {
+        return "cancelled";
+    }
     let Some(provider) = catalog.provider(provider_id) else {
         return Failure::BadKey.word();
     };
@@ -741,6 +804,9 @@ fn test_at_with_slot(
             return Failure::BadKey.word();
         }
     }
+    if active.as_ref().is_some_and(|a| a.is_cancelled()) {
+        return "cancelled";
+    }
     let config = curl_config_for(provider, url, key, None);
     let mut child = match spawn_curl(url, &config) {
         Ok(c) => c,
@@ -748,9 +814,9 @@ fn test_at_with_slot(
     };
     drop(config);
     let stdout = child.stdout.take();
-    if let Some(ref s) = slot {
-        if let Ok(mut guard) = s.lock() {
-            *guard = Some(child);
+    if let Some(ref act) = active {
+        if !register_child_or_kill(act, child) {
+            return "cancelled";
         }
     } else {
         let mut status = None;
@@ -787,8 +853,11 @@ fn test_at_with_slot(
             }
         }
     }
-    let child_opt = slot.as_ref().and_then(|s| s.lock().ok().and_then(|mut g| g.take()));
+    let child_opt = active.as_ref().and_then(|a| a.child.lock().ok().and_then(|mut g| g.take()));
     let code = child_opt.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+    if active.as_ref().is_some_and(|a| a.is_cancelled()) {
+        return "cancelled";
+    }
     match status {
         Some(200) => "ok",
         Some(0) | None if code.is_some_and(offline_exit) => Failure::Offline.word(),
@@ -951,43 +1020,48 @@ pub fn save_box_at_with(
     if spec.auth.kind != "none" && catalog.checked_key(provider_id, key).is_err() {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     }
-    if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
-        record_consent(home, catalog, provider_id, &spec.data_note.id, words)?;
-    } else if !has_consent(home, catalog, provider_id)? {
-        return Err("consent_required".into());
-    }
-
-    let url = match test_url_override {
-        Some(u) => u.to_owned(),
-        None => catalog.endpoint_url(provider_id, "test", None).ok_or_else(|| "provider".to_string())?,
-    };
-    let slot = Arc::new(Mutex::new(None));
+    // Register the per-save cancellation token BEFORE consent I/O and network validation so a Settings close or
+    // newer save stops this operation before `curl` spawns (or kills `curl` immediately on child registration).
+    let active = Arc::new(ActiveSaveTest::new());
+    let map_key = (home.to_path_buf(), provider_id.to_owned());
     let my_gen = {
         let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let g = bump_save_gen_locked(home, provider_id);
         test_children_map()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((home.to_path_buf(), provider_id.to_owned()), slot.clone());
+            .insert(map_key.clone(), active.clone());
         g
+    };
+    let registration = SaveTestRegistration { map_key, active: active.clone() };
+
+    if active.is_cancelled() {
+        return Ok(SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
+    }
+    if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
+        record_consent(home, catalog, provider_id, &spec.data_note.id, words)?;
+    } else if !has_consent(home, catalog, provider_id)? {
+        return Err("consent_required".into());
+    }
+    if active.is_cancelled() {
+        return Ok(SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
+    }
+
+    let url = match test_url_override {
+        Some(u) => u.to_owned(),
+        None => catalog.endpoint_url(provider_id, "test", None).ok_or_else(|| "provider".to_string())?,
     };
     let test_result = test_at_with_slot(
         catalog,
         provider_id,
         &url,
         if spec.auth.kind == "none" { None } else { Some(key) },
-        Some(slot.clone()),
+        Some(active.clone()),
     );
-    {
-        let mut kids = test_children_map().lock().unwrap_or_else(|e| e.into_inner());
-        let map_key = (home.to_path_buf(), provider_id.to_owned());
-        if kids.get(&map_key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
-            kids.remove(&map_key);
-        }
-    }
+    drop(registration);
 
     let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if current_save_gen(home, provider_id) != my_gen {
+    if active.is_cancelled() || current_save_gen(home, provider_id) != my_gen || test_result == "cancelled" {
         return Ok(SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
     }
     match test_result {
@@ -1270,3 +1344,151 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod save_cancel_tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn test_catalog() -> Catalog {
+        let raw = r#"{
+          "version": 1,
+          "checkedAt": "2026-12-27",
+          "providers": [
+            {
+              "id": "testco",
+              "name": "TestCo",
+              "wire": "openai_chat",
+              "host": "api.example.test",
+              "local": false,
+              "paths": { "chat": "/v1/chat/completions", "models": "/v1/models", "test": "/v1/models" },
+              "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": {} },
+              "keyPrefixes": [{ "prefix": "tkey-", "certain": true }],
+              "refusedPrefixes": [],
+              "keyChars": "alnum_dash_underscore",
+              "keyHintPrefix": "tkey-",
+              "keyPage": "https://example.test/keys",
+              "limitPage": "https://example.test/limits",
+              "limitReader": "none",
+              "dataNote": {
+                "id": "testco_default",
+                "sourceUrl": "https://example.test/privacy",
+                "checkedAt": "2026-12-27",
+                "summary": "TestCo test note."
+              },
+              "requestOptions": { "tokenLimitField": "max_completion_tokens", "storeFalse": true, "includeUsage": true, "extraBody": {} },
+              "stopCodes": { "sourceUrl": "https://example.test/errors", "checkedAt": "2026-12-27", "noCreditHttp": [402], "noCreditMatches": [], "declinedMatches": [], "temporary402Matches": [] },
+              "defaultModel": "test-model-1",
+              "models": [
+                {
+                  "id": "test-model-1",
+                  "name": "Test Model 1",
+                  "level": "recommended",
+                  "inputMicrosUsd": 1000000,
+                  "outputMicrosUsd": 2000000,
+                  "maxOutputTokens": 8000,
+                  "contextTokens": 32000,
+                  "sourceUrl": "https://example.test/models",
+                  "checkedAt": "2026-12-27"
+                }
+              ]
+            }
+          ]
+        }"#;
+        Catalog::from_json(raw).expect("valid test catalog")
+    }
+
+    #[test]
+    fn pre_cancelled_save_token_never_spawns_curl() {
+        let cat = test_catalog();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+
+        let active = Arc::new(ActiveSaveTest::new());
+        active.cancel();
+
+        let url = format!("http://127.0.0.1:{}/v1/models", addr.port());
+        let res = test_at_with_slot(&cat, "testco", &url, Some("tkey-demo000000000000000000"), Some(active));
+        assert_eq!(res, "cancelled");
+        assert!(
+            matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "pre-cancelled save token must not spawn curl or connect"
+        );
+    }
+
+    #[test]
+    fn post_spawn_child_registration_kills_child_if_cancelled_concurrently() {
+        let active = ActiveSaveTest::new();
+        active.cancel();
+        let child = Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        assert!(!register_child_or_kill(&active, child), "cancelled token must kill and reject newly spawned child");
+        assert!(active.child.lock().unwrap().is_none(), "cancelled token must leave no live child handle");
+    }
+
+    #[test]
+    fn cancel_save_box_kills_hanging_test_curl_and_persists_nothing() {
+        let cat = test_catalog();
+        let home = std::env::temp_dir().join(format!(
+            "manut-save-cancel-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let srv = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let _ = tx.send(());
+                let _ = done_rx.recv_timeout(Duration::from_secs(5));
+                drop(stream);
+            }
+        });
+
+        struct EmptyKeys;
+        impl KeyStore for EmptyKeys {
+            fn kept(&self, _account: &str) -> Result<bool, String> {
+                Ok(false)
+            }
+            fn read(&self, _account: &str) -> Result<Option<Zeroizing<String>>, String> {
+                Ok(None)
+            }
+            fn write(&self, _account: &str, _value: &str) -> Result<(), String> {
+                panic!("cancelled save must never write to keychain");
+            }
+            fn clear(&self, _account: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let home_clone = home.clone();
+        let url = format!("http://127.0.0.1:{port}/v1/models");
+        let worker = std::thread::spawn(move || {
+            let meter = KeyMeter::new();
+            save_box_at_with(
+                &home_clone,
+                &cat,
+                &EmptyKeys,
+                &meter,
+                "testco",
+                "tkey-demo000000000000000000",
+                false,
+                Some("Agreed to TestCo note."),
+                Some(&url),
+            )
+        });
+
+        rx.recv_timeout(Duration::from_secs(5)).expect("curl connected to hanging stand-in");
+        cancel_save_box(&home, "testco");
+        let res = worker.join().expect("worker joined").expect("save_box result");
+        let _ = done_tx.send(());
+        let _ = srv.join();
+        let _ = std::fs::remove_dir_all(&home);
+
+        assert_eq!(res, SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
+    }
+}
