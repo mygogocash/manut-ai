@@ -71,7 +71,7 @@ async function stubConnectedHosted(page: Page, hosted: HostedFixture) {
         id: "ch-writer-1111aaaa",
         name: "Writer",
         role: "Notes",
-        look: { colour: "sage", accessory: "none" },
+        look: { colour: "mint", accessory: "none" },
         soul: { persona: "Clear", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
         skills: [],
         connectors: [],

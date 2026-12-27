@@ -67,15 +67,19 @@ describe("the free allowance in Settings", () => {
         { name: "pim", display_name: "Pimmy", is_default: false, description: "", status: "online", running: false, model: "", provider: "" },
       ],
     });
-    await saveCharacter("shop-m", {
-      id: "ch-writer-1a2b3c4d",
-      name: "Writer",
-      role: "Notes",
-      look: { colour: "sage", accessory: "none" },
-      soul: { persona: "Clear", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
-      skills: [],
-      connectors: [],
-    });
+    expect(
+      (
+        await saveCharacter("shop-m", {
+          id: "ch-writer-1a2b3c4d",
+          name: "Writer",
+          role: "Notes",
+          look: { colour: "mint", accessory: "none" },
+          soul: { persona: "Clear", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
+          skills: [],
+          connectors: [],
+        })
+      ).ok,
+    ).toBe(true);
 
     await draw(async () => ({
       on: true,

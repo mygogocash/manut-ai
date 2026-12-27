@@ -68,7 +68,7 @@ async function seedCharacters(tenant: string, ids: readonly string[]) {
           id,
           name: `Member ${id.slice(3, 8)}`,
           role: "Helper",
-          look: { colour: "sage", accessory: "none" },
+          look: { colour: "mint", accessory: "none" },
           soul: { persona: "Clear", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
           skills: [],
           connectors: [],

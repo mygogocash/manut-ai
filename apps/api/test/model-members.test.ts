@@ -111,7 +111,7 @@ async function seedCharacter(tenant: string, id: string, name = "Writer") {
             id,
             name,
             role: "Drafts notes",
-            look: { colour: "sage", accessory: "none" },
+            look: { colour: "mint", accessory: "none" },
             soul: { persona: "Helpful", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
             skills: [],
             connectors: [],
