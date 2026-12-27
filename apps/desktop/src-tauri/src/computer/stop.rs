@@ -41,9 +41,11 @@ pub const STOPPED_MSG: &str = "Computer use was stopped by the person. Nothing m
 pub const STOPPED_UNCLEAR_MSG: &str = "Computer use was stopped by the person while the action was already in flight, so whether it took effect is unclear. Never repeat the action by itself; wait for the person and call `get_app_state` to check before acting again.";
 
 /// What the agent hears when the person took over before the OS write started.
+#[cfg(any(target_os = "macos", test))]
 pub const PAUSED_MSG: &str = "Computer use paused because the person took over the window. Call `get_app_state` to look again before proposing any action.";
 
 /// What the agent hears when the person took over while an OS write was already in flight.
+#[cfg(any(target_os = "macos", test))]
 pub const PAUSED_UNCLEAR_MSG: &str = "Computer use paused because the person took over the window while the action was already in flight, so whether it took effect is unclear. Never repeat the action by itself; call `get_app_state` to look again before proposing any action.";
 
 /// What the agent hears when it tries an action after a pause without looking first.
@@ -248,12 +250,29 @@ impl InputArbiter {
 /// Which app and window a room is working on right now, and whether it currently holds the real OS pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkedTarget {
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub pid: i32,
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub window: Option<u32>,
     /// True only while Manut holds the real pointer directly (background AX and postToPid actions leave this false).
+    #[cfg(any(target_os = "macos", test))]
     pub holds_pointer: bool,
+}
+
+impl WorkedTarget {
+    pub fn background(pid: i32, window: Option<u32>) -> Self {
+        Self {
+            pid,
+            window,
+            #[cfg(any(target_os = "macos", test))]
+            holds_pointer: false,
+        }
+    }
+
+    fn clear_pointer(&mut self) {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.holds_pointer = false;
+        }
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -287,6 +306,7 @@ pub struct ComputerJob {
 enum Phase {
     Idle,
     Running,
+    #[cfg(any(target_os = "macos", test))]
     Paused,
     Stopped,
     Redirected,
@@ -378,6 +398,7 @@ impl MutationGate {
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
         if self.abandoned.load(Ordering::SeqCst) {
             return Err(match st.phase {
+                #[cfg(any(target_os = "macos", test))]
                 Phase::Paused => PAUSED_MSG.into(),
                 _ => STOPPED_MSG.into(),
             });
@@ -386,6 +407,7 @@ impl MutationGate {
         // abort before the OS write starts.
         match st.phase {
             Phase::Stopped => return Err(STOPPED_MSG.into()),
+            #[cfg(any(target_os = "macos", test))]
             Phase::Paused => return Err(PAUSED_MSG.into()),
             Phase::Redirected => {
                 // Only reject if run moved past redirect or another stop happened; otherwise let the action in hand finish.
@@ -478,6 +500,7 @@ impl Control {
             });
         }
         match st.phase {
+            #[cfg(any(target_os = "macos", test))]
             Phase::Paused => Some(ComputerJob { state: "paused", doing: String::new(), app: st.app.clone(), run, seq: run }),
             Phase::Stopped => Some(ComputerJob { state: "stopped", doing: String::new(), app: None, run, seq: run }),
             Phase::Redirected => Some(ComputerJob { state: "redirected", doing: String::new(), app: None, run, seq: run }),
@@ -498,7 +521,6 @@ impl Control {
     }
 
     /// The window currently being worked by this room, if any.
-    #[cfg(any(target_os = "macos", test))]
     pub fn worked_target(&self) -> Option<WorkedTarget> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).worked
     }
@@ -523,6 +545,7 @@ impl Control {
         if cur != expected_run {
             return Some(match st.phase {
                 Phase::Stopped => STOPPED_MSG.into(),
+                #[cfg(any(target_os = "macos", test))]
                 Phase::Paused => PAUSED_MSG.into(),
                 Phase::Redirected => REDIRECTED_MSG.into(),
                 Phase::Idle | Phase::Running => STALE_RUN_MSG.into(),
@@ -531,6 +554,7 @@ impl Control {
         match st.phase {
             Phase::Stopped => Some(STOPPED_MSG.into()),
             Phase::Redirected => Some(REDIRECTED_MSG.into()),
+            #[cfg(any(target_os = "macos", test))]
             Phase::Paused => Some(PAUSED_MSG.into()),
             Phase::Idle | Phase::Running => {
                 if st.needs_look {
@@ -593,7 +617,11 @@ impl Control {
         if let Some(msg) = self.take_redirect_notice_locked(&mut st) {
             return Err(msg);
         }
-        if st.phase == Phase::Paused || st.needs_look {
+        if st.needs_look {
+            return Err(NEEDS_LOOK_MSG.into());
+        }
+        #[cfg(any(target_os = "macos", test))]
+        if st.phase == Phase::Paused {
             return Err(NEEDS_LOOK_MSG.into());
         }
         Ok(self.run.load(Ordering::SeqCst))
@@ -607,6 +635,7 @@ impl Control {
                 return Err(match st.phase {
                     Phase::Stopped => STOPPED_MSG.into(),
                     Phase::Redirected => REDIRECTED_MSG.into(),
+                    #[cfg(any(target_os = "macos", test))]
                     Phase::Paused => PAUSED_MSG.into(),
                     Phase::Idle | Phase::Running => STALE_RUN_MSG.into(),
                 });
@@ -634,6 +663,7 @@ impl Control {
             st.active_reads = st.active_reads.saturating_sub(1);
             if ok && self.run.load(Ordering::SeqCst) == run {
                 st.needs_look = false;
+                #[cfg(any(target_os = "macos", test))]
                 if st.phase == Phase::Paused {
                     st.phase = Phase::Idle;
                 }
@@ -654,7 +684,7 @@ impl Control {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.active_action = false;
             if let Some(w) = st.worked.as_mut() {
-                w.holds_pointer = false;
+                w.clear_pointer();
             }
             st.doing = None;
             if st.phase == Phase::Running {
@@ -812,6 +842,7 @@ impl Control {
                     let in_flight = mutating.load(Ordering::SeqCst);
                     break Err(if in_flight { STOPPED_UNCLEAR_MSG } else { STOPPED_MSG }.into());
                 }
+                #[cfg(any(target_os = "macos", test))]
                 if st.phase == Phase::Paused {
                     abandoned.store(true, Ordering::SeqCst);
                     st.abandoned = st.abandoned.saturating_add(1);
@@ -822,7 +853,7 @@ impl Control {
             };
             st.active_action = false;
             if let Some(w) = st.worked.as_mut() {
-                w.holds_pointer = false;
+                w.clear_pointer();
             }
             st.doing = None;
             if st.phase == Phase::Running {

@@ -1184,7 +1184,7 @@ impl Room {
             }
             st.looks.insert(app.pid, Look { title, nodes });
         }
-        guard.finish(true, Some(WorkedTarget { pid: app.pid, window: win_num, holds_pointer: false }));
+        guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
         Ok(reply)
     }
 
@@ -1202,7 +1202,7 @@ impl Room {
                     None => format!("Clicking {} in {}", role_words(&role), app.name),
                     Some(_) => format!("Typing in {}", app.name),
                 };
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: place.window, holds_pointer: false })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
                 let desk = self.desk.clone();
                 // Re-check every bound inside the cancellable worker so even a slow AX re-check wakes within 1s on Stop.
                 let text = self
@@ -1255,7 +1255,7 @@ impl Room {
             Target::Key { pid, aim, chord, code } => {
                 let app = self.still_app(pid)?;
                 let doing = format!("Pressing {} in {}", chord.shown(), app.name);
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: aim.window, holds_pointer: false })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, aim.window))?;
                 let desk = self.desk.clone();
                 let text = self
                     .control
@@ -1290,7 +1290,7 @@ impl Room {
                 let app = self.still_app(pid)?;
                 let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
                 let win = self.control.worked_target().filter(|w| w.pid == pid).and_then(|w| w.window);
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: win, holds_pointer: false })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, win))?;
                 let desk = self.desk.clone();
                 let text = self
                     .control
