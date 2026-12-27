@@ -833,6 +833,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
 | started `feat/replace-own-key-models` | 388. Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`), Anthropic `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`), 8,000-token output limit, and plain-words `declined` and `cut` endings in all five languages. Size S | | Opus |
+| started `feat/connection-catalog` | 416. The reviewed catalogue of services and tools for ready-made connections (`docs/connections.md`, `docs/decisions/416-connection-catalog.md`): `packages/connection-catalog` (`src/catalog.json` with FlowAccount in `trial`, PEAK and Google in `off`, TypeScript reader and `classOf`), Rust reader (`apps/desktop/src-tauri/src/connections/catalog.rs` via `include_str!`), and shared valid/broken test table (`test/catalog.cases.json`); no network calls and nothing wired yet. Size M | | Gemini Neon |
 
 ## Queue for cloud routines
 

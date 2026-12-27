@@ -1,0 +1,540 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "id": "flowaccount",
+      "name": "FlowAccount",
+      "state": "trial",
+      "address": "https://mcp.flowaccount.com/mcp",
+      "allowedHosts": ["mcp.flowaccount.com"],
+      "issuer": "UNVERIFIED:flowaccount",
+      "signIn": "register",
+      "scopes": ["openid", "profile", "flowaccount-api", "offline_access"],
+      "planNote": {
+        "text": "The AI Connector is included in every FlowAccount plan at no extra price.",
+        "source": "https://flowaccount.com/functions/ai-connector",
+        "readAt": "2026-12-27"
+      },
+      "termsNote": {
+        "text": "Documents can be read and created over the AI Connector, not edited or deleted. One company per connection is chosen at sign-in, and FlowAccount may stop the AI service at any time.",
+        "source": "https://flowaccount.com/term-of-use",
+        "readAt": "2026-12-27"
+      },
+      "dataNote": {
+        "text": "What the AI reads from FlowAccount goes to the maker of the AI model the person chose.",
+        "source": "https://flowaccount.com/help-center/category/ai-connector-mcp/flowaccount-connector-in-claude",
+        "readAt": "2026-12-27"
+      },
+      "tools": [
+        {
+          "serverName": "company__list",
+          "class": "read",
+          "enabled": true,
+          "description": "List companies on this FlowAccount connection and show which company is currently selected.",
+          "input": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "fixed": {},
+          "resultFields": ["name", "is_current", "current_company"],
+          "card": {
+            "en": "Check which company is connected in FlowAccount.",
+            "th": "ตรวจสอบรายชื่อบริษัทที่เชื่อมต่อใน FlowAccount",
+            "ja": "FlowAccount に接続されている会社を確認します。",
+            "ko": "FlowAccount에 연결된 회사를 확인합니다.",
+            "zh": "查看 FlowAccount 中已连接的公司。"
+          }
+        },
+        {
+          "serverName": "sales__list_tax_invoices",
+          "class": "read",
+          "enabled": true,
+          "description": "List tax invoices for a period, status, or search text. Always report totalAmount (VAT included) and never add up individual rows.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+              },
+              "status": {
+                "type": "integer",
+                "enum": [1, 3, 5, 7, 9, 11]
+              },
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "documentSerial",
+              "documentIssueDate",
+              "referenceDate",
+              "contactName",
+              "total",
+              "status",
+              "overDue"
+            ]
+          },
+          "resultFields": [
+            "list.documentSerial",
+            "list.documentIssueDate",
+            "list.referenceDate",
+            "list.contactName",
+            "list.total",
+            "list.status",
+            "list.overDue",
+            "count",
+            "totalAmount",
+            "pagination.hasMore"
+          ],
+          "card": {
+            "en": "Read tax invoices from FlowAccount.",
+            "th": "อ่านรายการใบกำกับภาษีจาก FlowAccount",
+            "ja": "FlowAccount から課税請求書を読み取ります。",
+            "ko": "FlowAccount에서 세금계산서 목록을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取税务发票列表。"
+          }
+        },
+        {
+          "serverName": "sales__list_cash_invoices",
+          "class": "read",
+          "enabled": true,
+          "description": "List cash invoices for a period, status, or search text. Always report totalAmount (VAT included) and never add up individual rows.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+              },
+              "status": {
+                "type": "integer",
+                "enum": [1, 3, 5, 7, 9]
+              },
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "documentSerial",
+              "documentIssueDate",
+              "referenceDate",
+              "contactName",
+              "total",
+              "status",
+              "overDue"
+            ]
+          },
+          "resultFields": [
+            "list.documentSerial",
+            "list.documentIssueDate",
+            "list.referenceDate",
+            "list.contactName",
+            "list.total",
+            "list.status",
+            "list.overDue",
+            "count",
+            "totalAmount",
+            "pagination.hasMore"
+          ],
+          "card": {
+            "en": "Read cash invoices from FlowAccount.",
+            "th": "อ่านรายการใบเสร็จเงินสดจาก FlowAccount",
+            "ja": "FlowAccount から現金請求書を読み取ります。",
+            "ko": "FlowAccount에서 현금 영수증 목록을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取现金发票列表。"
+          }
+        },
+        {
+          "serverName": "sales__list_quotations",
+          "class": "read",
+          "enabled": true,
+          "description": "List quotations for a period, status, or search text. Always report totalAmount (VAT included) and never add up individual rows.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "documentSerial",
+              "documentIssueDate",
+              "referenceDate",
+              "contactName",
+              "total",
+              "status",
+              "overDue"
+            ]
+          },
+          "resultFields": [
+            "list.documentSerial",
+            "list.documentIssueDate",
+            "list.referenceDate",
+            "list.contactName",
+            "list.total",
+            "list.status",
+            "list.overDue",
+            "count",
+            "totalAmount",
+            "pagination.hasMore"
+          ],
+          "card": {
+            "en": "Read quotations from FlowAccount.",
+            "th": "อ่านรายการใบเสนอราคาจาก FlowAccount",
+            "ja": "FlowAccount から見積書を読み取ります。",
+            "ko": "FlowAccount에서 견적서 목록을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取报价单列表。"
+          }
+        },
+        {
+          "serverName": "expense__list_expenses",
+          "class": "read",
+          "enabled": true,
+          "description": "List expenses for a period, status, or search text. Always report totalAmount (VAT included) and never add up individual rows.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+              },
+              "status": {
+                "type": "integer",
+                "enum": [1, 3, 4, 5, 6, 7, 9, 11, 23]
+              },
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "documentSerial",
+              "documentIssueDate",
+              "referenceDate",
+              "contactName",
+              "total",
+              "status",
+              "overDue"
+            ]
+          },
+          "resultFields": [
+            "list.documentSerial",
+            "list.documentIssueDate",
+            "list.referenceDate",
+            "list.contactName",
+            "list.total",
+            "list.status",
+            "list.overDue",
+            "count",
+            "totalAmount",
+            "pagination.hasMore"
+          ],
+          "card": {
+            "en": "Read expenses from FlowAccount.",
+            "th": "อ่านรายการค่าใช้จ่ายจาก FlowAccount",
+            "ja": "FlowAccount から経費を読み取ります。",
+            "ko": "FlowAccount에서 지출 내역을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取支出列表。"
+          }
+        },
+        {
+          "serverName": "overview__get_outstanding_invoices",
+          "class": "read",
+          "enabled": true,
+          "description": "Read unpaid and overdue invoices with total and overdue counts and values, paged 1 to 200.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "documentSerial",
+              "contactName",
+              "total",
+              "dueDate",
+              "overDue"
+            ]
+          },
+          "resultFields": [
+            "list.documentSerial",
+            "list.contactName",
+            "list.total",
+            "list.dueDate",
+            "list.overDue",
+            "count",
+            "totalValue",
+            "overdueCount",
+            "overdueValue",
+            "hasMoreResults"
+          ],
+          "card": {
+            "en": "Read unpaid invoices from FlowAccount.",
+            "th": "อ่านรายการใบแจ้งหนี้ค้างชำระจาก FlowAccount",
+            "ja": "FlowAccount から未払い請求書を読み取ります。",
+            "ko": "FlowAccount에서 미결제 청구서를 읽어옵니다.",
+            "zh": "从 FlowAccount 读取未付发票列表。"
+          }
+        },
+        {
+          "serverName": "overview__get_income_vs_expense",
+          "class": "read",
+          "enabled": true,
+          "description": "Read income against expense totals and chart data for a named period, year_to_date, YYYY-MM, or start_end months.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, year_to_date, YYYY-MM, or YYYY-MM_YYYY-MM.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|\\d{4}-(?:0[1-9]|1[0-2])(?:_\\d{4}-(?:0[1-9]|1[0-2]))?)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {},
+          "resultFields": ["totalIncome", "totalExpense", "charts", "period_applied"],
+          "card": {
+            "en": "Read income and expense summary from FlowAccount.",
+            "th": "อ่านสรุปรายรับและรายจ่ายจาก FlowAccount",
+            "ja": "FlowAccount から収支サマリーを読み取ります。",
+            "ko": "FlowAccount에서 수입 및 지출 요약을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取收支汇总。"
+          }
+        },
+        {
+          "serverName": "overview__get_sales_by_product",
+          "class": "read",
+          "enabled": true,
+          "description": "Read top-selling products and total income for a named period, year_to_date, YYYY-MM, or start_end months.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period, year_to_date, YYYY-MM, or YYYY-MM_YYYY-MM.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|\\d{4}-(?:0[1-9]|1[0-2])(?:_\\d{4}-(?:0[1-9]|1[0-2]))?)$"
+              },
+              "top_n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {},
+          "resultFields": ["charts", "totalIncome", "period_applied"],
+          "card": {
+            "en": "Read sales by product from FlowAccount.",
+            "th": "อ่านยอดขายแยกตามสินค้าจาก FlowAccount",
+            "ja": "FlowAccount から商品別の売上を読み取ります。",
+            "ko": "FlowAccount에서 상품별 매출을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取按商品统计的销售额。"
+          }
+        },
+        {
+          "serverName": "accounting__get_profit_loss",
+          "class": "read",
+          "enabled": true,
+          "description": "Read the profit and loss report for a named period or YYYY-MM, with optional comparison to the previous period.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string",
+                "description": "Named period or YYYY-MM.",
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2]))$"
+              },
+              "compare_previous": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "show_zero": false
+          },
+          "resultFields": [
+            "title",
+            "period",
+            "revenue",
+            "expenses",
+            "totalRevenue",
+            "totalExpenses",
+            "netProfit"
+          ],
+          "card": {
+            "en": "Read the profit and loss report from FlowAccount.",
+            "th": "อ่านรายงานกำไรขาดทุนจาก FlowAccount",
+            "ja": "FlowAccount から損益計算書を読み取ります。",
+            "ko": "FlowAccount에서 손익계산서를 읽어옵니다.",
+            "zh": "从 FlowAccount 读取损益表。"
+          }
+        },
+        {
+          "serverName": "product__list",
+          "class": "read",
+          "enabled": true,
+          "description": "List products and services by search text or product type (1, 3, or 5), with selling price and remaining stock.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "product_type": {
+                "type": "integer",
+                "enum": [1, 3, 5]
+              }
+            },
+            "additionalProperties": false
+          },
+          "fixed": {
+            "view": "summary",
+            "fields": [
+              "code",
+              "name",
+              "sellPrice",
+              "unitName",
+              "remainingStock",
+              "isActive"
+            ]
+          },
+          "resultFields": [
+            "list.code",
+            "list.name",
+            "list.sellPrice",
+            "list.unitName",
+            "list.remainingStock",
+            "list.isActive",
+            "count"
+          ],
+          "card": {
+            "en": "Read the product list from FlowAccount.",
+            "th": "อ่านรายการสินค้าจาก FlowAccount",
+            "ja": "FlowAccount から商品一覧を読み取ります。",
+            "ko": "FlowAccount에서 상품 목록을 읽어옵니다.",
+            "zh": "从 FlowAccount 读取商品列表。"
+          }
+        },
+        {
+          "serverName": "sales__create_quotation",
+          "class": "write",
+          "enabled": false,
+          "description": "Create a draft quotation in FlowAccount. Disabled until the write approval slice.",
+          "input": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "fixed": {},
+          "resultFields": [],
+          "card": {
+            "en": "Create a quotation in FlowAccount.",
+            "th": "สร้างใบเสนอราคาใน FlowAccount",
+            "ja": "FlowAccount で見積書を作成します。",
+            "ko": "FlowAccount에서 견적서를 작성합니다.",
+            "zh": "在 FlowAccount 中创建报价单。"
+          }
+        },
+        {
+          "serverName": "expense__create_expense",
+          "class": "write",
+          "enabled": false,
+          "description": "Create an expense record in FlowAccount. Disabled until the write approval slice.",
+          "input": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "fixed": {},
+          "resultFields": [],
+          "card": {
+            "en": "Create an expense record in FlowAccount.",
+            "th": "สร้างรายการค่าใช้จ่ายใน FlowAccount",
+            "ja": "FlowAccount で経費を作成します。",
+            "ko": "FlowAccount에서 지출 내역을 작성합니다.",
+            "zh": "在 FlowAccount 中创建支出记录。"
+          }
+        }
+      ]
+    },
+    {
+      "id": "peak",
+      "name": "PEAK",
+      "state": "off",
+      "address": "https://mcp.peakaccount.com/mcp",
+      "allowedHosts": ["mcp.peakaccount.com"],
+      "issuer": "UNVERIFIED:peak",
+      "signIn": "register",
+      "scopes": ["mcp:read"],
+      "planNote": {
+        "text": "Requires PEAK PRO Plus or higher (12,000 baht a year before VAT). The plan needed for MCP came from PEAK's help article, and the price from this source page.",
+        "source": "https://intercom.help/peak/en/articles/19244019",
+        "readAt": "2026-12-27"
+      },
+      "termsNote": null,
+      "dataNote": null,
+      "tools": []
+    },
+    {
+      "id": "google",
+      "name": "Google Sheets, Docs and Drive",
+      "state": "off",
+      "address": null,
+      "allowedHosts": [],
+      "issuer": "UNVERIFIED:google",
+      "signIn": "own_client",
+      "scopes": ["https://www.googleapis.com/auth/drive.file"],
+      "planNote": null,
+      "termsNote": {
+        "text": "From 1 February 2027 Google wants outside AI agents to use its MCP servers.",
+        "source": "https://developers.google.com/workspace/tools-safety",
+        "readAt": "2026-12-27"
+      },
+      "dataNote": null,
+      "tools": []
+    }
+  ]
+}

@@ -20,6 +20,7 @@ mod terminal_status;
 mod credits;
 mod csv_save;
 mod computer;
+mod connections;
 mod custom_agents;
 mod disk;
 mod design_mode;
