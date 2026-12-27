@@ -24,7 +24,10 @@ import { MachineDrafts, MachineFilesPanel } from "./Files";
 import { MachineEditorPanel } from "./Editor";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
+import { detectPastedApiKey } from "../chat/keyBox/detectPastedKey";
+import { KeyPasteGuard } from "../chat/keyBox/KeyPasteGuard";
 import { type Key, t } from "../i18n";
+import { getStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import { closeMachineChat, useOpenMachineChat } from "./chat";
 import { useMachines } from "./client";
@@ -290,9 +293,19 @@ function SettledAsk({ ask, note }: { ask: AskView; note: AskNote | null }) {
 
 function SendBox({ remote }: { remote: MacRemote }) {
   const [text, setText] = useState("");
+  const [pastedGuard, setPastedGuard] = useState<{ masked: string; start: number; end: number } | null>(null);
   if (!remote.may("send")) return null;
   const view = remote.view;
   const locked = view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
+  const catchKey = (incoming: string, el: HTMLTextAreaElement): boolean => {
+    if (!incoming) return false;
+    const match = detectPastedApiKey(incoming);
+    if (!match.detected) return false;
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? start;
+    setPastedGuard({ masked: match.maskedText, start, end });
+    return true;
+  };
   return (
     <form
       className="mcs-form"
@@ -302,7 +315,54 @@ function SendBox({ remote }: { remote: MacRemote }) {
       }}
     >
       <label htmlFor="machine-send" className="mcs-q">{t("machines.chat.messageLabel")}</label>
-      <textarea id="machine-send" className="input mcs-box" value={text} disabled={locked} maxLength={32000} rows={3} onChange={(e) => setText(e.target.value)} data-testid="machine-send" />
+      {pastedGuard !== null && (
+        <KeyPasteGuard
+          maskedText={pastedGuard.masked}
+          onOpenKeyBox={() => {
+            closeMachineChat();
+            getStore().actions.openSettings("ai");
+          }}
+          onInsertHidden={(masked) => {
+            const s = Math.max(0, Math.min(pastedGuard.start, text.length));
+            const e = Math.max(s, Math.min(pastedGuard.end, text.length));
+            const next = `${text.slice(0, s)}${masked}${text.slice(e)}`;
+            setPastedGuard(null);
+            if (!locked && next.trim()) {
+              void remote.sendMessage(next).then((answer) => {
+                if (answer?.t === "done") setText("");
+                else setText(next);
+              });
+            } else {
+              setText(next);
+            }
+          }}
+          onDismiss={() => setPastedGuard(null)}
+        />
+      )}
+      <textarea
+        id="machine-send"
+        className="input mcs-box"
+        value={text}
+        disabled={locked}
+        maxLength={32000}
+        rows={3}
+        onChange={(e) => {
+          setPastedGuard(null);
+          setText(e.target.value);
+        }}
+        onPaste={(e) => {
+          const pasted = typeof e.clipboardData?.getData === "function" ? e.clipboardData.getData("text/plain") : "";
+          if (catchKey(pasted, e.currentTarget)) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const dropped = typeof e.dataTransfer?.getData === "function" ? e.dataTransfer.getData("text/plain") : "";
+          if (catchKey(dropped, e.currentTarget)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        data-testid="machine-send"
+      />
       <div className="mcs-acts">
         <button type="submit" className="btn dark" disabled={!text.trim() || locked} data-testid="machine-send-go">{t("machines.chat.send")}</button>
       </div>

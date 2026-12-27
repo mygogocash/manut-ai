@@ -31,6 +31,7 @@ import {
   type RouteStatus,
 } from "../runtime/providerRoute";
 import { readRuntimeSetting } from "../runtime/setting";
+import { requestKeyBoxFocus } from "./keyBox/keyBoxFocus";
 import { agentDef } from "../sessions/agents";
 import { getHost, type BuddyHost } from "../sessions/host";
 import { useStore } from "../state/store";
@@ -305,6 +306,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
           setAiChoice({ ...aiChoice(), runtime: "agent" });
           return;
         case "open_ai_settings":
+          requestKeyBoxFocus();
           s.openSettings("ai");
           return;
         case "open_providers_settings":

@@ -28,7 +28,7 @@ import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice }
 import type { AgentCommand } from "../chat/parts/commands";
 import { clearKeyLimitNotice, reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
 import { askFreeGeminiPii, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
-import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
+import { detectPersonalInfo, stripMessageForFreeTier, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
 import { threadKey } from "../threads/types";
 
 /** Maps Practice's internal `bot\0session` turn key to the UI chat/thread key (`bot` or `fold:bot:session`). */
@@ -211,6 +211,8 @@ export interface OwnKeyHost {
     freeTier?: boolean,
     consentWords?: string,
   ): Promise<SaveBoxResult>;
+  /** Cancels any in-flight `ownKeySaveBox` test for `provider`. */
+  ownKeyCancelSave?(provider: Provider): Promise<void>;
   /** Keeps `key` in the keychain; refused (`refused`) when it is not a key of that provider's shape. */
   ownKeySave(provider: Provider, key: string): Promise<void>;
   ownKeyClear(provider: Provider): Promise<void>;
@@ -288,12 +290,18 @@ export function parseChoice(raw: string | null, catalog: Catalog = CATALOG): AiC
 }
 
 /** The plain words for a key that could not answer or be tested. */
-export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "unavailable", provider: Provider, catalog: Catalog = CATALOG): string {
+export function failureSaid(
+  kind: KeyFailure | "none" | "refused" | "consent_required" | "locked" | "unavailable",
+  provider: Provider,
+  catalog: Catalog = CATALOG,
+): string {
   const name = providerName(provider, catalog);
   switch (kind) {
     case "bad_key":
     case "refused":
       return t("bai.err.badKey", { provider: name });
+    case "consent_required":
+      return t("bai.err.consentRequired", { provider: name });
     case "no_credit":
       return t("bai.err.noCredit", { provider: name });
     case "busy":
@@ -429,16 +437,27 @@ export class KeyBuddy implements BuddyMind {
       .then(async () => {
         const host = this.host();
         let prompt = turn.prompt;
-        const sentLines = linesFor(turn.before, turn.text);
-        // Free Gemini key guard (item 396): fail closed if connection metadata cannot be read, strip workspace memory
-        // and files, check cancellation before prompting, and scan every message line actually sent for PII.
-        if (provider === "gemini" && host.ownKeyConnections) {
+        let sentLines = linesFor(turn.before, turn.text);
+        // Free Gemini key guard (item 396): also check custom connection ids (`!findProvider(...)`) and fail closed
+        // when `ownKeyConnections` is absent or fails for Gemini / custom ids. Strip workspace memory, carried
+        // context and attached files from both `prompt` and `sentLines`, and scan both for personal info before send.
+        const mayBeGemini = provider === "gemini" || !findProvider(provider, this.catalog);
+        if (mayBeGemini) {
+          if (!host.ownKeyConnections) throw new Error("keychain");
           const conns = await host.ownKeyConnections();
           if (!run.out) return 0;
-          const active = conns.find((c) => c.provider === "gemini" && c.kept);
-          if (active?.freeTier) {
+          const active =
+            conns.find((c) => c.id === provider) ??
+            conns.find((c) => c.provider === provider && c.kept);
+          if (active?.provider === "gemini" && active.freeTier) {
             prompt = stripWorkspaceMemoryForFreeTier(prompt);
+            const strippedBefore = turn.before
+              .map((l) => ({ role: l.role, text: stripMessageForFreeTier(l.text) }))
+              .filter((l) => l.text.trim().length > 0);
+            const strippedText = stripMessageForFreeTier(turn.text);
+            sentLines = linesFor(strippedBefore, strippedText || turn.text);
             const seenKinds = new Set<ReturnType<typeof detectPersonalInfo>[number]>();
+            for (const k of detectPersonalInfo(prompt)) seenKinds.add(k);
             for (const line of sentLines) {
               for (const k of detectPersonalInfo(line.text)) seenKinds.add(k);
             }
@@ -512,8 +531,10 @@ export class KeyBuddy implements BuddyMind {
             ? "none"
             : word === "refused"
               ? "refused"
-              : word === "cap_reached"
-                ? "cap_reached"
+              : word === "consent_required"
+                ? "consent_required"
+                : word === "cap_reached"
+                  ? "cap_reached"
                 : word === "no_credit"
                   ? "no_credit"
                   : word === "rate_brake"

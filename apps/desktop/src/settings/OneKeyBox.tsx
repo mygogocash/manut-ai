@@ -3,10 +3,23 @@
 // asks "Where did you get this key?" when uncertain, asks "Free or paid?" for Gemini ("Not sure" counts as free),
 // asks first-time per-company data consent (S9), sends the key to the shell once and empties the field immediately.
 import { useEffect, useRef, useState } from "react";
-import { CATALOG, detectKeyPrefix, findProvider, type Catalog } from "@manut/model-catalog";
-import { t } from "../i18n";
+import { CATALOG, detectKeyPrefix, findProvider, type Catalog, type ProviderSpec } from "@manut/model-catalog";
+import { t, type Key } from "../i18n";
 import { consumeKeyBoxFocus, onKeyBoxFocus } from "../chat/keyBox/keyBoxFocus";
 import type { CompanyConsent, Provider } from "../runtime/ownKey";
+
+const DATA_NOTE_KEYS: Readonly<Record<string, Key>> = {
+  openai_api_default: "bai.dataNote.openai_api_default",
+  anthropic_api_default: "bai.dataNote.anthropic_api_default",
+  gemini_api_terms: "bai.dataNote.gemini_api_terms",
+  deepseek_api_terms: "bai.dataNote.deepseek_api_terms",
+  openrouter_zero_retention: "bai.dataNote.openrouter_zero_retention",
+};
+
+function localizedDataNote(spec: ProviderSpec): string {
+  const key = DATA_NOTE_KEYS[spec.dataNote.id];
+  return key ? t(key) : spec.dataNote.summary;
+}
 
 export type BoxStatus =
   | { kind: "idle" }
@@ -42,6 +55,8 @@ export function OneKeyBox({
   onSubmit,
 }: OneKeyBoxProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const saveBtnRef = useRef<HTMLButtonElement>(null);
+  const wasBusyRef = useRef(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [geminiTier, setGeminiTier] = useState<GeminiTier>("unsure");
 
@@ -83,13 +98,33 @@ export function OneKeyBox({
 
   const selectedSpec = selectedProviderId ? findProvider(selectedProviderId, catalog) : null;
   const needsConsent =
-    selectedSpec !== null && !consents.some((c) => c.provider === selectedSpec.id);
+    selectedSpec !== null &&
+    !consents.some((c) => c.provider === selectedSpec.id && c.noteId === selectedSpec.dataNote.id);
   const consentText = selectedSpec
-    ? t("bai.box.consentBody", { provider: selectedSpec.name, note: selectedSpec.dataNote.summary })
+    ? t("bai.box.consentBody", { provider: selectedSpec.name, note: localizedDataNote(selectedSpec) })
     : "";
 
   const isBusy = disabled || status.kind === "testing";
   const canSave = !isBusy && !!trimmed && selectedSpec !== null && detection?.kind !== "refused";
+
+  // Restore keyboard focus to the key field once a test finishes (disabling the input during `testing` drops focus).
+  useEffect(() => {
+    if (wasBusyRef.current && !isBusy) {
+      inputRef.current?.focus();
+    }
+    wasBusyRef.current = isBusy;
+  }, [isBusy]);
+
+  const describedBy = [
+    "one-key-box-desc",
+    detection?.kind === "refused" ? "one-key-box-admin-refused" : null,
+    detection?.kind === "certain" && selectedSpec ? "one-key-box-detected" : null,
+    detection?.kind === "uncertain" || detection?.kind === "unknown" ? "one-key-box-unsure" : null,
+    selectedSpec?.id === "gemini" ? "one-key-gemini-tier" : null,
+    needsConsent && selectedSpec ? "one-key-consent" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const triggerSave = () => {
     if (!canSave || !selectedSpec) return;
@@ -136,7 +171,7 @@ export function OneKeyBox({
           value={draft}
           placeholder={t("bai.box.placeholder")}
           aria-label={t("bai.box.label")}
-          aria-describedby="one-key-box-desc"
+          aria-describedby={describedBy}
           autoComplete="off"
           spellCheck={false}
           maxLength={512}
@@ -145,7 +180,12 @@ export function OneKeyBox({
           onKeyDown={(e) => {
             if (e.key === "Enter" && canSave) {
               e.preventDefault();
-              triggerSave();
+              // First-time S9 consent must be confirmed explicitly rather than silently submitted from the password field.
+              if (needsConsent) {
+                saveBtnRef.current?.focus();
+              } else {
+                triggerSave();
+              }
             } else if (e.key === "Escape" && draft) {
               e.preventDefault();
               onDraft("");
@@ -155,6 +195,7 @@ export function OneKeyBox({
           data-testid="one-key-box-input"
         />
         <button
+          ref={saveBtnRef}
           type="button"
           className="st-btn"
           disabled={!canSave}
@@ -169,7 +210,7 @@ export function OneKeyBox({
 
       {/* Refused admin key prefix (checked locally; nothing leaves the computer). */}
       {detection?.kind === "refused" && (
-        <div className="st-note" role="alert" data-testid="one-key-box-admin-refused">
+        <div id="one-key-box-admin-refused" className="st-note" role="alert" data-testid="one-key-box-admin-refused">
           {t("bai.box.adminRefused", {
             provider: findProvider(detection.provider, catalog)?.name ?? detection.provider,
           })}
@@ -178,14 +219,21 @@ export function OneKeyBox({
 
       {/* Certain prefix detected locally. */}
       {detection?.kind === "certain" && selectedSpec && (
-        <div className="st-note" role="status" data-testid="one-key-box-detected">
+        <div id="one-key-box-detected" className="st-note" role="status" data-testid="one-key-box-detected">
           {t("bai.box.detected", { provider: selectedSpec.name })}
         </div>
       )}
 
       {/* Uncertain (`sk-`) or unknown prefix: ask "Where did you get this key?" before anything leaves. */}
       {(detection?.kind === "uncertain" || detection?.kind === "unknown") && (
-        <div className="st-note" data-testid="one-key-box-unsure" role="region" aria-label={t("bai.box.whereFrom")}>
+        <div
+          id="one-key-box-unsure"
+          className="st-note"
+          data-testid="one-key-box-unsure"
+          role="region"
+          aria-live="polite"
+          aria-label={t("bai.box.whereFrom")}
+        >
           <div style={{ fontWeight: 600 }}>{t("bai.box.whereFrom")}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
             {candidates.map((spec) => (
@@ -221,8 +269,10 @@ export function OneKeyBox({
       {/* Gemini keys: ask free or paid ("Not sure" counts as free). */}
       {selectedSpec?.id === "gemini" && (
         <div
+          id="one-key-gemini-tier"
           className="st-note"
           role="radiogroup"
+          aria-live="polite"
           aria-label={t("bai.box.geminiTierTitle")}
           data-testid="one-key-gemini-tier"
         >
@@ -274,8 +324,10 @@ export function OneKeyBox({
       {/* First-time company data consent (S9): show company name, that words go to it, and its data note. */}
       {needsConsent && selectedSpec && (
         <div
+          id="one-key-consent"
           className="st-note"
           role="region"
+          aria-live="polite"
           aria-label={t("bai.box.consentTitle", { provider: selectedSpec.name })}
           data-testid="one-key-consent"
         >

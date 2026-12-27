@@ -19,7 +19,9 @@
 // controls, no teammates and no + for it (a lane is started with words alone), and Send's tooltip says where the lane starts.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
+import { FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { BUDDY } from "../lib/lead";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
@@ -195,6 +197,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   const shown = box && fresh ? newChatBox(box, picks) : box;
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
+      <FreeGeminiPiiCard chatKey={BUDDY} />
       <Composer
         routeStatus={(attached) => <RouteStatusBar chatKey={HOME_BOX} bot={member ?? null} homeRoute={route} toolRequested={attached} />}
         bot={bot}

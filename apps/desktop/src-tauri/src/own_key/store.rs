@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 
 pub const STORE_VERSION: u32 = 1;
 pub const STORE_FILE: &str = "ai-connections.json";
+pub const CONSENTS_VERSION: u32 = 1;
+pub const CONSENTS_FILE: &str = "ai-consents.json";
 /// Upper bound on stored connections so a corrupt or hostile file cannot exhaust memory.
 pub const MAX_CONNECTIONS: usize = 64;
 /// Upper bound on the metadata file size in bytes.
@@ -77,6 +79,8 @@ pub struct CompanyConsent {
 }
 
 /// One saved AI connection record in `~/.manut/ai-connections.json`. Never holds an API key.
+/// `untested` is hydrated from the companion `~/.manut/ai-consents.json` so `ai-connections.json` stays 100%
+/// schema-compatible with older v1 builds (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionRecord {
@@ -91,7 +95,7 @@ pub struct ConnectionRecord {
     #[serde(default)]
     pub tryout: Option<TryoutSummary>,
     /// True when the key was saved offline and has not yet passed a live provider check (item 396).
-    #[serde(default)]
+    #[serde(skip)]
     pub untested: bool,
 }
 
@@ -100,8 +104,18 @@ pub struct ConnectionRecord {
 pub struct ConnectionsFile {
     pub version: u32,
     pub connections: Vec<ConnectionRecord>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+}
+
+/// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents and offline-untested ids so
+/// older app versions reading v1 `ai-connections.json` never fail with `store_corrupt`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConsentsFile {
+    pub version: u32,
+    #[serde(default)]
     pub consents: Vec<CompanyConsent>,
+    #[serde(default)]
+    pub untested_ids: Vec<String>,
 }
 
 /// Connection metadata handed to the page: includes only whether the keychain item is present, never the key.
@@ -232,6 +246,10 @@ pub fn store_path(home: &Path) -> PathBuf {
     home.join(".manut").join(STORE_FILE)
 }
 
+pub fn consents_path(home: &Path) -> PathBuf {
+    home.join(".manut").join(CONSENTS_FILE)
+}
+
 /// ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) from wall-clock seconds, with no external crate.
 pub fn now_iso_utc() -> String {
     let secs = std::time::SystemTime::now()
@@ -358,6 +376,94 @@ pub fn write_store(home: &Path, file: &ConnectionsFile) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads `~/.manut/ai-consents.json` if it exists, opening with `O_NOFOLLOW` and failing closed on corruption or
+/// unknown schema version.
+pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> {
+    let dir = home.join(".manut");
+    let path = consents_path(home);
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("store path refused".into());
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let f = match opts.open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("store path refused".into()),
+        Err(_) => return Err("store read failed".into()),
+    };
+    let meta = f.metadata().map_err(|_| "store read failed".to_string())?;
+    if !meta.is_file() {
+        return Err("store path refused".into());
+    }
+    if meta.len() > MAX_STORE_BYTES {
+        return Err("store too large".into());
+    }
+    let mut bytes = Vec::new();
+    f.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "store read failed".to_string())?;
+    if (bytes.len() as u64) > MAX_STORE_BYTES {
+        return Err("store too large".into());
+    }
+    let file: ConsentsFile = serde_json::from_slice(&bytes).map_err(|_| "store_corrupt".to_string())?;
+    if file.version != CONSENTS_VERSION {
+        return Err("store_version".into());
+    }
+    if file.consents.len() > MAX_CONNECTIONS || file.untested_ids.len() > MAX_CONNECTIONS {
+        return Err("store_invalid".into());
+    }
+    Ok(Some(file))
+}
+
+/// Writes `~/.manut/ai-consents.json` atomically with mode 0600, refusing symlinks and syncing file + directory.
+pub fn write_consents_store(home: &Path, file: &ConsentsFile) -> Result<(), String> {
+    if file.version != CONSENTS_VERSION || file.consents.len() > MAX_CONNECTIONS || file.untested_ids.len() > MAX_CONNECTIONS {
+        return Err("store_invalid".into());
+    }
+    let dir = home.join(".manut");
+    ensure_private_dir(&dir)?;
+    let target = consents_path(home);
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("store path refused".into());
+        }
+    }
+    let json = serde_json::to_vec_pretty(file).map_err(|_| "store serialize failed".to_string())?;
+    if (json.len() as u64) > MAX_STORE_BYTES {
+        return Err("store too large".into());
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{CONSENTS_FILE}.{}.{seq}.tmp", std::process::id()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = opts.open(&tmp).map_err(|_| "store write failed".to_string())?;
+    let write_res = f.write_all(&json).and_then(|()| f.write_all(b"\n")).and_then(|()| f.sync_all());
+    drop(f);
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("store write failed".into());
+    }
+    if fs::rename(&tmp, &target).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("store write failed".into());
+    }
+    if let Ok(d) = File::open(&dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -400,7 +506,6 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
     let mut file = existing.unwrap_or_else(|| ConnectionsFile {
         version: STORE_VERSION,
         connections: Vec::new(),
-        consents: Vec::new(),
     });
     let mut added = false;
     let now = now_iso_utc();
@@ -427,6 +532,11 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
     }
     if added {
         write_store(home, &file)?;
+    }
+    if let Some(meta) = read_consents_store(home)? {
+        for conn in &mut file.connections {
+            conn.untested = meta.untested_ids.iter().any(|id| id == &conn.id);
+        }
     }
     Ok(file)
 }
@@ -512,6 +622,7 @@ pub fn upsert_connection_with_untested(
         }
     }
 
+    let prev_file = file.clone();
     let prev_secret: Option<Zeroizing<String>> = if spec.auth.kind != "none" && existed_idx.is_some() {
         keys.read(id)?
     } else {
@@ -525,9 +636,10 @@ pub fn upsert_connection_with_untested(
         }
     }
 
-    match existed_idx {
+    let final_untested = match existed_idx {
         Some(idx) => {
             let cur = &mut file.connections[idx];
+            let prev_free_tier = cur.free_tier;
             if let Some(l) = label.filter(|s| !s.trim().is_empty()) {
                 cur.label = l.to_owned();
             }
@@ -536,22 +648,33 @@ pub fn upsert_connection_with_untested(
             }
             if let Some(lim) = limit {
                 cur.limit = lim;
+            } else if cur.free_tier != prev_free_tier
+                && super::limits::validate_limit_config_for(&cur.limit, cur.free_tier).is_err()
+            {
+                // Switching between Free and Paid invalidates mode-specific Custom caps (e.g. message-only cap on a
+                // paid key would leave it completely uncapped); reset to FollowKey safely.
+                cur.limit = LimitConfig::default();
             }
             if let Some(u) = untested {
                 cur.untested = u;
             }
+            cur.untested
         }
-        None => file.connections.push(ConnectionRecord {
-            id: id.to_owned(),
-            provider: spec.id.clone(),
-            label: label.filter(|s| !s.trim().is_empty()).unwrap_or(&spec.name).to_owned(),
-            free_tier: free_tier.unwrap_or(false),
-            added_at: now_iso_utc(),
-            limit: limit.unwrap_or_default(),
-            tryout: None,
-            untested: untested.unwrap_or(false),
-        }),
-    }
+        None => {
+            let u = untested.unwrap_or(false);
+            file.connections.push(ConnectionRecord {
+                id: id.to_owned(),
+                provider: spec.id.clone(),
+                label: label.filter(|s| !s.trim().is_empty()).unwrap_or(&spec.name).to_owned(),
+                free_tier: free_tier.unwrap_or(false),
+                added_at: now_iso_utc(),
+                limit: limit.unwrap_or_default(),
+                tryout: None,
+                untested: u,
+            });
+            u
+        }
+    };
 
     if let Err(e) = write_store(home, &file) {
         if spec.auth.kind != "none" {
@@ -565,6 +688,40 @@ pub fn upsert_connection_with_untested(
             }
         }
         return Err(e);
+    }
+
+    if untested.is_some() || final_untested {
+        if let Err(e) = set_untested_in_consents_locked(home, id, final_untested) {
+            let _ = write_store(home, &prev_file);
+            if spec.auth.kind != "none" {
+                match prev_secret {
+                    Some(prev) => {
+                        let _ = keys.write(id, &prev);
+                    }
+                    None => {
+                        let _ = keys.clear(id);
+                    }
+                }
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Result<(), String> {
+    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
+        version: CONSENTS_VERSION,
+        consents: Vec::new(),
+        untested_ids: Vec::new(),
+    });
+    let had = meta.untested_ids.iter().any(|x| x == id);
+    if untested && !had {
+        meta.untested_ids.push(id.to_owned());
+        write_consents_store(home, &meta)?;
+    } else if !untested && had {
+        meta.untested_ids.retain(|x| x != id);
+        write_consents_store(home, &meta)?;
     }
     Ok(())
 }
@@ -582,6 +739,7 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
         keys.clear(id_or_provider)?;
         file.connections.retain(|c| c.id != id_or_provider);
         write_store(home, &file)?;
+        let _ = set_untested_in_consents_locked(home, id_or_provider, false);
         return Ok(());
     }
     let matching_ids: Vec<String> = file
@@ -596,6 +754,9 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
         }
         file.connections.retain(|c| c.provider != id_or_provider);
         write_store(home, &file)?;
+        for cid in &matching_ids {
+            let _ = set_untested_in_consents_locked(home, cid, false);
+        }
         return Ok(());
     }
     if catalog.provider(id_or_provider).is_none() {
@@ -668,45 +829,33 @@ pub fn update_connection_limit(
 }
 
 /// Marks whether a saved connection is still waiting for its first successful network test (offline save, item 396).
-pub fn set_connection_untested(
-    home: &Path,
-    catalog: &Catalog,
-    keys: &dyn KeyStore,
-    id_or_provider: &str,
-    untested: bool,
-) -> Result<(), String> {
+pub fn set_connection_untested(home: &Path, conn_id: &str, untested: bool) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
-    let Some(idx) = file
-        .connections
-        .iter()
-        .position(|c| c.id == id_or_provider)
-        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
-    else {
-        return Ok(());
-    };
-    if file.connections[idx].untested != untested {
-        file.connections[idx].untested = untested;
-        write_store(home, &file)?;
-    }
-    Ok(())
+    set_untested_in_consents_locked(home, conn_id, untested)
 }
 
 /// Lists all recorded per-company data-handling consents (S9, item 396).
-pub fn list_consents(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Vec<CompanyConsent>, String> {
-    Ok(load_or_upgrade(home, catalog, keys)?.consents)
+pub fn list_consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
+    Ok(read_consents_store(home)?.map(|f| f.consents).unwrap_or_default())
 }
 
-/// True when the person has previously consented to sending words to `provider` (S9).
-pub fn has_consent(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, provider: &str) -> Result<bool, String> {
-    Ok(load_or_upgrade(home, catalog, keys)?.consents.iter().any(|c| c.provider == provider))
+/// True when the person has consented to sending words to `provider` under its current `data_note.id` (S9).
+/// Local-only providers do not send words to a cloud company and return true.
+pub fn has_consent(home: &Path, catalog: &Catalog, provider: &str) -> Result<bool, String> {
+    let Some(spec) = catalog.provider(provider) else {
+        return Ok(false);
+    };
+    if spec.local {
+        return Ok(true);
+    }
+    Ok(read_consents_store(home)?
+        .is_some_and(|f| f.consents.iter().any(|c| c.provider == provider && c.note_id == spec.data_note.id)))
 }
 
 /// Records per-company data-handling consent with its UTC date and exact words shown (S9, item 396).
 pub fn record_consent(
     home: &Path,
     catalog: &Catalog,
-    keys: &dyn KeyStore,
     provider: &str,
     note_id: &str,
     words: &str,
@@ -715,18 +864,22 @@ pub fn record_consent(
         return Err("refused".into());
     }
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
+        version: CONSENTS_VERSION,
+        consents: Vec::new(),
+        untested_ids: Vec::new(),
+    });
     let entry = CompanyConsent {
         provider: provider.to_owned(),
         accepted_at: now_iso_utc(),
         note_id: note_id.to_owned(),
         words: words.trim().to_owned(),
     };
-    if let Some(pos) = file.consents.iter().position(|c| c.provider == provider) {
-        file.consents[pos] = entry.clone();
+    if let Some(pos) = meta.consents.iter().position(|c| c.provider == provider) {
+        meta.consents[pos] = entry.clone();
     } else {
-        file.consents.push(entry.clone());
+        meta.consents.push(entry.clone());
     }
-    write_store(home, &file)?;
+    write_consents_store(home, &meta)?;
     Ok(entry)
 }

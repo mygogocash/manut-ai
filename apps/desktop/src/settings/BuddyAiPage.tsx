@@ -409,14 +409,20 @@ export function BuddyAiPage({
     },
     [host, catalog],
   );
+  const inFlightSave = useRef<Provider | null>(null);
   useEffect(() => {
     // Refresh provider limits when Settings opens (rate-limited to at most once a minute in the shell).
     void read(true);
     const invalidate = () => {
       generation.current += 1;
+      const active = inFlightSave.current;
+      if (active && host.ownKeyCancelSave) {
+        inFlightSave.current = null;
+        void host.ownKeyCancelSave(active).catch(() => {});
+      }
     };
     return invalidate;
-  }, [read]);
+  }, [read, host]);
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
   const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "limit_saved" | "removed">) => {
     setBusy(x);
@@ -443,12 +449,14 @@ export function BuddyAiPage({
     freeTier: boolean;
     consentWords?: string;
   }) => {
+    const gen = generation.current;
     const key = boxDraft.trim();
     const startChoice = aiChoice(catalog);
     // Empty the field immediately so the page keeps no copy once the key is on its way to the shell (S3).
     setBoxDraft("");
     note(provider, null);
     setBusy(provider);
+    inFlightSave.current = provider;
     setBoxStatus({ kind: "testing", provider });
     const switchIfUnchanged = () => {
       const cur = aiChoice(catalog);
@@ -459,6 +467,8 @@ export function BuddyAiPage({
     try {
       if (host.ownKeySaveBox) {
         const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords);
+        if (generation.current !== gen) return;
+        if (res.test === "cancelled") return;
         if (res.kept && res.untested) {
           setBoxStatus({ kind: "offline", provider });
           switchIfUnchanged();
@@ -481,6 +491,7 @@ export function BuddyAiPage({
       } else {
         await host.ownKeySave(provider, key);
         const found = await host.ownKeyTest(provider);
+        if (generation.current !== gen) return;
         if (found === "ok") {
           setBoxStatus({ kind: "saved", provider });
           switchIfUnchanged();
@@ -489,6 +500,7 @@ export function BuddyAiPage({
         }
       }
     } catch (e) {
+      if (generation.current !== gen) return;
       const err = classifyKeyStatusError(e);
       const word = String(e instanceof Error ? e.message : e);
       if (err === "locked" || err === "unavailable") {
@@ -507,9 +519,12 @@ export function BuddyAiPage({
         });
       }
     } finally {
-      setBusy(null);
-      await read();
-      keysChanged();
+      if (inFlightSave.current === provider) inFlightSave.current = null;
+      if (generation.current === gen) {
+        setBusy(null);
+        await read();
+        keysChanged();
+      }
     }
   };
   return (

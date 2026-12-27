@@ -2612,6 +2612,17 @@ async fn own_key_save_box(
     .map_err(|e| e.to_string())?
 }
 
+/// Cancels any in-flight `own_key_save_box` test for `provider` (e.g. when closing Settings before the test settles).
+#[tauri::command]
+async fn own_key_cancel_save(webview: tauri::Webview, provider: String) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::cancel_save_box(&home, &provider))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Keep the key the person pasted for `provider` in the keychain and record its connection metadata, replacing one
 /// kept before. Not a key of that provider's shape: `refused`.
 #[tauri::command]
@@ -4122,6 +4133,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         own_key_connections,
         own_key_consents,
         own_key_save_box,
+        own_key_cancel_save,
         own_key_save,
         own_key_clear,
         own_key_test,
@@ -4331,6 +4343,7 @@ mod tests {
             "async fn own_key_connections(",
             "async fn own_key_consents(",
             "async fn own_key_save_box(",
+            "async fn own_key_cancel_save(",
             "async fn own_key_save(",
             "async fn own_key_clear(",
             "async fn own_key_test(",

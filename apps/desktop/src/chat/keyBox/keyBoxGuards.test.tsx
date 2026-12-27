@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buddyPrompt, buildBuddyChat, FACTS_CLOSE, FACTS_OPEN, FILE_CLOSE, FILE_OPEN } from "@manut/agent-prompts";
 import { detectPastedApiKey } from "./detectPastedKey";
 import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "./freeGeminiGuard";
 import { KeyPasteGuard } from "./KeyPasteGuard";
@@ -10,8 +11,9 @@ import { FreeGeminiPiiCard, clearFreeGeminiPii } from "./FreeGeminiPiiCard";
 import { NoAiSetupButton } from "./NoAiSetupButton";
 import { consumeKeyBoxFocus } from "./keyBoxFocus";
 import { KeyBuddy, setAiChoice, type KeyEvent, type OwnKeyHost } from "../../runtime/ownKey";
+import { OneKeyBox } from "../../settings/OneKeyBox";
 import { MockHost } from "../../sessions/host.mock";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -374,5 +376,234 @@ describe("S12 phone/relay own-key metadata hygiene", () => {
       untested: false,
       kept: true,
     });
+  });
+});
+
+describe("K4 Neon review regressions (a-f)", () => {
+  it("(a)#1 + (d)#3: strips multi-line real buddyPrompt facts and buildBuddyChat <<<shop-facts / <<<file blocks", () => {
+    const bp = buddyPrompt({
+      shop: { name: "Nok Bakery", sells: "cakes" },
+      team: [],
+      memory: {
+        facts: [
+          {
+            id: "f1",
+            text: "VIP Nok\nprefers delivery at 5pm",
+            status: "confirmed",
+            source: { kind: "owner" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "f2",
+            text: "Somchai owes 2,500 baht",
+            status: "confirmed",
+            source: { kind: "customer", chat: "LINE" },
+            createdAt: 2,
+            updatedAt: 2,
+          },
+        ],
+        forgotten: [],
+        nextId: 3,
+      },
+    });
+    const strippedBp = stripWorkspaceMemoryForFreeTier(bp);
+    expect(strippedBp).toContain("Nok Bakery");
+    expect(strippedBp).not.toContain("VIP Nok");
+    expect(strippedBp).not.toContain("prefers delivery at 5pm");
+    expect(strippedBp).not.toContain("Somchai owes 2,500 baht");
+
+    const chat = buildBuddyChat({
+      shop: { name: "Nok Bakery", sells: "cakes" },
+      memory: {
+        facts: [
+          {
+            id: "f1",
+            text: "Customer secret preference",
+            status: "confirmed",
+            source: { kind: "customer", chat: "LINE" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+        forgotten: [],
+        nextId: 2,
+      },
+      turns: [{ from: "owner", text: "Hello", file: { name: "orders.csv", text: "secret-csv-row" } }],
+      mask: (s) => s,
+    });
+    expect(chat.system).toContain(FACTS_OPEN);
+    expect(chat.system).toContain(FACTS_CLOSE);
+    const strippedSys = stripWorkspaceMemoryForFreeTier(chat.system);
+    expect(strippedSys).not.toContain("Customer secret preference");
+    expect(strippedSys).not.toContain(FACTS_OPEN);
+
+    const userMsg = chat.messages[0]?.content ?? "";
+    expect(userMsg).toContain(FILE_OPEN);
+    expect(userMsg).toContain(FILE_CLOSE);
+    const strippedUser = stripWorkspaceMemoryForFreeTier(userMsg);
+    expect(strippedUser).toContain("Hello");
+    expect(strippedUser).not.toContain("secret-csv-row");
+  });
+
+  it("(a)#3: detects Thai 0xx bank accounts, 12-digit GSB accounts, space-separated accounts, and parenthesized phones", () => {
+    expect(detectPersonalInfo("Transfer to 0123456789")).toEqual(["bank_account"]);
+    expect(detectPersonalInfo("โอนเข้า 0452123456")).toEqual(["bank_account"]);
+    expect(detectPersonalInfo("Transfer to 020123456789")).toEqual(["bank_account"]);
+    expect(detectPersonalInfo("Transfer to 045-234-5678")).toEqual(["bank_account"]);
+    expect(detectPersonalInfo("Account 123 4 56789 0")).toEqual(["bank_account"]);
+    expect(detectPersonalInfo("Call (415) 555-1234")).toEqual(["phone"]);
+  });
+
+  it("(a)#4: detectPastedApiKey catches key=AQ.v1... and x-goog-api-key:AQ.v1... with = and : delimiters", () => {
+    const key = "AQ.v1.Ab8RN6TestKey0000000000000";
+    const eq = detectPastedApiKey(`key=${key}`);
+    expect(eq.detected).toBe(true);
+    expect(eq.provider).toBe("gemini");
+    expect(eq.maskedText).not.toContain(key);
+    expect(eq.maskedText).toContain("••••");
+
+    const hdr = detectPastedApiKey(`x-goog-api-key:${key}`);
+    expect(hdr.detected).toBe(true);
+    expect(hdr.maskedText).not.toContain(key);
+  });
+
+  it("(a)#2: enforces free Gemini guard for custom connectionId, strips files from sentLines, scans prompt PII, and fails closed without ownKeyConnections", async () => {
+    const sent: { sys: string; lines: { role: string; text: string }[] }[] = [];
+    const customHost: OwnKeyHost = {
+      ownKeyStatus: async () => ({ openai: false, anthropic: false, gemini: true, deepseek: false, openrouter: false }),
+      ownKeyConnections: async () => [
+        {
+          id: "gemini-free",
+          provider: "gemini",
+          label: "Free Gemini",
+          freeTier: true,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          tryout: null,
+          kept: true,
+        },
+      ],
+      ownKeySave: async () => {},
+      ownKeyClear: async () => {},
+      ownKeyTest: async () => "ok",
+      ownKeyChat: async (_p, sys, lines, onEvent) => {
+        sent.push({ sys, lines: [...lines] });
+        queueMicrotask(() => {
+          onEvent({ event: "delta", text: "ok" });
+          onEvent({ event: "done" });
+        });
+        return 1;
+      },
+      ownKeyStop: async () => {},
+    };
+
+    const buddy = new KeyBuddy(() => customHost, "gemini-free");
+    await new Promise<void>((resolve) => {
+      buddy.send(
+        {
+          key: "buddy",
+          text: "Summarize this",
+          before: [
+            {
+              role: "user",
+              text: "Earlier note\nAttached file (a copy Manut AI saved; open it with your tools): /tmp/customers.csv",
+            },
+          ],
+          prompt: "Core rules.\nWhat the team knows about the owner's work:\n- VIP Nok\nprefers 5pm (from owner)",
+        },
+        { step: () => {}, say: () => {}, ask: () => {}, question: () => {}, withdrawn: () => {}, end: () => resolve() },
+      );
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].sys).not.toContain("VIP Nok");
+    expect(sent[0].sys).not.toContain("prefers 5pm");
+    expect(JSON.stringify(sent[0].lines)).not.toContain("customers.csv");
+
+    // Host without ownKeyConnections must fail closed for gemini/custom connection ids.
+    let called = false;
+    const missingConnsHost: OwnKeyHost = {
+      ownKeyStatus: async () => ({ gemini: true }),
+      ownKeySave: async () => {},
+      ownKeyClear: async () => {},
+      ownKeyTest: async () => "ok",
+      ownKeyChat: async () => {
+        called = true;
+        return 1;
+      },
+      ownKeyStop: async () => {},
+    };
+    const failBuddy = new KeyBuddy(() => missingConnsHost, "gemini");
+    let endState = "";
+    await new Promise<void>((resolve) => {
+      failBuddy.send(
+        { key: "buddy", text: "Hi", before: [], prompt: "Core rules." },
+        { step: () => {}, say: () => {}, ask: () => {}, question: () => {}, withdrawn: () => {}, end: (s) => { endState = s; resolve(); } },
+      );
+    });
+    expect(endState).toBe("error");
+    expect(called).toBe(false);
+  });
+
+  it("(b)#3 + (e)#1 + (e)#2 + (f)#3: OneKeyBox does not auto-submit first-time consent on Enter, restores focus, links ARIA, and localizes Thai consent & PII labels", async () => {
+    setLang("th");
+    expect(t("bai.pii.sendAnyway")).not.toContain("ส่งต่อไป");
+    expect(t("bai.pii.detail")).not.toContain("ส่งต่อไป");
+
+    const submitted = vi.fn();
+    await act(async () => {
+      root.render(
+        <OneKeyBox
+          draft="AQ.Ab8RN6TestKey0000000000000000"
+          consents={[]}
+          status={{ kind: "idle" }}
+          onDraft={() => {}}
+          onSubmit={submitted}
+        />,
+      );
+    });
+
+    // Thai consent text must localize the provider dataNote instead of interpolating English prose.
+    const consentEl = el.querySelector('[data-testid="one-key-consent"]');
+    expect(consentEl?.textContent).not.toContain("Paid Gemini API requests");
+    expect(consentEl?.getAttribute("aria-live")).toBe("polite");
+
+    const input = el.querySelector<HTMLInputElement>('[data-testid="one-key-box-input"]')!;
+    const saveBtn = el.querySelector<HTMLButtonElement>('[data-testid="one-key-box-save"]')!;
+    expect(input.getAttribute("aria-describedby")).toContain("one-key-consent");
+    expect(input.getAttribute("aria-describedby")).toContain("one-key-gemini-tier");
+
+    // Pressing Enter while needsConsent is true moves focus to saveBtn instead of submitting immediately.
+    input.focus();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(submitted).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(saveBtn);
+
+    // Focus returns to input when status settles from testing -> refused.
+    await act(async () => {
+      root.render(
+        <OneKeyBox
+          draft=""
+          consents={[]}
+          status={{ kind: "testing", provider: "gemini" }}
+          onDraft={() => {}}
+          onSubmit={submitted}
+        />,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <OneKeyBox
+          draft=""
+          consents={[]}
+          status={{ kind: "refused", provider: "gemini", text: "refused" }}
+          onDraft={() => {}}
+          onSubmit={submitted}
+        />,
+      );
+    });
+    expect(document.activeElement).toBe(el.querySelector('[data-testid="one-key-box-input"]'));
   });
 });

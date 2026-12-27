@@ -1435,6 +1435,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private ownKeyLimits = new Map<Provider, ConnectionLimit>();
   private ownKeyDaySpent = new Map<Provider, number>();
   private ownKeyBumpSatang = new Map<Provider, number>();
+  private ownKeySaveGen = new Map<Provider, number>();
   private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
   private modelCatalog(): Catalog {
     return this.g.__manutModelCatalog ?? CATALOG;
@@ -1477,6 +1478,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
     return [...this.ownKeyConsentsMap.values()];
   }
+  async ownKeyCancelSave(provider: Provider) {
+    this.ownKeySaveGen.set(provider, (this.ownKeySaveGen.get(provider) ?? 0) + 1);
+  }
   async ownKeySaveBox(
     provider: Provider,
     key: string,
@@ -1496,11 +1500,16 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         noteId: spec.dataNote.id,
         words: consentWords.trim(),
       });
-    } else if (!this.ownKeyConsentsMap.has(provider)) {
+    } else if (this.ownKeyConsentsMap.get(provider)?.noteId !== spec.dataNote.id) {
       throw new Error("consent_required");
     }
+    const gen = (this.ownKeySaveGen.get(provider) ?? 0) + 1;
+    this.ownKeySaveGen.set(provider, gen);
     if (this.g.__manutOwnKeyTestDelayMs && this.g.__manutOwnKeyTestDelayMs > 0) {
       await new Promise((r) => setTimeout(r, this.g.__manutOwnKeyTestDelayMs));
+    }
+    if (this.ownKeySaveGen.get(provider) !== gen) {
+      return { kept: false, test: "cancelled", untested: false };
     }
     const test: KeyTest = key.includes("bad")
       ? "bad_key"
@@ -1509,18 +1518,22 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         : key.includes("nocredit")
           ? "no_credit"
           : "ok";
-    if (test === "ok") {
+    const apply = (untested: boolean) => {
+      const prevFree = this.ownKeyFreeTier.get(provider);
       this.ownKeys.set(provider, key);
       this.ownKeyFreeTier.set(provider, freeTier);
-      this.ownKeyUntested.set(provider, false);
+      this.ownKeyUntested.set(provider, untested);
+      if (prevFree !== undefined && prevFree !== freeTier && this.ownKeyLimits.get(provider)?.mode === "custom") {
+        this.ownKeyLimits.set(provider, { mode: "follow_key" });
+      }
       if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+    };
+    if (test === "ok") {
+      apply(false);
       return { kept: true, test: "ok", untested: false };
     }
     if (test === "offline") {
-      this.ownKeys.set(provider, key);
-      this.ownKeyFreeTier.set(provider, freeTier);
-      this.ownKeyUntested.set(provider, true);
-      if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+      apply(true);
       return { kept: true, test: "offline", untested: true };
     }
     return { kept: false, test, untested: false };
@@ -1533,6 +1546,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
   }
   async ownKeyClear(provider: Provider) {
+    this.ownKeySaveGen.set(provider, (this.ownKeySaveGen.get(provider) ?? 0) + 1);
     this.ownKeys.delete(provider);
     this.ownKeyAddedAt.delete(provider);
     this.ownKeyFreeTier.delete(provider);
@@ -1633,6 +1647,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     timers.push(setTimeout(() => {
       this.ownKeyRuns.delete(id);
       if (found === "ok") {
+        this.ownKeyUntested.set(provider, false);
         this.ownKeyDaySpent.set(provider, spent + 25);
         if (key.includes("nearlimit")) onEvent({ event: "warning", kind: "near_limit" });
         onEvent({ event: "done" });
