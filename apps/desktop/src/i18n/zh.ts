@@ -44,6 +44,7 @@ import { daemon } from "./zh/daemon";
 import { dev } from "./zh/dev";
 import { diff } from "./zh/diff";
 import { disk } from "./zh/disk";
+import { dispute } from "./zh/dispute";
 import { dock } from "./zh/dock";
 import { draftGate } from "./zh/draftGate";
 import { drafts } from "./zh/drafts";
@@ -121,6 +122,7 @@ import { pal } from "./zh/pal";
 import { panel } from "./zh/panel";
 import { paste } from "./zh/paste";
 import { pause } from "./zh/pause";
+import { parcels } from "./zh/parcels";
 import { payout } from "./zh/payout";
 import { peer } from "./zh/peer";
 import { people } from "./zh/people";
@@ -258,6 +260,7 @@ export const zh: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
@@ -335,6 +338,7 @@ export const zh: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

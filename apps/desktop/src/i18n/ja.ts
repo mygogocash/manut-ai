@@ -44,6 +44,7 @@ import { daemon } from "./ja/daemon";
 import { dev } from "./ja/dev";
 import { diff } from "./ja/diff";
 import { disk } from "./ja/disk";
+import { dispute } from "./ja/dispute";
 import { dock } from "./ja/dock";
 import { draftGate } from "./ja/draftGate";
 import { drafts } from "./ja/drafts";
@@ -121,6 +122,7 @@ import { pal } from "./ja/pal";
 import { panel } from "./ja/panel";
 import { paste } from "./ja/paste";
 import { pause } from "./ja/pause";
+import { parcels } from "./ja/parcels";
 import { payout } from "./ja/payout";
 import { peer } from "./ja/peer";
 import { people } from "./ja/people";
@@ -258,6 +260,7 @@ export const ja: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
@@ -335,6 +338,7 @@ export const ja: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

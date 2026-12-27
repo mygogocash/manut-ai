@@ -45,6 +45,7 @@ import { daemon } from "./th/daemon";
 import { dev } from "./th/dev";
 import { diff } from "./th/diff";
 import { disk } from "./th/disk";
+import { dispute } from "./th/dispute";
 import { dock } from "./th/dock";
 import { draftGate } from "./th/draftGate";
 import { drafts } from "./th/drafts";
@@ -121,6 +122,7 @@ import { pal } from "./th/pal";
 import { panel } from "./th/panel";
 import { paste } from "./th/paste";
 import { pause } from "./th/pause";
+import { parcels } from "./th/parcels";
 import { payout } from "./th/payout";
 import { peer } from "./th/peer";
 import { people } from "./th/people";
@@ -259,6 +261,7 @@ export const th: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
@@ -335,6 +338,7 @@ export const th: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

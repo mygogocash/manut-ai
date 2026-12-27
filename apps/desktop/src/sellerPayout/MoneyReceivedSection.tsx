@@ -39,7 +39,9 @@ import {
   subscribeMoneyReceivedOpen,
 } from "./chatRoute";
 import {
+  emitSellerPayoutDataChanged,
   getSellerPayoutHost,
+  onSellerPayoutDataChanged,
   onSellerPayoutSignOut,
   resolveSellerScope,
   SELLER_PAYOUT_RETENTION_MONTHS,
@@ -301,6 +303,12 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
     });
   }, [resetLocalView]);
 
+  const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => onSellerPayoutDataChanged((src) => {
+    if (src !== "payout") setReloadTick((n) => n + 1);
+  }), []);
+
   // Synchronize roles and load workspace data whenever workspace or ownership changes.
   useEffect(() => {
     workspaceRef.current = scope.workspace;
@@ -348,7 +356,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         setPhase("error");
       }
     })();
-  }, [scope.workspace, scope.owner, scope.pending, rolesKey, connected, resetLocalView]);
+  }, [scope.workspace, scope.owner, scope.pending, rolesKey, connected, resetLocalView, reloadTick]);
 
   // Move focus into newly opened cost editor or drill-down panel for keyboard and screen-reader users.
   useEffect(() => {
@@ -417,6 +425,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         costs: nextCosts,
       });
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return null;
+      emitSellerPayoutDataChanged("payout");
       return saved;
     },
     [shops, connected],
@@ -666,6 +675,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
       await payoutHost.deleteAll(myWs, "owner");
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+      emitSellerPayoutDataChanged("payout");
       resetLocalView();
       setStatusMsg(t("payout.deleted"));
       focusReadAfterDeleteRef.current = true;

@@ -74,6 +74,7 @@ import {
   type MadeLinksState,
 } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
+import { DisputesSection } from "../disputes/DisputesSection";
 import {
   applySalesRefreshResult,
   createSyntheticSalesSnapshot,
@@ -96,6 +97,7 @@ import {
   type PromoDraftState,
 } from "./promoPublish";
 import { MoneyReceivedSection } from "../sellerPayout/MoneyReceivedSection";
+import { ParcelsAttentionSection } from "../sellerPayout/ParcelsAttentionSection";
 import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
@@ -144,6 +146,10 @@ export interface ArtifactsViewProps {
   made?: ReactNode;
   /** local money received per order (item 405, S3), drawn beside what the team made */
   sellerPayout?: ReactNode;
+  /** local parcels that need attention (item 406), beside Money Received */
+  parcels?: ReactNode;
+  /** seller dispute cases and deadline clock (item 390, S4), beside the sales report in Library */
+  disputes?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
   picking?: SkillPick | null;
   skills?: SkillsReview;
@@ -357,6 +363,8 @@ export function ArtifactsView(p: ArtifactsViewProps) {
         )}
         {p.made}
         {p.sellerPayout}
+        {p.parcels}
+        {p.disputes}
         {ready && p.links.length === 0 && (
           <Empty
             icon={<MenuIcon row="artifacts" />}
@@ -1357,6 +1365,7 @@ export function ArtifactsPage() {
           setState({ kind: "reading" });
           void load();
         }}
+        disputes={<DisputesSection />}
         made={
           <MadeView
             state={made}
@@ -1483,6 +1492,7 @@ export function ArtifactsPage() {
           />
         }
         sellerPayout={<MoneyReceivedSection />}
+        parcels={<ParcelsAttentionSection />}
       />
     </>
   );

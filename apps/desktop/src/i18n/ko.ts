@@ -44,6 +44,7 @@ import { daemon } from "./ko/daemon";
 import { dev } from "./ko/dev";
 import { diff } from "./ko/diff";
 import { disk } from "./ko/disk";
+import { dispute } from "./ko/dispute";
 import { dock } from "./ko/dock";
 import { draftGate } from "./ko/draftGate";
 import { drafts } from "./ko/drafts";
@@ -121,6 +122,7 @@ import { pal } from "./ko/pal";
 import { panel } from "./ko/panel";
 import { paste } from "./ko/paste";
 import { pause } from "./ko/pause";
+import { parcels } from "./ko/parcels";
 import { payout } from "./ko/payout";
 import { peer } from "./ko/peer";
 import { people } from "./ko/people";
@@ -258,6 +260,7 @@ export const ko: Record<Key, string> = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
@@ -335,6 +338,7 @@ export const ko: Record<Key, string> = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

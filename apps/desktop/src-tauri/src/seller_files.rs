@@ -3271,12 +3271,12 @@ mod tests {
             other => panic!("expected Ok, got {other:?}"),
         }
 
-        // 2. Shopee Orders (.csv)
+        // 2. Shopee Orders (.csv) with ship-by, shipped, delivered, return status, and a missing optional column check
         let shopee_ord = dir.join("shopee-orders.csv");
         std::fs::write(
             &shopee_ord,
-            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee,SKU Reference No.,Product Name,Order Status,Ship By Date,Shipping Option,Tracking Number*\r\n\
-             SHP-1001,1,290.00,0.00,20.00,0.00,SKU-MUG-01,Ceramic Mug,To Ship,2026-12-28 18:00:00,Flash Express,TH12345678\r\n",
+            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee,SKU Reference No.,Product Name,Order Status,Ship By Date,Ship Time,Order Complete Time,Shipping Option,Tracking Number*,Return / Refund Status\r\n\
+             SHP-1001,1,290.00,0.00,20.00,0.00,SKU-MUG-01,Ceramic Mug,To Ship,2026-12-28 18:00:00,2026-12-21 10:00:00,2026-12-25 14:30:00,Flash Express,TH12345678,Return in transit\r\n",
         )
         .unwrap();
         let res = read_picked_path(&shopee_ord, &owner_req(SellerFileKind::Orders), ReaderCaps::default());
@@ -3285,7 +3285,9 @@ mod tests {
                 assert_eq!(map_id, "shopee-orders-v1");
                 assert!(!checked);
                 assert!(present_columns.contains(&"shipByDate".to_string()));
-                assert!(!present_columns.contains(&"deliveredDate".to_string()));
+                assert!(present_columns.contains(&"shippedDate".to_string()));
+                assert!(present_columns.contains(&"deliveredDate".to_string()));
+                assert!(present_columns.contains(&"returnStatus".to_string()));
                 assert_eq!(order_lines.len(), 1);
                 assert_eq!(order_lines[0].sku, "SKU-MUG-01");
                 assert_eq!(order_lines[0].gross_satang, 29_000);
@@ -3294,6 +3296,9 @@ mod tests {
                 assert_eq!(order_lines[0].carrier.as_deref(), Some("Flash Express"));
                 assert_eq!(order_lines[0].tracking_number.as_deref(), Some("TH12345678"));
                 assert_eq!(order_lines[0].ship_by_at, parse_timestamp_ms("2026-12-28 18:00:00"));
+                assert_eq!(order_lines[0].shipped_at, parse_timestamp_ms("2026-12-21 10:00:00"));
+                assert_eq!(order_lines[0].delivered_at, parse_timestamp_ms("2026-12-25 14:30:00"));
+                assert_eq!(order_lines[0].return_status.as_deref(), Some("Return in transit"));
             }
             other => panic!("expected Ok, got {other:?}"),
         }
@@ -3338,9 +3343,12 @@ mod tests {
         .unwrap();
         let res = read_picked_path(&laz_ord, &owner_req(SellerFileKind::Orders), ReaderCaps::default());
         match res {
-            SellerReadOutcome::Ok { map_id, checked, order_lines, .. } => {
+            SellerReadOutcome::Ok { map_id, checked, present_columns, order_lines, .. } => {
                 assert_eq!(map_id, "lazada-orders-v1");
                 assert!(!checked);
+                assert!(present_columns.contains(&"orderStatus".to_string()));
+                assert!(!present_columns.contains(&"shipByDate".to_string()));
+                assert!(!present_columns.contains(&"deliveredDate".to_string()));
                 assert_eq!(order_lines.len(), 1);
                 assert_eq!(order_lines[0].gross_satang, 27_000);
                 assert_eq!(order_lines[0].order_status.as_deref(), Some("shipped"));

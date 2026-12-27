@@ -45,6 +45,7 @@ import { daemon } from "./en/daemon";
 import { dev } from "./en/dev";
 import { diff } from "./en/diff";
 import { disk } from "./en/disk";
+import { dispute } from "./en/dispute";
 import { dock } from "./en/dock";
 import { draftGate } from "./en/draftGate";
 import { drafts } from "./en/drafts";
@@ -122,6 +123,7 @@ import { pal } from "./en/pal";
 import { panel } from "./en/panel";
 import { paste } from "./en/paste";
 import { pause } from "./en/pause";
+import { parcels } from "./en/parcels";
 import { payout } from "./en/payout";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
@@ -259,6 +261,7 @@ export const en = {
   ...dev,
   ...diff,
   ...disk,
+  ...dispute,
   ...dock,
   ...draftGate,
   ...drafts,
@@ -336,6 +339,7 @@ export const en = {
   ...panel,
   ...paste,
   ...pause,
+  ...parcels,
   ...payout,
   ...peer,
   ...people,

@@ -15,6 +15,9 @@ import {
   ORIGIN,
   scheduleJson,
   serveShop,
+  serveShops,
+  SHOP_A,
+  SHOP_B,
   storedSession,
   T0,
   taskJson,
@@ -439,5 +442,46 @@ describe("closing", () => {
     await settle();
     rt.close();
     expect((await waiting)?.code).toBe("disconnected");
+  });
+
+  it("drops an earlier owner's in-flight shop list when another person signs in before it returns", async () => {
+    const { api, rt, session } = setup();
+    serveShops(api, [SHOP_A, SHOP_B]);
+    api
+      .on("GET", "/v1/shops", (req) =>
+        req.bearer === "access-2"
+          ? { status: 200, json: { shops: [SHOP_B] } }
+          : { status: 200, json: { shops: [SHOP_A] } },
+      )
+      .on("DELETE", "/v1/auth/session", { status: 200, json: {} })
+      .on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:user-b") });
+
+    await rt.connect();
+    expect(((await rt.request("shops.list", {})) as { shops: { id: string }[] }).shops.map((s) => s.id)).toEqual([
+      SHOP_A.id,
+    ]);
+
+    // Hold Owner A's next poll read while A signs out and B signs in.
+    const heldA = api.hold("GET", "/v1/shops", (req) => req.bearer === "access-1");
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+
+    await session.signOut();
+    expect(await session.signIn("eyJhbGciOiJFUzI1NiJ9.e30.sig", "nonce-b")).toMatchObject({
+      kind: "signed_in",
+      tenant: "apple:user-b",
+    });
+    await settle();
+
+    // B's own read must have fetched B's shops without joining A's held read.
+    expect(((await rt.request("shops.list", {})) as { shops: { id: string; role: string }[] }).shops).toEqual([
+      expect.objectContaining({ id: SHOP_B.id, role: "helper" }),
+    ]);
+
+    // Now A's held read finally resolves: it must NOT overwrite B's shops!
+    heldA.release();
+    await settle();
+    expect(((await rt.request("shops.list", {})) as { shops: { id: string; role: string }[] }).shops).toEqual([
+      expect.objectContaining({ id: SHOP_B.id, role: "helper" }),
+    ]);
   });
 });
