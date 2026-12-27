@@ -1496,7 +1496,7 @@ impl Room {
                     }
                     st.looks.insert(app.pid, Look { title, window: w - 1, nodes });
                 }
-                guard.finish(true, Some(WorkedTarget { pid: app.pid, window: win_num, holds_pointer: false }));
+                guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
                 return Ok(Reply::ok(format!("Condition met in {}.\n{rendered}", app.name)));
             }
             if !fast && start.elapsed() >= Duration::from_millis(timeout_ms) {
@@ -1603,7 +1603,7 @@ impl Room {
             Target::TypeText { pid, window, role, label, handle, text, held, place } => {
                 let app = self.still_app(pid)?;
                 let doing = format!("Appending text in {}", app.name);
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: place.window, holds_pointer: false })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
                 let desk = self.desk.clone();
                 let reply = self
                     .control
@@ -1701,7 +1701,7 @@ impl Room {
             Target::Scroll { pid, window, window_number, root_handle, handle, x, y, dx, dy, direction } => {
                 let app = self.still_app(pid)?;
                 let doing = format!("Scrolling {direction} in {}", app.name);
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: window_number, holds_pointer: true })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
                 let desk = self.desk.clone();
                 let text = self
                     .control
@@ -1726,7 +1726,7 @@ impl Room {
             Target::ClickAt { pid, window, window_number, window_frame, root_handle, x, y } => {
                 let app = self.still_app(pid)?;
                 let doing = format!("Clicking spot in {}", app.name);
-                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget { pid, window: window_number, holds_pointer: true })?;
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
                 let desk = self.desk.clone();
                 let text = self
                     .control

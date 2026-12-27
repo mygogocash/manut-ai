@@ -267,6 +267,15 @@ impl WorkedTarget {
         }
     }
 
+    pub fn pointer(pid: i32, window: Option<u32>) -> Self {
+        Self {
+            pid,
+            window,
+            #[cfg(any(target_os = "macos", test))]
+            holds_pointer: true,
+        }
+    }
+
     fn clear_pointer(&mut self) {
         #[cfg(any(target_os = "macos", test))]
         {
@@ -397,13 +406,19 @@ impl MutationGate {
             return true;
         }
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
-        matches!(st.phase, Phase::Stopped | Phase::Paused)
+        match st.phase {
+            Phase::Stopped => true,
+            #[cfg(any(target_os = "macos", test))]
+            Phase::Paused => true,
+            _ => false,
+        }
     }
 
     /// Message explaining why [`Self::is_aborted`] returned true.
     pub fn abort_reason(&self) -> String {
         let st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
         match st.phase {
+            #[cfg(any(target_os = "macos", test))]
             Phase::Paused => PAUSED_MSG.into(),
             Phase::Stopped => STOPPED_MSG.into(),
             _ => STALE_RUN_MSG.into(),
