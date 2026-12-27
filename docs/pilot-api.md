@@ -5502,16 +5502,19 @@ the allowance's size and the prices are the owner's decisions, not made yet (`ap
 the switch. `BUDDY_FREE_ALLOWANCE_SATANG` (a string of digits, whole satang a shop a Bangkok month) sets the allowance; the
 constant of the same name is 0 until the owner sets it, and a value that is not a whole number reads as 0.
 
-**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang, byFeature }` with `cache-control: no-store`, so the desktop can
+**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang, byFeature, byMember }` with `cache-control: no-store`, so the desktop can
 show the hosted choice as "coming soon" or available. Off, it answers `{ on: false, allowanceSatang: null, spentSatang: null }`
 and reads nothing, not even a session. On, it needs the owner's session (401 without one, 403 `owner_only` for a helper) and
 answers the smaller of the shop's cap and the allowance, and the shop's spend this month in whole satang (rounded up).
 `byFeature` (item 304f) is that month's spend by what made each call, read in the same read as `spentSatang`:
 `[{ feature, spentSatang }]`, only the features that made a call, in the order `manut_chat`, `team_work`, `daily_summary`,
 `buddy_chat`, `buddy_stream`, `buddy_routine`, then `before_features` (spend from before features were counted), each in
-whole satang rounded up (so the shares can add up to a satang or two more than `spentSatang`, never less). A month with no
-call answers `[]`. The list may grow: a reader that meets a feature it does not know says it could not read the
-breakdown rather than guess (`docs/model-gateway.md`, "Spend by feature").
+whole satang rounded up (so the shares can add up to a satang or two more than `spentSatang`, never less). `byMember`
+(item 412) is that same month's spend by team member, read in the same read: `[{ member, spentSatang }]`, in roster order
+(`manut`, `nam`, `pim`, `ton`, `kit`), then workspace characters (`ch-...`) alphabetically, then `no_member`, then
+`before_members` (spend from before members were counted), each in whole satang rounded up. A month with no call answers
+`[]` for both. Either list may grow: a reader that meets an entry it does not know says it could not read that breakdown
+rather than guess (`docs/model-gateway.md`, "Spend by feature" and "Spend by member").
 
 **`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
 are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body

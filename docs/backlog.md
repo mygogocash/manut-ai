@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 4, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (3)
+## In flight (4)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,6 +17,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
 | 399 | `feat/shop-jobs-register` | One register of shop jobs (`packages/shop-jobs`, `docs/decisions/399-shop-jobs-register.md`): pure package holding the six job kinds (input shape, `@manut/member-grants` ... | Opus |
+| 412 | `feat/spend-by-member` | The month's AI spend by member of the team (`apps/api/src/model-members.ts`, `docs/decisions/412-spend-by-member.md`): adds `member` (roster id, live workspace character ... | Opus |
 
 ## Ready to build (2)
 

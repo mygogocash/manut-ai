@@ -114,10 +114,12 @@ or choose a compatible agent before sending.
 - **Settings › Manut's AI in Connected** reads `GET /v1/buddy/hosted` when it opens: on, the allowance is a road and the row
   says how much of this month's allowance is used, in baht from whole satang; a read that fails says it could not tell, and
   never that the allowance is closed. Practice has no backend and keeps it as "Coming soon". Under the row it lists this
-  month's spend by what made each call (item 304f, the read's `byFeature`): the chat with Manut, the team's work, the daily
-  summary, the allowance's answers whole and streamed, routines read from the owner's words, and spend from before features
-  were counted. A month with no call says nothing was spent; a breakdown it cannot read (missing, or naming a feature this
-  app does not know) says it could not tell, never zero.
+  month's spend by what made each call (item 304f, `byFeature`) beside this month's spend by team member (item 412,
+  `byMember`), drawn with the same component in all five languages: built-in roster members (including a member who has left
+  the team, by their kept name), workspace characters (or a neutral label when a character has left), app utility calls with
+  no team member (`no_member`), and spend from before per-member metering (`before_members`). A month with no call says
+  nothing was spent; a breakdown it cannot read (missing, or naming an entry this app does not know) says it could not tell,
+  never zero.
 - **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
   Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
   own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
