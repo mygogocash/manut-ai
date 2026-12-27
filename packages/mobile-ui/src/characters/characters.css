@@ -20,7 +20,7 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--rad-pill);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
@@ -48,7 +48,7 @@
   width: 100%;
   min-height: 44px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--rad);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);
@@ -56,6 +56,12 @@
   line-height: 1.45;
   text-align: left;
   cursor: pointer;
+}
+.cp-item .pf-face,
+.cp-pill .pf-face,
+.cs-mob-preview .pf-face {
+  border-radius: 30%;
+  overflow: hidden;
 }
 .cp-item[aria-current="true"] {
   background: var(--band);
@@ -68,7 +74,7 @@
   gap: 6px;
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--rad-pill);
   border: 1px solid var(--line);
   background: var(--band);
   color: var(--ink);
@@ -85,7 +91,7 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--rad-sm);
   border: 0;
   background: transparent;
   color: var(--mut);
@@ -120,7 +126,7 @@
   max-height: 88vh;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
+  border-radius: var(--rad-xl);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
@@ -167,7 +173,7 @@
 .cs-mob-warn {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--rad);
   border: 1px solid var(--erri);
   background: var(--band);
   color: var(--erri);
@@ -179,7 +185,7 @@
   min-height: 48px;
   box-sizing: border-box;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--rad);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
@@ -192,7 +198,7 @@
   min-height: 88px;
   box-sizing: border-box;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--rad);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
@@ -208,7 +214,7 @@
 .cs-mob-chip {
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--rad-pill);
   border: 1px solid var(--line);
   background: var(--band);
   color: var(--ink);
@@ -233,7 +239,7 @@
 .cs-mob-btn {
   min-height: 48px;
   padding: 0 18px;
-  border-radius: 12px;
+  border-radius: var(--rad);
   border: 1px solid var(--line);
   background: var(--band);
   color: var(--ink);
@@ -261,7 +267,7 @@
   align-items: center;
   gap: 12px;
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--rad-lg);
   border: 1px solid var(--line);
   background: var(--band);
 }
@@ -299,7 +305,7 @@
 .cs-mob-sel {
   min-height: 48px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--rad);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);

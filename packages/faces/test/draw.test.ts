@@ -1,8 +1,30 @@
-// A face is the brand mark's own silhouette in a member's colours, and each state draws its own parts and no others, so a
-// face is right with no stylesheet (the moves are faces.css's: test/css.test.ts).
+// A face is the approved Cast portrait on a 30% portrait ground (while the brand mark keeps 22.5%), cropped across three
+// size tiers (16-144px), with strict render-boundary validation and the 55 approved Cast SVGs verified clean.
 import { describe, expect, it } from "vitest";
 import MARK from "../../../apps/desktop/src/assets/manut-mark.svg?raw";
-import { CORNER, FACE_STATES, FAMILY, MANUT_LOOK, OWNER_LOOK, SILHOUETTE, SWATCHES, TICK, face, familyLook, grey, lookOf, type FaceLook, type FaceState } from "../src/index";
+import {
+  CAST_HEADS,
+  CORNER,
+  FACE_STATES,
+  FAMILY,
+  MANUT_LOOK,
+  OWNER_LOOK,
+  PORTRAIT_CORNER,
+  SILHOUETTE,
+  SWATCHES,
+  TICK,
+  face,
+  faceDetail,
+  familyLook,
+  grey,
+  lookOf,
+  makePick,
+  type FaceLook,
+  type FaceState,
+} from "../src/index";
+
+/** All 55 owner-approved Cast SVGs bundled in `packages/faces/assets/cast/`. */
+const CAST_SVGS = import.meta.glob("../assets/cast/*.svg", { query: "?raw", import: "default", eager: true });
 
 /** The element names in `svg`, checking as it goes that every element opened is closed in order. */
 function elements(svg: string): string[] {
@@ -23,27 +45,85 @@ function elements(svg: string): string[] {
 const mali = FAMILY.mali!;
 const has = (svg: string, d: string) => svg.includes(`d="${d}"`);
 const TICK_EYE = TICK;
-const FOCUS = "M194 244 L230 240";
-const HAPPY = "M192 240 C200 222 222 222 230 240";
-const SHUT = "M192 230 C200 246 222 246 230 230";
-const BROW = "M188 190 C200 178 222 176 238 182";
-const SMILE = "M174 318 C184 326 198 322 204 312";
-const LAPTOP = '<rect x="150" y="410" width="250" height="140" rx="18"';
-const OPEN_EYE = '<circle cx="212" cy="232" r="15"';
+const FOCUS = "M194 242 L230 238";
+const HAPPY = "M190 242 C198 220 224 220 232 242";
+const SHUT = "M190 232 C200 246 222 246 232 232";
+const BROW = "M193 186 C204 172 224 168 243 177";
+const SMILE = "M182 322 C191 335 208 331 216 314";
+const OPEN_EYE = '<ellipse cx="212" cy="230" rx="15" ry="18"';
 
-describe("the brand mark, unchanged", () => {
-  it("draws the mark's own silhouette, tick and corner", () => {
+describe("the brand mark keeps 22.5% while portraits use 30%", () => {
+  it("holds the brand mark file to its own 22.5% corner and draws portraits with the 30% corner", () => {
     const figure = /<path fill="#1F2022" d="([^"]+)"/.exec(MARK)?.[1];
     expect(figure).toBe(SILHOUETTE);
     expect(MARK).toContain(`d="${TICK}"`);
+    expect(CORNER).toBe(115.2);
+    expect(PORTRAIT_CORNER).toBe(153.6);
     expect(MARK).toContain(`rx="${CORNER}"`);
-    // Manut's own face at rest is the mark: its ground, its figure, its tick, its corner
+    // Manut's portrait keeps Manut's ground, figure and tick, on the 30% portrait ground
     const manut = face("manut", "idle", 64);
-    expect(manut).toContain(`d="${SILHOUETTE}"`);
     expect(manut).toContain(`fill="${MANUT_LOOK.ground}"`);
-    expect(manut).toContain(`stop-color="${MANUT_LOOK.figure}"`);
+    expect(manut).toContain(`fill="${MANUT_LOOK.figure}"`);
     expect(has(manut, TICK)).toBe(true);
-    expect(manut).toContain(`<rect width="512" height="512" rx="${CORNER}"/>`);
+    expect(manut).toContain(`<rect x="0" y="0" width="512" height="512" rx="${PORTRAIT_CORNER}"/>`);
+    expect(manut).not.toContain(`rx="${CORNER}"`);
+  });
+});
+
+describe("the 55 owner-approved Cast SVGs", () => {
+  it("bundles all 55 Cast SVGs with valid SVG markup and zero scripts, links, or font references", () => {
+    const entries = Object.entries(CAST_SVGS);
+    expect(entries).toHaveLength(55);
+    for (const [path, svg] of entries) {
+      expect(svg.startsWith("<svg "), path).toBe(true);
+      expect(svg.trimEnd().endsWith("</svg>"), path).toBe(true);
+      expect(svg, path).not.toMatch(/<script|<a\b|<link\b|href=|xlink:href|@font-face|font-family|https?:|javascript:|on[a-z]+=/i);
+    }
+    for (const head of ["manut", ...CAST_HEADS] as const) {
+      expect(CAST_SVGS[`../assets/cast/${head}.svg`], head).toBeTruthy();
+    }
+  });
+});
+
+describe("six distinct cast heads and three size tiers", () => {
+  it("draws distinct silhouettes for Manut and all six cast heads, even worn plain in the same colour", () => {
+    const svgs = new Set<string>();
+    for (const head of ["manut", ...CAST_HEADS] as const) {
+      const look: FaceLook = head === "manut" ? MANUT_LOOK : lookOf(makePick("sky", head, true));
+      const svg = face(look, "idle", 36, { id: head });
+      expect(svg).toContain(`data-head="${head}"`);
+      // At 36px (md tier, viewBox width 446), 30% corner is 133.8
+      expect(svg).toContain('viewBox="74 4 446 446"');
+      expect(svg).toContain('rx="133.8"');
+      svgs.add(svg.replaceAll(head, "X"));
+    }
+    expect(svgs.size).toBe(7);
+  });
+
+  it("crops and adapts detail across small (<28px), medium (28-55px, including 36px side menu), and large (>=56px up to 144px)", () => {
+    expect(faceDetail(20)).toBe("sm");
+    expect(faceDetail(27)).toBe("sm");
+    expect(faceDetail(28)).toBe("md");
+    expect(faceDetail(36)).toBe("md");
+    expect(faceDetail(55)).toBe("md");
+    expect(faceDetail(56)).toBe("lg");
+    expect(faceDetail(144)).toBe("lg");
+
+    const sm = face(mali, "idle", 20, { id: "s" });
+    const md = face(mali, "idle", 36, { id: "m" });
+    const lg = face(mali, "idle", 144, { id: "l" });
+    expect(sm).toContain('data-d="sm"');
+    expect(sm).toContain('viewBox="86 14 420 420"');
+    expect(sm).toContain('rx="126"');
+    expect(md).toContain('data-d="md"');
+    expect(md).toContain('viewBox="74 4 446 446"');
+    expect(md).toContain('rx="133.8"');
+    expect(lg).toContain('data-d="lg"');
+    expect(lg).toContain('viewBox="0 0 512 512"');
+    expect(lg).toContain(`rx="${PORTRAIT_CORNER}"`);
+    // Small size strips thin 8px hair-strand lines for clarity at 16-24px.
+    expect(sm).not.toContain('stroke-width="8"');
+    expect(md).toContain('stroke-width="8"');
   });
 });
 
@@ -58,7 +138,7 @@ describe("each state draws its own parts", () => {
       shut: has(svg, SHUT),
       brow: has(svg, BROW),
       smile: has(svg, SMILE),
-      laptop: svg.includes(LAPTOP),
+      laptop: svg.includes(`fill="${mali.wear}" stroke="${mali.ground}"`),
       hands: [...svg.matchAll(/class="mf-h([lr])" transform="([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`),
     };
   };
@@ -83,7 +163,6 @@ describe("each state draws its own parts", () => {
     expect(parts("paused")).toEqual({ ...none, shut: true });
     const svg = face(mali, "paused", 56);
     expect(svg).toContain('opacity=".7"');
-    // none of the member's own colours is left, only their greys
     for (const c of [mali.ground, mali.figure, mali.wear!]) {
       expect(svg).not.toContain(c);
       expect(svg).toContain(grey(c));
@@ -99,14 +178,12 @@ describe("each state draws its own parts", () => {
 describe("a face's look", () => {
   it("draws in the member's colours: the ground, the figure and the thing worn", () => {
     const svg = face(mali, "work", 34);
-    expect(svg).toContain(`<rect width="512" height="512" fill="${mali.ground}"/>`);
-    expect(svg).toContain(`stop-color="${mali.figure}"`);
-    // the headset and the laptop in the wear colour
+    expect(svg).toContain(`<rect x="74" y="4" width="446" height="446" fill="${mali.ground}"/>`);
+    expect(svg).toContain(`fill="${mali.figure}"`);
     expect(svg).toContain(`stroke="${mali.wear}" stroke-width="28"`);
-    expect(svg).toContain(`${LAPTOP} fill="${mali.wear}"/>`);
   });
 
-  it("draws every thing a member may wear, each different, and none for none", () => {
+  it("draws every legacy accessory cleanly and maps each to its cast head", () => {
     const drawn = new Set<string>();
     for (const accessory of ["headset", "cap", "glasses", "beret", "coin", "flower", "bowtie"] as const) {
       const svg = face(lookOf({ colour: "sky", accessory }), "idle", 56, { id: "x" });
@@ -114,71 +191,92 @@ describe("a face's look", () => {
       drawn.add(svg);
     }
     expect(drawn.size).toBe(7);
-    // the coin's baht sign is a path, never text that waits on a font
     expect(face(FAMILY.arm!, "idle")).not.toContain("<text");
   });
 
   it("draws a person round and wearing nothing, so nobody mistakes an AI member for a person", () => {
-    const person: FaceLook = { ...OWNER_LOOK, accessory: "headset" };
+    const person: FaceLook = { ...OWNER_LOOK, accessory: "headset", head: "mali" };
     const svg = face(person, "idle", 34);
     expect(svg).toContain('<clipPath id="');
     expect(svg).toContain('<circle cx="256" cy="256" r="256"/>');
-    expect(svg).not.toContain(`rx="${CORNER}"`);
+    expect(svg).not.toContain(`rx="${PORTRAIT_CORNER}"`);
+    expect(svg).toContain('data-head="plain"');
     expect(svg).toBe(face(OWNER_LOOK, "idle", 34));
   });
 
-  it("knows the redesign's family by name, and draws any other name in a colour of the set, wearing nothing", () => {
+  it("knows the family by name, and falls back safely to a plain member for unknown names", () => {
     expect(face("kit", "idle", 24, { id: "a" })).toBe(face(FAMILY.kit!, "idle", 24, { id: "a" }));
+    expect(face("guest", "idle", 36, { id: "g" })).toBe(face(FAMILY.guest!, "idle", 36, { id: "g" }));
     const other = familyLook("stock");
     expect(SWATCHES.map((s) => s.ground)).toContain(other.ground);
     expect(other.accessory).toBe("none");
+    expect(other.plain).toBe(true);
     expect(familyLook("stock")).toEqual(other);
+    expect(face("unknown-face-name", "idle", 36)).toContain('data-head="plain"');
   });
 
-  it("draws a name that every object inherits as any other name, never as what it inherits", () => {
+  it("draws prototype-inherited names and untrusted strings safely as plain members without injection", () => {
     const grounds = SWATCHES.map((s) => s.ground);
-    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", '"/><script>alert(1)</script>']) {
       const look = familyLook(name);
-      // a look of the set, wearing nothing: not a function, and not Object's prototype
       expect(typeof look, name).toBe("object");
       expect(grounds, name).toContain(look.ground);
       expect(look.accessory, name).toBe("none");
-      expect(look, name).toEqual(lookOf({ colour: SWATCHES.find((s) => s.ground === look.ground)!.id, accessory: "none" }));
-      // and its face is drawn in that colour, not in Manut's fallback
-      expect(face(name, "idle", 24, { id: "p" }), name).toContain(`fill="${look.ground}"`);
+      expect(look.plain, name).toBe(true);
+      const svg = face(name, "idle", 24, { id: "p" });
+      expect(svg, name).toContain(`fill="${look.ground}"`);
+      expect(svg, name).toContain('data-head="plain"');
+      expect(svg, name).not.toMatch(/script|alert\(/i);
     }
+  });
+
+  it("falls back safely to a plain member when an unrecognised head reaches the render boundary", () => {
+    const badHead = { ground: "#D6E2FA", figure: "#16264A", wear: "#3D6FD8", accessory: "cap", head: 'dragon"/><script>' } as unknown as FaceLook;
+    const svg = face(badHead, "idle", 36, { id: "bh" });
+    expect(svg).toContain('data-head="plain"');
+    expect(svg).not.toContain("dragon");
+    expect(svg).not.toContain("<script");
+    expect(svg).toBe(face({ ground: "#D6E2FA", figure: "#16264A", wear: "#3D6FD8", accessory: "none", plain: true }, "idle", 36, { id: "bh" }));
   });
 });
 
 describe("markup that is safe and well formed", () => {
-  it("is one svg element, sized as asked, hidden from a screen reader", () => {
-    for (const size of [18, 34, 56]) {
+  it("is one svg element, sized across 20-144px, hidden from a screen reader, with zero network/script markup", () => {
+    for (const size of [20, 24, 32, 36, 56, 64, 144]) {
       const svg = face(mali, "ask", size);
       expect(elements(svg)[0]).toBe("svg");
       expect(svg).toMatch(new RegExp(`^<svg [^>]*width="${size}" height="${size}"`));
       expect(svg).toContain('aria-hidden="true"');
       expect(svg.endsWith("</svg>")).toBe(true);
+      expect(svg).not.toMatch(/<script|<text|href=|xlink:href|https?:|javascript:|on[a-z]+=/i);
     }
     expect(face(mali, "idle", Number.NaN)).toContain('width="32"');
     expect(face(mali, "idle", -4)).toContain('width="32"');
   });
 
-  it("names its clip and gradients by the caller's id, cleaned, so two faces in one page never share them", () => {
+  it("names its clip paths by the caller's id, cleaned, so two faces in one page never share them", () => {
     const a = face(mali, "idle", 34, { id: ":r1:" });
     const b = face(mali, "idle", 34, { id: ":r2:" });
     expect(a).toContain('clip-path="url(#cmfr1)"');
+    expect(a).toContain('clip-path="url(#bmfr1)"');
     expect(b).toContain('clip-path="url(#cmfr2)"');
+    expect(b).toContain('clip-path="url(#bmfr2)"');
     expect(a).not.toContain(":r1:");
-    // with no id, the same face has the same names, and another face others
     expect(face(mali, "idle")).toBe(face(mali, "idle"));
     expect(/id="(c[^"]+)"/.exec(face(mali, "idle"))![1]).not.toBe(/id="(c[^"]+)"/.exec(face(mali, "work"))![1]);
   });
 
-  it("reads colours as #rrggbb only, so nothing typed elsewhere reaches the page", () => {
-    const bad = { ground: '"/><script>alert(1)</script>', figure: "red", wear: "url(x)", accessory: "headset" } as unknown as FaceLook;
+  it("reads colours as 6-digit #RRGGBB only, so malformed hex or injected text never reaches the page", () => {
+    const bad = {
+      ground: '"/><script>alert(1)</script>',
+      figure: "#fff",
+      wear: "url(https://evil.example/x.svg)",
+      accessory: "headset",
+    } as unknown as FaceLook;
     const svg = face(bad, "work", 34);
-    expect(svg).not.toMatch(/script|red"|url\(x\)/);
+    expect(svg).not.toMatch(/script|#fff|evil\.example|url\(https/i);
     expect(svg).toContain(`fill="${MANUT_LOOK.ground}"`);
+    expect(svg).toContain(`fill="${MANUT_LOOK.figure}"`);
     expect(elements(svg).filter((e) => e === "svg")).toHaveLength(1);
   });
 });

@@ -1,3 +1,4 @@
+import { CAST_HEADS } from "@manut/faces";
 import { describe, expect, it } from "vitest";
 import {
   CHARACTER_PRESETS,
@@ -88,12 +89,49 @@ describe("@manut/character-agents", () => {
 
   it("validates every built-in preset except blank having empty name/role", () => {
     for (const preset of CHARACTER_PRESETS) {
+      expect(CAST_HEADS).toContain(preset.look.head);
       if (preset.id === "blank") {
         expect(sanitizeCharacter(draftFromPreset(preset.id))).toBeNull();
         continue;
       }
       const res = validateCharacter(draftFromPreset(preset.id));
       expect(res.ok, `preset ${preset.id}`).toBe(true);
+    }
+  });
+
+  it("accepts legacy and head-based looks and pairs new heads with compatible accessories", () => {
+    const legacy = validateCharacter(base);
+    expect(legacy.ok).toBe(true);
+    if (legacy.ok) expect(legacy.character.look).toEqual({ colour: "peach", accessory: "headset" });
+
+    const byHead = validateCharacter({ ...base, look: { colour: "rose", head: "nok" } });
+    expect(byHead.ok).toBe(true);
+    if (byHead.ok) expect(byHead.character.look).toEqual({ colour: "rose", accessory: "glasses", head: "nok" });
+
+    const plainHead = validateCharacter({ ...base, look: { colour: "aqua", head: "guest", plain: true } });
+    expect(plainHead.ok).toBe(true);
+    if (plainHead.ok) expect(plainHead.character.look).toEqual({ colour: "aqua", accessory: "none", head: "guest", plain: true });
+  });
+
+  it("refuses unknown face heads, Manut's reserved head, malformed hex colours, and injected look keys", () => {
+    const invalidLooks: unknown[] = [
+      { colour: "peach", accessory: "headset", head: "manut" },
+      { colour: "peach", accessory: "headset", head: "dragon" },
+      { colour: "peach", accessory: "headset", head: "__proto__" },
+      { colour: "#F6D5CB", accessory: "headset" },
+      { colour: "#fff", accessory: "headset" },
+      { colour: "neon", accessory: "headset" },
+      { colour: "peach", accessory: "crown" },
+      { colour: "peach", head: "mali", plain: "yes" },
+      { colour: "peach", accessory: "headset", svg: "<svg onload=alert(1)>" },
+      { colour: "peach", accessory: "headset", ground: "#000000" },
+    ];
+    for (const look of invalidLooks) {
+      expect(validateCharacter({ ...base, look }), JSON.stringify(look)).toEqual({
+        ok: false,
+        reason: "invalid_look",
+        field: "look",
+      });
     }
   });
 
