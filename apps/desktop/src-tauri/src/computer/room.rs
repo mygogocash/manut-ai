@@ -173,7 +173,8 @@ pub trait Desk: Send + Sync {
     fn windows(&self, pid: i32) -> Result<Vec<String>, String>;
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
-    /// A PNG picture of that window (legacy/snapshot path; `get_app_state` uses `capture_rgba` + `privacy` masking).
+    /// A PNG picture of that window (used by `snap.rs`; `get_app_state` uses `capture_rgba` + `privacy` masking).
+    #[cfg(any(target_os = "macos", test))]
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String>;
     /// Captures window `window` of app `pid` as raw RGBA pixels (ScreenCaptureKit on macOS) so `room.rs` can paint over
     /// sensitive fields and compare local frames for settling and after-action outcomes.
