@@ -57,5 +57,10 @@ test("per-key usage limits show the honest label, provider limit link, and save 
   await page.getByTestId("bai-limit-mode-openai").getByText("Custom cap").click();
   await page.getByTestId("bai-limit-day-openai").fill("1500");
   await page.getByTestId("bai-limit-save-openai").click();
-  await expect(page.getByTestId("bai-note-openai")).toHaveText("Saved in this computer's keychain.");
+  await expect(page.getByTestId("bai-note-openai")).toHaveText("Usage limit saved.");
+
+  // Reopen Settings to verify the custom cap persisted rather than reading a stale save note.
+  await page.keyboard.press("Escape");
+  await openSettings(page, "ai");
+  await expect(page.getByTestId("bai-limit-day-openai")).toHaveValue("1500");
 });

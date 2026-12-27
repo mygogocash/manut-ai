@@ -370,16 +370,16 @@ impl Chats {
 ///   missing usage chunks, Stop without usage).
 /// - Zero (`ReleasedFailed`) when the provider refused or was unreachable before answering.
 pub(crate) fn settle_outcome_for(model: &ModelSpec, info: &StreamInfo) -> SettleOutcome {
-    if let Some((input_tokens, output_tokens)) = info.usage.complete() {
-        match model.cost_millisatang(input_tokens, output_tokens, DEFAULT_SATANG_PER_USD) {
-            Ok(millisatang) => return SettleOutcome::Exact { input_tokens, output_tokens, millisatang },
-            Err(_) => return SettleOutcome::Unreadable,
+    let completed_cleanly = !info.stopped && matches!(info.final_out, Out::Done | Out::Error(Failure::Cut | Failure::Declined));
+    if completed_cleanly {
+        if let Some((input_tokens, output_tokens)) = info.usage.complete() {
+            match model.cost_millisatang(input_tokens, output_tokens, DEFAULT_SATANG_PER_USD) {
+                Ok(millisatang) => return SettleOutcome::Exact { input_tokens, output_tokens, millisatang },
+                Err(_) => return SettleOutcome::Unreadable,
+            }
         }
     }
-    if info.status == Some(200)
-        || info.saw_delta
-        || matches!(info.final_out, Out::Done | Out::Error(Failure::Cut | Failure::Declined))
-    {
+    if info.status == Some(200) || info.saw_delta || info.stopped || completed_cleanly {
         return SettleOutcome::Unreadable;
     }
     SettleOutcome::ReleasedFailed
@@ -496,7 +496,8 @@ where
     } else {
         worst_case_millisatang(&model, system, lines, max_tokens).map_err(String::from)?
     };
-    let effective_chat_key = if chat_key.trim().is_empty() { conn.id.as_str() } else { chat_key };
+    let trimmed_chat = chat_key.trim();
+    let effective_chat_key = if trimmed_chat.is_empty() { conn.id.as_str() } else { trimmed_chat };
 
     let grant = meter
         .reserve(home, conn, provider.local, effective_chat_key, worst_msat, at_ms)
@@ -538,12 +539,13 @@ where
         if post_near && !grant.near_limit && matches!(info.final_out, Out::Done | Out::Error(Failure::Cut)) {
             sink(Out::Warning("near_limit"));
         }
-        if info.final_out == Out::Error(Failure::NoCredit) {
+        let is_no_credit = info.final_out == Out::Error(Failure::NoCredit);
+        sink(info.final_out);
+        if is_no_credit {
             if let Some(refresh) = on_no_credit {
                 refresh();
             }
         }
-        sink(info.final_out);
     });
     Ok(id)
 }
@@ -758,7 +760,7 @@ pub fn refresh_provider_limit_at(
     if spec.limit_reader == LimitReaderKind::None {
         return Some(ProviderLimitState::Unsupported);
     }
-    if !meter.should_refresh_provider_limit(conn_id, at_ms, force) {
+    if !meter.try_claim_provider_limit_refresh(conn_id, at_ms, force) {
         return None;
     }
     let state = fetch_provider_limit_at(spec, url, key);
@@ -855,7 +857,7 @@ pub fn usage_with(
         if refresh && has_reader && meter.should_refresh_provider_limit(&conn.id, at_ms, false) {
             refresh_provider_limit_with(home, catalog, keys, meter, &conn.id, false, at_ms);
         }
-        out.push(meter.snapshot(home, conn, spec.local, has_reader, at_ms));
+        out.push(meter.snapshot_checked(home, conn, spec.local, has_reader, at_ms)?);
     }
     Ok(out)
 }
@@ -968,6 +970,9 @@ where
         let stored = keys.read(&conn.id)?.ok_or("none")?;
         Some(unseal_key(&conn.id, &conn.provider, stored)?)
     };
+    if spec.limit_reader != LimitReaderKind::None && meter.needs_provider_refresh_before_chat(&conn, spec.local, at_ms) {
+        refresh_provider_limit_with(home, catalog, keys, meter, &conn.id, false, at_ms);
+    }
     let on_no_credit: Option<Box<dyn FnOnce() + Send>> = if spec.limit_reader != LimitReaderKind::None {
         let home_clone = home.to_path_buf();
         let meter_clone = meter.clone();

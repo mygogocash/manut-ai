@@ -29,14 +29,15 @@ import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjec
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import { CATALOG, findProvider, providerIds, validateKeyFormat, type Catalog } from "@manut/model-catalog";
-import type {
-  ConnectionLimit,
-  ConnectionUsageView,
-  ConnectionView,
-  KeyEvent,
-  KeyTest,
-  OwnKeyHost,
-  Provider,
+import {
+  DEFAULT_PAID_DAILY_CAP_SATANG,
+  type ConnectionLimit,
+  type ConnectionUsageView,
+  type ConnectionView,
+  type KeyEvent,
+  type KeyTest,
+  type OwnKeyHost,
+  type Provider,
 } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
@@ -1497,7 +1498,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
             ? limit.dailySatang !== undefined
               ? limit.dailySatang + bump
               : null
-            : 5000 + bump;
+            : DEFAULT_PAID_DAILY_CAP_SATANG + bump;
       const effMonth =
         limit.mode === "custom" && limit.monthlySatang !== undefined ? limit.monthlySatang + bump : null;
       const atLimit = (effDay !== null && spent >= effDay) || (effMonth !== null && spent >= effMonth);
@@ -1519,6 +1520,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         effectiveDailyCapSatang: effDay,
         effectiveMonthlyCapSatang: effMonth,
         effectiveDailyMessages: null,
+        defaultDailyCapSatang: DEFAULT_PAID_DAILY_CAP_SATANG,
         todayBumpSatang: bump,
         nearLimit,
         atLimit,
@@ -1533,7 +1535,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (!this.ownKeys.has(provider)) throw new Error("none");
     this.ownKeyLimits.set(provider, limit);
   }
-  async ownKeyBumpToday(provider: Provider, extraSatang = 5000) {
+  async ownKeyBumpToday(provider: Provider, extraSatang = DEFAULT_PAID_DAILY_CAP_SATANG) {
     if (!this.ownKeys.has(provider)) throw new Error("none");
     this.ownKeyBumpSatang.set(provider, (this.ownKeyBumpSatang.get(provider) ?? 0) + extraSatang);
   }
@@ -1551,7 +1553,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
           ? limit.dailySatang !== undefined
             ? limit.dailySatang + bump
             : null
-          : 5000 + bump;
+          : DEFAULT_PAID_DAILY_CAP_SATANG + bump;
     if ((key.includes("atcap") && bump === 0) || (effDay !== null && spent >= effDay)) {
       throw new Error("cap_reached");
     }

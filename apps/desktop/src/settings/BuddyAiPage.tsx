@@ -72,6 +72,8 @@ export interface BuddyAiViewProps {
   connectedNote?: boolean;
   /** Per-connection own-key usage & spending limits, keyed by provider id. Separate from `hostedUse`. */
   usage?: Record<Provider, ConnectionUsageView>;
+  /** True when the shell could not read the usage ledger: never show zero for a failed read. */
+  usageError?: boolean;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onDraft: (provider: Provider, value: string) => void;
@@ -247,6 +249,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                   <OwnKeyLimits
                     spec={spec}
                     usage={p.usage?.[x] ?? null}
+                    usageError={p.usageError}
                     busy={p.busy !== null}
                     onSaveLimit={(limit) => p.onSaveLimit?.(x, limit)}
                     onOpenLimitPage={spec.limitPage && p.onOpenLimitPage ? () => p.onOpenLimitPage?.(x) : undefined}
@@ -261,10 +264,16 @@ export function BuddyAiView(p: BuddyAiViewProps) {
   );
 }
 
-/** The words for what the shell answered a Save, a Test or a Remove with. */
-export function noteOf(provider: Provider, found: KeyTest | "saved" | "removed" | "refused", catalog: Catalog = CATALOG): KeyNote {
+/** The words for what the shell answered a Save, a Test, a Limit change or a Remove with. */
+export function noteOf(
+  provider: Provider,
+  found: KeyTest | "saved" | "limit_saved" | "invalid_limit" | "removed" | "refused",
+  catalog: Catalog = CATALOG,
+): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
+  if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
+  if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
   return { kind: "error", text: failureSaid(found, provider, catalog) };
 }
@@ -323,6 +332,7 @@ export function BuddyAiPage({
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
   const [usage, setUsage] = useState<Record<Provider, ConnectionUsageView>>({});
+  const [usageError, setUsageError] = useState(false);
   const [drafts, setDrafts] = useState<Record<Provider, string>>({});
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
@@ -337,13 +347,22 @@ export function BuddyAiPage({
         const ok = validKeyStatus(result, catalog);
         setKept(ok ? result : "unknown");
         if (ok && host.ownKeyUsage) {
-          const list = await host.ownKeyUsage(refreshLimits).catch(() => null);
-          if (mine === generation.current && Array.isArray(list)) {
-            const byProvider: Record<Provider, ConnectionUsageView> = {};
-            for (const row of list) {
-              if (!byProvider[row.provider]) byProvider[row.provider] = row;
+          try {
+            const list = await host.ownKeyUsage(refreshLimits);
+            if (mine === generation.current) {
+              if (Array.isArray(list)) {
+                const byProvider: Record<Provider, ConnectionUsageView> = {};
+                for (const row of list) {
+                  if (!byProvider[row.provider]) byProvider[row.provider] = row;
+                }
+                setUsage(byProvider);
+                setUsageError(false);
+              } else {
+                setUsageError(true);
+              }
             }
-            setUsage(byProvider);
+          } catch {
+            if (mine === generation.current) setUsageError(true);
           }
         }
       } catch (error) {
@@ -361,7 +380,7 @@ export function BuddyAiPage({
     return invalidate;
   }, [read]);
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
-  const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "removed">) => {
+  const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "limit_saved" | "removed">) => {
     setBusy(x);
     note(x, null);
     try {
@@ -369,7 +388,8 @@ export function BuddyAiPage({
     } catch (e) {
       const word = String(e instanceof Error ? e.message : e);
       // a keychain this computer lacks shows as the keys' own note once `read` below finds it
-      note(x, noteOf(x, word === "refused" ? "refused" : "failed", catalog));
+      const mapped = word === "refused" ? "refused" : word === "invalid_limit" ? "invalid_limit" : "failed";
+      note(x, noteOf(x, mapped, catalog));
     } finally {
       setBusy(null);
       await read();
@@ -387,6 +407,7 @@ export function BuddyAiPage({
       connectedNote={!!hosted || runtimeKind() === "http"}
       kept={kept}
       usage={usage}
+      usageError={usageError}
       drafts={drafts}
       notes={notes}
       busy={busy}
@@ -420,7 +441,7 @@ export function BuddyAiPage({
           ? (x, limit) => {
               void run(x, async () => {
                 await host.ownKeySetLimit?.(x, limit);
-                return "saved";
+                return "limit_saved";
               });
             }
           : undefined

@@ -593,15 +593,32 @@ pub fn update_connection_limit(
     id_or_provider: &str,
     limit: LimitConfig,
 ) -> Result<(), String> {
-    super::limits::validate_limit_config(&limit).map_err(String::from)?;
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
     let mut file = load_or_upgrade_locked(home, catalog, keys)?;
-    let idx = file
-        .connections
-        .iter()
-        .position(|c| c.id == id_or_provider)
-        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
-        .ok_or_else(|| "none".to_string())?;
+    let idx = if let Some(exact) = file.connections.iter().position(|c| c.id == id_or_provider) {
+        exact
+    } else {
+        // Match `find_connection`: prefer a connection for this provider whose key is actually kept.
+        let mut chosen: Option<usize> = None;
+        for (i, c) in file.connections.iter().enumerate() {
+            if c.provider != id_or_provider {
+                continue;
+            }
+            let has = match catalog.provider(&c.provider) {
+                Some(p) if p.auth.kind == "none" => true,
+                _ => keys.kept(&c.id)?,
+            };
+            if has {
+                chosen = Some(i);
+                break;
+            }
+            if chosen.is_none() {
+                chosen = Some(i);
+            }
+        }
+        chosen.ok_or_else(|| "none".to_string())?
+    };
+    super::limits::validate_limit_config_for(&limit, file.connections[idx].free_tier).map_err(String::from)?;
     file.connections[idx].limit = limit;
     write_store(home, &file)
 }

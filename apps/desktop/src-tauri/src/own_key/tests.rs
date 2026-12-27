@@ -1412,6 +1412,167 @@ fn k3_stop_codes_and_provider_limit_readers_cover_all_five_providers() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+#[test]
+fn k3_neon_review_fixes_accounting_restart_validation_and_stop_paths() {
+    use limits::{ceil_satang, ledger_path, worst_case_millisatang, KeyMeter, SettleOutcome};
+    use provider_limits::{parse_deepseek_balance, parse_openrouter_key, ProviderLimitState};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k3-neon");
+    let now: u64 = 1_766_800_000_000;
+
+    // (b)#1 / (f)#1: Broken Anthropic stream whose message_start reports output_tokens: 1 must settle at worst-case hold.
+    let ant = cat.provider("anthropic").unwrap();
+    let ant_model = ant.default_model_spec().unwrap();
+    let lines = hello();
+    let ant_hold = worst_case_millisatang(ant_model, "sys", &lines, ant_model.max_output_tokens).unwrap();
+    let broken_ant_sse = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":21,\"output_tokens\":1}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"
+    );
+    let (url_ant, _) = serve_raw(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{broken_ant_sse}",
+        broken_ant_sse.len() + 500
+    ));
+    let meter_ant = KeyMeter::new();
+    let chats = Chats::new();
+    let ant_conn = make_conn("anthropic", "anthropic", false, LimitConfig { mode: store::LimitMode::Unlimited, ..Default::default() });
+    let (tx, rx) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter_ant, &ant_conn, None, &url_ant, Some(ANTHROPIC_KEY), "ant-broken", "sys", &lines, None, now,
+        move |o| { let _ = tx.send(o); }, None::<fn()>,
+    ).unwrap();
+    let _ = drain_outs(&rx);
+    let ant_snap = meter_ant.snapshot(&home, &ant_conn, false, false, now);
+    assert_eq!(
+        ant_snap.day_spent_satang,
+        ceil_satang(ant_hold),
+        "broken Anthropic stream with message_start output_tokens=1 must settle at worst-case hold"
+    );
+
+    // (b)#4 / (f)#4: Exact decimal USD conversion (0.29 -> 1015, 0.07 -> 245), negative limit/usage_daily -> Unread, DeepSeek CNY -> Unread.
+    match parse_openrouter_key(r#"{"data":{"limit":0.29,"limit_remaining":0.29,"usage_daily":0.07}}"#) {
+        ProviderLimitState::Known(info) => {
+            assert_eq!(info.limit_satang, Some(1_015));
+            assert_eq!(info.remaining_satang, Some(1_015));
+            assert_eq!(info.usage_daily_satang, Some(245));
+        }
+        other => panic!("expected Known exact decimals, got {other:?}"),
+    }
+    assert_eq!(parse_openrouter_key(r#"{"data":{"limit":-5,"limit_remaining":0,"usage_daily":0}}"#), ProviderLimitState::Unread);
+    assert_eq!(parse_openrouter_key(r#"{"data":{"limit":5,"limit_remaining":5,"usage_daily":-1}}"#), ProviderLimitState::Unread);
+    assert_eq!(
+        parse_deepseek_balance(r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"10.00"}]}"#),
+        ProviderLimitState::Unread,
+        "CNY-only available DeepSeek balance must read as Unread rather than claiming no spending cap"
+    );
+
+    // (b)#2 / (b)#3 / (b)#5: Provider-capped OpenRouter subtracts settled spend from remaining and returns non-cap_reached deny;
+    // OpenRouter free key with remaining=0 is blocked.
+    let home_or = temp_home("k3-neon-or");
+    let meter_or = KeyMeter::new();
+    let or_conn = make_conn("openrouter", "openrouter", false, LimitConfig::default());
+    let or_state = parse_openrouter_key(r#"{"data":{"limit":10.0,"limit_remaining":2.5,"usage_daily":7.5}}"#);
+    meter_or.record_provider_limit("openrouter", or_state, now);
+    let g1 = meter_or.reserve(&home_or, &or_conn, false, "c1", 5_000_000, now).unwrap();
+    let near = meter_or.settle(&home_or, &or_conn, false, g1.hold_id, SettleOutcome::Exact { input_tokens: 1, output_tokens: 1, millisatang: 5_000_000 }, now);
+    assert!(near, "35,000 limit with 3,750 left (89.3% used) must warn at 80%");
+    let deny = meter_or.reserve(&home_or, &or_conn, false, "c1", 5_000_000, now + 1_000).unwrap_err();
+    assert_eq!(deny.word(), "no_credit", "provider cap denial must not offer raising Manut cap");
+
+    let or_free = make_conn("or-free", "openrouter", true, LimitConfig::default());
+    let or_free_state = parse_openrouter_key(r#"{"data":{"limit":null,"free_model_daily_requests":{"limit":50,"used":50,"remaining":0}}}"#);
+    meter_or.record_provider_limit("or-free", or_free_state, now);
+    let deny_free = meter_or.reserve(&home_or, &or_free, false, "c-free", 0, now).unwrap_err();
+    assert_eq!(deny_free.word(), "no_credit", "exhausted free_model_daily_requests must block calls");
+
+    // (b)#6: Empty/mismatched Custom limit rejected; update_connection_limit edits kept connection.
+    let home_val = temp_home("k3-neon-val");
+    let keys = MemKeyStore::default();
+    save_connection_with(&home_val, cat, &keys, "openai", "openai", None, Some(false), None, Some(OPENAI_KEY)).unwrap();
+    assert_eq!(
+        set_limit_with(&home_val, cat, &keys, "openai", LimitConfig { mode: store::LimitMode::Custom, daily_satang: None, monthly_satang: None, daily_messages: None }),
+        Err("invalid_limit".to_string())
+    );
+    assert_eq!(
+        set_limit_with(&home_val, cat, &keys, "openai", LimitConfig { mode: store::LimitMode::Custom, daily_satang: None, monthly_satang: None, daily_messages: Some(10) }),
+        Err("invalid_limit".to_string())
+    );
+
+    // (b)#8: Untrimmed chat_key cannot bypass one-answer-at-a-time per chat.
+    let home_trim = temp_home("k3-neon-trim");
+    let meter_trim = KeyMeter::new();
+    let g_trim = meter_trim.reserve(&home_trim, &ant_conn, false, "buddy", 1_000, now).unwrap();
+    let (origin_trim, _htrim) = serve_once(200, "text/event-stream", "", "data: [DONE]\n\n".into());
+    let res_trim = chat_metered_at_with(
+        &home_trim, cat, &chats, &meter_trim, &ant_conn, None, &format!("{origin_trim}/v1/messages"), Some(ANTHROPIC_KEY), " buddy ", "sys", &lines, None, now + 1,
+        |_| {}, None::<fn()>,
+    );
+    assert_eq!(res_trim.unwrap_err(), "chat_busy");
+    meter_trim.settle(&home_trim, &ant_conn, false, g_trim.hold_id, SettleOutcome::ReleasedFailed, now + 2);
+
+    // (c)#1: Newer version ledger fails closed and is never overwritten.
+    let home_v2 = temp_home("k3-neon-v2");
+    std::fs::create_dir_all(home_v2.join(".manut")).unwrap();
+    let v2_body = r#"{"version":2,"connections":{}}"#;
+    std::fs::write(ledger_path(&home_v2), v2_body).unwrap();
+    let meter_v2 = KeyMeter::new();
+    assert!(meter_v2.reserve(&home_v2, &ant_conn, false, "c-v2", 1_000, now).is_err());
+    assert_eq!(std::fs::read_to_string(ledger_path(&home_v2)).unwrap(), v2_body, "v2 ledger must never be overwritten");
+
+    // (c)#2: Persisted in-flight hold survives restart/crash and settles at worst-case on fresh KeyMeter.
+    let home_crash = temp_home("k3-neon-crash");
+    {
+        let meter_before = KeyMeter::new();
+        let _unsettled = meter_before.reserve(&home_crash, &ant_conn, false, "c-crash", 250_000, now).unwrap();
+        // Drop without settling to simulate process crash / Cmd+Q.
+    }
+    let meter_after = KeyMeter::new();
+    let crash_snap = meter_after.snapshot(&home_crash, &ant_conn, false, false, now + 5_000);
+    assert_eq!(crash_snap.day_spent_satang, 250, "unsettled hold persisted before crash must settle at worst case on restart");
+
+    // (d)#2: 8,000-token brake clamps a catalog model declaring maxOutputTokens > 8000.
+    let mut big_cat_val: Value = serde_json::from_str(include_str!("../../../../../packages/model-catalog/src/catalog.json")).unwrap();
+    big_cat_val["providers"][0]["models"][0]["maxOutputTokens"] = json!(32_000);
+    let big_cat = Catalog::from_json(&big_cat_val.to_string()).unwrap();
+    let big_body: Value = serde_json::from_str(&chat_body_with(&big_cat, "openai", None, "sys", &lines, None).unwrap()).unwrap();
+    assert_eq!(big_body["max_completion_tokens"], json!(MAX_TOKENS));
+
+    // (c)#6 / (f)#4: on_no_credit runs AFTER Out::Error(NoCredit) is delivered to sink.
+    let home_nc = temp_home("k3-neon-nc");
+    let meter_nc = KeyMeter::new();
+    let saw_error_before_refresh = Arc::new(AtomicBool::new(false));
+    let saw_error = Arc::new(AtomicBool::new(false));
+    let saw_error_c = saw_error.clone();
+    let saw_before_c = saw_error_before_refresh.clone();
+    let (origin_402, h402) = serve_once(429, "application/json", "", r#"{"error":{"code":"project_spend_limit_exceeded"}}"#.into());
+    let (tx_nc, rx_nc) = mpsc::channel();
+    chat_metered_at_with(
+        &home_nc, cat, &chats, &meter_nc, &make_conn("openai", "openai", false, LimitConfig::default()), None,
+        &format!("{origin_402}/v1/chat/completions"), Some(OPENAI_KEY), "c-nc", "sys", &lines, None, now,
+        move |o| {
+            if o == Out::Error(Failure::NoCredit) {
+                saw_error_c.store(true, Ordering::SeqCst);
+            }
+            let _ = tx_nc.send(o);
+        },
+        Some(move || {
+            saw_before_c.store(saw_error.load(Ordering::SeqCst), Ordering::SeqCst);
+        }),
+    ).unwrap();
+    let _ = drain_outs(&rx_nc);
+    let _ = h402.join();
+    // Wait briefly for post-sink callback if spawned synchronously after sink.
+    assert!(saw_error_before_refresh.load(Ordering::SeqCst), "NoCredit must reach sink before on_no_credit runs");
+
+    for d in [home, home_or, home_val, home_trim, home_v2, home_crash, home_nc] {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod keychain {
     use super::*;
