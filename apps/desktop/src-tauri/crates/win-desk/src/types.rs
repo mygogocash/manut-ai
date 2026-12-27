@@ -94,7 +94,13 @@ pub struct WindowSnapshot {
     pub title: String,
     /// Bounding box `[x, y, width, height]` of the read region in screen pixels.
     pub rect: [i64; 4],
+    /// Normalized accessibility tree for `binding` only: foreign-process
+    /// subtrees are never read and are pruned, and password nodes are scrubbed
+    /// with no children. Structural containers and `first_read` offscreen
+    /// nodes remain here for `privacy::focused_element` and
+    /// `privacy::gate_table`; use `elements` for the visible numbered table.
     pub tree: Vec<AxNode>,
+    /// Filtered, visible, numbered element table from `privacy::element_table`.
     pub elements: Vec<AxElement>,
     pub truncated: bool,
 }

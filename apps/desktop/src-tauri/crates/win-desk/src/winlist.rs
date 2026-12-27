@@ -125,7 +125,12 @@ impl RawWindow {
 
     pub fn rect(&self) -> [f64; 4] {
         let [l, t, r, b] = self.bounds;
-        [l as f64, t as f64, (r - l) as f64, (b - t) as f64]
+        [
+            f64::from(l),
+            f64::from(t),
+            f64::from(r) - f64::from(l),
+            f64::from(b) - f64::from(t),
+        ]
     }
 }
 
@@ -332,5 +337,12 @@ mod tests {
             (3, "XamlExplorerHostIslandWindow"),
         ];
         assert_eq!(ax_windows(&no_folder), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn extreme_bounds_do_not_overflow_when_computing_rect() {
+        let w = raw(1, 10, [i32::MIN, i32::MIN, i32::MAX, i32::MAX]);
+        let r = w.rect();
+        assert!(r[2] > 0.0 && r[3] > 0.0);
     }
 }

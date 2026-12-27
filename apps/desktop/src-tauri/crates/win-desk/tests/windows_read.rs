@@ -411,3 +411,39 @@ fn process_probe_and_refused_window_kinds_fail_closed() {
         assert!(!msg.contains(&facts.title), "title leaked for {label}");
     }
 }
+
+#[test]
+fn refuses_live_window_matching_own_app_title_without_reading_it() {
+    win::init().expect("COM MTA init must succeed on Windows");
+    let refused_title = "Approve a reply";
+    let fx = spawn_fixture(&["--title", refused_title]);
+
+    // Wait until the live window is actually visible on the runner's desktop.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let binding = loop {
+        let found = win::probe::windows()
+            .into_iter()
+            .find(|(_, info)| info.owner.pid == fx.pid && info.on_screen)
+            .map(|(_, info)| info.owner);
+        if let Some(binding) = found {
+            break binding;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fixture window with refused title did not appear on screen within 10s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let find_err = win::find_target("win-desk-fixture")
+        .expect_err("find_target must refuse a live window matching OWN_TITLES");
+    assert_eq!(find_err, ReadError::Refused(Refusal::OwnApp));
+
+    let read_err = win::read_window(binding, Duration::from_secs(5))
+        .expect_err("read_window must refuse a live window matching OWN_TITLES");
+    assert_eq!(read_err, ReadError::Refused(Refusal::OwnApp));
+
+    let msg = format!("{find_err} / {find_err:?} / {read_err} / {read_err:?}");
+    assert!(!msg.contains(refused_title), "refused window title leaked into error");
+    assert_no_secret_in("refusal error", &msg);
+}

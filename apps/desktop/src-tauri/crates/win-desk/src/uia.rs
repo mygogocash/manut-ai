@@ -59,9 +59,11 @@ pub fn role(control_type: i32) -> &'static str {
 }
 
 /// `UIA_*PropertyId` values cached in one UI Automation cache request.
-/// `ValuePattern.Value` (30045) is deliberately absent: values are read only
-/// afterwards for plain non-password text fields, and never for a password
-/// field or anything under one.
+///
+/// Security: NO text properties (`Name`, `AutomationId`, `ClassName`,
+/// `HelpText`, `ValuePattern.Value`) are ever cached across the subtree. Text
+/// is fetched per element only after verifying the element belongs to the
+/// bound process and is neither a password field nor under one.
 pub mod property {
     pub const BOUNDING_RECTANGLE: i32 = 30001;
     pub const PROCESS_ID: i32 = 30002;
@@ -75,27 +77,27 @@ pub mod property {
     pub const IS_PASSWORD: i32 = 30019;
     pub const NATIVE_WINDOW_HANDLE: i32 = 30020;
     pub const IS_OFFSCREEN: i32 = 30022;
+    /// `ValuePattern.Value` (30045): never cached.
+    pub const VALUE_VALUE: i32 = 30045;
     /// `WindowPattern.IsModal`.
     pub const WINDOW_IS_MODAL: i32 = 30077;
     /// Windows 10 1809 and later; added best-effort when supported.
     pub const IS_DIALOG: i32 = 30174;
 
-    pub const CACHED: [i32; 11] = [
+    /// Non-text structural metadata cached across the subtree.
+    pub const CACHED: [i32; 8] = [
         BOUNDING_RECTANGLE,
         PROCESS_ID,
         CONTROL_TYPE,
-        NAME,
         HAS_KEYBOARD_FOCUS,
         IS_ENABLED,
-        AUTOMATION_ID,
-        HELP_TEXT,
         IS_PASSWORD,
         NATIVE_WINDOW_HANDLE,
         IS_OFFSCREEN,
     ];
 
-    /// Cached best-effort to detect dialogs; an unknown property reads as false.
-    pub const DIALOG: [i32; 3] = [CLASS_NAME, WINDOW_IS_MODAL, IS_DIALOG];
+    /// Non-text boolean dialog flags cached best-effort; unknown reads as false.
+    pub const DIALOG: [i32; 2] = [WINDOW_IS_MODAL, IS_DIALOG];
 }
 
 /// The window class of a classic Win32 dialog box (`MessageBox`, `DialogBox`).
@@ -174,6 +176,8 @@ impl Budget {
 
 /// One element of a window's cached UIA subtree as `read_subtree` walks it.
 pub trait Cached: Sized {
+    /// `UIA_ProcessIdPropertyId`; unreadable MUST return `0` (treated as foreign).
+    fn process_id(&self) -> u32;
     /// `UIA_IsOffscreenPropertyId`; `None` when unreadable.
     fn is_offscreen(&self) -> Option<bool>;
     /// `UIA_IsPasswordPropertyId`; unknown MUST return `true` (fail closed).
@@ -210,14 +214,20 @@ fn narrow(view: Option<[i64; 4]>, rect: [i64; 4]) -> Option<[i64; 4]> {
 /// Walk a window's cached UIA subtree into pure `UiaElement` structs, bounded
 /// by `MAX_NODES`, `MAX_DEPTH` and `MAX_SEEN`.
 ///
-/// Security guarantee:
+/// Security guarantees:
 /// - If `under_password` is true, returns `None` immediately without reading
 ///   any property or descendant.
-/// - If `e.is_password()` is true (including unknown -> fail closed), does NOT
-///   descend into `e.children()` at all, and forces all text fields blank and
-///   `value = None` even if `read` were to populate them.
+/// - If `target_pid == 0` or `e.process_id() != target_pid`, returns `None`
+///   immediately without calling `read` or descending into foreign-process
+///   subtrees (such as `SetParent` children, WebView2 or embedded vaults).
+/// - If `e.is_password()` is true (including unknown -> fail closed), passes
+///   `force_password = true` to `read`, does NOT descend into `e.children()`,
+///   and forces all text fields blank and `value = None`.
+/// - If `read` discovers that `e` flipped to a password control on live check
+///   (`out.is_password == true`), its text and children are cleared as well.
 pub fn read_subtree<E: Cached>(
     e: &E,
+    target_pid: u32,
     under_password: bool,
     depth: usize,
     view: Option<[i64; 4]>,
@@ -225,6 +235,9 @@ pub fn read_subtree<E: Cached>(
     read: &mut dyn FnMut(&E, bool) -> UiaElement,
 ) -> Option<UiaElement> {
     if under_password || budget.spent() {
+        return None;
+    }
+    if target_pid == 0 || e.process_id() != target_pid {
         return None;
     }
     budget.seen += 1;
@@ -238,18 +251,10 @@ pub fn read_subtree<E: Cached>(
     }
     if is_password {
         // Never descend under a password element and scrub every text field.
-        let mut out = read(e, false);
-        out.is_password = true;
-        out.name.clear();
-        out.automation_id.clear();
-        out.help_text.clear();
-        out.class_name.clear();
-        out.value = None;
-        out.is_dialog = false;
-        out.is_modal = false;
+        let mut out = read(e, true);
+        scrub_password_element(&mut out);
         out.offscreen = !listed;
         out.first_read = first_read;
-        out.children.clear();
         return Some(out);
     }
     let mut children = Vec::new();
@@ -259,17 +264,33 @@ pub fn read_subtree<E: Cached>(
             if budget.spent() {
                 break;
             }
-            children.extend(read_subtree(&c, false, depth + 1, view, budget, read));
+            children.extend(read_subtree(&c, target_pid, false, depth + 1, view, budget, read));
         }
     }
     if !listed && !first_read && children.is_empty() {
         return None;
     }
     let mut out = read(e, false);
+    if out.is_password {
+        scrub_password_element(&mut out);
+    } else {
+        out.children = children;
+    }
     out.offscreen = !listed;
     out.first_read = first_read;
-    out.children = children;
     Some(out)
+}
+
+fn scrub_password_element(out: &mut UiaElement) {
+    out.is_password = true;
+    out.name.clear();
+    out.automation_id.clear();
+    out.help_text.clear();
+    out.class_name.clear();
+    out.value = None;
+    out.is_dialog = false;
+    out.is_modal = false;
+    out.children.clear();
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -324,6 +345,62 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
     }
 }
 
+/// Convert a `UiaElement` tree to `AxNode` for `target`, dropping any node
+/// (and its subtree) whose resolved `owner` does not equal `Some(target)`.
+pub fn to_ax_for_target(
+    e: &UiaElement,
+    target: TargetBinding,
+    start_time: &dyn Fn(u32) -> Option<u64>,
+) -> Option<AxNode> {
+    let owner = start_time(e.process_id).map(|start_time| TargetBinding {
+        pid: e.process_id,
+        start_time,
+    });
+    if owner != Some(target) {
+        return None;
+    }
+    if e.is_password {
+        return Some(AxNode {
+            role: role(e.control_type).to_string(),
+            title: None,
+            label: None,
+            placeholder: None,
+            id: None,
+            value: None,
+            enabled: e.is_enabled,
+            secure: true,
+            focused: e.has_keyboard_focus,
+            owner,
+            rect: e.rect,
+            dialog: false,
+            offscreen: e.offscreen,
+            first_read: e.first_read,
+            children: Vec::new(),
+        });
+    }
+    Some(AxNode {
+        role: role(e.control_type).to_string(),
+        title: non_empty(&e.name),
+        label: non_empty(&e.help_text),
+        placeholder: None,
+        id: non_empty(&e.automation_id),
+        value: e.value.clone(),
+        enabled: e.is_enabled,
+        secure: false,
+        focused: e.has_keyboard_focus,
+        owner,
+        rect: e.rect,
+        dialog: is_dialog(e),
+        offscreen: e.offscreen,
+        first_read: e.first_read,
+        children: e
+            .children
+            .iter()
+            .filter_map(|c| to_ax_for_target(c, target, start_time))
+            .collect(),
+    })
+}
+
 /// Mark a password edit as focused when `GetGUIThreadInfo` reports it as the
 /// target thread's focus window (even while another app holds the foreground).
 pub fn mark_focus_window(e: &mut UiaElement, hwnd: isize) {
@@ -368,11 +445,15 @@ mod tests {
         offscreen: Option<bool>,
         password: Option<bool>, // None = unknown (must fail closed as password!)
         focused: bool,
+        process_id: u32,
         rect: [i64; 4],
         children: Vec<Fake>,
     }
 
     impl Cached for &Fake {
+        fn process_id(&self) -> u32 {
+            self.process_id
+        }
         fn is_offscreen(&self) -> Option<bool> {
             self.offscreen
         }
@@ -397,6 +478,7 @@ mod tests {
             name: name.into(),
             offscreen: Some(false),
             password: Some(false),
+            process_id: 10,
             rect,
             children,
             ..Default::default()
@@ -411,13 +493,13 @@ mod tests {
 
     fn read_fake(root: &Fake) -> (UiaElement, Budget, Vec<String>) {
         let (mut budget, mut visited) = (Budget::default(), Vec::new());
-        let e = read_subtree(&root, false, 0, None, &mut budget, &mut |e: &&Fake, under_password| {
+        let e = read_subtree(&root, 10, false, 0, None, &mut budget, &mut |e: &&Fake, force_pw| {
             visited.push(e.name.clone());
-            let pw = e.is_password();
+            let pw = force_pw || e.is_password();
             UiaElement {
                 control_type: e.control_type,
-                name: e.name.clone(),
-                value: if reads_value(e.control_type, pw, under_password) {
+                name: if pw { String::new() } else { e.name.clone() },
+                value: if reads_value(e.control_type, pw, false) {
                     e.value.clone()
                 } else {
                     None
@@ -425,7 +507,7 @@ mod tests {
                 is_enabled: true,
                 is_password: pw,
                 has_keyboard_focus: e.focused,
-                process_id: 10,
+                process_id: e.process_id,
                 rect: e.rect,
                 ..Default::default()
             }
@@ -453,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn values_are_read_for_plain_fields_only_and_never_cached() {
+    fn values_are_read_for_plain_fields_only_and_no_text_property_is_cached() {
         assert!(reads_value(control::EDIT, false, false));
         assert!(reads_value(control::COMBO_BOX, false, false));
         assert!(!reads_value(control::EDIT, true, false));
@@ -461,8 +543,88 @@ mod tests {
         assert!(!reads_value(control::BUTTON, false, false));
         assert!(!reads_value(control::DOCUMENT, false, false));
         assert_eq!(clip_value(&"x".repeat(500)).len(), MAX_VALUE_CHARS);
-        // UIA_ValueValuePropertyId (30045) is never cached.
-        assert!(!property::CACHED.contains(&30045) && !property::DIALOG.contains(&30045));
+        // No text property (Value, Name, AutomationId, ClassName, HelpText)
+        // is cached across the subtree, so password text is never prefetched.
+        for text_prop in [
+            property::VALUE_VALUE,
+            property::NAME,
+            property::AUTOMATION_ID,
+            property::CLASS_NAME,
+            property::HELP_TEXT,
+        ] {
+            assert!(
+                !property::CACHED.contains(&text_prop) && !property::DIALOG.contains(&text_prop),
+                "text property {text_prop} must not be cached across the subtree"
+            );
+        }
+    }
+
+    #[test]
+    fn foreign_process_subtrees_are_never_visited_or_returned() {
+        let mut vault_child = fake(control::EDIT, "VaultMasterSecret", [20, 60, 100, 20], vec![]);
+        vault_child.process_id = 777;
+        vault_child.value = Some("foreign-secret-val".into());
+
+        let mut foreign_pane = fake(GROUP, "EmbeddedVault", [10, 50, 200, 100], vec![vault_child]);
+        foreign_pane.process_id = 777;
+
+        let mut unknown_pid = fake(control::EDIT, "UnknownPid", [10, 160, 200, 20], vec![]);
+        unknown_pid.process_id = 0;
+
+        let ok_btn = fake(control::BUTTON, "OK", [10, 10, 80, 24], vec![]);
+        let window = fake(
+            control::WINDOW,
+            "Host",
+            [0, 0, 400, 300],
+            vec![ok_btn, foreign_pane, unknown_pid],
+        );
+        let (e, _, visited) = read_fake(&window);
+        assert!(!visited.contains(&"EmbeddedVault".to_string()));
+        assert!(!visited.contains(&"VaultMasterSecret".to_string()));
+        assert!(!visited.contains(&"UnknownPid".to_string()));
+
+        let me = TargetBinding {
+            pid: 10,
+            start_time: 99,
+        };
+        let ax = to_ax_for_target(&e, me, &|pid| (pid == 10).then_some(99)).expect("target root");
+        let dumped = format!("{e:?} / {ax:?}");
+        for leaked in ["EmbeddedVault", "VaultMasterSecret", "foreign-secret-val", "UnknownPid"] {
+            assert!(!dumped.contains(leaked), "foreign text `{leaked}` leaked");
+        }
+        assert_eq!(ax.children.len(), 1);
+        assert_eq!(ax.children[0].title.as_deref(), Some("OK"));
+    }
+
+    #[test]
+    fn live_flip_to_password_inside_read_scrubs_text_and_drops_children() {
+        let mut inner = fake(control::EDIT, "ChildSecret", [12, 52, 80, 20], vec![]);
+        inner.value = Some("child-secret".into());
+        let parent = fake(control::EDIT, "FlippedBox", [10, 50, 200, 24], vec![inner]);
+        let window = fake(control::WINDOW, "Win", [0, 0, 400, 300], vec![parent]);
+        let root = &window;
+        let mut budget = Budget::default();
+        let e = read_subtree(&root, 10, false, 0, None, &mut budget, &mut |f: &&Fake, force_pw| {
+            let flipped = force_pw || f.name == "FlippedBox";
+            UiaElement {
+                control_type: f.control_type,
+                name: f.name.clone(),
+                value: f.value.clone(),
+                is_enabled: true,
+                is_password: flipped,
+                process_id: f.process_id,
+                rect: f.rect,
+                ..Default::default()
+            }
+        })
+        .expect("root");
+        let dumped = format!("{e:?}");
+        assert!(!dumped.contains("FlippedBox"));
+        assert!(!dumped.contains("ChildSecret"));
+        assert!(!dumped.contains("child-secret"));
+        assert_eq!(e.children.len(), 1);
+        assert!(e.children[0].is_password);
+        assert!(e.children[0].children.is_empty());
     }
 
     #[test]

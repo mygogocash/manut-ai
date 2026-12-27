@@ -9,16 +9,20 @@
 //!   (Invoke, Toggle, SelectionItem, ExpandCollapse, LegacyIAccessible,
 //!   SetValue, SetFocus) are completely removed.
 //! - Runs every window's UI Automation read on a dedicated worker thread with a
-//!   hard per-window time limit (`WorkerBudget::run_with_timeout`) and
-//!   `IUIAutomation2` connection/transaction timeouts so a hung window yields
-//!   `ReadError::TimedOut` instead of blocking.
+//!   process-wide bounded worker budget (`MAX_INFLIGHT_WORKERS = 4`), a hard
+//!   per-window time limit, and `IUIAutomation2` connection/transaction
+//!   timeouts so a hung window yields `ReadError::TimedOut` instead of blocking.
 //! - Evaluates `policy::check_window` (secure desktop, higher integrity,
 //!   password manager, Windows Security, Settings, own app) before calling
 //!   `ElementFromHandleBuildCache`.
-//! - Never reads `CachedName`, `CachedAutomationId`, `CachedHelpText`,
-//!   `CachedClassName`, dialog properties, or `ValuePattern.Value` on a
-//!   password box (or unknown `IsPassword`), and never descends into children.
+//! - Caches ONLY non-text structural metadata across the subtree; never caches
+//!   `Name`, `AutomationId`, `HelpText`, `ClassName`, or `ValuePattern.Value`.
+//!   Stops immediately on foreign-process subtrees (`process_id != target.pid`)
+//!   and password boxes (cached or live `CurrentIsPassword` / `ES_PASSWORD`,
+//!   failing closed on error), and re-checks live password state right before
+//!   and after reading `ValuePattern.CurrentValue`.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_TIMEOUT, RPC_E_TIMEOUT};
@@ -27,10 +31,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
-    IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_E_TIMEOUT, UIA_HasKeyboardFocusPropertyId,
-    UIA_HelpTextPropertyId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
-    UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PROPERTY_ID,
+    IUIAutomationValuePattern, TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+    UIA_E_TIMEOUT, UIA_HasKeyboardFocusPropertyId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId,
+    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NativeWindowHandlePropertyId, UIA_PROPERTY_ID,
     UIA_ProcessIdPropertyId, UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
 };
 use windows::core::Interface;
@@ -42,17 +45,14 @@ use crate::uia::{self, Budget, UiaElement, property};
 use crate::winlist;
 use crate::{DEFAULT_WINDOW_TIMEOUT, WorkerBudget};
 
-// Verify at compile time that our pure UIA property constants match the Windows SDK.
+// Verify at compile time that our pure cached non-text UIA property constants
+// match the Windows SDK. Text properties are deliberately omitted.
 const _: () = {
     assert!(UIA_BoundingRectanglePropertyId.0 == property::BOUNDING_RECTANGLE);
     assert!(UIA_ProcessIdPropertyId.0 == property::PROCESS_ID);
     assert!(UIA_ControlTypePropertyId.0 == property::CONTROL_TYPE);
-    assert!(UIA_NamePropertyId.0 == property::NAME);
     assert!(UIA_IsEnabledPropertyId.0 == property::IS_ENABLED);
-    assert!(UIA_AutomationIdPropertyId.0 == property::AUTOMATION_ID);
-    assert!(UIA_HelpTextPropertyId.0 == property::HELP_TEXT);
     assert!(UIA_IsPasswordPropertyId.0 == property::IS_PASSWORD);
-    assert!(UIA_ClassNamePropertyId.0 == property::CLASS_NAME);
     assert!(UIA_WindowIsModalPropertyId.0 == property::WINDOW_IS_MODAL);
     assert!(UIA_IsDialogPropertyId.0 == property::IS_DIALOG);
     assert!(UIA_HasKeyboardFocusPropertyId.0 == property::HAS_KEYBOARD_FOCUS);
@@ -64,6 +64,14 @@ const _: () = {
 const HRESULT_WIN32_TIMEOUT: i32 = (0x8007_0000u32 | ERROR_TIMEOUT.0) as i32;
 const HRESULT_RPC_TIMEOUT: i32 = RPC_E_TIMEOUT.0;
 const HRESULT_UIA_TIMEOUT: i32 = UIA_E_TIMEOUT as i32;
+
+/// Process-wide cap on concurrent UIA worker threads so repeated reads against
+/// hung windows cannot leak unbounded threads across `WinAx` instances.
+static GLOBAL_WORKERS: OnceLock<WorkerBudget> = OnceLock::new();
+
+fn global_workers() -> &'static WorkerBudget {
+    GLOBAL_WORKERS.get_or_init(WorkerBudget::default)
+}
 
 struct ComGuard(bool);
 
@@ -96,11 +104,41 @@ fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
         .unwrap_or(false)
 }
 
+/// Live password check used right before fetching element text or field values
+/// so a control that flips to a password field after caching cannot be read.
+/// Fails closed (`true`) when `CurrentIsPassword` cannot be read.
+fn live_is_password(e: &IUIAutomationElement) -> bool {
+    // SAFETY: read-only live UIA property lookup; `Err` fails closed as password.
+    let uia_pw = unsafe { e.CurrentIsPassword() }
+        .map(|b| b.as_bool())
+        .unwrap_or(true);
+    if uia_pw {
+        return true;
+    }
+    // Defense in depth: verify Win32 ES_PASSWORD on both cached and live native handles.
+    // SAFETY: read-only cached native window handle lookup.
+    let cached_hwnd = unsafe { e.CachedNativeWindowHandle() }.ok();
+    if cached_hwnd.is_some_and(probe::is_password_edit_hwnd) {
+        return true;
+    }
+    // SAFETY: read-only live native window handle lookup.
+    let current_hwnd = unsafe { e.CurrentNativeWindowHandle() }.ok();
+    current_hwnd.is_some_and(probe::is_password_edit_hwnd)
+}
+
 /// Cached UIA element wrapper for `uia::read_subtree`, carrying the target
 /// thread's focus window handle (`0` when unknown).
 struct CachedElement(IUIAutomationElement, isize);
 
 impl uia::Cached for CachedElement {
+    fn process_id(&self) -> u32 {
+        // SAFETY: read-only cached process ID lookup; unreadable returns 0 (foreign, skipped).
+        unsafe { self.0.CachedProcessId() }
+            .ok()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .unwrap_or(0)
+    }
+
     fn has_focus(&self) -> bool {
         // SAFETY: read-only cached property lookups on an element from this thread's UIA client.
         let (focus, hwnd) = unsafe {
@@ -135,10 +173,10 @@ impl uia::Cached for CachedElement {
         // SAFETY: read-only cached bounding rectangle lookup.
         let r = unsafe { self.0.CachedBoundingRectangle() }.unwrap_or_default();
         [
-            r.left as i64,
-            r.top as i64,
-            (r.right - r.left) as i64,
-            (r.bottom - r.top) as i64,
+            i64::from(r.left),
+            i64::from(r.top),
+            i64::from(r.right) - i64::from(r.left),
+            i64::from(r.bottom) - i64::from(r.top),
         ]
     }
 
@@ -157,49 +195,75 @@ impl uia::Cached for CachedElement {
     }
 }
 
-/// Extract one cached UIA element into a pure `UiaElement`. Password elements
-/// (and anything under one) never have their names, IDs, help text, class
-/// names, dialog flags, or values read.
-fn read_element(ce: &CachedElement, under_password: bool) -> UiaElement {
-    let is_password = uia::Cached::is_password(ce);
+fn password_placeholder(e: &IUIAutomationElement, rect: [i64; 4]) -> UiaElement {
+    // SAFETY: read-only non-text cached metadata; never reads Name, ID, HelpText, ClassName or Value.
+    let (is_enabled, has_keyboard_focus, native_window, process_id) = unsafe {
+        (
+            e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
+            e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
+            e.CachedNativeWindowHandle().map(|h| h.0 as isize).unwrap_or(0),
+            e.CachedProcessId()
+                .ok()
+                .and_then(|pid| u32::try_from(pid).ok())
+                .unwrap_or(0),
+        )
+    };
+    UiaElement {
+        control_type: uia::control::EDIT,
+        is_enabled,
+        is_password: true,
+        has_keyboard_focus,
+        native_window,
+        process_id,
+        rect,
+        ..Default::default()
+    }
+}
+
+/// Extract one UIA element into a pure `UiaElement`.
+///
+/// Text properties (`CurrentName`, `CurrentAutomationId`, `CurrentHelpText`,
+/// `CurrentClassName`, and `ValuePattern.CurrentValue`) are fetched ONLY after
+/// verifying the element belongs to `target_pid` and is not a password control
+/// (neither cached nor live).
+fn read_element(ce: &CachedElement, force_password: bool, target_pid: u32) -> UiaElement {
     let rect = uia::Cached::rect(ce);
     let e = &ce.0;
-    if is_password || under_password {
-        // SAFETY: read-only non-text metadata on a cached element; never reads Name or Value.
-        let (is_enabled, has_keyboard_focus, native_window, process_id) = unsafe {
-            (
-                e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
-                e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
-                e.CachedNativeWindowHandle().map(|h| h.0 as isize).unwrap_or(0),
-                e.CachedProcessId().unwrap_or(0) as u32,
-            )
-        };
+    if force_password || uia::Cached::is_password(ce) || live_is_password(e) {
+        return password_placeholder(e, rect);
+    }
+
+    let cached_pid = uia::Cached::process_id(ce);
+    // SAFETY: read-only live process ID check before fetching any text from `e`.
+    let live_pid = unsafe { e.CurrentProcessId() }
+        .ok()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .unwrap_or(0);
+    if target_pid == 0 || cached_pid != target_pid || live_pid != target_pid {
+        // Foreign or vanished element: return empty metadata with process_id 0
+        // so `to_ax_for_target` drops it without reading any text.
         return UiaElement {
-            control_type: uia::control::EDIT,
-            is_enabled,
-            is_password: true,
-            has_keyboard_focus,
-            native_window,
-            process_id,
+            process_id: 0,
             rect,
             ..Default::default()
         };
     }
 
-    // SAFETY: read-only cached property queries on a non-password element.
+    // SAFETY: read-only cached metadata and live text queries on a confirmed
+    // non-password element belonging to `target_pid`.
     let mut out = unsafe {
         let control_type = e.CachedControlType().map(|c| c.0).unwrap_or(0);
         UiaElement {
             control_type,
-            name: e.CachedName().map(|s| s.to_string()).unwrap_or_default(),
-            automation_id: e.CachedAutomationId().map(|s| s.to_string()).unwrap_or_default(),
-            help_text: e.CachedHelpText().map(|s| s.to_string()).unwrap_or_default(),
+            name: e.CurrentName().map(|s| s.to_string()).unwrap_or_default(),
+            automation_id: e.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default(),
+            help_text: e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default(),
             is_enabled: e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
             is_password: false,
             has_keyboard_focus: e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
             native_window: e.CachedNativeWindowHandle().map(|h| h.0 as isize).unwrap_or(0),
-            process_id: e.CachedProcessId().unwrap_or(0) as u32,
-            class_name: e.CachedClassName().map(|s| s.to_string()).unwrap_or_default(),
+            process_id: cached_pid,
+            class_name: e.CurrentClassName().map(|s| s.to_string()).unwrap_or_default(),
             is_dialog: cached_bool(e, property::IS_DIALOG),
             is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
             rect,
@@ -208,10 +272,18 @@ fn read_element(ce: &CachedElement, under_password: bool) -> UiaElement {
     };
 
     if uia::reads_value(out.control_type, false, false) {
+        // Re-verify live password state right before reading `CurrentValue`.
+        if live_is_password(e) {
+            return password_placeholder(e, rect);
+        }
         // SAFETY: read-only ValuePattern.CurrentValue on a confirmed non-password text field.
         if let Ok(pattern) = unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
             && let Ok(val) = unsafe { pattern.CurrentValue() }
         {
+            // Re-verify after the RPC in case the field toggled to password concurrently.
+            if live_is_password(e) {
+                return password_placeholder(e, rect);
+            }
             out.value = Some(uia::clip_value(&val.to_string()));
         }
     }
@@ -234,7 +306,8 @@ fn create_uia_and_cache(uia_timeout_ms: u32) -> Result<(IUIAutomation, IUIAutoma
         }
     }
 
-    // SAFETY: builds a read-only cache request; UIA_ValueValuePropertyId is never added.
+    // SAFETY: builds a read-only cache request containing ONLY non-text
+    // structural properties; text and ValuePattern.Value are never cached.
     let cache = unsafe {
         let cache = uia
             .CreateCacheRequest()
@@ -313,7 +386,16 @@ fn read_one_window_sync(
     let focus = probe::thread_focus_window(root_hwnd, target).unwrap_or(0);
     let cached = CachedElement(root, focus);
     let mut budget = budget;
-    let mut elem = uia::read_subtree(&cached, false, 0, None, &mut budget, &mut read_element);
+    let target_pid = target.pid;
+    let mut elem = uia::read_subtree(
+        &cached,
+        target_pid,
+        false,
+        0,
+        None,
+        &mut budget,
+        &mut |ce, force_pw| read_element(ce, force_pw, target_pid),
+    );
     if let Some(ref mut e) = elem {
         uia::mark_focus_window(e, focus);
     }
@@ -328,10 +410,10 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
-/// Read-only Windows UI Automation client with per-window worker timeouts.
+/// Read-only Windows UI Automation client with per-window worker timeouts
+/// enforced against a process-wide worker budget.
 pub struct WinAx {
     timeout: Duration,
-    workers: WorkerBudget,
 }
 
 impl Default for WinAx {
@@ -348,7 +430,6 @@ impl WinAx {
     pub fn with_timeout(timeout: Duration) -> Self {
         Self {
             timeout: timeout.max(Duration::from_millis(50)),
-            workers: WorkerBudget::default(),
         }
     }
 }
@@ -401,7 +482,7 @@ impl Accessibility for WinAx {
         for hwnd_raw in to_read {
             let desk_clone = desktop.clone();
             let timeout = self.timeout;
-            let (elem, next_budget) = self.workers.run_with_timeout(timeout, move || {
+            let (elem, next_budget) = global_workers().run_with_timeout(timeout, move || {
                 read_one_window_sync(
                     hwnd_raw,
                     target,
@@ -420,6 +501,9 @@ impl Accessibility for WinAx {
         }
 
         let start = probe::memo_start_time();
-        Ok(results.iter().map(|e| uia::to_ax(e, &start)).collect())
+        Ok(results
+            .iter()
+            .filter_map(|e| uia::to_ax_for_target(e, target, &start))
+            .collect())
     }
 }

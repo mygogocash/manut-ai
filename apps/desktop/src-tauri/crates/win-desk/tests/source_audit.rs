@@ -2,11 +2,27 @@
 //!
 //! Reads every Rust source file under `src/` (excluding the Win32 test target
 //! `src/bin/fixture.rs`) and `Cargo.toml`, failing if any acting API, window
-//! message posting, input injection, socket, HTTP client, file write, process
-//! launch, logging macro, or graphics/capture/input Cargo feature appears.
+//! message posting, input injection, raw FFI import block, dynamic API lookup,
+//! socket, HTTP client, filesystem module/write, process launch, logging macro,
+//! or unapproved dependency/feature appears.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Exact allowlist of `windows` Cargo features permitted in `Cargo.toml`.
+/// Any new feature must be reviewed explicitly before adding it here.
+const ALLOWED_WINDOWS_FEATURES: &[&str] = &[
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+];
 
 /// Forbidden tokens matched as identifier prefixes (left word boundary only,
 /// so Win32 `A`/`W`/`Ex`/`Timeout` suffixes such as `PostMessageW`,
@@ -15,28 +31,40 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     // UI Automation / Win32 acting and focus-stealing APIs
     ("IUIAutomationInvokePattern", "UI Automation Invoke pattern"),
     ("UIA_InvokePatternId", "UI Automation Invoke pattern id"),
+    ("IUIAutomationTogglePattern", "UI Automation Toggle pattern"),
+    ("UIA_TogglePatternId", "UI Automation Toggle pattern id"),
+    ("IUIAutomationSelectionItemPattern", "UI Automation SelectionItem pattern"),
+    ("UIA_SelectionItemPatternId", "UI Automation SelectionItem pattern id"),
+    ("SelectionItem", "UI Automation SelectionItem action"),
+    ("AddToSelection", "UI Automation selection mutation"),
+    ("RemoveFromSelection", "UI Automation selection mutation"),
+    ("IUIAutomationExpandCollapsePattern", "UI Automation ExpandCollapse pattern"),
+    ("UIA_ExpandCollapsePatternId", "UI Automation ExpandCollapse pattern id"),
+    ("ExpandCollapse", "UI Automation ExpandCollapse action"),
+    ("IUIAutomationScrollItemPattern", "UI Automation scroll action pattern"),
+    ("ScrollIntoView", "UI Automation scroll action"),
+    ("IUIAutomationWindowPattern", "UI Automation window control pattern"),
+    ("SetWindowVisualState", "UI Automation window state change"),
+    ("IUIAutomationTransformPattern", "UI Automation transform action pattern"),
+    ("IUIAutomationVirtualizedItemPattern", "UI Automation realize action pattern"),
+    ("DoDefaultAction", "LegacyIAccessible DoDefaultAction"),
+    ("accDoDefaultAction", "MSAA default action"),
+    ("LegacyIAccessible", "LegacyIAccessible pattern"),
     ("SetValue", "UI Automation SetValue action"),
     ("SetFocus", "focus-changing call"),
     ("SetForegroundWindow", "foreground-changing call"),
+    ("SetActiveWindow", "window-activating call"),
     ("BringWindowToTop", "z-order-changing call"),
     ("SwitchToThisWindow", "window-switching call"),
     ("AllowSetForegroundWindow", "foreground-changing call"),
-    ("IUIAutomationTogglePattern", "UI Automation Toggle pattern"),
-    ("UIA_TogglePatternId", "UI Automation Toggle pattern id"),
-    ("SelectionItem", "UI Automation SelectionItem action"),
-    ("IUIAutomationSelectionItemPattern", "UI Automation SelectionItem pattern"),
-    ("UIA_SelectionItemPatternId", "UI Automation SelectionItem pattern id"),
-    ("ExpandCollapse", "UI Automation ExpandCollapse action"),
-    ("IUIAutomationExpandCollapsePattern", "UI Automation ExpandCollapse pattern"),
-    ("UIA_ExpandCollapsePatternId", "UI Automation ExpandCollapse pattern id"),
-    ("DoDefaultAction", "LegacyIAccessible DoDefaultAction"),
-    ("LegacyIAccessible", "LegacyIAccessible pattern"),
+    ("AttachThreadInput", "Win32 input queue attachment"),
     ("SendInput", "Win32 input injection"),
     ("keybd_event", "Win32 keyboard injection"),
     ("mouse_event", "Win32 mouse injection"),
     ("SetCursorPos", "Win32 pointer movement"),
     ("BlockInput", "Win32 input blocking"),
     ("PostMessage", "Win32 window message posting"),
+    ("PostQuitMessage", "Win32 quit message posting"),
     ("SendMessage", "Win32 window message sending"),
     ("SendNotifyMessage", "Win32 window message sending"),
     ("PostThreadMessage", "Win32 thread message posting"),
@@ -48,6 +76,8 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("ShowWindow", "Win32 window state change"),
     ("MoveWindow", "Win32 window move"),
     ("SetWindowPos", "Win32 window reposition"),
+    ("SetParent", "Win32 window reparenting"),
+    ("SetWindowLong", "Win32 window style/proc mutation"),
     ("DestroyWindow", "Win32 window destruction"),
     ("CloseWindow", "Win32 window minimize"),
     ("EnableWindow", "Win32 window enable/disable"),
@@ -55,12 +85,19 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("OpenClipboard", "Win32 clipboard access"),
     ("SetClipboardData", "Win32 clipboard mutation"),
     ("EmptyClipboard", "Win32 clipboard mutation"),
+    ("OleSetClipboard", "OLE clipboard mutation"),
+    ("DoDragDrop", "OLE drag-and-drop action"),
     ("BitBlt", "GDI screen capture"),
     ("PrintWindow", "Win32 window pixel capture"),
     ("GraphicsCapture", "WinRT screen capture"),
+    ("TerminateProcess", "Win32 process termination"),
     ("PROCESS_ALL_ACCESS", "over-privileged process handle"),
     ("PROCESS_VM_WRITE", "process memory write handle"),
     ("PROCESS_TERMINATE", "process termination handle"),
+    // Dynamic lookup / raw FFI link attributes
+    ("GetProcAddress", "dynamic API resolution"),
+    ("LoadLibrary", "dynamic DLL loading"),
+    ("#[link", "raw FFI link attribute"),
     // Never cache ValuePattern.Value globally
     ("UIA_ValueValuePropertyId", "caching ValuePattern.Value would pre-fetch password text"),
     // Sockets and HTTP
@@ -75,7 +112,8 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("tungstenite", "WebSocket client"),
     ("WinHttp", "WinHTTP client"),
     ("InternetOpen", "WinINet client"),
-    // File writes
+    // Filesystem access / writes (including import aliases like `use std::fs::{write as w}`)
+    ("std::fs", "filesystem module"),
     ("fs::write", "file write"),
     ("File::create", "file creation"),
     ("OpenOptions", "file open options"),
@@ -86,7 +124,8 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("fs::copy", "file copy"),
     ("WriteFile", "Win32 file write"),
     ("CreateFile", "Win32 file create/open"),
-    // New process spawning
+    // New process spawning (including `use std::process::{Command as C}`)
+    ("process::{", "process module group import"),
     ("process::Command", "new process launch"),
     ("Command::new", "new process launch"),
     ("CreateProcess", "Win32 process launch"),
@@ -102,17 +141,19 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("tracing::", "tracing crate"),
 ];
 
-/// Short UIA action verbs matched on both identifier boundaries.
+/// Short action verbs and identifiers matched on both identifier boundaries.
 const FORBIDDEN_EXACT_TOKENS: &[(&str, &str)] = &[
     ("Invoke", "UI Automation Invoke action"),
     ("Toggle", "UI Automation Toggle action"),
     ("Select", "UI Automation Select action"),
     ("Expand", "UI Automation Expand action"),
     ("Collapse", "UI Automation Collapse action"),
+    ("Realize", "UI Automation VirtualizedItem.Realize action"),
+    ("Command", "std::process::Command"),
 ];
 
 /// Strip `//` line comments and nested `/* ... */` block comments while keeping
-/// normal and raw string literals intact.
+/// normal, raw string, and char/byte literals intact.
 fn strip_rust_comments(src: &str) -> String {
     let bytes = src.as_bytes();
     let mut out = String::with_capacity(src.len());
@@ -151,6 +192,41 @@ fn strip_rust_comments(src: &str) -> String {
                 out.push_str(&src[start..j]);
                 i = j;
                 continue;
+            }
+        }
+        // Char or byte literal (`'a'`, `'"'`, `'\"'`, `'\''`, `b'"'`, `b'\"'`),
+        // without swallowing Rust lifetimes (`'a`, `'static`, `'_`).
+        let char_quote = if bytes[i] == b'\'' {
+            Some(i)
+        } else if bytes[i] == b'b' && bytes.get(i + 1) == Some(&b'\'') {
+            Some(i + 1)
+        } else {
+            None
+        };
+        if let Some(q) = char_quote {
+            if bytes.get(q + 1) == Some(&b'\\') {
+                // Escaped char/byte literal: scan to closing '\'' on the same line.
+                let mut j = (q + 3).min(bytes.len());
+                while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'\'') {
+                    j += 1;
+                    out.push_str(&src[i..j]);
+                    i = j;
+                    continue;
+                }
+            } else if let Some(ch) = src[q + 1..].chars().next()
+                && ch != '\''
+                && ch != '\n'
+            {
+                let close = q + 1 + ch.len_utf8();
+                if bytes.get(close) == Some(&b'\'') {
+                    let end = close + 1;
+                    out.push_str(&src[i..end]);
+                    i = end;
+                    continue;
+                }
             }
         }
         // Quoted string literal
@@ -210,10 +286,54 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Find forbidden token occurrences in comment-stripped code.
+/// Detect raw `extern "ABI" { ... }` FFI import blocks (which could bind
+/// arbitrary Win32 symbols outside `Cargo.toml`'s audited feature list), while
+/// still allowing callback function definitions like `extern "system" fn`.
+fn scan_extern_blocks(cleaned: &str) -> Vec<(usize, &'static str, &'static str)> {
+    let mut hits = Vec::new();
+    let bytes = cleaned.as_bytes();
+    let mut i = 0;
+    let mut line = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        if cleaned[i..].starts_with("extern")
+            && (i == 0 || !is_ident_char(bytes[i - 1]))
+            && bytes.get(i + 6).is_none_or(|&b| !is_ident_char(b))
+        {
+            let mut j = i + 6;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                j += 1;
+                while j < bytes.len() && bytes[j] != b'"' {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'"') {
+                    j += 1;
+                }
+            }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'{') {
+                hits.push((line, "extern \"...\" {", "raw FFI import block"));
+            }
+        }
+        let ch = cleaned[i..].chars().next().unwrap();
+        i += ch.len_utf8();
+    }
+    hits
+}
+
+/// Find forbidden token occurrences and raw FFI import blocks in comment-stripped code.
 fn scan_source(src: &str) -> Vec<(usize, &'static str, &'static str)> {
     let cleaned = strip_rust_comments(src);
-    let mut hits = Vec::new();
+    let mut hits = scan_extern_blocks(&cleaned);
     for (line_idx, line) in cleaned.lines().enumerate() {
         let lb = line.as_bytes();
         let mut scan_table = |table: &[(&'static str, &'static str)], exact_right: bool| {
@@ -303,39 +423,127 @@ fn library_sources_contain_no_acting_network_file_write_process_or_logging_calls
     );
 }
 
+/// Validate `Cargo.toml` against an exact allowlist of sections, dependencies,
+/// and `windows` features so no unreviewed crate or Win32 feature can slip in.
+fn audit_manifest(raw: &str) -> Result<(), String> {
+    let mut section = String::new();
+    let mut dep_sections: Vec<String> = Vec::new();
+    let mut in_features = false;
+    let mut features: Vec<String> = Vec::new();
+    let mut saw_workspace = false;
+    let mut saw_edition = false;
+    let mut saw_msrv = false;
+    let mut saw_publish_false = false;
+    let mut saw_windows_version = false;
+
+    for raw_line in raw.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && !in_features {
+            section = line.to_string();
+            if section == "[workspace]" {
+                saw_workspace = true;
+            }
+            if section.contains("dependencies") {
+                dep_sections.push(section.clone());
+            }
+            continue;
+        }
+        if section == "[package]" {
+            if line == "edition = \"2024\"" {
+                saw_edition = true;
+            } else if line == "rust-version = \"1.88\"" {
+                saw_msrv = true;
+            } else if line == "publish = false" {
+                saw_publish_false = true;
+            }
+            continue;
+        }
+        if section == "[target.'cfg(windows)'.dependencies.windows]" {
+            if in_features {
+                if line.starts_with(']') {
+                    in_features = false;
+                } else {
+                    let item = line.trim_end_matches(',').trim();
+                    let feat = item
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .ok_or_else(|| format!("malformed feature entry: {line}"))?;
+                    features.push(feat.to_string());
+                }
+                continue;
+            }
+            if line == "version = \"=0.62.2\"" {
+                saw_windows_version = true;
+            } else if line == "features = [" {
+                in_features = true;
+            } else {
+                return Err(format!("unexpected key in windows dependency table: {line}"));
+            }
+        }
+    }
+
+    if !saw_workspace {
+        return Err("missing standalone [workspace]".into());
+    }
+    if !saw_edition {
+        return Err("missing edition = \"2024\"".into());
+    }
+    if !saw_msrv {
+        return Err("missing rust-version = \"1.88\"".into());
+    }
+    if !saw_publish_false {
+        return Err("missing publish = false".into());
+    }
+    if dep_sections != ["[target.'cfg(windows)'.dependencies.windows]"] {
+        return Err(format!("unexpected dependency tables: {dep_sections:?}"));
+    }
+    if !saw_windows_version {
+        return Err("windows dependency must pin version = \"=0.62.2\"".into());
+    }
+    if in_features {
+        return Err("unclosed features array".into());
+    }
+    let mut actual = features;
+    actual.sort();
+    let mut expected: Vec<String> = ALLOWED_WINDOWS_FEATURES.iter().map(|s| s.to_string()).collect();
+    expected.sort();
+    if actual != expected {
+        return Err(format!(
+            "windows features drifted from exact read-only allowlist.\nactual:   {actual:?}\nexpected: {expected:?}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
-fn cargo_toml_enables_only_read_only_windows_features_and_edition_2024() {
+fn cargo_toml_matches_exact_read_only_dependency_and_feature_allowlist() {
     let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let raw = fs::read_to_string(&manifest_path).expect("read Cargo.toml");
-    // Strip TOML comments so explanations of what is omitted are not flagged.
-    let code: String = raw
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
+    audit_manifest(&raw).expect("Cargo.toml must match exact read-only allowlist");
+}
 
-    assert!(code.contains("[workspace]"), "crate must declare its own [workspace] table");
-    assert!(code.contains("edition = \"2024\""), "crate must use edition 2024");
-    assert!(code.contains("rust-version = \"1.88\""), "crate must set rust-version = 1.88");
-    assert!(code.contains("publish = false"), "crate must set publish = false");
+#[test]
+fn manifest_audit_rejects_extra_dependency_or_unapproved_windows_feature() {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let raw = fs::read_to_string(&manifest_path).expect("read Cargo.toml");
 
-    for forbidden in [
-        "Win32_UI_Input_KeyboardAndMouse",
-        "Graphics",
-        "Capture",
-        "WinRT",
-        "Imaging",
-        "reqwest",
-        "hyper",
-        "tungstenite",
-        "tokio",
-        "ureq",
-    ] {
-        assert!(
-            !code.contains(forbidden),
-            "Cargo.toml must not enable forbidden feature or dependency `{forbidden}`"
-        );
-    }
+    let with_extra_dep = format!("{raw}\n[dependencies]\nureq = \"2\"\n");
+    assert!(audit_manifest(&with_extra_dep).is_err());
+
+    let with_pointer_input = raw.replace(
+        "\"Win32_UI_WindowsAndMessaging\",",
+        "\"Win32_UI_WindowsAndMessaging\",\n    \"Win32_UI_Input_Pointer\",",
+    );
+    assert!(audit_manifest(&with_pointer_input).is_err());
+
+    let with_debug_mem = raw.replace(
+        "\"Win32_UI_WindowsAndMessaging\",",
+        "\"Win32_UI_WindowsAndMessaging\",\n    \"Win32_System_Diagnostics_Debug\",",
+    );
+    assert!(audit_manifest(&with_debug_mem).is_err());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -455,24 +663,45 @@ checksum = "aaaa"
 }
 
 #[test]
-fn audit_scanner_catches_every_forbidden_category() {
+fn audit_scanner_catches_every_forbidden_category_and_evasion_attempts() {
     let samples = [
         ("p.Invoke()", "Invoke"),
         ("p.SetValue(&bstr)", "SetValue"),
         ("el.SetFocus()", "SetFocus"),
         ("SendInput(&inputs, sz)", "SendInput"),
         ("PostMessageW(hwnd, msg, w, l)", "PostMessage"),
+        ("PostQuitMessage(0)", "PostQuitMessage"),
         ("SendMessageTimeoutW(hwnd, msg, w, l, f, t, out)", "SendMessage"),
+        ("SetActiveWindow(h)", "SetActiveWindow"),
+        ("SetParent(h, p)", "SetParent"),
+        ("SetWindowLongPtrW(h, 0, 0)", "SetWindowLong"),
+        ("AttachThreadInput(a, b, true)", "AttachThreadInput"),
+        ("TerminateProcess(h, 1)", "TerminateProcess"),
+        ("accDoDefaultAction(v)", "accDoDefaultAction"),
+        ("p.ScrollIntoView()", "ScrollIntoView"),
+        ("p.SetWindowVisualState(s)", "SetWindowVisualState"),
+        ("p.Realize()", "Realize"),
+        ("p.AddToSelection()", "AddToSelection"),
+        ("OleSetClipboard(p)", "OleSetClipboard"),
+        ("DoDragDrop(a, b, c, d)", "DoDragDrop"),
         ("CreateProcessW(a, b)", "CreateProcess"),
         ("ShellExecuteExW(info)", "ShellExecute"),
         ("CreateFileW(p, a, b, c, d, e, f)", "CreateFile"),
         ("WriteFile(h, buf)", "WriteFile"),
         ("std::net::TcpStream::connect(a)", "TcpStream"),
         ("reqwest::get(url)", "reqwest"),
-        ("std::fs::write(p, b)", "fs::write"),
+        ("use std::fs::{write as w};", "std::fs"),
         ("File::create(p)", "File::create"),
-        ("Command::new(\"cmd\")", "Command::new"),
+        ("use std::process::{Command as C};", "process::{"),
+        ("use std::process::Command as C;", "Command"),
+        ("GetProcAddress(m, name)", "GetProcAddress"),
+        ("LoadLibraryW(name)", "LoadLibrary"),
+        ("#[link(name = \"user32\")]", "#[link"),
+        ("unsafe extern \"system\" { fn SendInput(); }", "extern \"...\" {"),
         ("println!(\"leak\")", "println!"),
+        // Char literals containing a quote must not confuse comment stripping.
+        ("let q = '\\\"'; // comment\nPostMessageW(h, 0, 0, 0);", "PostMessage"),
+        ("let q = '\"'; // comment\nSetFocus(h);", "SetFocus"),
     ];
     for (snippet, expected) in samples {
         let hits = scan_source(snippet);
@@ -483,6 +712,8 @@ fn audit_scanner_catches_every_forbidden_category() {
     }
     // Plain doc comments explaining what is omitted must not cause false positives.
     assert!(scan_source("// Never calls Invoke, SetValue, SetFocus, SendInput, or PostMessage.\n").is_empty());
+    // Callback function definitions (`extern "system" fn`) are allowed; FFI import blocks are not.
+    assert!(scan_source("unsafe extern \"system\" fn collect(h: usize) -> i32 { 1 }").is_empty());
     // String literals inside code ARE scanned so dynamic references cannot hide.
     assert!(!scan_source("let x = \"PostMessage\";").is_empty());
 }

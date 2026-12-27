@@ -13,7 +13,8 @@
 //! - `--focus-password` so the fixture places keyboard focus on its own
 //!   password control;
 //! - `--hang` so the fixture stops pumping its message loop after printing
-//!   `ready` to exercise the reader's per-window timeout.
+//!   `ready` to exercise the reader's per-window timeout;
+//! - `--title <TEXT>` to override the window title for live refusal tests.
 //!
 //! Secrets are never written to stdout or stderr.
 
@@ -141,6 +142,10 @@ mod app {
         let args: Vec<String> = std::env::args().collect();
         let focus_password = args.iter().any(|a| a == "--focus-password");
         let hang = args.iter().any(|a| a == "--hang");
+        let custom_title = args
+            .windows(2)
+            .find_map(|pair| (pair[0] == "--title").then(|| pair[1].clone()));
+        let window_title = custom_title.as_deref().unwrap_or(WINDOW_TITLE);
 
         // SAFETY: retrieves this executable's module handle.
         let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
@@ -162,7 +167,7 @@ mod app {
         // SAFETY: `wc` is a valid initialized WNDCLASSW for this process.
         unsafe { RegisterClassW(&wc) };
 
-        let win_title_w = utf16_nul(WINDOW_TITLE);
+        let win_title_w = utf16_nul(window_title);
         // SAFETY: creates the fixture's own top-level Win32 window.
         let hwnd = unsafe {
             CreateWindowExW(

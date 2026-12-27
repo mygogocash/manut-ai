@@ -66,11 +66,22 @@ impl Drop for OwnedDesktop {
     }
 }
 
-fn open_process(pid: u32) -> Option<OwnedHandle> {
+fn open_process_query(pid: u32) -> Option<OwnedHandle> {
     if pid == 0 {
         return None;
     }
-    // SAFETY: read-only query and synchronize rights; returned handle is owned by OwnedHandle.
+    // SAFETY: minimal read-only query right; returned handle is owned by OwnedHandle.
+    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .ok()
+        .map(OwnedHandle)
+}
+
+fn open_process_for_wait(pid: u32) -> Option<OwnedHandle> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: read-only query and synchronize rights for WaitForSingleObject(0);
+    // returned handle is owned by OwnedHandle.
     unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) }
         .ok()
         .map(OwnedHandle)
@@ -79,7 +90,7 @@ fn open_process(pid: u32) -> Option<OwnedHandle> {
 /// Creation time of a live process in FILETIME ticks; `None` when the PID does
 /// not exist, has exited, or cannot be opened.
 pub fn start_time(pid: u32) -> Option<u64> {
-    let proc = open_process(pid)?;
+    let proc = open_process_for_wait(pid)?;
     // SAFETY: zero-timeout wait on our own process handle; WAIT_TIMEOUT means still running.
     if unsafe { WaitForSingleObject(proc.0, 0) } != WAIT_TIMEOUT {
         return None;
@@ -104,7 +115,7 @@ pub fn memo_start_time() -> impl Fn(u32) -> Option<u64> {
 
 /// Full Win32 image path of a live process; `None` when unreadable.
 pub fn image_path(pid: u32) -> Option<String> {
-    let proc = open_process(pid)?;
+    let proc = open_process_query(pid)?;
     let mut buf = vec![0u16; 1024];
     let mut len = buf.len() as u32;
     // SAFETY: `buf` holds `len` writable UTF-16 code units; `len` receives the written count.
@@ -187,7 +198,7 @@ pub fn own_integrity_level() -> Option<u32> {
 /// Mandatory integrity RID of `pid`; `None` when the process cannot be opened
 /// or its token cannot be queried (which policy refuses as higher integrity).
 pub fn integrity_level(pid: u32) -> Option<u32> {
-    let proc = open_process(pid)?;
+    let proc = open_process_query(pid)?;
     integrity_level_of_handle(proc.0)
 }
 
@@ -324,6 +335,10 @@ pub fn owner_of(h: HWND) -> (u32, isize) {
 }
 
 /// Build `WindowFacts` for `policy::check_window` before UI Automation touches `h`.
+///
+/// Evaluates non-title refusals (desktop, own PID, unattributed frame host,
+/// integrity level, executable name, and window class) first and skips
+/// `GetWindowTextW` altogether when the window is already refused.
 pub fn window_facts(
     h: HWND,
     own_pid: u32,
@@ -343,23 +358,24 @@ pub fn window_facts(
     };
     let (owner_pid, _) = winlist::owner(&raw);
     let unattributed_frame_host = winlist::is_unattributed_frame_host(&raw);
-    // Avoid calling GetWindowTextW on our own process (where Win32 sends WM_GETTEXT).
-    let win_title = if raw_pid == own_pid || owner_pid == own_pid {
-        String::new()
-    } else {
-        title(h.0 as isize)
-    };
-    WindowFacts {
+    let mut facts = WindowFacts {
         pid: owner_pid,
         own_pid,
         exe_path: image_path(owner_pid),
-        title: win_title,
+        title: String::new(),
         class,
         integrity: integrity_level(owner_pid),
         own_integrity,
         desktop: desktop.map(str::to_string),
         unattributed_frame_host,
+    };
+    // Skip GetWindowTextW when the window is already refused by desktop,
+    // integrity, class, or executable name, or belongs to our own process
+    // (where Win32 GetWindowTextW sends synchronous WM_GETTEXT).
+    if raw_pid != own_pid && owner_pid != own_pid && crate::policy::check_window_without_title(&facts).is_ok() {
+        facts.title = title(h.0 as isize);
     }
+    facts
 }
 
 /// The target thread's focused or caret child window (via `GetGUIThreadInfo`),

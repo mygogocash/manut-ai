@@ -30,8 +30,9 @@ pub const INTEGRITY_PROTECTED: u32 = 0x5000;
 /// The only interactive Windows desktop that may be read.
 pub const DEFAULT_DESKTOP: &str = "Default";
 
-/// Windows Security, credential prompts, UAC, SmartScreen, BitLocker and lock
-/// screen executables (squashed stem, lowercase alphanumeric).
+/// Windows Security, credential prompts, UAC, SmartScreen, BitLocker,
+/// Microsoft account sign-in brokers and lock screen executables (squashed
+/// stem, lowercase alphanumeric).
 const WINDOWS_SECURITY_APPS: &[&str] = &[
     "sechealthui",
     "securityhealthsystray",
@@ -48,6 +49,8 @@ const WINDOWS_SECURITY_APPS: &[&str] = &[
     "bitlockerwizardelev",
     "bdeuisrv",
     "useraccountcontrolsettings",
+    "microsoftaadbrokerplugin",
+    "cloudexperiencehost",
 ];
 
 /// Window class names used by Windows Security / Credential UI prompts.
@@ -63,12 +66,27 @@ const WINDOWS_SETTINGS_APPS: &[&str] = &[
     "mmc",
 ];
 
+/// English Control Panel titles hosted inside `explorer.exe` / `control.exe` /
+/// `rundll32.exe` (squashed).
+const CONTROL_PANEL_TITLES: &[&str] = &[
+    "controlpanel",
+    "allcontrolpanelitems",
+    "useraccounts",
+    "windowsdefenderfirewall",
+    "bitlockerdriveencryption",
+];
+
 /// Additional Windows password managers beyond Freefall's shared list.
 const EXTRA_PASSWORD_MANAGER_APPS: &[&str] = &[
     "enpass",
     "nordpass",
     "roboform",
     "keeperpasswordmanager",
+    "pwsafe",
+    "kpm",
+    "kasperskypasswordmanager",
+    "stickypassword",
+    "passbolt",
 ];
 
 /// Shared host executables that draw other programs' windows and are never bound
@@ -150,7 +168,10 @@ impl fmt::Display for Refusal {
 }
 
 /// Facts collected about a window before UI Automation is permitted to touch it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Custom `Debug` implementation redacts `exe_path` and `title` so formatting
+/// `WindowFacts` for diagnostics can never leak a window title or file path.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct WindowFacts {
     /// Owner process ID (after Store CoreWindow attribution).
     pub pid: u32,
@@ -170,6 +191,22 @@ pub struct WindowFacts {
     pub desktop: Option<String>,
     /// True when the window is a Store frame whose `CoreWindow` owner could not be resolved.
     pub unattributed_frame_host: bool,
+}
+
+impl fmt::Debug for WindowFacts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WindowFacts")
+            .field("pid", &self.pid)
+            .field("own_pid", &self.own_pid)
+            .field("exe_path", &self.exe_path.as_ref().map(|_| "<redacted>"))
+            .field("title", &if self.title.is_empty() { "" } else { "<redacted>" })
+            .field("class", &self.class)
+            .field("integrity", &self.integrity)
+            .field("own_integrity", &self.own_integrity)
+            .field("desktop", &self.desktop)
+            .field("unattributed_frame_host", &self.unattributed_frame_host)
+            .finish()
+    }
 }
 
 /// Refuse unless the active input desktop was opened and is `"Default"`.
@@ -217,8 +254,15 @@ fn is_windows_security(exe_squashed: &str, class: &str, title: &str) -> bool {
     matches!(exe_squashed, "explorer" | "control" | "rundll32") && clean == "credentialmanager"
 }
 
-fn is_windows_settings(exe_squashed: &str) -> bool {
-    WINDOWS_SETTINGS_APPS.iter().any(|s| exe_squashed == *s)
+fn is_windows_settings(exe_squashed: &str, title: &str) -> bool {
+    if WINDOWS_SETTINGS_APPS.iter().any(|s| exe_squashed == *s) {
+        return true;
+    }
+    if matches!(exe_squashed, "explorer" | "control" | "rundll32") {
+        let clean = squash(&clean_title(title));
+        return CONTROL_PANEL_TITLES.iter().any(|t| clean == *t);
+    }
+    false
 }
 
 fn is_extra_password_manager(exe_squashed: &str) -> bool {
@@ -228,8 +272,10 @@ fn is_extra_password_manager(exe_squashed: &str) -> bool {
             .any(|m| exe_squashed.starts_with(m))
 }
 
-/// Evaluate all security refusals for a window before UI Automation touches it.
-pub fn check_window(facts: &WindowFacts) -> Result<(), Refusal> {
+/// Evaluate all non-title security refusals (desktop, own PID, unattributed
+/// frame host, integrity level, executable name, and window class) so callers
+/// can skip `GetWindowTextW` altogether on already-refused windows.
+pub fn check_window_without_title(facts: &WindowFacts) -> Result<(), Refusal> {
     check_desktop(facts.desktop.as_deref())?;
     if facts.pid == 0 || facts.pid == facts.own_pid {
         return Err(Refusal::OwnApp);
@@ -248,13 +294,37 @@ pub fn check_window(facts: &WindowFacts) -> Result<(), Refusal> {
     if SHARED_HOST_APPS.iter().any(|h| stem == *h) {
         return Err(Refusal::SharedHost);
     }
+    if stem == "manut" || stem == "manutai" {
+        return Err(Refusal::OwnApp);
+    }
+    if WINDOWS_SECURITY_APPS.iter().any(|s| stem == *s)
+        || WINDOWS_SECURITY_CLASSES
+            .iter()
+            .any(|c| facts.class.eq_ignore_ascii_case(c))
+    {
+        return Err(Refusal::WindowsSecurity);
+    }
+    if WINDOWS_SETTINGS_APPS.iter().any(|s| stem == *s) {
+        return Err(Refusal::Settings);
+    }
+    if is_password_manager(exe, "") || is_extra_password_manager(&stem) {
+        return Err(Refusal::PasswordManager);
+    }
+    Ok(())
+}
+
+/// Evaluate all security refusals for a window before UI Automation touches it.
+pub fn check_window(facts: &WindowFacts) -> Result<(), Refusal> {
+    check_window_without_title(facts)?;
+    let exe = facts.exe_path.as_deref().unwrap_or("");
+    let stem = exe_stem_squashed(exe);
     if is_own_window(&stem, &facts.title) {
         return Err(Refusal::OwnApp);
     }
     if is_windows_security(&stem, &facts.class, &facts.title) {
         return Err(Refusal::WindowsSecurity);
     }
-    if is_windows_settings(&stem) {
+    if is_windows_settings(&stem, &facts.title) {
         return Err(Refusal::Settings);
     }
     let cleaned_title = clean_title(&facts.title);
@@ -355,12 +425,17 @@ mod tests {
             r"C:\Program Files\Enpass\Enpass.exe",
             r"C:\Program Files\NordPass\NordPass.exe",
             r"C:\Program Files\RoboForm\RoboForm.exe",
+            r"C:\Program Files\Password Safe\pwsafe.exe",
+            r"C:\Program Files\Kaspersky\kpm.exe",
+            r"C:\Program Files\Sticky Password\StickyPassword.exe",
+            r"C:\Program Files\Passbolt\Passbolt.exe",
         ] {
             let f = WindowFacts {
                 exe_path: Some(exe.into()),
                 ..ordinary_facts()
             };
             assert_eq!(check_window(&f), Err(Refusal::PasswordManager), "{exe}");
+            assert_eq!(check_window_without_title(&f), Err(Refusal::PasswordManager), "{exe}");
         }
         // Explorer Credential Manager (with or without hidden bidi format chars).
         let cred = WindowFacts {
@@ -383,6 +458,8 @@ mod tests {
             r"C:\Windows\System32\smartscreen.exe",
             r"C:\Windows\System32\winlogon.exe",
             r"C:\Windows\System32\BitLockerWizard.exe",
+            r"C:\Windows\SystemApps\Microsoft.AAD.BrokerPlugin_cw5n1h2txyewy\Microsoft.AAD.BrokerPlugin.exe",
+            r"C:\Windows\SystemApps\Microsoft.Windows.CloudExperienceHost_cw5n1h2txyewy\CloudExperienceHost.exe",
         ] {
             let f = WindowFacts {
                 exe_path: Some(exe.into()),
@@ -412,6 +489,15 @@ mod tests {
                 ..ordinary_facts()
             };
             assert_eq!(check_window(&f), Err(Refusal::Settings), "{exe}");
+        }
+        // Control Panel windows hosted inside explorer.exe.
+        for cp_title in ["Control Panel", "All Control Panel Items", "User Accounts"] {
+            let f = WindowFacts {
+                exe_path: Some(r"C:\Windows\explorer.exe".into()),
+                title: cp_title.into(),
+                ..ordinary_facts()
+            };
+            assert_eq!(check_window(&f), Err(Refusal::Settings), "{cp_title}");
         }
     }
 
@@ -468,7 +554,9 @@ mod tests {
         let err = check_window(&f).unwrap_err();
         let display = err.to_string();
         let debug = format!("{err:?}");
+        let facts_debug = format!("{f:?}");
         assert!(!display.contains(secret_title) && !display.contains("PrivateFolder"));
         assert!(!debug.contains(secret_title) && !debug.contains("PrivateFolder"));
+        assert!(!facts_debug.contains(secret_title) && !facts_debug.contains("PrivateFolder"));
     }
 }

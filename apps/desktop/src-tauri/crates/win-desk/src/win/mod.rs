@@ -12,8 +12,7 @@ pub mod probe;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx};
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 
 use crate::policy;
 use crate::privacy::element_table;
@@ -22,22 +21,15 @@ use crate::winlist;
 
 static PROCESS_INIT: OnceLock<Result<(), ReadError>> = OnceLock::new();
 
-/// Initialize per-monitor DPI awareness and the process COM multithreaded
-/// apartment. Idempotent so multiple tests in one process can call it safely.
+/// Keep the process COM multithreaded apartment alive across short-lived UIA
+/// worker threads without mutating the caller thread's COM apartment (safe on
+/// an STA UI thread such as Tauri/WebView2) or process-wide DPI awareness.
 pub fn init() -> Result<(), ReadError> {
     *PROCESS_INIT.get_or_init(|| {
-        // SAFETY: process-wide DPI awareness and COM MTA startup before window or UIA calls.
-        unsafe {
-            // Fails harmlessly when already set by a manifest or earlier call.
-            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            if hr.is_err() {
-                return Err(ReadError::ComInitFailed(hr.0));
-            }
-            // Keep the process MTA alive across short-lived UIA worker threads.
-            let _ = CoIncrementMTAUsage();
-        }
-        Ok(())
+        // SAFETY: increments process-wide COM MTA usage once for process lifetime.
+        unsafe { CoIncrementMTAUsage() }
+            .map(|_| ())
+            .map_err(|e| ReadError::ComInitFailed(e.code().0))
     })
 }
 
