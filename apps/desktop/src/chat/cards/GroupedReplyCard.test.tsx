@@ -7,6 +7,7 @@ import { setLang } from "../../i18n";
 import type { ApprovalChoice } from "../../lib/protocol";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { resetAskDisplay } from "../../windows/askDisplay";
+import { clearOperationLedger, reconcileLedgerOperation, recordOperation } from "./reconcileOp";
 import { GroupedReplyCard } from "./GroupedReplyCard";
 import { OPENED_HOLD_MS } from "./MessageBox";
 
@@ -104,6 +105,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  clearOperationLedger();
   resetAskDisplay();
   store().dispatch({ type: "chat.forget", bot: BOT });
   vi.useRealTimers();
@@ -643,5 +645,45 @@ describe("GroupedReplyCard", () => {
     expect(summary.textContent).toContain("1 of 2 sent");
     expect(summary.textContent).toContain("Answered on your phone · Not approved");
     expect(summary.textContent).not.toContain("Not approved · Not sent again");
+  });
+
+  it("updates an unknown batch row and sent count when Check status reconciles the operation ledger, and stays unknown when inconclusive", async () => {
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async (id, choice) => {
+      answers.push([id, choice]);
+      if (id === "r2") {
+        recordOperation({
+          operationId: id,
+          requestId: id,
+          revision: 1,
+          bot: BOT,
+          stage: "unknown",
+        });
+        return { ok: false, code: "unknown" };
+      }
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: id, choice, resolvedAt: AT, delivery: "sent" });
+      return { ok: true };
+    });
+    showBatch([
+      replyEv("r1", "Khun Anong", "One."),
+      replyEv("r2", "Khun Beam", "Two."),
+    ]);
+    await press(byId("card-batch-send"));
+
+    expect(byId("card-batch-summary")!.textContent).toContain("1 of 2 sent");
+    expect(byId("card-check-status")).not.toBeNull();
+
+    // Inconclusive reconciliation keeps unknown row and count unchanged.
+    act(() => {
+      reconcileLedgerOperation(BOT, "r2", { operationId: "r2", stage: "unknown" });
+    });
+    expect(byId("card-batch-summary")!.textContent).toContain("1 of 2 sent");
+    expect(byId("card-check-status")).not.toBeNull();
+
+    // Confirmed delivery reconciliation updates row to Sent and headline to All 2 sent without live.resolved changing.
+    act(() => {
+      reconcileLedgerOperation(BOT, "r2", { operationId: "r2", stage: "delivered", decidedAt: AT });
+    });
+    expect(byId("card-batch-summary")!.textContent).toContain("All 2 sent");
+    expect(byId("card-check-status")).toBeNull();
   });
 });
