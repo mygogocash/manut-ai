@@ -41,6 +41,7 @@
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
 import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
+import { isMarketplaceSpreadsheetFile } from "../../sellerPayout/chatRoute";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
@@ -447,6 +448,7 @@ export class BuddyChat {
     this.link.live();
     const shop = this.owned(this.link.viewing());
     const raw = typeof p.name === "string" ? p.name : "";
+    if (isMarketplaceSpreadsheetFile(raw)) throw new OpError("not_text", t("payout.chatRedirect"));
     const name = fileNameOf(raw);
     const data = typeof p.data_base64 === "string" ? p.data_base64 : null;
     // the size is read from the base64's length, so a file past the limit is never decoded

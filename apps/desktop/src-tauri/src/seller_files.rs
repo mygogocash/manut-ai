@@ -384,14 +384,14 @@ pub async fn seller_read_file(
     req: SellerReadFileRequest,
 ) -> Result<SellerReadOutcome, String> {
     crate::main_window_only(webview.label())?;
-    if req.role != "owner" {
-        return Err("owner_only".to_string());
-    }
+    let gate = crate::seller_payout_store::global_seller_role_gate();
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
     validate_workspace(&req.workspace).map_err(String::from)?;
 
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        read_seller_file_with(req, ReaderCaps::default(), || {
+        read_seller_file_gated(gate, req, ReaderCaps::default(), || {
             app.dialog()
                 .file()
                 .add_filter("Spreadsheets", &["xlsx", "csv"])
@@ -403,7 +403,29 @@ pub async fn seller_read_file(
     .map_err(|_| "io_failed".to_string())?
 }
 
+/// Gate-checked core entrypoint that verifies owner access both BEFORE opening the picker and
+/// AGAIN AFTER the picker returns (closing mid-dialog sign-out or role-revocation races).
+pub fn read_seller_file_gated(
+    gate: &crate::seller_payout_store::SellerRoleGate,
+    req: SellerReadFileRequest,
+    caps: ReaderCaps,
+    pick: impl FnOnce() -> Option<PathBuf>,
+) -> Result<SellerReadOutcome, String> {
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    validate_workspace(&req.workspace).map_err(String::from)?;
+
+    let Some(picked_path) = pick() else {
+        return Ok(SellerReadOutcome::Cancelled);
+    };
+
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    Ok(read_picked_path(&picked_path, &req, caps))
+}
+
 /// Testable core entrypoint taking an injected picker closure and explicit caps.
+#[cfg(test)]
 pub fn read_seller_file_with(
     req: SellerReadFileRequest,
     caps: ReaderCaps,

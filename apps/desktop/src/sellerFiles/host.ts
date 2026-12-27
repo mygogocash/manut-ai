@@ -117,6 +117,20 @@ function createTauriSellerFilesHost(): SellerFilesHost {
 
 export type MockReadResponder = (req: SellerReadFileRequest) => SellerReadOutcome | Promise<SellerReadOutcome>;
 
+/** Browser-only Playwright/dev stand-in hook (never consulted inside Tauri). */
+export interface BrowserMockSellerFiles {
+  queue?: SellerReadOutcome[];
+  delayMs?: number;
+  calls?: SellerReadFileRequest[];
+  responder?: MockReadResponder;
+}
+
+function browserMockSellerFiles(): BrowserMockSellerFiles | null {
+  if (inTauri()) return null;
+  const w = globalThis as unknown as { __manutMockSellerFiles?: BrowserMockSellerFiles };
+  return w.__manutMockSellerFiles ?? null;
+}
+
 /** In-memory browser/test stand-in enforcing the exact same owner-only and no-path rules. */
 export class MockSellerFilesHost implements SellerFilesHost {
   readonly kind = "mock" as const;
@@ -140,17 +154,31 @@ export class MockSellerFilesHost implements SellerFilesHost {
 
   async readFile(req: SellerReadFileRequest): Promise<SellerReadOutcome> {
     assertValidRequest(req);
-    this.calls.push({
+    const cleanReq: SellerReadFileRequest = {
       workspace: req.workspace,
       role: req.role,
       expectedKind: req.expectedKind,
       ...(req.expectedMarketplace !== undefined ? { expectedMarketplace: req.expectedMarketplace } : {}),
-    });
+    };
+    this.calls.push(cleanReq);
+    const hook = browserMockSellerFiles();
+    if (hook) {
+      hook.calls?.push(cleanReq);
+      if (typeof hook.delayMs === "number" && hook.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, hook.delayMs));
+      }
+      if (hook.queue && hook.queue.length > 0) {
+        return hook.queue.shift()!;
+      }
+      if (hook.responder) {
+        return hook.responder(cleanReq);
+      }
+    }
     if (this.queue.length > 0) {
       return this.queue.shift()!;
     }
     if (this.responder) {
-      return this.responder(req);
+      return this.responder(cleanReq);
     }
     return { status: "cancelled" };
   }
