@@ -3,8 +3,8 @@
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
-import { chatResume, openSettings } from "./start";
+import { expect, test, type Page } from "@playwright/test";
+import { chatOpen, chatResume, openSettings } from "./start";
 
 const SHOT_DIR = process.env.K4_SHOT_DIR || "";
 const GOOD_OPENAI = "sk-proj-good00000000000000000000";
@@ -13,11 +13,19 @@ const OFFLINE_OPENAI = "sk-proj-offline00000000000000000";
 const UNSURE_KEY = "sk-generic0000000000000000000000";
 const GEMINI_AQ = "AQ.Ab8RN6TestKey0000000000000000";
 
-test("certain key goes from paste to first answer in <= 3 clicks and works by keyboard with ARIA labels", async ({ page }) => {
+/** Opens Practice mode (in-process MockRuntime) directly on Manut's main chat. */
+async function openPracticeBuddy(page: Page): Promise<void> {
   await page.addInitScript((resume) => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.removeItem("manut.roster");
     localStorage.setItem("manut.resume", resume);
   }, chatResume("buddy"));
   await page.goto("/");
+  await chatOpen(page, "buddy", "Manut");
+}
+
+test("certain key goes from paste to first answer in <= 3 clicks and works by keyboard with ARIA labels", async ({ page }) => {
+  await openPracticeBuddy(page);
   await openSettings(page, "ai");
 
   const input = page.getByTestId("one-key-box-input");
@@ -49,7 +57,7 @@ test("certain key goes from paste to first answer in <= 3 clicks and works by ke
   await page.getByTestId("send").click();
   clicks += 1;
   expect(clicks).toBeLessThanOrEqual(3);
-  await expect(page.locator(".tl, [data-testid='timeline'], main")).toContainText(
+  await expect(page.getByTestId("bubble-bot").last()).toContainText(
     "This is a sample answer through your OpenAI key. You said: Hello from K4",
   );
 
@@ -69,15 +77,13 @@ test("certain key goes from paste to first answer in <= 3 clicks and works by ke
 });
 
 test("chat paste guard catches pasted API keys before entering draft or localStorage and sends masked (S11)", async ({ page }) => {
-  await page.addInitScript((resume) => {
-    localStorage.setItem("manut.resume", resume);
-  }, chatResume("buddy"));
-  await page.goto("/");
+  await openPracticeBuddy(page);
   await openSettings(page, "ai");
   await page.getByTestId("one-key-box-input").fill(GOOD_OPENAI);
   await page.getByTestId("one-key-box-save").click();
   await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
   await page.getByTestId("settings-close").click();
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
 
   const box = page.getByTestId("composer");
   await expect(box).toBeVisible();
@@ -136,9 +142,11 @@ test("S7: a real chat answer carrying a remote image makes zero network requests
   const port = typeof addr === "object" && addr ? addr.port : 0;
 
   try {
-    // Enforce tauri.conf.json's img-src CSP on the real app document while rendering a real chat reply.
-    await page.route("**/*", async (route) => {
-      if (route.request().resourceType() === "document") {
+    // Enforce tauri.conf.json's img-src CSP on the app document while rendering a real chat reply.
+    await page.route(
+      (url) => url.hostname === "127.0.0.1" && url.pathname === "/",
+      async (route) => {
+        if (route.request().resourceType() !== "document") return route.continue();
         const res = await route.fetch();
         await route.fulfill({
           response: res,
@@ -147,23 +155,21 @@ test("S7: a real chat answer carrying a remote image makes zero network requests
             "content-security-policy": `img-src ${conf.app.security.csp["img-src"]}`,
           },
         });
-        return;
-      }
-      await route.continue();
-    });
-    await page.addInitScript((resume) => {
-      localStorage.setItem("manut.resume", resume);
-    }, chatResume("buddy"));
-    await page.goto("/");
+      },
+    );
+    await openPracticeBuddy(page);
     await openSettings(page, "ai");
     await page.getByTestId("one-key-box-input").fill(GOOD_OPENAI);
     await page.getByTestId("one-key-box-save").click();
     await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
     await page.getByTestId("settings-close").click();
+    await expect(page.getByTestId("settings-window")).toHaveCount(0);
 
     await page.getByTestId("composer").fill(`See ![smuggle](http://127.0.0.1:${port}/smuggle.png) now`);
     await page.getByTestId("send").click();
-    await expect(page.locator("main")).toContainText("This is a sample answer through your OpenAI key.");
+    const reply = page.getByTestId("bubble-bot").last();
+    await expect(reply).toContainText("This is a sample answer through your OpenAI key.");
+    await expect(reply.locator(`img[src="http://127.0.0.1:${port}/smuggle.png"]`)).toHaveCount(1);
     await page.waitForTimeout(300);
     expect(remoteHits).toBe(0);
   } finally {
