@@ -44,6 +44,7 @@ import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { WorkspaceDeletePage, WorkspaceRows, WS_DELETE_PAGE } from "./WorkspaceRows";
 import { SignInGroup } from "./SignInPanel";
 import { ChatgptRows } from "../chatgpt/Chatgpt";
+import { TeamReportsSettings } from "../report/TeamReportsSettings";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
 import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, type AfterSend, type FollowUp } from "../chat/box/keys";
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
@@ -898,6 +899,7 @@ function GeneralPage() {
         </SavedRow>
       </div>
       <TitlesRows />
+      <TeamReportsSettings />
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
         <SavedRow title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>

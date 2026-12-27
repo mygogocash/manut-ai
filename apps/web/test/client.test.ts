@@ -231,6 +231,42 @@ describe("the API client", () => {
     ]);
   });
 
+  it("refuses newer report page, counts, or item versions in listReports", async () => {
+    const base = {
+      version: 1,
+      items: [
+        {
+          version: 1,
+          seq: 1,
+          id: "rep_1",
+          receivedAt: "2026-12-27T02:00:00.000Z",
+          receivedAtMs: 1_798_336_800_000,
+          type: "did_wrong",
+          area: "other",
+          stuckAt: "chat",
+          errorCode: null,
+          appVersion: "2.0.0",
+          model: null,
+          expected: "a",
+          happened: "b",
+          workaround: "",
+        },
+      ],
+      counts: { version: 1, total: 1, byType: { did_wrong: 1 }, byArea: { other: 1 }, byStuckAt: { chat: 1 }, byDay: {} },
+      nextCursor: null,
+    };
+    for (const mutated of [
+      { ...base, version: 2 },
+      { ...base, counts: { ...base.counts, version: 2 } },
+      { ...base, items: [{ ...base.items[0]!, version: 2 }] },
+    ]) {
+      const { api } = harness("op-key-123", () => json(mutated));
+      await expect(api.listReports()).rejects.toMatchObject({ status: 409, code: "unsupported_version" });
+    }
+    const { api: okApi } = harness("op-key-123", () => json(base));
+    expect(await okApi.listReports()).toEqual(base);
+  });
+
   it("reads a workspace's worker jobs a page at a time, asking only for what it was given, and keeps the API's refusals", async () => {
     const page = {
       tenant: "pilot:1",

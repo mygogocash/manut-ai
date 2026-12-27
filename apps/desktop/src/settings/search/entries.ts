@@ -111,6 +111,12 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["titles.effort"],
         ["suggest.agents", "titles.agentsHint"],
       ),
+      ...under(
+        "trp.group",
+        ["trp.askTitle", "trp.askHint"],
+        ["trp.writeRow", "trp.writeHint"],
+        ["trp.sentTitle", "trp.sentHint"],
+      ),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
       ...under("set.runtime", ["set.connection"]),
     ],

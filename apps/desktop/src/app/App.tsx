@@ -36,6 +36,7 @@ import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
 import { Chatgpt } from "../chatgpt/Chatgpt";
+import { TeamReportCard } from "../report/TeamReportCard";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { ShareChat } from "../sidebar/ShareChat";
 import { McpCards } from "../threadsMcp/Cards";
@@ -274,6 +275,8 @@ export function App() {
       <ImportPast />
       {/* bringing over from ChatGPT: the import of an export, what it remembers, and an imported chat read (item 311) */}
       <Chatgpt />
+      {/* private scrubbed problem report card sent to the Manut team only after Send (item 402) */}
+      <TeamReportCard />
       {/* the question before a conversation with Buddy is removed for good, over whatever is showing (item 102l-6) */}
       <RemoveConversation />
       <ShareChat />

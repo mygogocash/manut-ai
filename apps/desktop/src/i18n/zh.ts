@@ -194,6 +194,7 @@ import { tlink } from "./zh/tlink";
 import { tm } from "./zh/tm";
 import { tmenu } from "./zh/tmenu";
 import { tray } from "./zh/tray";
+import { trp } from "./zh/trp";
 import { tshare } from "./zh/tshare";
 import { ty } from "./zh/ty";
 import { ui } from "./zh/ui";
@@ -407,6 +408,7 @@ export const zh: Record<Key, string> = {
   ...tm,
   ...tmenu,
   ...tray,
+  ...trp,
   ...tshare,
   ...ty,
   ...ui,

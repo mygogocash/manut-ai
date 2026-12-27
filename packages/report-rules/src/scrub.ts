@@ -515,6 +515,31 @@ const SAFE_PASSWORD_WORDS: ReadonlySet<string> = new Set([
   REDACTED,
 ]);
 
+// ---- Thai street and postal addresses (zero-lookbehind for macOS 11 WKWebView) ----
+
+const THAI_ADDR_HOUSE_LABELED =
+  /(?:บ้านเลขที่|เลขที่บ้าน|ที่อยู่(?:จัดส่ง|ลูกค้า|ร้าน)?)[ \t]*(?:[:=]|คือ)?[ \t]*(\d{1,5}(?:\/\d{1,4})?)/giu;
+
+const THAI_ADDR_HOUSE_BEFORE_SEGMENT =
+  /\b\d{1,5}\/\d{1,4}(?=[ \t]+(?:หมู่|ม\.|ซอย|ซ\.|ถนน|ถ\.|ตรอก|แขวง|เขต|ตำบล|ต\.|อำเภอ|อ\.))/gu;
+
+const THAI_ADDR_MOO = /(?:หมู่(?:ที่)?|ม\.)[ \t]*\d{1,3}(?!\d)/gu;
+
+const THAI_ADDR_SOI_ROAD =
+  /(?:ซอย|ซ\.|ถนน|ถ\.|ตรอก|หมู่บ้าน)[ \t]*((?:[\u0E00-\u0E7FA-Za-z0-9-]{2,32}(?:[ \t]+\d{1,4}(?:\/\d{1,3})?)?|\d{1,4}(?:\/\d{1,3})?))/gu;
+
+const THAI_ADDR_ADMIN =
+  /(?:แขวง|เขต|ตำบล|ต\.|อำเภอ|อ\.|จังหวัด|จ\.)[ \t]*([\u0E00-\u0E7FA-Za-z-]{2,32}(?:[ \t]+[1-9]\d{4}(?!\d))?)/gu;
+
+const THAI_ADDR_BANGKOK_POSTAL = /(?:กรุงเทพมหานคร|กรุงเทพฯ|กรุงเทพ|กทม\.?)[ \t]*[1-9]\d{4}(?!\d)/gu;
+
+const THAI_POSTAL_LABELED =
+  /(?:รหัสไปรษณีย์|ไปรษณีย์|ปณ\.?|\b(?:postal|zip)(?:[ \t]*code)?\b)[ \t]*[:=]?[ \t]*([1-9]\d{4})(?!\d)/giu;
+
+const THAI_ADDR_DOT_ABBR = /^(?:ซ|ถ|ต|อ|จ|ม)\./u;
+const SAFE_ROAD_WORDS: ReadonlySet<string> = new Set(["ย่อย", "แบ่ง", "ละเอียด"]);
+const SAFE_ADMIN_WORDS: ReadonlySet<string> = new Set(["เวลา", "พื้นที่", "แดน"]);
+
 /** Collects spans for pattern matches that must not be preceded by a forbidden character class. */
 function matchWithPrefixGuard(
   proj: string,
@@ -721,6 +746,48 @@ export function collectManutSpans(proj: string): RedactSpan[] {
         return digits.length >= 4 && digits.length <= 12 && /^[\d-]+$/u.test(value);
       }
       return /[A-Za-z0-9!@#$%^&*_+=?-]/u.test(value);
+    }),
+  );
+
+  // 9. Thai street and postal addresses (house numbers, moo, soi/road, subdistrict/district/province, postal codes).
+  spans.push(
+    ...matchCapturedValueSpans(proj, THAI_ADDR_HOUSE_LABELED, [1], (_v, _ms, valueStart) => {
+      return !proj.startsWith(REDACTED, valueStart);
+    }),
+  );
+  spans.push(...matchWithPrefixGuard(proj, THAI_ADDR_HOUSE_BEFORE_SEGMENT, /\d/u));
+  for (const match of proj.matchAll(THAI_ADDR_MOO)) {
+    const start = match.index;
+    if (start === undefined) continue;
+    if (THAI_ADDR_DOT_ABBR.test(match[0]) && start > 0 && /[\u0E00-\u0E7FA-Za-z0-9.]/u.test(proj[start - 1]!)) {
+      continue;
+    }
+    spans.push([start, start + match[0].length]);
+  }
+  spans.push(
+    ...matchCapturedValueSpans(proj, THAI_ADDR_SOI_ROAD, [1], (value, matchStart, valueStart) => {
+      if (proj.startsWith(REDACTED, valueStart)) return false;
+      const prefix = proj.slice(matchStart, valueStart);
+      if (THAI_ADDR_DOT_ABBR.test(prefix) && matchStart > 0 && /[\u0E00-\u0E7FA-Za-z0-9.]/u.test(proj[matchStart - 1]!)) {
+        return false;
+      }
+      return !SAFE_ROAD_WORDS.has(value.trim());
+    }),
+  );
+  spans.push(
+    ...matchCapturedValueSpans(proj, THAI_ADDR_ADMIN, [1], (value, matchStart, valueStart) => {
+      if (proj.startsWith(REDACTED, valueStart)) return false;
+      const prefix = proj.slice(matchStart, valueStart);
+      if (THAI_ADDR_DOT_ABBR.test(prefix) && matchStart > 0 && /[\u0E00-\u0E7FA-Za-z0-9.]/u.test(proj[matchStart - 1]!)) {
+        return false;
+      }
+      return !SAFE_ADMIN_WORDS.has(value.trim());
+    }),
+  );
+  spans.push(...matchPatternSpans(proj, [THAI_ADDR_BANGKOK_POSTAL]));
+  spans.push(
+    ...matchCapturedValueSpans(proj, THAI_POSTAL_LABELED, [1], (_v, _ms, valueStart) => {
+      return !proj.startsWith(REDACTED, valueStart);
     }),
   );
 

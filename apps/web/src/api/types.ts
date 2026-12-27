@@ -1,3 +1,4 @@
+import type { ReportArea, ReportStuckAt, ReportType } from "@manut/report-rules";
 import type { Fact as KeptFact } from "@manut/shop-memory";
 
 /// The shapes in docs/pilot-api.md, word for word. Both sides build to that file, so a change here starts
@@ -325,8 +326,51 @@ export type FeatureFlags = {
   /// Stripe payment links for the shop's subscription (docs/pilot-api.md, "Stripe payment links"): the Pilot gate page's
   /// Payment link, and Stripe's confirmations recorded as payments. The slip form works either way.
   stripePayments: boolean;
+  /// Problem reports to the Manut team (`POST /v1/reports`, item 402): off until turned on.
+  reports: boolean;
 };
 export type FeatureFlag = keyof FeatureFlags;
+
+/// Aggregate counts kept for anonymous problem reports (`GET /v1/admin/reports`), preserved after 90-day text deletion.
+export type AdminReportCounts = {
+  version: number;
+  total: number;
+  byType: Record<string, number>;
+  byArea: Record<string, number>;
+  byStuckAt: Record<string, number>;
+  byDay: Record<string, number>;
+};
+
+/// One anonymous problem report row shown in the operator console (`GET /v1/admin/reports`). Holds no IP, workspace id,
+/// or device id, and every text field is untrusted plain data.
+export type AdminReportItem = {
+  version: number;
+  seq: number;
+  id: string;
+  receivedAt: string;
+  receivedAtMs: number;
+  type: ReportType;
+  area: ReportArea;
+  stuckAt: ReportStuckAt;
+  errorCode: string | null;
+  appVersion: string;
+  model: string | null;
+  expected: string;
+  happened: string;
+  workaround: string;
+};
+
+export type AdminReportsQuery = {
+  before?: string;
+  limit?: number;
+};
+
+export type AdminReportsPage = {
+  version: number;
+  items: AdminReportItem[];
+  counts: AdminReportCounts;
+  nextCursor: string | null;
+};
 
 export type NewReply = { tenant: string; messageId: string; text: string };
 export type ProposedReply = { taskId: string; actionId: string; approvalUrl: string; expiresAt: string };
@@ -1241,6 +1285,9 @@ export interface PilotApi {
   /// `options.signal` rejects as a request that got no answer (`ApiError` 0 `network`), and the card may have been pushed all the same:
   /// the API is not told to stop, so the caller says it is not sure, never that nothing was sent.
   retryOwnerCard(tenant: string, actionId: string, options?: ReadOptions): Promise<OwnerCard>;
+  /// `GET /v1/admin/reports`: newest-first page of anonymous problem reports plus aggregate counts. Texts expire after 90 days.
+  listReports(query?: AdminReportsQuery): Promise<AdminReportsPage>;
+
   /// `POST /v1/inbound/owner-line`. Called by LINE, not by these pages; here so local tools and tests can deliver a
   /// signed webhook to Manut AI's account. Resolves on 200, rejects with 401 or 404.
   deliverOwnerLineWebhook(rawBody: string, signature: string): Promise<void>;

@@ -194,6 +194,7 @@ import { tlink } from "./th/tlink";
 import { tm } from "./th/tm";
 import { tmenu } from "./th/tmenu";
 import { tray } from "./th/tray";
+import { trp } from "./th/trp";
 import { tshare } from "./th/tshare";
 import { ty } from "./th/ty";
 import { ui } from "./th/ui";
@@ -407,6 +408,7 @@ export const th: Record<Key, string> = {
   ...tm,
   ...tmenu,
   ...tray,
+  ...trp,
   ...tshare,
   ...ty,
   ...ui,

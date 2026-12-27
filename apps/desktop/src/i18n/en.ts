@@ -195,6 +195,7 @@ import { tlink } from "./en/tlink";
 import { tm } from "./en/tm";
 import { tmenu } from "./en/tmenu";
 import { tray } from "./en/tray";
+import { trp } from "./en/trp";
 import { tshare } from "./en/tshare";
 import { ty } from "./en/ty";
 import { ui } from "./en/ui";
@@ -408,6 +409,7 @@ export const en = {
   ...tm,
   ...tmenu,
   ...tray,
+  ...trp,
   ...tshare,
   ...ty,
   ...ui,

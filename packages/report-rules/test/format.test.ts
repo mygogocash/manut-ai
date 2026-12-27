@@ -395,14 +395,13 @@ describe("offer cadence and versioned local state", () => {
       fallbackPreference: "never",
     });
 
-    // A corrupt or newer sent copy is dropped without resetting the person's "never" preference back to "ask".
+    // A corrupt sent copy is dropped without resetting the person's "never" preference back to "ask".
     const neverWithCorruptCopy = JSON.stringify({
       version: REPORT_LOCAL_STORE_VERSION,
       preference: "never",
       offeredAtByProblem: {},
       sent: [
         { version: 1, id: "bad", sentAtMs: 1, report: { bogus: 1 } },
-        { version: REPORT_LOCAL_STORE_VERSION + 1, id: "newer", sentAtMs: 2, report: validReport() },
         withSent.sent[0],
       ],
     });
@@ -411,12 +410,37 @@ describe("offer cadence and versioned local state", () => {
     if (salvaged.ok) {
       expect(salvaged.state.preference).toBe("never");
       expect(salvaged.state.sent).toHaveLength(1);
-      expect(salvaged.droppedCopies).toBe(2);
+      expect(salvaged.droppedCopies).toBe(1);
     }
+
+    // A sent copy or embedded report carrying a newer version MUST be refused fail-closed rather than silently dropped.
+    const newerCopy = JSON.stringify({
+      version: REPORT_LOCAL_STORE_VERSION,
+      preference: "ask",
+      offeredAtByProblem: {},
+      sent: [{ version: REPORT_LOCAL_STORE_VERSION + 1, id: "newer", sentAtMs: 2, report: validReport() }],
+    });
+    expect(parseReportLocalState(newerCopy)).toEqual({
+      ok: false,
+      error: "unsupported_version",
+      fallbackPreference: "never",
+    });
+    const newerEmbeddedReport = JSON.stringify({
+      version: REPORT_LOCAL_STORE_VERSION,
+      preference: "ask",
+      offeredAtByProblem: {},
+      sent: [{ version: 1, id: "newer-rep", sentAtMs: 2, report: { ...validReport(), version: REPORT_FORMAT_VERSION + 1 } }],
+    });
+    expect(parseReportLocalState(newerEmbeddedReport)).toEqual({
+      ok: false,
+      error: "unsupported_version",
+      fallbackPreference: "never",
+    });
 
     // Fail-closed preference reader: null (fresh computer) -> "ask", corrupt or newer -> "never".
     expect(readReportPreferenceFailClosed(null)).toBe("ask");
     expect(readReportPreferenceFailClosed(neverWithCorruptCopy)).toBe("never");
+    expect(readReportPreferenceFailClosed(newerCopy)).toBe("never");
     expect(readReportPreferenceFailClosed("{not json")).toBe("never");
     expect(readReportPreferenceFailClosed(JSON.stringify({ version: 2, preference: "ask", offeredAtByProblem: {}, sent: [] }))).toBe("never");
   });
@@ -514,6 +538,34 @@ describe("scrubber properties and macOS 11 compatibility", () => {
       }),
       { numRuns: 200 },
     );
+  });
+
+  it("scrubs Thai street and postal addresses while keeping normal Thai problem descriptions intact", () => {
+    const bkk = scrubReportText(
+      "ส่งพัสดุไปบ้านเลขที่ 88/9 ซอยสุขุมวิท 21 แขวงคลองเตยเหนือ เขตวัฒนา กรุงเทพฯ 10110 แล้วใบปะหน้าตกขอบ",
+    );
+    expect(bkk.redacted).toBe(true);
+    expect(bkk.text).not.toContain("88/9");
+    expect(bkk.text).not.toContain("สุขุมวิท");
+    expect(bkk.text).not.toContain("คลองเตยเหนือ");
+    expect(bkk.text).not.toContain("วัฒนา");
+    expect(bkk.text).not.toContain("10110");
+    expect(bkk.text).toContain("ใบปะหน้าตกขอบ");
+
+    const provincial = scrubReportText(
+      "พิมพ์ที่อยู่ 123/4 หมู่ 5 ถ.นิมมานเหมินท์ ต.สุเทพ อ.เมือง จ.เชียงใหม่ 50200 ไม่ครบ",
+    );
+    expect(provincial.redacted).toBe(true);
+    expect(provincial.text).not.toContain("123/4");
+    expect(provincial.text).not.toContain("นิมมานเหมินท์");
+    expect(provincial.text).not.toContain("สุเทพ");
+    expect(provincial.text).not.toContain("เชียงใหม่");
+    expect(provincial.text).not.toContain("50200");
+
+    // Non-address Thai problem descriptions must survive unredacted.
+    const clean = scrubReportText("สรุปยอดขายแยกช่องทางในตารางไม่ตรงกับที่คาดไว้");
+    expect(clean.redacted).toBe(false);
+    expect(clean.text).toBe("สรุปยอดขายแยกช่องทางในตารางไม่ตรงกับที่คาดไว้");
   });
 
   it("contains zero RegExp lookbehind tokens in shipped src/ files (macOS 11 WKWebView)", () => {

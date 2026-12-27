@@ -15,6 +15,7 @@ import { ModelSpendView } from "./ModelSpendView";
 import { forgetOperatorKey, readOperatorKey, saveOperatorKey } from "./operatorKey";
 import { type Page, ShopPageView, SideMenu, type Tab, useReloadWhenBackOnline } from "./OpsConsoleParts";
 import { PeopleView } from "./PeopleView";
+import { ReportsView } from "./ReportsView";
 import { RoutinesView } from "./RoutinesView";
 import { ShopsView } from "./ShopsView";
 import { SwitchesView } from "./SwitchesView";
@@ -201,6 +202,8 @@ export function OpsConsole() {
           <ConnectionsView shops={shopList} tenant={tenant} onForget={forget} />
         ) : page === "routines" ? (
           <RoutinesView shops={shopList} tenant={tenant} onForget={forget} />
+        ) : page === "reports" ? (
+          <ReportsView onForget={forget} />
         ) : page === "switches" ? (
           <SwitchesView onForget={forget} />
         ) : (

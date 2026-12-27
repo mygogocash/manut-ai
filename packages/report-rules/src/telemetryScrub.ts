@@ -295,7 +295,14 @@ export function extractAppStackFrames(error: unknown, maxFrames = 8): string[] {
   }
   const lines = stack.split("\n").map((line) => line.trim().replaceAll("\\", "/"));
   while (lines.at(-1) === "") lines.pop();
-  const first = lines.findLastIndex((line) => !STACK_LOCATION.test(line)) + 1;
+  let lastNonStack = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (!STACK_LOCATION.test(lines[i]!)) {
+      lastNonStack = i;
+      break;
+    }
+  }
+  const first = lastNonStack + 1;
   const frames: string[] = [];
   for (const line of lines.slice(first)) {
     if (frames.length >= maxFrames) break;

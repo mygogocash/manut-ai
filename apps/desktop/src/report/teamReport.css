@@ -1,0 +1,224 @@
+/* Reports to the Manut team: modal card, inline chat offer, and Settings › General sent-copies list (item 402). */
+
+.trp-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--aui-backdrop, rgba(0, 0, 0, 0.45));
+}
+
+.trp-dlg {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.2));
+}
+
+.trp-title {
+  margin: 0;
+  font-size: var(--fs-16, 16px);
+  font-weight: 600;
+}
+
+.trp-lead {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.trp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--fs-13);
+  color: var(--ink);
+}
+
+.trp-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trp-count {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trp-area {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-bg, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.trp-area:focus-visible,
+.trp-wire:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 1px;
+}
+
+.trp-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trp-wire {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trp-wire-sm {
+  max-height: 120px;
+}
+
+.trp-note {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  line-height: 1.45;
+}
+
+.trp-badge {
+  font-size: var(--fs-12);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--aui-subtle);
+  color: var(--ink);
+}
+
+.trp-alert {
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-danger, #c62828);
+  color: var(--aui-danger, #c62828);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.trp-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.trp-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+
+.trp-offer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  flex: 1;
+}
+
+.trp-offer-text span {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+
+.trp-offer-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trp-sent-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trp-sent-list {
+  list-style: none;
+  margin: 8px 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trp-sent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+}
+
+.trp-sent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.trp-tag {
+  font-size: var(--fs-12);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--aui-subtle);
+  color: var(--ink);
+}
+
+.trp-sent-time {
+  margin-left: auto;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}

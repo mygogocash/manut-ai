@@ -39,6 +39,7 @@ import { peopleRoute, queryNamesSession } from "./people";
 import { timingSafeEqual } from "./timing-safe";
 import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine, runMorningBriefs } from "./owner-line";
 import { pilotRoute } from "./pilot";
+import { pruneExpiredReports, REPORTS_PATH, reportsRoute } from "./reports";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { jobsStopRoute } from "./jobs-stop";
@@ -246,6 +247,11 @@ export interface Env {
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_INBOUND_LIMITER?: RateLimit;
+  /// Problem reports to the Manut team (reports.ts, item 402): built and off. REPORTS_ENABLED is the default of
+  /// `reports`, unset in every environment; REPORT_LIMITER counts `POST /v1/reports` per source group before the
+  /// body or AUTH is read.
+  REPORTS_ENABLED?: string;
+  REPORT_LIMITER?: RateLimit;
 }
 
 /// The paths this Worker answers itself. Everything else is a page of the web app.
@@ -277,7 +283,7 @@ function jsonBodyRefusal(request: Request, pathname: string): Response | null {
   const media = (request.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
   if (media === "application/json") return null;
   return Response.json({ error: "json_required" },
-    { status: 415, headers: pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {} });
+    { status: 415, headers: pathname.startsWith("/v1/web/") || pathname === REPORTS_PATH ? { "cache-control": "no-store" } : {} });
 }
 
 /// These unauthenticated routes must be limited before parsing or waking AUTH.
@@ -320,6 +326,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Stripe's webhook (stripe-payments.ts) reads the switch, which wakes AUTH, before it checks a signature: so it counts
   // in a bucket of its own first, as LINE's and Linear's do.
   else if (request.method === "POST" && pathname === STRIPE_WEBHOOK) binding = env.STRIPE_INBOUND_LIMITER;
+  // Problem reports (reports.ts, item 402): unauthenticated intake, so every POST counts in its own bucket per source
+  // group before the switch, the body, or AUTH is read.
+  else if (request.method === "POST" && pathname === REPORTS_PATH) binding = env.REPORT_LIMITER;
   // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
   // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
@@ -372,7 +381,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included. So are the search's and
   // the chat's, whose routes answer no-store: a refusal here comes before the route runs, so it must say the same
   // (CodeRabbit on #518). A chat link's public answers carry the public headers whatever stops them here.
-  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH || isChatPath(pathname)
+  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH ||
+    isChatPath(pathname) || pathname === REPORTS_PATH
     ? { "cache-control": "no-store" } : isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
   if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
@@ -513,6 +523,8 @@ const ADMIN_METHODS = new Set([
   "GET /v1/admin/pilot/owner-line", "POST /v1/admin/pilot/owner-line/account",
   "POST /v1/admin/pilot/owner-line/link-codes", "POST /v1/admin/pilot/owner-line/unlink",
   "POST /v1/admin/pilot/owner-line/cards",
+  // Problem reports to the Manut team (reports.ts, item 402): read-only operator list and 90-day text retention sweep.
+  "GET /v1/admin/reports", "POST /v1/admin/reports/prune",
 ]);
 
 /// Only platform-authenticated Access context is trusted, never a JWT header
@@ -571,6 +583,9 @@ export type FeatureFlags = {
   /// it is on, making a link answers 403 `feature_disabled` and asks Stripe nothing, Stripe's webhook answers 404 and
   /// records nothing, and the console hides the action. The operator's slip form works either way.
   stripePayments: boolean;
+  /// Problem reports to the Manut team (reports.ts, item 402): off in every environment until switched on. While off,
+  /// `POST /v1/reports` answers 404 and stores nothing.
+  reports: boolean;
 };
 
 async function featureFlags(env: Env): Promise<FeatureFlags> {
@@ -587,6 +602,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     buddyChat: env.BUDDY_CHAT === "1",
     ownerLine: env.OWNER_LINE === "1",
     stripePayments: env.STRIPE_PAYMENTS === "1",
+    reports: env.REPORTS_ENABLED === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -611,6 +627,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
       ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
       stripePayments: typeof dynamic.stripePayments === "boolean" ? dynamic.stripePayments : defaults.stripePayments,
+      reports: typeof dynamic.reports === "boolean" ? dynamic.reports : defaults.reports,
     };
   } catch {
     return defaults;
@@ -1011,6 +1028,11 @@ export default {
     // ran above; both read the stripePayments switch first.
     const stripe = await stripePaymentsRoute(request, url, env, ctx, flags);
     if (stripe) return stripe;
+
+    // Problem reports to the Manut team (reports.ts, item 402): `POST /v1/reports` sits behind REPORT_LIMITER and its
+    // own `reports` switch (off by default); operator reads sit behind adminGate above.
+    const reports = await reportsRoute(request, url, env, flags);
+    if (reports) return reports;
 
     // Manut AI pilot (pilot.ts): the LINE webhook, the owner's signed
     // approval link, and the operator console. Its ingress limits and the
@@ -2655,7 +2677,9 @@ export default {
   /// again, sends it twice. With `ownerLine` off it sends nothing; expired
   /// codes and closed guess windows are dropped either way.
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
-    await pruneOwnerLine(env, Date.now());
+    const now = Date.now();
+    await pruneOwnerLine(env, now);
+    await pruneExpiredReports(env, now);
     await runMorningBriefs(env, () => featureFlags(env), controller.scheduledTime);
   },
 };

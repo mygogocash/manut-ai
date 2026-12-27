@@ -25,6 +25,7 @@ import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
+import { TeamReportOffer } from "../report/TeamReportOffer";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { WorkspaceModeBadge } from "../chat/parts/Header";
 
@@ -96,7 +97,17 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
               </div>
             )
           }
-          after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
+          after={
+            <>
+              <ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />
+              <TeamReportOffer
+                chatKey={key}
+                items={chat?.items}
+                running={!!chat?.turn}
+                model={chat?.model || bot.model || null}
+              />
+            </>
+          }
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
         <Composer

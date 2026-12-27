@@ -205,12 +205,10 @@ export function parseReportLocalState(raw: string): ReportLocalStateRead {
         continue;
       }
       const copy = item as Record<string, unknown>;
-      if (
-        typeof copy.version !== "number" ||
-        !Number.isInteger(copy.version) ||
-        copy.version < 1 ||
-        copy.version > REPORT_LOCAL_STORE_VERSION
-      ) {
+      if (typeof copy.version === "number" && Number.isInteger(copy.version) && copy.version > REPORT_LOCAL_STORE_VERSION) {
+        return { ok: false, error: "unsupported_version", fallbackPreference: "never" };
+      }
+      if (typeof copy.version !== "number" || !Number.isInteger(copy.version) || copy.version < 1) {
         droppedCopies += 1;
         continue;
       }
@@ -225,6 +223,9 @@ export function parseReportLocalState(raw: string): ReportLocalStateRead {
       }
       const parsedReport = parseReport(copy.report);
       if (!parsedReport.ok) {
+        if (parsedReport.error === "unsupported_version") {
+          return { ok: false, error: "unsupported_version", fallbackPreference: "never" };
+        }
         droppedCopies += 1;
         continue;
       }

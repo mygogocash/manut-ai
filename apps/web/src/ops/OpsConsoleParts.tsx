@@ -8,6 +8,7 @@ import {
   FlagIcon,
   MemoryIcon,
   PeopleIcon,
+  ReportsIcon,
   RoutinesIcon,
   ShopsIcon,
   SpendIcon,
@@ -38,6 +39,7 @@ import {
   ownerLineWords,
   peopleWords,
   questionsWords,
+  reportsWords,
   routinesWords,
   shopDataWords,
   shopsWords,
@@ -54,7 +56,7 @@ export type Tab = "line" | "payments" | "data" | "owner" | "questions";
 /// What the main column shows: every shop at a glance (where the console opens), the chosen shop, the Pilot gate across all of
 /// them, one shop's audit log, memory, drafts, people, model spend, connections or routines, or the switches every shop shares.
 export type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines" |
-  "switches";
+  "reports" | "switches";
 
 /// The side menu's pages, in order, under the "Console" label. A shop's own page is not here: it is the shop list below them.
 const NAV: readonly { page: Page; Icon: () => ReactElement; label: string }[] = [
@@ -67,6 +69,7 @@ const NAV: readonly { page: Page; Icon: () => ReactElement; label: string }[] = 
   { page: "model", Icon: SpendIcon, label: modelSpendWords.nav },
   { page: "connections", Icon: ConnectionsIcon, label: connectionsWords.nav },
   { page: "routines", Icon: RoutinesIcon, label: routinesWords.nav },
+  { page: "reports", Icon: ReportsIcon, label: reportsWords.nav },
   { page: "switches", Icon: SwitchesIcon, label: switchesWords.nav },
 ];
 
