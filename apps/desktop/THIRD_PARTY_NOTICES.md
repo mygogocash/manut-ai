@@ -1114,3 +1114,39 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+## Freefall (walidboulanouar/freefall, item 413)
+
+Source: <https://github.com/walidboulanouar/freefall> at commit `b619728a38d37d1a084d00f8411d0ddbf82c67bb`.
+Adapted read-only into `apps/desktop/src-tauri/crates/win-desk` (`src/uia.rs` from `clients/windows/src/uia.rs`,
+`src/winlist.rs` from `clients/windows/src/winlist.rs`, `src/win/ax.rs` from `clients/windows/src/win/ax.rs`,
+`src/win/probe.rs` from `clients/windows/src/win/probe.rs` and the read-only `GetGUIThreadInfo` helper of
+`clients/windows/src/win/input.rs`, `src/win/mod.rs` from the start-up section of `clients/windows/src/win/mod.rs`,
+`src/bin/fixture.rs` from `clients/windows/src/bin/fixture.rs`, and read-only types and rules into `src/privacy.rs`
+and `src/types.rs` from `clients/core/src/privacy.rs`, `clients/core/src/backend.rs` and `clients/protocol/src/lib.rs`).
+All acting, input, capture, graphics, transport, protocol, runner, session and brain code is omitted.
+
+```
+MIT License
+
+Copyright (c) 2026 Freefall contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

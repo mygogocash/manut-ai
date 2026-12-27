@@ -388,3 +388,21 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+Item 413 (read-only Windows UI Automation crate, `apps/desktop/src-tauri/crates/win-desk`, standalone and not wired into
+the desktop app yet) adapts files from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
+`walidboulanouar/freefall` at `b619728a38d37d1a084d00f8411d0ddbf82c67bb`, read in a read-only clone and never run):
+`clients/windows/src/uia.rs` into `src/uia.rs`, `clients/windows/src/winlist.rs` into `src/winlist.rs`,
+`clients/windows/src/win/ax.rs` into `src/win/ax.rs`, `clients/windows/src/win/probe.rs` (plus the read-only
+`GetGUIThreadInfo` helper from `clients/windows/src/win/input.rs`) into `src/win/probe.rs`, the COM/DPI start-up of
+`clients/windows/src/win/mod.rs` into `src/win/mod.rs`, `clients/windows/src/bin/fixture.rs` into `src/bin/fixture.rs`,
+and the read-only types and rules (`AxNode`, `TargetBinding`, `WindowInfo`, `ProcessProbe`, `SECURE_ROLE`,
+`SECURE_FIELD`, `is_password_manager`, `element_table`, `gate_table`, `types_into_secure`, `focused_element`,
+`dialog_text`, read-only `Accessibility`, and local `AxElement`) from `clients/core/src/privacy.rs`,
+`clients/core/src/backend.rs`, and `clients/protocol/src/lib.rs` into `src/privacy.rs` and `src/types.rs`. Transport,
+protocol serialization, runner, session, brain, capture, JPEG, input, monitor, hooks, keys, background, frame, DWM/GDI
+graphics, `act` and every acting UIA pattern were left out; walk bounds are tightened to `room.rs`'s `MAX_NODES = 400`
+and `MAX_DEPTH = 30`, password descendants are never walked, per-window worker timeouts and fail-closed refusal rules
+(password managers, higher integrity, Windows Security, Settings, secure desktop, own windows) are added, and errors
+carry no window titles or text. Freefall's MIT licence is kept at `apps/desktop/src-tauri/crates/win-desk/LICENSE.freefall-mit`
+and reproduced in `apps/desktop/THIRD_PARTY_NOTICES.md`.
