@@ -472,6 +472,24 @@ pub fn upsert_connection(
     limit: Option<LimitConfig>,
     key: Option<&str>,
 ) -> Result<(), String> {
+    upsert_connection_with_untested(home, catalog, keys, id, provider_id, label, free_tier, limit, None, key)
+}
+
+/// Inserts or updates a connection record and its `untested` flag atomically in one `ai-connections.json` write,
+/// rolling back the keychain item on write failure.
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_connection_with_untested(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id: &str,
+    provider_id: &str,
+    label: Option<&str>,
+    free_tier: Option<bool>,
+    limit: Option<LimitConfig>,
+    untested: Option<bool>,
+    key: Option<&str>,
+) -> Result<(), String> {
     let spec = catalog.provider(provider_id).ok_or_else(|| "refused".to_string())?;
     if !valid_connection_id(id) {
         return Err("connection".into());
@@ -519,6 +537,9 @@ pub fn upsert_connection(
             if let Some(lim) = limit {
                 cur.limit = lim;
             }
+            if let Some(u) = untested {
+                cur.untested = u;
+            }
         }
         None => file.connections.push(ConnectionRecord {
             id: id.to_owned(),
@@ -528,7 +549,7 @@ pub fn upsert_connection(
             added_at: now_iso_utc(),
             limit: limit.unwrap_or_default(),
             tryout: None,
-            untested: false,
+            untested: untested.unwrap_or(false),
         }),
     }
 
