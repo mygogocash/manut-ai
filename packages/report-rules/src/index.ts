@@ -1,0 +1,87 @@
+// Shared rules for reports to the Manut team (item 401): closed lists, versioned wire format, cadence rules, and
+// privacy scrubber. Every surface (desktop, API, operator console, tests) imports from here.
+export {
+  isReportArea,
+  isReportStuckAt,
+  isReportType,
+  REPORT_AREAS,
+  REPORT_STUCK_AT,
+  REPORT_TYPES,
+  type ReportArea,
+  type ReportStuckAt,
+  type ReportType,
+} from "./lists";
+
+export {
+  extractAppStackFrames,
+  FEEDBACK_TEXT_MAX_CHARS,
+  REDACTED,
+  scrubErrorTag,
+  scrubFeedback,
+  scrubFeedbackText,
+  scrubModelId,
+} from "./telemetryScrub";
+
+export {
+  MAX_ERROR_CODE_CHARS,
+  MAX_KNOWN_VALUE_CHARS,
+  MAX_KNOWN_VALUES,
+  MAX_SCRUB_INPUT_CHARS,
+  normalizeSensitive,
+  scrubErrorCode,
+  scrubReportField,
+  scrubReportText,
+  type ScrubContext,
+  type ScrubResult,
+  type ScrubSensitiveInput,
+} from "./scrub";
+
+export {
+  buildReportPayload,
+  isReportTextExpired,
+  parseReport,
+  parseReportJson,
+  REPORT_FIELD_KEYS,
+  REPORT_FORMAT_VERSION,
+  REPORT_MAX_APP_VERSION_CHARS,
+  REPORT_MAX_BODY_BYTES,
+  REPORT_MAX_ERROR_CODE_CHARS,
+  REPORT_MAX_MODEL_CHARS,
+  REPORT_MAX_TEXT_CHARS,
+  REPORT_RETENTION_DAYS,
+  scrubAppVersion,
+  scrubValidatedReport,
+  serializeReport,
+  utf8ByteLength,
+  type ManutReport,
+  type ReportDraft,
+  type ReportParseResult,
+  type ReportValidationError,
+} from "./format";
+
+export {
+  appendSentCopy,
+  coerceTriggerDefaults,
+  DEFAULT_REPORT_PREFERENCE,
+  emptyReportLocalState,
+  isReportPreference,
+  isReportTrigger,
+  parseReportLocalState,
+  recordProblemOffer,
+  REPORT_LOCAL_STORE_VERSION,
+  REPORT_MAX_COOLDOWN_ENTRIES,
+  REPORT_MAX_LOCAL_HISTORY,
+  REPORT_MAX_OFFERS_PER_SESSION,
+  REPORT_PREFERENCES,
+  REPORT_SAME_PROBLEM_COOLDOWN_MS,
+  REPORT_TRIGGERS,
+  REPORT_WIRE_VERSION,
+  reportProblemKey,
+  shouldOfferReport,
+  type OfferDecision,
+  type ReportLocalState,
+  type ReportLocalStateRead,
+  type ReportPreference,
+  type ReportTrigger,
+  type SentReportCopy,
+} from "./cadence";

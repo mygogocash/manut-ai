@@ -833,6 +833,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
 | started `chore/389-border-check` | 389. Architectural border check (`.github/scripts/borders.mjs`, `borders-exceptions.json`, `borders.test.mjs`; `docs/decisions/389-border-check.md`): enforces one model API address file per side, zero app imports from shipped packages (with the 5 existing test exceptions), LINE module imports limited to the 11 files in `apps/api/src`, and `daily_summary`/`books_sheet`/`price_sheet` limited to existing shipped files; fails on violations and stale exceptions; runs in `pnpm test` and CI. Size S | | Opus |
+| started `feat/manut-report-rules` | 401. Reports to the Manut team, part 1 (`packages/report-rules`, `docs/decisions/401-manut-report-rules.md`): closed lists (type, area, stuckAt), strict versioned v1 wire format (<= 4 KB, 300-char texts, refuses newer versions and free words), cadence and local-store rules, lifted T3 Code `telemetryScrub.ts` at `3fd3773d` (MIT, no-lookbehind), `@manut/mask-secrets` first, Thai phone/ID/bank/order/LINE/money/known-name redaction, and 200 Thai fixtures. Size M | 389 | Opus |
 
 ## Queue for cloud routines
 
