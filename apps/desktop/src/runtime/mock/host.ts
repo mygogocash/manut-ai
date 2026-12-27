@@ -2833,6 +2833,10 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+    // ---- Manut's proactive job suggestions (item 383e): cloud-only behind chatJobs; Practice returns none.
+    "chat.suggestion": () => ({ shop: this.shop, suggestion: null }),
+    "chat.suggestion.dismiss": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "chat.suggestion.accept": () => { throw new OpError("not_yet", t("rt.notYet")); },
 
     // ---- Settings › How Manut answers (item 237x): readable by both owner and helper (read-only on HELPED_SHOP),
     // writable by owner alone with validation and approval-invariance refusal.

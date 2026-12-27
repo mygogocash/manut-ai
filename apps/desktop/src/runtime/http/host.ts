@@ -79,6 +79,7 @@ import { budgetHandlers } from "./budget";
 import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
+import { suggestionHandlers } from "./suggestions";
 import { googleHandlers } from "./google";
 import { lastRunRow, routineWaitingForYou, shopRoutines, teamRoutineRow, type RoutineRowContext } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
@@ -355,7 +356,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "chat.suggestion.dismiss", "chat.suggestion.accept", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -2604,6 +2605,13 @@ export class HttpHost {
       }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // Manut's proactive job suggestions (item 383e, suggestions.ts): owner-only, behind chatJobs.
+      ...suggestionHandlers(this.ownerLink(), {
+        now: () => this.now(),
+        called: (shop, name) => this.nameHeld(shop, name) ?? memberName(name),
+        accepted: () => void this.refresh().catch(() => undefined),
+        onForget: (clear) => this.onForget.push(clear),
+      }),
       // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).
       ...answerStyleHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
