@@ -1,4 +1,4 @@
-// Money Received screen inside Library (Artifacts), shown by Ton (item 405, S3).
+// Money Received screen inside Library (Artifacts), shown by Ton (item 405).
 //
 // Section order:
 //   1. Money received and what was taken
@@ -23,6 +23,7 @@ import {
   payoutProductsCsv,
   reconcilePayouts,
   suggestProductPrice,
+  UNKNOWN_FEE_FALLBACK_LABEL,
   type FeeBreakdownRow,
   type Marketplace,
   type MismatchedOrder,
@@ -76,9 +77,24 @@ function fileKindLabel(k: SellerFileKind): string {
 
 function feeLabel(row: FeeBreakdownRow): string {
   if (row.kind === "other") {
-    return t("payout.fee.other", { label: row.label ?? "" });
+    const raw = (row.label ?? "").trim();
+    const display = !raw || raw === UNKNOWN_FEE_FALLBACK_LABEL ? t("payout.unknownFeeLabel") : raw;
+    return t("payout.fee.other", { label: display });
   }
   return t(`payout.fee.${row.kind}` as Key);
+}
+
+function damagedReason(code: string): string {
+  switch (code) {
+    case "unsupported_version":
+      return t("payout.damaged.unsupportedVersion");
+    case "corrupt_json":
+      return t("payout.damaged.corruptJson");
+    case "too_large":
+      return t("payout.damaged.tooLarge");
+    default:
+      return code;
+  }
 }
 
 function refusalMessage(reason: RefusalDetail): string {
@@ -128,9 +144,56 @@ function refusalMessage(reason: RefusalDetail): string {
       return t("payout.refused.unsupported", { file });
     case "unrecognized_file":
       return t("payout.refused.unrecognized", { file });
+    case "invalid_money_value":
+      return t("payout.refused.invalidMoney", { file });
+    case "formula_value_refused":
+      return t("payout.refused.formula", { file });
+    case "symlink_refused":
+      return t("payout.refused.symlink", { file });
+    case "missing_order_id":
+      return t("payout.refused.missingOrderId", { file });
+    case "duplicate_header":
+      return t("payout.refused.duplicateHeader", {
+        file,
+        headers: (reason.missingHeaders ?? []).join(", "),
+      });
+    case "conflicting_payout_total":
+      return t("payout.refused.conflictingTotal", { file });
+    case "cell_too_large":
+      return t("payout.refused.cellTooLarge", { file });
     default:
       return t("payout.refused.generic", { file, code: reason.code });
   }
+}
+
+/** Derive an income file's statement date from the latest `paidAt` inside the file (never OS mtime). */
+function latestOrderPaidAtMs(orders: readonly { readonly paidAt: number | null }[]): number | undefined {
+  let latest: number | null = null;
+  for (const o of orders) {
+    if (typeof o.paidAt === "number" && Number.isFinite(o.paidAt)) {
+      if (latest === null || o.paidAt > latest) latest = o.paidAt;
+    }
+  }
+  return latest ?? undefined;
+}
+
+/** Check whether an optional summary metric column is absent across every loaded income file that reported present columns. */
+function isSummaryFieldNotInFiles(
+  files: readonly StoredIncomeFile[],
+  candidateFields: readonly string[],
+): boolean {
+  if (files.length === 0) return false;
+  if (!files.every((f) => Array.isArray(f.presentColumns) && f.presentColumns.length > 0)) {
+    return false;
+  }
+  for (const f of files) {
+    // Ledger-style exports (`one_row_per_fee`) carry refunds/discounts/support via `feeName` rows, not separate columns.
+    if (f.presentColumns!.includes("feeName")) return false;
+    for (const field of candidateFields) {
+      if (f.presentColumns!.includes(field)) return false;
+    }
+  }
+  return true;
 }
 
 /** Parse a non-negative baht text input (accepting `0`, `150`, `150.50`) into integer satang. */
@@ -176,6 +239,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
 
   const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "damaged" | "error">("loading");
   const [damagedCode, setDamagedCode] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refusal, setRefusal] = useState<RefusalDetail | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -195,13 +259,17 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
   const drillOpenerRef = useRef<HTMLElement | null>(null);
   const drillCloseRef = useRef<HTMLButtonElement | null>(null);
   const deleteOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const readIncomeRef = useRef<HTMLButtonElement | null>(null);
+  const focusReadAfterDeleteRef = useRef(false);
   const costOpenerRef = useRef<HTMLElement | null>(null);
+  const costInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetLocalView = useCallback(() => {
     setIncomeFiles([]);
     setOrderFiles([]);
     setCosts({});
     setDamagedCode(null);
+    setLoadFailed(false);
     setRefusal(null);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -283,15 +351,32 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         }
       } catch {
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+        setLoadFailed(true);
         setErrorMsg(t("payout.loadFailed"));
         setPhase("error");
       }
     })();
   }, [scope.workspace, scope.owner, scope.pending, rolesKey, connected, resetLocalView, reloadTick]);
 
-  // Close delete confirm or cost editor on Escape and restore focus to the control that opened it.
+  // Move focus into newly opened cost editor or drill-down panel for keyboard and screen-reader users.
   useEffect(() => {
-    if (!confirmDelete && !editingSku) return;
+    if (editingSku) costInputRef.current?.focus();
+  }, [editingSku]);
+
+  useEffect(() => {
+    if (drill) drillCloseRef.current?.focus();
+  }, [drill]);
+
+  // After delete completes and React re-enables the primary Read button, relocate keyboard focus cleanly.
+  useEffect(() => {
+    if (!focusReadAfterDeleteRef.current || phase !== "ready") return;
+    focusReadAfterDeleteRef.current = false;
+    (readIncomeRef.current ?? sectionRef.current)?.focus();
+  }, [phase]);
+
+  // Single Escape handler closing only the topmost open panel (`confirmDelete` > `editingSku` > `drill`).
+  useEffect(() => {
+    if (!confirmDelete && !editingSku && !drill) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -302,26 +387,14 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         setEditingSku(null);
         setCostError(null);
         costOpenerRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [confirmDelete, editingSku]);
-
-  // Close order drill-down on Escape and restore keyboard focus to the button that opened it.
-  useEffect(() => {
-    if (!drill) return;
-    drillCloseRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
+      } else if (drill) {
         setDrill(null);
         drillOpenerRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drill]);
+  }, [confirmDelete, editingSku, drill]);
 
   const closeDrill = useCallback(() => {
     setDrill(null);
@@ -360,10 +433,11 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
 
   const handleReadFile = useCallback(
     async (expectedKind: SellerFileKind) => {
-      if (!scope.owner || scope.pending) return;
+      if (!scope.owner || scope.pending || phase === "damaged" || loadFailed) return;
       genRef.current += 1;
       const myGen = genRef.current;
       const myWs = scope.workspace;
+      const prevPhase = phase === "error" ? "ready" : phase;
       const prevIncome = incomeFiles;
       const prevOrders = orderFiles;
       const prevCosts = costs;
@@ -375,69 +449,82 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
       setDrill(null);
       setConfirmDelete(false);
 
+      let outcome;
       try {
         const payoutHost = getSellerPayoutHost();
         await syncSellerRoles(payoutHost, shops, connected);
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
 
-        const outcome = await getSellerFilesHost().readFile({
+        outcome = await getSellerFilesHost().readFile({
           workspace: myWs,
           role: "owner",
           expectedKind,
         });
+      } catch {
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+        // A failed read must hide any stale totals (never showing old numbers or ฿0.00).
+        setErrorMsg(t("payout.readFailed"));
+        setStatusMsg(null);
+        setPhase("error");
+        return;
+      }
+      if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
 
-        if (outcome.status === "cancelled") {
-          setStatusMsg(null);
-          setPhase("ready");
-          return;
-        }
-        if (outcome.status === "refused") {
-          setRefusal(outcome.reason);
-          setStatusMsg(null);
-          setPhase("ready");
-          return;
-        }
+      if (outcome.status === "cancelled") {
+        setStatusMsg(null);
+        setPhase(prevPhase);
+        return;
+      }
+      if (outcome.status === "refused") {
+        setRefusal(outcome.reason);
+        setStatusMsg(null);
+        setPhase(prevPhase);
+        return;
+      }
 
-        const ok: SellerReadOk = outcome;
-        nextFileSeq += 1;
-        const importedAt = asOfMs ?? Date.now();
-        const fileId = `${expectedKind}-${importedAt}-${nextFileSeq}`;
+      const ok: SellerReadOk = outcome;
+      nextFileSeq += 1;
+      const importedAt = asOfMs ?? Date.now();
+      const fileId = `${expectedKind}-${importedAt}-${nextFileSeq}`;
 
-        let nextIncome = prevIncome;
-        let nextOrders = prevOrders;
-        if (ok.fileKind === "income") {
-          const entry: StoredIncomeFile = {
-            fileId,
-            fileName: ok.fileName,
-            importedAt,
-            ...(ok.fileModifiedAtMs !== null ? { statementAt: ok.fileModifiedAtMs } : {}),
-            mapId: ok.mapId,
-            marketplace: ok.marketplace,
-            checked: ok.checked,
-            source: ok.source,
-            unmappedHeaders: [...ok.unmappedHeaders],
-            hasExplicitPayoutTotal: ok.hasExplicitPayoutTotal,
-            orders: [...ok.paidOrders],
-          };
-          nextIncome = [...prevIncome, entry];
-        } else {
-          const entry: StoredOrderFile = {
-            fileId,
-            fileName: ok.fileName,
-            importedAt,
-            ...(ok.fileModifiedAtMs !== null ? { exportedAt: ok.fileModifiedAtMs } : {}),
-            mapId: ok.mapId,
-            marketplace: ok.marketplace,
-            checked: ok.checked,
-            source: ok.source,
-            unmappedHeaders: [...ok.unmappedHeaders],
-            lines: [...ok.orderLines],
-          };
-          nextOrders = [...prevOrders, entry];
-        }
+      let nextIncome = prevIncome;
+      let nextOrders = prevOrders;
+      if (ok.fileKind === "income") {
+        const statementAt = latestOrderPaidAtMs(ok.paidOrders);
+        const entry: StoredIncomeFile = {
+          fileId,
+          fileName: ok.fileName,
+          importedAt,
+          ...(statementAt !== undefined ? { statementAt } : {}),
+          mapId: ok.mapId,
+          marketplace: ok.marketplace,
+          checked: ok.checked,
+          source: ok.source,
+          ...(ok.presentColumns ? { presentColumns: [...ok.presentColumns] } : {}),
+          unmappedHeaders: [...ok.unmappedHeaders],
+          hasExplicitPayoutTotal: ok.hasExplicitPayoutTotal,
+          orders: [...ok.paidOrders],
+        };
+        nextIncome = [...prevIncome, entry];
+      } else {
+        const entry: StoredOrderFile = {
+          fileId,
+          fileName: ok.fileName,
+          importedAt,
+          ...(ok.fileModifiedAtMs !== null ? { exportedAt: ok.fileModifiedAtMs } : {}),
+          mapId: ok.mapId,
+          marketplace: ok.marketplace,
+          checked: ok.checked,
+          source: ok.source,
+          ...(ok.presentColumns ? { presentColumns: [...ok.presentColumns] } : {}),
+          unmappedHeaders: [...ok.unmappedHeaders],
+          lines: [...ok.orderLines],
+        };
+        nextOrders = [...prevOrders, entry];
+      }
 
-        setPhase("saving");
+      setPhase("saving");
+      try {
         const saved = await persistState(nextIncome, nextOrders, prevCosts, myGen, myWs);
         if (!saved) return;
         setIncomeFiles(saved.incomeFiles);
@@ -459,10 +546,10 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         setCosts(prevCosts);
         setErrorMsg(t("payout.saveFailed"));
         setStatusMsg(null);
-        setPhase("ready");
+        setPhase(prevPhase);
       }
     },
-    [scope.owner, scope.pending, scope.workspace, incomeFiles, orderFiles, costs, shops, connected, persistState, asOfMs],
+    [scope.owner, scope.pending, scope.workspace, phase, loadFailed, incomeFiles, orderFiles, costs, shops, connected, persistState, asOfMs],
   );
 
   const reconciled = useMemo(() => {
@@ -579,6 +666,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
       emitSellerPayoutDataChanged("payout");
       resetLocalView();
       setStatusMsg(t("payout.deleted"));
+      focusReadAfterDeleteRef.current = true;
       setPhase("ready");
     } catch {
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
@@ -676,9 +764,10 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         <>
           <div className="mp-actions">
             <button
+              ref={readIncomeRef}
               type="button"
               className="btn dark"
-              disabled={busy}
+              disabled={busy || phase === "damaged" || loadFailed}
               onClick={() => void handleReadFile("income")}
               data-testid="mp-read-income"
             >
@@ -687,7 +776,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
             <button
               type="button"
               className="btn"
-              disabled={busy}
+              disabled={busy || phase === "damaged" || loadFailed}
               onClick={() => void handleReadFile("orders")}
               data-testid="mp-read-orders"
             >
@@ -766,7 +855,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
 
           {phase === "damaged" && damagedCode && (
             <div className="mp-banner mp-banner-err" role="alert" data-testid="mp-damaged">
-              <p>{t("payout.damaged", { code: damagedCode })}</p>
+              <p>{t("payout.damaged", { reason: damagedReason(damagedCode) })}</p>
             </div>
           )}
 
@@ -794,6 +883,12 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                 </div>
               )}
 
+              {incomeFiles.some((f) => !f.hasExplicitPayoutTotal) && (
+                <div className="mp-banner mp-banner-warn" role="note" data-testid="mp-no-explicit-total">
+                  <p>{t("payout.noExplicitTotalBanner")}</p>
+                </div>
+              )}
+
               {reconciled.conflictingRepeats.length > 0 && (
                 <div className="mp-banner mp-banner-warn" role="note" data-testid="mp-repeats-banner">
                   <p>{t("payout.repeatsNotice", { count: reconciled.conflictingRepeats.length })}</p>
@@ -804,7 +899,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                       openDrill(
                         {
                           kind: "repeats",
-                          label: t("payout.repeatsAction"),
+                          label: t("payout.repeatsTitle"),
                           items: reconciled.conflictingRepeats,
                         },
                         e.currentTarget,
@@ -845,7 +940,9 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         {
                           id: "sellerDiscount",
                           label: t("payout.metric.sellerDiscount"),
-                          val: formatMoney(reconciled.summary.sellerDiscountSatang, { always: true }),
+                          val: isSummaryFieldNotInFiles(incomeFiles, ["sellerDiscount", "sellerVoucher"])
+                            ? t("payout.notInFile")
+                            : formatMoney(reconciled.summary.sellerDiscountSatang, { always: true }),
                           primary: false,
                           keys: reconciled.verifiedOrders
                             .filter((o) => o.order.sellerDiscountSatang > 0)
@@ -854,14 +951,18 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         {
                           id: "refunds",
                           label: t("payout.metric.refunds"),
-                          val: formatMoney(reconciled.summary.refundSatang, { always: true }),
+                          val: isSummaryFieldNotInFiles(incomeFiles, ["refund"])
+                            ? t("payout.notInFile")
+                            : formatMoney(reconciled.summary.refundSatang, { always: true }),
                           primary: false,
                           keys: reconciled.verifiedOrders.filter((o) => o.order.refundSatang > 0).map((o) => o.key),
                         },
                         {
                           id: "platformSupport",
                           label: t("payout.metric.platformSupport"),
-                          val: formatMoney(reconciled.summary.platformSupportSatang, { always: true }),
+                          val: isSummaryFieldNotInFiles(incomeFiles, ["platformSupport"])
+                            ? t("payout.notInFile")
+                            : formatMoney(reconciled.summary.platformSupportSatang, { always: true }),
                           primary: false,
                           keys: reconciled.verifiedOrders
                             .filter((o) => o.order.platformSupportSatang > 0)
@@ -870,7 +971,9 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         {
                           id: "buyerShipping",
                           label: t("payout.metric.buyerShipping"),
-                          val: formatMoney(reconciled.summary.buyerShippingSatang, { always: true }),
+                          val: isSummaryFieldNotInFiles(incomeFiles, ["buyerShipping"])
+                            ? t("payout.notInFile")
+                            : formatMoney(reconciled.summary.buyerShippingSatang, { always: true }),
                           primary: false,
                           keys: reconciled.verifiedOrders
                             .filter((o) => o.order.buyerShippingSatang > 0)
@@ -935,6 +1038,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                                 <button
                                   type="button"
                                   className="mp-link-btn"
+                                  aria-label={`${label}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
                                   onClick={(e) =>
                                     openDrill(
                                       { kind: "verified", label, keys: row.orderKeys },
@@ -947,7 +1051,20 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                                 </button>
                               </td>
                               <td className="mp-num">
-                                {formatSignedMoney(row.netSatang, { always: true })}
+                                <button
+                                  type="button"
+                                  className="mp-link-btn"
+                                  aria-label={`${label} ${formatSignedMoney(row.netSatang, { always: true })}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                  onClick={(e) =>
+                                    openDrill(
+                                      { kind: "verified", label, keys: row.orderKeys },
+                                      e.currentTarget,
+                                    )
+                                  }
+                                  data-testid={`mp-fee-amount-${row.kind}`}
+                                >
+                                  {formatSignedMoney(row.netSatang, { always: true })}
+                                </button>
                               </td>
                             </tr>
                           );
@@ -961,13 +1078,50 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
               {/* 3. Products that lose money + profit by product */}
               <div className="mp-block" data-testid="mp-losing">
                 <h3 className="mp-block-title">{t("payout.section.losing")}</h3>
+                {reconciled.hasOrderLines && reconciled.unmatchedOrderKeys.length > 0 && (
+                  <div className="mp-banner mp-banner-warn" role="note" data-testid="mp-unattributed-banner">
+                    <p>
+                      {t("payout.unattributedNotice", {
+                        count: reconciled.unmatchedOrderKeys.length,
+                        mismatch: reconciled.lineMismatchOrders.length,
+                        multiRefund: reconciled.multiLineRefundOrderKeys.length,
+                        missing: Math.max(
+                          0,
+                          reconciled.unmatchedOrderKeys.length -
+                            reconciled.lineMismatchOrders.length -
+                            reconciled.multiLineRefundOrderKeys.length,
+                        ),
+                      })}
+                    </p>
+                    <button
+                      type="button"
+                      className="mp-link-btn"
+                      aria-label={t("payout.drill.openOrders", { count: reconciled.unmatchedOrderKeys.length })}
+                      onClick={(e) =>
+                        openDrill(
+                          {
+                            kind: "verified",
+                            label: t("payout.unattributedTitle"),
+                            keys: reconciled.unmatchedOrderKeys,
+                          },
+                          e.currentTarget,
+                        )
+                      }
+                      data-testid="mp-unattributed-open"
+                    >
+                      {t("payout.unattributedOpen")}
+                    </button>
+                  </div>
+                )}
                 {!reconciled.hasOrderLines ? (
                   <p className="mp-note" data-testid="mp-need-orders">
                     {t("payout.products.needOrders")}
                   </p>
                 ) : reconciled.losingProducts.length === 0 ? (
                   <p className="mp-note" data-testid="mp-no-losing">
-                    {t("payout.losing.none")}
+                    {reconciled.unmatchedOrderKeys.length > 0
+                      ? t("payout.losing.noneWithUnattributed", { count: reconciled.unmatchedOrderKeys.length })
+                      : t("payout.losing.none")}
                   </p>
                 ) : (
                   <div className="mp-table-wrap">
@@ -984,33 +1138,49 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         </tr>
                       </thead>
                       <tbody>
-                        {reconciled.losingProducts.map((row) => (
-                          <tr key={`loss-${row.sku}`} data-testid={`mp-loss-row-${row.sku}`}>
-                            <td>
-                              <div>{row.productName}</div>
-                              {row.costStatus !== "set" && (
-                                <span className="mp-tag">{t("payout.products.lossAfterFees")}</span>
-                              )}
-                            </td>
-                            <td className="mp-num">
-                              <button
-                                type="button"
-                                className="mp-link-btn"
-                                onClick={(e) =>
-                                  openDrill(
-                                    { kind: "verified", label: row.productName, keys: row.orderKeys },
-                                    e.currentTarget,
-                                  )
-                                }
-                              >
-                                {row.unitCount}
-                              </button>
-                            </td>
-                            <td className="mp-num mp-loss">
-                              {formatSignedMoney(row.profitSatang ?? row.afterFeesSatang, { always: true })}
-                            </td>
-                          </tr>
-                        ))}
+                        {reconciled.losingProducts.map((row) => {
+                          const lossDisplay = formatSignedMoney(row.profitSatang ?? row.afterFeesSatang, { always: true });
+                          return (
+                            <tr key={`loss-${row.sku}`} data-testid={`mp-loss-row-${row.sku}`}>
+                              <td>
+                                <div>{row.productName}</div>
+                                {row.costStatus !== "set" && (
+                                  <span className="mp-tag">{t("payout.products.lossAfterFees")}</span>
+                                )}
+                              </td>
+                              <td className="mp-num">
+                                <button
+                                  type="button"
+                                  className="mp-link-btn"
+                                  aria-label={`${row.productName}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                  onClick={(e) =>
+                                    openDrill(
+                                      { kind: "verified", label: row.productName, keys: row.orderKeys },
+                                      e.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {row.unitCount}
+                                </button>
+                              </td>
+                              <td className="mp-num mp-loss">
+                                <button
+                                  type="button"
+                                  className="mp-link-btn mp-loss"
+                                  aria-label={`${row.productName} ${lossDisplay}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                  onClick={(e) =>
+                                    openDrill(
+                                      { kind: "verified", label: row.productName, keys: row.orderKeys },
+                                      e.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {lossDisplay}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1051,6 +1221,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                               <button
                                 type="button"
                                 className="mp-link-btn"
+                                aria-label={`${row.productName}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
                                 onClick={(e) =>
                                   openDrill(
                                     { kind: "verified", label: row.productName, keys: row.orderKeys },
@@ -1063,22 +1234,62 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                               </button>
                             </td>
                             <td className="mp-num">
-                              {formatSignedMoney(row.afterFeesSatang, { always: true })}
+                              <button
+                                type="button"
+                                className="mp-link-btn"
+                                aria-label={`${row.productName} ${formatSignedMoney(row.afterFeesSatang, { always: true })}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                onClick={(e) =>
+                                  openDrill(
+                                    { kind: "verified", label: row.productName, keys: row.orderKeys },
+                                    e.currentTarget,
+                                  )
+                                }
+                              >
+                                {formatSignedMoney(row.afterFeesSatang, { always: true })}
+                              </button>
                             </td>
                             <td className="mp-num" data-testid={`mp-product-cost-${row.sku}`}>
-                              {row.costStatus === "set" && row.totalCostSatang !== null
-                                ? formatMoney(row.totalCostSatang, { always: true })
-                                : row.costStatus === "invalid_cost"
-                                  ? t("payout.products.invalidCost")
-                                  : t("payout.products.costNotSet")}
+                              {row.costStatus === "set" && row.totalCostSatang !== null ? (
+                                <button
+                                  type="button"
+                                  className="mp-link-btn"
+                                  aria-label={`${row.productName} ${formatMoney(row.totalCostSatang, { always: true })}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                  onClick={(e) =>
+                                    openDrill(
+                                      { kind: "verified", label: row.productName, keys: row.orderKeys },
+                                      e.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {formatMoney(row.totalCostSatang, { always: true })}
+                                </button>
+                              ) : row.costStatus === "invalid_cost" ? (
+                                t("payout.products.invalidCost")
+                              ) : (
+                                t("payout.products.costNotSet")
+                              )}
                             </td>
                             <td
                               className={`mp-num${row.isLosingMoney ? " mp-loss" : ""}`}
                               data-testid={`mp-product-profit-${row.sku}`}
                             >
-                              {row.costStatus === "set" && row.profitSatang !== null
-                                ? formatSignedMoney(row.profitSatang, { always: true })
-                                : t("payout.products.afterFeesLabel")}
+                              {row.costStatus === "set" && row.profitSatang !== null ? (
+                                <button
+                                  type="button"
+                                  className={`mp-link-btn${row.isLosingMoney ? " mp-loss" : ""}`}
+                                  aria-label={`${row.productName} ${formatSignedMoney(row.profitSatang, { always: true })}: ${t("payout.drill.openOrders", { count: row.orderKeys.length })}`}
+                                  onClick={(e) =>
+                                    openDrill(
+                                      { kind: "verified", label: row.productName, keys: row.orderKeys },
+                                      e.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {formatSignedMoney(row.profitSatang, { always: true })}
+                                </button>
+                              ) : (
+                                t("payout.products.afterFeesLabel")
+                              )}
                             </td>
                             <td>
                               <button
@@ -1103,6 +1314,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         <label className="mp-field">
                           <span>{t("payout.products.costLabel")}</span>
                           <input
+                            ref={costInputRef}
                             type="text"
                             inputMode="decimal"
                             value={costInput}
@@ -1198,7 +1410,9 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                 <h3 className="mp-block-title">{t("payout.section.mismatch")}</h3>
                 {reconciled.doesNotAddUp.length === 0 ? (
                   <p className="mp-note" data-testid="mp-no-mismatch">
-                    {t("payout.mismatch.none")}
+                    {incomeFiles.some((f) => !f.hasExplicitPayoutTotal)
+                      ? t("payout.noExplicitTotalBanner")
+                      : t("payout.mismatch.none")}
                   </p>
                 ) : (
                   <>
@@ -1234,6 +1448,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                                   <button
                                     type="button"
                                     className="mp-link-btn"
+                                    aria-label={`${item.order.orderId || item.fileName}: ${t("payout.drill.openOrders", { count: 1 })}`}
                                     onClick={(e) =>
                                       openDrill(
                                         {
@@ -1249,19 +1464,73 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                                   </button>
                                 </td>
                                 <td className="mp-num">
-                                  {item.expectedPaidOutSatang !== null
-                                    ? formatSignedMoney(item.expectedPaidOutSatang, { always: true })
-                                    : "-"}
+                                  {item.expectedPaidOutSatang !== null ? (
+                                    <button
+                                      type="button"
+                                      className="mp-link-btn"
+                                      aria-label={`${t("payout.mismatch.colExpected")} ${formatSignedMoney(item.expectedPaidOutSatang, { always: true })}: ${t("payout.drill.openOrders", { count: 1 })}`}
+                                      onClick={(e) =>
+                                        openDrill(
+                                          {
+                                            kind: "mismatched",
+                                            label: item.order.orderId || reasonText,
+                                            items: [item],
+                                          },
+                                          e.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      {formatSignedMoney(item.expectedPaidOutSatang, { always: true })}
+                                    </button>
+                                  ) : (
+                                    "-"
+                                  )}
                                 </td>
                                 <td className="mp-num">
-                                  {item.paidOutSatang !== null
-                                    ? formatSignedMoney(item.paidOutSatang, { always: true })
-                                    : "-"}
+                                  {item.paidOutSatang !== null ? (
+                                    <button
+                                      type="button"
+                                      className="mp-link-btn"
+                                      aria-label={`${t("payout.mismatch.colFile")} ${formatSignedMoney(item.paidOutSatang, { always: true })}: ${t("payout.drill.openOrders", { count: 1 })}`}
+                                      onClick={(e) =>
+                                        openDrill(
+                                          {
+                                            kind: "mismatched",
+                                            label: item.order.orderId || reasonText,
+                                            items: [item],
+                                          },
+                                          e.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      {formatSignedMoney(item.paidOutSatang, { always: true })}
+                                    </button>
+                                  ) : (
+                                    "-"
+                                  )}
                                 </td>
                                 <td className="mp-num mp-loss">
-                                  {item.differenceSatang !== null
-                                    ? formatSignedMoney(item.differenceSatang, { always: true })
-                                    : "-"}
+                                  {item.differenceSatang !== null ? (
+                                    <button
+                                      type="button"
+                                      className="mp-link-btn mp-loss"
+                                      aria-label={`${t("payout.mismatch.colDiff")} ${formatSignedMoney(item.differenceSatang, { always: true })}: ${t("payout.drill.openOrders", { count: 1 })}`}
+                                      onClick={(e) =>
+                                        openDrill(
+                                          {
+                                            kind: "mismatched",
+                                            label: item.order.orderId || reasonText,
+                                            items: [item],
+                                          },
+                                          e.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      {formatSignedMoney(item.differenceSatang, { always: true })}
+                                    </button>
+                                  ) : (
+                                    "-"
+                                  )}
                                 </td>
                                 <td>{reasonText}</td>
                               </tr>

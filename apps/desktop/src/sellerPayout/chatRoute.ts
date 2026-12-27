@@ -1,16 +1,66 @@
-// Local chat-to-screen routing for Money Received (item 405, S3).
+// Local chat-to-screen routing for Money Received (item 405).
 //
 // Marketplace spreadsheets and money-received requests in chat must NEVER send the
 // spreadsheet file to the API or call any AI model. Instead, they open the Money Received
 // screen in Library (Artifacts) directly on this computer.
 
-const SPREADSHEET_EXT = /\.(?:xlsx|xlsm|xls)$/i;
-const MARKETPLACE_CSV_NAME = /(?:shopee|lazada|tiktok|income|payout|settlement|รายรับ|ยอดโอน).*\.csv$/i;
+import { SELLER_COLUMN_MAPS } from "../../../../packages/seller-payout/src/index";
+
+const SPREADSHEET_EXT = /\.(?:xlsx|xlsm|xls|tsv|ods)$/i;
+const MARKETPLACE_CSV_NAME =
+  /(?:shopee|lazada|tiktok|income|payout|settlement|order|orders|statement|finance|export|transaction|รายรับ|ยอดโอน|คำสั่งซื้อ|รายการสั่งซื้อ|ใบแจ้งยอด).*\.csv$/i;
+
+const BUYER_PII_HEADER_RE =
+  /\b(?:buyer\s*(?:name|user|username|id|phone|tel|address|note|remark|email)|recipient|customer\s*name|phone\s*number|delivery\s*address|shipping\s*address|tax\s*id|national\s*id)\b|ชื่อผู้ซื้อ|ชื่อผู้รับ|เบอร์โทร|ที่อยู่|เลขประจำตัวผู้เสียภาษี/i;
+
+function normalizeHeaderToken(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, "")
+    .replace(/^"+|"+$/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+const KNOWN_MARKETPLACE_HEADERS: ReadonlySet<string> = (() => {
+  const set = new Set<string>();
+  for (const map of SELLER_COLUMN_MAPS) {
+    for (const col of map.columns) {
+      for (const h of col.headers) set.add(normalizeHeaderToken(h));
+    }
+    for (const fee of map.feeColumns) {
+      for (const h of fee.headers) set.add(normalizeHeaderToken(h));
+    }
+  }
+  return set;
+})();
 
 /** Returns true for spreadsheet files that must never be uploaded through chat. */
 export function isMarketplaceSpreadsheetFile(fileName: string): boolean {
   const trimmed = fileName.trim();
   return SPREADSHEET_EXT.test(trimmed) || MARKETPLACE_CSV_NAME.test(trimmed);
+}
+
+/**
+ * Inspect the leading header rows of a `.csv` text attachment so renamed marketplace exports
+ * or CSVs containing buyer PII columns are refused BEFORE leaving the computer, while plain
+ * non-marketplace CSVs (like a two-column menu/price list) still work.
+ */
+export function isMarketplaceCsvContent(fileName: string, text: string): boolean {
+  if (isMarketplaceSpreadsheetFile(fileName)) return true;
+  if (!/\.csv$/i.test(fileName.trim())) return false;
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0).slice(0, 5);
+  for (const line of lines) {
+    if (BUYER_PII_HEADER_RE.test(line)) return true;
+    const delim = (line.match(/;/g)?.length ?? 0) > (line.match(/,/g)?.length ?? 0) ? ";" : ",";
+    const tokens = line.split(delim).map(normalizeHeaderToken).filter(Boolean);
+    let hits = 0;
+    for (const tok of tokens) {
+      if (KNOWN_MARKETPLACE_HEADERS.has(tok)) hits += 1;
+      if (hits >= 2) return true;
+    }
+  }
+  return false;
 }
 
 const MONEY_RECEIVED_ASK =

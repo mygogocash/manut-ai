@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Chat routing guard tests (item 405, S3):
+// Chat routing guard tests (item 405):
 // - Asking in team chat for money received opens Library (Artifacts) without calling the API/model.
 // - Attaching any marketplace spreadsheet (.xlsx, .xlsm, .xls, or marketplace income CSV) in chat
 //   NEVER reads the file bytes, NEVER calls `chat.attach`, NEVER calls `chat.send`, and routes to Library.
@@ -11,6 +11,7 @@ import type { OutFile } from "../state/store";
 import type { RuntimeAdapter } from "../runtime";
 import {
   consumePendingMoneyReceivedSignal,
+  isMarketplaceCsvContent,
   isMarketplaceSpreadsheetFile,
   isMoneyReceivedChatRequest,
 } from "./chatRoute";
@@ -44,9 +45,18 @@ describe("chatRoute helpers", () => {
     expect(isMarketplaceSpreadsheetFile("macro.xlsm")).toBe(true);
     expect(isMarketplaceSpreadsheetFile("legacy.xls")).toBe(true);
     expect(isMarketplaceSpreadsheetFile("lazada_payout_dec.csv")).toBe(true);
+    expect(isMarketplaceSpreadsheetFile("orders.csv")).toBe(true);
+    expect(isMarketplaceSpreadsheetFile("Order.completed.20261201.csv")).toBe(true);
+    expect(isMarketplaceSpreadsheetFile("คำสั่งซื้อ.csv")).toBe(true);
+    expect(isMarketplaceSpreadsheetFile("statement_2026_12.csv")).toBe(true);
     expect(isMarketplaceSpreadsheetFile("รายรับของฉัน.csv")).toBe(true);
     expect(isMarketplaceSpreadsheetFile("menu-notes.txt")).toBe(false);
     expect(isMarketplaceSpreadsheetFile("photo.png")).toBe(false);
+    expect(isMarketplaceSpreadsheetFile("prices.csv")).toBe(false);
+
+    expect(isMarketplaceCsvContent("foo.csv", "Order ID,Original Price,Buyer Name\nSHP-1,290,CANARY-BUYER\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "Item,Phone Number\nMug,089-555-0199\n")).toBe(true);
+    expect(isMarketplaceCsvContent("prices.csv", "rice,48\neggs,5\n")).toBe(false);
 
     expect(isMoneyReceivedChatRequest("Check my money received from Shopee")).toBe(true);
     expect(isMoneyReceivedChatRequest("เช็คยอดโอนจริง Shopee เดือนนี้")).toBe(true);
@@ -99,6 +109,12 @@ describe("createStore chat routing for Money Received", () => {
     expect(calls).toEqual([]);
 
     await store.actions.threadSendWithFiles("ton", "t1", "", [xlsxFile]);
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+
+    // sendAway must also route BEFORE calling loadChat / chat.open over the network.
+    await store.actions.sendAway("ton", "Show my money received", [xlsxFile]);
+    expect(store.getState().ui.view).toBe("artifacts");
     expect(readSpy).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
   });

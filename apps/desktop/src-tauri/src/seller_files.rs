@@ -1,4 +1,4 @@
-//! Local seller spreadsheet reader (item 404, S1).
+//! Local seller spreadsheet reader (item 404).
 //!
 //! Security boundaries enforced here:
 //! - One Tauri command (`seller_read_file`) opens the system file dialog itself in the shell, reads the
@@ -19,13 +19,14 @@
 //!   leave the reader; unmapped columns (including buyer name, username, phone, address, tax ID, and
 //!   notes) return only their header text and never their cell values.
 
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 use zip::ZipArchive;
@@ -46,6 +47,38 @@ pub const MAX_HEADER_SCAN_ROWS: usize = 15;
 pub const MAX_WORKSPACE_LEN: usize = 128;
 /// Maximum cell string length retained from a mapped text column (prevents memory blowup).
 pub const MAX_CELL_BYTES: usize = 4 * 1024;
+/// Maximum absolute satang value matching JavaScript `Number.MAX_SAFE_INTEGER` (prevents `i64::MIN.abs()` overflow and JSON precision loss).
+pub const MAX_SAFE_SATANG: i128 = 9_007_199_254_740_991;
+
+static DIALOG_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct DialogFlightGuard;
+
+impl DialogFlightGuard {
+    fn acquire() -> Result<Self, &'static str> {
+        if DIALOG_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("dialog_already_open");
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for DialogFlightGuard {
+    fn drop(&mut self) {
+        DIALOG_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+/// Result of opening the OS file picker dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickDialogOutcome {
+    Picked(PathBuf),
+    Cancelled,
+    NotAFile,
+}
 
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const UTF16LE_ENCRYPTED_PACKAGE: &[u8] = b"E\0n\0c\0r\0y\0p\0t\0e\0d\0P\0a\0c\0k\0a\0g\0e";
@@ -174,6 +207,8 @@ pub struct ParsedPaidOrder {
     pub buyer_shipping_satang: i64,
     pub fees: Vec<ParsedFeeLine>,
     pub paid_out_satang: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_explicit_payout_total: Option<bool>,
 }
 
 /// One parsed order line matching `@manut/seller-payout`'s `OrderLine` shape plus optional parcel
@@ -188,6 +223,10 @@ pub struct ParsedOrderLine {
     pub quantity: i64,
     pub gross_satang: i64,
     pub seller_discount_satang: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_discount_satang: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_shipping_satang: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -274,6 +313,8 @@ pub enum SellerReadOutcome {
         sheet_name: Option<String>,
         other_sheets: Vec<String>,
         row_count: usize,
+        #[serde(default)]
+        present_columns: Vec<String>,
         unmapped_headers: Vec<String>,
         has_explicit_payout_total: bool,
         paid_orders: Vec<ParsedPaidOrder>,
@@ -388,15 +429,24 @@ pub async fn seller_read_file(
     gate.check_owner(&req.workspace, &req.role)
         .map_err(String::from)?;
     validate_workspace(&req.workspace).map_err(String::from)?;
+    let flight_guard = DialogFlightGuard::acquire().map_err(String::from)?;
 
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        read_seller_file_gated(gate, req, ReaderCaps::default(), || {
-            app.dialog()
+        let _guard = flight_guard;
+        read_seller_file_gated_dialog(gate, req, ReaderCaps::default(), || {
+            match app
+                .dialog()
                 .file()
                 .add_filter("Spreadsheets", &["xlsx", "csv"])
                 .blocking_pick_file()
-                .and_then(|p| p.into_path().ok())
+            {
+                None => PickDialogOutcome::Cancelled,
+                Some(fp) => match fp.into_path() {
+                    Ok(p) => PickDialogOutcome::Picked(p),
+                    Err(_) => PickDialogOutcome::NotAFile,
+                },
+            }
         })
     })
     .await
@@ -405,23 +455,63 @@ pub async fn seller_read_file(
 
 /// Gate-checked core entrypoint that verifies owner access both BEFORE opening the picker and
 /// AGAIN AFTER the picker returns (closing mid-dialog sign-out or role-revocation races).
+pub fn read_seller_file_gated_dialog(
+    gate: &crate::seller_payout_store::SellerRoleGate,
+    req: SellerReadFileRequest,
+    caps: ReaderCaps,
+    pick: impl FnOnce() -> PickDialogOutcome,
+) -> Result<SellerReadOutcome, String> {
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    validate_workspace(&req.workspace).map_err(String::from)?;
+
+    let picked_path = match pick() {
+        PickDialogOutcome::Cancelled => return Ok(SellerReadOutcome::Cancelled),
+        PickDialogOutcome::NotAFile => {
+            return Ok(SellerReadOutcome::Refused {
+                reason: RefusalDetail::simple("not_a_file", None),
+            });
+        }
+        PickDialogOutcome::Picked(p) => p,
+    };
+
+    gate.check_owner(&req.workspace, &req.role)
+        .map_err(String::from)?;
+    Ok(read_picked_path(&picked_path, &req, caps))
+}
+
+#[cfg(test)]
 pub fn read_seller_file_gated(
     gate: &crate::seller_payout_store::SellerRoleGate,
     req: SellerReadFileRequest,
     caps: ReaderCaps,
     pick: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<SellerReadOutcome, String> {
-    gate.check_owner(&req.workspace, &req.role)
-        .map_err(String::from)?;
+    read_seller_file_gated_dialog(gate, req, caps, || match pick() {
+        Some(p) => PickDialogOutcome::Picked(p),
+        None => PickDialogOutcome::Cancelled,
+    })
+}
+
+/// Testable core entrypoint taking an injected dialog outcome closure and explicit caps.
+#[cfg(test)]
+pub fn read_seller_file_with_dialog(
+    req: SellerReadFileRequest,
+    caps: ReaderCaps,
+    pick: impl FnOnce() -> PickDialogOutcome,
+) -> Result<SellerReadOutcome, String> {
+    if req.role != "owner" {
+        return Err("owner_only".to_string());
+    }
     validate_workspace(&req.workspace).map_err(String::from)?;
 
-    let Some(picked_path) = pick() else {
-        return Ok(SellerReadOutcome::Cancelled);
-    };
-
-    gate.check_owner(&req.workspace, &req.role)
-        .map_err(String::from)?;
-    Ok(read_picked_path(&picked_path, &req, caps))
+    match pick() {
+        PickDialogOutcome::Cancelled => Ok(SellerReadOutcome::Cancelled),
+        PickDialogOutcome::NotAFile => Ok(SellerReadOutcome::Refused {
+            reason: RefusalDetail::simple("not_a_file", None),
+        }),
+        PickDialogOutcome::Picked(picked_path) => Ok(read_picked_path(&picked_path, &req, caps)),
+    }
 }
 
 /// Testable core entrypoint taking an injected picker closure and explicit caps.
@@ -431,16 +521,10 @@ pub fn read_seller_file_with(
     caps: ReaderCaps,
     pick: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<SellerReadOutcome, String> {
-    if req.role != "owner" {
-        return Err("owner_only".to_string());
-    }
-    validate_workspace(&req.workspace).map_err(String::from)?;
-
-    let Some(picked_path) = pick() else {
-        return Ok(SellerReadOutcome::Cancelled);
-    };
-
-    Ok(read_picked_path(&picked_path, &req, caps))
+    read_seller_file_with_dialog(req, caps, || match pick() {
+        Some(p) => PickDialogOutcome::Picked(p),
+        None => PickDialogOutcome::Cancelled,
+    })
 }
 
 /// Read and parse a single picked path, returning `SellerReadOutcome::Ok` or `SellerReadOutcome::Refused`.
@@ -684,6 +768,74 @@ fn unescape_attr_safe(
         .map_err(|_| RefusalDetail::simple("xml_entity_refused", Some(file_name.to_string())))
 }
 
+/// Validate every attribute on an XML element so custom entities in ignored attributes are always refused.
+fn check_all_attrs_safe(e: &BytesStart<'_>, file_name: &str) -> Result<(), RefusalDetail> {
+    for attr_res in e.attributes() {
+        let attr = attr_res.map_err(|_| RefusalDetail::simple("broken_archive", Some(file_name.to_string())))?;
+        let _ = unescape_attr_safe(&attr, file_name)?;
+    }
+    Ok(())
+}
+
+/// Parse an auxiliary XML file (such as `[Content_Types].xml`) strictly to reject DTDs, custom entities, and malformed XML.
+fn validate_xml_entities_only(xml: &[u8], file_name: &str) -> Result<(), RefusalDetail> {
+    guard_xml_raw(xml, file_name)?;
+    let mut reader = Reader::from_reader(xml);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::DocType(_)) => {
+                return Err(RefusalDetail::simple("xml_entity_refused", Some(file_name.to_string())));
+            }
+            Ok(Event::GeneralRef(ref e)) => {
+                let _ = resolve_safe_general_ref(e, file_name)?;
+            }
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => {
+                return Err(RefusalDetail::simple("broken_archive", Some(file_name.to_string())));
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(())
+}
+
+/// Charge allocated memory (string bytes + `Vec<String>` slot overhead) against the unpacked budget.
+fn charge_cell_mem(
+    cell_mem_bytes: &mut u64,
+    add_bytes: usize,
+    caps: ReaderCaps,
+    file_name: &str,
+) -> Result<(), RefusalDetail> {
+    *cell_mem_bytes = cell_mem_bytes.saturating_add(add_bytes as u64);
+    if *cell_mem_bytes > caps.max_unpacked_bytes {
+        return Err(RefusalDetail::cap_hit(
+            "unpacked_too_large",
+            Some(file_name.to_string()),
+            caps.max_unpacked_bytes,
+            *cell_mem_bytes,
+        ));
+    }
+    Ok(())
+}
+
+fn push_cell_str_bounded(dest: &mut String, src: &str, file_name: &str) -> Result<(), RefusalDetail> {
+    if dest.len().saturating_add(src.len()) > MAX_CELL_BYTES {
+        return Err(RefusalDetail::cap_hit(
+            "cell_too_large",
+            Some(file_name.to_string()),
+            MAX_CELL_BYTES as u64,
+            dest.len().saturating_add(src.len()) as u64,
+        ));
+    }
+    dest.push_str(src);
+    Ok(())
+}
+
 fn local_name(s: &str) -> &str {
     match s.rfind(':') {
         Some(pos) => &s[pos + 1..],
@@ -707,6 +859,7 @@ fn parse_rels_xml(xml: &[u8], file_name: &str) -> Result<HashMap<String, String>
                 let _ = resolve_safe_general_ref(e, file_name)?;
             }
             Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 if local_name(e.name().as_ref()) == "Relationship" {
                     let mut id = String::new();
                     let mut target = String::new();
@@ -726,9 +879,20 @@ fn parse_rels_xml(xml: &[u8], file_name: &str) -> Result<HashMap<String, String>
                             _ => {}
                         }
                     }
+                    let rel_lower = rel_type.to_ascii_lowercase();
+                    if rel_lower.contains("macrosheet") || rel_lower.contains("vbaproject") {
+                        return Err(RefusalDetail::simple(
+                            "macro_workbook_refused",
+                            Some(file_name.to_string()),
+                        ));
+                    }
                     if target_mode.eq_ignore_ascii_case("External")
-                        || rel_type.to_ascii_lowercase().contains("externallink")
-                        || rel_type.to_ascii_lowercase().contains("oleobject")
+                        || target.contains("://")
+                        || target.contains('\\')
+                        || rel_lower.contains("externallink")
+                        || rel_lower.contains("oleobject")
+                        || rel_lower.contains("connections")
+                        || rel_lower.contains("querytable")
                     {
                         return Err(RefusalDetail::simple(
                             "external_link_refused",
@@ -767,6 +931,7 @@ fn parse_workbook_xml(xml: &[u8], file_name: &str) -> Result<Vec<(String, String
                 let _ = resolve_safe_general_ref(e, file_name)?;
             }
             Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if name == "externalReference" || name == "externalReferences" {
@@ -806,8 +971,13 @@ fn parse_workbook_xml(xml: &[u8], file_name: &str) -> Result<Vec<(String, String
     Ok(sheets)
 }
 
-/// Parse `xl/sharedStrings.xml`, enforcing XML entity safety and rejecting malformed XML.
-fn parse_shared_strings_xml(xml: &[u8], file_name: &str) -> Result<Vec<String>, RefusalDetail> {
+/// Parse `xl/sharedStrings.xml`, enforcing XML entity safety, cell bounds, and memory budget.
+fn parse_shared_strings_xml(
+    xml: &[u8],
+    file_name: &str,
+    caps: ReaderCaps,
+    cell_mem_bytes: &mut u64,
+) -> Result<Vec<String>, RefusalDetail> {
     guard_xml_raw(xml, file_name)?;
     let mut reader = Reader::from_reader(xml);
     let mut buf = Vec::new();
@@ -823,6 +993,7 @@ fn parse_shared_strings_xml(xml: &[u8], file_name: &str) -> Result<Vec<String>, 
                 return Err(RefusalDetail::simple("xml_entity_refused", Some(file_name.to_string())));
             }
             Ok(Event::Start(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if name == "si" {
@@ -835,9 +1006,11 @@ fn parse_shared_strings_xml(xml: &[u8], file_name: &str) -> Result<Vec<String>, 
                 }
             }
             Ok(Event::Empty(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if name == "si" {
+                    charge_cell_mem(cell_mem_bytes, std::mem::size_of::<String>(), caps, file_name)?;
                     strings.push(String::new());
                 }
             }
@@ -850,32 +1023,30 @@ fn parse_shared_strings_xml(xml: &[u8], file_name: &str) -> Result<Vec<String>, 
                     in_rph = false;
                 } else if name == "si" && in_si {
                     in_si = false;
-                    strings.push(std::mem::take(&mut current));
+                    let s = std::mem::take(&mut current);
+                    charge_cell_mem(
+                        cell_mem_bytes,
+                        std::mem::size_of::<String>().saturating_add(s.len()),
+                        caps,
+                        file_name,
+                    )?;
+                    strings.push(s);
                 }
             }
             Ok(Event::Text(ref e)) => {
                 if in_si && in_t && !in_rph {
-                    let text: &str = e.as_ref();
-                    if current.len() < MAX_CELL_BYTES {
-                        let avail = MAX_CELL_BYTES - current.len();
-                        append_utf8_prefix(&mut current, text, avail);
-                    }
+                    push_cell_str_bounded(&mut current, e.as_ref(), file_name)?;
                 }
             }
             Ok(Event::CData(ref e)) => {
                 if in_si && in_t && !in_rph {
-                    let text: &str = e.as_ref();
-                    if current.len() < MAX_CELL_BYTES {
-                        let avail = MAX_CELL_BYTES - current.len();
-                        append_utf8_prefix(&mut current, text, avail);
-                    }
+                    push_cell_str_bounded(&mut current, e.as_ref(), file_name)?;
                 }
             }
             Ok(Event::GeneralRef(ref e)) => {
                 let resolved = resolve_safe_general_ref(e, file_name)?;
-                if in_si && in_t && !in_rph && current.len() < MAX_CELL_BYTES {
-                    let avail = MAX_CELL_BYTES - current.len();
-                    append_utf8_prefix(&mut current, &resolved, avail);
+                if in_si && in_t && !in_rph {
+                    push_cell_str_bounded(&mut current, &resolved, file_name)?;
                 }
             }
             Ok(Event::Eof) => break,
@@ -887,18 +1058,6 @@ fn parse_shared_strings_xml(xml: &[u8], file_name: &str) -> Result<Vec<String>, 
         buf.clear();
     }
     Ok(strings)
-}
-
-fn append_utf8_prefix(dest: &mut String, src: &str, max_bytes: usize) {
-    if src.len() <= max_bytes {
-        dest.push_str(src);
-        return;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !src.is_char_boundary(end) {
-        end -= 1;
-    }
-    dest.push_str(&src[..end]);
 }
 
 /// Parse an Excel cell reference like `AB12` into 0-based `(col_idx, row_idx)` safely.
@@ -925,12 +1084,14 @@ fn parse_cell_ref(cell_ref: &str) -> Option<(usize, usize)> {
     Some((col - 1, row - 1))
 }
 
-/// Parse one worksheet XML while enforcing row/col caps, ignoring `<f>` formulas, and rejecting XML entities.
-fn parse_worksheet_xml(
+/// Parse one worksheet XML while enforcing cumulative row/col/memory caps, refusing uncached `<f>` formulas, and rejecting XML entities.
+fn parse_worksheet_xml_with_budget(
     xml: &[u8],
     shared_strings: &[String],
     file_name: &str,
     caps: ReaderCaps,
+    total_rows: &mut usize,
+    cell_mem_bytes: &mut u64,
 ) -> Result<Vec<Vec<String>>, RefusalDetail> {
     guard_xml_raw(xml, file_name)?;
     let mut reader = Reader::from_reader(xml);
@@ -948,6 +1109,8 @@ fn parse_worksheet_xml(
     let mut in_is = false;
     let mut in_is_t = false;
     let mut in_formula = false;
+    let mut has_formula = false;
+    let mut has_cached_value = false;
     let mut cell_buf = String::new();
 
     loop {
@@ -956,6 +1119,7 @@ fn parse_worksheet_xml(
                 return Err(RefusalDetail::simple("xml_entity_refused", Some(file_name.to_string())));
             }
             Ok(Event::Start(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if in_formula {
@@ -995,6 +1159,8 @@ fn parse_worksheet_xml(
                         in_v = false;
                         in_is = false;
                         in_is_t = false;
+                        has_formula = false;
+                        has_cached_value = false;
                         cell_col_idx = next_col_idx;
                         for attr_res in e.attributes() {
                             let attr = attr_res.map_err(|_| {
@@ -1027,13 +1193,21 @@ fn parse_worksheet_xml(
                                 (cell_col_idx + 1) as u64,
                             ));
                         }
+                        if cell_type == "e" {
+                            return Err(RefusalDetail::simple(
+                                "formula_value_refused",
+                                Some(file_name.to_string()),
+                            ));
+                        }
                         next_col_idx = cell_col_idx + 1;
                     }
                     "f" if in_cell => {
                         in_formula = true;
+                        has_formula = true;
                     }
                     "v" if in_cell => {
                         in_v = true;
+                        has_cached_value = true;
                     }
                     "is" if in_cell => {
                         in_is = true;
@@ -1045,16 +1219,28 @@ fn parse_worksheet_xml(
                 }
             }
             Ok(Event::Empty(ref e)) => {
+                check_all_attrs_safe(e, file_name)?;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
-                if name == "c" && in_row && !in_formula {
+                if name == "f" && in_cell {
+                    has_formula = true;
+                } else if name == "v" && in_cell {
+                    has_cached_value = true;
+                } else if name == "c" && in_row && !in_formula {
                     let mut col_idx = next_col_idx;
                     for attr_res in e.attributes() {
                         let attr = attr_res.map_err(|_| {
                             RefusalDetail::simple("broken_archive", Some(file_name.to_string()))
                         })?;
-                        if local_name(attr.key.as_ref()) == "r" {
-                            let val = unescape_attr_safe(&attr, file_name)?;
+                        let key = local_name(attr.key.as_ref());
+                        let val = unescape_attr_safe(&attr, file_name)?;
+                        if key == "t" && val == "e" {
+                            return Err(RefusalDetail::simple(
+                                "formula_value_refused",
+                                Some(file_name.to_string()),
+                            ));
+                        }
+                        if key == "r" {
                             let (col, row) = parse_cell_ref(&val).ok_or_else(|| {
                                 RefusalDetail::simple("broken_archive", Some(file_name.to_string()))
                             })?;
@@ -1096,6 +1282,12 @@ fn parse_worksheet_xml(
                     in_is = false;
                 } else if name == "c" && in_cell {
                     in_cell = false;
+                    if has_formula && !has_cached_value {
+                        return Err(RefusalDetail::simple(
+                            "formula_value_refused",
+                            Some(file_name.to_string()),
+                        ));
+                    }
                     let value = if cell_type == "s" {
                         let idx: usize = cell_buf.trim().parse().map_err(|_| {
                             RefusalDetail::simple("broken_archive", Some(file_name.to_string()))
@@ -1108,45 +1300,46 @@ fn parse_worksheet_xml(
                         std::mem::take(&mut cell_buf)
                     };
                     if current_row.len() <= cell_col_idx {
+                        let added_slots = (cell_col_idx + 1) - current_row.len();
+                        charge_cell_mem(
+                            cell_mem_bytes,
+                            added_slots.saturating_mul(std::mem::size_of::<String>()),
+                            caps,
+                            file_name,
+                        )?;
                         current_row.resize(cell_col_idx + 1, String::new());
                     }
+                    charge_cell_mem(cell_mem_bytes, value.len(), caps, file_name)?;
                     current_row[cell_col_idx] = value;
                 } else if name == "row" && in_row {
                     in_row = false;
-                    if rows.len() >= caps.max_rows {
+                    if *total_rows >= caps.max_rows {
                         return Err(RefusalDetail::cap_hit(
                             "too_many_rows",
                             Some(file_name.to_string()),
                             caps.max_rows as u64,
-                            (rows.len() + 1) as u64,
+                            (*total_rows + 1) as u64,
                         ));
                     }
+                    *total_rows += 1;
+                    charge_cell_mem(cell_mem_bytes, std::mem::size_of::<Vec<String>>(), caps, file_name)?;
                     rows.push(std::mem::take(&mut current_row));
                 }
             }
             Ok(Event::Text(ref e)) => {
                 if !in_formula && (in_v || (in_is && in_is_t)) {
-                    let text: &str = e.as_ref();
-                    if cell_buf.len() < MAX_CELL_BYTES {
-                        let avail = MAX_CELL_BYTES - cell_buf.len();
-                        append_utf8_prefix(&mut cell_buf, text, avail);
-                    }
+                    push_cell_str_bounded(&mut cell_buf, e.as_ref(), file_name)?;
                 }
             }
             Ok(Event::CData(ref e)) => {
                 if !in_formula && (in_v || (in_is && in_is_t)) {
-                    let text: &str = e.as_ref();
-                    if cell_buf.len() < MAX_CELL_BYTES {
-                        let avail = MAX_CELL_BYTES - cell_buf.len();
-                        append_utf8_prefix(&mut cell_buf, text, avail);
-                    }
+                    push_cell_str_bounded(&mut cell_buf, e.as_ref(), file_name)?;
                 }
             }
             Ok(Event::GeneralRef(ref e)) => {
                 let resolved = resolve_safe_general_ref(e, file_name)?;
-                if !in_formula && (in_v || (in_is && in_is_t)) && cell_buf.len() < MAX_CELL_BYTES {
-                    let avail = MAX_CELL_BYTES - cell_buf.len();
-                    append_utf8_prefix(&mut cell_buf, &resolved, avail);
+                if !in_formula && (in_v || (in_is && in_is_t)) {
+                    push_cell_str_bounded(&mut cell_buf, &resolved, file_name)?;
                 }
             }
             Ok(Event::Eof) => break,
@@ -1159,6 +1352,18 @@ fn parse_worksheet_xml(
     }
 
     Ok(rows)
+}
+
+#[cfg(test)]
+fn parse_worksheet_xml(
+    xml: &[u8],
+    shared_strings: &[String],
+    file_name: &str,
+    caps: ReaderCaps,
+) -> Result<Vec<Vec<String>>, RefusalDetail> {
+    let mut total_rows = 0usize;
+    let mut cell_mem_bytes = 0u64;
+    parse_worksheet_xml_with_budget(xml, shared_strings, file_name, caps, &mut total_rows, &mut cell_mem_bytes)
 }
 
 /// Inspect and unpack a `.xlsx` ZIP archive under all security caps.
@@ -1205,10 +1410,19 @@ fn parse_xlsx_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<V
             return Err(RefusalDetail::simple("broken_archive", Some(file_name.to_string())));
         }
         let lower = entry_name.to_ascii_lowercase();
-        if lower.contains("vbaproject") || lower.ends_with(".bin") && lower.contains("vba") {
+        if lower.contains("vbaproject")
+            || (lower.ends_with(".bin") && lower.contains("vba"))
+            || lower.starts_with("xl/macrosheets/")
+            || lower.contains("/macrosheets/")
+        {
             return Err(RefusalDetail::simple("macro_workbook_refused", Some(file_name.to_string())));
         }
-        if lower.starts_with("xl/externallinks/") || lower.contains("/externallinks/") {
+        if lower.starts_with("xl/externallinks/")
+            || lower.contains("/externallinks/")
+            || lower == "xl/connections.xml"
+            || lower.starts_with("xl/querytables/")
+            || lower.contains("/querytables/")
+        {
             return Err(RefusalDetail::simple("external_link_refused", Some(file_name.to_string())));
         }
         declared_unpacked = declared_unpacked.saturating_add(raw.size());
@@ -1243,10 +1457,10 @@ fn parse_xlsx_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<V
         }
     }
 
-    // Check `[Content_Types].xml` if present for DTD/entities.
+    // Check `[Content_Types].xml` if present for DTD/entities in both text and attributes.
     if let Some(&ct_idx) = name_to_index.get("[content_types].xml") {
         let ct = read_zip_entry_capped(&mut archive, ct_idx, &mut total_unpacked, caps, file_name)?;
-        guard_xml_raw(&ct, file_name)?;
+        validate_xml_entities_only(&ct, file_name)?;
     }
 
     let wb_idx = *name_to_index
@@ -1258,14 +1472,17 @@ fn parse_xlsx_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<V
         return Err(RefusalDetail::simple("broken_archive", Some(file_name.to_string())));
     }
 
+    let mut cell_mem_bytes: u64 = 0;
     let shared_strings = if let Some(&ss_idx) = name_to_index.get("xl/sharedstrings.xml") {
         let ss_bytes = read_zip_entry_capped(&mut archive, ss_idx, &mut total_unpacked, caps, file_name)?;
-        parse_shared_strings_xml(&ss_bytes, file_name)?
+        parse_shared_strings_xml(&ss_bytes, file_name, caps, &mut cell_mem_bytes)?
     } else {
         Vec::new()
     };
 
     let mut sheets = Vec::with_capacity(sheet_defs.len());
+    let mut seen_sheet_indices: HashSet<usize> = HashSet::new();
+    let mut total_rows: usize = 0;
     for (sheet_name, rel_id) in sheet_defs {
         let target = workbook_rels
             .get(&rel_id)
@@ -1275,9 +1492,19 @@ fn parse_xlsx_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<V
         let sheet_idx = *name_to_index
             .get(&sheet_path.to_ascii_lowercase())
             .ok_or_else(|| RefusalDetail::simple("broken_archive", Some(file_name.to_string())))?;
+        if !seen_sheet_indices.insert(sheet_idx) {
+            return Err(RefusalDetail::simple("broken_archive", Some(file_name.to_string())));
+        }
         let sheet_bytes =
             read_zip_entry_capped(&mut archive, sheet_idx, &mut total_unpacked, caps, file_name)?;
-        let rows = parse_worksheet_xml(&sheet_bytes, &shared_strings, file_name, caps)?;
+        let rows = parse_worksheet_xml_with_budget(
+            &sheet_bytes,
+            &shared_strings,
+            file_name,
+            caps,
+            &mut total_rows,
+            &mut cell_mem_bytes,
+        )?;
         sheets.push(RawSheet {
             name: Some(sheet_name),
             rows,
@@ -1287,91 +1514,221 @@ fn parse_xlsx_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<V
     Ok(sheets)
 }
 
-/// Pure RFC 4180 CSV parser enforcing `MAX_ROWS` and `MAX_COLS` without ever returning partial files.
-fn parse_csv_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<Vec<Vec<String>>, RefusalDetail> {
+/// Windows-874 / TIS-620 (0x80..=0xFF) decode table for legacy Thai CSV exports (0x0000 = undefined).
+const WIN874_HIGH: [u16; 128] = [
+    0x20AC, 0x0000, 0x0000, 0x0000, 0x0000, 0x2026, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x00A0, 0x0E01, 0x0E02, 0x0E03, 0x0E04, 0x0E05, 0x0E06, 0x0E07,
+    0x0E08, 0x0E09, 0x0E0A, 0x0E0B, 0x0E0C, 0x0E0D, 0x0E0E, 0x0E0F,
+    0x0E10, 0x0E11, 0x0E12, 0x0E13, 0x0E14, 0x0E15, 0x0E16, 0x0E17,
+    0x0E18, 0x0E19, 0x0E1A, 0x0E1B, 0x0E1C, 0x0E1D, 0x0E1E, 0x0E1F,
+    0x0E20, 0x0E21, 0x0E22, 0x0E23, 0x0E24, 0x0E25, 0x0E26, 0x0E27,
+    0x0E28, 0x0E29, 0x0E2A, 0x0E2B, 0x0E2C, 0x0E2D, 0x0E2E, 0x0E2F,
+    0x0E30, 0x0E31, 0x0E32, 0x0E33, 0x0E34, 0x0E35, 0x0E36, 0x0E37,
+    0x0E38, 0x0E39, 0x0E3A, 0x0000, 0x0000, 0x0000, 0x0000, 0x0E3F,
+    0x0E40, 0x0E41, 0x0E42, 0x0E43, 0x0E44, 0x0E45, 0x0E46, 0x0E47,
+    0x0E48, 0x0E49, 0x0E4A, 0x0E4B, 0x0E4C, 0x0E4D, 0x0E4E, 0x0E4F,
+    0x0E50, 0x0E51, 0x0E52, 0x0E53, 0x0E54, 0x0E55, 0x0E56, 0x0E57,
+    0x0E58, 0x0E59, 0x0E5A, 0x0E5B, 0x0000, 0x0000, 0x0000, 0x0000,
+];
+
+/// Decode CSV bytes supporting UTF-8 (optional BOM), UTF-16LE/BE with BOM, and Windows-874 / TIS-620.
+fn decode_csv_text(bytes: &[u8], file_name: &str) -> Result<String, RefusalDetail> {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let is_le = bytes[0] == 0xFF;
+        let body = &bytes[2..];
+        if body.len() % 2 != 0 {
+            return Err(RefusalDetail::simple("broken_csv", Some(file_name.to_string())));
+        }
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|c| if is_le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        let mut out = String::with_capacity(units.len());
+        for res in char::decode_utf16(units) {
+            let ch = res.map_err(|_| RefusalDetail::simple("broken_csv", Some(file_name.to_string())))?;
+            if ch == '\0' {
+                return Err(RefusalDetail::simple("broken_csv", Some(file_name.to_string())));
+            }
+            out.push(ch);
+        }
+        return Ok(out);
+    }
+
     if bytes.contains(&0) {
         return Err(RefusalDetail::simple("broken_csv", Some(file_name.to_string())));
     }
-    let raw = std::str::from_utf8(bytes)
-        .map_err(|_| RefusalDetail::simple("broken_csv", Some(file_name.to_string())))?;
-    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    if let Ok(raw) = std::str::from_utf8(bytes) {
+        return Ok(raw.strip_prefix('\u{FEFF}').unwrap_or(raw).to_string());
+    }
+
+    // Fallback for Thai Excel Windows-874 / TIS-620 CSV exports.
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if b < 0x80 {
+            out.push(b as char);
+        } else {
+            let cp = WIN874_HIGH[(b - 0x80) as usize];
+            if cp == 0 {
+                return Err(RefusalDetail::simple("broken_csv", Some(file_name.to_string())));
+            }
+            let ch = char::from_u32(cp as u32)
+                .ok_or_else(|| RefusalDetail::simple("broken_csv", Some(file_name.to_string())))?;
+            out.push(ch);
+        }
+    }
+    Ok(out)
+}
+
+/// Detect `,` vs `;` delimiter from the first non-empty line outside quotes (defaults to `,`).
+fn detect_csv_delimiter(text: &str) -> char {
+    let mut in_quotes = false;
+    let mut commas = 0usize;
+    let mut semis = 0usize;
+    let mut saw_non_ws = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                } else {
+                    in_quotes = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_quotes = true;
+                saw_non_ws = true;
+            }
+            ',' => {
+                commas += 1;
+                saw_non_ws = true;
+            }
+            ';' => {
+                semis += 1;
+                saw_non_ws = true;
+            }
+            '\r' | '\n' => {
+                if saw_non_ws {
+                    break;
+                }
+            }
+            other if !other.is_whitespace() => {
+                saw_non_ws = true;
+            }
+            _ => {}
+        }
+    }
+    if semis > commas { ';' } else { ',' }
+}
+
+/// Pure RFC 4180 CSV parser enforcing `MAX_ROWS`, `MAX_COLS`, `MAX_CELL_BYTES`, and memory budget without ever returning partial files.
+fn parse_csv_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<Vec<Vec<String>>, RefusalDetail> {
+    let decoded = decode_csv_text(bytes, file_name)?;
+    let delimiter = detect_csv_delimiter(&decoded);
 
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut row: Vec<String> = Vec::new();
     let mut field = String::new();
     let mut in_quotes = false;
-    let mut chars = text.chars().peekable();
+    let mut chars = decoded.chars().peekable();
     let mut any_field_started = false;
+    let mut cell_mem_bytes: u64 = 0;
+
+    let push_char_checked = |buf: &mut String, ch: char| -> Result<(), RefusalDetail> {
+        let next_len = buf.len().saturating_add(ch.len_utf8());
+        if next_len > MAX_CELL_BYTES {
+            return Err(RefusalDetail::cap_hit(
+                "cell_too_large",
+                Some(file_name.to_string()),
+                MAX_CELL_BYTES as u64,
+                next_len as u64,
+            ));
+        }
+        buf.push(ch);
+        Ok(())
+    };
 
     while let Some(c) = chars.next() {
         if in_quotes {
             if c == '"' {
                 if chars.peek() == Some(&'"') {
                     chars.next();
-                    if field.len() < MAX_CELL_BYTES {
-                        field.push('"');
-                    }
+                    push_char_checked(&mut field, '"')?;
                 } else {
                     in_quotes = false;
                 }
-            } else if field.len() < MAX_CELL_BYTES {
-                field.push(c);
+            } else {
+                push_char_checked(&mut field, c)?;
             }
             continue;
         }
 
-        match c {
-            '"' if field.is_empty() && !any_field_started => {
-                in_quotes = true;
-                any_field_started = true;
+        if c == '"' && field.is_empty() && !any_field_started {
+            in_quotes = true;
+            any_field_started = true;
+        } else if c == delimiter {
+            if row.len() + 1 >= caps.max_cols {
+                return Err(RefusalDetail::cap_hit(
+                    "too_many_columns",
+                    Some(file_name.to_string()),
+                    caps.max_cols as u64,
+                    (row.len() + 2) as u64,
+                ));
             }
-            ',' => {
-                if row.len() + 1 >= caps.max_cols {
+            let val = std::mem::take(&mut field);
+            charge_cell_mem(
+                &mut cell_mem_bytes,
+                std::mem::size_of::<String>().saturating_add(val.len()),
+                caps,
+                file_name,
+            )?;
+            row.push(val);
+            any_field_started = false;
+        } else if c == '\r' || c == '\n' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            let val = std::mem::take(&mut field);
+            charge_cell_mem(
+                &mut cell_mem_bytes,
+                std::mem::size_of::<String>().saturating_add(val.len()),
+                caps,
+                file_name,
+            )?;
+            row.push(val);
+            any_field_started = false;
+            if row.len() > caps.max_cols {
+                return Err(RefusalDetail::cap_hit(
+                    "too_many_columns",
+                    Some(file_name.to_string()),
+                    caps.max_cols as u64,
+                    row.len() as u64,
+                ));
+            }
+            let is_trailing_empty = row.len() == 1 && row[0].is_empty() && chars.peek().is_none();
+            if !is_trailing_empty {
+                if rows.len() >= caps.max_rows {
                     return Err(RefusalDetail::cap_hit(
-                        "too_many_columns",
+                        "too_many_rows",
                         Some(file_name.to_string()),
-                        caps.max_cols as u64,
-                        (row.len() + 2) as u64,
+                        caps.max_rows as u64,
+                        (rows.len() + 1) as u64,
                     ));
                 }
-                row.push(std::mem::take(&mut field));
-                any_field_started = false;
+                charge_cell_mem(&mut cell_mem_bytes, std::mem::size_of::<Vec<String>>(), caps, file_name)?;
+                rows.push(std::mem::take(&mut row));
+            } else {
+                row.clear();
             }
-            '\r' | '\n' => {
-                if c == '\r' && chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                row.push(std::mem::take(&mut field));
-                any_field_started = false;
-                if row.len() > caps.max_cols {
-                    return Err(RefusalDetail::cap_hit(
-                        "too_many_columns",
-                        Some(file_name.to_string()),
-                        caps.max_cols as u64,
-                        row.len() as u64,
-                    ));
-                }
-                let is_trailing_empty = row.len() == 1 && row[0].is_empty() && chars.peek().is_none();
-                if !is_trailing_empty {
-                    if rows.len() >= caps.max_rows {
-                        return Err(RefusalDetail::cap_hit(
-                            "too_many_rows",
-                            Some(file_name.to_string()),
-                            caps.max_rows as u64,
-                            (rows.len() + 1) as u64,
-                        ));
-                    }
-                    rows.push(std::mem::take(&mut row));
-                } else {
-                    row.clear();
-                }
-            }
-            other => {
-                any_field_started = true;
-                if field.len() < MAX_CELL_BYTES {
-                    field.push(other);
-                }
-            }
+        } else {
+            any_field_started = true;
+            push_char_checked(&mut field, c)?;
         }
     }
 
@@ -1379,6 +1736,12 @@ fn parse_csv_bytes(bytes: &[u8], file_name: &str, caps: ReaderCaps) -> Result<Ve
         return Err(RefusalDetail::simple("broken_csv", Some(file_name.to_string())));
     }
     if any_field_started || !row.is_empty() {
+        charge_cell_mem(
+            &mut cell_mem_bytes,
+            std::mem::size_of::<String>().saturating_add(field.len()),
+            caps,
+            file_name,
+        )?;
         row.push(field);
         if row.len() > caps.max_cols {
             return Err(RefusalDetail::cap_hit(
@@ -1429,7 +1792,11 @@ struct HeaderMatch {
     /// `(fee_kind, col_idx, raw_header_text)`
     fee_col_indices: Vec<(String, usize, String)>,
     missing_required: Vec<String>,
+    duplicate_headers: Vec<String>,
     matched_count: usize,
+    matched_required: usize,
+    total_required: usize,
+    has_order_id: bool,
     sheet_name_matched: bool,
 }
 
@@ -1444,41 +1811,67 @@ fn match_row_against_map(
     let mut col_indices: HashMap<String, usize> = HashMap::new();
     let mut fee_col_indices: Vec<(String, usize, String)> = Vec::new();
     let mut missing_required: Vec<String> = Vec::new();
+    let mut duplicate_headers: Vec<String> = Vec::new();
     let mut matched_count = 0usize;
+    let mut matched_required = 0usize;
+    let mut total_required = 0usize;
 
     for spec in &map.columns {
-        let mut found: Option<usize> = None;
-        'alias: for alias in &spec.headers {
+        if spec.required {
+            total_required += 1;
+        }
+        let mut matched_indices: Vec<usize> = Vec::new();
+        for alias in &spec.headers {
             let norm_alias = normalize_header(alias);
+            if norm_alias.is_empty() {
+                continue;
+            }
             for (idx, cell) in normalized_cols.iter().enumerate() {
-                if *cell == norm_alias && !cell.is_empty() {
-                    found = Some(idx);
-                    break 'alias;
+                if *cell == norm_alias && !matched_indices.contains(&idx) {
+                    matched_indices.push(idx);
                 }
             }
         }
-        if let Some(idx) = found {
-            col_indices.insert(spec.field.clone(), idx);
+        if let Some(&first_idx) = matched_indices.first() {
+            if matched_indices.len() > 1 {
+                duplicate_headers.push(header_row[first_idx].trim().to_string());
+            }
+            col_indices.insert(spec.field.clone(), first_idx);
             matched_count += 1;
+            if spec.required {
+                matched_required += 1;
+            }
         } else if spec.required {
             missing_required.push(spec.headers.first().cloned().unwrap_or_else(|| spec.field.clone()));
         }
     }
 
+    let mut claimed_fee_cols: HashSet<usize> = HashSet::new();
     for fee in &map.fee_columns {
-        let mut found: Option<usize> = None;
-        'alias: for alias in &fee.headers {
+        if fee.required {
+            total_required += 1;
+        }
+        let mut matched_indices: Vec<usize> = Vec::new();
+        for alias in &fee.headers {
             let norm_alias = normalize_header(alias);
+            if norm_alias.is_empty() {
+                continue;
+            }
             for (idx, cell) in normalized_cols.iter().enumerate() {
-                if *cell == norm_alias && !cell.is_empty() {
-                    found = Some(idx);
-                    break 'alias;
+                if *cell == norm_alias && !matched_indices.contains(&idx) && !claimed_fee_cols.contains(&idx) {
+                    matched_indices.push(idx);
                 }
             }
         }
-        if let Some(idx) = found {
-            fee_col_indices.push((fee.kind.clone(), idx, header_row[idx].trim().to_string()));
-            matched_count += 1;
+        if !matched_indices.is_empty() {
+            for idx in matched_indices {
+                claimed_fee_cols.insert(idx);
+                fee_col_indices.push((fee.kind.clone(), idx, header_row[idx].trim().to_string()));
+                matched_count += 1;
+            }
+            if fee.required {
+                matched_required += 1;
+            }
         } else if fee.required {
             missing_required.push(fee.headers.first().cloned().unwrap_or_else(|| fee.kind.clone()));
         }
@@ -1490,6 +1883,7 @@ fn match_row_against_map(
             map.sheet_names.iter().any(|cand| normalize_header(cand) == norm_sn)
         })
         .unwrap_or(false);
+    let has_order_id = col_indices.contains_key("orderId");
 
     HeaderMatch {
         map,
@@ -1498,7 +1892,11 @@ fn match_row_against_map(
         col_indices,
         fee_col_indices,
         missing_required,
+        duplicate_headers,
         matched_count,
+        matched_required,
+        total_required,
+        has_order_id,
         sheet_name_matched,
     }
 }
@@ -1540,7 +1938,12 @@ fn interpret_sheets(
                 let m = match_row_against_map(map, sheet_idx, sheet.name.as_deref(), row_idx, row);
                 if m.missing_required.is_empty() && m.matched_count > 0 {
                     full_matches.push(m);
-                } else if m.matched_count >= 2 {
+                } else if m.has_order_id
+                    && m.matched_required >= 2
+                    && m.matched_required * 2 >= m.total_required
+                {
+                    // Require orderId plus at least half of required headers so data rows containing
+                    // coincidental words like "SKU" and "status" are never misread as headers.
                     partial_matches.push(m);
                 }
             }
@@ -1548,17 +1951,17 @@ fn interpret_sheets(
     }
 
     if !full_matches.is_empty() {
-        // Rank full matches: matching expected_kind & expected_marketplace first, then named sheet,
-        // then most matched columns.
+        // Rank full matches by actual shape specificity first (named sheet, then matched column count),
+        // using expected_kind / expected_marketplace only to break ties.
         full_matches.sort_by(|a, b| {
             let a_exact = (a.map.file_kind == req.expected_kind)
                 && req.expected_marketplace.map_or(true, |em| a.map.marketplace == em);
             let b_exact = (b.map.file_kind == req.expected_kind)
                 && req.expected_marketplace.map_or(true, |em| b.map.marketplace == em);
-            b_exact
-                .cmp(&a_exact)
-                .then_with(|| b.sheet_name_matched.cmp(&a.sheet_name_matched))
+            b.sheet_name_matched
+                .cmp(&a.sheet_name_matched)
                 .then_with(|| b.matched_count.cmp(&a.matched_count))
+                .then_with(|| b_exact.cmp(&a_exact))
         });
 
         let best = &full_matches[0];
@@ -1581,11 +1984,20 @@ fn interpret_sheets(
                 return SellerReadOutcome::Refused { reason: detail };
             }
         }
+        if !best.duplicate_headers.is_empty() {
+            let mut detail = RefusalDetail::simple("duplicate_header", Some(file_name.to_string()));
+            detail.expected_kind = Some(req.expected_kind);
+            detail.detected_kind = Some(best.map.file_kind);
+            detail.detected_marketplace = Some(best.map.marketplace);
+            detail.detected_map_id = Some(best.map.id.clone());
+            detail.missing_headers = best.duplicate_headers.clone();
+            return SellerReadOutcome::Refused { reason: detail };
+        }
 
         return extract_matched_sheet(sheets, best, file_name, file_modified_at_ms);
     }
 
-    // No full match: if a partial match looks like a known shape with missing/renamed headers,
+    // No full match: if a partial match clearly looks like a known header row with missing/renamed headers,
     // refuse plainly naming the missing headers instead of guessing.
     if !partial_matches.is_empty() {
         partial_matches.sort_by(|a, b| {
@@ -1593,10 +2005,11 @@ fn interpret_sheets(
                 && req.expected_marketplace.map_or(true, |em| a.map.marketplace == em);
             let b_pref = (b.map.file_kind == req.expected_kind)
                 && req.expected_marketplace.map_or(true, |em| b.map.marketplace == em);
-            b_pref
-                .cmp(&a_pref)
-                .then_with(|| a.missing_required.len().cmp(&b.missing_required.len()))
+            a.missing_required
+                .len()
+                .cmp(&b.missing_required.len())
                 .then_with(|| b.matched_count.cmp(&a.matched_count))
+                .then_with(|| b_pref.cmp(&a_pref))
         });
         let best = &partial_matches[0];
         let header_row = &sheets[best.sheet_index].rows[best.header_row_index];
@@ -1610,25 +2023,25 @@ fn interpret_sheets(
         return SellerReadOutcome::Refused { reason: detail };
     }
 
-    let first_headers: Vec<String> = sheets
-        .first()
-        .and_then(|s| s.rows.iter().find(|r| r.iter().any(|c| !c.trim().is_empty())))
-        .map(|r| r.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect())
-        .unwrap_or_default();
+    // Never copy row 1 cells into `unmapped_headers` when unrecognized: headerless files may hold buyer PII on row 1.
     let mut detail = RefusalDetail::simple("unrecognized_file", Some(file_name.to_string()));
     detail.expected_kind = Some(req.expected_kind);
-    detail.unmapped_headers = first_headers;
     SellerReadOutcome::Refused { reason: detail }
 }
 
+fn abs_satang(v: i64) -> Result<i64, &'static str> {
+    v.checked_abs().ok_or("invalid_money_value")
+}
+
 /// Parse a baht decimal string into integer satang using exact integer arithmetic (zero floats).
-/// Accepts optional `฿` / `THB`, thousands commas, `+`/`-`, or accounting parentheses `(21.60)`.
-/// Allows IEEE-754 `<v>` noise within `1e-9` of a whole satang (e.g. `226.22999999999999` -> `22623`),
-/// and refuses genuine sub-satang values (`10.125`) or formulas (`=SUM(...)`).
-pub fn parse_baht_to_satang(raw: &str) -> Result<i64, &'static str> {
+/// Accepts optional `฿` / `THB`, thousands commas, `+`/`-`, accounting parentheses `(21.60)`,
+/// and exact scientific notation (such as Excel's `5.5511151231257827E-17`).
+/// Allows IEEE-754 `<v>` noise within `1e-8` of a whole satang (`>= 7` trailing zeros or nines),
+/// refuses genuine sub-satang values (`10.125`), formulas (`=SUM(...)`), and values outside JS safe integer range.
+fn parse_baht_to_satang_inner(raw: &str, allow_blank: bool) -> Result<i64, &'static str> {
     let mut s = raw.trim();
     if s.is_empty() || s == "-" || s == "—" {
-        return Ok(0);
+        return if allow_blank { Ok(0) } else { Err("invalid_money_value") };
     }
     if s.starts_with('=') {
         return Err("formula_value_refused");
@@ -1658,7 +2071,23 @@ pub fn parse_baht_to_satang(raw: &str) -> Result<i64, &'static str> {
         return Err("invalid_money_value");
     }
 
-    let mut parts = cleaned.split('.');
+    // Split optional exponent (`e`/`E`).
+    let (mantissa, exp10): (&str, i32) = if let Some(pos) = cleaned.find(['e', 'E']) {
+        let m = &cleaned[..pos];
+        let e_raw = &cleaned[pos + 1..];
+        if e_raw.is_empty() {
+            return Err("invalid_money_value");
+        }
+        let e_val: i32 = e_raw.parse().map_err(|_| "invalid_money_value")?;
+        if !(-308..=308).contains(&e_val) {
+            return Err("invalid_money_value");
+        }
+        (m, e_val)
+    } else {
+        (cleaned.as_str(), 0)
+    };
+
+    let mut parts = mantissa.split('.');
     let int_part = parts.next().unwrap_or("");
     let frac_part = parts.next();
     if parts.next().is_some() {
@@ -1671,49 +2100,131 @@ pub fn parse_baht_to_satang(raw: &str) -> Result<i64, &'static str> {
         return Err("invalid_money_value");
     }
 
-    let baht: i128 = if int_part.is_empty() {
-        0
+    // Build normalized digit string with decimal exponent shifted into satang units (+2).
+    let mut digits = String::with_capacity(int_part.len() + frac_part.map_or(0, str::len));
+    digits.push_str(int_part);
+    let frac_len = frac_part.map_or(0, str::len);
+    if let Some(f) = frac_part {
+        digits.push_str(f);
+    }
+    let trimmed = digits.trim_start_matches('0');
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    let frac_len_i32 = i32::try_from(frac_len).map_err(|_| "invalid_money_value")?;
+    // Value in satang = trimmed * 10^(exp10 + 2 - frac_len).
+    // Position of decimal point in `trimmed` (number of whole-satang digits from left):
+    let len_i32 = i32::try_from(trimmed.len()).map_err(|_| "invalid_money_value")?;
+    let whole_digits = len_i32
+        .checked_add(exp10)
+        .and_then(|v| v.checked_add(2))
+        .and_then(|v| v.checked_sub(frac_len_i32))
+        .ok_or("invalid_money_value")?;
+
+    let mut satang: i128 = if whole_digits <= 0 {
+        // Magnitude is `< 1` satang (`10^whole_digits * 0.trimmed`).
+        // Accept IEEE-754 subtraction dust near zero (`<= 1e-7` satang, e.g. `5.55E-17` baht -> whole_digits = -14).
+        let leading_zeros = (-whole_digits) as usize;
+        if leading_zeros >= 7 {
+            0
+        } else {
+            return Err("invalid_money_value");
+        }
     } else {
-        int_part.parse::<i128>().map_err(|_| "invalid_money_value")?
+        let wd = whole_digits as usize;
+        if wd > 20 {
+            return Err("invalid_money_value");
+        }
+        if wd >= trimmed.len() {
+            let mut val: i128 = trimmed.parse().map_err(|_| "invalid_money_value")?;
+            let zeros = wd - trimmed.len();
+            for _ in 0..zeros {
+                val = val.checked_mul(10).ok_or("invalid_money_value")?;
+            }
+            val
+        } else {
+            let mut val: i128 = trimmed[..wd].parse().map_err(|_| "invalid_money_value")?;
+            let tail = &trimmed[wd..];
+            // Accept exact zeros (`10.5000`) or IEEE-754 `<v>` noise (`>= 7` zeros or `>= 7` nines).
+            if tail.bytes().all(|c| c == b'0') {
+                // Exact satang.
+            } else if tail.len() >= 7 && tail[..7].bytes().all(|c| c == b'0') {
+                // Truncate IEEE-754 dust like `1000000.2200000001`.
+            } else if tail.len() >= 7 && tail[..7].bytes().all(|c| c == b'9') {
+                // Round up IEEE-754 dust like `226.22999999999999`.
+                val = val.checked_add(1).ok_or("invalid_money_value")?;
+            } else {
+                return Err("invalid_money_value");
+            }
+            val
+        }
     };
 
-    let mut satang: i128 = baht.checked_mul(100).ok_or("invalid_money_value")?;
-
-    if let Some(frac) = frac_part {
-        if !frac.is_empty() {
-            let b = frac.as_bytes();
-            let d1 = (b[0] - b'0') as i128;
-            let d2 = if b.len() >= 2 { (b[1] - b'0') as i128 } else { 0 };
-            satang = satang
-                .checked_add(d1 * 10 + d2)
-                .ok_or("invalid_money_value")?;
-
-            if b.len() > 2 {
-                let tail = &frac[2..];
-                // Accept exact zeros (e.g. `10.5000`) or IEEE-754 `<v>` noise (>= 8 zeros or >= 8 nines).
-                if tail.bytes().all(|c| c == b'0') {
-                    // Exact satang.
-                } else if tail.len() >= 8 && tail[..8].bytes().all(|c| c == b'0') {
-                    // Truncate floating-point dust like `.600000000000001`.
-                } else if tail.len() >= 8 && tail[..8].bytes().all(|c| c == b'9') {
-                    // Round up floating-point dust like `.22999999999999`.
-                    satang = satang.checked_add(1).ok_or("invalid_money_value")?;
-                } else {
-                    return Err("invalid_money_value");
-                }
-            }
-        }
+    if satang > MAX_SAFE_SATANG {
+        return Err("invalid_money_value");
     }
-
-    if negative {
+    if negative && satang != 0 {
         satang = -satang;
     }
     i64::try_from(satang).map_err(|_| "invalid_money_value")
 }
 
-/// Convert civil date `(year, month 1..=12, day 1..=31)` to days since 1970-01-01 (Howard Hinnant).
+pub fn parse_baht_to_satang(raw: &str) -> Result<i64, &'static str> {
+    parse_baht_to_satang_inner(raw, true)
+}
+
+fn parse_required_baht_to_satang(raw: &str) -> Result<i64, &'static str> {
+    parse_baht_to_satang_inner(raw, false)
+}
+
+/// Parse an exact positive integer quantity (allowing Excel whole-number decimals like `"1.0"` or `"2.00"`).
+fn parse_quantity_exact(raw: &str) -> Result<i64, &'static str> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("invalid_quantity");
+    }
+    if s.starts_with('=') {
+        return Err("formula_value_refused");
+    }
+    let cleaned: String = s.chars().filter(|&c| c != ',').collect();
+    let mut parts = cleaned.split('.');
+    let int_part = parts.next().unwrap_or("");
+    let frac_part = parts.next();
+    if parts.next().is_some() || int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("invalid_quantity");
+    }
+    if let Some(frac) = frac_part {
+        if frac.is_empty() || !frac.bytes().all(|b| b == b'0') {
+            return Err("invalid_quantity");
+        }
+    }
+    let parsed: i64 = int_part.parse().map_err(|_| "invalid_quantity")?;
+    if parsed <= 0 || parsed > 1_000_000 {
+        return Err("invalid_quantity");
+    }
+    Ok(parsed)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: u32) -> Option<u32> {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
+        4 | 6 | 9 | 11 => Some(30),
+        2 => Some(if is_leap_year(year) { 29 } else { 28 }),
+        _ => None,
+    }
+}
+
+/// Convert civil date `(year, month 1..=12, day)` to days since 1970-01-01 (Howard Hinnant), validating exact month lengths.
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1970..=2200).contains(&year) {
+        return None;
+    }
+    let max_day = days_in_month(year, month)?;
+    if day == 0 || day > max_day {
         return None;
     }
     let y = year - if month <= 2 { 1 } else { 0 };
@@ -1726,59 +2237,110 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
-/// Parse a timestamp cell (ISO-8601, `YYYY-MM-DD[ HH:MM[:SS]]`, `DD/MM/YYYY[ HH:MM]`, or Excel serial)
+/// Normalize Thai Unicode digits (`๐`..=`๙`) into ASCII digits (`0`..=`9`).
+fn normalize_thai_digits(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '๐'..='๙' => char::from_u32(('0' as u32) + ((c as u32) - ('๐' as u32))).unwrap_or(c),
+            other => other,
+        })
+        .collect()
+}
+
+fn parse_thai_month(token: &str) -> Option<u32> {
+    match token.trim() {
+        "ม.ค." | "ม.ค" | "มกราคม" => Some(1),
+        "ก.พ." | "ก.พ" | "กุมภาพันธ์" => Some(2),
+        "มี.ค." | "มี.ค" | "มีนาคม" => Some(3),
+        "เม.ย." | "เม.ย" | "เมษายน" => Some(4),
+        "พ.ค." | "พ.ค" | "พฤษภาคม" => Some(5),
+        "มิ.ย." | "มิ.ย" | "มิถุนายน" => Some(6),
+        "ก.ค." | "ก.ค" | "กรกฎาคม" => Some(7),
+        "ส.ค." | "ส.ค" | "สิงหาคม" => Some(8),
+        "ก.ย." | "ก.ย" | "กันยายน" => Some(9),
+        "ต.ค." | "ต.ค" | "ตุลาคม" => Some(10),
+        "พ.ย." | "พ.ย" | "พฤศจิกายน" => Some(11),
+        "ธ.ค." | "ธ.ค" | "ธันวาคม" => Some(12),
+        _ => None,
+    }
+}
+
+/// Parse a timestamp cell (ISO-8601, `YYYY-MM-DD[ HH:MM[:SS]]`, `DD/MM/YYYY[ HH:MM]`,
+/// Thai Buddhist Era `2400..=2700`, Thai digits/months like `27 ธ.ค. 2569`, or Excel serial)
 /// into UTC epoch milliseconds, defaulting timezone-less values to Asia/Bangkok (`UTC+07:00`).
 pub fn parse_timestamp_ms(raw: &str) -> Option<i64> {
-    let s = raw.trim();
+    let normalized = normalize_thai_digits(raw.trim());
+    let s = normalized.trim();
     if s.is_empty() || s == "-" {
         return None;
     }
     // Excel serial date (days since 1899-12-30, e.g. 46017 or 46017.5).
     if s.bytes().all(|b| b.is_ascii_digit() || b == b'.') && s.len() <= 16 {
         if let Ok(serial) = s.parse::<f64>() {
-            if serial >= 25_569.0 && serial <= 80_000.0 {
+            if serial.is_finite() && (25_569.0..=80_000.0).contains(&serial) {
                 let bangkok_offset_ms: i64 = 7 * 3600 * 1000;
                 let days_since_epoch = serial - 25_569.0;
                 let ms = (days_since_epoch * 86_400_000.0).round() as i64;
-                return Some(ms - bangkok_offset_ms);
+                return ms.checked_sub(bangkok_offset_ms);
             }
         }
     }
 
-    // Split date and optional time.
-    let (date_part, time_part) = if let Some(idx) = s.find(['T', ' ']) {
-        (&s[..idx], Some(s[idx + 1..].trim()))
-    } else {
-        (s, None)
-    };
+    // Check Thai month form: `DD <Thai month> YYYY[ HH:MM[:SS][ AM|PM]]` (e.g. `27 ธ.ค. 2569 14:30:00`).
+    let tokens: Vec<&str> = s.split_whitespace().collect();
+    let (mut year, month, day, time_part): (i64, u32, u32, Option<String>) =
+        if tokens.len() >= 3 && parse_thai_month(tokens[1]).is_some() {
+            let d = tokens[0].parse::<u32>().ok()?;
+            let m = parse_thai_month(tokens[1])?;
+            let y = tokens[2].parse::<i64>().ok()?;
+            let tp = if tokens.len() >= 4 {
+                Some(tokens[3..].join(" "))
+            } else {
+                None
+            };
+            (y, m, d, tp)
+        } else {
+            // Split date and optional time.
+            let (date_part, tp) = if let Some(idx) = s.find(['T', ' ']) {
+                (&s[..idx], Some(s[idx + 1..].trim().to_string()))
+            } else {
+                (s, None)
+            };
 
-    let (year, month, day) = if date_part.contains('-') {
-        let p: Vec<&str> = date_part.split('-').collect();
-        if p.len() != 3 {
-            return None;
-        }
-        if p[0].len() == 4 {
-            (p[0].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[2].parse::<u32>().ok()?)
-        } else if p[2].len() == 4 {
-            (p[2].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[0].parse::<u32>().ok()?)
-        } else {
-            return None;
-        }
-    } else if date_part.contains('/') {
-        let p: Vec<&str> = date_part.split('/').collect();
-        if p.len() != 3 {
-            return None;
-        }
-        if p[0].len() == 4 {
-            (p[0].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[2].parse::<u32>().ok()?)
-        } else if p[2].len() == 4 {
-            (p[2].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[0].parse::<u32>().ok()?)
-        } else {
-            return None;
-        }
-    } else {
-        return None;
-    };
+            let (y, m, d) = if date_part.contains('-') {
+                let p: Vec<&str> = date_part.split('-').collect();
+                if p.len() != 3 {
+                    return None;
+                }
+                if p[0].len() == 4 {
+                    (p[0].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[2].parse::<u32>().ok()?)
+                } else if p[2].len() == 4 {
+                    (p[2].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[0].parse::<u32>().ok()?)
+                } else {
+                    return None;
+                }
+            } else if date_part.contains('/') {
+                let p: Vec<&str> = date_part.split('/').collect();
+                if p.len() != 3 {
+                    return None;
+                }
+                if p[0].len() == 4 {
+                    (p[0].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[2].parse::<u32>().ok()?)
+                } else if p[2].len() == 4 {
+                    (p[2].parse::<i64>().ok()?, p[1].parse::<u32>().ok()?, p[0].parse::<u32>().ok()?)
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            };
+            (y, m, d, tp)
+        };
+
+    // Convert Thai Buddhist Era years (พ.ศ., e.g. 2569 -> 2026) before calendar/leap-year checks.
+    if (2400..=2700).contains(&year) {
+        year -= 543;
+    }
 
     let days = days_from_civil(year, month, day)?;
     let mut hour: i64 = 0;
@@ -1787,8 +2349,19 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<i64> {
     // Default to Asia/Bangkok (+07:00 = +420 min) when no explicit offset is written.
     let mut tz_offset_min: i64 = 7 * 60;
 
-    if let Some(tp) = time_part {
-        let mut core = tp;
+    if let Some(tp_owned) = time_part {
+        let mut core = tp_owned.trim();
+        let mut am_pm: Option<bool> = None; // Some(true) = PM, Some(false) = AM
+        if core.len() >= 2 {
+            let tail2 = &core[core.len() - 2..];
+            if tail2.eq_ignore_ascii_case("AM") {
+                am_pm = Some(false);
+                core = core[..core.len() - 2].trim_end();
+            } else if tail2.eq_ignore_ascii_case("PM") {
+                am_pm = Some(true);
+                core = core[..core.len() - 2].trim_end();
+            }
+        }
         if let Some(stripped) = core.strip_suffix('Z').or_else(|| core.strip_suffix('z')) {
             tz_offset_min = 0;
             core = stripped;
@@ -1797,12 +2370,16 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<i64> {
                 let sign: i64 = if &core[sign_pos..sign_pos + 1] == "+" { 1 } else { -1 };
                 let off = &core[sign_pos + 1..];
                 let op: Vec<&str> = off.split(':').collect();
-                if op.len() == 2 {
-                    let oh = op[0].parse::<i64>().ok()?;
-                    let om = op[1].parse::<i64>().ok()?;
-                    tz_offset_min = sign * (oh * 60 + om);
-                    core = &core[..sign_pos];
+                if op.len() != 2 {
+                    return None;
                 }
+                let oh = op[0].parse::<i64>().ok()?;
+                let om = op[1].parse::<i64>().ok()?;
+                if !(0..=14).contains(&oh) || !(0..=59).contains(&om) || (oh == 14 && om > 0) {
+                    return None;
+                }
+                tz_offset_min = sign.checked_mul(oh.checked_mul(60)?.checked_add(om)?)?;
+                core = &core[..sign_pos];
             }
         }
         let core_no_ms = core.split('.').next().unwrap_or(core);
@@ -1813,14 +2390,53 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<i64> {
             if tparts.len() >= 3 {
                 sec = tparts[2].parse::<i64>().ok()?;
             }
+            if let Some(is_pm) = am_pm {
+                if !(1..=12).contains(&hour) {
+                    return None;
+                }
+                hour = match (hour, is_pm) {
+                    (12, false) => 0,
+                    (12, true) => 12,
+                    (h, true) => h + 12,
+                    (h, false) => h,
+                };
+            }
+        } else if !core_no_ms.is_empty() {
+            return None;
         }
     }
 
     if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=59).contains(&sec) {
         return None;
     }
-    let total_secs = days * 86_400 + hour * 3_600 + min * 60 + sec - tz_offset_min * 60;
-    Some(total_secs * 1_000)
+    let total_secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour.checked_mul(3_600)?)?
+        .checked_add(min.checked_mul(60)?)?
+        .checked_add(sec)?
+        .checked_sub(tz_offset_min.checked_mul(60)?)?;
+    total_secs.checked_mul(1_000)
+}
+
+fn is_summary_order_id(raw: &str) -> bool {
+    matches!(
+        normalize_header(raw).as_str(),
+        "total" | "subtotal" | "grand total" | "summary" | "รวม" | "ยอดรวม" | "รวมทั้งหมด"
+    )
+}
+
+fn row_has_any_mapped_value(row: &[String], matched: &HeaderMatch) -> bool {
+    for &idx in matched.col_indices.values() {
+        if row.get(idx).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+            return true;
+        }
+    }
+    for (_, idx, _) in &matched.fee_col_indices {
+        if row.get(*idx).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+            return true;
+        }
+    }
+    false
 }
 
 fn cell_at<'a>(row: &'a [String], col_indices: &HashMap<String, usize>, field: &str) -> &'a str {
@@ -1864,6 +2480,15 @@ fn extract_matched_sheet(
             for row in data_rows {
                 let order_id = cell_at(row, &matched.col_indices, "orderId");
                 if order_id.is_empty() {
+                    if row_has_any_mapped_value(row, matched) {
+                        return SellerReadOutcome::Refused {
+                            reason: RefusalDetail::simple("missing_order_id", Some(file_name.to_string())),
+                        };
+                    }
+                    continue;
+                }
+                let paid_at_raw = cell_at(row, &matched.col_indices, "paidAt");
+                if is_summary_order_id(order_id) && paid_at_raw.is_empty() {
                     continue;
                 }
                 row_count += 1;
@@ -1895,6 +2520,17 @@ fn extract_matched_sheet(
             for row in data_rows {
                 let order_id = cell_at(row, &matched.col_indices, "orderId");
                 if order_id.is_empty() {
+                    if row_has_any_mapped_value(row, matched) {
+                        return SellerReadOutcome::Refused {
+                            reason: RefusalDetail::simple("missing_order_id", Some(file_name.to_string())),
+                        };
+                    }
+                    continue;
+                }
+                if is_summary_order_id(order_id)
+                    && cell_at(row, &matched.col_indices, "sku").is_empty()
+                    && cell_at(row, &matched.col_indices, "trackingNumber").is_empty()
+                {
                     continue;
                 }
                 row_count += 1;
@@ -1907,8 +2543,14 @@ fn extract_matched_sheet(
                     }
                 }
             }
+            if matched.map.marketplace == Marketplace::Shopee {
+                allocate_shopee_order_vouchers(&mut order_lines);
+            }
         }
     }
+
+    let mut present_columns: Vec<String> = matched.col_indices.keys().cloned().collect();
+    present_columns.sort();
 
     SellerReadOutcome::Ok {
         file_name: file_name.to_string(),
@@ -1922,6 +2564,7 @@ fn extract_matched_sheet(
         sheet_name: sheet.name.clone(),
         other_sheets,
         row_count,
+        present_columns,
         unmapped_headers,
         has_explicit_payout_total,
         paid_orders,
@@ -1929,18 +2572,24 @@ fn extract_matched_sheet(
     }
 }
 
-fn push_fee_from_signed(fees: &mut Vec<ParsedFeeLine>, kind: &str, label: String, signed: i64) {
+fn push_fee_from_signed(
+    fees: &mut Vec<ParsedFeeLine>,
+    kind: &str,
+    label: String,
+    signed: i64,
+) -> Result<(), &'static str> {
     if signed == 0 {
-        return;
+        return Ok(());
     }
     // Negative values in marketplace income exports are deductions (`credit: false`);
     // positive values in fee columns are fee credits/refunds (`credit: true`).
     fees.push(ParsedFeeLine {
         kind: kind.to_string(),
         label,
-        satang: signed.abs(),
+        satang: abs_satang(signed)?,
         credit: signed > 0,
     });
+    Ok(())
 }
 
 fn extract_one_row_income(
@@ -1951,22 +2600,21 @@ fn extract_one_row_income(
     let order_id = cell_at(row, &matched.col_indices, "orderId").to_string();
     let paid_at = parse_timestamp_ms(cell_at(row, &matched.col_indices, "paidAt"));
 
-    let gross_raw = if matched.col_indices.contains_key("gross") {
-        parse_baht_to_satang(cell_at(row, &matched.col_indices, "gross"))?
+    let gross_cell = cell_at(row, &matched.col_indices, "gross");
+    let (gross_raw, used_net_total_revenue) = if !gross_cell.is_empty() {
+        (parse_required_baht_to_satang(gross_cell)?, false)
     } else if matched.col_indices.contains_key("totalRevenue") {
-        parse_baht_to_satang(cell_at(row, &matched.col_indices, "totalRevenue"))?
-    } else {
-        0
-    };
-    if gross_raw < 0 {
+        (
+            parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "totalRevenue"))?,
+            true,
+        )
+    } else if matched.col_indices.contains_key("gross") {
         return Err("invalid_money_value");
-    }
-    let seller_disc_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?;
-    let seller_voucher_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerVoucher"))?;
-    let refund_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "refund"))?;
-    let platform_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "platformSupport"))?;
-    let buyer_ship_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "buyerShipping"))?;
-    let paid_out_satang = parse_baht_to_satang(cell_at(row, &matched.col_indices, "paidOut"))?;
+    } else {
+        (0, false)
+    };
+
+    let paid_out_satang = parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "paidOut"))?;
 
     let mut fees: Vec<ParsedFeeLine> = Vec::new();
     let label_for = |field: &str, fallback: &str| -> String {
@@ -1979,53 +2627,115 @@ fn extract_one_row_income(
             .unwrap_or_else(|| fallback.to_string())
     };
 
-    // Coins cashback column (Shopee) enters as a service fee under the file's own header label.
-    if let Some(&coins_idx) = matched.col_indices.get("coins") {
-        let coins_raw = parse_baht_to_satang(row.get(coins_idx).map(String::as_str).unwrap_or(""))?;
-        push_fee_from_signed(&mut fees, "service", label_for("coins", "Coins"), coins_raw);
+    let (gross_satang, mut refund_satang) = if gross_raw >= 0 {
+        (gross_raw, 0)
+    } else {
+        (0, abs_satang(gross_raw)?)
+    };
+
+    let mut seller_discount_satang: i64 = 0;
+    let mut platform_support_satang: i64 = 0;
+
+    if !used_net_total_revenue {
+        let seller_disc_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?;
+        let seller_voucher_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerVoucher"))?;
+        let refund_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "refund"))?;
+        let platform_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "platformSupport"))?;
+
+        if seller_disc_raw <= 0 {
+            seller_discount_satang = seller_discount_satang
+                .checked_add(abs_satang(seller_disc_raw)?)
+                .ok_or("invalid_money_value")?;
+        } else {
+            push_fee_from_signed(
+                &mut fees,
+                "adjustment",
+                label_for("sellerDiscount", "Seller discount"),
+                seller_disc_raw,
+            )?;
+        }
+
+        if seller_voucher_raw <= 0 {
+            seller_discount_satang = seller_discount_satang
+                .checked_add(abs_satang(seller_voucher_raw)?)
+                .ok_or("invalid_money_value")?;
+        } else {
+            push_fee_from_signed(
+                &mut fees,
+                "adjustment",
+                label_for("sellerVoucher", "Seller voucher"),
+                seller_voucher_raw,
+            )?;
+        }
+
+        if refund_raw <= 0 {
+            refund_satang = refund_satang
+                .checked_add(abs_satang(refund_raw)?)
+                .ok_or("invalid_money_value")?;
+        } else {
+            push_fee_from_signed(
+                &mut fees,
+                "adjustment",
+                label_for("refund", "Refund"),
+                refund_raw,
+            )?;
+        }
+
+        if platform_raw >= 0 {
+            platform_support_satang = platform_raw;
+        } else {
+            push_fee_from_signed(
+                &mut fees,
+                "adjustment",
+                label_for("platformSupport", "Platform support"),
+                platform_raw,
+            )?;
+        }
     }
 
-    let platform_support_satang = if platform_raw >= 0 {
-        platform_raw
-    } else {
-        push_fee_from_signed(&mut fees, "adjustment", label_for("platformSupport", "Platform support"), platform_raw);
-        0
-    };
+    let buyer_ship_raw = parse_baht_to_satang(cell_at(row, &matched.col_indices, "buyerShipping"))?;
     let buyer_shipping_satang = if buyer_ship_raw >= 0 {
         buyer_ship_raw
     } else {
-        push_fee_from_signed(&mut fees, "shipping", label_for("buyerShipping", "Buyer shipping"), buyer_ship_raw);
+        push_fee_from_signed(
+            &mut fees,
+            "shipping",
+            label_for("buyerShipping", "Buyer shipping"),
+            buyer_ship_raw,
+        )?;
         0
     };
 
+    // Coins cashback column (Shopee) enters as a service fee under the file's own header label.
+    if let Some(&coins_idx) = matched.col_indices.get("coins") {
+        let coins_raw = parse_baht_to_satang(row.get(coins_idx).map(String::as_str).unwrap_or(""))?;
+        push_fee_from_signed(&mut fees, "service", label_for("coins", "Coins"), coins_raw)?;
+    }
+
     for (kind, idx, label) in &matched.fee_col_indices {
         let val = parse_baht_to_satang(row.get(*idx).map(String::as_str).unwrap_or(""))?;
-        push_fee_from_signed(&mut fees, kind, label.clone(), val);
+        push_fee_from_signed(&mut fees, kind, label.clone(), val)?;
     }
 
     // For TikTok minimal files where only `Total fees` (and no granular fee breakdown columns) exist,
     // carry `Total fees` as a single `other` fee line under the file's own header name.
     if matched.fee_col_indices.is_empty() && matched.col_indices.contains_key("totalFees") {
         let total_fees = parse_baht_to_satang(cell_at(row, &matched.col_indices, "totalFees"))?;
-        push_fee_from_signed(&mut fees, "other", label_for("totalFees", "Total fees"), total_fees);
+        push_fee_from_signed(&mut fees, "other", label_for("totalFees", "Total fees"), total_fees)?;
     }
-
-    let seller_discount_satang = seller_disc_raw
-        .abs()
-        .checked_add(seller_voucher_raw.abs())
-        .ok_or("invalid_money_value")?;
 
     Ok(ParsedPaidOrder {
         marketplace: matched.map.marketplace,
         order_id,
         paid_at,
-        gross_satang: gross_raw,
+        gross_satang,
         seller_discount_satang,
-        refund_satang: refund_raw.abs(),
+        refund_satang,
         platform_support_satang,
         buyer_shipping_satang,
         fees,
         paid_out_satang,
+        has_explicit_payout_total: Some(true),
     })
 }
 
@@ -2057,24 +2767,30 @@ fn extract_fee_rows_income(
     let mut by_order: HashMap<String, Acc> = HashMap::new();
     let mut row_count = 0usize;
     let has_paid_out_col = matched.col_indices.contains_key("paidOut");
-    let mut all_have_explicit_total = has_paid_out_col;
 
     for row in data_rows {
         let order_id = cell_at(row, &matched.col_indices, "orderId");
         if order_id.is_empty() {
+            if row_has_any_mapped_value(row, matched) {
+                return Err("missing_order_id");
+            }
+            continue;
+        }
+        let paid_at_raw = cell_at(row, &matched.col_indices, "paidAt");
+        if is_summary_order_id(order_id) && paid_at_raw.is_empty() {
             continue;
         }
         row_count += 1;
         let fee_name = cell_at(row, &matched.col_indices, "feeName");
-        let amount = parse_baht_to_satang(cell_at(row, &matched.col_indices, "amount"))?;
-        let paid_at = parse_timestamp_ms(cell_at(row, &matched.col_indices, "paidAt"));
+        let amount = parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "amount"))?;
+        let paid_at = parse_timestamp_ms(paid_at_raw);
 
         let explicit_po = if has_paid_out_col {
             let raw_po = cell_at(row, &matched.col_indices, "paidOut");
             if raw_po.is_empty() {
                 None
             } else {
-                Some(parse_baht_to_satang(raw_po)?)
+                Some(parse_required_baht_to_satang(raw_po)?)
             }
         } else {
             None
@@ -2096,11 +2812,20 @@ fn extract_fee_rows_income(
             }
         });
 
-        if acc.paid_at.is_none() && paid_at.is_some() {
-            acc.paid_at = paid_at;
+        if let Some(ts) = paid_at {
+            acc.paid_at = Some(match acc.paid_at {
+                Some(prev) => prev.max(ts),
+                None => ts,
+            });
         }
         if let Some(po) = explicit_po {
-            acc.explicit_paid_out = Some(po);
+            if let Some(prev_po) = acc.explicit_paid_out {
+                if prev_po != po {
+                    return Err("conflicting_payout_total");
+                }
+            } else {
+                acc.explicit_paid_out = Some(po);
+            }
         }
         acc.ledger_sum = acc.ledger_sum.checked_add(amount).ok_or("invalid_money_value")?;
 
@@ -2110,24 +2835,24 @@ fn extract_fee_rows_income(
                 if amount >= 0 {
                     acc.gross = acc.gross.checked_add(amount).ok_or("invalid_money_value")?;
                 } else {
-                    acc.refund = acc.refund.checked_add(amount.abs()).ok_or("invalid_money_value")?;
+                    acc.refund = acc.refund.checked_add(abs_satang(amount)?).ok_or("invalid_money_value")?;
                 }
             }
             Some("seller_discount") => {
                 if amount <= 0 {
                     acc.seller_discount = acc
                         .seller_discount
-                        .checked_add(amount.abs())
+                        .checked_add(abs_satang(amount)?)
                         .ok_or("invalid_money_value")?;
                 } else {
-                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount);
+                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount)?;
                 }
             }
             Some("refund") => {
                 if amount <= 0 {
-                    acc.refund = acc.refund.checked_add(amount.abs()).ok_or("invalid_money_value")?;
+                    acc.refund = acc.refund.checked_add(abs_satang(amount)?).ok_or("invalid_money_value")?;
                 } else {
-                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount);
+                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount)?;
                 }
             }
             Some("platform_support") => {
@@ -2137,7 +2862,7 @@ fn extract_fee_rows_income(
                         .checked_add(amount)
                         .ok_or("invalid_money_value")?;
                 } else {
-                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount);
+                    push_fee_from_signed(&mut acc.fees, "adjustment", fee_name.to_string(), amount)?;
                 }
             }
             Some("buyer_shipping") => {
@@ -2147,15 +2872,15 @@ fn extract_fee_rows_income(
                         .checked_add(amount)
                         .ok_or("invalid_money_value")?;
                 } else {
-                    push_fee_from_signed(&mut acc.fees, "shipping", fee_name.to_string(), amount);
+                    push_fee_from_signed(&mut acc.fees, "shipping", fee_name.to_string(), amount)?;
                 }
             }
             Some(known_kind) => {
-                push_fee_from_signed(&mut acc.fees, known_kind, fee_name.to_string(), amount);
+                push_fee_from_signed(&mut acc.fees, known_kind, fee_name.to_string(), amount)?;
             }
             None => {
                 // Unknown fee name: keep under `other` with the file's exact label, never dropped.
-                push_fee_from_signed(&mut acc.fees, "other", fee_name.to_string(), amount);
+                push_fee_from_signed(&mut acc.fees, "other", fee_name.to_string(), amount)?;
             }
         }
     }
@@ -2163,12 +2888,10 @@ fn extract_fee_rows_income(
     let mut orders = Vec::with_capacity(order_ids.len());
     for id in order_ids {
         if let Some(acc) = by_order.remove(&id) {
-            let paid_out_satang = match acc.explicit_paid_out {
-                Some(po) => po,
-                None => {
-                    all_have_explicit_total = false;
-                    acc.ledger_sum
-                }
+            let (paid_out_satang, has_explicit) = match acc.explicit_paid_out {
+                Some(po) => (po, true),
+                None if has_paid_out_col => return Err("invalid_money_value"),
+                None => (acc.ledger_sum, false),
             };
             orders.push(ParsedPaidOrder {
                 marketplace: matched.map.marketplace,
@@ -2181,40 +2904,111 @@ fn extract_fee_rows_income(
                 buyer_shipping_satang: acc.buyer_shipping,
                 fees: acc.fees,
                 paid_out_satang,
+                has_explicit_payout_total: Some(has_explicit),
             });
         }
     }
-    Ok((orders, row_count, all_have_explicit_total))
+    Ok((orders, row_count, has_paid_out_col))
+}
+
+/// Share an order-level Shopee `Seller Voucher` repeated on every SKU row of a multi-SKU order
+/// proportionally by line `gross_satang` (largest-remainder exact satang split, clamped to each line's gross).
+fn allocate_shopee_order_vouchers(lines: &mut [ParsedOrderLine]) {
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, line) in lines.iter().enumerate() {
+        groups.entry(line.order_id.clone()).or_default().push(idx);
+    }
+    for indices in groups.values() {
+        if indices.len() <= 1 {
+            continue;
+        }
+        let first_voucher = lines[indices[0]].seller_discount_satang;
+        if first_voucher <= 0 {
+            continue;
+        }
+        let all_identical = indices.iter().all(|&i| lines[i].seller_discount_satang == first_voucher);
+        if !all_identical {
+            continue;
+        }
+        let total_gross: i128 = indices.iter().map(|&i| lines[i].gross_satang as i128).sum();
+        if total_gross <= 0 {
+            for &i in indices {
+                lines[i].seller_discount_satang = 0;
+            }
+            continue;
+        }
+        let order_voucher = (first_voucher as i128).min(total_gross);
+        let mut floors: Vec<(usize, i128, i128)> = Vec::with_capacity(indices.len());
+        let mut allocated: i128 = 0;
+        for &i in indices {
+            let num = order_voucher * (lines[i].gross_satang as i128);
+            let q = num / total_gross;
+            let r = num % total_gross;
+            allocated += q;
+            floors.push((i, q, r));
+        }
+        let mut rem = (order_voucher - allocated) as usize;
+        // Deterministic largest-remainder order (highest remainder, then original row order).
+        floors.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        for entry in &mut floors {
+            if rem == 0 {
+                break;
+            }
+            if entry.1 < lines[entry.0].gross_satang as i128 {
+                entry.1 += 1;
+                rem -= 1;
+            }
+        }
+        for (i, share, _) in floors {
+            lines[i].seller_discount_satang = share as i64;
+        }
+    }
 }
 
 fn extract_order_line(row: &[String], matched: &HeaderMatch) -> Result<ParsedOrderLine, &'static str> {
     let order_id = cell_at(row, &matched.col_indices, "orderId").to_string();
-    let qty_raw = cell_at(row, &matched.col_indices, "quantity");
-    let quantity: i64 = if qty_raw.is_empty() {
-        1
+    let quantity: i64 = if matched.col_indices.contains_key("quantity") {
+        parse_quantity_exact(cell_at(row, &matched.col_indices, "quantity"))?
     } else {
-        let parsed: i64 = qty_raw.parse().map_err(|_| "invalid_quantity")?;
-        if parsed <= 0 {
-            return Err("invalid_quantity");
-        }
-        parsed
+        1
+    };
+
+    let platform_discount_satang = if matched.col_indices.contains_key("platformDiscount") {
+        Some(abs_satang(parse_baht_to_satang(cell_at(
+            row,
+            &matched.col_indices,
+            "platformDiscount",
+        ))?)?)
+    } else {
+        None
+    };
+    let buyer_shipping_satang = if matched.col_indices.contains_key("buyerShipping") {
+        Some(abs_satang(parse_baht_to_satang(cell_at(
+            row,
+            &matched.col_indices,
+            "buyerShipping",
+        ))?)?)
+    } else {
+        None
     };
 
     let (gross_satang, seller_discount_satang) = match matched.map.marketplace {
         Marketplace::Shopee => {
-            let unit_price = parse_baht_to_satang(cell_at(row, &matched.col_indices, "price"))?.abs();
+            let unit_price =
+                abs_satang(parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "price"))?)?;
             let line_gross = unit_price.checked_mul(quantity).ok_or("invalid_money_value")?;
             let seller_voucher =
-                parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerVoucher"))?.abs();
+                abs_satang(parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerVoucher"))?)?;
             (line_gross, seller_voucher)
         }
         Marketplace::Lazada => {
-            let paid_price = parse_baht_to_satang(cell_at(row, &matched.col_indices, "paidPrice"))?.abs();
+            let paid_price =
+                abs_satang(parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "paidPrice"))?)?;
             let unit_price_str = cell_at(row, &matched.col_indices, "unitPrice");
             let seller_disc =
-                parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?.abs();
+                abs_satang(parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?)?;
             if !unit_price_str.is_empty() {
-                let unit_price = parse_baht_to_satang(unit_price_str)?.abs();
+                let unit_price = abs_satang(parse_required_baht_to_satang(unit_price_str)?)?;
                 let gross = unit_price.checked_mul(quantity).ok_or("invalid_money_value")?;
                 (gross, seller_disc)
             } else {
@@ -2223,9 +3017,10 @@ fn extract_order_line(row: &[String], matched: &HeaderMatch) -> Result<ParsedOrd
             }
         }
         Marketplace::Tiktok => {
-            let gross = parse_baht_to_satang(cell_at(row, &matched.col_indices, "gross"))?.abs();
+            let gross =
+                abs_satang(parse_required_baht_to_satang(cell_at(row, &matched.col_indices, "gross"))?)?;
             let seller_disc =
-                parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?.abs();
+                abs_satang(parse_baht_to_satang(cell_at(row, &matched.col_indices, "sellerDiscount"))?)?;
             (gross, seller_disc)
         }
     };
@@ -2243,6 +3038,8 @@ fn extract_order_line(row: &[String], matched: &HeaderMatch) -> Result<ParsedOrd
         quantity,
         gross_satang,
         seller_discount_satang,
+        platform_discount_satang,
+        buyer_shipping_satang,
         order_status: opt_text(row, &matched.col_indices, "orderStatus"),
         ship_by_at: parse_timestamp_ms(cell_at(row, &matched.col_indices, "shipByDate")),
         shipped_at: parse_timestamp_ms(cell_at(row, &matched.col_indices, "shippedDate")),
@@ -2417,6 +3214,7 @@ mod tests {
                 assert_eq!(paid_orders[0].gross_satang, 29_000);
                 assert_eq!(paid_orders[0].seller_discount_satang, 2_000);
                 assert_eq!(paid_orders[0].paid_out_satang, 22_623);
+                assert_eq!(paid_orders[0].paid_at, Some(1_797_751_800_000));
                 assert_eq!(paid_orders[0].fees.len(), 3);
             }
             other => panic!("expected Ok, got {other:?}"),
@@ -2432,15 +3230,19 @@ mod tests {
         .unwrap();
         let res = read_picked_path(&shopee_ord, &owner_req(SellerFileKind::Orders), ReaderCaps::default());
         match res {
-            SellerReadOutcome::Ok { map_id, checked, order_lines, .. } => {
+            SellerReadOutcome::Ok { map_id, checked, present_columns, order_lines, .. } => {
                 assert_eq!(map_id, "shopee-orders-v1");
                 assert!(!checked);
+                assert!(present_columns.contains(&"shipByDate".to_string()));
+                assert!(!present_columns.contains(&"deliveredDate".to_string()));
                 assert_eq!(order_lines.len(), 1);
                 assert_eq!(order_lines[0].sku, "SKU-MUG-01");
                 assert_eq!(order_lines[0].gross_satang, 29_000);
                 assert_eq!(order_lines[0].seller_discount_satang, 2_000);
+                assert_eq!(order_lines[0].order_status.as_deref(), Some("To Ship"));
                 assert_eq!(order_lines[0].carrier.as_deref(), Some("Flash Express"));
                 assert_eq!(order_lines[0].tracking_number.as_deref(), Some("TH12345678"));
+                assert_eq!(order_lines[0].ship_by_at, parse_timestamp_ms("2026-12-28 18:00:00"));
             }
             other => panic!("expected Ok, got {other:?}"),
         }
@@ -2874,5 +3676,598 @@ mod tests {
         let guard = body.find("crate::main_window_only(webview.label())?;").unwrap();
         let work = body.find("spawn_blocking").unwrap();
         assert!(guard < work);
+    }
+
+    #[test]
+    fn rejects_orderless_money_rows_skips_summary_footers_and_keeps_multiple_fee_columns() {
+        let dir = scratch_dir("accounting-edges");
+
+        // 1. Orderless account-level Lazada deduction must refuse (`missing_order_id`), never drop silently.
+        let laz_orderless = dir.join("laz-orderless.csv");
+        std::fs::write(
+            &laz_orderless,
+            "Order No.,Freename,Amount,Transaction Date\r\n\
+             LZD-2001,Item Price Credit,290.00,2026-12-20\r\n\
+             ,Sponsored Solutions,-100.00,2026-12-20\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&laz_orderless, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "missing_order_id"
+        ));
+
+        // 2. Summary footer row ("Total" / "รวม" with blank paidAt) must be skipped, not double-counted.
+        let shopee_total = dir.join("shopee-total-footer.csv");
+        std::fs::write(
+            &shopee_total,
+            "Order ID,Payout Completed Date,Original Price,Seller Discount,Refund Amount,Shopee Discount,Seller Voucher,Seller Coin Cashback,Buyer Paid Shipping Fee,Actual Shipping Fee,Commission Fee,Service Fee,Total Released Amount\r\n\
+             SHP-1,2026-12-20 14:30:00,290.00,-20.00,0,0,0,0,0,0,-21.60,-13.50,234.90\r\n\
+             Total,,290.00,-20.00,0,0,0,0,0,0,-21.60,-13.50,234.90\r\n\
+             รวม,,290.00,-20.00,0,0,0,0,0,0,-21.60,-13.50,234.90\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&shopee_total, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { paid_orders, row_count, .. } => {
+                assert_eq!(row_count, 1);
+                assert_eq!(paid_orders.len(), 1);
+                assert_eq!(paid_orders[0].order_id, "SHP-1");
+            }
+            other => panic!("expected Ok with 1 order, got {other:?}"),
+        }
+
+        // 3. Multiple fee columns matching aliases of the same FeeColumnSpec are ALL collected.
+        let tt_multi_fee = dir.join("tiktok-multi-fee.csv");
+        std::fs::write(
+            &tt_multi_fee,
+            "Order/adjustment ID,Order settled time,Total revenue,Total fees,Customer shipping fee,Total settlement amount,Service fee,Shipping fee program service fee,Withholding tax,VAT,ภาษีมูลค่าเพิ่ม\r\n\
+             TT-9,2026-12-20 10:00:00,270.00,-33.50,0.00,236.50,-10.00,-12.00,-5.00,-3.50,-3.00\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&tt_multi_fee, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { paid_orders, .. } => {
+                assert_eq!(paid_orders.len(), 1);
+                assert_eq!(paid_orders[0].fees.len(), 5);
+                let fee_sum: i64 = paid_orders[0].fees.iter().map(|f| f.satang).sum();
+                assert_eq!(fee_sum, 3_350);
+            }
+            other => panic!("expected Ok with 5 fees, got {other:?}"),
+        }
+
+        // 4. Duplicate scalar headers refuse with `duplicate_header`.
+        let dup_hdr = dir.join("dup-header.csv");
+        std::fs::write(
+            &dup_hdr,
+            "orderNumber,Order Number,paidPrice,status\r\nLZD-1,LZD-2,270.00,shipped\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&dup_hdr, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "duplicate_header"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ranks_shopee_income_with_quantity_as_wrong_file_kind_and_fixes_sign_reversals_and_tiktok_net_revenue() {
+        let dir = scratch_dir("ranking-and-signs");
+
+        // 1. Shopee Income with an extra Quantity column picked as Orders must refuse as `wrong_file_kind`.
+        let shopee_inc_qty = dir.join("shopee-income-with-qty.xlsx");
+        std::fs::write(
+            &shopee_inc_qty,
+            build_xlsx(
+                &[(
+                    "โอนเงินแล้ว",
+                    vec![
+                        vec![
+                            "Order ID", "Quantity", "Original Price", "Seller Discount", "Refund Amount",
+                            "Shopee Discount", "Seller Voucher", "Seller Coin Cashback",
+                            "Buyer Paid Shipping Fee", "Actual Shipping Fee", "Commission Fee",
+                            "Service Fee", "Total Released Amount",
+                        ],
+                        vec![
+                            "SHP-1", "3", "290.00", "-20.00", "0.00", "0.00", "0.00", "0.00",
+                            "0.00", "0.00", "-21.60", "-13.50", "234.90",
+                        ],
+                    ],
+                )],
+                &[],
+            ),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&shopee_inc_qty, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason }
+                if reason.code == "wrong_file_kind" && reason.detected_kind == Some(SellerFileKind::Income)
+        ));
+
+        // 2. Positive voucher & refund reversals emit adjustment credits instead of doubling deductions.
+        let reversal = dir.join("shopee-reversal.csv");
+        std::fs::write(
+            &reversal,
+            "Order ID,Original Price,Seller Discount,Refund Amount,Shopee Discount,Seller Voucher,Seller Coin Cashback,Buyer Paid Shipping Fee,Actual Shipping Fee,Commission Fee,Service Fee,Total Released Amount\r\n\
+             SHP-REV,290.00,-20.00,100.00,0,20.00,0,0,0,0,0,390.00\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&reversal, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { paid_orders, .. } => {
+                let o = &paid_orders[0];
+                assert_eq!(o.seller_discount_satang, 2_000);
+                assert_eq!(o.refund_satang, 0);
+                let credits: i64 = o.fees.iter().filter(|f| f.credit).map(|f| f.satang).sum();
+                assert_eq!(credits, 12_000);
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // 3. TikTok negative Total revenue clawback row succeeds (moves into refund_satang) and
+        //    falling back to net Total revenue never double-deducts Seller discounts.
+        let tt_net = dir.join("tiktok-net-and-clawback.csv");
+        std::fs::write(
+            &tt_net,
+            "Order/adjustment ID,Order settled time,Total revenue,Total fees,Customer shipping fee,Total settlement amount,Seller discounts\r\n\
+             TT-NET,2026-12-20 10:00:00,270.00,-43.77,25.00,251.23,-20.00\r\n\
+             TT-CLAW,2026-12-21 10:00:00,-270.00,0.00,0.00,-270.00,0.00\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&tt_net, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { paid_orders, .. } => {
+                assert_eq!(paid_orders.len(), 2);
+                assert_eq!(paid_orders[0].gross_satang, 27_000);
+                assert_eq!(paid_orders[0].seller_discount_satang, 0);
+                assert_eq!(paid_orders[1].gross_satang, 0);
+                assert_eq!(paid_orders[1].refund_satang, 27_000);
+                assert_eq!(paid_orders[1].paid_out_satang, -27_000);
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // 4. Lazada Thai refund row maps to `refund` (not `other` fee), conflicting Order Payout refuses, missing Order Payout refuses.
+        let laz_thai_refund = dir.join("laz-thai-refund.csv");
+        std::fs::write(
+            &laz_thai_refund,
+            "Order No.,Freename,Amount,Transaction Date\r\n\
+             LZD-TH-1,ค่าสินค้า,290.00,20/12/2569\r\n\
+             LZD-TH-1,คืนเงินค่าสินค้า,-290.00,20/12/2569\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&laz_thai_refund, &owner_req(SellerFileKind::Income), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { paid_orders, has_explicit_payout_total, .. } => {
+                assert!(!has_explicit_payout_total);
+                assert_eq!(paid_orders[0].gross_satang, 29_000);
+                assert_eq!(paid_orders[0].refund_satang, 29_000);
+                assert!(paid_orders[0].fees.is_empty());
+                assert_eq!(paid_orders[0].has_explicit_payout_total, Some(false));
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        let laz_conflict = dir.join("laz-conflict.csv");
+        std::fs::write(
+            &laz_conflict,
+            "Order No.,Freename,Amount,Order Payout,Transaction Date\r\n\
+             LZD-1,Item Price Credit,290.00,250.00,2026-12-20\r\n\
+             LZD-1,Commission,-40.00,240.00,2026-12-21\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&laz_conflict, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "conflicting_payout_total"
+        ));
+
+        let laz_missing_po = dir.join("laz-missing-po.csv");
+        std::fs::write(
+            &laz_missing_po,
+            "Order No.,Freename,Amount,Order Payout,Transaction Date\r\n\
+             LZD-1,Item Price Credit,290.00,,2026-12-20\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&laz_missing_po, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "invalid_money_value"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allocates_shopee_multi_sku_voucher_validates_order_columns_and_refuses_blank_required_values() {
+        let dir = scratch_dir("order-lines-validation");
+
+        // 1. Multi-SKU Shopee order with repeated order-level Seller Voucher shares it proportionally without exceeding line gross.
+        let multi_sku = dir.join("shopee-multi-sku.csv");
+        std::fs::write(
+            &multi_sku,
+            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee,SKU Reference No.,Product Name\r\n\
+             SHP-M1,1.0,15.00,5.00,20.00,25.00,SKU-A,Small Spoon\r\n\
+             SHP-M1,1,200.00,5.00,20.00,25.00,SKU-B,Ceramic Pot\r\n",
+        )
+        .unwrap();
+        match read_picked_path(&multi_sku, &owner_req(SellerFileKind::Orders), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { order_lines, .. } => {
+                assert_eq!(order_lines.len(), 2);
+                assert_eq!(order_lines[0].quantity, 1);
+                assert_eq!(order_lines[0].platform_discount_satang, Some(500));
+                assert_eq!(order_lines[0].buyer_shipping_satang, Some(2_500));
+                assert!(order_lines[0].seller_discount_satang <= order_lines[0].gross_satang);
+                assert!(order_lines[1].seller_discount_satang <= order_lines[1].gross_satang);
+                assert_eq!(
+                    order_lines[0].seller_discount_satang + order_lines[1].seller_discount_satang,
+                    2_000
+                );
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // 2. Formula or garbage in required Shopee Discount / Buyer Paid Shipping Fee must be refused.
+        let bad_disc = dir.join("shopee-bad-disc.csv");
+        std::fs::write(
+            &bad_disc,
+            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee\r\n\
+             SHP-1,1,290.00,=SUM(A1:A2),0.00,0.00\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&bad_disc, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "formula_value_refused"
+        ));
+
+        let bad_ship = dir.join("shopee-bad-ship.csv");
+        std::fs::write(
+            &bad_ship,
+            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee\r\n\
+             SHP-1,1,290.00,0.00,0.00,GARBAGE\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&bad_ship, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "invalid_money_value"
+        ));
+
+        // 3. Blank Quantity on required Quantity column refuses instead of guessing 1.
+        let blank_qty = dir.join("shopee-blank-qty.csv");
+        std::fs::write(
+            &blank_qty,
+            "Order ID,Quantity,Original Price,Shopee Discount,Seller Voucher,Buyer Paid Shipping Fee\r\n\
+             SHP-1,,290.00,0.00,0.00,0.00\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&blank_qty, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "invalid_quantity"
+        ));
+
+        // 4. Blank Total Released Amount refuses instead of becoming 0.
+        let blank_payout = dir.join("shopee-blank-payout.csv");
+        std::fs::write(
+            &blank_payout,
+            "Order ID,Original Price,Seller Discount,Refund Amount,Shopee Discount,Seller Voucher,Seller Coin Cashback,Buyer Paid Shipping Fee,Actual Shipping Fee,Commission Fee,Service Fee,Total Released Amount\r\n\
+             SHP-1,290.00,0,0,0,0,0,0,0,0,0,\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&blank_payout, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "invalid_money_value"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_buyer_pii_leaks_on_refusals_and_xlsx_shared_strings_work_with_canary_isolation() {
+        let dir = scratch_dir("pii-refusal-and-shared-strings");
+
+        // 1. Headerless CSV (`unrecognized_file`) and data row with coincidental "SKU"+"status" must leak ZERO buyer PII.
+        for (name, body) in [
+            (
+                "headerless.csv",
+                "SHP-99,CANARY-SOMCHAI-BUYER,089-555-0199,99/9 Canary Soi Bangkok 10110,1100800123456,CANARY-LEAVE-AT-GATE\r\n",
+            ),
+            (
+                "coincidental.csv",
+                "ORD-1,SKU,status,CANARY-SOMCHAI-BUYER,089-555-0199,99/9 Canary Soi Bangkok 10110,1100800123456,CANARY-LEAVE-AT-GATE\r\n",
+            ),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            let res = read_picked_path(&p, &owner_req(SellerFileKind::Orders), ReaderCaps::default());
+            let dump = serde_json::to_string(&res).unwrap();
+            assert!(matches!(res, SellerReadOutcome::Refused { ref reason } if reason.code == "unrecognized_file"));
+            for secret in [
+                "CANARY-SOMCHAI-BUYER",
+                "089-555-0199",
+                "99/9 Canary Soi",
+                "1100800123456",
+                "CANARY-LEAVE-AT-GATE",
+            ] {
+                assert!(!dump.contains(secret), "{name} leaked `{secret}` in {dump}");
+            }
+        }
+
+        // 2. Real `.xlsx` using `xl/sharedStrings.xml` (<c t="s"> with rich text <r><t>, ignored <rPh>, and buyer PII).
+        let ss_xlsx = dir.join("shared-strings.xlsx");
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("[Content_Types].xml", opts).unwrap();
+            zip.write_all(br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#).unwrap();
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(br#"<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+            zip.start_file("xl/sharedStrings.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <si><t>orderNumber</t></si>
+                  <si><t>paidPrice</t></si>
+                  <si><t>status</t></si>
+                  <si><t>Buyer Name</t></si>
+                  <si><r><t>LZD-</t></r><r><t>SS-1</t></r><rPh sb="0" eb="1"><t>IGNORED</t></rPh></si>
+                  <si><t>shipped</t></si>
+                  <si><t>CANARY-XLSX-BUYER-0895550199</t></si>
+                </sst>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+                  <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>
+                  <row r="2"><c r="A2" t="s"><v>4</v></c><c r="B2"><v>270.00</v></c><c r="C2" t="s"><v>5</v></c><c r="D2" t="s"><v>6</v></c></row>
+                </sheetData></worksheet>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        std::fs::write(&ss_xlsx, cursor.into_inner()).unwrap();
+        let res = read_picked_path(&ss_xlsx, &owner_req(SellerFileKind::Orders), ReaderCaps::default());
+        let dump = serde_json::to_string(&res).unwrap();
+        assert!(!dump.contains("CANARY-XLSX-BUYER"));
+        assert!(!dump.contains("IGNORED"));
+        match res {
+            SellerReadOutcome::Ok { order_lines, unmapped_headers, .. } => {
+                assert_eq!(order_lines.len(), 1);
+                assert_eq!(order_lines[0].order_id, "LZD-SS-1");
+                assert_eq!(order_lines[0].gross_satang, 27_000);
+                assert_eq!(unmapped_headers, vec!["Buyer Name"]);
+            }
+            other => panic!("expected Ok from sharedStrings xlsx, got {other:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prevents_hostile_panics_memory_bombs_attribute_entities_spoofed_zip_bombs_and_encrypted_zip() {
+        let dir = scratch_dir("hardening");
+
+        // 1. Money bounds, scientific notation, 7-zero IEEE dust, and no i64::MIN.abs() panic.
+        assert_eq!(parse_baht_to_satang("-92233720368547758.08"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("90071992547409.93"), Err("invalid_money_value"));
+        assert_eq!(parse_baht_to_satang("5.5511151231257827E-17"), Ok(0));
+        assert_eq!(parse_baht_to_satang("1000000.2200000001"), Ok(100_000_022));
+        assert_eq!(parse_baht_to_satang("1.25E+2"), Ok(12_500));
+        assert_eq!(parse_baht_to_satang("1.25E-3"), Err("invalid_money_value"));
+
+        // 2. Timestamp parsing: Buddhist Era (-543), leap year, invalid calendar date, and huge tz offset (no panic).
+        let expected_2026_dec_20_1430_bkk = parse_timestamp_ms("2026-12-20 14:30:00").unwrap();
+        assert_eq!(expected_2026_dec_20_1430_bkk, 1_797_751_800_000);
+        assert_eq!(parse_timestamp_ms("2569-12-20 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("20/12/2569 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("20 ธ.ค. 2569 14:30:00"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("๒๐/๑๒/๒๕๖๙ ๑๔:๓๐:๐๐"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("20/12/2569 02:30 PM"), Some(expected_2026_dec_20_1430_bkk));
+        assert_eq!(parse_timestamp_ms("29/02/2567"), parse_timestamp_ms("2024-02-29"));
+        assert_eq!(parse_timestamp_ms("2026-02-31"), None);
+        assert_eq!(parse_timestamp_ms("2026-12-20 10:00:00+900000000000000000:00"), None);
+        assert_eq!(parse_timestamp_ms("2026-12-20 10:00:00+100000000000:00"), None);
+
+        // 3. Uncached `<f>` without `<v>` and Excel error cell `t="e"` are refused.
+        let uncached_f = br#"<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1"><f>999+1</f></c></row></sheetData></worksheet>"#;
+        assert_eq!(
+            parse_worksheet_xml(uncached_f, &[], "f.xlsx", ReaderCaps::default()).unwrap_err().code,
+            "formula_value_refused"
+        );
+        let err_cell = br#"<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="e"><f>1/0</f><v>#DIV/0!</v></c></row></sheetData></worksheet>"#;
+        assert_eq!(
+            parse_worksheet_xml(err_cell, &[], "e.xlsx", ReaderCaps::default()).unwrap_err().code,
+            "formula_value_refused"
+        );
+
+        // 4. Cell exceeding MAX_CELL_BYTES refuses (`cell_too_large`) instead of truncating leading spaces to 0.
+        let padded = format!("orderNumber,paidPrice,status\r\nLZD-1,{}290.00,ok\r\n", " ".repeat(MAX_CELL_BYTES));
+        let padded_csv = dir.join("padded.csv");
+        std::fs::write(&padded_csv, padded).unwrap();
+        assert!(matches!(
+            read_picked_path(&padded_csv, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "cell_too_large"
+        ));
+
+        // 5. Custom entity in attribute (`s="&xxe;"`) and in `[Content_Types].xml` refused.
+        let attr_xxe = br#"<?xml version="1.0"?><worksheet><sheetData><row r="1" s="&xxe;"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
+        assert_eq!(
+            parse_worksheet_xml(attr_xxe, &[], "attr.xlsx", ReaderCaps::default()).unwrap_err().code,
+            "xml_entity_refused"
+        );
+        let ct_xxe = br#"<?xml version="1.0"?><Types><Default Extension="&xxe;" ContentType="application/xml"/></Types>"#;
+        assert_eq!(validate_xml_entities_only(ct_xxe, "ct.xlsx").unwrap_err().code, "xml_entity_refused");
+
+        // 6. External Target URL without TargetMode="External", plus `xl/connections.xml` refused.
+        let implicit_ext = br#"<Relationships><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://evil.invalid/leak"/></Relationships>"#;
+        assert_eq!(parse_rels_xml(implicit_ext, "ext2.xlsx").unwrap_err().code, "external_link_refused");
+        let conn_xlsx = dir.join("connections.xlsx");
+        std::fs::write(
+            &conn_xlsx,
+            build_xlsx(&[("S1", vec![vec!["A"]])], &[("xl/connections.xml", b"<connections/>")]),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&conn_xlsx, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "external_link_refused"
+        ));
+
+        // 7. Duplicate `<sheet>` referencing same target refuses (`broken_archive`), and shared-string clone bomb hits memory cap.
+        let dup_sheet_xlsx = dir.join("dup-sheet.xlsx");
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="S2" sheetId="2" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(br#"<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#).unwrap();
+            zip.finish().unwrap();
+        }
+        std::fs::write(&dup_sheet_xlsx, cursor.into_inner()).unwrap();
+        assert!(matches!(
+            read_picked_path(&dup_sheet_xlsx, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "broken_archive"
+        ));
+
+        let ss_bomb_xml = br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="s"><v>0</v></c></row></sheetData></worksheet>"#;
+        let big_shared = vec!["X".repeat(200)];
+        let tight_mem = ReaderCaps { max_unpacked_bytes: 400, ..ReaderCaps::default() };
+        assert_eq!(
+            parse_worksheet_xml(ss_bomb_xml, &big_shared, "bomb.xlsx", tight_mem).unwrap_err().code,
+            "unpacked_too_large"
+        );
+
+        // 8. Forged ZIP header (declared uncompressed size of sheet1.xml patched to 0) still hits `read_zip_entry_capped`.
+        let mut raw_zip = build_xlsx(&[("S1", vec![vec!["A".repeat(4000).as_str()]])], &[]);
+        // Patch ONLY `sheet1.xml`'s local header (offset 22..26) and central directory (offset 24..28) uncompressed_size to 0,
+        // so the central-directory sum stays under 2000 bytes while streaming decompression of `sheet1.xml` trips the cap.
+        let mut i = 0;
+        while i + 30 <= raw_zip.len() {
+            if &raw_zip[i..i + 4] == b"PK\x03\x04" {
+                let nlen = u16::from_le_bytes([raw_zip[i + 26], raw_zip[i + 27]]) as usize;
+                if i + 30 + nlen <= raw_zip.len() && &raw_zip[i + 30..i + 30 + nlen] == b"xl/worksheets/sheet1.xml" {
+                    raw_zip[i + 22..i + 26].copy_from_slice(&0u32.to_le_bytes());
+                }
+                i += 30;
+            } else if i + 46 <= raw_zip.len() && &raw_zip[i..i + 4] == b"PK\x01\x02" {
+                let nlen = u16::from_le_bytes([raw_zip[i + 28], raw_zip[i + 29]]) as usize;
+                if i + 46 + nlen <= raw_zip.len() && &raw_zip[i + 46..i + 46 + nlen] == b"xl/worksheets/sheet1.xml" {
+                    raw_zip[i + 24..i + 28].copy_from_slice(&0u32.to_le_bytes());
+                }
+                i += 46;
+            } else {
+                i += 1;
+            }
+        }
+        let forged_bomb = dir.join("forged-bomb.xlsx");
+        std::fs::write(&forged_bomb, &raw_zip).unwrap();
+        let tight_stream = ReaderCaps { max_unpacked_bytes: 2000, ..ReaderCaps::default() };
+        assert!(matches!(
+            read_picked_path(&forged_bomb, &owner_req(SellerFileKind::Income), tight_stream),
+            SellerReadOutcome::Refused { reason } if reason.code == "unpacked_too_large"
+        ));
+
+        // 9. Encrypted ZIP entry (bit 0 of general purpose bit flag set in local & central headers) -> `password_protected`.
+        let mut enc_zip = build_xlsx(&[("S1", vec![vec!["A"]])], &[]);
+        let mut j = 0;
+        while j + 30 <= enc_zip.len() {
+            if &enc_zip[j..j + 4] == b"PK\x03\x04" {
+                enc_zip[j + 6] |= 0x01;
+                j += 30;
+            } else if j + 46 <= enc_zip.len() && &enc_zip[j..j + 4] == b"PK\x01\x02" {
+                enc_zip[j + 8] |= 0x01;
+                j += 46;
+            } else {
+                j += 1;
+            }
+        }
+        let enc_zip_path = dir.join("enc-zip.xlsx");
+        std::fs::write(&enc_zip_path, &enc_zip).unwrap();
+        assert!(matches!(
+            read_picked_path(&enc_zip_path, &owner_req(SellerFileKind::Income), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason } if reason.code == "password_protected"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decodes_legacy_thai_csv_encodings_semicolon_csv_and_enforces_dialog_single_flight() {
+        let dir = scratch_dir("encodings-and-dialog");
+
+        // 1. Windows-874 / TIS-620 Thai Shopee Orders CSV with exact Thai headers.
+        let thai_csv = "หมายเลขคำสั่งซื้อ,จำนวน,ราคาสินค้า,ส่วนลดจาก Shopee,โค้ดส่วนลดจากผู้ขาย,ค่าจัดส่งที่ชำระโดยผู้ซื้อ,เวลาที่คำสั่งซื้อเสร็จสมบูรณ์\r\n\
+                        SHP-TH-1,1,290.00,0.00,20.00,0.00,20/12/2569 14:30:00\r\n";
+        let mut win874 = Vec::with_capacity(thai_csv.len());
+        for ch in thai_csv.chars() {
+            if (ch as u32) < 0x80 {
+                win874.push(ch as u8);
+            } else {
+                let pos = WIN874_HIGH
+                    .iter()
+                    .position(|&cp| cp == ch as u16)
+                    .expect("thai char in win874");
+                win874.push((0x80 + pos) as u8);
+            }
+        }
+        let win874_path = dir.join("shopee-win874.csv");
+        std::fs::write(&win874_path, &win874).unwrap();
+        match read_picked_path(&win874_path, &owner_req(SellerFileKind::Orders), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { order_lines, .. } => {
+                assert_eq!(order_lines.len(), 1);
+                assert_eq!(order_lines[0].order_id, "SHP-TH-1");
+                assert_eq!(order_lines[0].delivered_at, parse_timestamp_ms("2026-12-20 14:30:00"));
+            }
+            other => panic!("expected Ok from Windows-874 Thai CSV, got {other:?}"),
+        }
+
+        // Thai "ส่วนลดจากผู้ขาย" must NOT match Seller Voucher on Shopee Orders (missing Seller Voucher).
+        let wrong_thai = dir.join("shopee-wrong-thai-voucher.csv");
+        std::fs::write(
+            &wrong_thai,
+            "หมายเลขคำสั่งซื้อ,จำนวน,ราคาสินค้า,ส่วนลดจาก Shopee,ส่วนลดจากผู้ขาย,ค่าจัดส่งที่ชำระโดยผู้ซื้อ\r\n\
+             SHP-1,1,290.00,0,20,0\r\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_picked_path(&wrong_thai, &owner_req(SellerFileKind::Orders), ReaderCaps::default()),
+            SellerReadOutcome::Refused { reason }
+                if reason.code == "missing_required_headers" && reason.missing_headers == vec!["Seller Voucher"]
+        ));
+
+        // 2. UTF-16LE BOM CSV + semicolon-delimited Lazada CSV.
+        let semi_text = "orderNumber;paidPrice;status\r\nLZD-SEMI-1;270.00;shipped\r\n";
+        let mut utf16le = vec![0xFF, 0xFE];
+        for unit in semi_text.encode_utf16() {
+            utf16le.extend_from_slice(&unit.to_le_bytes());
+        }
+        let utf16_path = dir.join("lazada-utf16-semi.csv");
+        std::fs::write(&utf16_path, &utf16le).unwrap();
+        match read_picked_path(&utf16_path, &owner_req(SellerFileKind::Orders), ReaderCaps::default()) {
+            SellerReadOutcome::Ok { order_lines, .. } => {
+                assert_eq!(order_lines.len(), 1);
+                assert_eq!(order_lines[0].order_id, "LZD-SEMI-1");
+                assert_eq!(order_lines[0].gross_satang, 27_000);
+            }
+            other => panic!("expected Ok from UTF-16LE semicolon CSV, got {other:?}"),
+        }
+
+        // 3. Dialog single-flight guard blocks concurrent pickers and PickDialogOutcome::NotAFile refuses cleanly.
+        {
+            let _first = DialogFlightGuard::acquire().unwrap();
+            assert_eq!(DialogFlightGuard::acquire().err(), Some("dialog_already_open"));
+        }
+        assert!(DialogFlightGuard::acquire().is_ok());
+
+        let not_a_file = read_seller_file_with_dialog(
+            owner_req(SellerFileKind::Income),
+            ReaderCaps::default(),
+            || PickDialogOutcome::NotAFile,
+        )
+        .unwrap();
+        assert!(matches!(
+            not_a_file,
+            SellerReadOutcome::Refused { reason } if reason.code == "not_a_file"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

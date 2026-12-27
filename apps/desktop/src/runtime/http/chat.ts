@@ -41,7 +41,7 @@
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
 import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
-import { isMarketplaceSpreadsheetFile } from "../../sellerPayout/chatRoute";
+import { isMarketplaceCsvContent, isMarketplaceSpreadsheetFile } from "../../sellerPayout/chatRoute";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
@@ -467,6 +467,7 @@ export class BuddyChat {
     if (p.kind !== "file" || NOT_TEXT_NAME.test(raw.trim())) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
     const text = data !== null ? textOf(data) : null;
     if (text === null || !name) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
+    if (isMarketplaceCsvContent(name, text)) throw new OpError("not_text", t("payout.chatRedirect"));
     if (!text.trim()) throw new OpError("invalid_file", t("rt.chat.fileEmpty", { name }));
     if (characters(text) > MAX_FILE_CHARS) throw new OpError("file_too_long", t("rt.chat.fileTooLong", { max: MAX_FILE_CHARS }));
     if (this.held.size >= MAX_HELD_FILES) throw new OpError("files_full", t("rt.chat.oneFile"));
