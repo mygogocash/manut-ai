@@ -1074,6 +1074,8 @@ pub fn list_cases_in(
             });
             continue;
         }
+        // Sweep any leftover `.ev.*.tmp` crash leftovers inside the case folder (never touching active copies).
+        crate::dispute_evidence::sweep_stale_temp_files(&dir);
         let case_file = dir.join("case.json");
         match read_case_file(&case_file) {
             Ok(c) if c.id == name => cases.push(c),

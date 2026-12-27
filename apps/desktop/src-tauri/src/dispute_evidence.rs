@@ -22,10 +22,12 @@ use crate::disputes::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Per-file size ceiling (100 MiB, generous for phone unboxing clips while bounding disk/IO).
@@ -363,8 +365,44 @@ fn pick_next_stored_name(
     Err("too_many_files")
 }
 
+fn active_tmp_files() -> &'static Mutex<HashSet<PathBuf>> {
+    static ACTIVE: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct ActiveTempGuard {
+    path: PathBuf,
+}
+
+impl ActiveTempGuard {
+    fn register(path: PathBuf) -> Self {
+        active_tmp_files()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.clone());
+        Self { path }
+    }
+}
+
+impl Drop for ActiveTempGuard {
+    fn drop(&mut self) {
+        active_tmp_files()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.path);
+    }
+}
+
+fn is_active_temp_file(path: &Path) -> bool {
+    active_tmp_files()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(path)
+}
+
 /// Remove any leftover hidden `.ev.*.tmp` temporary files from an earlier crashed or interrupted copy.
-fn sweep_stale_temp_files(case_dir: &Path) {
+/// Skips any temp file currently being streamed by an active `pick_evidence_with` call in this process.
+pub(crate) fn sweep_stale_temp_files(case_dir: &Path) {
     let Ok(entries) = fs::read_dir(case_dir) else {
         return;
     };
@@ -373,6 +411,9 @@ fn sweep_stale_temp_files(case_dir: &Path) {
         let Some(s) = name.to_str() else { continue };
         if s.starts_with(".ev.") && s.ends_with(".tmp") {
             let p = entry.path();
+            if is_active_temp_file(&p) {
+                continue;
+            }
             if let Ok(meta) = fs::symlink_metadata(&p) {
                 if !meta.file_type().is_symlink() && meta.is_file() {
                     let _ = fs::remove_file(&p);
@@ -562,7 +603,7 @@ fn read_ebml_vint(bytes: &[u8], pos: usize, keep_marker: bool) -> Option<(u64, u
     let mut val = if keep_marker {
         first as u64
     } else {
-        (first & (0xFFu8 >> width)) as u64
+        (first & ((0xFFu16 >> width) as u8)) as u64
     };
     for i in 1..width {
         val = (val << 8) | (bytes[pos + i] as u64);
@@ -785,6 +826,7 @@ where
     check_chain_no_links(home, &req.workspace, &[&case_dir])?;
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = case_dir.join(format!(".ev.{}.{seq}.tmp", std::process::id()));
+    let _tmp_guard = ActiveTempGuard::register(tmp.clone());
     if fs::symlink_metadata(&tmp).is_ok() {
         let _ = fs::remove_file(&tmp);
     }
@@ -926,14 +968,19 @@ where
     Ok(PickEvidenceResult::Added { case, file: ev })
 }
 
-/// Remove one attached evidence file from `<case_dir>` and update `case.json` atomically.
-/// Validates target first, persists `case.json` first, then unlinks the file so a failure never leaves `case.json`
-/// referencing a missing file.
-pub fn remove_evidence_in(
+/// Core testable implementation of `remove_evidence_in`.
+/// Attempts to remove the target file on disk BEFORE dropping it from `case.json`, and checks that the file is
+/// genuinely gone. If removal fails or the file remains on disk, keeps the entry listed in `case.json` and returns
+/// `Err("io_failed")` so the UI never reports removal while the file is still present.
+pub fn remove_evidence_with<F>(
     home: &Path,
     gate: &WorkspaceRoleGate,
     req: RemoveEvidenceRequest,
-) -> Result<DisputeCase, &'static str> {
+    mut remove_file_fn: F,
+) -> Result<DisputeCase, &'static str>
+where
+    F: FnMut(&Path) -> std::io::Result<()>,
+{
     gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
     validate_evidence_id(&req.file_id)?;
@@ -959,35 +1006,62 @@ pub fn remove_evidence_in(
     let Some(pos) = case.evidence.iter().position(|e| e.id == req.file_id) else {
         return Err("not_found");
     };
-    let removed = case.evidence.remove(pos);
-    validate_stored_name(&removed.stored_name)?;
-    let target = case_dir.join(&removed.stored_name);
+    validate_stored_name(&case.evidence[pos].stored_name)?;
+    let target = case_dir.join(&case.evidence[pos].stored_name);
     if target.parent() != Some(case_dir.as_path()) {
         return Err("bad_input");
     }
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if meta.file_type().is_symlink() {
-            return Err("symlink_refused");
+    match fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("symlink_refused");
+            }
+            if !meta.is_file() {
+                return Err("io_failed");
+            }
+            match remove_file_fn(&target) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("io_failed"),
+            }
+            // Verify the file is genuinely gone before removing it from case.json.
+            match fs::symlink_metadata(&target) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err("io_failed"),
+            }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("io_failed"),
     }
+    case.evidence.remove(pos);
     case.updated_at = now_iso_utc();
     write_case_atomic(&case_dir, &case)?;
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if !meta.file_type().is_symlink() && meta.is_file() {
-            let _ = fs::remove_file(&target);
-        }
-    }
     Ok(case)
 }
 
-/// Delete all evidence files inside `<case_dir>` after explicit owner confirmation (90-day retention ask), keeping
-/// `case.json` intact with `evidence: []`. Persists `case.json` first, then removes every non-symlink file inside
-/// `<case_dir>` except `case.json` (including any leftover `.ev.*.tmp` or unlisted orphan copy).
-pub fn delete_evidence_files_in(
+/// Remove one attached evidence file from `<case_dir>` and update `case.json` atomically.
+pub fn remove_evidence_in(
+    home: &Path,
+    gate: &WorkspaceRoleGate,
+    req: RemoveEvidenceRequest,
+) -> Result<DisputeCase, &'static str> {
+    remove_evidence_with(home, gate, req, |p| fs::remove_file(p))
+}
+
+/// Core testable implementation of `delete_evidence_files_in`.
+/// Attempts to delete every tracked evidence file and any leftover non-symlink regular file in `<case_dir>` (except
+/// `case.json`) BEFORE clearing `case.evidence`. Any tracked file that could not be removed or still exists on disk
+/// stays in `case.evidence` (with `case.json` updated for any files that were removed, keeping retention state
+/// intact) and the call returns `Err("io_failed")`.
+pub fn delete_evidence_files_with<F>(
     home: &Path,
     gate: &WorkspaceRoleGate,
     req: DeleteEvidenceFilesRequest,
-) -> Result<DisputeCase, &'static str> {
+    mut remove_file_fn: F,
+) -> Result<DisputeCase, &'static str>
+where
+    F: FnMut(&Path) -> std::io::Result<()>,
+{
     gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
 
@@ -1022,26 +1096,118 @@ pub fn delete_evidence_files_in(
             }
         }
     }
+
+    let mut kept_evidence: Vec<EvidenceFile> = Vec::new();
+    let mut kept_names: HashSet<String> = HashSet::new();
+    let mut any_failed = false;
+
+    for ev in &case.evidence {
+        let target = case_dir.join(&ev.stored_name);
+        let removed = match fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    false
+                } else {
+                    let unlink_ok = match remove_file_fn(&target) {
+                        Ok(()) => true,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                        Err(_) => false,
+                    };
+                    unlink_ok
+                        && matches!(
+                            fs::symlink_metadata(&target),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                        )
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+        };
+        if !removed {
+            any_failed = true;
+            kept_names.insert(ev.stored_name.clone());
+            kept_evidence.push(ev.clone());
+        }
+    }
+
+    // Sweep every remaining non-symlink regular file inside case_dir except case.json (and any failed tracked file)
+    // so no temp or orphan evidence copy lingers.
+    match fs::read_dir(&case_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    any_failed = true;
+                    continue;
+                };
+                let fname = entry.file_name();
+                if fname == "case.json" {
+                    continue;
+                }
+                if let Some(s) = fname.to_str() {
+                    if kept_names.contains(s) {
+                        continue;
+                    }
+                }
+                let p = entry.path();
+                if is_active_temp_file(&p) {
+                    continue;
+                }
+                match fs::symlink_metadata(&p) {
+                    Ok(meta) => {
+                        if !meta.file_type().is_symlink() && meta.is_file() {
+                            let unlink_ok = match remove_file_fn(&p) {
+                                Ok(()) => true,
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                                Err(_) => false,
+                            };
+                            if !unlink_ok
+                                || !matches!(
+                                    fs::symlink_metadata(&p),
+                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                                )
+                            {
+                                any_failed = true;
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => {
+                        any_failed = true;
+                    }
+                }
+            }
+        }
+        Err(_) => {
+            any_failed = true;
+        }
+    }
+
+    if any_failed {
+        // Persist partial removals so case.json matches disk while retaining any unremoved files and keeping
+        // retention_dismissed_at untouched so the 90-day ask stays active.
+        if kept_evidence.len() != case.evidence.len() {
+            case.evidence = kept_evidence;
+            case.updated_at = now_iso_utc();
+            let _ = write_case_atomic(&case_dir, &case);
+        }
+        return Err("io_failed");
+    }
+
     case.evidence.clear();
     case.retention_dismissed_at = None;
     case.updated_at = now_iso_utc();
     write_case_atomic(&case_dir, &case)?;
-
-    // Sweep every non-symlink regular file inside case_dir except case.json so no temp or orphan evidence copy lingers.
-    if let Ok(entries) = fs::read_dir(&case_dir) {
-        for entry in entries.flatten() {
-            if entry.file_name() == "case.json" {
-                continue;
-            }
-            let p = entry.path();
-            if let Ok(meta) = fs::symlink_metadata(&p) {
-                if !meta.file_type().is_symlink() && meta.is_file() {
-                    let _ = fs::remove_file(&p);
-                }
-            }
-        }
-    }
     Ok(case)
+}
+
+/// Delete all evidence files inside `<case_dir>` after explicit owner confirmation (90-day retention ask), keeping
+/// `case.json` intact with `evidence: []`.
+pub fn delete_evidence_files_in(
+    home: &Path,
+    gate: &WorkspaceRoleGate,
+    req: DeleteEvidenceFilesRequest,
+) -> Result<DisputeCase, &'static str> {
+    delete_evidence_files_with(home, gate, req, |p| fs::remove_file(p))
 }
 
 /// Record that the owner chose to keep evidence files when prompted at 90 days (never deletes anything).
@@ -2050,5 +2216,194 @@ mod tests {
                 .unwrap_or_else(|| panic!("{command} missing spawn_blocking"));
             assert!(guard < work, "{command} checks main_window_only too late");
         }
+    }
+
+    #[test]
+    fn failed_single_and_bulk_evidence_removal_keeps_unremoved_files_listed_and_returns_error() {
+        let home = scratch_home("failed-delete");
+        let gate = owner_gate(&["local"]);
+        let case = create_case(&home, &gate, "local", "ORD-LOCKED", "wrong_item");
+        let src1 = home.join("one.jpg");
+        let src2 = home.join("two.jpg");
+        fs::write(&src1, b"photo-one").unwrap();
+        fs::write(&src2, b"photo-two").unwrap();
+
+        let PickEvidenceResult::Added { file: ev1, .. } = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                slot: "packing_item_label".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src1),
+            copy_and_hash_stream,
+            write_case_atomic,
+        )
+        .unwrap()
+        else {
+            panic!("expected Added");
+        };
+        let PickEvidenceResult::Added { file: ev2, .. } = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                slot: "returned_item".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src2),
+            copy_and_hash_stream,
+            write_case_atomic,
+        )
+        .unwrap()
+        else {
+            panic!("expected Added");
+        };
+
+        let case_dir = disputes_root(&home, "local").unwrap().join(&case.id);
+        let p1 = case_dir.join(&ev1.stored_name);
+        let p2 = case_dir.join(&ev2.stored_name);
+
+        // Single-file removal error: file stays on disk AND stays in case.json.
+        let single_err = remove_evidence_with(
+            &home,
+            &gate,
+            RemoveEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                file_id: ev1.id.clone(),
+            },
+            |_| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "busy")),
+        )
+        .unwrap_err();
+        assert_eq!(single_err, "io_failed");
+        assert!(p1.is_file());
+        let after_single = read_case_file(&case_dir.join("case.json")).unwrap();
+        assert_eq!(after_single.evidence.len(), 2);
+
+        // Bulk delete-all where file 1 removes cleanly and file 2 fails: returns io_failed, drops file 1 from
+        // case.json, and keeps file 2 on disk and listed in case.json.
+        let locked_name = ev2.stored_name.clone();
+        let bulk_err = delete_evidence_files_with(
+            &home,
+            &gate,
+            DeleteEvidenceFilesRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+            },
+            |path| {
+                if path.file_name().and_then(|n| n.to_str()) == Some(locked_name.as_str()) {
+                    Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "open in player"))
+                } else {
+                    fs::remove_file(path)
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(bulk_err, "io_failed");
+        assert!(!p1.exists(), "removable file should be gone from disk");
+        assert!(p2.is_file(), "locked file must remain on disk");
+        let after_bulk = read_case_file(&case_dir.join("case.json")).unwrap();
+        assert_eq!(after_bulk.evidence.len(), 1);
+        assert_eq!(after_bulk.evidence[0].id, ev2.id);
+
+        // Once the file can be removed, retrying delete-all succeeds and clears evidence cleanly.
+        let cleared = delete_evidence_files_in(
+            &home,
+            &gate,
+            DeleteEvidenceFilesRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+            },
+        )
+        .unwrap();
+        assert!(cleared.evidence.is_empty());
+        assert!(!p2.exists());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn webm_eight_byte_vint_size_field_parses_duration_without_overflow() {
+        let home = scratch_home("webm-vint8");
+        let mut info = Vec::new();
+        info.extend_from_slice(&[0x2A, 0xD7, 0xB1, 0x84]);
+        info.extend_from_slice(&1_000_000u32.to_be_bytes());
+        info.extend_from_slice(&[0x44, 0x89, 0x88]);
+        info.extend_from_slice(&42_000.0f64.to_be_bytes());
+
+        // Encode both Info and Segment sizes as 8-byte EBML VINTs (leading byte 0x01, width = 8).
+        let encode_vint8 = |len: usize| -> [u8; 8] {
+            let mut b = (len as u64).to_be_bytes();
+            b[0] = 0x01;
+            b
+        };
+        let mut seg = Vec::new();
+        seg.extend_from_slice(&[0x15, 0x49, 0xA9, 0x66]);
+        seg.extend_from_slice(&encode_vint8(info.len()));
+        seg.extend_from_slice(&info);
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0x1A, 0x45, 0xDF, 0xA3, 0x80]);
+        out.extend_from_slice(&[0x18, 0x53, 0x80, 0x67]);
+        out.extend_from_slice(&encode_vint8(seg.len()));
+        out.extend_from_slice(&seg);
+
+        let webm8 = home.join("vint8.webm");
+        fs::write(&webm8, &out).unwrap();
+        assert_eq!(probe_video_duration_sec(&webm8, "webm"), Some(42));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn list_cases_sweeps_leftover_evidence_temp_files_without_touching_active_copy() {
+        use crate::disputes::{list_cases_in, ListRequest};
+
+        let home = scratch_home("list-sweep");
+        let gate = owner_gate(&["local"]);
+        let case = create_case(&home, &gate, "local", "ORD-SWEEP", "missing_item");
+        let case_dir = disputes_root(&home, "local").unwrap().join(&case.id);
+
+        let stale_tmp = case_dir.join(".ev.99999.1.tmp");
+        let active_tmp = case_dir.join(".ev.99999.2.tmp");
+        fs::write(&stale_tmp, b"crashed-copy").unwrap();
+        fs::write(&active_tmp, b"in-flight-copy").unwrap();
+        let _active_guard = ActiveTempGuard::register(active_tmp.clone());
+
+        let listed = list_cases_in(
+            &home,
+            &gate,
+            ListRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(listed.cases.len(), 1);
+        assert!(!stale_tmp.exists(), "stale crash-leftover temp file must be swept on list");
+        assert!(active_tmp.is_file(), "active in-flight temp file must not be unlinked by list");
+
+        drop(_active_guard);
+        let listed2 = list_cases_in(
+            &home,
+            &gate,
+            ListRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(listed2.cases.len(), 1);
+        assert!(!active_tmp.exists(), "once no longer active, leftover temp file is swept on next list");
+        let _ = fs::remove_dir_all(&home);
     }
 }
