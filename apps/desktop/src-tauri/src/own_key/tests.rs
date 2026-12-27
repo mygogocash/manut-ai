@@ -1696,7 +1696,7 @@ fn k4_neon_review_fixes_v1_compat_consent_enforcement_tier_limit_reset_cancel_an
     save_connection_with(&home, cat, &keys, "openai", "openai", None, Some(false), None, Some(OPENAI_KEY)).unwrap();
     assert_eq!(test_with(&home, cat, &keys, "openai"), Err("consent_required".into()));
     assert_eq!(
-        chat_with(&home, cat, &keys, &Chats::new(), &Arc::new(KeyMeter::new()), "openai", "c1", "sys", &hello(), now, |_| {}),
+        chat_with(&home, cat, &keys, &Chats::new(), &KeyMeter::new(), "openai", "c1", "sys", &hello(), now, |_| {}),
         Err("consent_required".into())
     );
 
@@ -1785,7 +1785,7 @@ fn k4_neon_review_fixes_v1_compat_consent_enforcement_tier_limit_reset_cancel_an
     assert!(gm_conn.untested);
     let (tx, rx) = mpsc::channel();
     chat_metered_at_with(
-        &home, cat, &Chats::new(), &Arc::new(KeyMeter::new()), &gm_conn, None,
+        &home, cat, &Chats::new(), &KeyMeter::new(), &gm_conn, None,
         &format!("{origin_chat}/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"),
         Some(GEMINI_KEY), "c-untested", "sys", &hello(), None, now,
         move |o| { let _ = tx.send(o); }, None::<fn()>,
