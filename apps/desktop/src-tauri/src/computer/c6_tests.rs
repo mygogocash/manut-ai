@@ -391,7 +391,8 @@ fn new_tools_enforce_refusals_cards_and_privacy_bounds() {
     assert!(refused(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": "a\u{202E}b"})).contains("invisible"));
     let add = json!({"app": "TextEdit", "element_index": 3, "value": " please confirm."});
     let add_card = card(&r, TYPE_TEXT, &add);
-    assert_eq!(add_card.shown.act, "set");
+    assert_eq!(add_card.shown.act, "append");
+    assert!(add_card.shown.title().starts_with("Add to the end of"));
     assert_eq!(add_card.shown.replaces, None, "type_text adds, never replaces");
     assert!(r.answered(TYPE_TEXT, &add, &add_card));
     let typed = r.run(TYPE_TEXT, &add);
@@ -2053,11 +2054,16 @@ fn bounds_for_range_promotes_cf_format_chars_and_scroll_toctou_to_whole_control(
         x.frame = [120, 110, 400, 140];
         x.line_bounds = vec![(line2_start, line2_len, [120, 110, 400, 20])];
     });
+    let frame_calls = Arc::new(AtomicUsize::new(0));
     let s2_mut = Arc::clone(&s2);
+    let fc = Arc::clone(&frame_calls);
     s2.on_frame(Some(Arc::new(move |_pid, _w| {
-        // Simulate the text area scrolling mid-capture so post-capture `text_bounds` shifts to y=150.
+        // Shift `line_bounds` on every capture so even after `wait_for_calm`'s local frame samples, the final picture
+        // capture still observes a mid-capture scroll between its pre-capture and post-capture `text_bounds` queries.
+        let n = fc.fetch_add(1, Ordering::SeqCst) + 1;
+        let shifted_y = 110 + ((n % 3) as i64) * 20;
         s2_mut.change(TEXTEDIT, 2, 1, |x| {
-            x.line_bounds = vec![(line2_start, line2_len, [120, 150, 400, 20])];
+            x.line_bounds = vec![(line2_start, line2_len, [120, shifted_y, 400, 20])];
         });
         Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [235, 240, 245, 255]))
     })));
@@ -2114,13 +2120,13 @@ fn type_text_concurrent_edit_refuses_with_append_held_changed() {
     s.change(TEXTEDIT, 0, 2, |x| x.value = Some("Changed by person".into()));
     let rep = r.run(TYPE_TEXT, &args);
     assert!(rep.error, "{}", rep.text);
-    assert!(rep.text.contains("changed"), "{}", rep.text);
+    assert!(rep.text.contains("holds other text") && rep.text.contains("nothing was added"), "{}", rep.text);
     assert!(!rep.text.contains("in place of everything"), "must not claim append replaces whole field: {}", rep.text);
 
     // Direct `Desk::type_text` call with stale `expected_before` also refuses without mutating.
     let handle = look_handle(&r, &s, TEXTEDIT, 2);
     let err = s.type_text(&handle, TEXTEDIT, "Initial", " more").unwrap_err();
-    assert!(err.contains("changed") && !err.contains("in place of everything"), "{err}");
+    assert!(err.contains("holds other text") && err.contains("nothing was added") && !err.contains("in place of everything"), "{err}");
     assert_eq!(s.again(&handle).unwrap().value.as_deref(), Some("Changed by person"));
 }
 
