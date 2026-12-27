@@ -572,11 +572,10 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   column comparison, or local click pixel diff), or explicitly reports "No visible change" without repeating itself.
   `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
 - **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
-  `unreadable_frames_refuse_to_send_any_picture`, `a_moving_window_is_never_clicked`,
-  `click_at_always_asks_shows_masked_spot_and_respects_all_refusals`, `type_text_adds_never_replaces_and_refuses_passwords`,
-  `scroll_asks_once_and_reports_scroll_outcome`, `wait_until_polls_allowed_app_without_oracle_leaking_masked_digits`,
-  `the_tree_only_road_finishes_the_ten_sample_jobs`), plus unit and no-network-grep tests in `capture.rs`, `privacy.rs`,
-  `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs` and `mod.rs`.
+  `unreadable_frames_fail_closed_and_send_no_picture`, `a_moving_window_is_never_clicked`,
+  `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`), plus unit
+  and no-network-grep tests in `capture.rs`, `privacy.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs`,
+  `mod.rs` and `preview_view/mac.rs`.
 
 ## Needs the owner
 
