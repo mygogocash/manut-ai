@@ -21,7 +21,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.myTeam": "ทีมของฉัน",
   "menu.more": "เพิ่มเติม",
   "menu.activity": "กิจกรรม",
-  "menu.automations": "งานอัตโนมัติ",
+  "menu.automations": "งานประจำ",
   "menu.machines": "Machines",
   "menu.day.today": "วันนี้",
   "menu.day.yesterday": "เมื่อวาน",

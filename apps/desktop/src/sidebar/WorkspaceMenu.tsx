@@ -64,41 +64,50 @@ export function WorkspaceMenu(p: WorkspaceMenuProps) {
               {twin ?? t("shops.helper")}
             </span>
           )}
-          <Icon name="chevron-down" />
+          <Icon name="chevrons-up-down" />
         </>
       }
     >
       {(close) => (
         <>
-          {items.map((i) => (
+          {items.map((i, idx) => (
             <button
               key={i.id}
               type="button"
               role="menuitemradio"
               aria-checked={i.current}
-              className="sb-mi"
+              className="sb-mi sb-ws-item"
               onClick={() => {
                 close(true);
                 if (!i.current) p.onSwitch(i.id);
               }}
               data-testid="shop-item"
             >
-              <span className="sb-mi-tick" aria-hidden="true">
-                {i.current ? <Icon name="check" /> : null}
+              <span className={`sb-ws-av${idx % 5 === 0 ? "" : ` sb-ws-av-${idx % 5}`}`} aria-hidden="true">
+                {workspaceInitial(i.name)}
               </span>
-              <span className="sb-mi-n">{i.name}</span>
-              <span className="sb-mi-r">{i.role}</span>
+              <span className="sb-ws-text">
+                <span className="sb-mi-n">{i.name}</span>
+                <span className="sb-mi-r">{i.role}</span>
+              </span>
+              <span className={`sb-ws-rd${i.current ? " on" : ""}`} aria-hidden="true" />
             </button>
           ))}
           {/* With no list from the runtime the workspace shown is still named, ticked, so the menu says where the person is. */}
           {items.length === 0 && (
-            <div className="sb-mi sb-mi-static" role="menuitemradio" aria-checked="true" aria-disabled="true" data-testid="shop-item">
-              <span className="sb-mi-tick" aria-hidden="true">
-                <Icon name="check" />
+            <div className="sb-mi sb-ws-item sb-mi-static" role="menuitemradio" aria-checked="true" aria-disabled="true" data-testid="shop-item">
+              <span className="sb-ws-av" aria-hidden="true">
+                {workspaceInitial(shown)}
               </span>
-              <span className="sb-mi-n">{shown}</span>
+              <span className="sb-ws-text">
+                <span className="sb-mi-n">{shown}</span>
+              </span>
+              <span className="sb-ws-rd on" aria-hidden="true" />
             </div>
           )}
+          <p className="sb-ws-note" data-testid="ws-separate-note">
+            {t("shops.separateNote")}
+          </p>
           <div className="sb-sep" role="separator" />
           <button
             type="button"

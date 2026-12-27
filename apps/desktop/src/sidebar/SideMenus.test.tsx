@@ -41,14 +41,17 @@ describe("the workspace switcher", () => {
   const open = (list: ShopRow[], current: string | null, name = "Northlight Studio") =>
     renderToString(<WorkspaceMenu name={name} list={list} current={current} onSwitch={noop} onNew={noop} startOpen />);
 
-  it("lists the person's workspaces with their role and a tick on the one shown, then New workspace…", () => {
+  it("lists the person's workspaces with initial badges, role, radio state and separation note, then New workspace…", () => {
     setLang("en");
     const html = open([A, B], A.id);
     expect(html).toMatch(/role="menu" aria-label="Your workspaces" data-testid="shop-menu"/);
     expect(items(html)).toEqual(["shop-item", "shop-item", "ws-new"]);
-    expect(words(html)).toMatch(/Northlight Studio Owner Ran Pa Noi Helper New workspace…$/);
-    expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><svg/);
-    expect(html).toMatch(/role="menuitemradio" aria-checked="false" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><\/span>/);
+    expect(words(html)).toMatch(/N Northlight Studio Owner R Ran Pa Noi Helper Each workspace keeps its own team, memory and budget separate\. New workspace…$/);
+    expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi sb-ws-item" data-testid="shop-item"><span class="sb-ws-av" aria-hidden="true">N<\/span>/);
+    expect(html).toMatch(/<span class="sb-ws-rd on" aria-hidden="true"><\/span><\/button>/);
+    expect(html).toMatch(/role="menuitemradio" aria-checked="false" class="sb-mi sb-ws-item" data-testid="shop-item"><span class="sb-ws-av sb-ws-av-1" aria-hidden="true">R<\/span>/);
+    expect(html).toMatch(/<span class="sb-ws-rd" aria-hidden="true"><\/span><\/button>/);
+    expect(html).toContain('data-testid="ws-separate-note"');
     // New workspace… is set apart by a divider
     expect(html).toMatch(/<div class="sb-sep" role="separator"><\/div><button[^>]*data-testid="ws-new"/);
   });
@@ -57,7 +60,7 @@ describe("the workspace switcher", () => {
     setLang("en");
     const html = open([], null, "");
     expect(html).toMatch(/aria-checked="true" aria-disabled="true" data-testid="shop-item"/);
-    expect(words(html)).toMatch(/Your workspace New workspace…$/);
+    expect(words(html)).toMatch(/Your workspace Each workspace keeps its own team, memory and budget separate\. New workspace…$/);
   });
 
   it("puts the workspace's first letter in its square, and M for one with no name yet", () => {
@@ -93,10 +96,13 @@ describe("More", () => {
     expect(MORE_ICON.machines).toBe(PAGES.find((p) => p.id === "machines")!.icon);
   });
 
-  it("has words in every language, Machines kept as Settings names it", () => {
+  it("has words in every language, Machines kept as Settings names it, and uses งานประจำ for scheduled work in Thai", () => {
     setLang("ja");
     const html = renderToString(<MoreMenu helper={false} lit={false} current={null} onOpen={noop} startOpen />);
     expect(words(html)).toBe("その他 カスタマイズ アクティビティ 自動化 Machines");
+    setLang("th");
+    const thHtml = renderToString(<MoreMenu helper={false} lit={false} current={null} onOpen={noop} startOpen />);
+    expect(words(thHtml)).toBe("เพิ่มเติม ปรับแต่ง กิจกรรม งานประจำ Machines");
   });
 });
 

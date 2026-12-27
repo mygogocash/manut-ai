@@ -13,6 +13,7 @@ export const shops = {
   "shops.aShop": "a workspace",
   "shops.yourShop": "Your workspace",
   "shops.dismiss": "Dismiss",
+  "shops.separateNote": "Each workspace keeps its own team, memory and budget separate.",
   "shops.left.removed": "You no longer have access to {shop}. {owner} removed you on {date}. Ask {owner} if this is a mistake",
   "shops.left.removedNoDate": "You no longer have access to {shop}. {owner} removed you. Ask {owner} if this is a mistake",
   "shops.left.unlinked": "You no longer have access to {shop}. Your account was unlinked from it on {date}",

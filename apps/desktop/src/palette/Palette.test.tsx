@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
-import { PaletteView, pointerMoved, type PaletteViewProps } from "./Palette";
+import { highlightLabel, PaletteView, pointerMoved, type PaletteViewProps } from "./Palette";
 import type { Group } from "./groups";
 import { laneMarkOf } from "../code/laneMark";
 import type { LaneStatus } from "../code/lane";
@@ -205,4 +205,31 @@ it("draws a script's fixed Control key in the same caps as settable action keys"
   const html = draw({ groups: [{ key: "do", heading: "pal.do", icon: "terminal", rows: [{ id: "do:terminal-script:a", label: "Run checks", fixedKey: { caps: ["⌃", "1"], aria: "Control+1", text: "⌃1" }, run: noop }] }] });
   expect(html).toContain('aria-keyshortcuts="Control+1"');
   expect(html).toContain('<kbd class="kcap">⌃</kbd>');
+});
+
+describe("search match highlighting and timestamps (U1)", () => {
+  beforeEach(() => setLang("en"));
+
+  it("wraps case-insensitive English and Thai matches in <mark class=\"pal-mark\"> and leaves empty queries plain", () => {
+    expect(highlightLabel("Refund for Khun Mali", "")).toBe("Refund for Khun Mali");
+    expect(highlightLabel("Refund for Khun Mali", "   ")).toBe("Refund for Khun Mali");
+    const enHtml = draw({ query: "mali", groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [{ ...row("chat:1", "Refund for Khun Mali", "Nam"), when: "14:02" }] }] });
+    expect(enHtml).toContain('<span class="pal-n">Refund for Khun <mark class="pal-mark">Mali</mark></span>');
+    expect(enHtml).toContain('<span class="pal-sub">Nam · 14:02</span>');
+
+    const thHtml = draw({ query: "เค้ก 2 ปอนด์", groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [{ ...row("chat:2", "ตอบคุณฝนเรื่องเค้ก 2 ปอนด์", "Mali"), when: "14:02" }] }] });
+    expect(thHtml).toContain('<mark class="pal-mark">เค้ก</mark>');
+    expect(thHtml).toContain('<mark class="pal-mark">ปอนด์</mark>');
+  });
+
+  it("caps highlighted tokens safely and escapes HTML special characters in labels", () => {
+    const html = draw({
+      query: "a b c d e f g h i",
+      groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [row("chat:x", "<script>a i</script>")] }],
+    });
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+    // First 8 tokens (a..h) are highlighted; 9th token (i) stays plain text under MAX_HIGHLIGHT_TOKENS.
+    expect(html).toContain('<mark class="pal-mark">a</mark>');
+  });
 });

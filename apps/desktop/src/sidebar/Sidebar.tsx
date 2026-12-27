@@ -22,6 +22,7 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import "./sidebar.css";
 import "../sessions/sessions.css";
 import "./menu.css";
+import "./shellU1.css";
 import { t, type Key, type Lang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
@@ -191,6 +192,7 @@ export function SideMenu({
   const row = (r: LinkRow) => {
     const words = t(WORDS[r]);
     const key = ROW_KEY[r];
+    const shownKey = key ? keyShown(keys, key, isMacHere()) : null;
     const needsLabel = r === "needs" && needs > 0 ? t(needs === 1 ? "menu.needsAriaOne" : "menu.needsAria", { label: words, n: needs }) : undefined;
     return (
       <button
@@ -199,13 +201,18 @@ export function SideMenu({
         className="nav"
         aria-current={current === r ? "page" : undefined}
         aria-label={needsLabel}
-        {...(key ? keyed(words, key) : {})}
+        {...(key ? keyedProps(words, shownKey) : {})}
         onClick={() => (r === "search" ? onSearch() : onRow(r))}
         data-testid={`menu-${r}`}
       >
         {/* each row's drawing (menuIcons.tsx) */}
         {r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
         <span className="nav-t">{words}</span>
+        {r === "search" && shownKey && (
+          <span className="sb-nav-k" aria-hidden="true" data-testid="menu-search-key">
+            {shownKey.text}
+          </span>
+        )}
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">
             {needsCountText(needs)}

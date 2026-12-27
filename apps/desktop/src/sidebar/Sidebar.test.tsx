@@ -40,7 +40,7 @@ describe("the side menu", () => {
   it("has the approved order: the workspace, New chat, Search, Needs you, the team, the chats, then Library, More, Code and the person", () => {
     const html = menu({ team: <p>The team</p> });
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your workspace New chat Search Needs you The team Recents No chats yet\..* Library More Code Y You $/);
+    expect(words(html)).toMatch(/Your workspace New chat Search (?:⌘K|Ctrl\+K) Needs you The team Recents No chats yet\..* Library More Code Y You $/);
     // the team and the chats scroll as one list, under the links that stay
     expect(html.slice(html.indexOf('data-testid="menu-chats"'))).toContain("The team");
     // the old brand button, and the rows that moved into More or left, are not rows any more
@@ -302,12 +302,16 @@ describe("the buttons that have a key say it in their tooltip (item 167d)", () =
     setLang("en");
     // ⌘P is quick open's since item 149, so the person's own key here is one no default takes
     setKeys("search", [{ meta: true, ctrl: false, alt: false, shift: false, code: "KeyU" }], true);
-    expect(tip(withHide(), "menu-search").title).toBe("Search (⌘U)");
-    expect(tip(withHide(), "menu-search").keys).toBe("Meta+U");
+    const custom = withHide();
+    expect(tip(custom, "menu-search").title).toBe("Search (⌘U)");
+    expect(tip(custom, "menu-search").keys).toBe("Meta+U");
+    expect(custom).toContain('<span class="sb-nav-k" aria-hidden="true" data-testid="menu-search-key">⌘U</span>');
     storage.set(KEYS_KEY, JSON.stringify({ search: [], sidebar: [] }));
     forgetKeys();
-    expect(tip(withHide(), "menu-search")).toEqual({ title: "Search", keys: undefined, label: undefined });
-    expect(tip(withHide(), "menu-hide")).toEqual({ title: "Hide the side menu", keys: undefined, label: "Hide the side menu" });
+    const unbound = withHide();
+    expect(tip(unbound, "menu-search")).toEqual({ title: "Search", keys: undefined, label: undefined });
+    expect(unbound).not.toContain('data-testid="menu-search-key"');
+    expect(tip(unbound, "menu-hide")).toEqual({ title: "Hide the side menu", keys: undefined, label: "Hide the side menu" });
   });
 
   it("writes the tooltip in the language's own brackets", () => {

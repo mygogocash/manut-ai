@@ -61,6 +61,8 @@ describe("the chats ⌘K offers", () => {
     const who = s.bots.find((b) => b.name === "buddy")!.display_name;
     expect(new Set(rows.map((r) => r.hint))).toEqual(new Set([who]));
     expect(rows.every((r) => r.id.startsWith("chat:buddy:"))).toBe(true);
+    expect(rows.every((r) => r.icon === "message")).toBe(true);
+    expect(rows.every((r) => typeof r.when === "string" && r.when.length > 0)).toBe(true);
   });
 
   it("leave an archived chat out of Recent, which Search opens on before anything is typed", async () => {

@@ -14,7 +14,16 @@ import type { Row } from "./registry";
  *  and with none given every chat is listed, so the caller reads them (`useRowMarks`) and hands them in here, where the one shared
  *  call is made. A pinned, snoozed or settled chat is still a chat in the list: only archiving puts one away. */
 export function chatRows(s: AppState & Actions, jobs: readonly JobRow[], marks: RowMarks, nowMs: number): Row[] {
-  return historyDays(s, "", nowMs, jobs, "all", marks)
-    .flatMap((d) => d.rows)
-    .map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, keywords: [r.who, r.preview ?? ""], ...(r.work ? { work: true as const } : {}), run: r.open }));
+  return historyDays(s, "", nowMs, jobs, "all", marks).flatMap((d) =>
+    d.rows.map((r) => ({
+      id: `chat:${r.key}`,
+      label: r.title,
+      hint: r.who,
+      ...(r.time ? { when: d.key === "today" ? r.time : d.label } : {}),
+      keywords: [r.who, r.preview ?? ""],
+      ...(r.work ? { work: true as const } : {}),
+      icon: "message" as const,
+      run: r.open,
+    })),
+  );
 }
