@@ -1723,6 +1723,308 @@
       }
     },
     {
+      "name": "unknown_field_on_input",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [
+              {
+                "serverName": "items__list",
+                "class": "read",
+                "enabled": true,
+                "description": "Read items.",
+                "input": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": false,
+                  "title": "Extra"
+                },
+                "fixed": {},
+                "resultFields": ["id"],
+                "card": {
+                  "en": "Read items from Acme.",
+                  "th": "อ่านรายการจาก Acme",
+                  "ja": "Acme から項目を読み取ります。",
+                  "ko": "Acme에서 항목을 읽어옵니다.",
+                  "zh": "从 Acme 读取项目。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_field_on_property",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [
+              {
+                "serverName": "items__list",
+                "class": "read",
+                "enabled": true,
+                "description": "Read items.",
+                "input": {
+                  "type": "object",
+                  "properties": {
+                    "limit": {
+                      "type": "integer",
+                      "default": 10
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "fixed": {},
+                "resultFields": ["id"],
+                "card": {
+                  "en": "Read items from Acme.",
+                  "th": "อ่านรายการจาก Acme",
+                  "ja": "Acme から項目を読み取ります。",
+                  "ko": "Acme에서 항목을 읽어옵니다.",
+                  "zh": "从 Acme 读取项目。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "address_has_dot_segment",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "off",
+            "address": "https://mcp.acme.example/mcp/../other",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": [],
+            "planNote": null,
+            "termsNote": null,
+            "dataNote": null,
+            "tools": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "scopes_empty_when_trial",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": [],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "card_thai_polite_particle_kha_short",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [
+              {
+                "serverName": "items__list",
+                "class": "read",
+                "enabled": true,
+                "description": "Read items.",
+                "input": { "type": "object", "properties": {}, "additionalProperties": false },
+                "fixed": {},
+                "resultFields": ["id"],
+                "card": {
+                  "en": "Read items from Acme.",
+                  "th": "อ่านรายการจาก Acme คะ",
+                  "ja": "Acme から項目を読み取ります。",
+                  "ko": "Acme에서 항목을 읽어옵니다.",
+                  "zh": "从 Acme 读取项目。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "allowed_hosts_duplicate",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "off",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example", "mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": [],
+            "planNote": null,
+            "termsNote": null,
+            "dataNote": null,
+            "tools": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "scopes_duplicate",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "off",
+            "address": null,
+            "allowedHosts": [],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read", "read"],
+            "planNote": null,
+            "termsNote": null,
+            "dataNote": null,
+            "tools": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "result_fields_duplicate",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [
+              {
+                "serverName": "items__list",
+                "class": "read",
+                "enabled": true,
+                "description": "Read items.",
+                "input": { "type": "object", "properties": {}, "additionalProperties": false },
+                "fixed": {},
+                "resultFields": ["id", "id"],
+                "card": {
+                  "en": "Read items from Acme.",
+                  "th": "อ่านรายการจาก Acme",
+                  "ja": "Acme から項目を読み取ります。",
+                  "ko": "Acme에서 항목을 읽어옵니다.",
+                  "zh": "从 Acme 读取项目。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "required_unknown_property",
+      "catalog": {
+        "version": 1,
+        "services": [
+          {
+            "id": "acme",
+            "name": "Acme",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [
+              {
+                "serverName": "items__list",
+                "class": "read",
+                "enabled": true,
+                "description": "Read items.",
+                "input": {
+                  "type": "object",
+                  "properties": {},
+                  "required": ["missing"],
+                  "additionalProperties": false
+                },
+                "fixed": {},
+                "resultFields": ["id"],
+                "card": {
+                  "en": "Read items from Acme.",
+                  "th": "อ่านรายการจาก Acme",
+                  "ja": "Acme から項目を読み取ります。",
+                  "ko": "Acme에서 항목을 읽어옵니다.",
+                  "zh": "从 Acme 读取项目。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "credential_key_in_fixed",
       "catalog": {
         "version": 1,
@@ -2076,5 +2378,5 @@
     "switch_url",
     "buyPrice"
   ],
-  "flowaccountToolChars": 5314
+  "flowaccountToolChars": 5356
 }

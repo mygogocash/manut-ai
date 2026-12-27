@@ -228,7 +228,7 @@ describe("built-in catalog.json contents and safety checks", () => {
     for (const ok of [...named, "2026-12", "2026-12-27", "2026-12-01_2026-12-27"]) {
       expect(docRe.test(ok), `doc ok: ${ok}`).toBe(true);
     }
-    for (const bad of ["year_to_date", "2026-01_2026-12", "2026-13", "2026-12-32", "2026-12-00", ""]) {
+    for (const bad of ["year_to_date", "2026-01_2026-12", "2026-13", "2026-12-32", "2026-12-00", "๒๐๒๖-12", ""]) {
       expect(docRe.test(bad), `doc bad: ${bad}`).toBe(false);
     }
 
@@ -237,7 +237,7 @@ describe("built-in catalog.json contents and safety checks", () => {
     for (const ok of [...named, "2026-12"]) {
       expect(pnlRe.test(ok), `pnl ok: ${ok}`).toBe(true);
     }
-    for (const bad of ["year_to_date", "2026-12-27", "2026-12-01_2026-12-27", "2026-01_2026-12", "2026-00"]) {
+    for (const bad of ["year_to_date", "2026-12-27", "2026-12-01_2026-12-27", "2026-01_2026-12", "2026-00", "๒๐๒๖-12"]) {
       expect(pnlRe.test(bad), `pnl bad: ${bad}`).toBe(false);
     }
 
@@ -247,7 +247,7 @@ describe("built-in catalog.json contents and safety checks", () => {
       for (const ok of [...named, "year_to_date", "2026-12", "2026-01_2026-12"]) {
         expect(re.test(ok), `${toolName} ok: ${ok}`).toBe(true);
       }
-      for (const bad of ["2026-12-27", "2026-12-01_2026-12-27", "2026-13_2026-12", ""]) {
+      for (const bad of ["2026-12-27", "2026-12-01_2026-12-27", "2026-13_2026-12", "๒๐๒๖-12", ""]) {
         expect(re.test(bad), `${toolName} bad: ${bad}`).toBe(false);
       }
     }
@@ -272,7 +272,7 @@ describe("built-in catalog.json contents and safety checks", () => {
       class: "read" as const,
       enabled: true,
       description: "x".repeat(descLen),
-      input: { type: "object" as const, properties: {}, additionalProperties: false as const },
+      input: { type: "object" as const, properties: {}, required: [] as const, additionalProperties: false as const },
       fixed: {},
       resultFields: ["id"],
       card: {
@@ -285,7 +285,7 @@ describe("built-in catalog.json contents and safety checks", () => {
     });
 
     const sampleLen = [...modelToolJson(makeTool(0, 1))].length - 1; // overhead without description chars
-    // 28 tools with 200-char descriptions plus one final tool adjusted to hit exact target.
+    // Full 200-char tools plus one final tool adjusted to hit the exact character target.
     const buildWithTotal = (target: number) => {
       const tools = [];
       let used = 0;

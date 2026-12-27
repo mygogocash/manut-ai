@@ -57,7 +57,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01])(?:_[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))?)?)$"
               },
               "status": {
                 "type": "integer",
@@ -113,7 +113,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01])(?:_[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))?)?)$"
               },
               "status": {
                 "type": "integer",
@@ -169,7 +169,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01])(?:_[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))?)?)$"
               },
               "status": {
                 "type": "integer"
@@ -224,7 +224,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, YYYY-MM, YYYY-MM-DD, or start_end dates.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01])(?:_\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))?)?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01])(?:_[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))?)?)$"
               },
               "status": {
                 "type": "integer",
@@ -326,7 +326,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, year_to_date, YYYY-MM, or YYYY-MM_YYYY-MM.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|\\d{4}-(?:0[1-9]|1[0-2])(?:_\\d{4}-(?:0[1-9]|1[0-2]))?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|[0-9]{4}-(?:0[1-9]|1[0-2])(?:_[0-9]{4}-(?:0[1-9]|1[0-2]))?)$"
               }
             },
             "additionalProperties": false
@@ -352,7 +352,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period, year_to_date, YYYY-MM, or YYYY-MM_YYYY-MM.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|\\d{4}-(?:0[1-9]|1[0-2])(?:_\\d{4}-(?:0[1-9]|1[0-2]))?)$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|year_to_date|[0-9]{4}-(?:0[1-9]|1[0-2])(?:_[0-9]{4}-(?:0[1-9]|1[0-2]))?)$"
               },
               "top_n": {
                 "type": "integer",
@@ -383,7 +383,7 @@
               "period": {
                 "type": "string",
                 "description": "Named period or YYYY-MM.",
-                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|\\d{4}-(?:0[1-9]|1[0-2]))$"
+                "pattern": "^(?:this_month|last_month|this_year|last_year|this_quarter|last_quarter|last_3_months|[0-9]{4}-(?:0[1-9]|1[0-2]))$"
               },
               "compare_previous": {
                 "type": "boolean"
