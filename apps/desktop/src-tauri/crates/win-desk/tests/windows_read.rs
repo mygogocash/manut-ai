@@ -159,7 +159,13 @@ fn reads_fixture_elements_thai_utf8_and_never_reads_passwords() {
         "window title Thai UTF-8 mismatch"
     );
     let root = snapshot.tree.first().expect("tree must contain window root");
-    assert_eq!(root.role, "window");
+    // A borderless WS_POPUP Win32 window reports UIA_PaneControlTypeId ("group"),
+    // while a framed window reports UIA_WindowControlTypeId ("window").
+    assert!(
+        matches!(root.role.as_str(), "window" | "group"),
+        "unexpected root role: {}",
+        root.role
+    );
     assert_eq!(
         root.title.as_deref().map(str::as_bytes),
         Some(EXPECTED_TITLE.as_bytes()),
