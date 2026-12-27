@@ -98,7 +98,7 @@
     {
       "kind": "tax",
       "required": false,
-      "headers": ["Withholding tax", "VAT", "ภาษีหัก ณ ที่จ่าย"]
+      "headers": ["Withholding tax", "VAT", "ภาษีหัก ณ ที่จ่าย", "ภาษีมูลค่าเพิ่ม"]
     },
     {
       "kind": "adjustment",

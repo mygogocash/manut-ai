@@ -22,7 +22,13 @@ export interface SellerReadFileRequest {
   readonly expectedMarketplace?: Marketplace;
 }
 
+export interface ParsedPaidOrder extends PaidOrder {
+  readonly hasExplicitPayoutTotal?: boolean;
+}
+
 export interface ParsedOrderLine extends OrderLine {
+  readonly platformDiscountSatang?: number;
+  readonly buyerShippingSatang?: number;
   readonly orderStatus?: string;
   readonly shipByAt?: number;
   readonly shippedAt?: number;
@@ -59,9 +65,10 @@ export interface SellerReadOk {
   readonly sheetName: string | null;
   readonly otherSheets: readonly string[];
   readonly rowCount: number;
+  readonly presentColumns?: readonly string[];
   readonly unmappedHeaders: readonly string[];
   readonly hasExplicitPayoutTotal: boolean;
-  readonly paidOrders: readonly PaidOrder[];
+  readonly paidOrders: readonly ParsedPaidOrder[];
   readonly orderLines: readonly ParsedOrderLine[];
 }
 

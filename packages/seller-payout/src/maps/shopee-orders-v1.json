@@ -31,7 +31,7 @@
     {
       "field": "sellerVoucher",
       "required": true,
-      "headers": ["Seller Voucher", "Voucher Sponsored by Seller", "โค้ดส่วนลดจากผู้ขาย", "ส่วนลดจากผู้ขาย"]
+      "headers": ["Seller Voucher", "Voucher Sponsored by Seller", "โค้ดส่วนลดจากผู้ขาย"]
     },
     {
       "field": "buyerShipping",
@@ -66,7 +66,7 @@
     {
       "field": "deliveredDate",
       "required": false,
-      "headers": ["Order Complete Time", "Delivered Date", "วันที่ส่งมอบสำเร็จ", "เวลาที่ทำการสั่งซื้อสำเร็จ"]
+      "headers": ["Order Complete Time", "Delivered Date", "วันที่ส่งมอบสำเร็จ", "เวลาที่คำสั่งซื้อเสร็จสมบูรณ์", "วันที่คำสั่งซื้อเสร็จสมบูรณ์"]
     },
     {
       "field": "carrier",
