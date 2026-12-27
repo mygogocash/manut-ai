@@ -238,7 +238,7 @@ describe("DisputesView states and security", () => {
       marketplace: "shopee" as const,
       step: "shopee_return_decision" as const,
       orderNumber: "SHP-SPACE-1",
-      // Hidden step-only fields hold garbage from an earlier step selection — must NOT block saving.
+      // Hidden step-only fields hold garbage from an earlier step selection; they must NOT block saving.
       returnSentAt: "not-a-date",
       staffAskedAt: "bad-date",
       noticeAt: "bad",
@@ -483,7 +483,7 @@ describe("DisputesView states and security", () => {
     });
     expect(el.textContent).toContain("ORD-B-ONLY");
 
-    // Now ws-a resolves late — must NOT overwrite ws-b's cases.
+    // Now ws-a resolves late; it must NOT overwrite ws-b's cases.
     await act(async () => {
       resolveA({ cases: [sampleCase("a1", { orderNumber: "ORD-A-LEAK" })], damaged: [] });
       await Promise.resolve();
@@ -571,6 +571,7 @@ describe("DisputesView states and security", () => {
       await Promise.resolve();
     });
     expect(el.querySelector('[data-testid="disputes-section"]')?.getAttribute("data-state")).toBe("signed_out");
+    expect(el.querySelector('[data-testid="dispute-signed-out"]')?.textContent).toContain("Sign in again");
     expect(el.textContent).not.toContain(canaries[0]);
     expect(el.textContent).not.toContain(canaries[1]);
     expect(el.textContent).not.toContain(draftCanary);
@@ -745,6 +746,7 @@ describe("DisputesView states and security", () => {
       await Promise.resolve();
     });
     expect(el.querySelector('[data-testid="disputes-section"]')?.getAttribute("data-state")).toBe("signed_out");
+    expect(el.querySelector('[data-testid="dispute-signed-out"]')?.textContent).toContain("Sign in again");
     expect(el.textContent).not.toContain("ORD-PRIVATE-LATE");
 
     // Sign in again as a HELPER -> shows owner_only and never shows owner cases.

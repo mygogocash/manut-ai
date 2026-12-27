@@ -5,6 +5,7 @@ export const dispute = {
   "dispute.remindersNote": "Reminders appear only while Manut AI is running. All deadlines are counted in Asia/Bangkok.",
   "dispute.listLabel": "Dispute cases ordered by nearest deadline",
   "dispute.loading": "Reading dispute cases...",
+  "dispute.signedOutNote": "Sign in again or restart the app to view dispute cases.",
   "dispute.emptyTitle": "No dispute cases yet",
   "dispute.emptyText": "Keep marketplace return deadlines on this computer so you never miss the window to object.",
   "dispute.ownersOnlyTitle": "Dispute cases belong to the workspace owner",

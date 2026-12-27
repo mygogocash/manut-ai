@@ -6,6 +6,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.remindersNote": "알림은 Manut AI가 실행 중일 때만 표시됩니다. 모든 기한은 Asia/Bangkok 시간 기준입니다.",
   "dispute.listLabel": "마감이 가까운 순으로 정렬된 반품 분쟁 케이스",
   "dispute.loading": "분쟁 케이스를 불러오는 중...",
+  "dispute.signedOutNote": "분쟁 케이스를 보려면 다시 로그인하거나 앱을 재시작하세요.",
   "dispute.emptyTitle": "아직 분쟁 케이스가 없습니다",
   "dispute.emptyText": "마켓플레이스 반품 마감 기한을 이 컴퓨터에 기록해 이의 제기 시점을 놓치지 마세요.",
   "dispute.ownersOnlyTitle": "분쟁 케이스는 워크스페이스 소유자만 볼 수 있습니다",

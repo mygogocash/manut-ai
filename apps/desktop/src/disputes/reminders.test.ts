@@ -4,6 +4,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { showOutside } from "../lib/notify";
+import { HttpHost, POLL_MS } from "../runtime/http/host";
+import { HttpRuntime } from "../runtime/http/index";
+import { ApiSession } from "../runtime/http/session";
+import {
+  fakeApi,
+  memoryVault,
+  ORIGIN,
+  serveShops,
+  SHOP_A,
+  SHOP_B,
+  storedSession,
+  T0,
+  tokens,
+} from "../runtime/http/testkit";
 import { getStore, setNotifyEnabled } from "../state/store";
 import { HOUR_MS, parseBangkokTime } from "./deadlines";
 import {
@@ -766,5 +780,151 @@ describe("dispute reminders, role sync, and sign-out suspension", () => {
     expect(th.body).not.toMatch(/ค่ะ|คะ|ครับ/);
     const dummy: DisputeCase | null = await host.get("ws-a", "owner", a.id);
     expect(dummy?.id).toBe(a.id);
+  });
+
+  it("rejects a waiting owner sync when a newer downgrade sync supersedes it and fails, and keeps retrying failed sign-out clears during awaiting_shops", async () => {
+    const backing = new MockDisputesHost({});
+    const firstSyncStarted = deferred();
+    const firstSyncRelease = deferred();
+    let syncCount = 0;
+
+    const racyHost: DisputesHost = {
+      kind: "mock",
+      async syncRoles(entries, clear, seq) {
+        syncCount += 1;
+        if (syncCount === 1) {
+          firstSyncStarted.resolve();
+          await firstSyncRelease.promise;
+          return backing.syncRoles(entries, clear, seq);
+        }
+        // Second sync (owner -> helper downgrade) fails!
+        if (syncCount === 2) {
+          throw new Error("io_failed");
+        }
+        return backing.syncRoles(entries, clear, seq);
+      },
+      list: (w, r) => backing.list(w, r),
+      get: (w, r, id) => backing.get(w, r, id),
+      save: (w, r, i) => backing.save(w, r, i),
+      markReminded: (w, r, id, d, b) => backing.markReminded(w, r, id, d, b),
+      delete: (w, r, id) => backing.delete(w, r, id),
+    };
+
+    const ownerShops = {
+      list: [{ id: "ws-1", name: "Owner", owner: "Fon", role: "owner" as const }],
+      current: "ws-1",
+      loaded: true,
+    };
+    const helperShops = {
+      list: [{ id: "ws-1", name: "Owner", owner: "Fon", role: "helper" as const }],
+      current: "ws-1",
+      loaded: true,
+    };
+
+    // Start slow owner sync #1.
+    const pendingOwnerSync = syncDisputeRoles(racyHost, ownerShops, true);
+    await firstSyncStarted.promise;
+
+    // While sync #1 is in flight, role downgrades to helper and sync #2 FAILS.
+    await expect(syncDisputeRoles(racyHost, helperShops, true)).rejects.toThrow("io_failed");
+
+    // Now sync #1 resolves: waiting caller MUST still be rejected because newer sync #2 failed!
+    firstSyncRelease.resolve();
+    await expect(pendingOwnerSync).rejects.toThrow("io_failed");
+
+    // P2-2: if sign-out's empty clear fails, entering awaiting_shops on new sign-in MUST keep retrying the clear!
+    const clearHost = new MockDisputesHost({});
+    await clearHost.syncRoles([{ workspace: "ws-1", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    clearHost.control.failSyncs = "io_failed";
+
+    await shutDisputeSession(clearHost, ownerShops);
+    expect(clearHost.control.roles["ws-1"]).toBe("owner");
+
+    // New sign-in moves phase to awaiting_shops while clear is still unconfirmed.
+    beginDisputeSession(ownerShops);
+    expect(isDisputeSessionShut()).toBe(true);
+
+    // Shell recovers before B's workspace list arrives -> retryPendingDisputeClear clears A's stale role!
+    clearHost.control.failSyncs = null;
+    await retryPendingDisputeClear(clearHost);
+    expect(clearHost.control.roles).toEqual({});
+    expect(isDisputeSessionShut()).toBe(true);
+  });
+
+  it("never reopens the dispute gate for user B from owner A's in-flight HttpHost workspace read", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = T0 + 600_000;
+      vi.setSystemTime(now);
+      const disputeHost = new MockDisputesHost({});
+      setDisputesHostForTest(disputeHost);
+      await disputeHost.syncRoles([{ workspace: SHOP_A.id, role: "owner" }], true, nextDisputeRoleSyncSeq());
+      await disputeHost.save(SHOP_A.id, "owner", sampleInput({ orderNumber: "ORD-A-SECRET" }));
+
+      const api = fakeApi();
+      serveShops(api, [SHOP_A, SHOP_B]);
+      api
+        .on("GET", "/v1/shops", (req) =>
+          req.bearer === "access-2"
+            ? { status: 200, json: { shops: [SHOP_B] } }
+            : { status: 200, json: { shops: [SHOP_A] } },
+        )
+        .on("DELETE", "/v1/auth/session", { status: 200, json: {} })
+        .on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:user-b") });
+
+      const vault = memoryVault(storedSession(now));
+      const session = new ApiSession({
+        origin: ORIGIN,
+        fetch: api.fetch,
+        vault,
+        deviceId: () => "device-p1",
+        onSignOut: () => clearDisputeSessionState(),
+        onSignIn: () => beginDisputeSession(getStore().getState().shops),
+      });
+      const httpHost = new HttpHost({ session });
+      const rt = new HttpRuntime(httpHost);
+      await rt.connect();
+
+      const applyShopsFromRt = async () => {
+        const res = (await rt.request("shops.list", {})) as {
+          shops: { id: string; name: string; owner: string; role: "owner" | "helper" }[];
+        };
+        getStore().dispatch({
+          type: "shops",
+          list: res.shops,
+          current: res.shops[0]?.id ?? null,
+          left: [],
+        });
+      };
+      await applyShopsFromRt();
+
+      // Hold A's next poll read while A signs out and B signs in.
+      const heldA = api.hold("GET", "/v1/shops", (req) => req.bearer === "access-1");
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+
+      await session.signOut();
+      expect(isDisputeSessionShut()).toBe(true);
+      expect(disputeHost.control.roles).toEqual({});
+
+      expect(await session.signIn("eyJhbGciOiJFUzI1NiJ9.e30.sig", "nonce-b")).toMatchObject({
+        kind: "signed_in",
+        tenant: "apple:user-b",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Even when A's slow read resolves now, HttpHost drops it and B only ever sees B's helper workspace.
+      heldA.release();
+      await vi.advanceTimersByTimeAsync(0);
+      await applyShopsFromRt();
+
+      observeDisputeShops(getStore().getState().shops);
+      await syncDisputeRoles(disputeHost, getStore().getState().shops, true);
+      expect(disputeHost.control.roles[SHOP_A.id]).toBeUndefined();
+      expect(disputeHost.control.roles[SHOP_B.id]).toBe("helper");
+      await expect(disputeHost.list(SHOP_A.id, "owner")).rejects.toThrow("owner_only");
+      rt.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

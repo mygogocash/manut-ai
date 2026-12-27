@@ -111,6 +111,7 @@ export function nextDisputeRoleSyncSeq(): number {
 
 let sessionPhase: DisputeSessionPhase = "active";
 let sessionEpoch = 1;
+let lastShutEpoch = 0;
 let shopsAtShut: unknown = null;
 let shopsAtResume: unknown = null;
 let clearConfirmed = true;
@@ -141,28 +142,39 @@ export function onDisputeSessionChange(fn: () => void): () => void {
   return () => sessionListeners.delete(fn);
 }
 
-const syncedSignatures = new WeakMap<DisputesHost, { sig: string; epoch: number; promise: Promise<void> }>();
+interface LatestSyncRecord {
+  seq: number;
+  epoch: number;
+  sig: string;
+  status: "pending" | "ok" | "failed";
+  promise: Promise<void>;
+  error?: unknown;
+}
+
+const latestSyncs = new WeakMap<DisputesHost, LatestSyncRecord>();
 
 /**
  * Shut down all dispute access immediately when sign-out or session end begins.
- * Stays shut even if the shell role-clear call fails (retrying only the empty clear while shut), and refuses to
- * reopen until `beginDisputeSession` + a fresh workspace list arrive for a new authenticated session.
+ * Stays shut even if the shell role-clear call fails (retrying only the empty clear while shut or awaiting fresh
+ * shops), and refuses to reopen until `beginDisputeSession` + a fresh workspace list arrive for a new authenticated
+ * session.
  */
 export function shutDisputeSession(host: DisputesHost = getDisputesHost(), currentShops?: unknown): Promise<void> {
   sessionPhase = "shut";
   sessionEpoch += 1;
+  lastShutEpoch += 1;
   if (currentShops !== undefined) shopsAtShut = currentShops;
   shopsAtResume = null;
-  syncedSignatures.delete(host);
-  if (activeHost && activeHost !== host) syncedSignatures.delete(activeHost);
+  latestSyncs.delete(host);
+  if (activeHost && activeHost !== host) latestSyncs.delete(activeHost);
   clearTargetHost = host;
   clearConfirmed = false;
-  const epoch = sessionEpoch;
+  const shutEpoch = lastShutEpoch;
   const seq = nextDisputeRoleSyncSeq();
   notifySessionListeners();
   const attempt = host.syncRoles([], true, seq).then(
     () => {
-      if (sessionEpoch === epoch) clearConfirmed = true;
+      if (lastShutEpoch === shutEpoch) clearConfirmed = true;
     },
     () => {
       /* stay shut; retryPendingDisputeClear will retry the empty clear */
@@ -175,22 +187,26 @@ export function shutDisputeSession(host: DisputesHost = getDisputesHost(), curre
   return tracked;
 }
 
-/** Retry only the empty shell role clear if an earlier sign-out clear failed; never reopens the session or sends owner roles. */
+/**
+ * Retry only the empty shell role clear if an earlier sign-out clear failed; runs during both `"shut"` and
+ * `"awaiting_shops"` so a lingering file dialog from the previous user cannot see stale shell roles while the new
+ * session's workspace list is still loading. Never reopens the session or sends owner roles.
+ */
 export async function retryPendingDisputeClear(host: DisputesHost = getDisputesHost()): Promise<void> {
-  if (sessionPhase !== "shut" || clearConfirmed) return;
+  if (!isDisputeSessionShut() || clearConfirmed) return;
   if (clearInFlight) {
     await clearInFlight;
-    if (sessionPhase !== "shut" || clearConfirmed) return;
+    if (!isDisputeSessionShut() || clearConfirmed) return;
   }
   const target = clearTargetHost ?? host;
-  const epoch = sessionEpoch;
+  const shutEpoch = lastShutEpoch;
   const seq = nextDisputeRoleSyncSeq();
   const attempt = target.syncRoles([], true, seq).then(
     () => {
-      if (sessionEpoch === epoch) clearConfirmed = true;
+      if (lastShutEpoch === shutEpoch) clearConfirmed = true;
     },
     () => {
-      /* stay shut */
+      /* keep clearConfirmed false so later ticks keep retrying until a clear or active sync succeeds */
     },
   );
   const tracked = attempt.finally(() => {
@@ -204,17 +220,18 @@ export async function retryPendingDisputeClear(host: DisputesHost = getDisputesH
  * Signal that a new authenticated session has succeeded (`ApiSession.keep`).
  * When `currentShops` is passed, disputes stay suspended in `"awaiting_shops"` until the store receives a fresh
  * workspace list distinct from the pre-sign-out snapshot, preventing old owner roles from ever being re-synced.
+ * Any unconfirmed sign-out clear stays pending and keeps retrying during `"awaiting_shops"`.
  */
 export function beginDisputeSession(currentShops?: unknown): void {
   if (sessionPhase === "active") return;
   sessionEpoch += 1;
-  clearConfirmed = true;
-  clearInFlight = null;
-  clearTargetHost = null;
-  if (activeHost) syncedSignatures.delete(activeHost);
+  if (activeHost) latestSyncs.delete(activeHost);
   if (currentShops !== undefined) {
     shopsAtResume = currentShops;
     sessionPhase = "awaiting_shops";
+    if (!clearConfirmed && clearTargetHost) {
+      void retryPendingDisputeClear(clearTargetHost);
+    }
   } else {
     shopsAtShut = null;
     shopsAtResume = null;
@@ -239,8 +256,9 @@ export function observeDisputeShops(
 
 /**
  * Synchronize known workspace roles with `host` and return the in-flight promise so callers (`DisputesSection`,
- * `DisputeReminderEngine`) can await role sync before reading or writing.
- * Never caches failures: a failed sync evicts its cache entry and rejects so callers stop and retry next time.
+ * `DisputeReminderEngine`, `EvidencePanel`) can await role sync before reading or writing.
+ * Never caches failures: a failed sync leaves its status as `"failed"` so the next call retries AND any older
+ * in-flight sync superseded by it rejects instead of letting an earlier owner grant run.
  * Refuses immediately while disputes are suspended after sign-out.
  */
 export function syncDisputeRoles(
@@ -253,31 +271,53 @@ export function syncDisputeRoles(
   if (entries === null) return Promise.resolve();
   const sig = JSON.stringify(entries);
   const epoch = sessionEpoch;
-  const prev = syncedSignatures.get(host);
-  if (prev && prev.sig === sig && prev.epoch === epoch) return prev.promise;
+  const prev = latestSyncs.get(host);
+  if (prev && prev.sig === sig && prev.epoch === epoch && prev.status !== "failed") {
+    return prev.promise;
+  }
   const seq = nextDisputeRoleSyncSeq();
+  const record: LatestSyncRecord = {
+    seq,
+    epoch,
+    sig,
+    status: "pending",
+    promise: Promise.resolve(),
+  };
   const promise = host.syncRoles(entries, true, seq).then(
     () => {
       if (sessionEpoch !== epoch || isDisputeSessionShut()) {
-        if (syncedSignatures.get(host)?.promise === promise) syncedSignatures.delete(host);
-        throw new Error("signed_out");
+        record.status = "failed";
+        record.error = new Error("signed_out");
+        if (latestSyncs.get(host) === record) latestSyncs.delete(host);
+        throw record.error;
+      }
+      record.status = "ok";
+      clearConfirmed = true;
+      // If a newer role sync (e.g. owner -> helper downgrade) superseded this one while it was in flight,
+      // follow the newer sync or propagate its failure so waiting actions never run on a stale grant.
+      const newest = latestSyncs.get(host);
+      if (newest && newest !== record && newest.seq > seq) {
+        if (newest.status === "pending") return newest.promise;
+        if (newest.status === "failed") throw newest.error ?? new Error("io_failed");
       }
     },
     (e: unknown) => {
-      if (syncedSignatures.get(host)?.promise === promise) syncedSignatures.delete(host);
+      record.status = "failed";
+      record.error = e;
       throw e;
     },
   );
-  syncedSignatures.set(host, { sig, epoch, promise });
+  record.promise = promise;
+  latestSyncs.set(host, record);
   return promise;
 }
 
 /** Drop the cached role-sync signature (called on sign-out or test reset so the next sign-in always re-syncs). */
 export function resetDisputeRoleSyncCache(host?: DisputesHost): void {
   if (host) {
-    syncedSignatures.delete(host);
+    latestSyncs.delete(host);
   } else if (activeHost) {
-    syncedSignatures.delete(activeHost);
+    latestSyncs.delete(activeHost);
   }
 }
 
@@ -285,12 +325,13 @@ export function resetDisputeRoleSyncCache(host?: DisputesHost): void {
 export function resetDisputeSessionForTest(): void {
   sessionPhase = "active";
   sessionEpoch += 1;
+  lastShutEpoch += 1;
   shopsAtShut = null;
   shopsAtResume = null;
   clearConfirmed = true;
   clearInFlight = null;
   clearTargetHost = null;
-  if (activeHost) syncedSignatures.delete(activeHost);
+  if (activeHost) latestSyncs.delete(activeHost);
 }
 
 function normalizeError(e: unknown): string {

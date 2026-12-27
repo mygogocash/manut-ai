@@ -6,6 +6,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.remindersNote": "提醒仅在 Manut AI 运行时出现。所有截止时间均按 Asia/Bangkok 时区计算。",
   "dispute.listLabel": "按最近截止时间排序的退货申诉案件",
   "dispute.loading": "正在读取退货申诉案件...",
+  "dispute.signedOutNote": "请重新登录或重启应用以查看退货申诉案件。",
   "dispute.emptyTitle": "暂无退货申诉案件",
   "dispute.emptyText": "在本机记录各平台退货截止时间，避免错过申诉窗口。",
   "dispute.ownersOnlyTitle": "退货申诉案件仅限工作区所有者查看",
