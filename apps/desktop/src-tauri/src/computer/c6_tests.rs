@@ -3000,3 +3000,115 @@ fn key_rechecks_focus_and_password_after_observation_and_refuses_terminal_emulat
         assert!(s_term.key_posted_fronts().is_empty());
     }
 }
+
+/// Sensitive numbers formatted with Unicode space separators (NBSP, narrow NBSP, figure space) or Unicode dashes
+/// (en dash, em dash, non-breaking hyphen, minus) are masked in `mask_text`, tree replies, pictures, `list_windows`
+/// titles, and control names returned in tool replies.
+#[test]
+fn unicode_spaces_dashes_and_reply_titles_and_control_names_are_masked() {
+    use super::privacy::mask_text;
+
+    let samples = [
+        ("NBSP card", "4532\u{00A0}1234\u{00A0}5678\u{00A0}9010", "4532"),
+        ("narrow NBSP + figure space card", "4532\u{202F}1234\u{2007}5678\u{00A0}9010", "5678"),
+        ("en-dash card", "4532\u{2013}1234\u{2013}5678\u{2013}9010", "9010"),
+        ("non-breaking hyphen Thai ID", "1\u{2011}1007\u{2011}01234\u{2011}56\u{2011}1", "01234"),
+        ("em-dash + minus phone", "081\u{2014}234\u{2212}5678", "5678"),
+        ("narrow NBSP phone", "+66\u{202F}81\u{00A0}234\u{2013}5678", "234"),
+    ];
+    for (kind, raw, leak) in samples {
+        let (masked, hit) = mask_text(raw);
+        assert!(hit, "{kind} was not masked: {masked}");
+        assert!(!masked.contains(leak), "{kind} leaked {leak}: {masked}");
+    }
+
+    // Window titles in `list_windows` and control names in `click`/`set_value`/`type_text`/`click_at` replies mask
+    // sensitive numbers and approval links.
+    let s = Arc::new(Stand::new().no_screen());
+    s.set_title(TEXTEDIT, 0, "Bill 4532\u{00A0}1234\u{2013}5678\u{202F}9010 https://app.manut.xyz/approve/TITLESEC99");
+    s.change(TEXTEDIT, 0, 1, |x| {
+        x.label = "Pay 081\u{2011}234\u{2011}5678".into();
+    });
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.label = "Account 1\u{2011}1007\u{2011}01234\u{2011}56\u{2011}1".into();
+        x.insert_settable = true;
+    });
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    let listed = r.run(LIST, &json!({})).text;
+    assert!(!listed.contains("4532") && !listed.contains("TITLESEC99"), "list_windows leaked title: {listed}");
+    assert!(listed.contains("[hidden: card]"), "list_windows must mask card title: {listed}");
+
+    let clicked = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(!clicked.error, "{}", clicked.text);
+    assert!(!clicked.text.contains("081") && !clicked.text.contains("5678"), "click reply leaked control name: {}", clicked.text);
+
+    let appended = allow_and_run(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 3, "value": " ok"}));
+    assert!(!appended.error, "{}", appended.text);
+    assert!(!appended.text.contains("1007") && !appended.text.contains("01234"), "type_text reply leaked control name: {}", appended.text);
+}
+
+/// Unreadable AX children fail closed on picture capture (`get_app_state { picture: true }` and `snap::take`) so a
+/// partial accessibility read never sends an unmasked screenshot.
+#[test]
+fn unreadable_ax_children_fail_closed_and_send_no_picture() {
+    let s = Arc::new(Stand::new());
+    s.set_unreadable_children(true);
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(!out.error, "{}", out.text);
+    assert!(out.image.is_none(), "unreadable AX children must fail closed and send no picture");
+    assert!(out.text.contains("could not be read"), "{}", out.text);
+
+    let super::snap::Taken::Snapshot(sn) = super::snap::take(s.as_ref(), true) else {
+        panic!("expected Snapshot");
+    };
+    assert!(sn.picture.is_none() && sn.no_picture);
+    assert!(
+        sn.no_picture_why.as_deref().is_some_and(|w| w.contains("could not be read")),
+        "{:?}",
+        sn.no_picture_why
+    );
+}
+
+/// A button whose label changes during settling or pre-action observation (e.g. `"Save"` -> `"Send"`) is refused
+/// immediately before `begin_mutation` with zero actions executed.
+#[test]
+fn click_refuses_when_button_label_changes_during_settle_or_observation() {
+    // 1. Button label changes from "Save" to "Send" during `settle_window_on` -> refused, 0 acts.
+    let s1 = Arc::new(Stand::new());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    let args = json!({"app": "TextEdit", "element_index": 2});
+    let a1 = card(&r1, CLICK, &args);
+    assert!(r1.answered(CLICK, &args, &a1));
+    let s1_cb = Arc::clone(&s1);
+    let frames = Arc::new(AtomicUsize::new(0));
+    let f_cb = Arc::clone(&frames);
+    s1.on_frame(Some(Arc::new(move |_pid, _slot| {
+        if f_cb.fetch_add(1, Ordering::SeqCst) == 1 {
+            s1_cb.change(TEXTEDIT, 0, 1, |x| x.label = "Send".into());
+        }
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]))
+    })));
+    let rep1 = r1.run(CLICK, &args);
+    s1.on_frame(None);
+    assert!(rep1.error && rep1.text.contains("control changed"), "label change during settle must refuse: {}", rep1.text);
+    assert!(s1.acts().is_empty(), "must not click after button label changed during settle");
+
+    // 2. Button label changes from "Save" to "Send" during `observe_window_on` (Screen capture off) -> refused, 0 acts.
+    let s2 = Arc::new(Stand::new().no_screen());
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let a2 = card(&r2, CLICK, &args);
+    assert!(r2.answered(CLICK, &args, &a2));
+    let s2_cb = Arc::clone(&s2);
+    s2.on_tree(Some(Arc::new(move |_pid, _w| {
+        s2_cb.change(TEXTEDIT, 0, 1, |x| x.label = "Send".into());
+    })));
+    let rep2 = r2.run(CLICK, &args);
+    s2.on_tree(None);
+    assert!(rep2.error && rep2.text.contains("control changed"), "label change during observation must refuse: {}", rep2.text);
+    assert!(s2.acts().is_empty(), "must not click after button label changed during observation");
+}

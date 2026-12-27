@@ -40,6 +40,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.menu": "{app} で {menu} を選びますか？",
   "computer.ask.menuShortcut": "{app} で {menu}（{keys}）を選びますか？",
   "computer.ask.bringsFront": "{app} を手前に表示します。",
+  "computer.ask.scroll": "{app} で {control} をスクロールしますか？",
   "computer.ask.app": "アプリ: {app}",
   "computer.ask.window": "画面: {window}",
   "computer.ask.control": "操作部品: {control}",

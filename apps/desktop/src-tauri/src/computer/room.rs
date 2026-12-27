@@ -200,6 +200,11 @@ pub trait Desk: Send + Sync {
     }
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
+    /// Reads the accessibility tree of window `window` of `pid` together with whether every element's children were
+    /// read cleanly (`false` when an AX subtree read failed or hit truncation limits).
+    fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
+        self.tree(pid, window).map(|nodes| (nodes, true))
+    }
     /// Captures window `window` of app `pid` as raw RGBA pixels (ScreenCaptureKit on macOS) so `room.rs` can paint over
     /// sensitive fields and compare local frames for settling and after-action outcomes.
     fn capture_rgba(&self, _pid: i32, _window: usize) -> Result<Option<RgbaFrame>, String> {
@@ -1470,7 +1475,7 @@ impl Room {
                                 return Err("Computer use never touches a password field.".into());
                             }
                             if idx > 0 && is_tree_clickable_role(&n.role) {
-                                return Err(format!("Element [{}] ({}) is already at that spot in the tree; use `click` with `element_index` instead of `click_at`. `click_at` is only for controls the tree does not hold.", idx + 1, control_name(n)));
+                                return Err(format!("Element [{}] ({}) is already at that spot in the tree; use `click` with `element_index` instead of `click_at`. `click_at` is only for controls the tree does not hold.", idx + 1, sanitize_reply_text(&control_name(n))));
                             }
                         }
                     }
@@ -1595,7 +1600,8 @@ impl Room {
                 let titles = self.windows(app.pid).unwrap_or_default();
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, titles.len()));
                 for (i, t) in titles.iter().enumerate() {
-                    out.push(format!("  {}. {}", i + 1, if t.trim().is_empty() { "(untitled)".to_string() } else { short(t, SHOWN_CHARS) }));
+                    let safe_title = sanitize_reply_text(t);
+                    out.push(format!("  {}. {}", i + 1, if safe_title.is_empty() { "(untitled)".to_string() } else { safe_title }));
                 }
             } else {
                 // a window's title can say private things: only an app the person allowed shows them
@@ -1797,7 +1803,7 @@ impl Room {
                 Some(q) => {
                     let ql = q.to_lowercase();
                     nodes.iter().any(|n| {
-                        let safe_name = hide_links(&control_name(n)).to_lowercase();
+                        let safe_name = sanitize_reply_text(&control_name(n)).to_lowercase();
                         safe_name.contains(&ql) || role_words(&n.role).to_lowercase().contains(&ql)
                     })
                 }
@@ -1874,7 +1880,7 @@ impl Room {
                             return Err("The control moved or changed its place in the window after this card was shown, so nothing was done. Look again and ask again.".into());
                         }
                         window_of_on(desk.as_ref(), &handle)?;
-                        let name = control_name(&now);
+                        let name = sanitize_reply_text(&control_name(&now));
                         match value {
                             None => {
                                 // Never skip pixel settling if Screen capture was revoked mid-step.
@@ -1906,6 +1912,21 @@ impl Room {
                                 let pt = place.frame.map(|f| [f[0] as f64 + f[2] as f64 / 2.0, f[1] as f64 + f[3] as f64 / 2.0]);
                                 let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
                                 let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                                // Repeat the full target check (existence, password field, role/label, place, window,
+                                // Accessibility, and screen lock) immediately before `begin_mutation` so a label or
+                                // role change during settling or observation is refused.
+                                let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was clicked. Look again.")?;
+                                let latest_tidy = Room::tidy(latest);
+                                if latest_tidy.secure() {
+                                    return Err("Computer use never touches a password field.".into());
+                                }
+                                if latest_tidy.role != role || latest_tidy.label != label {
+                                    return Err("The control changed since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                                }
+                                if desk.place(&handle).as_ref() != Some(&place) {
+                                    return Err("The control moved or changed its place in the window since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                                }
+                                window_of_on(desk.as_ref(), &handle)?;
                                 if !desk.accessibility() {
                                     return Err(NO_ACCESSIBILITY.into());
                                 }
@@ -1940,11 +1961,17 @@ impl Room {
                                 }
                                 let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
                                 let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
-                                // Re-check field contents, Accessibility, and screen lock immediately before mutating.
+                                // Re-check full control identity, place, field contents, Accessibility, and screen lock
+                                // immediately before mutating.
                                 let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
-                                if Room::tidy(latest.clone()).secure() {
+                                let latest_tidy = Room::tidy(latest.clone());
+                                if latest_tidy.secure() {
                                     return Err("Computer use never touches a password field.".into());
                                 }
+                                if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
+                                    return Err("The control changed since the person said yes, so nothing was typed. Look again and ask again.".into());
+                                }
+                                window_of_on(desk.as_ref(), &handle)?;
                                 if latest.value != held {
                                     return Err(HELD_CHANGED.into());
                                 }
@@ -1995,7 +2022,7 @@ impl Room {
                         if raw.value.as_deref() != Some(held.as_str()) {
                             return Err(APPEND_HELD_CHANGED.into());
                         }
-                        let name = control_name(&now);
+                        let name = sanitize_reply_text(&control_name(&now));
                         let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
                         let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
                         // Re-check field contents, Accessibility, and screen lock immediately before mutating.
@@ -2277,6 +2304,14 @@ impl Room {
                             return Err("The window changed or moved while settling, so nothing was clicked. Look again and ask again.".into());
                         }
                         let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
+                        // Read pre-action observation FIRST so the final tree, password, spot-pixel, frame, and
+                        // occlusion checks run immediately before `begin_mutation`.
+                        let before = observe_window_on(desk.as_ref(), pid, win_idx, desk.screen());
+                        let win_before_spot = window_of_on(desk.as_ref(), &root_handle)?;
+                        if win_before_spot.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
+                            return Err("The window changed or moved since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
                         // Fail closed: require a fresh tree read on the resolved window, verify no password field is
                         // under (x, y) (or lacks bounds), and verify no tree-clickable control appeared at (x, y).
                         let fresh = desk
@@ -2300,7 +2335,7 @@ impl Room {
                             }
                         }
                         // Verify the spot's masked pixels still match what the person approved on the card (ignoring
-                        // thin blinking carets <= CARET_PX).
+                        // thin blinking carets <= CARET_PX) immediately before `begin_mutation`.
                         let (cur_rgba, _) = capture_masked_window_on(desk.as_ref(), pid, win_idx, window_number)
                             .map_err(|_| "Could not verify the spot picture before clicking, so nothing was clicked. Look again.")?;
                         let cur_spot = cur_rgba
@@ -2314,9 +2349,7 @@ impl Room {
                         {
                             return Err("The spot changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
-                        let before = observe_window_on(desk.as_ref(), pid, win_idx, desk.screen());
-                        // Re-check Accessibility, screen lock, and occlusion immediately before mutating (after
-                        // settling and observation) so a newly opened modal/sheet can never steal the click.
+                        // Re-check Accessibility, screen lock, and occlusion immediately before mutating.
                         if !desk.accessibility() {
                             return Err(NO_ACCESSIBILITY.into());
                         }
@@ -2479,7 +2512,8 @@ pub(crate) fn capture_masked_window_on(
     if !desk.screen() {
         return Err("macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.".into());
     }
-    let raw_nodes: Vec<Node> = desk.tree(pid, win_idx)?.into_iter().take(MAX_NODES).collect();
+    let (raw_nodes_all, pre_children_complete) = desk.tree_checked(pid, win_idx)?;
+    let raw_nodes: Vec<Node> = raw_nodes_all.into_iter().take(MAX_NODES).collect();
     let root = raw_nodes.first().ok_or("that window is no longer open")?;
     let root_win = desk.window_of(&root.handle).ok_or("that window is no longer open")?;
     let root_title = clean(&root_win.title);
@@ -2513,7 +2547,7 @@ pub(crate) fn capture_masked_window_on(
     if own_window(&root_title, &addresses) {
         return Err(OWN_PAGE.into());
     }
-    let complete = tree_is_complete(&nodes);
+    let complete = pre_children_complete && tree_is_complete(&nodes);
     let mut plan = privacy::mask_nodes_detailed(&mut nodes);
     // Promote any `link_lines` node whose live `AXValue` contained `\p{Cf}` format characters to `plan.whole`.
     let mut promoted = Vec::new();
@@ -2568,7 +2602,11 @@ pub(crate) fn capture_masked_window_on(
     // privacy-relevant AX attribute stayed unchanged across capture.
     let after_idx = window_index_for_number(desk, pid, Some(expected_wid))
         .ok_or("the bound window closed or changed identity while capturing the picture, so no picture was sent")?;
-    let raw_after: Vec<Node> = desk.tree(pid, after_idx)?.into_iter().take(MAX_NODES).collect();
+    let (raw_after_all, post_children_complete) = desk.tree_checked(pid, after_idx)?;
+    let raw_after: Vec<Node> = raw_after_all.into_iter().take(MAX_NODES).collect();
+    if !pre_children_complete || !post_children_complete {
+        return Err("part of the window's controls could not be read, so sensitive fields could not be verified and no picture was sent".into());
+    }
     let root_after = raw_after.first().ok_or("the bound window closed while capturing the picture, so no picture was sent")?;
     let root_win_after = desk
         .window_of(&root_after.handle)

@@ -313,8 +313,29 @@ impl Ax {
     }
 
     fn elements(&self, name: &str) -> Vec<Ax> {
-        let Some(arr) = self.attr(name).and_then(|v| v.downcast::<CFArray>()) else { return Vec::new() };
-        arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect()
+        self.elements_checked(name).unwrap_or_default()
+    }
+
+    /// Reads an array-valued AX attribute, distinguishing genuinely absent/empty attributes (`kAXErrorAttributeUnsupported`
+    /// `-25205`, `kAXErrorNoValue` `-25212`) from real read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
+    /// busy app) so callers can fail closed instead of treating an unreadable subtree as empty.
+    fn elements_checked(&self, name: &str) -> Result<Vec<Ax>, i32> {
+        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+        const AX_ERROR_NO_VALUE: i32 = -25212;
+        let key = CFString::new(name);
+        let mut v: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
+        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
+            return Ok(Vec::new());
+        }
+        if err != 0 || v.is_null() {
+            return Err(if err != 0 { err } else { -1 });
+        }
+        let cf = unsafe { CFType::wrap_under_create_rule(v) };
+        let Some(arr) = cf.downcast::<CFArray>() else {
+            return Err(-1);
+        };
+        Ok(arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect())
     }
 
     fn element(&self, name: &str) -> Option<Ax> {
@@ -706,14 +727,32 @@ impl Desk for Mac {
     }
 
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
+        self.tree_checked(pid, window).map(|(nodes, _)| nodes)
+    }
+
+    fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
         let root = Mac::window(pid, window)?;
         let mut out = Vec::new();
+        let mut complete = true;
         let mut stack = vec![(root, 0usize)];
         while let Some((el, depth)) = stack.pop() {
             if out.len() >= MAX_NODES {
+                complete = false;
                 break;
             }
-            let children = if depth < MAX_DEPTH { el.elements("AXChildren") } else { Vec::new() };
+            let children = match el.elements_checked("AXChildren") {
+                Ok(c) if depth < MAX_DEPTH => c,
+                Ok(c) => {
+                    if !c.is_empty() {
+                        complete = false;
+                    }
+                    Vec::new()
+                }
+                Err(_) => {
+                    complete = false;
+                    Vec::new()
+                }
+            };
             if let Some(n) = el.node(depth) {
                 out.push(n);
             }
@@ -721,7 +760,7 @@ impl Desk for Mac {
                 stack.push((c, depth + 1));
             }
         }
-        Ok(out)
+        Ok((out, complete))
     }
 
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {

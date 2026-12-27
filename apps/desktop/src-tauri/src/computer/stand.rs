@@ -206,6 +206,8 @@ pub struct Stand {
     fail_window_numbers: AtomicBool,
     /// Optional window ID returned by `capture_rgba_by_number` instead of `target_wid` to test mismatch refusal.
     capture_window_id_override: Mutex<Option<u32>>,
+    /// When true, `tree_checked()` marks the tree incomplete (simulating unreadable AXChildren).
+    unreadable_children: AtomicBool,
 }
 
 impl Stand {
@@ -286,6 +288,7 @@ impl Stand {
             fail_tree: AtomicBool::new(false),
             fail_window_numbers: AtomicBool::new(false),
             capture_window_id_override: Mutex::new(None),
+            unreadable_children: AtomicBool::new(false),
         }
     }
 
@@ -370,6 +373,11 @@ impl Stand {
     /// Overrides the window ID reported by `capture_rgba_by_number` to test fail-closed window-identity mismatch checks.
     pub fn set_capture_window_id_override(&self, wid: Option<u32>) {
         *self.capture_window_id_override.lock_or_recover() = wid;
+    }
+
+    /// Marks `tree_checked()` as having unreadable AX children so tests verify fail-closed picture refusal.
+    pub fn set_unreadable_children(&self, unreadable: bool) {
+        self.unreadable_children.store(unreadable, Ordering::SeqCst);
     }
 
     fn slots_for(&self, pid: i32) -> Vec<usize> {
@@ -613,6 +621,10 @@ impl Desk for Stand {
         };
         let n = self.nodes.lock_or_recover().get(&(pid, slot)).map_or(0, Vec::len);
         Ok((0..n).filter_map(|i| self.node(pid, slot, i)).collect())
+    }
+    fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
+        let nodes = self.tree(pid, window)?;
+        Ok((nodes, !self.unreadable_children.load(Ordering::SeqCst)))
     }
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
         self.note(format!("capture {pid} {window}"));

@@ -78,8 +78,38 @@ fn is_any_digit(c: char) -> bool {
     c.is_ascii_digit() || ('\u{0E50}'..='\u{0E59}').contains(&c) || ('\u{FF10}'..='\u{FF19}').contains(&c)
 }
 
-/// Maps Thai (`๐-๙`) and fullwidth (`０-９`) numerals to ASCII digits while recording each normalized byte boundary's
-/// offset in `text`, so non-sensitive Thai numerals stay untouched while sensitive patterns match uniformly.
+fn is_unicode_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00A0}' // NO-BREAK SPACE
+        | '\u{1680}' // OGHAM SPACE MARK
+        | '\u{2000}'..='\u{200A}' // EN QUAD..HAIR SPACE (incl. figure space U+2007, thin space U+2009)
+        | '\u{202F}' // NARROW NO-BREAK SPACE
+        | '\u{205F}' // MEDIUM MATHEMATICAL SPACE
+        | '\u{3000}' // IDEOGRAPHIC SPACE
+    )
+}
+
+fn is_unicode_dash(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2010}' // HYPHEN
+        | '\u{2011}' // NON-BREAKING HYPHEN
+        | '\u{2012}' // FIGURE DASH
+        | '\u{2013}' // EN DASH
+        | '\u{2014}' // EM DASH
+        | '\u{2015}' // HORIZONTAL BAR
+        | '\u{2212}' // MINUS SIGN
+        | '\u{FE58}' // SMALL EM DASH
+        | '\u{FE63}' // SMALL HYPHEN-MINUS
+        | '\u{FF0D}' // FULLWIDTH HYPHEN-MINUS
+    )
+}
+
+/// Maps Thai (`๐-๙`) and fullwidth (`０-９`) numerals to ASCII digits, plus Unicode space separators (NBSP, narrow
+/// NBSP, figure/thin/ideographic spaces, etc.) to ASCII space and Unicode dashes/hyphens (en/em dash, non-breaking
+/// hyphen, minus, etc.) to ASCII `-`, while recording each normalized byte boundary's offset in `text`. Non-sensitive
+/// text stays untouched because replacements splice back into the original byte spans.
 fn normalize_digits_with_map(text: &str) -> (String, Vec<usize>) {
     let mut norm = String::with_capacity(text.len());
     let mut map = Vec::with_capacity(text.len() + 1);
@@ -87,6 +117,12 @@ fn normalize_digits_with_map(text: &str) -> (String, Vec<usize>) {
         let mapped = match ch {
             '\u{0E50}'..='\u{0E59}' => (b'0' + (ch as u32 - 0x0E50) as u8) as char,
             '\u{FF10}'..='\u{FF19}' => (b'0' + (ch as u32 - 0xFF10) as u8) as char,
+            '\u{FF0B}' => '+',
+            '\u{FF08}' => '(',
+            '\u{FF09}' => ')',
+            '\u{FF0E}' => '.',
+            c if is_unicode_space(c) => ' ',
+            c if is_unicode_dash(c) => '-',
             other => other,
         };
         let mut buf = [0u8; 4];

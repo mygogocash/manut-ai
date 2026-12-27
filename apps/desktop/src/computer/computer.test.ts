@@ -49,6 +49,7 @@ describe("computer use on the page", () => {
     // `bringsFront` stays only on `key` when strictly boolean true
     expect(computerAsk({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S", bringsFront: true })).toEqual({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
     expect(computerAsk({ act: "key", app: "TextEdit", keys: "Return", bringsFront: "yes" })).toBeNull();
+    expect(computerAsk({ act: "scroll", app: "TextEdit", window: "Untitled", control: "down (4 lines)" })).toEqual({ act: "scroll", app: "TextEdit", window: "Untitled", control: "down (4 lines)" });
     // `rich` stays only on `replace` when strictly boolean true
     expect(computerAsk({ act: "set", app: "TextEdit", control: "text area", text: "x", rich: true })).toEqual({ act: "set", app: "TextEdit", control: "text area", text: "x" });
     expect(computerAsk({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x", rich: "yes" })).toBeNull();

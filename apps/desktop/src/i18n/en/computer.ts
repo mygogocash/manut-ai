@@ -38,6 +38,7 @@ export const computer = {
   "computer.ask.menu": "Choose {menu} in {app}?",
   "computer.ask.menuShortcut": "Choose {menu} ({keys}) in {app}?",
   "computer.ask.bringsFront": "{app} will be brought to the front.",
+  "computer.ask.scroll": "Scroll {control} in {app}?",
   "computer.ask.app": "App: {app}",
   "computer.ask.window": "Window: {window}",
   "computer.ask.control": "Control: {control}",

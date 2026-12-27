@@ -104,4 +104,19 @@ describe("a computer use card", () => {
       expect(kf.lines.length, l).toBeGreaterThan(kn.lines.length);
     }
   });
+
+  it("localizes scroll approval cards in all five languages", () => {
+    setLang("en");
+    const sc = computerWords({ act: "scroll", app: "TextEdit", window: "Draft", control: "down (4 lines)" });
+    expect(sc.title).toBe("Scroll down (4 lines) in TextEdit?");
+    expect(sc.lines).toContain("Window: Draft");
+    expect(sc.lines).toContain("Control: down (4 lines)");
+    for (const l of LANGS) {
+      setLang(l);
+      const w = computerWords({ act: "scroll", app: "TextEdit", window: "Draft", control: "down (4 lines)" });
+      expect(w.title, l).toContain("TextEdit");
+      expect(w.title, l).toContain("down (4 lines)");
+      expect(w.title, l).not.toContain("Choose");
+    }
+  });
 });

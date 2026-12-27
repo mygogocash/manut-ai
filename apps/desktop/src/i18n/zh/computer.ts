@@ -40,6 +40,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.ask.menu": "要在 {app} 中选择 {menu} 吗？",
   "computer.ask.menuShortcut": "要在 {app} 中选择 {menu}（{keys}）吗？",
   "computer.ask.bringsFront": "会将 {app} 切换到最前面。",
+  "computer.ask.scroll": "要在 {app} 中滚动 {control} 吗？",
   "computer.ask.app": "应用：{app}",
   "computer.ask.window": "界面：{window}",
   "computer.ask.control": "控件：{control}",
