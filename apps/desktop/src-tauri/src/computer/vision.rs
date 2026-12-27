@@ -14,8 +14,16 @@ use super::room::{hide_links, link_full_spans};
 /// Hard cap on the Vision link/barcode scan: if it takes longer than one second, send no picture.
 pub const VISION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
+#[cfg(any(target_os = "macos", test))]
+fn looks_like_token(tok: &str) -> bool {
+    tok.len() >= 8
+        || (tok.len() >= 4
+            && tok.chars().any(|c| c.is_ascii_digit() || c == '_' || c == '-' || c == '%' || c.is_ascii_uppercase()))
+}
+
 /// True when `text` recognized by Vision holds a `LINK_PATHS` approval link (including percent-encoded/escaped forms,
-/// or a left-edge clipped link whose leading `/` scrolled out of the image at `at_left_edge`).
+/// left-edge clipped links whose leading `/` scrolled out of the image at `at_left_edge`, or clipped stems inside an
+/// inset scrolled pane).
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
     if text.trim().is_empty() {
@@ -29,19 +37,25 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
     if compact != text && (hide_links(&compact) != compact || !link_full_spans(&compact).is_empty()) {
         return true;
     }
+    // Strip leading non-alphanumeric border artifacts (e.g. "| pprove/TOK" from a chat bubble edge) when checking
+    // left-clipped stems.
+    let trimmed = compact.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '\\' && c != '%');
     if at_left_edge {
         // When a link is half scrolled out on the left edge of the window (e.g. "approve/TOKEN" or "pprove/TOKEN"),
         // test whether prepending `/` (or the clipped prefix of `approve`/`delete`/`join`) forms a `LINK_PATHS` link.
-        for prefix in ["/", "/a", "/ap", "/app", "/appr", "/appro", "/d", "/de", "/del", "/dele", "/j", "/jo"] {
-            let candidate = format!("{prefix}{compact}");
-            if hide_links(&candidate) != candidate {
-                return true;
+        for candidate_base in [compact.as_str(), trimmed] {
+            for prefix in ["/", "/a", "/ap", "/app", "/appr", "/appro", "/d", "/de", "/del", "/dele", "/j", "/jo"] {
+                let candidate = format!("{prefix}{candidate_base}");
+                if hide_links(&candidate) != candidate {
+                    return true;
+                }
             }
         }
     } else {
-        // Inside a scrolled pane not flush with x=0, clipped prefixes like "pprove/<token>" or "elete/<token>" never
-        // occur in ordinary prose, and unslashed "approve/<token>" matches when the token looks like a secret token.
-        let lower = compact.to_ascii_lowercase();
+        // Inside an inset scrolled pane (vx > 0.04), clipped stems like "pprove/<tok>", "rove/<tok>", "elete/<tok>",
+        // "oin/<tok>" and unslashed "approve/<tok>" match when followed by a token-like suffix (avoiding prose like
+        // "approve/reject").
+        let lower = trimmed.to_ascii_lowercase();
         for clipped in ["pprove/", "prove/", "elete/", "lete/"] {
             if let Some(rest) = lower.strip_prefix(clipped) {
                 let tok_len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(b)).count();
@@ -50,13 +64,21 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
                 }
             }
         }
+        for short_clipped in ["rove/", "ove/", "ete/", "oin/"] {
+            if let Some(rest) = lower.strip_prefix(short_clipped) {
+                let raw_rest = &trimmed[short_clipped.len()..];
+                let tok: &str = raw_rest.split(|c: char| !(c.is_ascii_alphanumeric() || "-._~%".contains(c))).next().unwrap_or("");
+                if !rest.is_empty() && looks_like_token(tok) {
+                    return true;
+                }
+            }
+        }
         for bare in ["approve/", "delete/", "join/"] {
             if let Some(pos) = lower.find(bare) {
-                if pos == 0 || compact.as_bytes()[pos - 1] == b'\\' {
-                    let raw_rest = &compact[pos + bare.len()..];
+                if pos == 0 || !trimmed.as_bytes()[pos - 1].is_ascii_alphanumeric() {
+                    let raw_rest = &trimmed[pos + bare.len()..];
                     let tok: &str = raw_rest.split(|c: char| !(c.is_ascii_alphanumeric() || "-._~%".contains(c))).next().unwrap_or("");
-                    let looks_token = tok.len() >= 8 || tok.chars().any(|c| c.is_ascii_digit() || c == '_' || c == '-' || c == '%' || c.is_ascii_uppercase());
-                    if looks_token {
+                    if looks_like_token(tok) {
                         return true;
                     }
                 }
@@ -78,40 +100,40 @@ pub(crate) fn vision_box_to_global(vx: f64, vy: f64, vw: f64, vh: f64, region: [
     [x, y, w, h]
 }
 
-/// Given `(text, normalized_rect)` observations in arbitrary order, returns the global-point rects of every observation
-/// that holds a `LINK_PATHS` link alone or joined across neighbouring observations (e.g. a URL split across two boxes
-/// or wrapped across two consecutive lines).
+/// Groups observations into horizontal reading lines using strictly transitive total-order sorting (never panics on
+/// staggered multi-column layouts).
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [f64; 4], pad_pt: f64) -> Vec<[f64; 4]> {
-    if obs.is_empty() {
-        return Vec::new();
-    }
-    // Sort in reading order: top-to-bottom (higher Vision `y` first), then left-to-right (smaller `x` first).
-    let mut order: Vec<usize> = (0..obs.len()).collect();
-    order.sort_by(|&a, &b| {
-        let ra = obs[a].1;
-        let rb = obs[b].1;
-        let same_line = (ra[1] - rb[1]).abs() <= ra[3].max(rb[3]) * 0.6;
-        if same_line {
-            ra[0].total_cmp(&rb[0])
-        } else {
-            rb[1].total_cmp(&ra[1])
+fn group_reading_lines(obs: &[(String, [f64; 4])]) -> Vec<Vec<usize>> {
+    let mut by_y: Vec<usize> = (0..obs.len()).collect();
+    // Strict total order: higher Vision `y` (nearer top of image) first, then smaller `x` first.
+    by_y.sort_by(|&a, &b| obs[b].1[1].total_cmp(&obs[a].1[1]).then_with(|| obs[a].1[0].total_cmp(&obs[b].1[0])));
+    let mut lines: Vec<(f64, f64, Vec<usize>)> = Vec::new();
+    for idx in by_y {
+        let [_, vy, _, vh] = obs[idx].1;
+        if let Some((anchor_y, anchor_h, members)) = lines.last_mut() {
+            if (vy - *anchor_y).abs() <= anchor_h.max(vh) * 0.6 {
+                *anchor_h = anchor_h.max(vh);
+                members.push(idx);
+                continue;
+            }
         }
-    });
-
-    let mut flagged = vec![false; obs.len()];
-    for &idx in &order {
-        let (ref text, [vx, _, _, _]) = obs[idx];
-        if vision_text_has_link(text, vx <= 0.04) {
-            flagged[idx] = true;
-        }
+        lines.push((vy, vh, vec![idx]));
     }
+    let mut out = Vec::with_capacity(lines.len());
+    for (_, _, mut members) in lines {
+        members.sort_by(|&a, &b| obs[a].1[0].total_cmp(&obs[b].1[0]));
+        out.push(members);
+    }
+    out
+}
 
-    // Join adjacent observations in reading order (without spaces) so a URL split across two boxes or wrapped across
-    // consecutive lines still triggers marking every contributing box.
+/// Checks a sequence of observation indices joined without whitespace for both full `LINK_PATHS` links and clipped
+/// left-edge/inset-pane links, flagging every contributing observation.
+#[cfg(any(target_os = "macos", test))]
+fn flag_joined_sequence(obs: &[(String, [f64; 4])], seq: &[usize], flagged: &mut [bool]) {
     let mut joined = String::new();
-    let mut spans: Vec<(usize, usize, usize)> = Vec::new(); // (obs_idx, byte_start, byte_end)
-    for &idx in &order {
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    for &idx in seq {
         let piece: String = obs[idx].0.chars().filter(|c| !c.is_whitespace()).collect();
         if piece.is_empty() {
             continue;
@@ -120,10 +142,90 @@ pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [
         joined.push_str(&piece);
         spans.push((idx, start, joined.len()));
     }
+    if spans.is_empty() {
+        return;
+    }
     for (ms, me) in link_full_spans(&joined) {
         for &(idx, ps, pe) in &spans {
             if ps < me && pe > ms {
                 flagged[idx] = true;
+            }
+        }
+    }
+    // Also catch split + left-clipped links (e.g. box 1 at x<=0.04 reads "approve/" and box 2 reads "SECRET123").
+    let first_at_left = spans.first().is_some_and(|&(idx, _, _)| obs[idx].1[0] <= 0.04);
+    if spans.len() >= 2 && vision_text_has_link(&joined, first_at_left) {
+        // Flag only the minimal adjacent window(s) that match, avoiding painting unrelated distant boxes on the line.
+        for start_i in 0..spans.len() {
+            for end_i in (start_i + 1)..spans.len() {
+                let sub = &joined[spans[start_i].1..spans[end_i].2];
+                let sub_left = obs[spans[start_i].0].1[0] <= 0.04;
+                if vision_text_has_link(sub, sub_left) {
+                    let left_alone = vision_text_has_link(&joined[spans[start_i].1..spans[end_i - 1].2], sub_left);
+                    let right_alone = vision_text_has_link(&joined[spans[start_i + 1].1..spans[end_i].2], obs[spans[start_i + 1].0].1[0] <= 0.04);
+                    if !left_alone && !right_alone {
+                        for &(idx, _, _) in &spans[start_i..=end_i] {
+                            flagged[idx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Given `(text, normalized_rect)` observations in arbitrary order, returns the global-point rects of every observation
+/// that holds a `LINK_PATHS` link alone or joined across neighbouring observations (same-line splits, wrapped lines,
+/// split+clipped links, and vertically adjacent same-column wraps even when a sidebar/timestamp column interleaves).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn link_rects_from_observations(obs: &[(String, [f64; 4])], region: [f64; 4], pad_pt: f64) -> Vec<[f64; 4]> {
+    if obs.is_empty() {
+        return Vec::new();
+    }
+    let lines = group_reading_lines(obs);
+    let mut flagged = vec![false; obs.len()];
+
+    // 1. Individual boxes.
+    for line in &lines {
+        for &idx in line {
+            let (ref text, [vx, _, _, _]) = obs[idx];
+            if vision_text_has_link(text, vx <= 0.04) {
+                flagged[idx] = true;
+            }
+        }
+        // 2. Same-line joined boxes (handles split + left-clipped without cross-line noise).
+        if line.len() >= 2 {
+            flag_joined_sequence(obs, line, &mut flagged);
+        }
+    }
+
+    // 3. Full reading-order joined stream (handles multi-line wrapped URLs).
+    let flat_order: Vec<usize> = lines.iter().flat_map(|l| l.iter().copied()).collect();
+    flag_joined_sequence(obs, &flat_order, &mut flagged);
+
+    // 4. Same-column vertically adjacent pairs (skipping interleaved sidebar/timestamp lines in other columns so a
+    //    2-line wrapped URL in a chat pane is still joined even when a sidebar or timestamp sits in between).
+    for i in 0..lines.len() {
+        for &top_idx in &lines[i] {
+            let [tx, ty, tw, th] = obs[top_idx].1;
+            let tx_end = tx + tw;
+            for line_below in &lines[(i + 1)..] {
+                let mut matched_col = false;
+                for &bot_idx in line_below {
+                    let [bx, by, bw, bh] = obs[bot_idx].1;
+                    let bx_end = bx + bw;
+                    let overlaps_x = tx < bx_end && bx < tx_end;
+                    if overlaps_x {
+                        matched_col = true;
+                        let dy = (ty - by).abs();
+                        if dy <= (th + bh).max(0.05) * 2.5 {
+                            flag_joined_sequence(obs, &[top_idx, bot_idx], &mut flagged);
+                        }
+                    }
+                }
+                if matched_col {
+                    break;
+                }
             }
         }
     }
@@ -143,6 +245,7 @@ pub mod macos {
     #[cfg(test)]
     use std::ffi::c_void;
     use std::ffi::CStr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, OnceLock};
     use std::time::Duration;
 
@@ -156,6 +259,9 @@ pub mod macos {
 
     const TEXT_PAD_PT: f64 = 5.0;
     const BARCODE_PAD_PT: f64 = 8.0;
+    /// Cap on concurrent Vision worker threads so repeated timeouts cannot accumulate unbounded threads/buffers.
+    const MAX_CONCURRENT_VISION_SCANS: usize = 2;
+    static ACTIVE_VISION_SCANS: AtomicUsize = AtomicUsize::new(0);
 
     #[link(name = "Vision", kind = "framework")]
     extern "C" {}
@@ -199,120 +305,138 @@ pub mod macos {
         if !ensure_vision_loaded() {
             return Err("Apple Vision is unavailable on this Mac, so no picture was sent.".into());
         }
+        // Catch both Objective-C `NSException`s (via `objc2::exception::catch`, since `objc2` enables `exception` and
+        // not `catch-all`) and any Rust panics so Vision failures always fail closed cleanly without aborting.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            autoreleasepool(|_| {
-                let handler_cls = AnyClass::get(c"VNImageRequestHandler").ok_or("VNImageRequestHandler unavailable")?;
-                let text_cls = AnyClass::get(c"VNRecognizeTextRequest").ok_or("VNRecognizeTextRequest unavailable")?;
-                let barcode_cls = AnyClass::get(c"VNDetectBarcodesRequest").ok_or("VNDetectBarcodesRequest unavailable")?;
-                let dict_cls = AnyClass::get(c"NSDictionary").ok_or("NSDictionary unavailable")?;
-                let array_cls = AnyClass::get(c"NSArray").ok_or("NSArray unavailable")?;
-                let nsstring_cls = AnyClass::get(c"NSString").ok_or("NSString unavailable")?;
+            unsafe {
+                objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+                    autoreleasepool(|_| {
+                        let handler_cls = AnyClass::get(c"VNImageRequestHandler").ok_or("VNImageRequestHandler unavailable")?;
+                        let text_cls = AnyClass::get(c"VNRecognizeTextRequest").ok_or("VNRecognizeTextRequest unavailable")?;
+                        let barcode_cls = AnyClass::get(c"VNDetectBarcodesRequest").ok_or("VNDetectBarcodesRequest unavailable")?;
+                        let dict_cls = AnyClass::get(c"NSDictionary").ok_or("NSDictionary unavailable")?;
+                        let array_cls = AnyClass::get(c"NSArray").ok_or("NSArray unavailable")?;
+                        let nsstring_cls = AnyClass::get(c"NSString").ok_or("NSString unavailable")?;
 
-                with_rgba_cgimage(frame, |cg_img| -> Result<(Vec<(String, [f64; 4])>, Vec<(String, [f64; 4])>), String> {
-                    unsafe {
-                        let empty_dict: *mut AnyObject = msg_send![dict_cls, dictionary];
-                        let handler_alloc: *mut AnyObject = msg_send![handler_cls, alloc];
-                        let handler_ptr: *mut AnyObject = msg_send![handler_alloc, initWithCGImage: cg_img, options: empty_dict];
-                        if handler_ptr.is_null() {
-                            return Err("Vision could not read the picture, so no picture was sent.".into());
-                        }
-                        let _handler = OwnedObj(handler_ptr);
-
-                        // Configure VNRecognizeTextRequest: accurate level, ASCII/en-US, language correction OFF so
-                        // random approval tokens and percent-escapes are never altered.
-                        let text_alloc: *mut AnyObject = msg_send![text_cls, alloc];
-                        let text_ptr: *mut AnyObject = msg_send![text_alloc, init];
-                        if text_ptr.is_null() {
-                            return Err("Vision text request could not start, so no picture was sent.".into());
-                        }
-                        let _text_req = OwnedObj(text_ptr);
-                        let _: () = msg_send![text_ptr, setRecognitionLevel: 0isize];
-                        let _: () = msg_send![text_ptr, setUsesLanguageCorrection: Bool::NO];
-                        let en_us: *mut AnyObject = msg_send![nsstring_cls, stringWithUTF8String: c"en-US".as_ptr()];
-                        if !en_us.is_null() {
-                            let langs: *mut AnyObject = msg_send![array_cls, arrayWithObject: en_us];
-                            if !langs.is_null() {
-                                let _: () = msg_send![text_ptr, setRecognitionLanguages: langs];
+                        with_rgba_cgimage(frame, |cg_img| -> Result<(Vec<(String, [f64; 4])>, Vec<(String, [f64; 4])>), String> {
+                            let empty_dict: *mut AnyObject = msg_send![dict_cls, dictionary];
+                            let handler_alloc: *mut AnyObject = msg_send![handler_cls, alloc];
+                            let handler_ptr: *mut AnyObject = msg_send![handler_alloc, initWithCGImage: cg_img, options: empty_dict];
+                            if handler_ptr.is_null() {
+                                return Err("Vision could not read the picture, so no picture was sent.".into());
                             }
-                        }
+                            let _handler = OwnedObj(handler_ptr);
 
-                        // Configure VNDetectBarcodesRequest for QR codes and other 2D/1D codes.
-                        let barcode_alloc: *mut AnyObject = msg_send![barcode_cls, alloc];
-                        let barcode_ptr: *mut AnyObject = msg_send![barcode_alloc, init];
-                        if barcode_ptr.is_null() {
-                            return Err("Vision barcode request could not start, so no picture was sent.".into());
-                        }
-                        let _barcode_req = OwnedObj(barcode_ptr);
-
-                        let reqs_one: *mut AnyObject = msg_send![array_cls, arrayWithObject: text_ptr];
-                        let reqs: *mut AnyObject = msg_send![reqs_one, arrayByAddingObject: barcode_ptr];
-                        let mut err: *mut AnyObject = std::ptr::null_mut();
-                        let ok: Bool = msg_send![handler_ptr, performRequests: reqs, error: &mut err];
-                        if !ok.as_bool() || !err.is_null() {
-                            return Err("Vision could not scan the picture for links, so no picture was sent.".into());
-                        }
-
-                        let mut texts = Vec::new();
-                        let t_results: *mut AnyObject = msg_send![text_ptr, results];
-                        if !t_results.is_null() {
-                            let n: usize = msg_send![t_results, count];
-                            for i in 0..n {
-                                let obs: *mut AnyObject = msg_send![t_results, objectAtIndex: i];
-                                if obs.is_null() {
-                                    continue;
-                                }
-                                let bbox: ScRect = msg_send![obs, boundingBox];
-                                let cands: *mut AnyObject = msg_send![obs, topCandidates: 1usize];
-                                if cands.is_null() {
-                                    continue;
-                                }
-                                let first: *mut AnyObject = msg_send![cands, firstObject];
-                                if first.is_null() {
-                                    continue;
-                                }
-                                let ns: *mut AnyObject = msg_send![first, string];
-                                if let Some(s) = nsstring_to_rust(ns) {
-                                    texts.push((s, [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height]));
+                            // Configure VNRecognizeTextRequest: accurate level, ASCII/en-US, language correction OFF so
+                            // random approval tokens and percent-escapes are never altered.
+                            let text_alloc: *mut AnyObject = msg_send![text_cls, alloc];
+                            let text_ptr: *mut AnyObject = msg_send![text_alloc, init];
+                            if text_ptr.is_null() {
+                                return Err("Vision text request could not start, so no picture was sent.".into());
+                            }
+                            let _text_req = OwnedObj(text_ptr);
+                            let _: () = msg_send![text_ptr, setRecognitionLevel: 0isize];
+                            let _: () = msg_send![text_ptr, setUsesLanguageCorrection: Bool::NO];
+                            let en_us: *mut AnyObject = msg_send![nsstring_cls, stringWithUTF8String: c"en-US".as_ptr()];
+                            if !en_us.is_null() {
+                                let langs: *mut AnyObject = msg_send![array_cls, arrayWithObject: en_us];
+                                if !langs.is_null() {
+                                    let _: () = msg_send![text_ptr, setRecognitionLanguages: langs];
                                 }
                             }
-                        }
 
-                        let mut barcodes = Vec::new();
-                        let b_results: *mut AnyObject = msg_send![barcode_ptr, results];
-                        if !b_results.is_null() {
-                            let n: usize = msg_send![b_results, count];
-                            for i in 0..n {
-                                let obs: *mut AnyObject = msg_send![b_results, objectAtIndex: i];
-                                if obs.is_null() {
-                                    continue;
-                                }
-                                let bbox: ScRect = msg_send![obs, boundingBox];
-                                let payload: *mut AnyObject = msg_send![obs, payloadStringValue];
-                                if let Some(s) = nsstring_to_rust(payload) {
-                                    barcodes.push((s, [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height]));
+                            // Configure VNDetectBarcodesRequest for QR codes and other 2D/1D codes.
+                            let barcode_alloc: *mut AnyObject = msg_send![barcode_cls, alloc];
+                            let barcode_ptr: *mut AnyObject = msg_send![barcode_alloc, init];
+                            if barcode_ptr.is_null() {
+                                return Err("Vision barcode request could not start, so no picture was sent.".into());
+                            }
+                            let _barcode_req = OwnedObj(barcode_ptr);
+
+                            let reqs_one: *mut AnyObject = msg_send![array_cls, arrayWithObject: text_ptr];
+                            let reqs: *mut AnyObject = msg_send![reqs_one, arrayByAddingObject: barcode_ptr];
+                            let mut err: *mut AnyObject = std::ptr::null_mut();
+                            let ok: Bool = msg_send![handler_ptr, performRequests: reqs, error: &mut err];
+                            if !ok.as_bool() || !err.is_null() {
+                                return Err("Vision could not scan the picture for links, so no picture was sent.".into());
+                            }
+
+                            let mut texts = Vec::new();
+                            let t_results: *mut AnyObject = msg_send![text_ptr, results];
+                            if !t_results.is_null() {
+                                let n: usize = msg_send![t_results, count];
+                                for i in 0..n {
+                                    let obs: *mut AnyObject = msg_send![t_results, objectAtIndex: i];
+                                    if obs.is_null() {
+                                        continue;
+                                    }
+                                    let bbox: ScRect = msg_send![obs, boundingBox];
+                                    let cands: *mut AnyObject = msg_send![obs, topCandidates: 1usize];
+                                    if cands.is_null() {
+                                        continue;
+                                    }
+                                    let first: *mut AnyObject = msg_send![cands, firstObject];
+                                    if first.is_null() {
+                                        continue;
+                                    }
+                                    let ns: *mut AnyObject = msg_send![first, string];
+                                    if let Some(s) = nsstring_to_rust(ns) {
+                                        texts.push((s, [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height]));
+                                    }
                                 }
                             }
-                        }
-                        Ok((texts, barcodes))
-                    }
-                })?
-            })
+
+                            let mut barcodes = Vec::new();
+                            let b_results: *mut AnyObject = msg_send![barcode_ptr, results];
+                            if !b_results.is_null() {
+                                let n: usize = msg_send![b_results, count];
+                                for i in 0..n {
+                                    let obs: *mut AnyObject = msg_send![b_results, objectAtIndex: i];
+                                    if obs.is_null() {
+                                        continue;
+                                    }
+                                    let bbox: ScRect = msg_send![obs, boundingBox];
+                                    let payload: *mut AnyObject = msg_send![obs, payloadStringValue];
+                                    if let Some(s) = nsstring_to_rust(payload) {
+                                        barcodes.push((s, [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height]));
+                                    }
+                                }
+                            }
+                            Ok((texts, barcodes))
+                        })?
+                    })
+                }))
+            }
+            .unwrap_or_else(|_| Err("Vision raised an exception while scanning the picture, so no picture was sent.".into()))
         }))
         .unwrap_or_else(|_| Err("Vision raised an exception while scanning the picture, so no picture was sent.".into()))
     }
 
     /// Scans `frame` with Apple Vision text + barcode recognition within `budget` (at most 1 second), returning
     /// global-point rectangles for every recognized approval link (`LINK_PATHS`) or QR code carrying one.
-    /// Fails closed (`Err`) if Vision cannot run, errors, or exceeds `budget`.
+    /// Fails closed (`Err`) if Vision cannot run, errors, is saturated by prior timed-out scans, or exceeds `budget`.
     pub fn scan_links_in_frame(frame: &RgbaFrame, budget: Duration) -> Result<Vec<[f64; 4]>, String> {
         let cap = budget.min(super::VISION_TIMEOUT);
         if cap.is_zero() {
             return Err("picture link check timed out after 1 second, so no picture was sent.".into());
         }
+        let prev = ACTIVE_VISION_SCANS.fetch_add(1, Ordering::SeqCst);
+        if prev >= MAX_CONCURRENT_VISION_SCANS {
+            ACTIVE_VISION_SCANS.fetch_sub(1, Ordering::SeqCst);
+            return Err("a previous picture link check is still finishing, so no picture was sent.".into());
+        }
+        struct ActiveGuard;
+        impl Drop for ActiveGuard {
+            fn drop(&mut self) {
+                ACTIVE_VISION_SCANS.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let guard = ActiveGuard;
         let cloned = frame.clone();
         let region = frame.region;
         let (tx, rx) = mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new().name("computer-vision".into()).spawn(move || {
+            let _active = guard;
             let res = run_vision_raw(&cloned);
             let _ = tx.send(res);
         });
@@ -577,6 +701,56 @@ mod tests {
         ];
         let rects = link_rects_from_observations(&obs, region, 4.0);
         assert_eq!(rects.len(), 2, "must paint ONLY the two split link boxes, got {rects:?}");
+    }
+
+    #[test]
+    fn link_rects_handles_staggered_layouts_inset_clips_split_clips_and_sidebar_interleaved_wraps() {
+        let region = [100.0, 80.0, 600.0, 400.0];
+
+        // 1. Staggered 3-box cycle + 25 staggered multi-column boxes must never panic under total-order sorting.
+        let mut staggered = vec![
+            ("A".to_string(), [0.20, 0.50, 0.15, 0.10]),
+            ("B".to_string(), [0.50, 0.55, 0.15, 0.10]),
+            ("C".to_string(), [0.80, 0.60, 0.15, 0.10]),
+        ];
+        for i in 0..25 {
+            staggered.push((format!("cell {i}"), [(i % 5) as f64 * 0.18, 0.10 + (i as f64) * 0.03, 0.15, 0.09]));
+        }
+        assert!(link_rects_from_observations(&staggered, region, 4.0).is_empty());
+
+        // 2. Inset scrolled pane (vx = 0.30) clipped stems & chat-bubble border prefix.
+        assert!(vision_text_has_link("oin/SECRET123", false));
+        assert!(vision_text_has_link("rove/SECRET123", false));
+        assert!(vision_text_has_link("| pprove/SECRET123", false));
+        assert!(!vision_text_has_link("prove/case", false));
+
+        // 3. Split + left-clipped boxes: box 1 at left edge reads "approve/" and box 2 reads "SECRET123".
+        let split_clip = vec![
+            ("approve/".to_string(), [0.01, 0.50, 0.14, 0.06]),
+            ("SECRET123".to_string(), [0.16, 0.50, 0.20, 0.06]),
+            ("Unrelated note".to_string(), [0.10, 0.20, 0.30, 0.06]),
+        ];
+        let rects = link_rects_from_observations(&split_clip, region, 4.0);
+        assert_eq!(rects.len(), 2, "must paint both split+left-clipped boxes: {rects:?}");
+
+        // 4. Sidebar/timestamp interleaved in a 2-line wrapped URL (both same-line timestamp and mid-y sidebar).
+        let interleaved = vec![
+            ("https://app.manut.xyz/approve/".to_string(), [0.35, 0.60, 0.45, 0.05]),
+            ("Inbox".to_string(), [0.05, 0.56, 0.12, 0.04]),
+            ("10:30".to_string(), [0.05, 0.52, 0.10, 0.05]),
+            ("SECRET123".to_string(), [0.35, 0.52, 0.25, 0.05]),
+        ];
+        let rects_wrap = link_rects_from_observations(&interleaved, region, 4.0);
+        assert_eq!(rects_wrap.len(), 2, "must paint both chat-pane lines despite interleaved sidebar/timestamp: {rects_wrap:?}");
+
+        // 5. Wrapped inside path across interleaved timestamp ("/app" + "10:30" + "rove/SECRET123").
+        let interleaved_path = vec![
+            ("https://app.manut.xyz/app".to_string(), [0.35, 0.60, 0.40, 0.05]),
+            ("10:30".to_string(), [0.05, 0.52, 0.10, 0.05]),
+            ("rove/SECRET123".to_string(), [0.35, 0.52, 0.30, 0.05]),
+        ];
+        let rects_path = link_rects_from_observations(&interleaved_path, region, 4.0);
+        assert_eq!(rects_path.len(), 2, "must paint both lines when path wraps across timestamp: {rects_path:?}");
     }
 
     #[test]

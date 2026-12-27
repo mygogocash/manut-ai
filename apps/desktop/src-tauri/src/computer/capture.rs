@@ -510,6 +510,8 @@ pub mod macos {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use core_foundation::base::TCFType;
+    use core_foundation::data::{CFData, CFDataRef};
     use block2::RcBlock;
     use objc2::encode::{Encode, Encoding, RefEncode};
     use objc2::msg_send;
@@ -597,12 +599,7 @@ pub mod macos {
         ) -> CGContextRef;
         fn CGContextDrawImage(ctx: CGContextRef, rect: ScRect, image: CGImageRef);
         fn CGContextRelease(ctx: CGContextRef);
-        fn CGDataProviderCreateWithData(
-            info: *mut c_void,
-            data: *const c_void,
-            size: usize,
-            release_data: *const c_void,
-        ) -> CGDataProviderRef;
+        fn CGDataProviderCreateWithCFData(data: CFDataRef) -> CGDataProviderRef;
         fn CGDataProviderRelease(provider: CGDataProviderRef);
         fn CGImageCreate(
             width: usize,
@@ -817,8 +814,9 @@ pub mod macos {
         Ok(RgbaFrame { width: w as u32, height: h as u32, region, pixels })
     }
 
-    /// Runs `f` with a live `CGImageRef` built from `frame`'s big-endian RGBA8 pixels, releasing the `CGImageRef` on
-    /// return (shared by `rgba_to_png_macos` and `vision.rs` so CoreGraphics symbols are declared once).
+    /// Runs `f` with a live `CGImageRef` backed by an owning ref-counted `CFData` buffer of `frame`'s big-endian
+    /// RGBA8 pixels, guarded by [`RetainedCgImage`] so `CGImageRelease` runs even on unwind and CoreGraphics/Vision
+    /// can safely retain the image past `f` without use-after-free.
     pub(crate) fn with_rgba_cgimage<R>(frame: &RgbaFrame, f: impl FnOnce(CGImageRef) -> R) -> Result<R, String> {
         if !frame.valid() {
             return Err("invalid RGBA frame".into());
@@ -830,7 +828,8 @@ pub mod macos {
         if space.is_null() {
             return Err("could not allocate RGB color space".into());
         }
-        let provider = unsafe { CGDataProviderCreateWithData(std::ptr::null_mut(), frame.pixels.as_ptr() as *const c_void, frame.pixels.len(), std::ptr::null()) };
+        let cf_data = CFData::from_buffer(&frame.pixels);
+        let provider = unsafe { CGDataProviderCreateWithCFData(cf_data.as_concrete_TypeRef()) };
         if provider.is_null() {
             unsafe { CGColorSpaceRelease(space) };
             return Err("could not wrap RGBA pixels".into());
@@ -843,9 +842,8 @@ pub mod macos {
         if image.is_null() {
             return Err("could not build CGImage from pixels".into());
         }
-        let out = f(image);
-        unsafe { CGImageRelease(image) };
-        Ok(out)
+        let guard = RetainedCgImage(image);
+        Ok(f(guard.0))
     }
 
     /// Releases a `CGImageRef` created by CoreGraphics / CoreImage (shared by `capture.rs` and `vision.rs` test helpers).

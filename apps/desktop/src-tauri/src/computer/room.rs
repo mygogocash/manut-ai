@@ -236,8 +236,9 @@ pub trait Desk: Send + Sync {
     fn scroll(&self, _pid: i32, _x: f64, _y: f64, _dx: i32, _dy: i32) -> Result<(), String> {
         Err("Scrolling is not available on this desk.".into())
     }
-    /// Appends `text` to `handle` without replacing what it already holds.
-    fn type_text(&self, _handle: &Handle, _pid: i32, _text: &str) -> Result<(), String> {
+    /// Appends `text` to `handle` without replacing what it already holds, refusing if the live value no longer equals
+    /// `expected_before`.
+    fn type_text(&self, _handle: &Handle, _pid: i32, _expected_before: &str, _text: &str) -> Result<(), String> {
         Err("Appending text is not available on this desk.".into())
     }
     /// Clicks at global Quartz point `(x, y)` in app `pid` (only for controls not held in the accessibility tree).
@@ -800,8 +801,10 @@ const LOCKED: &str = "The Mac's screen is locked or asleep, or someone else's se
 const NO_ACCESSIBILITY: &str = "macOS has not given Manut AI Accessibility, so computer use cannot read or work any window. The person turns it on in Manut AI's Settings › Computer.";
 /// Why typing into a field whose content cannot be read is not asked about: it would replace what it holds, unseen.
 const UNREAD: &str = "Computer use cannot read what that field holds now, so it cannot say whether typing would replace something there, and does not ask. Reach the goal another way, such as the window's own buttons.";
-/// Why typing whose field changed after the yes is not done.
+/// Why typing whose field changed after the yes is not done (`set_value`).
 const HELD_CHANGED: &str = "The field holds other text than it did when the person said yes, so nothing was typed: typing puts the text in place of everything the field holds. Look again and ask again.";
+/// Why appending (`type_text`) whose field changed after the yes is not done.
+pub(crate) const APPEND_HELD_CHANGED: &str = "The field holds other text than it did when the person said yes, so nothing was added. Look again and ask again.";
 
 /// Why `type_text` refuses a field that cannot insert via `AXSelectedTextRange` + `AXSelectedText`.
 pub(crate) const INSERT_NOT_SETTABLE: &str = "That field does not allow inserting at the end, so nothing was written. Only replacing the whole field with `set_value` is possible, which asks on its own card.";
@@ -1808,7 +1811,7 @@ impl Room {
                         }
                         window_of_on(desk.as_ref(), &handle)?;
                         if raw.value.as_deref() != Some(held.as_str()) {
-                            return Err(HELD_CHANGED.into());
+                            return Err(APPEND_HELD_CHANGED.into());
                         }
                         let name = control_name(&now);
                         let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
@@ -1823,7 +1826,7 @@ impl Room {
                             return Err("The control changed since the person said yes, so nothing was typed. Look again and ask again.".into());
                         }
                         if latest.value.as_deref() != Some(held.as_str()) {
-                            return Err(HELD_CHANGED.into());
+                            return Err(APPEND_HELD_CHANGED.into());
                         }
                         if !desk.can_insert_text(&handle) {
                             return Err(INSERT_NOT_SETTABLE.into());
@@ -1835,7 +1838,7 @@ impl Room {
                             return Err(LOCKED.into());
                         }
                         gate.begin_mutation()?;
-                        desk.type_text(&handle, pid, &text)?;
+                        desk.type_text(&handle, pid, &held, &text)?;
                         let back = desk.again(&handle).filter(|n| !n.secure()).and_then(|n| n.value);
                         let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                         let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
@@ -2192,15 +2195,58 @@ pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize
     if own_window(&raw_title, &[]) {
         return Err(OWN_PAGE.into());
     }
-    let mut nodes: Vec<Node> = desk.tree(pid, win_idx)?.into_iter().map(Room::tidy).collect();
-    nodes.truncate(MAX_NODES);
+    let raw_nodes = desk.tree(pid, win_idx)?;
+    // Track whether any raw `AXValue` held invisible format chars (`\p{Cf}`) before `Room::tidy` strips them: if so,
+    // cleaned UTF-16 offsets would diverge from the live `AXValue`, so promote that node to whole-control painting.
+    let mut raw_val_had_format: Vec<bool> = Vec::with_capacity(raw_nodes.len().min(MAX_NODES));
+    let mut nodes: Vec<Node> = Vec::with_capacity(raw_nodes.len().min(MAX_NODES));
+    for raw in raw_nodes.into_iter().take(MAX_NODES) {
+        raw_val_had_format.push(raw.value.as_deref().is_some_and(|v| v.chars().any(format_char)));
+        nodes.push(Room::tidy(raw));
+    }
     let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
     if own_window(&raw_title, &addresses) {
         return Err(OWN_PAGE.into());
     }
     let complete = tree_is_complete(&nodes);
-    let plan = privacy::mask_nodes_detailed(&mut nodes);
+    let mut plan = privacy::mask_nodes_detailed(&mut nodes);
+    // Promote any `link_lines` node whose live `AXValue` contained `\p{Cf}` format characters to `plan.whole`.
+    let mut promoted = Vec::new();
+    plan.link_lines.retain(|(idx, _)| {
+        if raw_val_had_format.get(*idx).copied().unwrap_or(false) {
+            promoted.push(*idx);
+            false
+        } else {
+            true
+        }
+    });
+    for idx in promoted {
+        if !plan.whole.contains(&idx) {
+            plan.whole.push(idx);
+        }
+    }
+    plan.whole.sort_unstable();
+
+    let query_link_lines = |nodes: &[Node], link_lines: &[(usize, Vec<(usize, usize)>)]| -> Vec<(usize, Option<Vec<[i64; 4]>>)> {
+        let mut out = Vec::with_capacity(link_lines.len());
+        for (idx, ranges) in link_lines {
+            let mut rects = Vec::with_capacity(ranges.len());
+            let mut all_ok = !ranges.is_empty();
+            for &(start, len) in ranges {
+                if let Some(r) = desk.text_bounds(&nodes[*idx].handle, start, len).filter(|r| r[2] > 0 && r[3] > 0) {
+                    rects.push(r);
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            out.push((*idx, all_ok.then_some(rects)));
+        }
+        out
+    };
+
     let frames_before: Vec<Option<[i64; 4]>> = nodes.iter().map(|n| desk.place(&n.handle).and_then(|p| p.frame)).collect();
+    let lines_before = query_link_lines(&nodes, &plan.link_lines);
     if !desk.accessibility() {
         return Err(NO_ACCESSIBILITY.into());
     }
@@ -2214,23 +2260,14 @@ pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize
     if frames_after != frames_before {
         return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
     }
-    // Resolve per-line bounds (`AXBoundsForRange`) for controls that hold an approval link in AXValue only; if ANY
-    // line range cannot be read or falls outside the window, `paint_sensitive_regions_with_plan` paints the whole
-    // control frame instead.
-    let mut resolved_lines: Vec<(usize, Option<Vec<[i64; 4]>>)> = Vec::with_capacity(plan.link_lines.len());
-    for (idx, ranges) in &plan.link_lines {
-        let mut rects = Vec::with_capacity(ranges.len());
-        let mut all_ok = !ranges.is_empty();
-        for &(start, len) in ranges {
-            if let Some(r) = desk.text_bounds(&nodes[*idx].handle, start, len).filter(|r| r[2] > 0 && r[3] > 0) {
-                rects.push(r);
-            } else {
-                all_ok = false;
-                break;
-            }
-        }
-        resolved_lines.push((*idx, all_ok.then_some(rects)));
-    }
+    // Re-query `AXBoundsForRange` after capture so an internal scroll inside a fixed-frame `AXTextArea` mid-capture
+    // falls back to painting the whole control instead of painting the wrong scrolled line.
+    let lines_after = query_link_lines(&nodes, &plan.link_lines);
+    let resolved_lines: Vec<(usize, Option<Vec<[i64; 4]>>)> = lines_before
+        .into_iter()
+        .zip(lines_after)
+        .map(|((idx, before), (_, after))| (idx, if before == after { after } else { None }))
+        .collect();
     // Second net: run Apple Vision text & barcode recognition BEFORE painting AX masks so partial AX masks can never
     // obscure a link's path prefix from Vision. Fails closed if Vision cannot run or takes longer than 1 second.
     let vision_rects = desk.scan_picture_links(&rgba, super::vision::VISION_TIMEOUT)?;

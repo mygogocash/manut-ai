@@ -369,8 +369,8 @@ pub struct MaskPlan {
     pub link_lines: Vec<(usize, Vec<(usize, usize)>)>,
 }
 
-fn is_inline_join_role(role: &str) -> bool {
-    matches!(role, "AXStaticText" | "AXLink" | "AXCell" | "AXGroup")
+fn is_button_barrier_role(role: &str) -> bool {
+    matches!(role, "AXButton" | "AXCheckBox" | "AXRadioButton" | "AXPopUpButton" | "AXMenuItem" | "AXToolbar")
 }
 
 /// Computes merged UTF-16 `(location, length)` ranges for every line in `raw` that holds a `LINK_PATHS` approval link.
@@ -426,34 +426,284 @@ fn redact_byte_spans(s: &str, spans: &[(usize, usize)]) -> String {
     out
 }
 
+/// One text-bearing entry used for cross-element split-link detection.
+struct SplitEntry {
+    idx: usize,
+    /// Parent container indices (e.g. an `AXLink` wrapping a child `AXStaticText` with identical text) that share this
+    /// logical text and must be flagged/redacted alongside `idx` without duplicating the text in `joined`.
+    dup_parents: Vec<usize>,
+    uses_val: bool,
+    /// Trimmed slice byte start inside the original field string, so local byte spans map back cleanly.
+    trim_offset: usize,
+    raw_field: String,
+    trimmed: String,
+}
+
+/// Replaces exact secret token slices from `local_spans` inside another field on the same node (e.g. `label` when
+/// `value` differed from `label`) without touching `[hidden]` markers or unrelated short substrings.
+fn redact_other_field_tokens(cur: &str, expected_raw: &str, raw_field: &str, local_spans: &[(usize, usize)], redacted: &str) -> Option<String> {
+    if cur == "[hidden]" {
+        return None;
+    }
+    if cur == expected_raw && cur != redacted {
+        return Some(redacted.to_string());
+    }
+    let mut out = cur.to_string();
+    let mut changed = false;
+    for &(a, b) in local_spans {
+        let Some(tok) = raw_field.get(a..b) else { continue };
+        if tok.is_empty() {
+            continue;
+        }
+        if tok.len() >= 3 {
+            if out.contains(tok) {
+                out = out.replace(tok, "…");
+                changed = true;
+            }
+        } else {
+            // For 1-2 byte token fragments, only replace whole non-alphanumeric-bounded occurrences.
+            let mut rebuilt = String::with_capacity(out.len());
+            let mut pos = 0usize;
+            while let Some(rel) = out[pos..].find(tok) {
+                let start = pos + rel;
+                let end = start + tok.len();
+                let left_ok = start == 0 || !out[..start].chars().next_back().is_some_and(char::is_alphanumeric);
+                let right_ok = end == out.len() || !out[end..].chars().next().is_some_and(char::is_alphanumeric);
+                if left_ok && right_ok {
+                    rebuilt.push_str(&out[pos..start]);
+                    rebuilt.push('…');
+                    pos = end;
+                    changed = true;
+                } else {
+                    rebuilt.push_str(&out[pos..end]);
+                    pos = end;
+                }
+            }
+            rebuilt.push_str(&out[pos..]);
+            out = rebuilt;
+        }
+    }
+    (changed && out != cur).then_some(out)
+}
+
+/// Internal pass for [`hide_split_links`]: detects cross-element split links over `scan_nodes` (either `nodes` itself
+/// or the pre-Phase-1 raw snapshot so a `[hidden]` caption mask on element `i` cannot hide a split-link prefix whose
+/// token tail sits in element `i+1`) and applies redactions to `nodes` without ever unmasking `[hidden]`.
+fn hide_split_links_pass(nodes: &mut [Node], scan_nodes: &[Node], affected: &mut Vec<usize>, redacted_count: &mut usize) {
+    // Pass over two views: primary text (`value` if non-empty else `label`) and label-only (catches nodes where
+    // `label` differs from `value` and carries the split token).
+    for label_only in [false, true] {
+        // Build deduplicated stream of non-empty text entries across non-window, non-secure nodes.
+        let mut entries: Vec<SplitEntry> = Vec::new();
+        for (idx, n) in scan_nodes.iter().enumerate() {
+            if idx == 0 || n.secure() {
+                continue;
+            }
+            let (raw_field, uses_val) = if label_only {
+                if n.label.trim().is_empty() {
+                    continue;
+                }
+                (n.label.clone(), false)
+            } else {
+                match n.value.as_deref() {
+                    Some(v) if !v.trim().is_empty() => (v.to_string(), true),
+                    _ if !n.label.trim().is_empty() => (n.label.clone(), false),
+                    _ => continue,
+                }
+            };
+            let trimmed_start = raw_field.len() - raw_field.trim_start().len();
+            let trimmed = raw_field.trim().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            // Deduplicate parent container whose text equals its immediate deeper child's text (e.g. WebKit `AXLink`
+            // wrapping `AXStaticText`) so the text is concatenated once and both parent and child get masked together.
+            if let Some(prev) = entries.last_mut() {
+                if scan_nodes[prev.idx].depth < n.depth && prev.trimmed == trimmed {
+                    let parent_idx = prev.idx;
+                    prev.dup_parents.push(parent_idx);
+                    prev.idx = idx;
+                    prev.uses_val = uses_val;
+                    prev.trim_offset = trimmed_start;
+                    prev.raw_field = raw_field;
+                    continue;
+                }
+            }
+            entries.push(SplitEntry {
+                idx,
+                dup_parents: Vec::new(),
+                uses_val,
+                trim_offset: trimmed_start,
+                raw_field,
+                trimmed,
+            });
+        }
+
+        if entries.len() < 2 {
+            continue;
+        }
+
+        // Concatenate entries, inserting a space barrier before an interactive button/menu control ONLY when the
+        // preceding text already ended a complete single-element link (so a Save/Cancel button after a complete link in
+        // a text area is not swallowed, while `"https://.../approve/"` + `AXButton("TOKEN")` is still caught).
+        let mut joined = String::new();
+        let mut spans: Vec<(usize, usize, usize)> = Vec::new(); // (entry_i, byte_start, byte_end)
+        for (ei, e) in entries.iter().enumerate() {
+            if ei > 0 && is_button_barrier_role(&scan_nodes[e.idx].role) {
+                let prev = &entries[ei - 1];
+                let prev_has_complete_link = !link_full_spans(&prev.trimmed).is_empty();
+                let prev_ends_incomplete_path = prev.trimmed.ends_with('/')
+                    || ["/a", "/ap", "/app", "/appr", "/appro", "/approv", "/approve", "/d", "/de", "/del", "/dele", "/delet", "/delete", "/j", "/jo", "/joi", "/join"]
+                        .iter()
+                        .any(|s| prev.trimmed.to_ascii_lowercase().ends_with(s));
+                if prev_has_complete_link && !prev_ends_incomplete_path {
+                    joined.push(' ');
+                }
+            }
+            let start = joined.len();
+            joined.push_str(&e.trimmed);
+            spans.push((ei, start, joined.len()));
+        }
+
+        let full_spans = link_full_spans(&joined);
+        if full_spans.is_empty() {
+            continue;
+        }
+        let secret_spans = link_secret_spans(&joined);
+
+        // Identify matches that span >= 2 entries (true cross-element split links).
+        let mut cross_spans: Vec<(usize, usize)> = Vec::new();
+        for &(ms, me) in &full_spans {
+            let hit_entries: Vec<usize> = spans
+                .iter()
+                .filter(|&&(_, ps, pe)| ps < me && pe > ms)
+                .map(|&(ei, _, _)| ei)
+                .collect();
+            if hit_entries.len() >= 2 {
+                cross_spans.push((ms, me));
+                for ei in hit_entries {
+                    let e = &entries[ei];
+                    affected.push(e.idx);
+                    affected.extend_from_slice(&e.dup_parents);
+                }
+            }
+        }
+        if cross_spans.is_empty() {
+            continue;
+        }
+
+        // Redact every secret-token overlap belonging to a cross-element match on both the leaf entry and any
+        // deduplicated parent container(s), preserving any Pass-1 `"[hidden...]"` markers.
+        for &(ei, ps, pe) in &spans {
+            let mut local_spans: Vec<(usize, usize)> = Vec::new();
+            for &(ss, se) in &secret_spans {
+                let in_cross = cross_spans.iter().any(|&(cs, ce)| ss >= cs && se <= ce);
+                if !in_cross {
+                    continue;
+                }
+                let lo = ss.max(ps);
+                let hi = se.min(pe);
+                if hi > lo {
+                    let e = &entries[ei];
+                    local_spans.push((e.trim_offset + (lo - ps), e.trim_offset + (hi - ps)));
+                }
+            }
+            if local_spans.is_empty() {
+                continue;
+            }
+            let e = &entries[ei];
+            affected.push(e.idx);
+            affected.extend_from_slice(&e.dup_parents);
+            let redacted = redact_byte_spans(&e.raw_field, &local_spans);
+            if e.uses_val {
+                if let Some(cur) = nodes[e.idx].value.as_deref() {
+                    if cur != "[hidden]" && cur == e.raw_field && cur != redacted {
+                        nodes[e.idx].value = Some(redacted.clone());
+                        *redacted_count += 1;
+                    }
+                }
+                let cur_l = nodes[e.idx].label.clone();
+                if let Some(new_l) = redact_other_field_tokens(&cur_l, &e.raw_field, &e.raw_field, &local_spans, &redacted) {
+                    nodes[e.idx].label = new_l;
+                    *redacted_count += 1;
+                }
+            } else {
+                if nodes[e.idx].label != "[hidden]" && nodes[e.idx].label == e.raw_field && nodes[e.idx].label != redacted {
+                    nodes[e.idx].label = redacted.clone();
+                    *redacted_count += 1;
+                }
+                if let Some(cur_v) = nodes[e.idx].value.clone() {
+                    if let Some(new_v) = redact_other_field_tokens(&cur_v, &e.raw_field, &e.raw_field, &local_spans, &redacted) {
+                        nodes[e.idx].value = Some(new_v);
+                        *redacted_count += 1;
+                    }
+                }
+            }
+            for &p_idx in &e.dup_parents {
+                let p_raw = if nodes[p_idx].value.as_deref().is_some_and(|v| v.trim() == e.trimmed) {
+                    (true, nodes[p_idx].value.clone().unwrap_or_default())
+                } else if nodes[p_idx].label.trim() == e.trimmed {
+                    (false, nodes[p_idx].label.clone())
+                } else {
+                    continue;
+                };
+                if p_raw.1 != "[hidden]" {
+                    let p_trim_off = p_raw.1.len() - p_raw.1.trim_start().len();
+                    let shifted: Vec<(usize, usize)> = local_spans
+                        .iter()
+                        .map(|&(a, b)| (p_trim_off + a.saturating_sub(e.trim_offset), p_trim_off + b.saturating_sub(e.trim_offset)))
+                        .collect();
+                    let p_red = redact_byte_spans(&p_raw.1, &shifted);
+                    if p_raw.0 {
+                        if nodes[p_idx].value.as_deref() != Some(p_red.as_str()) {
+                            nodes[p_idx].value = Some(p_red);
+                            *redacted_count += 1;
+                        }
+                    } else if nodes[p_idx].label != p_red {
+                        nodes[p_idx].label = p_red;
+                        *redacted_count += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Scans `nodes` (already masked for passwords/numbers if called from `mask_nodes_detailed`, or raw if called from
+/// `snap::take`) for approval links (`LINK_PATHS`) split across neighbouring elements, redacting secret token bytes
+/// directly in `nodes` (preserving any existing `"[hidden...]"` masks) and returning `(affected_indices, redacted_count)`.
+///
+/// - Ignores empty intermediate containers (`AXRow`, `AXList`, `AXGroup`) so they never break adjacent text elements.
+/// - Deduplicates parent containers whose trimmed text equals an immediate deeper child's trimmed text (e.g. `AXLink`
+///   wrapping `AXStaticText`) while propagating both painting and redaction back to the parent container.
+/// - Trims boundary whitespace/newlines so `"https://.../ap\n"` + `"prove/TOK"` joins cleanly.
+/// - Redacts both `value` and `label` whenever differing `label`/`value` fields carry the split token.
+pub(crate) fn hide_split_links(nodes: &mut [Node]) -> (Vec<usize>, usize) {
+    let mut affected: Vec<usize> = Vec::new();
+    let mut redacted_count = 0usize;
+    let snapshot = nodes.to_vec();
+    hide_split_links_pass(nodes, &snapshot, &mut affected, &mut redacted_count);
+    affected.sort_unstable();
+    affected.dedup();
+    (affected, redacted_count)
+}
+
 /// Masks sensitive values and `LINK_PATHS` approval links in every node of `nodes` in place (stripping password values;
 /// masking cards, bank accounts, national IDs, phone numbers, and single-element or split-neighbour approval links in
 /// `label`, `value` and `address`). Returns the full [`MaskPlan`] distinguishing whole-control masks from per-line
 /// `AXBoundsForRange` masks.
 pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
-    // Snapshot pre-mask raw primary texts for cross-element split-link scanning before single-node masking runs.
-    #[derive(Clone)]
-    struct RawPiece {
-        idx: usize,
-        raw_label: String,
-        raw_val: Option<String>,
-        joinable: bool,
-    }
-    let raw_pieces: Vec<RawPiece> = nodes
-        .iter()
-        .enumerate()
-        .map(|(idx, n)| RawPiece {
-            idx,
-            raw_label: n.label.clone(),
-            raw_val: if n.secure() { None } else { n.value.clone() },
-            joinable: idx > 0 && !n.secure() && is_inline_join_role(&n.role),
-        })
-        .collect();
-
+    let pre_phase1: Vec<Node> = nodes.to_vec();
     let mut whole: Vec<usize> = Vec::new();
     let mut link_lines: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
     let mut prev_sensitive_caption: Option<usize> = None;
+    let mut value_has_single_link = vec![false; nodes.len()];
+    let mut label_has_single_link = vec![false; nodes.len()];
 
+    // Phase 1: Passwords, sensitive captions, cards/bank accounts/IDs/phones, address links, and per-line UTF-16
+    // link ranges on raw AXValue (keep approval-link tokens intact in `label`/`value` until Phase 2 checks split
+    // links so a token split across two elements is never cut short by a Phase-1 `'…'`, while Pass-1 `[hidden...]`
+    // masks are already locked in and can never be unmasked).
     for (i, n) in nodes.iter_mut().enumerate() {
         let mut is_whole = n.secure() || n.label.contains("[hidden");
         if n.secure() {
@@ -491,10 +741,12 @@ pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
             }
         } else {
             let (masked_label, hit_l) = mask_text(&raw_label);
-            let label_after_links = hide_links(&masked_label);
-            let label_link_hit = label_after_links != masked_label;
-            if hit_l || label_link_hit {
-                n.label = label_after_links;
+            if hit_l {
+                n.label = masked_label.clone();
+                is_whole = true;
+            }
+            if hide_links(&masked_label) != masked_label {
+                label_has_single_link[i] = true;
                 is_whole = true;
             }
             if let Some(val) = n.value.take() {
@@ -502,25 +754,19 @@ pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
                     is_whole = true;
                 }
                 if field_labeled_sensitive && !val.trim().is_empty() {
-                    // Once a field's label marks it sensitive (e.g. "Password"), hide its value regardless of characters.
                     n.value = Some("[hidden]".to_string());
                     is_whole = true;
                 } else {
-                    // Check for approval links on raw `AXValue` BEFORE numeric masking so UTF-16 ranges match the live
-                    // macOS `AXValue` string for `AXBoundsForRange`.
-                    let raw_val_hidden = hide_links(&val);
-                    let val_has_link = raw_val_hidden != val;
+                    let val_has_link = hide_links(&val) != val;
                     if val_has_link {
+                        value_has_single_link[i] = true;
                         value_link_ranges = link_utf16_line_ranges(&val);
                     }
                     let (masked_val, hit_v) = mask_text(&val);
-                    let masked_val_no_links = hide_links(&masked_val);
                     if hit_v {
                         is_whole = true;
-                        n.value = Some(masked_val_no_links);
+                        n.value = Some(masked_val);
                     } else if !raw_label.trim().is_empty() && !val.trim().is_empty() {
-                        // Check labeled-number patterns across `label` + `value` combined (e.g. label "Account",
-                        // value "9876543210"), while preserving ordinary non-sensitive fields like "Order" + "1042".
                         let combined = format!("{raw_label}: {val}");
                         let (masked_combined, hit_c) = mask_text(&combined);
                         if hit_c {
@@ -529,13 +775,13 @@ pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
                                 .strip_prefix(&prefix)
                                 .map(str::to_string)
                                 .unwrap_or_else(|| "[hidden]".to_string());
-                            n.value = Some(hide_links(&replacement));
+                            n.value = Some(replacement);
                             is_whole = true;
                         } else {
-                            n.value = Some(masked_val_no_links);
+                            n.value = Some(masked_val);
                         }
                     } else {
-                        n.value = Some(masked_val_no_links);
+                        n.value = Some(masked_val);
                     }
                     if val_has_link && value_link_ranges.is_empty() {
                         is_whole = true;
@@ -552,91 +798,36 @@ pub fn mask_nodes_detailed(nodes: &mut [Node]) -> MaskPlan {
         }
     }
 
-    // Second pass: join consecutive neighbouring inline elements (`AXStaticText`, `AXLink`, `AXCell`, `AXGroup`) so a
-    // page that cuts one approval link across multiple elements has EVERY contributing piece painted in the picture AND
-    // its secret token bytes hidden in the tree.
-    let mut run_start = 0usize;
-    while run_start < raw_pieces.len() {
-        if !raw_pieces[run_start].joinable {
-            run_start += 1;
+    // Phase 2: Cross-element split links on post-Phase-1 nodes (preserving partial `[hidden card]` masks) AND on the
+    // pre-Phase-1 raw snapshot (so a `[hidden]` caption mask on element `i` cannot obscure a split-link prefix whose
+    // token tail sits in element `i+1`, while never unmasking `[hidden]`).
+    let mut split_affected: Vec<usize> = Vec::new();
+    let mut _split_count = 0usize;
+    let post_phase1 = nodes.to_vec();
+    hide_split_links_pass(nodes, &post_phase1, &mut split_affected, &mut _split_count);
+    hide_split_links_pass(nodes, &pre_phase1, &mut split_affected, &mut _split_count);
+    split_affected.sort_unstable();
+    split_affected.dedup();
+    for idx in split_affected {
+        if !whole.contains(&idx) {
+            whole.push(idx);
+        }
+        link_lines.retain(|(li, _)| *li != idx);
+    }
+
+    // Phase 3: Apply single-element `hide_links` to `label` and `value`.
+    for (i, n) in nodes.iter_mut().enumerate() {
+        if n.secure() {
             continue;
         }
-        let mut run_end = run_start;
-        while run_end < raw_pieces.len() && raw_pieces[run_end].joinable {
-            run_end += 1;
+        if label_has_single_link[i] || hide_links(&n.label) != n.label {
+            n.label = hide_links(&n.label);
         }
-        // Build joined stream of primary text across this contiguous run of inline elements.
-        let mut joined = String::new();
-        // (node_idx, uses_val, same_both, byte_start, byte_end)
-        let mut entries: Vec<(usize, bool, bool, usize, usize)> = Vec::new();
-        for p in &raw_pieces[run_start..run_end] {
-            let (text, uses_val) = match p.raw_val.as_deref() {
-                Some(v) if !v.is_empty() => (v, true),
-                _ if !p.raw_label.is_empty() => (p.raw_label.as_str(), false),
-                _ => continue,
-            };
-            let same_both = p.raw_val.as_deref() == Some(p.raw_label.as_str());
-            let start = joined.len();
-            joined.push_str(text);
-            entries.push((p.idx, uses_val, same_both, start, joined.len()));
-        }
-        if entries.len() >= 2 {
-            let full_spans = link_full_spans(&joined);
-            if !full_spans.is_empty() {
-                let secret = link_secret_spans(&joined);
-                // Mark every piece that contributes to any link spanning across element boundaries.
-                for &(ms, me) in &full_spans {
-                    let hits: Vec<usize> = entries
-                        .iter()
-                        .filter(|&&(_, _, _, ps, pe)| ps < me && pe > ms)
-                        .map(|&(idx, _, _, _, _)| idx)
-                        .collect();
-                    if hits.len() >= 2 {
-                        for idx in hits {
-                            if !whole.contains(&idx) {
-                                whole.push(idx);
-                            }
-                            link_lines.retain(|(li, _)| *li != idx);
-                        }
-                    }
-                }
-                // Hide any secret token bytes from split links in each contributing element's text.
-                for &(idx, uses_val, same_both, ps, pe) in &entries {
-                    let mut local_spans: Vec<(usize, usize)> = Vec::new();
-                    for &(ss, se) in &secret {
-                        let lo = ss.max(ps);
-                        let hi = se.min(pe);
-                        if hi > lo {
-                            local_spans.push((lo - ps, hi - ps));
-                        }
-                    }
-                    if !local_spans.is_empty() {
-                        if !whole.contains(&idx) {
-                            whole.push(idx);
-                        }
-                        link_lines.retain(|(li, _)| *li != idx);
-                        let raw_src = if uses_val {
-                            raw_pieces[idx].raw_val.as_deref().unwrap_or("")
-                        } else {
-                            raw_pieces[idx].raw_label.as_str()
-                        };
-                        let redacted = hide_links(&redact_byte_spans(raw_src, &local_spans));
-                        if uses_val {
-                            nodes[idx].value = Some(mask_text(&redacted).0);
-                            if same_both {
-                                nodes[idx].label = mask_text(&redacted).0;
-                            }
-                        } else {
-                            nodes[idx].label = mask_text(&redacted).0;
-                            if same_both {
-                                nodes[idx].value = Some(mask_text(&redacted).0);
-                            }
-                        }
-                    }
-                }
+        if let Some(val) = n.value.as_deref() {
+            if value_has_single_link[i] || hide_links(val) != val {
+                n.value = Some(hide_links(val));
             }
         }
-        run_start = run_end;
     }
 
     whole.sort_unstable();

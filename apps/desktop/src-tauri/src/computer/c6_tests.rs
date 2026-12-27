@@ -1583,9 +1583,10 @@ fn look_handle(_r: &Room, s: &Stand, pid: i32, idx: usize) -> Handle {
 fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
     use super::vision::macos::{read_all_strings, render_qr_rgba, render_text_lines_rgba, scan_links_in_frame};
 
-    // Quick sanity check that Vision's 0-duration budget fails closed immediately.
+    // Quick sanity check that Vision's 0-duration and 1ns non-zero budgets both fail closed (`recv_timeout`).
     let tiny = RgbaFrame::new_solid(64, 64, [0.0, 0.0, 64.0, 64.0], [240, 240, 240, 255]);
     assert!(scan_links_in_frame(&tiny, Duration::ZERO).is_err());
+    assert!(scan_links_in_frame(&tiny, Duration::from_nanos(1)).is_err());
 
     let paths = ["/approve/", "/delete/", "/join/"];
     for case in 0..60usize {
@@ -1641,18 +1642,22 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
                 )
             }
             2 => {
-                // Half scrolled out: alternating left-clipped ("pprove/TOKEN") and right-clipped (".../approve/TOK").
-                let visible = if sub % 2 == 0 {
-                    // Clipped on left edge so the leading `/` and first letter scrolled out of view.
-                    format!("{}{token}", &path[2..])
-                } else {
-                    // Clipped on right edge so the tail of the token is cut off by the window border while the prefix
-                    // remains visible and readable.
-                    full_url.clone()
+                // Half scrolled out: left-edge clipped ("pprove/TOKEN"), inset-scrolled-pane clipped at vx=0.28
+                // ("rove/TOKEN" / "oin/TOKEN" / "elete/TOKEN"), and right-clipped (".../approve/TOK").
+                let (visible, draw_x) = match sub % 3 {
+                    0 => (format!("{}{token}", &path[2..]), 2.0),
+                    1 => {
+                        let inset_stem = match path {
+                            "/approve/" => "rove/",
+                            "/delete/" => "elete/",
+                            _ => "oin/",
+                        };
+                        (format!("{inset_stem}{token}"), 180.0)
+                    }
+                    _ => (full_url.clone(), 310.0),
                 };
                 // Even if the AX tree does NOT hold the scrolled pixel text (worst case: canvas/scrolled image),
                 // Vision alone must still catch and paint it!
-                let draw_x = if sub % 2 == 0 { 2.0 } else { 310.0 };
                 render_text_lines_rgba(
                     640,
                     320,
@@ -1708,11 +1713,16 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
         // on photo/QR/single/split/percent-encoded cases so the test can never pass vacuously!
         let before_strings = read_all_strings(&raw_frame).expect("pre-mask Vision read");
         let before_joined = before_strings.join(" ");
-        let probe_tok = if kind == 2 && sub % 2 == 1 { &token[..4] } else { &token };
+        let is_right_clipped = kind == 2 && sub % 3 == 2;
+        let probe_tok = if is_right_clipped { &token[..4] } else { &token };
         assert!(
             before_joined.contains(probe_tok) || before_joined.replace(' ', "").contains(probe_tok),
             "case {case} (kind={kind}): test fixture did not render readable token {probe_tok:?} before masking! saw: {before_strings:?}"
         );
+        // Reject ANY 4-char window of the visible token (not just the whole 10-char string) so partial leaks fail.
+        let tok_windows: Vec<&str> = (0..=probe_tok.len().saturating_sub(4))
+            .map(|i| &probe_tok[i..i + 4])
+            .collect();
 
         let win_slot = {
             s.add_window(TEXTEDIT, &format!("Win {case}"), nodes);
@@ -1746,10 +1756,13 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
         let (pw, ph, ppx) = decode_stored_png_rgba(&png).unwrap();
         let after_look = read_all_strings(&RgbaFrame { width: pw, height: ph, region, pixels: ppx }).expect("post-mask Vision read");
         let after_look_joined = after_look.join(" ");
-        assert!(
-            !after_look_joined.contains(probe_tok) && !after_look_joined.replace(' ', "").contains(probe_tok),
-            "case {case} (kind={kind}): Vision still read token {probe_tok:?} after look masking! saw: {after_look:?}"
-        );
+        let after_look_compact = after_look_joined.replace(' ', "");
+        for win4 in &tok_windows {
+            assert!(
+                !after_look_joined.contains(win4) && !after_look_compact.contains(win4),
+                "case {case} (kind={kind}): Vision still read token fragment {win4:?} after look masking! saw: {after_look:?}"
+            );
+        }
 
         // Path 2: Snapshot key (`snap::take(..., true)`)
         let snap_taken = super::snap::take(s.as_ref(), true);
@@ -1759,10 +1772,13 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
         let (sw, sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
         let after_snap = read_all_strings(&RgbaFrame { width: sw, height: sh, region, pixels: spx }).expect("post-mask snap Vision read");
         let after_snap_joined = after_snap.join(" ");
-        assert!(
-            !after_snap_joined.contains(probe_tok) && !after_snap_joined.replace(' ', "").contains(probe_tok),
-            "case {case} (kind={kind}): Vision still read token {probe_tok:?} after snapshot masking! saw: {after_snap:?}"
-        );
+        let after_snap_compact = after_snap_joined.replace(' ', "");
+        for win4 in &tok_windows {
+            assert!(
+                !after_snap_joined.contains(win4) && !after_snap_compact.contains(win4),
+                "case {case} (kind={kind}): Vision still read token fragment {win4:?} after snapshot masking! saw: {after_snap:?}"
+            );
+        }
     }
 }
 
@@ -1806,7 +1822,6 @@ fn fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects
     let _bin_guard = BinCleanup(bin.clone());
 
     let mut child = Command::new(&bin)
-        .arg("--rich-text")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1854,15 +1869,26 @@ fn fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects
         .iter()
         .find(|n| n.value.as_deref() == Some("Locked note") || n.label == "Locked Field")
         .expect("read-only locked field in computer_fixture");
+    let ro_selectable = nodes
+        .iter()
+        .find(|n| n.value.as_deref() == Some("Selectable only") || n.label == "Readonly Selectable Field")
+        .expect("read-only selectable field in computer_fixture");
 
+    let initial_text = "ผู้ใหญ่ 🚀 สำคัญ 🎉 บันทึก";
     assert!(mac.can_insert_text(&text_area.handle), "NSTextView must allow AXSelectedTextRange + AXSelectedText");
     let appended = " ที่นี่ 🌟";
-    mac.type_text(&text_area.handle, pid, appended).expect("Mac::type_text on NSTextView");
+    mac.type_text(&text_area.handle, pid, initial_text, appended).expect("Mac::type_text on NSTextView");
+    // Verify live AX readback equals exact `old + new`.
+    let readback = mac.again(&text_area.handle).expect("readback NSTextView");
+    assert_eq!(readback.value.as_deref(), Some("ผู้ใหญ่ 🚀 สำคัญ 🎉 บันทึก ที่นี่ 🌟"));
 
-    // Non-insertable field must refuse and stay untouched.
-    assert!(!mac.can_insert_text(&locked.handle), "read-only field must report can_insert_text = false");
-    let err = mac.type_text(&locked.handle, pid, " nope").unwrap_err();
+    // Both non-insertable shapes (non-selectable AND selectable-only) must refuse and stay untouched.
+    assert!(!mac.can_insert_text(&locked.handle), "locked field must report can_insert_text = false");
+    let err = mac.type_text(&locked.handle, pid, "Locked note", " nope").unwrap_err();
     assert!(err.contains("replacing"), "{err}");
+    assert!(!mac.can_insert_text(&ro_selectable.handle), "read-only selectable field must report can_insert_text = false");
+    let err2 = mac.type_text(&ro_selectable.handle, pid, "Selectable only", " nope").unwrap_err();
+    assert!(err2.contains("replacing"), "{err2}");
 
     // Dump fixture internal NSTextStorage attributes & selection.
     writeln!(stdin, "DUMP").unwrap();
@@ -1882,8 +1908,213 @@ fn fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects
     assert_eq!(state["isActive"], json!(false), "rich-text fixture must stay strictly in background");
     assert_eq!(state["text"], json!("ผู้ใหญ่ 🚀 สำคัญ 🎉 บันทึก ที่นี่ 🌟"));
     assert_eq!(state["selectedRange"], json!([0, 7]), "person's selection must be restored");
-    assert_eq!(state["lockedField"], json!("Locked note"), "non-insertable field must stay untouched");
+    assert_eq!(state["lockedField"], json!("Locked note"), "non-insertable locked field must stay untouched");
+    assert_eq!(state["readonlySelectableField"], json!("Selectable only"), "read-only selectable field must stay untouched");
     let bold_runs = state["boldRuns"].as_array().expect("boldRuns array");
     assert_eq!(bold_runs.len(), 1, "ONLY the single bold word may stay bold, got: {bold_runs:?}");
     assert_eq!(bold_runs[0]["text"], json!("สำคัญ"), "bold run shifted or spread: {bold_runs:?}");
+}
+
+/// Regression tests for split-link AX deduplication, non-inline roles, boundary newlines, differing label/value,
+/// and preserving Pass-1 `[hidden]` caption/sensitive-field masks without ever unmasking them.
+#[test]
+fn privacy_split_link_handles_axlink_duplicates_non_inline_newlines_differing_label_and_preserves_pass1_masks() {
+    use super::privacy::mask_nodes_detailed;
+    use super::room::Node;
+
+    let mk = |role: &str, label: &str, value: Option<&str>, depth: usize| Node {
+        handle: Arc::new(depth) as Handle,
+        role: role.into(),
+        label: label.into(),
+        value: value.map(str::to_string),
+        depth,
+        address: None,
+    };
+
+    // 1. WebKit/Safari duplicate AXLink + child AXStaticText split link: zero token leak and all 4 painted.
+    let mut dup_nodes = vec![
+        mk("AXWindow", "Browser", None, 0),
+        mk("AXLink", "https://app.manut.xyz/ap", None, 2),
+        mk("AXStaticText", "", Some("https://app.manut.xyz/ap"), 3),
+        mk("AXLink", "prove/SECRET123", None, 2),
+        mk("AXStaticText", "", Some("prove/SECRET123"), 3),
+    ];
+    let plan = mask_nodes_detailed(&mut dup_nodes);
+    for (i, n) in dup_nodes.iter().enumerate() {
+        assert!(!n.label.contains("SECRET123"), "node[{i}].label leaked: {}", n.label);
+        assert!(!n.value.as_deref().unwrap_or("").contains("SECRET123"), "node[{i}].value leaked: {:?}", n.value);
+    }
+    for i in [1usize, 2, 3, 4] {
+        assert!(plan.whole.contains(&i), "node[{i}] must be painted in plan.whole: {:?}", plan.whole);
+    }
+
+    // 2. Non-inline role + empty container + boundary newline + differing label & value.
+    let mut mixed_nodes = vec![
+        mk("AXWindow", "App", None, 0),
+        mk("AXStaticText", "https://app.manut.xyz/approve/\n", None, 2),
+        mk("AXRow", "", None, 2),
+        mk("AXTextField", "Token: SECRET789", Some("SECRET789"), 3),
+    ];
+    let plan2 = mask_nodes_detailed(&mut mixed_nodes);
+    assert!(!mixed_nodes[3].value.as_deref().unwrap_or("").contains("SECRET789"), "{:?}", mixed_nodes[3].value);
+    assert!(!mixed_nodes[3].label.contains("SECRET789"), "{}", mixed_nodes[3].label);
+    assert!(plan2.whole.contains(&1) && plan2.whole.contains(&3), "{:?}", plan2.whole);
+
+    // 3. Pass-1 `[hidden]` caption mask MUST NOT be unmasked AND split tail in next element MUST still be hidden!
+    let mut cap_nodes = vec![
+        mk("AXWindow", "Auth", None, 0),
+        mk("AXStaticText", "Password", None, 2),
+        mk("AXStaticText", "mySecretPwd https://x.com/approve/AA", None, 2),
+        mk("AXStaticText", "BB", None, 2),
+    ];
+    let plan3 = mask_nodes_detailed(&mut cap_nodes);
+    assert_eq!(cap_nodes[2].label, "[hidden]", "Pass-1 caption mask must never be unmasked");
+    assert!(!cap_nodes[2].label.contains("mySecretPwd"), "{}", cap_nodes[2].label);
+    assert!(!cap_nodes[3].label.contains("BB"), "split tail must still be redacted: {}", cap_nodes[3].label);
+    assert!(plan3.whole.contains(&2) && plan3.whole.contains(&3), "{:?}", plan3.whole);
+}
+
+/// Snapshot text hides cross-element split links even when an element already contains `'…'` or also contains a
+/// single-element link, and propagates `no_picture_why` when Vision fails or times out.
+#[test]
+fn snap_hides_split_links_with_ellipsis_and_single_link_and_reports_no_picture_why() {
+    let s = Arc::new(Stand::new());
+    s.add_window(
+        TEXTEDIT,
+        "Split Snap",
+        vec![
+            f("AXWindow", "Split Snap"),
+            f("AXStaticText", "https://app.manut.xyz/ap"),
+            f("AXStaticText", "prove/SECRET123…"),
+            f("AXStaticText", "https://app.manut.xyz/ap"),
+            f("AXStaticText", "prove/SPLIT99 https://app.manut.xyz/approve/ONE88"),
+        ],
+    );
+    s.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s.focus_window(TEXTEDIT, Some(2));
+    s.on_vision_scan(Some(Arc::new(|_frame, _budget| Err("picture link check took longer than 1 second, so no picture was sent.".into()))));
+
+    let super::snap::Taken::Snapshot(sn) = super::snap::take(s.as_ref(), true) else {
+        panic!("expected Snapshot");
+    };
+    assert!(!sn.text.contains("SECRET123"), "leaked SECRET123: {}", sn.text);
+    assert!(!sn.text.contains("SPLIT99"), "leaked SPLIT99: {}", sn.text);
+    assert!(!sn.text.contains("ONE88"), "leaked ONE88: {}", sn.text);
+    assert!(sn.picture.is_none() && sn.no_picture);
+    assert!(
+        sn.no_picture_why.as_deref().is_some_and(|w| w.contains("1 second")),
+        "expected no_picture_why to report Vision timeout: {:?}",
+        sn.no_picture_why
+    );
+}
+
+/// `AXBoundsForRange` falls back to painting the whole control when live `AXValue` contained `\p{Cf}` format chars
+/// (which `Room::tidy` strips) OR when a mid-capture scroll changes the range bounds between before/after queries.
+#[test]
+fn bounds_for_range_promotes_cf_format_chars_and_scroll_toctou_to_whole_control() {
+    // 1. Live AXValue with invisible `\u{200B}` before a link line -> must promote to whole control!
+    let s = Arc::new(Stand::new());
+    let cleaned_line2_start = "Line 1\n".encode_utf16().count();
+    let cleaned_line2_len = "https://app.manut.xyz/approve/TOKCF99".encode_utf16().count();
+    let mut area = f("AXTextArea", "Notes");
+    area.value = Some("Line 1\u{200B}\u{200B}\nhttps://app.manut.xyz/approve/TOKCF99".into());
+    s.add_window(TEXTEDIT, "CF Test", vec![f("AXWindow", "CF Test"), area]);
+    s.change(TEXTEDIT, 2, 0, |x| x.frame = [100, 80, 600, 400]);
+    s.change(TEXTEDIT, 2, 1, |x| {
+        x.frame = [120, 110, 400, 140];
+        // Even if `text_bounds` would only paint line 1 (`y=110..130`), `\p{Cf}` must force whole-control painting
+        // (`y=110..250`), covering line 2 (`y=210`) as well!
+        x.line_bounds = vec![(cleaned_line2_start, cleaned_line2_len, [120, 110, 400, 20])];
+    });
+    s.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s.focus_window(TEXTEDIT, Some(2));
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    let png = out.image.expect("expected masked PNG");
+    let (w, _h, px) = decode_stored_png_rgba(&png).unwrap();
+    // Point inside the bottom half of the AXTextArea (local x=100, y=130 -> global x=200, y=210) MUST be MASK_RGBA.
+    let idx = (130 * w as usize + 100) * 4;
+    assert_eq!(&px[idx..idx + 4], &MASK_RGBA, "\\p{{Cf}} in AXValue must promote line-bounds to whole-control paint");
+
+    // 2. Scroll TOCTOU: `text_bounds` returns y=110 before capture and y=150 after capture -> whole-control paint!
+    let s2 = Arc::new(Stand::new());
+    let line2_start = "Safe line\n".encode_utf16().count();
+    let line2_len = "https://app.manut.xyz/approve/TOKSCROLL99".encode_utf16().count();
+    let mut area2 = f("AXTextArea", "Notes");
+    area2.value = Some("Safe line\nhttps://app.manut.xyz/approve/TOKSCROLL99".into());
+    s2.add_window(TEXTEDIT, "Scroll TOCTOU", vec![f("AXWindow", "Scroll TOCTOU"), area2]);
+    s2.change(TEXTEDIT, 2, 0, |x| x.frame = [100, 80, 600, 400]);
+    s2.change(TEXTEDIT, 2, 1, |x| {
+        x.frame = [120, 110, 400, 140];
+        x.line_bounds = vec![(line2_start, line2_len, [120, 110, 400, 20])];
+    });
+    let s2_mut = Arc::clone(&s2);
+    s2.on_frame(Some(Arc::new(move |_pid, _w| {
+        // Simulate the text area scrolling mid-capture so post-capture `text_bounds` shifts to y=150.
+        s2_mut.change(TEXTEDIT, 2, 1, |x| {
+            x.line_bounds = vec![(line2_start, line2_len, [120, 150, 400, 20])];
+        });
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [235, 240, 245, 255]))
+    })));
+    s2.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s2.focus_window(TEXTEDIT, Some(2));
+    let r2 = room_with(s2.clone());
+    let out2 = look_with_picture(&r2, "TextEdit");
+    let png2 = out2.image.expect("expected masked PNG");
+    let (w2, _h2, px2) = decode_stored_png_rgba(&png2).unwrap();
+    // Point at local (100, 130) (global x=200, y=210, outside both y=110..130 and y=150..170, inside whole control
+    // y=110..250) MUST be MASK_RGBA!
+    let idx2 = (130 * w2 as usize + 100) * 4;
+    assert_eq!(&px2[idx2..idx2 + 4], &MASK_RGBA, "scroll TOCTOU between text_bounds queries must fall back to whole-control paint");
+}
+
+/// Ask-card preview pictures (`card_picture` and `spot_card_picture`) mask approval links just like full pictures.
+#[test]
+fn ask_card_preview_masks_approval_links() {
+    let s = Arc::new(Stand::new());
+    let mut link_el = f("AXStaticText", "https://app.manut.xyz/approve/CARDLINK99");
+    link_el.value = Some("https://app.manut.xyz/approve/CARDLINK99".into());
+    s.add_window(TEXTEDIT, "Card Preview", vec![f("AXWindow", "Card Preview"), f("AXButton", "OK"), link_el]);
+    s.change(TEXTEDIT, 2, 0, |x| x.frame = [100, 80, 600, 400]);
+    s.change(TEXTEDIT, 2, 1, |x| x.frame = [120, 110, 120, 30]);
+    s.change(TEXTEDIT, 2, 2, |x| x.frame = [120, 110, 300, 40]);
+    s.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s.focus_window(TEXTEDIT, Some(2));
+
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let a = card(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    let b64 = a.shown.picture.as_deref().expect("expected card preview PNG");
+    let png = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+    let (w, h, px) = decode_stored_png_rgba(&png).unwrap();
+    let mid = ((h as usize / 2) * w as usize + (w as usize / 2)) * 4;
+    assert_eq!(&px[mid..mid + 4], &MASK_RGBA, "ask-card preview must paint over overlapping approval link");
+}
+
+/// Concurrent edit before `type_text` refuses with append-specific wording (`APPEND_HELD_CHANGED`, never "in place of
+/// everything") and `Desk::type_text` itself enforces `expected_before` atomically.
+#[test]
+fn type_text_concurrent_edit_refuses_with_append_held_changed() {
+    let s = Arc::new(Stand::new().no_screen());
+    s.change(TEXTEDIT, 0, 2, |x| {
+        x.value = Some("Initial".into());
+        x.insert_settable = true;
+    });
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let args = json!({"app": "TextEdit", "element_index": 3, "value": " more"});
+    let a = card(&r, TYPE_TEXT, &args);
+    assert!(r.answered(TYPE_TEXT, &args, &a));
+    // Field changes after the card was approved.
+    s.change(TEXTEDIT, 0, 2, |x| x.value = Some("Changed by person".into()));
+    let rep = r.run(TYPE_TEXT, &args);
+    assert!(rep.error, "{}", rep.text);
+    assert!(rep.text.contains("changed"), "{}", rep.text);
+    assert!(!rep.text.contains("in place of everything"), "must not claim append replaces whole field: {}", rep.text);
+
+    // Direct `Desk::type_text` call with stale `expected_before` also refuses without mutating.
+    let handle = look_handle(&r, &s, TEXTEDIT, 2);
+    let err = s.type_text(&handle, TEXTEDIT, "Initial", " more").unwrap_err();
+    assert!(err.contains("changed") && !err.contains("in place of everything"), "{err}");
+    assert_eq!(s.again(&handle).unwrap().value.as_deref(), Some("Changed by person"));
 }

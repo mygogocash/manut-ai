@@ -30,7 +30,7 @@ use core_foundation::url::CFURL;
 
 use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
 use super::vision::macos as vision_mac;
 
@@ -374,13 +374,18 @@ impl Ax {
         let out = unsafe { CFType::wrap_under_create_rule(out_ptr) };
         let mut rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } };
         let ok = unsafe { AXValueGetValue(out.as_CFTypeRef(), AX_RECT, &mut rect as *mut CGRect as *mut c_void) };
+        const MAX_COORD: f64 = 1_000_000.0;
         if ok == 0
             || !rect.origin.x.is_finite()
             || !rect.origin.y.is_finite()
             || !rect.size.width.is_finite()
             || !rect.size.height.is_finite()
+            || rect.origin.x.abs() > MAX_COORD
+            || rect.origin.y.abs() > MAX_COORD
             || rect.size.width <= 0.0
             || rect.size.height <= 0.0
+            || rect.size.width > MAX_COORD
+            || rect.size.height > MAX_COORD
         {
             return None;
         }
@@ -388,7 +393,9 @@ impl Ax {
         let y0 = rect.origin.y.floor() as i64;
         let x1 = (rect.origin.x + rect.size.width).ceil() as i64;
         let y1 = (rect.origin.y + rect.size.height).ceil() as i64;
-        (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
+        let w = x1.checked_sub(x0)?;
+        let h = y1.checked_sub(y0)?;
+        (w > 0 && h > 0).then_some([x0, y0, w, h])
     }
 
     /// Its position and size on screen in whole points: `AXPosition` is global, from the top-left of the screen with the
@@ -780,7 +787,7 @@ impl Desk for Mac {
 
     fn can_insert_text(&self, handle: &Handle) -> bool {
         let Some(el) = ax(handle) else { return false };
-        el.is_settable("AXSelectedTextRange") && el.is_settable("AXSelectedText")
+        el.is_settable("AXSelectedTextRange") && el.is_settable("AXSelectedText") && el.string("AXValue").is_some()
     }
 
     fn again(&self, handle: &Handle) -> Option<Node> {
@@ -857,13 +864,27 @@ impl Desk for Mac {
 
     /// Appends `text` at the end of `handle` via `AXSelectedTextRange` (UTF-16 units) + `AXSelectedText` ONLY
     /// (adapted from Freefall's `Executor.swift::axType` step 1; never falls back to overwriting `AXValue`). Both
-    /// attributes must be settable, and the person's prior selection is always put back afterwards.
-    fn type_text(&self, handle: &Handle, _pid: i32, text: &str) -> Result<(), String> {
+    /// attributes must be settable, the live value must still equal `expected_before` (and match `AXNumberOfCharacters`
+    /// when exposed), and the person's prior selection is always put back afterwards.
+    fn type_text(&self, handle: &Handle, _pid: i32, expected_before: &str, text: &str) -> Result<(), String> {
         let el = ax(handle).ok_or("not a control of this Mac")?;
         if !el.is_settable("AXSelectedTextRange") || !el.is_settable("AXSelectedText") {
             return Err(INSERT_NOT_SETTABLE.into());
         }
         let existing = el.string("AXValue").ok_or("Computer use could not read the field's current text before appending.")?;
+        if existing != expected_before {
+            return Err(APPEND_HELD_CHANGED.into());
+        }
+        let end_utf16 = existing.encode_utf16().count();
+        if let Some(num_chars) = el
+            .attr("AXNumberOfCharacters")
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_i64())
+        {
+            if usize::try_from(num_chars).ok() != Some(end_utf16) {
+                return Err(INSERT_NOT_SETTABLE.into());
+            }
+        }
         let saved = el.selected_range();
         struct RestoreSelection<'a> {
             el: &'a Ax,
@@ -878,7 +899,6 @@ impl Desk for Mac {
         }
         let _restore = RestoreSelection { el, saved };
 
-        let end_utf16 = existing.encode_utf16().count();
         let end_range = CFRange {
             location: isize::try_from(end_utf16).map_err(|_| "the field is too long to append to")?,
             length: 0,

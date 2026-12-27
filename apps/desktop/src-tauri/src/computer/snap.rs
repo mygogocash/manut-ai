@@ -622,8 +622,11 @@ pub struct Snapshot {
     /// A PNG of the window in base64, when the person asked for pictures and Screen capture is allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
-    /// A picture was asked for and none was taken (Screen capture is off, or macOS gave none).
+    /// A picture was asked for and none was taken (Screen capture is off, masking/Vision failed, or macOS gave none).
     pub no_picture: bool,
+    /// When a picture was withheld due to a specific failure (such as Vision timing out or unreadable frames), says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_picture_why: Option<String>,
 }
 
 /// What was hidden from a snapshot, counted.
@@ -753,36 +756,21 @@ pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
     }
     let mut h = Hidden::default();
     let window = one_line(&safe(&title, &mut h), NAME_MAX);
-    // Also hide split approval links across neighbouring inline elements in snapshot text (counting them in `h.links`).
-    let pre_nodes: Vec<(String, Option<String>)> = nodes.iter().map(|n| (n.label.clone(), n.value.clone())).collect();
-    let mut split_check = nodes.clone();
-    let _ = super::privacy::mask_nodes_detailed(&mut split_check);
-    for (i, n) in nodes.iter_mut().enumerate() {
-        if !n.secure() {
-            if super::room::hide_links(&pre_nodes[i].0) == pre_nodes[i].0 && split_check[i].label.contains('…') && !pre_nodes[i].0.contains('…') {
-                n.label = split_check[i].label.clone();
-                h.links += 1;
-            }
-            if let (Some(pv), Some(sv)) = (&pre_nodes[i].1, &split_check[i].value) {
-                if super::room::hide_links(pv) == *pv && sv.contains('…') && !pv.contains('…') {
-                    n.value = Some(sv.clone());
-                    h.links += 1;
-                }
-            }
-        }
-    }
+    // Also hide split approval links across neighbouring elements in snapshot text directly (no heuristic skipping).
+    let (_, split_redacted) = super::privacy::hide_split_links(&mut nodes);
+    h.links += split_redacted;
     let (text, elements, secure, cut) = lines(&nodes, &mut h);
-    let (picture, no_picture) = if !picture {
-        (None, false)
+    let (picture, no_picture, no_picture_why) = if !picture {
+        (None, false, None)
     } else if !desk.screen() {
-        (None, true)
+        (None, true, None)
     } else {
         match room::capture_masked_window_on(desk, pid, 0).and_then(|(rgba, _)| desk.encode_png(&rgba)) {
-            Ok(png) => (Some(super::hub::base64(&png)), false),
-            Err(_) => (None, true),
+            Ok(png) => (Some(super::hub::base64(&png)), false, None),
+            Err(why) => (None, true, Some(why)),
         }
     };
-    Taken::Snapshot(Snapshot { app: app.name, bundle: app.bundle, window, text, elements, cut: cut || past, masked: h.masked, links: h.links, secure, picture, no_picture })
+    Taken::Snapshot(Snapshot { app: app.name, bundle: app.bundle, window, text, elements, cut: cut || past, masked: h.masked, links: h.links, secure, picture, no_picture, no_picture_why })
 }
 
 /// The key was pressed: the app in front is read on a thread of its own (the accessibility API waits on that app, up
@@ -801,11 +789,20 @@ pub fn pressed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let picture = snap.setting().picture;
     let app = app.clone();
     std::thread::spawn(move || {
+        // Always release `Snap::busy` even if reading or capturing panics unexpectedly.
+        struct EndGuard<R: tauri::Runtime>(tauri::AppHandle<R>);
+        impl<R: tauri::Runtime> Drop for EndGuard<R> {
+            fn drop(&mut self) {
+                if let Some(snap) = self.0.try_state::<Snap>() {
+                    snap.end();
+                }
+            }
+        }
+        let _end = EndGuard(app.clone());
         let taken = take(&super::mac::Mac::new(), picture);
         crate::tray::show_main(&app);
         if let Some(snap) = app.try_state::<Snap>() {
             snap.hand_over(taken, cleared);
-            snap.end();
         }
     });
 }

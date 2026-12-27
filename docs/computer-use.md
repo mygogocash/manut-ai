@@ -157,9 +157,9 @@ Reads (`room.rs` tests unless named):
     holding the link are painted (falling back to the whole control when it does not). A second on-device net via
     Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`, 1-second fail-closed timeout) catches links in
     photos, half-scrolled views and QR codes.
-  - What remains: a browser that gives neither the page's address nor its title; a link spelled out in words; and
-    Chromium's `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for the owner
-    below).
+  - What remains: a browser that gives neither the page's address nor its title; a link split by a line break or spaces
+    inside a single element in tree text (Vision still checks the picture); a link spelled out in words; and Chromium's
+    `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for the owner below).
 - The prompts that are not `.app`s (security review, 25 Nov 2026). The bundle identifier used to be read only for a
   program under `.app/Contents/MacOS/`, so SecurityAgent (`SecurityAgent.bundle`) and the Touch ID and password prompt
   (`coreautha.bundle`) read as having none and missed the list. Now it is the system's own (`NSRunningApplication`),

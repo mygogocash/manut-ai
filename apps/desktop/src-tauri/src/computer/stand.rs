@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use super::capture::RgbaFrame;
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{App, Desk, Focus, Handle, Node, Place, Win, INSERT_NOT_SETTABLE};
+use super::room::{App, Desk, Focus, Handle, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE};
 use crate::lock::LockOrRecover;
 
 #[derive(Clone)]
@@ -659,10 +659,14 @@ impl Desk for Stand {
         }
         Ok(())
     }
-    fn type_text(&self, handle: &Handle, pid: i32, text: &str) -> Result<(), String> {
+    fn type_text(&self, handle: &Handle, pid: i32, expected_before: &str, text: &str) -> Result<(), String> {
         let (p, w, i) = Stand::at(handle);
         if !self.can_insert_text(handle) {
             return Err(INSERT_NOT_SETTABLE.into());
+        }
+        let current = self.nodes.lock_or_recover().get(&(p, w)).and_then(|l| l.get(i)).and_then(|x| x.value.clone());
+        if current.as_deref() != Some(expected_before) {
+            return Err(APPEND_HELD_CHANGED.into());
         }
         self.note(format!("type_text {pid} {w} {i} {text}"));
         if let Some(hook) = self.type_text_hook.lock_or_recover().clone() {
