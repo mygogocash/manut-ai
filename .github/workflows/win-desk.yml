@@ -1,0 +1,65 @@
+# Read-only Windows UI Automation crate check (item 413). Runs on GitHub's
+# standard free `windows-latest` runner for pull requests (including drafts)
+# that touch `apps/desktop/src-tauri/crates/win-desk/**` or this workflow file,
+# and on manual dispatch. Read-only token, zero secrets, never pull_request_target.
+name: Windows desk read
+
+on:
+  pull_request:
+    paths:
+      - "apps/desktop/src-tauri/crates/win-desk/**"
+      - ".github/workflows/win-desk.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: win-desk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  win-desk:
+    name: Windows read-only UIA crate
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Check with warnings as errors (--locked)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --locked --manifest-path apps/desktop/src-tauri/crates/win-desk/Cargo.toml --all-targets
+      - name: Run unit tests, source audit and lockfile subset check (--locked)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo test --locked --manifest-path apps/desktop/src-tauri/crates/win-desk/Cargo.toml --lib --test source_audit
+      - name: Build fixture and run each Windows desktop test in its own process (--locked)
+        env:
+          RUSTFLAGS: "-D warnings"
+        # `win::init` initializes COM and DPI awareness once per process, so
+        # every test that reads a real window runs in its own OS process.
+        run: |
+          cargo test --locked --manifest-path apps/desktop/src-tauri/crates/win-desk/Cargo.toml --test windows_read --no-run
+          tests=$(cargo test --locked --manifest-path apps/desktop/src-tauri/crates/win-desk/Cargo.toml --test windows_read -- --list --format terse | sed -n 's/: test$//p')
+          if [ -z "$tests" ]; then
+            echo "::error::No windows_read tests were listed."
+            exit 1
+          fi
+          while IFS= read -r test_name || [ -n "$test_name" ]; do
+            [ -n "$test_name" ] || continue
+            echo "== $test_name"
+            cargo test --locked --manifest-path apps/desktop/src-tauri/crates/win-desk/Cargo.toml --test windows_read -- --exact "$test_name" --test-threads=1
+          done <<< "$tests"

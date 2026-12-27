@@ -18,7 +18,7 @@ presses, `snap.rs` the snapshot key of item 104, `SKILL.md` the skill), `apps/de
   Screen capture, each Allowed or Off, one line on what it is for and an Open button for its pane of System Settings ›
   Privacy & Security. What the agent may look at and do, and what never. For a copy not signed with a Developer ID (0.1.1),
   that macOS forgets both permissions after each update. The page reads again when the window comes back to the front.
-  In a browser, and on Windows and Linux, it says computer use is on the Mac only for now.
+  In a browser, and on Windows and Linux, it says computer use is on the Mac only for now. A standalone read-only Windows UI Automation crate (`apps/desktop/src-tauri/crates/win-desk`, item 413) exists for window reading and is not connected to the app yet.
 - **In a chat** (Buddy's, and Kit's chat through Claude Code), once Accessibility is on: asked to do something in an
   app, the agent lists the apps, and its first look at an app is a card ("Let your agent look at TextEdit in this
   chat?"). After Allow once it reads that app's windows freely in this chat. Each click, typing, key press or menu choice
