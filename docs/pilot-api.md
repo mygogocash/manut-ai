@@ -2238,11 +2238,15 @@ type ReplyDetail = {
 
 - **Grouped replies (item 383d).** Up to three LINE replies prepared together by one team member for different
   customers may carry the same `batchId` on propose (`POST /v1/admin/pilot/replies` or `POST /actions` on a task for
-  `line.message.push` only). The task object refuses `batchId` on any non-reply operation (`400 invalid_request`),
-  refuses a fourth reply in the same batch (`409 batch_full`), refuses two replies to the same customer in one batch
-  (`409 duplicate_batch_recipient`), and refuses mixing members in one batch (`409 batch_member_mismatch`). Each reply
-  still opens its own approval-core request of kind `reply` and settles independently through
-  `POST /v1/approvals/{requestId}/decision`; there is no batch-decision endpoint.
+  `line.message.push` only). The task object indexes each batch in a bounded `batch:<tenant>:<batchId>` record inside
+  `transactionSync`, refuses `batchId` on any non-reply operation (`400 invalid_request`), refuses a fourth reply in the
+  same batch (`409 batch_full`), refuses two replies to the same customer in one batch (`409 duplicate_batch_recipient`),
+  and refuses mixing asking members in one batch (`409 batch_member_mismatch`, defense in depth at the storage boundary
+  since current non-routine pilot reply routes leave `askedBy` unset). Size and duplicate-recipient prechecks run before
+  `openingInLookup`; a member mismatch or lost concurrent race is still refused atomically in `transactionSync` (any
+  unused lookup entry is cleared after `OPEN_WINDOW_MS`). Each reply still opens its own approval-core request of kind
+  `reply` and settles independently through `POST /v1/approvals/{requestId}/decision`; there is no batch-decision
+  endpoint.
 
 ## Deciding from a session
 

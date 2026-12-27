@@ -35,6 +35,7 @@ import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { GroupedReplyCard } from "../cards/GroupedReplyCard";
+import { isEditingAsk, useEditingAsksRev } from "../cards/AskChange";
 import { useReplyGroups } from "../cards/useReplyGroups";
 import { HelpersAskCard } from "../../jobs/HelpersCard";
 import { HelpersRestartCard } from "../../jobs/HelpersRestartCard";
@@ -237,10 +238,12 @@ export function Timeline({
   const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
   const nav = useTimelineNav(ref, drawn, bot.name, pinned);
   const { measure } = nav;
+  // Subscribe so ChangeEditor mount/unmount updates reply grouping without unmounting an open editor.
+  useEditingAsksRev();
   // Up to three replies prepared together by one member for different customers share one approval card (item 383d).
   const replyPlan = useReplyGroups(`${bot.name}\0${s.shops.current ?? ""}`, items, (it) =>
     !hideOpenAsks && it.kind === "approval"
-      ? { key: it.id, bot: bot.name, item: it, open: askOpen(chat?.items ?? [], it) }
+      ? { key: it.id, bot: bot.name, item: it, open: askOpen(chat?.items ?? [], it), editing: isEditingAsk(bot.name, it.id) }
       : null,
   );
   const { groupByFirst, groupedRest, dividerHidden } = useMemo(() => {
