@@ -178,6 +178,7 @@ pub trait Desk: Send + Sync {
     /// App `pid`'s window with stable number `id`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree_by_id(&self, pid: i32, id: u32) -> Result<Vec<Node>, String>;
     /// A PNG picture of window `window` (0-based), used by the deliberate snapshot key (`snap.rs`).
+    #[cfg(any(target_os = "macos", test))]
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String>;
     /// A PNG picture of app `pid`'s window with stable number `id`, failing if that window no longer belongs to `pid`.
     fn picture_by_id(&self, pid: i32, id: u32) -> Result<Vec<u8>, String>;
@@ -209,6 +210,7 @@ pub trait Desk: Send + Sync {
 /// The most elements a look reads, the deepest level, and the chrome-element budget for verifying page addresses.
 pub const MAX_NODES: usize = 400;
 pub const MAX_DEPTH: usize = 30;
+#[cfg(any(target_os = "macos", test))]
 pub const MAX_ADDRESS_SCAN: usize = 600;
 /// How long a yes waits for its action: Claude Code calls the tool as soon as it has the answer.
 pub const GRANT_TTL: Duration = Duration::from_secs(120);
