@@ -77,7 +77,8 @@ describe("the 55 owner-approved Cast SVGs", () => {
     for (const [path, svg] of entries) {
       expect(svg.startsWith("<svg "), path).toBe(true);
       expect(svg.trimEnd().endsWith("</svg>"), path).toBe(true);
-      expect(svg, path).not.toMatch(/<script|<a\b|<link\b|href=|xlink:href|@font-face|font-family|https?:|javascript:|on[a-z]+=/i);
+      const withoutNs = svg.replace('xmlns="http://www.w3.org/2000/svg"', "");
+      expect(withoutNs, path).not.toMatch(/<script|<a\b|<link\b|href=|xlink:href|@font-face|font-family|https?:|javascript:|on[a-z]+=/i);
     }
     for (const head of ["manut", ...CAST_HEADS] as const) {
       expect(CAST_SVGS[`../assets/cast/${head}.svg`], head).toBeTruthy();
@@ -248,7 +249,8 @@ describe("markup that is safe and well formed", () => {
       expect(svg).toMatch(new RegExp(`^<svg [^>]*width="${size}" height="${size}"`));
       expect(svg).toContain('aria-hidden="true"');
       expect(svg.endsWith("</svg>")).toBe(true);
-      expect(svg).not.toMatch(/<script|<text|href=|xlink:href|https?:|javascript:|on[a-z]+=/i);
+      const withoutNs = svg.replace('xmlns="http://www.w3.org/2000/svg"', "");
+      expect(withoutNs).not.toMatch(/<script|<text|href=|xlink:href|https?:|javascript:|on[a-z]+=/i);
     }
     expect(face(mali, "idle", Number.NaN)).toContain('width="32"');
     expect(face(mali, "idle", -4)).toContain('width="32"');
