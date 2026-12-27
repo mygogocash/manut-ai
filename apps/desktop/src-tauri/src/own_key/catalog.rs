@@ -396,12 +396,19 @@ impl Catalog {
 
 impl ProviderSpec {
     pub fn default_model_spec(&self) -> Option<&ModelSpec> {
-        self.models.iter().find(|m| m.id == self.default_model).or_else(|| self.models.first())
+        self.models
+            .iter()
+            .find(|m| m.id == self.default_model && m.level == ModelLevel::Recommended)
+            .or_else(|| self.models.iter().find(|m| m.id == self.default_model))
+            .or_else(|| self.models.first())
     }
 
     #[cfg(test)]
     pub fn model_by_id(&self, id: &str) -> Option<&ModelSpec> {
-        self.models.iter().find(|m| m.id == id)
+        self.models
+            .iter()
+            .find(|m| m.id == id && m.level == ModelLevel::Recommended)
+            .or_else(|| self.models.iter().find(|m| m.id == id))
     }
 }
 

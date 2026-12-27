@@ -433,9 +433,14 @@ export function providerIds(catalog: Catalog = CATALOG): readonly string[] {
   return catalog.providers.map((p) => p.id);
 }
 
-/** Returns the default model row for `provider`, or null when none exists. */
+/** Returns the default model row for `provider`, preferring the `recommended` level when multiple levels share an id. */
 export function defaultModelOf(provider: ProviderSpec): ModelSpec | null {
-  return provider.models.find((m) => m.id === provider.defaultModel) ?? provider.models[0] ?? null;
+  return (
+    provider.models.find((m) => m.id === provider.defaultModel && m.level === "recommended") ??
+    provider.models.find((m) => m.id === provider.defaultModel) ??
+    provider.models[0] ??
+    null
+  );
 }
 
 /** Returns the model row for a tier level, falling back to the default model if that level is absent. */

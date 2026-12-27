@@ -27,6 +27,8 @@ import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
 import { reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
+import { askFreeGeminiPii, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
+import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "../chat/keyBox/freeGeminiGuard";
 
 /** Provider id from the compiled-in catalogue (`packages/model-catalog/src/catalog.json`). */
 export type Provider = string;
@@ -69,6 +71,11 @@ export function limitPageOf(provider: Provider, catalog: Catalog = CATALOG): str
   return findProvider(provider, catalog)?.limitPage ?? "";
 }
 
+/** Looks up a provider's data-handling note summary in `catalog` (S9). */
+export function dataNoteOf(provider: Provider, catalog: Catalog = CATALOG): string {
+  return findProvider(provider, catalog)?.dataNote.summary ?? "";
+}
+
 /** Looks up a provider's key-prefix hint in `catalog`. */
 export function keyHintPrefixOf(provider: Provider, catalog: Catalog = CATALOG): string {
   return findProvider(provider, catalog)?.keyHintPrefix ?? "";
@@ -88,6 +95,21 @@ export interface ConnectionTryout {
   checkedAt: string;
 }
 
+/** Per-company data-handling consent stored in `~/.manut/ai-connections.json` (S9, item 396). */
+export interface CompanyConsent {
+  provider: Provider;
+  acceptedAt: string;
+  noteId: string;
+  words: string;
+}
+
+/** Result of the K4 one-box save-and-test command (`own_key_save_box`). */
+export interface SaveBoxResult {
+  kept: boolean;
+  test: string;
+  untested: boolean;
+}
+
 /** Connection metadata returned by the shell (`own_key_connections`). Never contains a key. */
 export interface ConnectionView {
   id: string;
@@ -97,6 +119,7 @@ export interface ConnectionView {
   addedAt: string;
   limit: ConnectionLimit;
   tryout: ConnectionTryout | null;
+  untested?: boolean;
   kept: boolean;
 }
 
@@ -169,6 +192,14 @@ export type KeyEvent =
 export interface OwnKeyHost {
   ownKeyStatus(): Promise<Record<Provider, boolean>>;
   ownKeyConnections?(): Promise<ConnectionView[]>;
+  ownKeyConsents?(): Promise<CompanyConsent[]>;
+  /** K4 one-box save-and-test: keeps key on `ok` or `offline` (`untested: true`), never keeps a refused key. */
+  ownKeySaveBox?(
+    provider: Provider,
+    key: string,
+    freeTier?: boolean,
+    consentWords?: string,
+  ): Promise<SaveBoxResult>;
   /** Keeps `key` in the keychain; refused (`refused`) when it is not a key of that provider's shape. */
   ownKeySave(provider: Provider, key: string): Promise<void>;
   ownKeyClear(provider: Provider): Promise<void>;
@@ -210,7 +241,17 @@ export function classifyKeyStatusError(e: unknown): KeyStatusError {
 }
 
 export function validKeyStatus(value: unknown, catalog: Catalog = CATALOG): value is Record<Provider, boolean> {
-  return !!value && typeof value === "object" && providerIds(catalog).every((p) => typeof (value as Record<string, unknown>)[p] === "boolean");
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  const known = providerIds(catalog);
+  let matched = 0;
+  for (const p of known) {
+    if (p in rec) {
+      if (typeof rec[p] !== "boolean") return false;
+      matched += 1;
+    }
+  }
+  return matched > 0;
 }
 
 export type ChoiceStore = Pick<Storage, "getItem" | "setItem">;
@@ -372,10 +413,32 @@ export class KeyBuddy implements BuddyMind {
       fn(o);
     };
     run.id = Promise.resolve()
-      .then(() =>
-        this.host().ownKeyChat(
+      .then(async () => {
+        const host = this.host();
+        let prompt = turn.prompt;
+        // Free Gemini key guard (item 396): strip customer-sourced workspace memory/files and ask before sending PII.
+        if (provider === "gemini" && host.ownKeyConnections) {
+          const conns = await host.ownKeyConnections().catch(() => []);
+          const active = conns.find((c) => c.provider === "gemini" && c.kept);
+          if (active?.freeTier) {
+            prompt = stripWorkspaceMemoryForFreeTier(prompt);
+            const piiKinds = detectPersonalInfo(turn.text);
+            if (piiKinds.length > 0) {
+              const allowed = await askFreeGeminiPii(turn.key, piiKinds);
+              if (!run.out) return 0;
+              if (!allowed) {
+                finish((o) => {
+                  o.say(t("bai.pii.cancelled"), { omitFromHistory: true });
+                  o.end("done");
+                });
+                return 0;
+              }
+            }
+          }
+        }
+        return host.ownKeyChat(
           provider,
-          turn.prompt,
+          prompt,
           linesFor(turn.before, turn.text),
           (ev) => {
             if (!run.out) return;
@@ -420,8 +483,8 @@ export class KeyBuddy implements BuddyMind {
             }
           },
           turn.key,
-        ),
-      )
+        );
+      })
       .catch((e: unknown) => {
         const word = String(e instanceof Error ? e.message : e);
         const kind =
@@ -452,6 +515,7 @@ export class KeyBuddy implements BuddyMind {
   }
 
   interrupt(key: string): void {
+    clearFreeGeminiPii(key);
     const run = this.running.get(key);
     if (!run) return;
     run.out = null;

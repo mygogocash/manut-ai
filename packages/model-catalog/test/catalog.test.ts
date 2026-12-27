@@ -73,7 +73,7 @@ describe("model-catalog shared cases", () => {
       ...rawCatalog,
       providers: [...rawCatalog.providers, cases.customProvider],
     });
-    expect(providerIds(extended)).toEqual(["openai", "anthropic", "acme"]);
+    expect(providerIds(extended)).toEqual([...providerIds(CATALOG), "acme"]);
     const acme = findProvider("acme", extended);
     expect(acme).not.toBeNull();
     expect(defaultModelOf(acme!)?.id).toBe("acme-smart");

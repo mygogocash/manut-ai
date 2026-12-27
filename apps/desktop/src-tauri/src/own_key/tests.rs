@@ -674,7 +674,10 @@ fn made_up_provider_in_test_catalogue_saves_tests_and_chats_through_store_with_n
 
     // Clear removes both the keychain item and the connection record.
     clear_with(&home, &cat, &keys, "acme").unwrap();
-    assert_eq!(status_with(&home, &cat, &keys).unwrap(), json!({"openai": false, "anthropic": false, "acme": false}));
+    let cleared_st = status_with(&home, &cat, &keys).unwrap();
+    assert_eq!(cleared_st["acme"], json!(false));
+    assert_eq!(cleared_st["openai"], json!(false));
+    assert_eq!(cleared_st["anthropic"], json!(false));
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -723,7 +726,12 @@ fn upgrade_from_legacy_store_items_covers_both_single_and_partial_errors() {
     let home = temp_home("upgrade-both");
     let keys = MemKeyStore::with(&[("openai", OPENAI_KEY), ("anthropic", ANTHROPIC_KEY)]);
     assert!(!store_path(&home).exists());
-    assert_eq!(status_with(&home, cat, &keys).unwrap(), json!({"openai": true, "anthropic": true}));
+    let st_both = status_with(&home, cat, &keys).unwrap();
+    assert_eq!(st_both["openai"], json!(true));
+    assert_eq!(st_both["anthropic"], json!(true));
+    assert_eq!(st_both["gemini"], json!(false));
+    assert_eq!(st_both["deepseek"], json!(false));
+    assert_eq!(st_both["openrouter"], json!(false));
     assert_eq!(keys.read_count(), 0, "status/upgrade must never decrypt passwords");
     let stored = read_store(&home).unwrap().expect("upgrade persisted ai-connections.json");
     assert_eq!(stored.version, STORE_VERSION);
@@ -734,13 +742,17 @@ fn upgrade_from_legacy_store_items_covers_both_single_and_partial_errors() {
 
     // Removing openai stays removed; re-adding a legacy anthropic item later is discovered.
     clear_with(&home, cat, &keys, "openai").unwrap();
-    assert_eq!(status_with(&home, cat, &keys).unwrap(), json!({"openai": false, "anthropic": true}));
+    let st_after = status_with(&home, cat, &keys).unwrap();
+    assert_eq!(st_after["openai"], json!(false));
+    assert_eq!(st_after["anthropic"], json!(true));
     let _ = std::fs::remove_dir_all(&home);
 
     // Single legacy key upgrade.
     let home1 = temp_home("upgrade-one");
     let keys1 = MemKeyStore::with(&[("anthropic", ANTHROPIC_KEY)]);
-    assert_eq!(status_with(&home1, cat, &keys1).unwrap(), json!({"openai": false, "anthropic": true}));
+    let st1 = status_with(&home1, cat, &keys1).unwrap();
+    assert_eq!(st1["openai"], json!(false));
+    assert_eq!(st1["anthropic"], json!(true));
     let stored1 = read_store(&home1).unwrap().unwrap();
     assert_eq!(stored1.connections.len(), 1);
     assert_eq!(stored1.connections[0].id, "anthropic");
@@ -880,6 +892,7 @@ fn make_conn(id: &str, provider: &str, free_tier: bool, limit: LimitConfig) -> C
         added_at: "2026-12-27T00:00:00Z".into(),
         limit,
         tryout: None,
+        untested: false,
     }
 }
 
@@ -1408,6 +1421,145 @@ fn k3_stop_codes_and_provider_limit_readers_cover_all_five_providers() {
     );
     // At 1 minute: allowed again.
     assert!(meter2.should_refresh_provider_limit("openrouter", t0 + PROVIDER_LIMIT_CACHE_MS, false));
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+// ---- K4 (item 396): Gemini, DeepSeek, OpenRouter, one-box save/test, S2/S9 consent & offline untested -------------
+
+#[test]
+fn k4_builtin_providers_send_expected_headers_and_openrouter_deny_data_collection() {
+    let cat = Catalog::builtin();
+
+    // OpenRouter carries provider: {"data_collection": "deny"} on every chat body (K4).
+    let or_body: Value = serde_json::from_str(&chat_body_with(cat, "openrouter", None, "sys", &hello(), None).unwrap()).unwrap();
+    assert_eq!(or_body["provider"], json!({"data_collection": "deny"}));
+    assert_eq!(or_body["model"], json!("anthropic/claude-sonnet-5.6"));
+    assert!(or_body.get("tools").is_none());
+
+    // DeepSeek default model picks the recommended thinking-on spec, NOT save_money thinking-off.
+    let ds_body: Value = serde_json::from_str(&chat_body_with(cat, "deepseek", None, "sys", &hello(), None).unwrap()).unwrap();
+    assert_eq!(ds_body["model"], json!("deepseek-flash"));
+    assert_eq!(ds_body["thinking"], json!({"type": "enabled"}));
+    assert_eq!(ds_body["reasoning_effort"], json!("high"));
+
+    // Gemini uses native API with x-goog-api-key header (accepting AQ. keys, never OpenAI-compat URL).
+    assert_eq!(
+        cat.endpoint_url("gemini", "chat", None).as_deref(),
+        Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse")
+    );
+    let gm_spec = cat.provider("gemini").unwrap();
+    let cfg = curl_config_for(gm_spec, "https://generativelanguage.googleapis.com/v1beta/models", Some(GEMINI_KEY), None);
+    assert!(cfg.contains(&format!("header = \"x-goog-api-key: {GEMINI_KEY}\"")));
+    let gm_body: Value = serde_json::from_str(&chat_body_with(cat, "gemini", None, "sys", &hello(), None).unwrap()).unwrap();
+    assert_eq!(gm_body["generationConfig"]["thinkingConfig"]["thinkingLevel"], json!("medium"));
+    assert!(gm_body.get("tools").is_none());
+}
+
+#[test]
+fn k4_save_box_enforces_s9_consent_refuses_bad_key_and_keeps_offline_as_untested() {
+    use limits::KeyMeter;
+    use std::sync::atomic::AtomicUsize;
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k4-save-box");
+    let keys = MemKeyStore::default();
+    let meter = KeyMeter::new();
+
+    // Recording stand-in that counts any request hitting it.
+    let hits = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let rec_url = format!("http://127.0.0.1:{port}/v1/models");
+    let hits_bg = hits.clone();
+    std::thread::spawn(move || {
+        listener.set_nonblocking(true).ok();
+        let deadline = std::time::Instant::now() + Duration::from_millis(600);
+        while std::time::Instant::now() < deadline {
+            if let Ok((mut s, _)) = listener.accept() {
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+
+    // 1. S9: without consent, save_box refuses BEFORE any network request is made.
+    let no_consent = save_box_at_with(&home, cat, &keys, &meter, "gemini", GEMINI_KEY, true, None, Some(&rec_url));
+    assert_eq!(no_consent, Err("consent_required".into()));
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "no request may leave before S9 consent");
+    assert!(keys.raw_value("gemini").is_none());
+
+    // 2. Refused key (401 bad_key): consent recorded, tested against that ONE provider, key NOT kept.
+    let (origin_401, h401) = serve_once(401, "application/json", "", r#"{"error":{"message":"bad"}}"#.into());
+    let refused = save_box_at_with(
+        &home,
+        cat,
+        &keys,
+        &meter,
+        "openrouter",
+        "sk-or-v1-bad00000000000000000000",
+        false,
+        Some("Words go to OpenRouter with data_collection: deny."),
+        Some(&format!("{origin_401}/api/v1/models")),
+    )
+    .unwrap();
+    let _ = h401.join();
+    assert_eq!(refused, SaveBoxResult { kept: false, test: "bad_key".into(), untested: false });
+    assert!(keys.raw_value("openrouter").is_none(), "a refused key must never be kept");
+    assert!(read_store(&home).unwrap().unwrap().connections.is_empty());
+
+    // 3. Consent was persisted with date and exact words, and never contains any key.
+    let saved_consents = consents_with(&home, cat, &keys).unwrap();
+    assert_eq!(saved_consents.len(), 1);
+    assert_eq!(saved_consents[0].provider, "openrouter");
+    assert_eq!(saved_consents[0].words, "Words go to OpenRouter with data_collection: deny.");
+    assert!(saved_consents[0].accepted_at.ends_with('Z'));
+    let raw_store = std::fs::read_to_string(store_path(&home)).unwrap();
+    assert!(!raw_store.contains("sk-or-v1-bad"));
+
+    // 4. Offline (nothing listening on closed port): key IS kept and marked `untested: true` ("not tested yet").
+    let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_port = dead_listener.local_addr().unwrap().port();
+    drop(dead_listener);
+    let offline = save_box_at_with(
+        &home,
+        cat,
+        &keys,
+        &meter,
+        "gemini",
+        GEMINI_KEY,
+        true,
+        Some("Words go to Google Gemini."),
+        Some(&format!("http://127.0.0.1:{dead_port}/v1beta/models")),
+    )
+    .unwrap();
+    assert_eq!(offline, SaveBoxResult { kept: true, test: "offline".into(), untested: true });
+    let views = connections_with(&home, cat, &keys).unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].provider, "gemini");
+    assert!(views[0].free_tier);
+    assert!(views[0].untested);
+    assert!(views[0].kept);
+
+    // 5. Successful save on a second call uses the recorded consent without asking again and sets untested: false.
+    let (origin_ok, hok) = serve_once(200, "application/json", "", r#"{"models":[]}"#.into());
+    let ok = save_box_at_with(
+        &home,
+        cat,
+        &keys,
+        &meter,
+        "gemini",
+        GEMINI_KEY,
+        true,
+        None,
+        Some(&format!("{origin_ok}/v1beta/models")),
+    )
+    .unwrap();
+    let _ = hok.join();
+    assert_eq!(ok, SaveBoxResult { kept: true, test: "ok".into(), untested: false });
+    let views2 = connections_with(&home, cat, &keys).unwrap();
+    assert!(!views2[0].untested);
 
     let _ = std::fs::remove_dir_all(&home);
 }

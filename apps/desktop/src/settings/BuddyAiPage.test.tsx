@@ -58,19 +58,37 @@ describe("Settings › Manut's AI", () => {
     expect(words(draw({ kept: "unknown" }))).toContain("Key status unknown");
   });
 
-  it("has a row per provider with a password field, and says where the key is kept and sent", () => {
-    const html = draw({ kept: { openai: true, anthropic: false } });
-    expect(html).toMatch(/<input[^>]*type="password"[^>]*aria-label="Paste your OpenAI key"[^>]*data-testid="bai-draft-openai"/);
-    expect(html).toMatch(/<input[^>]*type="password"[^>]*data-testid="bai-draft-anthropic"/);
+  it("has one paste box with own-account note, provider rows with Test/Remove/Get-a-key, and says where keys are kept", () => {
+    const html = draw({ kept: { openai: true, anthropic: false, gemini: false, deepseek: false, openrouter: false } });
+    expect(html).toMatch(/<input[^>]*type="password"[^>]*data-testid="one-key-box-input"/);
+    expect(words(html)).toContain("Use a key from your own account.");
     expect(words(html)).toContain("Paste a key that starts with sk-ant-. It is kept in this computer's keychain and sent only to Anthropic, never to Manut AI.");
     expect(html).toMatch(/data-testid="bai-key-openai" data-kept="true"/);
     expect(words(html)).toContain("Key saved");
     expect(words(html)).toContain("No key yet");
-    // Save waits for a pasted key; Test and Remove for a kept one
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-save-openai"/);
+    // One box Save waits for a pasted key; Test and Remove wait for a kept key
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-openai"/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-anthropic"/);
-    expect(draw({ drafts: { openai: "sk-x", anthropic: "" } })).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-save-openai"/);
+    // Certain key detects provider locally and asks first-time consent before enabling Save
+    const certain = draw({ boxDraft: "sk-proj-0000000000000000000000" });
+    expect(certain).toContain('data-testid="one-key-box-detected"');
+    expect(certain).toContain('data-testid="one-key-consent"');
+    expect(certain).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
+    // Admin key is refused locally
+    const admin = draw({ boxDraft: "sk-ant-admin-00000000000000000" });
+    expect(admin).toContain('data-testid="one-key-box-admin-refused"');
+    expect(admin).toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
+    // Uncertain sk- asks "Where did you get this key?" with OpenAI, DeepSeek, and Somewhere else
+    const unsure = draw({ boxDraft: "sk-generic-000000000000000000" });
+    expect(unsure).toContain('data-testid="one-key-box-unsure"');
+    expect(unsure).toContain('data-testid="one-key-pick-openai"');
+    expect(unsure).toContain('data-testid="one-key-pick-deepseek"');
+    expect(unsure).toContain('data-testid="one-key-pick-other"');
+    // Gemini key asks free or paid ("Not sure" counts as free)
+    const gemini = draw({ boxDraft: "AQ.Ab8RN6TestKey0000000000000000" });
+    expect(gemini).toContain('data-testid="one-key-gemini-tier"');
+    expect(words(gemini)).toContain("Not sure");
   });
 
   it("says the result of a test in plain words, and says plainly when this computer keeps no keys", () => {
@@ -80,7 +98,7 @@ describe("Settings › Manut's AI", () => {
     expect(words(draw({ busy: "openai" }))).toContain("Testing the key");
     const none = draw({ kept: "unavailable" });
     expect(none).toContain('data-testid="bai-unavailable"');
-    expect(none).not.toContain("bai-draft-openai");
+    expect(none).not.toContain("one-key-box-input");
   });
 
   it("reads in every language", () => {
@@ -103,8 +121,8 @@ describe("Settings › Manut's AI", () => {
       notes: { openai: null, anthropic: null, acme: noteOf("acme", "ok", extended) },
     });
     expect(html).toContain('data-testid="bai-key-acme" data-kept="true"');
-    expect(html).toContain('data-testid="bai-draft-acme"');
-    expect(html).toContain('data-testid="bai-save-acme"');
+    expect(html).toContain('data-testid="one-key-box-input"');
+    expect(html).toContain('data-testid="one-key-box-save"');
     expect(html).toContain('data-testid="bai-test-acme"');
     expect(html).toContain('data-testid="bai-remove-acme"');
     expect(html).toContain('data-testid="bai-get-acme"');

@@ -2580,6 +2580,38 @@ async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::sto
     tauri::async_runtime::spawn_blocking(move || own_key::connections(&home)).await.map_err(|e| e.to_string())?
 }
 
+/// Lists saved per-company data-handling consents (S9, item 396). Never contains keys.
+#[tauri::command]
+async fn own_key_consents(webview: tauri::Webview) -> Result<Vec<own_key::store::CompanyConsent>, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::consents(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// K4 one-box save-and-test (item 396): verifies format, enforces per-company consent (S9), tests the key against that
+/// one provider, keeps it on `ok` or `offline` (marked `untested: true`), and refuses to keep a rejected key.
+#[tauri::command]
+async fn own_key_save_box(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    provider: String,
+    key: String,
+    free_tier: Option<bool>,
+    consent_words: Option<String>,
+) -> Result<own_key::SaveBoxResult, String> {
+    // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
+    let key = Zeroizing::new(key);
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    let free_tier = free_tier.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        own_key::save_box(&home, &meter, &provider, &key, free_tier, consent_words.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Keep the key the person pasted for `provider` in the keychain and record its connection metadata, replacing one
 /// kept before. Not a key of that provider's shape: `refused`.
 #[tauri::command]
@@ -4088,6 +4120,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         characters_delete,
         own_key_status,
         own_key_connections,
+        own_key_consents,
+        own_key_save_box,
         own_key_save,
         own_key_clear,
         own_key_test,
@@ -4295,6 +4329,8 @@ mod tests {
         for command in [
             "async fn own_key_status(",
             "async fn own_key_connections(",
+            "async fn own_key_consents(",
+            "async fn own_key_save_box(",
             "async fn own_key_save(",
             "async fn own_key_clear(",
             "async fn own_key_test(",
@@ -4312,9 +4348,9 @@ mod tests {
             if let Some(work) = body.find("spawn_blocking").or_else(|| body.find("shell.own_key.stop")) {
                 assert!(check < work, "{command} runs work before main_window_only");
             }
-            if command == "async fn own_key_save(" {
-                let wrap = body.find("Zeroizing::new(key)").expect("own_key_save wraps key in Zeroizing");
-                assert!(wrap < check, "own_key_save must wrap key in Zeroizing before main_window_only");
+            if command == "async fn own_key_save(" || command == "async fn own_key_save_box(" {
+                let wrap = body.find("Zeroizing::new(key)").expect("save command wraps key in Zeroizing");
+                assert!(wrap < check, "{command} must wrap key in Zeroizing before main_window_only");
             }
         }
     }

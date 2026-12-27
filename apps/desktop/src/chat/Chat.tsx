@@ -22,6 +22,8 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { FreeGeminiPiiCard } from "./keyBox/FreeGeminiPiiCard";
+import { NoAiSetupButton } from "./keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
@@ -108,6 +110,8 @@ export function Chat() {
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
+        <NoAiSetupButton botName={bot.name} />
+        <FreeGeminiPiiCard chatKey={bot.name} />
         <KeyLimitStopCard chatKey={bot.name} />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}

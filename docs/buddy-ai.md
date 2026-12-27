@@ -69,10 +69,26 @@ or choose a compatible agent before sending.
   `SSLKEYLOGFILE`, `CURL_HOME`) before spawning curl; plain `--proto =http` is permitted only to `127.0.0.1:<port>` for
   unauthenticated local models and tests. The shell runs the system's curl with the request escaped into a `Zeroizing` config
   on its standard input, so the key travels only in the provider's own header and never on a command line.
+- **One key box, five cloud providers, and chat guards (item 396).** The catalogue includes OpenAI, Anthropic, Google
+  Gemini (`gemini_native`, `x-goog-api-key`, `AIza` and `AQ.` prefixes), DeepSeek (`openai_chat`, `deepseek-flash`,
+  `GET /user/balance`), and OpenRouter (`openai_chat`, `provider: {"data_collection": "deny"}`, `GET /api/v1/key`), and
+  `packages/mask-secrets` masks the `AQ.` Gemini key form in both TypeScript and Rust. Settings › Manut's AI shows one
+  paste box (`OneKeyBox.tsx`) with "Use a key from your own account." beside it: prefix detection runs locally from the
+  catalogue before anything leaves the computer (S2), refusing admin prefixes (`sk-admin-`, `sk-ant-admin`), asking
+  "Where did you get this key?" for uncertain (`sk-`) or unknown prefixes, asking "Free or paid?" for Gemini ("Not sure"
+  counts as free), and recording first-time per-company data consent with date and exact words in `~/.manut/ai-connections.json`
+  before any request leaves (S9). Save sends the key once (`own_key_save_box`), empties the field immediately, tests against
+  that one provider, refuses to keep a rejected key, and keeps an offline key marked "not tested yet" (`untested: true`).
+  In chat, a paste guard (`apps/desktop/src/chat/keyBox/KeyPasteGuard.tsx`, S11) catches pasted API keys before they enter
+  a draft, page storage or a send (offering Open key box or Send with key hidden); a chat with no AI set up shows one button
+  (`NoAiSetupButton.tsx`) opening the key box without ever asking for a key in chat; and a free Gemini key strips
+  customer-sourced workspace memory/files and stops to ask before sending a phone number, email address, ID number or bank
+  account number (`freeGeminiGuard.ts`, `FreeGeminiPiiCard.tsx`).
 - **Fixed models.** OpenAI answers with `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`),
   Anthropic with `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`, no sampling
-  parameters), at most 8,000 output tokens (which includes thinking tokens). The page cannot ask for a costlier one; a
-  model menu is "Left".
+  parameters), Gemini with `gemini-4-hydrogen` (`thinkingLevel: "medium"`), DeepSeek with `deepseek-flash` (thinking on,
+  high), and OpenRouter with `anthropic/claude-sonnet-5.6` (`data_collection: "deny"`), at most 8,000 output tokens (which
+  includes thinking tokens).
 - **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.
 - **Streaming.** The provider's server-sent events are read line by line and reach the page as `delta` events on a Tauri
   channel, then one `done` or `error`. Stop kills the request.

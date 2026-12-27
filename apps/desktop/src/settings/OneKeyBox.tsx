@@ -1,0 +1,297 @@
+// The one box for pasting any supported AI key (item 396; S2, S9, S11).
+// Reads the key prefix locally from @manut/model-catalog before anything leaves the computer, refuses admin keys,
+// asks "Where did you get this key?" when uncertain, asks "Free or paid?" for Gemini ("Not sure" counts as free),
+// asks first-time per-company data consent (S9), sends the key to the shell once and empties the field immediately.
+import { useEffect, useRef, useState } from "react";
+import { CATALOG, detectKeyPrefix, findProvider, type Catalog } from "@manut/model-catalog";
+import { t } from "../i18n";
+import { consumeKeyBoxFocus, onKeyBoxFocus } from "../chat/keyBox/keyBoxFocus";
+import type { CompanyConsent, Provider } from "../runtime/ownKey";
+
+export type BoxStatus =
+  | { kind: "idle" }
+  | { kind: "testing"; provider: Provider }
+  | { kind: "saved"; provider: Provider }
+  | { kind: "offline"; provider: Provider }
+  | { kind: "refused"; provider: Provider; text: string }
+  | { kind: "error"; provider: Provider; text: string };
+
+export interface OneKeyBoxProps {
+  catalog?: Catalog;
+  draft: string;
+  consents: readonly CompanyConsent[];
+  status: BoxStatus;
+  disabled?: boolean;
+  onDraft: (value: string) => void;
+  onSubmit: (args: {
+    provider: Provider;
+    freeTier: boolean;
+    consentWords?: string;
+  }) => void;
+}
+
+type GeminiTier = "free" | "paid" | "unsure";
+
+export function OneKeyBox({
+  catalog = CATALOG,
+  draft,
+  consents,
+  status,
+  disabled = false,
+  onDraft,
+  onSubmit,
+}: OneKeyBoxProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [geminiTier, setGeminiTier] = useState<GeminiTier>("unsure");
+
+  useEffect(() => {
+    const focusIfWanted = () => {
+      if (consumeKeyBoxFocus()) inputRef.current?.focus();
+    };
+    focusIfWanted();
+    return onKeyBoxFocus(focusIfWanted);
+  }, []);
+
+  const trimmed = draft.trim();
+  const cloudProviders = catalog.providers.filter((p) => !p.local);
+  const detection = trimmed ? detectKeyPrefix(trimmed, catalog) : null;
+
+  // Reset manual pick when the user clears or changes to a certain/refused prefix.
+  useEffect(() => {
+    if (!trimmed || detection?.kind === "certain" || detection?.kind === "refused") {
+      setPicked(null);
+    }
+  }, [trimmed, detection?.kind]);
+
+  const candidates =
+    detection?.kind === "uncertain"
+      ? cloudProviders.filter((p) => detection.providers.includes(p.id))
+      : detection?.kind === "unknown"
+        ? cloudProviders
+        : [];
+
+  const selectedProviderId: Provider | null =
+    detection?.kind === "certain"
+      ? detection.provider
+      : picked && picked !== "__other__" && candidates.some((c) => c.id === picked)
+        ? picked
+        : null;
+
+  const selectedSpec = selectedProviderId ? findProvider(selectedProviderId, catalog) : null;
+  const needsConsent =
+    selectedSpec !== null && !consents.some((c) => c.provider === selectedSpec.id);
+  const consentText = selectedSpec
+    ? t("bai.box.consentBody", { provider: selectedSpec.name, note: selectedSpec.dataNote.summary })
+    : "";
+
+  const isBusy = disabled || status.kind === "testing";
+  const canSave = !isBusy && !!trimmed && selectedSpec !== null && detection?.kind !== "refused";
+
+  const triggerSave = () => {
+    if (!canSave || !selectedSpec) return;
+    const freeTier = selectedSpec.id === "gemini" ? geminiTier !== "paid" : false;
+    onSubmit({
+      provider: selectedSpec.id,
+      freeTier,
+      ...(needsConsent ? { consentWords: consentText } : {}),
+    });
+  };
+
+  return (
+    <div
+      className="st-grp"
+      data-testid="one-key-box"
+      data-box-state={
+        status.kind === "testing"
+          ? "testing"
+          : !trimmed
+            ? "empty"
+            : detection?.kind === "refused"
+              ? "refused_prefix"
+              : detection?.kind === "certain"
+                ? "certain"
+                : "unsure"
+      }
+    >
+      <div className="st-row">
+        <div className="st-k">
+          <label htmlFor="one-key-box-input">
+            <b>{t("bai.box.title")}</b>
+          </label>
+          <span id="one-key-box-desc" data-testid="one-key-box-note">
+            {t("bai.box.ownAccount")}
+          </span>
+        </div>
+      </div>
+      <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input
+          id="one-key-box-input"
+          ref={inputRef}
+          type="password"
+          className="dev-in"
+          value={draft}
+          placeholder={t("bai.box.placeholder")}
+          aria-label={t("bai.box.label")}
+          aria-describedby="one-key-box-desc"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={512}
+          disabled={isBusy}
+          onChange={(e) => onDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && canSave) {
+              e.preventDefault();
+              triggerSave();
+            } else if (e.key === "Escape" && draft) {
+              e.preventDefault();
+              onDraft("");
+              setPicked(null);
+            }
+          }}
+          data-testid="one-key-box-input"
+        />
+        <button
+          type="button"
+          className="st-btn"
+          disabled={!canSave}
+          onClick={triggerSave}
+          data-testid="one-key-box-save"
+        >
+          {needsConsent && selectedSpec
+            ? t("bai.box.agreeSave", { provider: selectedSpec.name })
+            : t("bai.save")}
+        </button>
+      </div>
+
+      {/* Refused admin key prefix (checked locally; nothing leaves the computer). */}
+      {detection?.kind === "refused" && (
+        <div className="st-note" role="alert" data-testid="one-key-box-admin-refused">
+          {t("bai.box.adminRefused", {
+            provider: findProvider(detection.provider, catalog)?.name ?? detection.provider,
+          })}
+        </div>
+      )}
+
+      {/* Certain prefix detected locally. */}
+      {detection?.kind === "certain" && selectedSpec && (
+        <div className="st-note" role="status" data-testid="one-key-box-detected">
+          {t("bai.box.detected", { provider: selectedSpec.name })}
+        </div>
+      )}
+
+      {/* Uncertain (`sk-`) or unknown prefix: ask "Where did you get this key?" before anything leaves. */}
+      {(detection?.kind === "uncertain" || detection?.kind === "unknown") && (
+        <div className="st-note" data-testid="one-key-box-unsure" role="region" aria-label={t("bai.box.whereFrom")}>
+          <div style={{ fontWeight: 600 }}>{t("bai.box.whereFrom")}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+            {candidates.map((spec) => (
+              <button
+                key={spec.id}
+                type="button"
+                className="st-btn"
+                aria-pressed={picked === spec.id}
+                onClick={() => setPicked(spec.id)}
+                data-testid={`one-key-pick-${spec.id}`}
+              >
+                {spec.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="st-btn"
+              aria-pressed={picked === "__other__"}
+              onClick={() => setPicked("__other__")}
+              data-testid="one-key-pick-other"
+            >
+              {t("bai.box.somewhereElse")}
+            </button>
+          </div>
+          {picked === "__other__" && (
+            <div style={{ marginTop: 6 }} role="status" data-testid="one-key-other-note">
+              {t("bai.box.otherNote")}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Gemini keys: ask free or paid ("Not sure" counts as free). */}
+      {selectedSpec?.id === "gemini" && (
+        <div
+          className="st-note"
+          role="radiogroup"
+          aria-label={t("bai.box.geminiTierTitle")}
+          data-testid="one-key-gemini-tier"
+        >
+          <div style={{ fontWeight: 600 }}>{t("bai.box.geminiTierTitle")}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+            {(
+              [
+                ["free", "bai.box.tierFree"],
+                ["paid", "bai.box.tierPaid"],
+                ["unsure", "bai.box.tierUnsure"],
+              ] as const
+            ).map(([val, key]) => (
+              <button
+                key={val}
+                type="button"
+                role="radio"
+                aria-checked={geminiTier === val}
+                className="st-btn"
+                onClick={() => setGeminiTier(val)}
+                data-testid={`one-key-tier-${val}`}
+              >
+                {t(key)}
+              </button>
+            ))}
+          </div>
+          {geminiTier !== "paid" && (
+            <div style={{ marginTop: 4 }} data-testid="one-key-tier-free-note">
+              {t("bai.box.tierFreeNote")}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* First-time company data consent (S9): show company name, that words go to it, and its data note. */}
+      {needsConsent && selectedSpec && (
+        <div
+          className="st-note"
+          role="region"
+          aria-label={t("bai.box.consentTitle", { provider: selectedSpec.name })}
+          data-testid="one-key-consent"
+        >
+          <div style={{ fontWeight: 600 }}>
+            {t("bai.box.consentTitle", { provider: selectedSpec.name })}
+          </div>
+          <div style={{ marginTop: 4 }}>{consentText}</div>
+        </div>
+      )}
+
+      {/* Status / result message for testing, saved, offline (untested), refused, or error. */}
+      {status.kind !== "idle" && (
+        <div
+          className="st-note"
+          role={status.kind === "refused" || status.kind === "error" ? "alert" : "status"}
+          aria-live={status.kind === "refused" || status.kind === "error" ? "assertive" : "polite"}
+          data-testid="one-key-box-status"
+          data-state={status.kind}
+        >
+          {status.kind === "testing"
+            ? t("bai.box.testingProvider", {
+                provider: findProvider(status.provider, catalog)?.name ?? status.provider,
+              })
+            : status.kind === "saved"
+              ? t("bai.ok", {
+                  provider: findProvider(status.provider, catalog)?.name ?? status.provider,
+                })
+              : status.kind === "offline"
+                ? t("bai.box.savedUntested", {
+                    provider: findProvider(status.provider, catalog)?.name ?? status.provider,
+                  })
+                : status.text}
+        </div>
+      )}
+    </div>
+  );
+}

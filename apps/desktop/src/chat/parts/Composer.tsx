@@ -40,6 +40,8 @@ import { handBack, handLoose, isNewestHandoff, readFiles, releaseFiles, stashDra
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { detectPastedApiKey } from "../keyBox/detectPastedKey";
+import { KeyPasteGuard } from "../keyBox/KeyPasteGuard";
 import { listenInBox } from "./boxNotes";
 import { frontAfter, handDraft, handReturned, handSpent, handWords, leaveWords, listenForDraft, listenForReturned, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -301,6 +303,7 @@ function ComposerBox({
     }
   }, [keepDraft, text, bot.name, home, bornGen]);
   const [chips, setChips] = useState<Chip[]>([]);
+  const [pastedKeyMasked, setPastedKeyMasked] = useState<string | null>(null);
   /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
    *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
@@ -1610,6 +1613,15 @@ function ComposerBox({
           setFocused(false);
         }}
         onPaste={(e) => {
+          const pastedText = e.clipboardData.getData("text/plain");
+          if (pastedText) {
+            const match = detectPastedApiKey(pastedText);
+            if (match.detected) {
+              e.preventDefault();
+              setPastedKeyMasked(match.maskedText);
+              return;
+            }
+          }
           const files = [...e.clipboardData.files];
           if (!files.length || !onSendFiles) return;
           e.preventDefault();
@@ -2062,6 +2074,16 @@ function ComposerBox({
             </button>
           )}
         </div>
+      )}
+      {pastedKeyMasked !== null && (
+        <KeyPasteGuard
+          maskedText={pastedKeyMasked}
+          onInsertHidden={(masked) => {
+            setPastedKeyMasked(null);
+            edit(text ? `${text}${masked}` : masked);
+          }}
+          onDismiss={() => setPastedKeyMasked(null)}
+        />
       )}
       {waitNote && (
         <div className="cmp-keys" role="note" data-testid="composer-lane-wait">

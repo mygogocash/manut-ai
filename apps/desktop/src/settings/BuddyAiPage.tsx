@@ -21,8 +21,10 @@ import {
   aiChoice,
   classifyKeyStatusError,
   validKeyStatus,
+  type CompanyConsent,
   type ConnectionLimit,
   type ConnectionUsageView,
+  type ConnectionView,
   type KeyStatusError,
   failureSaid,
   keyPageOf,
@@ -34,12 +36,14 @@ import {
   METER_FEATURES,
   type AiChoice,
   type FeatureSpend,
+  type KeyFailure,
   type KeyTest,
   type MeterFeature,
   type OwnKeyHost,
   type Provider,
   type Runtime,
 } from "../runtime/ownKey";
+import { OneKeyBox, type BoxStatus } from "./OneKeyBox";
 import { OwnKeyLimits } from "./OwnKeyLimits";
 import { Row } from "./DevRow";
 import { satangText } from "../pages/job";
@@ -63,7 +67,15 @@ export interface BuddyAiViewProps {
   hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
   kept: Record<Provider, boolean> | null | KeyStatusError;
-  drafts: Record<Provider, string>;
+  /** Saved connection metadata keyed by provider (freeTier, untested, etc.). */
+  connections?: Record<Provider, ConnectionView>;
+  /** Recorded per-company data consents (S9). */
+  consents?: readonly CompanyConsent[];
+  /** Draft inside the single K4 paste box. */
+  boxDraft?: string;
+  /** Status of the single K4 paste box (idle, testing, saved, offline, refused, error). */
+  boxStatus?: BoxStatus;
+  drafts?: Record<Provider, string>;
   notes: Record<Provider, KeyNote>;
   busy: Provider | null;
   /** Whether Practice sample is offered as an explicit zero-provider road (Practice mode only). */
@@ -74,8 +86,10 @@ export interface BuddyAiViewProps {
   usage?: Record<Provider, ConnectionUsageView>;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
-  onDraft: (provider: Provider, value: string) => void;
-  onSave: (provider: Provider) => void;
+  onBoxDraft?: (value: string) => void;
+  onBoxSubmit?: (args: { provider: Provider; freeTier: boolean; consentWords?: string }) => void;
+  onDraft?: (provider: Provider, value: string) => void;
+  onSave?: (provider: Provider) => void;
   onTest: (provider: Provider) => void;
   onRemove: (provider: Provider) => void;
   onGetKey: (provider: Provider) => void;
@@ -186,76 +200,82 @@ export function BuddyAiView(p: BuddyAiViewProps) {
       </div>
       <div className="st-gh">{t("bai.keys")}</div>
       {typeof p.kept === "string" ? (
-        <div className="st-note" data-testid="bai-unavailable">
+        <div className="st-note" role="alert" data-testid="bai-unavailable">
           {p.kept === "unavailable" ? t("bai.unavailable") : p.kept === "locked" ? t("bai.err.keychainLocked") : t("chat.route.state.unknown")}
         </div>
       ) : (
-        <div className="st-grp">
-          {providers.map((spec) => {
-            const x = spec.id;
-            const name = spec.name;
-            const has = !!kept?.[x];
-            const draft = p.drafts[x] ?? "";
-            const note = p.notes[x] ?? null;
-            return (
-              <div key={x} data-testid={`bai-key-${x}`} data-kept={String(has)}>
-                {/* The provider's name heads its part, not a row: a name is no setting to search for (search/entries.ts). */}
-                <div className="st-row">
-                  <div className="st-k">
-                    <b>{name}</b>
-                    <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
+        <>
+          <OneKeyBox
+            catalog={catalog}
+            draft={p.boxDraft ?? ""}
+            consents={p.consents ?? []}
+            status={p.boxStatus ?? { kind: "idle" }}
+            disabled={p.busy !== null}
+            onDraft={(v) => p.onBoxDraft?.(v)}
+            onSubmit={(args) => p.onBoxSubmit?.(args)}
+          />
+          <div className="st-grp" data-testid="bai-saved-keys">
+            {providers.map((spec) => {
+              const x = spec.id;
+              const name = spec.name;
+              const has = !!kept?.[x];
+              const conn = p.connections?.[x];
+              const note = p.notes[x] ?? null;
+              return (
+                <div key={x} data-testid={`bai-key-${x}`} data-kept={String(has)}>
+                  <div className="st-row">
+                    <div className="st-k">
+                      <b>{name}</b>
+                      <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      {has && conn?.freeTier && (
+                        <span className="st-tag" data-testid={`bai-free-${x}`}>
+                          {t("bai.box.freeTag")}
+                        </span>
+                      )}
+                      {has && conn?.untested && (
+                        <span className="st-tag" data-testid={`bai-untested-${x}`}>
+                          {t("bai.box.untestedTag")}
+                        </span>
+                      )}
+                      <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
+                        {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
+                      </span>
+                    </div>
                   </div>
-                  <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
-                    {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
-                  </span>
-                </div>
-                <div className="st-row">
-                  {/* A password field: the key is not on the screen, and it is emptied once the shell has it. */}
-                  <input
-                    type="password"
-                    className="dev-in"
-                    value={draft}
-                    placeholder={t("bai.paste", { provider: name })}
-                    aria-label={t("bai.paste", { provider: name })}
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={512}
-                    onChange={(e) => p.onDraft(x, e.target.value)}
-                    data-testid={`bai-draft-${x}`}
-                  />
-                  <button type="button" className="st-btn" disabled={!draft.trim() || p.busy !== null} onClick={() => p.onSave(x)} data-testid={`bai-save-${x}`}>
-                    {t("bai.save")}
-                  </button>
-                  <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
-                    {t("bai.test")}
-                  </button>
-                  <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
-                    {t("bai.remove")}
-                  </button>
-                  {spec.keyPage && (
-                    <button type="button" className="st-btn" onClick={() => p.onGetKey(x)} data-testid={`bai-get-${x}`}>
-                      {t("bai.getKey", { provider: name })}
+                  <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
+                      {t("bai.test")}
                     </button>
+                    <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
+                      {t("bai.remove")}
+                    </button>
+                    {spec.keyPage && (
+                      <button type="button" className="st-btn" onClick={() => p.onGetKey(x)} data-testid={`bai-get-${x}`}>
+                        {t("bai.getKey", { provider: name })}
+                      </button>
+                    )}
+                  </div>
+                  {(p.busy === x || note) && (
+                    <div className="st-note" role="status" data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
+                      {p.busy === x ? t("bai.testing") : note?.text}
+                    </div>
+                  )}
+                  {has && p.onSaveLimit && (
+                    <OwnKeyLimits
+                      spec={spec}
+                      usage={p.usage?.[x] ?? null}
+                      busy={p.busy !== null}
+                      onSaveLimit={(limit) => p.onSaveLimit?.(x, limit)}
+                      onOpenLimitPage={spec.limitPage && p.onOpenLimitPage ? () => p.onOpenLimitPage?.(x) : undefined}
+                    />
                   )}
                 </div>
-                {(p.busy === x || note) && (
-                  <div className="st-note" role="status" data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
-                    {p.busy === x ? t("bai.testing") : note?.text}
-                  </div>
-                )}
-                {has && p.onSaveLimit && (
-                  <OwnKeyLimits
-                    spec={spec}
-                    usage={p.usage?.[x] ?? null}
-                    busy={p.busy !== null}
-                    onSaveLimit={(limit) => p.onSaveLimit?.(x, limit)}
-                    onOpenLimitPage={spec.limitPage && p.onOpenLimitPage ? () => p.onOpenLimitPage?.(x) : undefined}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );
@@ -322,8 +342,11 @@ export function BuddyAiPage({
   }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
+  const [connections, setConnections] = useState<Record<Provider, ConnectionView>>({});
+  const [consents, setConsents] = useState<CompanyConsent[]>([]);
   const [usage, setUsage] = useState<Record<Provider, ConnectionUsageView>>({});
-  const [drafts, setDrafts] = useState<Record<Provider, string>>({});
+  const [boxDraft, setBoxDraft] = useState("");
+  const [boxStatus, setBoxStatus] = useState<BoxStatus>({ kind: "idle" });
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
   useEffect(() => onAiChoice(() => setChoice(aiChoice(catalog))), [catalog]);
@@ -336,11 +359,24 @@ export function BuddyAiPage({
         if (mine !== generation.current) return;
         const ok = validKeyStatus(result, catalog);
         setKept(ok ? result : "unknown");
-        if (ok && host.ownKeyUsage) {
-          const list = await host.ownKeyUsage(refreshLimits).catch(() => null);
-          if (mine === generation.current && Array.isArray(list)) {
+        if (ok) {
+          const [connList, consentList, usageList] = await Promise.all([
+            host.ownKeyConnections ? host.ownKeyConnections().catch(() => null) : Promise.resolve(null),
+            host.ownKeyConsents ? host.ownKeyConsents().catch(() => null) : Promise.resolve(null),
+            host.ownKeyUsage ? host.ownKeyUsage(refreshLimits).catch(() => null) : Promise.resolve(null),
+          ]);
+          if (mine !== generation.current) return;
+          if (Array.isArray(connList)) {
+            const byProvider: Record<Provider, ConnectionView> = {};
+            for (const row of connList) {
+              if (!byProvider[row.provider]) byProvider[row.provider] = row;
+            }
+            setConnections(byProvider);
+          }
+          if (Array.isArray(consentList)) setConsents(consentList);
+          if (Array.isArray(usageList)) {
             const byProvider: Record<Provider, ConnectionUsageView> = {};
-            for (const row of list) {
+            for (const row of usageList) {
               if (!byProvider[row.provider]) byProvider[row.provider] = row;
             }
             setUsage(byProvider);
@@ -376,6 +412,69 @@ export function BuddyAiPage({
       keysChanged();
     }
   };
+  const submitBox = async ({
+    provider,
+    freeTier,
+    consentWords,
+  }: {
+    provider: Provider;
+    freeTier: boolean;
+    consentWords?: string;
+  }) => {
+    const key = boxDraft.trim();
+    // Empty the field immediately so the page keeps no copy once the key is on its way to the shell (S3).
+    setBoxDraft("");
+    setBusy(provider);
+    setBoxStatus({ kind: "testing", provider });
+    try {
+      if (host.ownKeySaveBox) {
+        const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords);
+        if (res.kept && res.untested) {
+          setBoxStatus({ kind: "offline", provider });
+          setAiChoice({ runtime: "own", provider });
+        } else if (res.kept) {
+          setBoxStatus({ kind: "saved", provider });
+          setAiChoice({ runtime: "own", provider });
+        } else if (res.test === "bad_key" || res.test === "refused") {
+          setBoxStatus({
+            kind: "refused",
+            provider,
+            text: t("bai.box.refusedNotKept", { provider: providerName(provider, catalog) }),
+          });
+        } else {
+          setBoxStatus({
+            kind: "error",
+            provider,
+            text: failureSaid(res.test as KeyFailure, provider, catalog),
+          });
+        }
+      } else {
+        await host.ownKeySave(provider, key);
+        const found = await host.ownKeyTest(provider);
+        if (found === "ok") {
+          setBoxStatus({ kind: "saved", provider });
+          setAiChoice({ runtime: "own", provider });
+        } else {
+          setBoxStatus({ kind: "error", provider, text: failureSaid(found, provider, catalog) });
+        }
+      }
+    } catch (e) {
+      const err = classifyKeyStatusError(e);
+      if (err === "locked" || err === "unavailable") {
+        setBoxStatus({ kind: "error", provider, text: failureSaid(err, provider, catalog) });
+      } else {
+        setBoxStatus({
+          kind: "refused",
+          provider,
+          text: t("bai.box.refusedNotKept", { provider: providerName(provider, catalog) }),
+        });
+      }
+    } finally {
+      setBusy(null);
+      await read();
+      keysChanged();
+    }
+  };
   return (
     <BuddyAiView
       catalog={catalog}
@@ -386,24 +485,20 @@ export function BuddyAiPage({
       sampleOn={!hosted && runtimeKind() === "mock"}
       connectedNote={!!hosted || runtimeKind() === "http"}
       kept={kept}
+      connections={connections}
+      consents={consents}
+      boxDraft={boxDraft}
+      boxStatus={boxStatus}
       usage={usage}
-      drafts={drafts}
       notes={notes}
       busy={busy}
       onRuntime={(runtime) => setAiChoice({ ...choice, runtime })}
       onProvider={(provider) => setAiChoice({ runtime: choice.runtime, provider })}
-      onDraft={(x, value) => setDrafts((all) => ({ ...all, [x]: value }))}
-      onSave={(x) => {
-        const key = (drafts[x] ?? "").trim();
-        // the field is emptied at once: the page keeps no copy of the key once it is on its way to the keychain
-        setDrafts((all) => ({ ...all, [x]: "" }));
-        void run(x, async () => {
-          await host.ownKeySave(x, key);
-          // a saved key is tested at once, so a wrong one is found here and not at Buddy's next answer
-          const found = await host.ownKeyTest(x);
-          return found === "ok" ? "saved" : found;
-        });
+      onBoxDraft={(v) => {
+        setBoxDraft(v);
+        if (boxStatus.kind !== "idle") setBoxStatus({ kind: "idle" });
       }}
+      onBoxSubmit={(args) => void submitBox(args)}
       onTest={(x) => void run(x, () => host.ownKeyTest(x))}
       onRemove={(x) =>
         void run(x, async () => {

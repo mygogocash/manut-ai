@@ -66,6 +66,16 @@ pub struct TryoutSummary {
     pub checked_at: String,
 }
 
+/// Per-company data-handling consent accepted by the person before first use (S9, item 396).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanyConsent {
+    pub provider: String,
+    pub accepted_at: String,
+    pub note_id: String,
+    pub words: String,
+}
+
 /// One saved AI connection record in `~/.manut/ai-connections.json`. Never holds an API key.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -80,6 +90,9 @@ pub struct ConnectionRecord {
     pub limit: LimitConfig,
     #[serde(default)]
     pub tryout: Option<TryoutSummary>,
+    /// True when the key was saved offline and has not yet passed a live provider check (item 396).
+    #[serde(default)]
+    pub untested: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -87,6 +100,8 @@ pub struct ConnectionRecord {
 pub struct ConnectionsFile {
     pub version: u32,
     pub connections: Vec<ConnectionRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consents: Vec<CompanyConsent>,
 }
 
 /// Connection metadata handed to the page: includes only whether the keychain item is present, never the key.
@@ -100,6 +115,7 @@ pub struct ConnectionView {
     pub added_at: String,
     pub limit: LimitConfig,
     pub tryout: Option<TryoutSummary>,
+    pub untested: bool,
     pub kept: bool,
 }
 
@@ -381,7 +397,11 @@ pub fn load_or_upgrade(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> R
 
 fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<ConnectionsFile, String> {
     let existing = read_store(home)?;
-    let mut file = existing.unwrap_or_else(|| ConnectionsFile { version: STORE_VERSION, connections: Vec::new() });
+    let mut file = existing.unwrap_or_else(|| ConnectionsFile {
+        version: STORE_VERSION,
+        connections: Vec::new(),
+        consents: Vec::new(),
+    });
     let mut added = false;
     let now = now_iso_utc();
     for legacy_id in ["openai", "anthropic"] {
@@ -399,6 +419,7 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
                     added_at: now.clone(),
                     limit: LimitConfig::default(),
                     tryout: None,
+                    untested: false,
                 });
                 added = true;
             }
@@ -427,6 +448,7 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
             added_at: conn.added_at,
             limit: conn.limit,
             tryout: conn.tryout,
+            untested: conn.untested,
             kept,
         });
     }
@@ -506,6 +528,7 @@ pub fn upsert_connection(
             added_at: now_iso_utc(),
             limit: limit.unwrap_or_default(),
             tryout: None,
+            untested: false,
         }),
     }
 
@@ -604,4 +627,68 @@ pub fn update_connection_limit(
         .ok_or_else(|| "none".to_string())?;
     file.connections[idx].limit = limit;
     write_store(home, &file)
+}
+
+/// Marks whether a saved connection is still waiting for its first successful network test (offline save, item 396).
+pub fn set_connection_untested(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    untested: bool,
+) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let Some(idx) = file
+        .connections
+        .iter()
+        .position(|c| c.id == id_or_provider)
+        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
+    else {
+        return Ok(());
+    };
+    if file.connections[idx].untested != untested {
+        file.connections[idx].untested = untested;
+        write_store(home, &file)?;
+    }
+    Ok(())
+}
+
+/// Lists all recorded per-company data-handling consents (S9, item 396).
+pub fn list_consents(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Vec<CompanyConsent>, String> {
+    Ok(load_or_upgrade(home, catalog, keys)?.consents)
+}
+
+/// True when the person has previously consented to sending words to `provider` (S9).
+pub fn has_consent(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, provider: &str) -> Result<bool, String> {
+    Ok(load_or_upgrade(home, catalog, keys)?.consents.iter().any(|c| c.provider == provider))
+}
+
+/// Records per-company data-handling consent with its UTC date and exact words shown (S9, item 396).
+pub fn record_consent(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    provider: &str,
+    note_id: &str,
+    words: &str,
+) -> Result<CompanyConsent, String> {
+    if catalog.provider(provider).is_none() || note_id.trim().is_empty() || words.trim().is_empty() || words.len() > 2048 {
+        return Err("refused".into());
+    }
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let entry = CompanyConsent {
+        provider: provider.to_owned(),
+        accepted_at: now_iso_utc(),
+        note_id: note_id.to_owned(),
+        words: words.trim().to_owned(),
+    };
+    if let Some(pos) = file.consents.iter().position(|c| c.provider == provider) {
+        file.consents[pos] = entry.clone();
+    } else {
+        file.consents.push(entry.clone());
+    }
+    write_store(home, &file)?;
+    Ok(entry)
 }

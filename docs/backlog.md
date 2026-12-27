@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 6, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (5)
+## In flight (6)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -19,6 +19,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 388 | `feat/replace-own-key-models` | Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI ... | Opus |
 | 394 | `feat/model-catalog` | One model catalogue (`packages/model-catalog/src/catalog.json`, shared by TypeScript and Rust via `include_str!` with shared cases), four wire modules behind one Rust ... | Opus |
 | 395 | `feat/key-limits` | Per-key usage limits (`follow_key`, `custom`, `unlimited`), integer millisatang metering in `~/.manut/ai-usage.json` on Bangkok day/month turns, worst-case holds ... | Opus |
+| 396 | `feat/one-key-box` | The one key box in Settings (`OneKeyBox.tsx`, `own_key_save_box`, `own_key_consents`), Google Gemini (`x-goog-api-key`, `AIza`/`AQ.`), DeepSeek and OpenRouter ... | Opus |
 
 ## Ready to build (2)
 

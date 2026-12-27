@@ -23,6 +23,7 @@ import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/
 import { readFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
 import type {
+  CompanyConsent,
   ConnectionLimit,
   ConnectionUsageView,
   ConnectionView,
@@ -30,6 +31,7 @@ import type {
   KeyTest,
   OwnKeyHost,
   Provider,
+  SaveBoxResult,
 } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
@@ -244,6 +246,19 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async ownKeyConnections() {
     const { invoke } = await this.core();
     return invoke<ConnectionView[]>("own_key_connections");
+  }
+  async ownKeyConsents() {
+    const { invoke } = await this.core();
+    return invoke<CompanyConsent[]>("own_key_consents");
+  }
+  async ownKeySaveBox(provider: Provider, key: string, freeTier?: boolean, consentWords?: string) {
+    const { invoke } = await this.core();
+    return invoke<SaveBoxResult>("own_key_save_box", {
+      provider,
+      key,
+      ...(freeTier !== undefined ? { freeTier } : {}),
+      ...(consentWords !== undefined ? { consentWords } : {}),
+    });
   }
   async ownKeySave(provider: Provider, key: string) {
     const { invoke } = await this.core();

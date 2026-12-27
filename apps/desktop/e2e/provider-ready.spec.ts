@@ -178,8 +178,9 @@ test("changed provider retains draft without silently switching back to the prev
 
   // Save an OpenAI key in Settings › Manut's AI, then explicitly switch provider to Anthropic (which has no key).
   await openSettings(page, "ai");
-  await page.getByTestId("bai-draft-openai").fill(KEY);
-  await page.getByTestId("bai-save-openai").click();
+  await page.getByTestId("one-key-box-input").fill(KEY);
+  await page.getByTestId("one-key-pick-openai").click();
+  await page.getByTestId("one-key-box-save").click();
   await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
   await page.getByTestId("bai-road").getByText("Your own AI key").click();
   await page.keyboard.press("Escape");
@@ -208,8 +209,8 @@ test("changed provider retains draft without silently switching back to the prev
 
   // The last send used OpenAI. Change the setting outside the bar and come back with both keys saved.
   await openSettings(page, "ai");
-  await page.getByTestId("bai-draft-anthropic").fill("sk-ant-made-up-0000000000000000000000");
-  await page.getByTestId("bai-save-anthropic").click();
+  await page.getByTestId("one-key-box-input").fill("sk-ant-made-up-0000000000000000000000");
+  await page.getByTestId("one-key-box-save").click();
   await expect(page.getByTestId("bai-kept-anthropic")).toHaveText("Key saved");
   await page.getByTestId("bai-provider").getByText("Anthropic").click();
   await page.keyboard.press("Escape");

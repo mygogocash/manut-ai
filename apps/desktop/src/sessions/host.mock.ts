@@ -30,6 +30,7 @@ import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, ty
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import { CATALOG, findProvider, providerIds, validateKeyFormat, type Catalog } from "@manut/model-catalog";
 import type {
+  CompanyConsent,
   ConnectionLimit,
   ConnectionUsageView,
   ConnectionView,
@@ -37,6 +38,7 @@ import type {
   KeyTest,
   OwnKeyHost,
   Provider,
+  SaveBoxResult,
 } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
@@ -442,6 +444,7 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutAcpEnvFail?: string;
   /** The browser tests can keep the shell locked across multiple retries. */
   __manutOwnKeyLocked?: boolean;
+  __manutOwnKeyTestDelayMs?: number;
   /** Optional override model catalogue for testing a provider added without code changes (item 394). */
   __manutModelCatalog?: Catalog;
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
@@ -1425,6 +1428,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
   private ownKeys = new Map<Provider, string>();
   private ownKeyAddedAt = new Map<Provider, string>();
+  private ownKeyFreeTier = new Map<Provider, boolean>();
+  private ownKeyUntested = new Map<Provider, boolean>();
+  private ownKeyConsentsMap = new Map<Provider, CompanyConsent>();
   private ownKeyLimits = new Map<Provider, ConnectionLimit>();
   private ownKeyDaySpent = new Map<Provider, number>();
   private ownKeyBumpSatang = new Map<Provider, number>();
@@ -1436,6 +1442,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const key = this.ownKeys.get(provider);
     if (!key) return "none";
     if (key.includes("bad")) return "bad_key";
+    if (key.includes("offline")) return "offline";
     if (key.includes("nocredit")) return "no_credit";
     return "ok";
   }
@@ -1455,30 +1462,88 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         id,
         provider: spec.id,
         label: spec.name,
-        freeTier: false,
+        freeTier: this.ownKeyFreeTier.get(id) ?? false,
         addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
         limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
         tryout: null,
+        untested: this.ownKeyUntested.get(id) ?? false,
         kept: true,
       });
     }
     return out;
   }
+  async ownKeyConsents(): Promise<CompanyConsent[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    return [...this.ownKeyConsentsMap.values()];
+  }
+  async ownKeySaveBox(
+    provider: Provider,
+    key: string,
+    freeTier = false,
+    consentWords?: string,
+  ): Promise<SaveBoxResult> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    if (!spec || !validateKeyFormat(provider, key, cat)) {
+      return { kept: false, test: "refused", untested: false };
+    }
+    if (consentWords?.trim()) {
+      this.ownKeyConsentsMap.set(provider, {
+        provider,
+        acceptedAt: new Date().toISOString(),
+        noteId: spec.dataNote.id,
+        words: consentWords.trim(),
+      });
+    } else if (!this.ownKeyConsentsMap.has(provider)) {
+      throw new Error("consent_required");
+    }
+    if (this.g.__manutOwnKeyTestDelayMs && this.g.__manutOwnKeyTestDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, this.g.__manutOwnKeyTestDelayMs));
+    }
+    const test: KeyTest = key.includes("bad")
+      ? "bad_key"
+      : key.includes("offline")
+        ? "offline"
+        : key.includes("nocredit")
+          ? "no_credit"
+          : "ok";
+    if (test === "ok") {
+      this.ownKeys.set(provider, key);
+      this.ownKeyFreeTier.set(provider, freeTier);
+      this.ownKeyUntested.set(provider, false);
+      if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+      return { kept: true, test: "ok", untested: false };
+    }
+    if (test === "offline") {
+      this.ownKeys.set(provider, key);
+      this.ownKeyFreeTier.set(provider, freeTier);
+      this.ownKeyUntested.set(provider, true);
+      if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+      return { kept: true, test: "offline", untested: true };
+    }
+    return { kept: false, test, untested: false };
+  }
   async ownKeySave(provider: Provider, key: string) {
     const cat = this.modelCatalog();
     if (!validateKeyFormat(provider, key, cat)) throw new Error("refused");
     this.ownKeys.set(provider, key);
+    this.ownKeyUntested.set(provider, false);
     if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
   }
   async ownKeyClear(provider: Provider) {
     this.ownKeys.delete(provider);
     this.ownKeyAddedAt.delete(provider);
+    this.ownKeyFreeTier.delete(provider);
+    this.ownKeyUntested.delete(provider);
     this.ownKeyLimits.delete(provider);
     this.ownKeyDaySpent.delete(provider);
     this.ownKeyBumpSatang.delete(provider);
   }
   async ownKeyTest(provider: Provider) {
-    return this.ownKeyFailure(provider);
+    const res = this.ownKeyFailure(provider);
+    if (res === "ok") this.ownKeyUntested.set(provider, false);
+    return res;
   }
   async ownKeyUsage(_refresh?: boolean): Promise<ConnectionUsageView[]> {
     if (this.g.__manutOwnKeyLocked) throw new Error("keychain");

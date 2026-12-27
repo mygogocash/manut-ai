@@ -30,8 +30,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    find_connection, list_views, load_or_upgrade, remove_connection, unseal_key, update_connection_limit,
-    upsert_connection, ConnectionRecord, ConnectionView, KeyStore, LimitConfig, OsKeyStore,
+    find_connection, has_consent, list_consents, list_views, load_or_upgrade, record_consent, remove_connection,
+    set_connection_untested, unseal_key, update_connection_limit, upsert_connection, CompanyConsent, ConnectionRecord,
+    ConnectionView, KeyStore, LimitConfig, OsKeyStore,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -802,6 +803,92 @@ pub fn refresh_provider_limit_with(
     }
 }
 
+/// Outcome of the K4 one-box save-and-test command (`own_key_save_box`): a refused key is never kept, while an
+/// offline test keeps the key marked `untested: true` ("not tested yet").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBoxResult {
+    pub kept: bool,
+    pub test: String,
+    pub untested: bool,
+}
+
+/// Lists all per-company consents recorded in `~/.manut/ai-connections.json` (S9, item 396).
+pub fn consents_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Vec<CompanyConsent>, String> {
+    list_consents(home, catalog, keys)
+}
+
+pub fn consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
+    consents_with(home, Catalog::builtin(), &OsKeyStore)
+}
+
+/// K4 one-box save-and-test flow (item 396):
+/// 1. Validates key format locally against `provider_id` (refuses admin keys and cross-provider prefixes).
+/// 2. Enforces per-company consent (S9): records `consent_words` with UTC date, or refuses `consent_required` when
+///    the person has not yet agreed for this company.
+/// 3. Tests the key against THAT ONE provider (`models` endpoint, free).
+/// 4. Keeps the key ONLY on `"ok"` (`untested: false`) or `"offline"` (`untested: true`, "not tested yet"). A refused
+///    key is never persisted to keychain or `ai-connections.json`.
+#[allow(clippy::too_many_arguments)]
+pub fn save_box_at_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    meter: &KeyMeter,
+    provider_id: &str,
+    key: &str,
+    free_tier: bool,
+    consent_words: Option<&str>,
+    test_url_override: Option<&str>,
+) -> Result<SaveBoxResult, String> {
+    let Some(spec) = catalog.provider(provider_id) else {
+        return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
+    };
+    if spec.auth.kind != "none" && catalog.checked_key(provider_id, key).is_err() {
+        return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
+    }
+    if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
+        record_consent(home, catalog, keys, provider_id, &spec.data_note.id, words)?;
+    } else if !has_consent(home, catalog, keys, provider_id)? {
+        return Err("consent_required".into());
+    }
+
+    let url = match test_url_override {
+        Some(u) => u.to_owned(),
+        None => catalog.endpoint_url(provider_id, "models", None).ok_or_else(|| "provider".to_string())?,
+    };
+    let test_result = test_at_with(catalog, provider_id, &url, if spec.auth.kind == "none" { None } else { Some(key) });
+    match test_result {
+        "ok" => {
+            save_connection_with(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(key))?;
+            set_connection_untested(home, catalog, keys, provider_id, false)?;
+            meter.clear_provider_limit(provider_id);
+            if test_url_override.is_none() {
+                refresh_provider_limit_with(home, catalog, keys, meter, provider_id, true, now_ms());
+            }
+            Ok(SaveBoxResult { kept: true, test: "ok".into(), untested: false })
+        }
+        "offline" => {
+            save_connection_with(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(key))?;
+            set_connection_untested(home, catalog, keys, provider_id, true)?;
+            meter.clear_provider_limit(provider_id);
+            Ok(SaveBoxResult { kept: true, test: "offline".into(), untested: true })
+        }
+        other => Ok(SaveBoxResult { kept: false, test: other.into(), untested: false }),
+    }
+}
+
+pub fn save_box(
+    home: &Path,
+    meter: &KeyMeter,
+    provider_id: &str,
+    key: &str,
+    free_tier: bool,
+    consent_words: Option<&str>,
+) -> Result<SaveBoxResult, String> {
+    save_box_at_with(home, Catalog::builtin(), &OsKeyStore, meter, provider_id, key, free_tier, consent_words, None)
+}
+
 /// Legacy command entrypoint (`own_key_save(provider, key)`): saves connection id = `provider`, preserving any
 /// existing custom label, limit or tryout on re-save, clears any cached provider limit and reads a fresh one if the
 /// provider exposes a limit endpoint.
@@ -924,7 +1011,11 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
     match keys.read(&conn_id)? {
         Some(stored) => {
             let key = unseal_key(&conn_id, &provider_id, stored)?;
-            Ok(test_at_with(catalog, &provider_id, &url, Some(&key)))
+            let res = test_at_with(catalog, &provider_id, &url, Some(&key));
+            if res == "ok" {
+                let _ = set_connection_untested(home, catalog, keys, &conn_id, false);
+            }
+            Ok(res)
         }
         None => Ok("none"),
     }

@@ -68,7 +68,8 @@ function shell(events: KeyEvent[], kept = { openai: true, anthropic: false }): O
 describe("the choice of road", () => {
   it("reads a kept choice field by field, and anything else as automatic with OpenAI", () => {
     expect(parseChoice(JSON.stringify({ runtime: "own", provider: "anthropic" }))).toEqual({ runtime: "own", provider: "anthropic" });
-    expect(parseChoice(JSON.stringify({ runtime: "bypass", provider: "gemini" }))).toEqual({ runtime: "auto", provider: "openai" });
+    expect(parseChoice(JSON.stringify({ runtime: "own", provider: "gemini" }))).toEqual({ runtime: "own", provider: "gemini" });
+    expect(parseChoice(JSON.stringify({ runtime: "bypass", provider: "unknown_maker" }))).toEqual({ runtime: "auto", provider: "openai" });
     expect(parseChoice("{not json")).toEqual({ runtime: "auto", provider: "openai" });
     expect(parseChoice(null)).toEqual({ runtime: "auto", provider: "openai" });
     // the store holds only the road and the provider, never a key
@@ -534,7 +535,7 @@ describe("the stand-in shell", () => {
     await expect(host.ownKeySave("openai", "hello")).rejects.toThrow("refused");
     await expect(host.ownKeySave("anthropic", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
     await host.ownKeySave("openai", "sk-test-0000000000000000000000");
-    expect(await host.ownKeyStatus()).toEqual({ openai: true, anthropic: false });
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: true, anthropic: false });
     expect(await host.ownKeyTest("openai")).toBe("ok");
     expect(await host.ownKeyTest("anthropic")).toBe("none");
     const r = recorder();
@@ -544,7 +545,7 @@ describe("the stand-in shell", () => {
     await host.ownKeySave("openai", "sk-bad-000000000000000000000000");
     expect(await host.ownKeyTest("openai")).toBe("bad_key");
     await host.ownKeyClear("openai");
-    expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false });
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false });
   });
 
   it("a Stop that comes while the road is still being chosen means the provider is never asked", async () => {
@@ -692,7 +693,7 @@ describe("the stand-in shell", () => {
     await expect(host.ownKeySave("acme", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
     await expect(host.ownKeySave("acme", "sk-acme-admin-0000000000000000")).rejects.toThrow("refused");
     await host.ownKeySave("acme", key);
-    expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false, acme: true });
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false, acme: true });
     expect(await host.ownKeyTest("acme")).toBe("ok");
     const conns = await host.ownKeyConnections();
     expect(conns).toHaveLength(1);
