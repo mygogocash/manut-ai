@@ -244,16 +244,13 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 
 fn lock_worker_exe() -> PathBuf {
     let exe = std::env::current_exe().expect("current_exe");
-    let target_debug = exe
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("target/debug dir");
-    let worker = target_debug.join("examples").join("lock_worker.exe");
-    assert!(
-        worker.is_file(),
-        "lock_worker example must be built before running windows_store: {worker:?}"
-    );
-    worker
+    for ancestor in exe.ancestors().skip(1) {
+        let candidate = ancestor.join("examples").join("lock_worker.exe");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!("lock_worker example must be built before running windows_store (from {exe:?})");
 }
 
 fn assert_dacl_is_only_current_user_and_system(path: &Path) {
