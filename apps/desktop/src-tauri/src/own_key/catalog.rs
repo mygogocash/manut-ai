@@ -254,12 +254,15 @@ impl Catalog {
             }
             match p.auth.kind.as_str() {
                 "header" => {
+                    if p.local {
+                        return Err(format!("catalog: local provider {} cannot send auth headers over plain http", p.id));
+                    }
                     let h = p.auth.header.as_deref().unwrap_or("");
                     if h.is_empty() || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
                         return Err(format!("catalog: invalid auth header for {}", p.id));
                     }
                     let pref = p.auth.prefix.as_deref().unwrap_or("");
-                    if pref.bytes().any(|b| b == b'\r' || b == b'\n' || b == b'"') {
+                    if pref.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'"' | b'\\')) {
                         return Err(format!("catalog: invalid auth prefix for {}", p.id));
                     }
                 }
@@ -269,6 +272,11 @@ impl Catalog {
             for (k, v) in &p.auth.extra_headers {
                 if k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || v.bytes().any(|b| b == b'\r' || b == b'\n') {
                     return Err(format!("catalog: invalid extra header {k} for {}", p.id));
+                }
+            }
+            for key in p.request_options.extra_body.keys() {
+                if is_reserved_body_key(key) {
+                    return Err(format!("catalog: extraBody forbids reserved key {key} for {}", p.id));
                 }
             }
             if !p.local && !p.models.iter().any(|m| m.id == p.default_model) {
@@ -420,6 +428,26 @@ impl ModelSpec {
     }
 }
 
+pub fn is_reserved_body_key(key: &str) -> bool {
+    matches!(
+        key,
+        "model"
+            | "stream"
+            | "messages"
+            | "system"
+            | "systemInstruction"
+            | "contents"
+            | "tools"
+            | "tool_choice"
+            | "functions"
+            | "function_call"
+            | "max_tokens"
+            | "max_completion_tokens"
+            | "generationConfig"
+            | "options"
+    )
+}
+
 fn valid_host(host: &str, local: bool) -> bool {
     if host.is_empty() || host.contains("://") || host.contains('/') || host.contains('@') {
         return false;
@@ -427,7 +455,14 @@ fn valid_host(host: &str, local: bool) -> bool {
     if local {
         return is_loopback_ip_authority(host);
     }
-    if host.contains(':') {
+    if host.contains(':') || !host.contains('.') || host.contains("..") {
+        return false;
+    }
+    if host == "localhost" || host.ends_with(".localhost") {
+        return false;
+    }
+    // Reject bare IPv4 addresses on cloud rows.
+    if host.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
         return false;
     }
     host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')

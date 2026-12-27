@@ -48,13 +48,15 @@ or choose a compatible agent before sending.
   lines, extract token usage and map failures. Adding a provider adds one catalogue row plus fixtures with no new provider
   branches in `own_key`, `ownKey.ts` or `BuddyAiPage.tsx`.
 - **Per-connection record and OS keychain, by the shell.** Connection metadata `{id, provider, label, freeTier, addedAt, limit, tryout}`
-  lives in `~/.manut/ai-connections.json` (version 1, mode 0600, atomic write, refusing symlinks and unknown fields; `own_key/store.rs`)
-  and never holds a key. Keys stay in the OS keychain under service `xyz.manut.desktop.ai` with account = connection id
-  through `api_link`'s keychain helper, apart from the API session's item. Legacy `openai` and `anthropic` keychain items
-  upgrade into `ai-connections.json` on first status read using presence checks (`kept_in`) without decrypting passwords.
-  The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is never handed it back;
-  every `own_key_*` command is restricted to the main window by both the shell's caller guard and `main_only`, and desktop
-  command review refuses coding-agent commands that read any `xyz.manut.*` keychain service (`code/command/keyFiles.ts`).
+  lives in `~/.manut/ai-connections.json` (version 1, mode 0600, atomic write with parent-folder fsync, opened with `O_NOFOLLOW`
+  to refuse symlinks and unknown fields; `own_key/store.rs`) and never holds a key. Keys stay in the OS keychain under service
+  `xyz.manut.desktop.ai` with account = connection id, sealed to their provider (`manut-key:v1:<provider>:<key>`) so tampering
+  with `ai-connections.json` cannot send a saved key to a different provider. Legacy unsealed `openai` and `anthropic` keychain
+  items stay valid only when `id == provider` for those two legacy ids, and upgrade into `ai-connections.json` using presence
+  checks (`kept_in`) without decrypting passwords. Re-saving a key preserves existing `label`, `freeTier`, `limit`, `tryout`
+  and `addedAt`, and a failed metadata write rolls back the keychain item to its prior state. Every `own_key_*` command checks
+  `main_window_only` before doing work (`own_key_save` wraps the key in `Zeroizing` first), and desktop command review refuses
+  coding-agent keychain-extraction commands (`code/command/keyFiles.ts`).
   No other command carries the key (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture
   (tests use made-up keys and an in-memory or scratch keychain) or a URL.
 - **Checked before it is kept.** A key must match its provider's catalogue prefix and safe character set (20 to 512 bytes),
@@ -62,10 +64,11 @@ or choose a compatible agent before sending.
   so nothing that would need escaping in a header or curl's config gets through.
 - **Sent only to that provider, from the shell, never through our backend.** The page names a provider or connection id, never
   a host: addresses come strictly from the compiled-in catalogue, never from environment variables or project files. Remote
-  calls enforce `--proto =https` and `--max-redirs 0` (redirects fail closed); plain `--proto =http` with `--noproxy *` is
-  permitted only to `127.0.0.1:<port>` for local models and tests. The shell runs the system's curl with the request as a
-  config on its standard input (`Zeroizing` buffer), so the key travels only in the provider's own header and never on a
-  command line.
+  calls enforce `--proto =https`, `--noproxy *`, and `--max-redirs 0` (redirects fail closed), and strip proxy and CA-override
+  environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `SSLKEYLOGFILE`, `CURL_HOME`) before spawning curl; plain `--proto =http` is permitted only to `127.0.0.1:<port>` for
+  unauthenticated local models and tests. The shell runs the system's curl with the request escaped into a `Zeroizing` config
+  on its standard input, so the key travels only in the provider's own header and never on a command line.
 - **Fixed models.** OpenAI answers with `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`),
   Anthropic with `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`, no sampling
   parameters), at most 8,000 output tokens (which includes thinking tokens). The page cannot ask for a costlier one; a

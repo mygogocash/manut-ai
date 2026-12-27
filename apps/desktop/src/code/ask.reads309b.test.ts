@@ -166,8 +166,14 @@ describe("refusal of commands reading any xyz.manut.* keychain service (S4, item
   const forbidden = [
     "security find-generic-password -s xyz.manut.desktop.ai -w",
     "/usr/bin/security find-generic-password -a openai -s xyz.manut.desktop.ai -w",
+    "security find-generic-password -a openai -w",
     'security find-generic-password -s "xyz.manut.desktop.api" -w',
     'security find-generic-password -s "xyz."manut.desktop.ai -w',
+    'S=xyz; security find-generic-password -s $S.manut.desktop.ai -w',
+    "security find-generic-password -s ${X:-xyz}.manut.desktop.ai -w",
+    "security find-generic-password -s xyz$@.manut.desktop.ai -w",
+    "security find-generic-password -s $(echo eHl6Lm1hbnV0LmRlc2t0b3AuYWk= | base64 -d) -w",
+    `osascript -e 'do shell script "security find-generic-password -a openai -w"'`,
     "security find-internet-password -s xyz.manut.desktop.mcp",
     "security dump-keychain -d",
     "security find-generic-password -s xyz.manut.desktop.ai -w && git push origin main",
@@ -184,6 +190,18 @@ describe("refusal of commands reading any xyz.manut.* keychain service (S4, item
       });
     }
   }
+
+  it("guards writes to ~/.manut/ai-connections.json at every dial level", () => {
+    const writeConn: AskWords = {
+      title: "Allow Write to change ~/.manut/ai-connections.json?",
+      command: "",
+      cwd: root,
+      tool: { kind: "write", name: "Write", paths: ["/Users/fon/.manut/ai-connections.json"], cwd: root },
+    };
+    for (const level of KIT_LEVELS) {
+      expect(decide(writeConn, at(level))).toEqual(blocked);
+    }
+  });
 
   it("does not block ordinary repo searches mentioning xyz.manut.desktop", () => {
     for (const safe of [

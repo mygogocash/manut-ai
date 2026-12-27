@@ -105,5 +105,20 @@
         "checkedAt": "2026-12-27"
       }
     ]
-  }
+  },
+  "invalidProviderPatches": [
+    { "name": "scheme in host", "patch": { "host": "https://evil.invalid" } },
+    { "name": "uppercase host", "patch": { "host": "API.ACME-AI.INVALID" } },
+    { "name": "single-label cloud host", "patch": { "host": "localhost" } },
+    { "name": "subdomain of localhost", "patch": { "host": "api.localhost" } },
+    { "name": "ip address cloud host", "patch": { "host": "127.0.0.1" } },
+    { "name": "cloud host with port", "patch": { "host": "api.acme-ai.invalid:443" } },
+    { "name": "local host using localhost name", "patch": { "local": true, "host": "localhost:11434", "auth": { "kind": "none", "extraHeaders": {} } } },
+    { "name": "local host with auth header over plain http", "patch": { "local": true, "host": "127.0.0.1:11434" } },
+    { "name": "backslash in auth prefix", "patch": { "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer \\", "extraHeaders": {} } } },
+    { "name": "newline in extra header value", "patch": { "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": { "x-a": "ok\r\nx-b: bad" } } } },
+    { "name": "path traversal in chat path", "patch": { "paths": { "chat": "/v1/../secret", "models": "/v1/models" } } },
+    { "name": "tools in extraBody (S6)", "patch": { "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": { "tools": [] } } } },
+    { "name": "model override in extraBody", "patch": { "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": { "model": "other" } } } }
+  ]
 }

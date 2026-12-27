@@ -1,6 +1,12 @@
 // Settings › Manut's AI (items 304, 394; docs/buddy-ai.md): where Manut's answers come from, and the person's own AI key.
 //
-// All provider metadata (ids, names, prefix hints and key-creation URLs) comes directly from `@manut/model-catalog`,
+// The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming
+// soon until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`,
+// item 304b) and, when it is on, says how much of this month's allowance is used and this month's spend by feature
+// (item 304f); a read that fails says it could not tell. The keys: one row per catalogue provider with a password field
+// to paste a key, Save, Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the
+// keychain, and the field is emptied: the page never holds it after that and is never handed it back, only whether one
+// is kept. All provider metadata (ids, names, prefix hints and key-creation URLs) comes from `@manut/model-catalog`,
 // so adding a provider to the catalogue draws it here with no new branches.
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
@@ -272,7 +278,7 @@ export function BuddyAiPage({
   hostedOn?: boolean;
   hosted?: (() => Promise<HostedRead>) | null;
 }) {
-  const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
+  const [choice, setChoice] = useState<AiChoice>(() => aiChoice(catalog));
   const [read0, setRead0] = useState<HostedRead | null>(null);
   // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
   const shop = useStore().shops.current;
@@ -302,7 +308,7 @@ export function BuddyAiPage({
   const [drafts, setDrafts] = useState<Record<Provider, string>>({});
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
-  useEffect(() => onAiChoice(() => setChoice(aiChoice())), []);
+  useEffect(() => onAiChoice(() => setChoice(aiChoice(catalog))), [catalog]);
   const generation = useRef(0);
   const read = useCallback(async () => {
     const mine = ++generation.current;
@@ -350,7 +356,7 @@ export function BuddyAiPage({
       notes={notes}
       busy={busy}
       onRuntime={(runtime) => setAiChoice({ ...choice, runtime })}
-      onProvider={(provider) => setAiChoice({ ...choice, provider })}
+      onProvider={(provider) => setAiChoice({ runtime: choice.runtime, provider })}
       onDraft={(x, value) => setDrafts((all) => ({ ...all, [x]: value }))}
       onSave={(x) => {
         const key = (drafts[x] ?? "").trim();

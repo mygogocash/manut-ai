@@ -799,11 +799,16 @@ function pageStore(): ChoiceStore | undefined {
 /** The choice for this run, shared by Settings and Buddy, so a change in Settings counts at Buddy's next message. */
 let current: AiChoice | null = null;
 const choiceListeners = new Set<() => void>();
-export function aiChoice(): AiChoice {
-  return (current ??= readChoice(pageStore()));
+export function aiChoice(catalog: Catalog = CATALOG): AiChoice {
+  if (catalog !== CATALOG) return readChoice(pageStore(), catalog);
+  return (current ??= readChoice(pageStore(), CATALOG));
 }
 export function setAiChoice(next: AiChoice): void {
-  current = { ...next };
+  const normalized: AiChoice =
+    next.connectionId && next.connectionId !== next.provider
+      ? { runtime: next.runtime, provider: next.provider, connectionId: next.connectionId }
+      : { runtime: next.runtime, provider: next.provider };
+  current = normalized;
   writeChoice(pageStore(), current);
   for (const fn of [...choiceListeners]) fn();
 }

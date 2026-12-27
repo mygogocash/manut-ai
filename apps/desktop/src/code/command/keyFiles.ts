@@ -74,17 +74,21 @@ export function namesKeyFile(line: string, where: Pick<Where, "cwd" | "home">): 
     .some((w) => w !== "" && (keyFile(w, where) || keyFile(w.replace(/[*?[\]]/g, ""), where)));
 }
 
-/** Keychain-reading tools and APIs that could extract secrets stored under `xyz.manut.*` (security requirement S4). */
-const KEYCHAIN_READ_HINT =
-  /(?:^|[\s;|&()/'"])(?:security|secret-tool|kwallet-query|keychain|keyring|keytar)(?:$|[\s;|&()'"./-])|find-(?:generic|internet)-password|dump-keychain|seckeychain|secitemcopymatching|get_password/i;
-const DUMP_KEYCHAIN = /\bsecurity\b[^;\n|&]*\bdump-keychain\b/i;
+/** Keychain secret-extraction commands and APIs that could read Manut's saved keys even without naming `xyz.manut.*`
+ *  literally (account-only lookup `-a openai`, shell variable construction `$S.manut...`, base64 subshells, osascript,
+ *  or dumping the whole keychain; security requirement S4). */
+const KEYCHAIN_EXTRACT_CMD =
+  /(?:^|[\s;|&()/'"])(?:\/usr\/bin\/)?security\b[^;\n|&]*\b(?:find-(?:generic|internet)-password|dump-keychain|find-key|export)\b|find-(?:generic|internet)-password|dump-keychain|\bsecret-tool\b[^;\n|&]*\blookup\b|\bkwallet-query\b|\bkeytar\b|\bkeyring\.get_password\b|seckeychainfind|secitemcopymatching/i;
+const KEYCHAIN_TOOL_HINT =
+  /(?:^|[\s;|&()/'"])(?:security|secret-tool|kwallet-query|keychain|keyring|keytar|osascript)(?:$|[\s;|&()'"./-])|seckeychain|secitemcopymatching|get_password/i;
 
-/** Whether a command attempts to read any `xyz.manut.*` keychain service (S4). Strips quotes and backslash escapes
- *  before inspecting so `"xyz."manut.desktop.ai` or `xyz\.manut.desktop.ai` cannot slip past. Ordinary repo searches
- *  (such as `grep xyz.manut.desktop`) do not invoke keychain tools and remain allowed. */
+/** Whether a command attempts to read secrets from the OS keychain, including any `xyz.manut.*` keychain service (S4).
+ *  Strips quotes and backslash escapes before inspecting so shell concatenation (`"xyz."manut`, `$S.manut`, base64
+ *  subshells, or account-only `-a openai` lookups) cannot slip past. Ordinary repo searches (`grep xyz.manut.desktop`)
+ *  do not invoke keychain extraction tools and remain allowed. */
 export function readsManutKeychain(line: string): boolean {
   const plain = line.replace(/["'`\\]/g, "").toLowerCase();
-  if (DUMP_KEYCHAIN.test(plain)) return true;
+  if (KEYCHAIN_EXTRACT_CMD.test(plain)) return true;
   const namesManutService = /(?:^|[^a-z0-9_])xyz\.manut(?:\.[a-z0-9._*-]*|\*)/.test(plain);
-  return namesManutService && KEYCHAIN_READ_HINT.test(plain);
+  return namesManutService && KEYCHAIN_TOOL_HINT.test(plain);
 }

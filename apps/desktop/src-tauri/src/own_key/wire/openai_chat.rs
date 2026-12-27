@@ -3,7 +3,7 @@
 
 use super::super::catalog::{ModelSpec, ProviderSpec, ReasoningKind, TokenLimitField};
 use super::super::{Failure, Line};
-use super::{checked_lines, finish_body, map_common_failure, Piece, Usage, Wire};
+use super::{checked_lines, finish_body, map_common_failure, map_stream_error, merge_safe_extra_body, Piece, Usage, Wire};
 use serde_json::{json, Map, Value};
 
 pub struct OpenaiChat;
@@ -52,14 +52,8 @@ impl Wire for OpenaiChat {
             }
         }
         obj.insert("messages".into(), Value::Array(messages));
-        for (k, v) in &provider.request_options.extra_body {
-            obj.insert(k.clone(), v.clone());
-        }
-        if let Some(Value::Object(map)) = extra {
-            for (k, v) in map {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
+        merge_safe_extra_body(&mut obj, &provider.request_options.extra_body);
+        let _ = extra;
         finish_body(Value::Object(obj))
     }
 
@@ -74,8 +68,8 @@ impl Wire for OpenaiChat {
             return Piece::Nothing;
         };
         if let Some(err) = v.get("error") {
-            let status = err.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok()).unwrap_or(500);
-            return Piece::Error(self.map_failure(provider, status, data));
+            let status = err.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok());
+            return Piece::Error(map_stream_error(provider, data, status));
         }
         let text = v.pointer("/choices/0/delta/content").and_then(Value::as_str).filter(|s| !s.is_empty());
         // Never forward the provider's own refusal text; map both content filters and model refusals to Declined.

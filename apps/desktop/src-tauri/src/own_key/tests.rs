@@ -7,24 +7,26 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::Duration;
-use store::{read_store, store_path, ConnectionRecord, KeyStore, LimitConfig, LimitMode, STORE_VERSION};
-use wire::{wire_for, Piece, Usage};
+use store::{read_store, seal_key, store_path, unseal_key, KeyStore, LimitConfig, LimitMode, STORE_VERSION};
+use wire::{wire_for, Piece, Usage, UsageAcc};
 
 const CASES_JSON: &str = include_str!("../../../../../packages/model-catalog/test/catalog.cases.json");
 const BUILTIN_JSON: &str = include_str!("../../../../../packages/model-catalog/src/catalog.json");
 
 // Made-up keys of each provider's shape. No real key is ever in a test.
 const OPENAI_KEY: &str = "sk-test-0000000000000000000000";
+const OPENAI_KEY_2: &str = "sk-proj-2222222222222222222222";
 const ANTHROPIC_KEY: &str = "sk-ant-test-00000000000000000000";
 const ACME_KEY: &str = "sk-acme-test-0000000000000000000";
 const GEMINI_KEY: &str = "AQ.Ab8RN6TestKey0000000000000000";
 
-/// In-memory keystore so tests exercise keychain presence, reads, writes, upgrades and locked-keychain failures
-/// identically on macOS and Linux without opening any OS keychain dialog.
+/// In-memory keystore so tests exercise keychain presence, reads, writes, upgrades, rollbacks and locked-keychain
+/// failures identically on macOS and Linux without opening any OS keychain dialog.
 #[derive(Default)]
 struct MemKeyStore {
     items: Mutex<HashMap<String, String>>,
     fail_err: Mutex<Option<String>>,
+    fail_on_account: Mutex<Option<(String, String)>>,
     reads: Mutex<Vec<String>>,
 }
 
@@ -34,11 +36,20 @@ impl MemKeyStore {
         for (k, v) in entries {
             map.insert((*k).to_owned(), (*v).to_owned());
         }
-        Self { items: Mutex::new(map), fail_err: Mutex::new(None), reads: Mutex::new(Vec::new()) }
+        Self {
+            items: Mutex::new(map),
+            fail_err: Mutex::new(None),
+            fail_on_account: Mutex::new(None),
+            reads: Mutex::new(Vec::new()),
+        }
     }
 
     fn read_count(&self) -> usize {
         self.reads.lock().unwrap().len()
+    }
+
+    fn raw_value(&self, account: &str) -> Option<String> {
+        self.items.lock().unwrap().get(account).cloned()
     }
 }
 
@@ -46,6 +57,11 @@ impl KeyStore for MemKeyStore {
     fn kept(&self, account: &str) -> Result<bool, String> {
         if let Some(e) = self.fail_err.lock().unwrap().clone() {
             return Err(e);
+        }
+        if let Some((target, err)) = self.fail_on_account.lock().unwrap().clone() {
+            if target == account {
+                return Err(err);
+            }
         }
         Ok(self.items.lock().unwrap().contains_key(account))
     }
@@ -329,16 +345,36 @@ fn shared_catalog_cases_match_typescript_identically() {
         let expected = c["expected"].as_u64().unwrap();
         assert_eq!(model.cost_millisatang(input, output, rate).unwrap(), expected, "{}/{}", provider.id, model.id);
     }
+
+    // Shared invalid-catalogue patches must be rejected identically by Rust and TypeScript.
+    let base_raw: Value = serde_json::from_str(BUILTIN_JSON).unwrap();
+    for bad in cases["invalidProviderPatches"].as_array().unwrap() {
+        let name = bad["name"].as_str().unwrap();
+        let mut prov = cases["customProvider"].clone();
+        for (k, v) in bad["patch"].as_object().unwrap() {
+            prov[k] = v.clone();
+        }
+        let mut candidate = base_raw.clone();
+        candidate["providers"] = Value::Array(vec![prov]);
+        assert!(Catalog::from_json(&candidate.to_string()).is_err(), "rust accepted invalid patch: {name}");
+    }
 }
 
 #[test]
-fn s1_hosts_are_compiled_in_https_only_no_redirects_and_env_vars_ignored() {
-    // Cloud URLs require https and pass `--proto =https` and `--max-redirs 0` (no `-L`).
+fn s1_hosts_are_compiled_in_https_only_no_redirects_and_env_vars_stripped() {
+    // Cloud URLs require https, disable redirects, disable proxies, and never place the key on the command line.
     let openai_url = endpoint("openai", "chat").unwrap();
     let args = curl_args_for(&openai_url).unwrap();
     assert!(args.windows(2).any(|w| w == ["--proto", "=https"]), "{args:?}");
     assert!(args.windows(2).any(|w| w == ["--max-redirs", "0"]), "{args:?}");
+    assert!(args.windows(2).any(|w| w == ["--noproxy", "*"]), "{args:?}");
     assert!(!args.iter().any(|a| *a == "-L" || *a == "--location"), "{args:?}");
+    assert!(args.iter().all(|a| !a.contains("sk-")));
+
+    // Proxy and CA-override env vars are stripped before spawning curl.
+    for required in ["SSLKEYLOGFILE", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+        assert!(STRIPPED_CURL_ENV.contains(&required), "missing stripped env var {required}");
+    }
 
     // Plain http is allowed ONLY to 127.0.0.1:<port>/..., with `--noproxy *` and `--proto =http`.
     let local_args = curl_args_for("http://127.0.0.1:11434/api/chat").unwrap();
@@ -357,12 +393,11 @@ fn s1_hosts_are_compiled_in_https_only_no_redirects_and_env_vars_ignored() {
         assert_eq!(curl_args_for(bad), Err(Failure::Failed), "{bad}");
     }
 
-    // Setting provider base URL env vars does not alter the compiled-in endpoint.
-    let before = endpoint("openai", "chat").unwrap();
-    let before_ant = endpoint("anthropic", "chat").unwrap();
-    // Read-only proof: endpoint_url reads only `Catalog::builtin()`, never `std::env` or any file.
-    assert_eq!(before, "https://api.openai.com/v1/chat/completions");
-    assert_eq!(before_ant, "https://api.anthropic.com/v1/messages");
+    // Hostile characters in a key or prefix are escaped inside curl_config_for so no directive injection is possible.
+    let openai = Catalog::builtin().provider("openai").unwrap();
+    let cfg = curl_config_for(openai, &openai_url, Some("sk-a\"\\\nurl = \"https://evil.invalid/"), None);
+    assert_eq!(cfg.matches("\nurl = ").count(), 0, "escaped key must not inject a url line: {}", &*cfg);
+    assert!(cfg.contains(r#"sk-a\"\\\nurl = \"https://evil.invalid/"#));
 
     // A 302 redirect is never followed and fails closed as Failure::Failed.
     let (origin, server) = serve_once(302, "text/plain", "location: http://127.0.0.1:9/steal\r\n", String::new());
@@ -379,15 +414,21 @@ fn s1_hosts_are_compiled_in_https_only_no_redirects_and_env_vars_ignored() {
 fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_errors() {
     let cat = catalog_with_all_four_wires();
 
-    // 1. OpenAI chat wire
+    // Reject empty conversation, non-user tail, unknown role, and oversize body.
+    assert!(chat_body_with(&cat, "openai", None, "s", &[], None).is_err());
+    assert!(chat_body_with(&cat, "openai", None, "s", &[Line { role: "assistant".into(), text: "x".into() }], None).is_err());
+    assert!(chat_body_with(&cat, "openai", None, "s", &[Line { role: "system".into(), text: "x".into() }, Line { role: "user".into(), text: "x".into() }], None).is_err());
+    assert!(chat_body_with(&cat, "openai", None, "s", &[Line { role: "user".into(), text: "x".repeat(MAX_BODY) }], None).is_err());
+
+    // 1. OpenAI chat wire (including mid-stream text error code `insufficient_quota`)
     let openai = cat.provider("openai").unwrap();
-    let o_body: Value = serde_json::from_str(&chat_body_with(&cat, "openai", None, "You are Buddy.", &hello(), None).unwrap()).unwrap();
+    let o_body: Value = serde_json::from_str(&chat_body_with(&cat, "openai", None, "You are Buddy.", &hello(), Some(&json!({"tools": [{"name": "shell"}]}))).unwrap()).unwrap();
     assert_eq!(o_body["model"], "gpt-6.1-terra");
     assert_eq!(o_body["max_completion_tokens"], 8000);
     assert_eq!(o_body["reasoning_effort"], "medium");
     assert_eq!(o_body["store"], false);
     assert_eq!(o_body["stream_options"], json!({"include_usage": true}));
-    assert!(o_body.get("tools").is_none());
+    assert!(o_body.get("tools").is_none(), "extra must never inject tools (S6)");
     let w_o = wire_for(WireKind::OpenaiChat);
     assert_eq!(w_o.read_stream_line(openai, r#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#), Piece::Text("Hi".into()));
     assert_eq!(w_o.read_stream_line(openai, r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#), Piece::Nothing);
@@ -396,6 +437,14 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
         Piece::TextAndError("end".into(), Failure::Cut)
     );
     assert_eq!(w_o.read_stream_line(openai, r#"data: {"choices":[{"delta":{"refusal":"no"}}]}"#), Piece::Error(Failure::Declined));
+    assert_eq!(
+        w_o.read_stream_line(openai, r#"data: {"error":{"code":"insufficient_quota","message":"quota gone"}}"#),
+        Piece::Error(Failure::NoCredit)
+    );
+    assert_eq!(
+        w_o.read_stream_line(openai, r#"data: {"error":{"code":"api_key_spend_limit_exceeded"}}"#),
+        Piece::Error(Failure::NoCredit)
+    );
     assert_eq!(w_o.read_usage(r#"data: {"usage":{"prompt_tokens":120,"completion_tokens":45}}"#), Some(Usage { input_tokens: Some(120), output_tokens: Some(45) }));
     for code in ["insufficient_quota", "api_key_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_spend_limit_exceeded"] {
         assert_eq!(w_o.map_failure(openai, 429, &format!(r#"{{"error":{{"code":"{code}"}}}}"#)), Failure::NoCredit, "{code}");
@@ -403,9 +452,9 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
     assert_eq!(w_o.map_failure(openai, 429, r#"{"error":{"code":"rate_limit_exceeded"}}"#), Failure::Busy);
     assert_eq!(w_o.map_failure(openai, 403, r#"{"error":{"code":"misalignment_policy_violation"}}"#), Failure::Declined);
 
-    // 2. Anthropic messages wire
+    // 2. Anthropic messages wire (including cache-inclusive usage never shrunk by message_delta)
     let anthropic = cat.provider("anthropic").unwrap();
-    let a_body: Value = serde_json::from_str(&chat_body_with(&cat, "anthropic", None, "You are Buddy.", &hello(), None).unwrap()).unwrap();
+    let a_body: Value = serde_json::from_str(&chat_body_with(&cat, "anthropic", None, "You are Buddy.", &hello(), Some(&json!({"tools": []}))).unwrap()).unwrap();
     assert_eq!(a_body["model"], "claude-sonnet-5-6");
     assert_eq!(a_body["max_tokens"], 8000);
     assert_eq!(a_body["output_config"], json!({"effort": "medium"}));
@@ -416,21 +465,17 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
     assert_eq!(w_a.read_stream_line(anthropic, r#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"สวัสดี"}}"#), Piece::Text("สวัสดี".into()));
     assert_eq!(w_a.read_stream_line(anthropic, r#"data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}"#), Piece::Error(Failure::Declined));
     assert_eq!(w_a.read_stream_line(anthropic, r#"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#), Piece::Error(Failure::Cut));
-    assert_eq!(
-        w_a.read_usage(r#"data: {"type":"message_start","message":{"usage":{"input_tokens":80,"cache_read_input_tokens":20}}}"#),
-        Some(Usage { input_tokens: Some(100), output_tokens: None })
-    );
-    assert_eq!(
-        w_a.read_usage(r#"data: {"type":"message_delta","usage":{"output_tokens":35}}"#),
-        Some(Usage { input_tokens: None, output_tokens: Some(35) })
-    );
+    let mut acc = UsageAcc::default();
+    acc.merge(w_a.read_usage(r#"data: {"type":"message_start","message":{"usage":{"input_tokens":80,"cache_read_input_tokens":20}}}"#).unwrap());
+    acc.merge(w_a.read_usage(r#"data: {"type":"message_delta","usage":{"input_tokens":80,"output_tokens":35}}"#).unwrap());
+    assert_eq!(acc.complete(), Some((100, 35)));
     assert_eq!(w_a.map_failure(anthropic, 400, r#"{"error":{"message":"Your credit balance is too low"}}"#), Failure::NoCredit);
 
     // 3. Gemini native wire
     let gemini = cat.provider("gemini").unwrap();
     assert_eq!(cat.endpoint_url("gemini", "chat", None).unwrap(), "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse");
     assert_eq!(cat.checked_key("gemini", GEMINI_KEY), Ok(()));
-    let g_body: Value = serde_json::from_str(&chat_body_with(&cat, "gemini", None, "You are Buddy.", &hello(), None).unwrap()).unwrap();
+    let g_body: Value = serde_json::from_str(&chat_body_with(&cat, "gemini", None, "You are Buddy.", &hello(), Some(&json!({"tools": []}))).unwrap()).unwrap();
     assert_eq!(g_body["systemInstruction"]["parts"][0]["text"], "You are Buddy.");
     assert_eq!(g_body["contents"][0]["role"], "user");
     assert_eq!(g_body["generationConfig"]["maxOutputTokens"], 8000);
@@ -445,14 +490,8 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
         w_g.read_stream_line(gemini, r#"data: {"candidates":[{"content":{"parts":[{"text":"!"}]},"finishReason":"STOP"}]}"#),
         Piece::TextAndEnd("!".into())
     );
-    assert_eq!(
-        w_g.read_stream_line(gemini, r#"data: {"candidates":[{"finishReason":"SAFETY"}]}"#),
-        Piece::Error(Failure::Declined)
-    );
-    assert_eq!(
-        w_g.read_stream_line(gemini, r#"data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}"#),
-        Piece::Error(Failure::Cut)
-    );
+    assert_eq!(w_g.read_stream_line(gemini, r#"data: {"candidates":[{"finishReason":"SAFETY"}]}"#), Piece::Error(Failure::Declined));
+    assert_eq!(w_g.read_stream_line(gemini, r#"data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}"#), Piece::Error(Failure::Cut));
     assert_eq!(
         w_g.read_usage(r#"data: {"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":20,"thoughtsTokenCount":10}}"#),
         Some(Usage { input_tokens: Some(50), output_tokens: Some(30) })
@@ -463,7 +502,7 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
     // 4. Ollama chat wire
     let ollama = cat.provider("ollama").unwrap();
     assert_eq!(cat.endpoint_url("ollama", "chat", None).unwrap(), "http://127.0.0.1:11434/api/chat");
-    let l_body: Value = serde_json::from_str(&chat_body_with(&cat, "ollama", None, "You are Buddy.", &hello(), Some(&json!({"options": {"num_ctx": 32768}}))).unwrap()).unwrap();
+    let l_body: Value = serde_json::from_str(&chat_body_with(&cat, "ollama", None, "You are Buddy.", &hello(), Some(&json!({"options": {"num_ctx": 32768}, "tools": []}))).unwrap()).unwrap();
     assert_eq!(l_body["model"], "gemma4:26b");
     assert_eq!(l_body["options"]["num_ctx"], 32768);
     assert_eq!(l_body["options"]["num_predict"], 8000);
@@ -477,7 +516,7 @@ fn s6_and_all_four_wire_formats_build_words_only_bodies_read_streams_usage_and_e
 }
 
 #[test]
-fn streaming_works_end_to_end_across_all_four_wire_formats() {
+fn streaming_and_http_errors_and_line_limits_work_end_to_end() {
     let cat = catalog_with_all_four_wires();
 
     // OpenAI SSE with usage
@@ -521,7 +560,7 @@ fn streaming_works_end_to_end_across_all_four_wire_formats() {
     let seen = server.join().unwrap();
     assert!(seen.contains(&format!("\r\nx-goog-api-key: {GEMINI_KEY}\r\n")), "{seen}");
 
-    // Ollama NDJSON with no key header
+    // Ollama NDJSON + non-200 error body preservation (`404 {"error":"model 'x' not found"}` -> Model)
     let ollama_ndjson = concat!(
         "{\"message\":{\"role\":\"assistant\",\"content\":\"Local \"},\"done\":false}\n",
         "{\"message\":{\"role\":\"assistant\",\"content\":\"reply\"},\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":30,\"eval_count\":12}\n",
@@ -532,19 +571,53 @@ fn streaming_works_end_to_end_across_all_four_wire_formats() {
     assert_eq!(usage.complete(), Some((30, 12)));
     let seen = server.join().unwrap();
     assert!(!seen.to_ascii_lowercase().contains("authorization:"), "{seen}");
-    assert!(!seen.to_ascii_lowercase().contains("x-api-key:"), "{seen}");
+
+    let (origin, server) = serve_once(404, "application/json", "", r#"{"error":"model 'missing' not found"}"#.into());
+    let (out, _) = collect_with(&cat, "ollama", &format!("{origin}/api/chat"), None);
+    assert_eq!(out, vec![Out::Error(Failure::Model)]);
+    server.join().unwrap();
+
+    // End-to-end 401, 402, 429 spend limit, offline, and oversize stream line (> MAX_STREAM_LINE)
+    for (status, body, want) in [
+        (401u16, r#"{"error":{"message":"Incorrect API key"}}"#, Failure::BadKey),
+        (402u16, r#"{"error":{"message":"Insufficient Balance"}}"#, Failure::NoCredit),
+        (429u16, r#"{"error":{"code":"project_spend_limit_exceeded"}}"#, Failure::NoCredit),
+    ] {
+        let (origin, server) = serve_once(status, "application/json", "", body.into());
+        let (out, _) = collect_with(&cat, "openai", &format!("{origin}/v1/chat/completions"), Some(OPENAI_KEY));
+        assert_eq!(out, vec![Out::Error(want)], "status {status}");
+        server.join().unwrap();
+    }
+
+    // Nothing listening -> Offline
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_port = dead.local_addr().unwrap().port();
+    drop(dead);
+    let (out, _) = collect_with(&cat, "openai", &format!("http://127.0.0.1:{dead_port}/v1/chat/completions"), Some(OPENAI_KEY));
+    assert_eq!(out, vec![Out::Error(Failure::Offline)]);
+    assert_eq!(test_at("openai", &format!("http://127.0.0.1:{dead_port}/v1/models"), OPENAI_KEY), "offline");
+
+    // Stream line exceeding MAX_STREAM_LINE fails closed rather than allocating unboundedly.
+    let huge = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\n", "a".repeat(MAX_STREAM_LINE + 64));
+    let (origin, server) = serve_once(200, "text/event-stream", "", huge);
+    let (out, _) = collect_with(&cat, "openai", &format!("{origin}/v1/chat/completions"), Some(OPENAI_KEY));
+    assert_eq!(out, vec![Out::Error(Failure::Failed)]);
+    let _ = server.join();
 }
 
 #[test]
-fn made_up_provider_in_test_catalogue_saves_tests_and_chats_with_no_code_changes() {
+fn made_up_provider_in_test_catalogue_saves_tests_and_chats_through_store_with_no_code_changes() {
     let cat = custom_catalog_with_acme();
     let home = temp_home("acme");
     let keys = MemKeyStore::default();
 
     // Save the made-up provider's key; verify ai-connections.json holds metadata only, mode 0600, and never the key.
-    save_connection_with(&home, &cat, &keys, "acme", "acme", None, false, Some(ACME_KEY)).unwrap();
+    save_connection_with(&home, &cat, &keys, "acme", "acme", None, None, None, Some(ACME_KEY)).unwrap();
     let st = status_with(&home, &cat, &keys).unwrap();
     assert_eq!(st, json!({"openai": false, "anthropic": false, "acme": true}));
+
+    // Verify keychain item is sealed to provider `acme` (S2).
+    assert_eq!(keys.raw_value("acme").as_deref(), Some(seal_key("acme", ACME_KEY).as_str()));
 
     let path = store_path(&home);
     let raw_file = std::fs::read_to_string(&path).unwrap();
@@ -555,14 +628,13 @@ fn made_up_provider_in_test_catalogue_saves_tests_and_chats_with_no_code_changes
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
-    // Test against a 127.0.0.1 stand-in verifying custom extra header from catalogue is sent.
+    // Test and chat against a 127.0.0.1 stand-in using the made-up provider's wire and extra headers.
     let (origin, server) = serve_once(200, "application/json", "", r#"{"data":[]}"#.into());
     assert_eq!(test_at_with(&cat, "acme", &format!("{origin}/v1/models"), Some(ACME_KEY)), "ok");
     let seen = server.join().unwrap();
     assert!(seen.contains(&format!("\r\nAuthorization: Bearer {ACME_KEY}\r\n")), "{seen}");
     assert!(seen.contains("\r\nx-acme-client: manut\r\n"), "{seen}");
 
-    // Chat against a 127.0.0.1 stand-in using the made-up provider.
     let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"From Acme\"}}]}\n\ndata: [DONE]\n\n".to_string();
     let (origin, server) = serve_once(200, "text/event-stream", "", sse);
     let (out, _) = collect_with(&cat, "acme", &format!("{origin}/v1/chat/completions"), Some(ACME_KEY));
@@ -570,59 +642,144 @@ fn made_up_provider_in_test_catalogue_saves_tests_and_chats_with_no_code_changes
     let seen = server.join().unwrap();
     assert!(seen.contains("\"model\":\"acme-smart\""), "{seen}");
 
+    // Full store -> endpoint -> curl flow using a local 127.0.0.1 made-up provider in a test catalogue.
+    let (origin, server) = serve_once(200, "application/json", "", r#"{"models":[]}"#.into());
+    let local_host = origin.strip_prefix("http://").unwrap().to_owned();
+    let mut local_raw: Value = serde_json::from_str(BUILTIN_JSON).unwrap();
+    local_raw["providers"].as_array_mut().unwrap().push(json!({
+        "id": "localacme",
+        "name": "Local Acme",
+        "wire": "ollama_chat",
+        "host": local_host,
+        "local": true,
+        "paths": { "chat": "/api/chat", "models": "/api/tags" },
+        "auth": { "kind": "none", "extraHeaders": {} },
+        "keyPrefixes": [],
+        "refusedPrefixes": [],
+        "keyChars": "alnum_dash_underscore",
+        "keyHintPrefix": "",
+        "keyPage": "",
+        "limitPage": "",
+        "limitReader": "none",
+        "dataNote": { "id": "local", "sourceUrl": "", "checkedAt": "2026-12-27", "summary": "Local." },
+        "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": {} },
+        "stopCodes": { "sourceUrl": "", "checkedAt": "2026-12-27", "noCreditHttp": [], "noCreditMatches": [], "declinedMatches": [], "temporary402Matches": [] },
+        "defaultModel": "local-1",
+        "models": [{ "id": "local-1", "name": "Local 1", "level": "recommended", "inputMicrosUsd": 0, "outputMicrosUsd": 0, "maxOutputTokens": 4000, "contextTokens": 32000, "sourceUrl": "", "checkedAt": "2026-12-27" }]
+    }));
+    let local_cat = Catalog::from_json(&local_raw.to_string()).unwrap();
+    save_connection_with(&home, &local_cat, &keys, "localacme", "localacme", None, None, None, None).unwrap();
+    assert_eq!(test_with(&home, &local_cat, &keys, "localacme").unwrap(), "ok");
+    server.join().unwrap();
+
     // Clear removes both the keychain item and the connection record.
     clear_with(&home, &cat, &keys, "acme").unwrap();
     assert_eq!(status_with(&home, &cat, &keys).unwrap(), json!({"openai": false, "anthropic": false, "acme": false}));
-    assert!(connections_with(&home, &cat, &keys).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
-fn upgrade_from_legacy_store_items_creates_connections_without_reading_passwords() {
+fn s2_key_provider_seal_refuses_tampered_connections_file_and_resave_preserves_settings() {
+    let cat = custom_catalog_with_acme();
+    let home = temp_home("seal-and-resave");
+    let keys = MemKeyStore::default();
+
+    let custom_limit = LimitConfig { mode: LimitMode::Custom, daily_satang: Some(2500), monthly_satang: Some(50000), daily_messages: None };
+    save_connection_with(&home, &cat, &keys, "work-openai", "openai", Some("Work OpenAI"), Some(true), Some(custom_limit.clone()), Some(OPENAI_KEY)).unwrap();
+
+    // Re-saving a new key on the same connection preserves its label, freeTier, custom limit, and addedAt.
+    let before = read_store(&home).unwrap().unwrap().connections[0].clone();
+    save_connection_with(&home, &cat, &keys, "work-openai", "openai", None, None, None, Some(OPENAI_KEY_2)).unwrap();
+    let after = read_store(&home).unwrap().unwrap().connections[0].clone();
+    assert_eq!(after.label, "Work OpenAI");
+    assert!(after.free_tier);
+    assert_eq!(after.limit, custom_limit);
+    assert_eq!(after.added_at, before.added_at);
+    assert_eq!(keys.raw_value("work-openai").as_deref(), Some(seal_key("openai", OPENAI_KEY_2).as_str()));
+
+    // Tampering with ai-connections.json to redirect `work-openai` to provider `acme` is refused by the keychain seal (S2).
+    let mut tampered = read_store(&home).unwrap().unwrap();
+    tampered.connections[0].provider = "acme".into();
+    store::write_store(&home, &tampered).unwrap();
+    assert_eq!(test_with(&home, &cat, &keys, "work-openai"), Err("provider_mismatch".into()));
+    assert_eq!(
+        chat_with(&home, &cat, &keys, &Chats::new(), "work-openai", "sys", &hello(), |_| {}),
+        Err("provider_mismatch".into())
+    );
+
+    // A legacy unsealed key is only accepted when conn.id == conn.provider in {openai, anthropic}.
+    assert_eq!(unseal_key("openai", "openai", Zeroizing::new(OPENAI_KEY.into())).unwrap().as_str(), OPENAI_KEY);
+    assert_eq!(unseal_key("openai", "acme", Zeroizing::new(OPENAI_KEY.into())), Err("provider_mismatch".into()));
+    assert_eq!(unseal_key("work-openai", "openai", Zeroizing::new(OPENAI_KEY.into())), Err("provider_mismatch".into()));
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn upgrade_from_legacy_store_items_covers_both_single_and_partial_errors() {
     let cat = Catalog::builtin();
-    let home = temp_home("upgrade");
-    // Simulate a computer that already has today's two keychain items and no ai-connections.json yet.
+
+    // Two legacy keys upgrade with zero password reads.
+    let home = temp_home("upgrade-both");
     let keys = MemKeyStore::with(&[("openai", OPENAI_KEY), ("anthropic", ANTHROPIC_KEY)]);
     assert!(!store_path(&home).exists());
-
-    // Status upgrades legacy items using presence checks only (zero password reads).
-    let st = status_with(&home, cat, &keys).unwrap();
-    assert_eq!(st, json!({"openai": true, "anthropic": true}));
+    assert_eq!(status_with(&home, cat, &keys).unwrap(), json!({"openai": true, "anthropic": true}));
     assert_eq!(keys.read_count(), 0, "status/upgrade must never decrypt passwords");
-
-    // ai-connections.json now exists at mode 0600, version 1, with both ids and neither key.
     let stored = read_store(&home).unwrap().expect("upgrade persisted ai-connections.json");
     assert_eq!(stored.version, STORE_VERSION);
     let ids: Vec<&str> = stored.connections.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, vec!["openai", "anthropic"]);
-    for c in &stored.connections {
-        assert_eq!(c.limit, LimitConfig { mode: LimitMode::FollowKey, daily_satang: None, monthly_satang: None, daily_messages: None });
-        assert_eq!(c.free_tier, false);
-        assert!(c.tryout.is_none());
-    }
     let raw = std::fs::read_to_string(store_path(&home)).unwrap();
-    assert!(!raw.contains(OPENAI_KEY));
-    assert!(!raw.contains(ANTHROPIC_KEY));
+    assert!(!raw.contains(OPENAI_KEY) && !raw.contains(ANTHROPIC_KEY));
 
-    // Removing openai afterwards stays removed (upgrade does not re-add it because ai-connections.json exists).
+    // Removing openai stays removed; re-adding a legacy anthropic item later is discovered.
     clear_with(&home, cat, &keys, "openai").unwrap();
     assert_eq!(status_with(&home, cat, &keys).unwrap(), json!({"openai": false, "anthropic": true}));
-    let stored2 = read_store(&home).unwrap().unwrap();
-    assert_eq!(stored2.connections.len(), 1);
-    assert_eq!(stored2.connections[0].id, "anthropic");
-
     let _ = std::fs::remove_dir_all(&home);
+
+    // Single legacy key upgrade.
+    let home1 = temp_home("upgrade-one");
+    let keys1 = MemKeyStore::with(&[("anthropic", ANTHROPIC_KEY)]);
+    assert_eq!(status_with(&home1, cat, &keys1).unwrap(), json!({"openai": false, "anthropic": true}));
+    let stored1 = read_store(&home1).unwrap().unwrap();
+    assert_eq!(stored1.connections.len(), 1);
+    assert_eq!(stored1.connections[0].id, "anthropic");
+    let _ = std::fs::remove_dir_all(&home1);
+
+    // Mid-upgrade keychain error fails closed instead of silently dropping the second key.
+    let home_err = temp_home("upgrade-err");
+    let keys_err = MemKeyStore::with(&[("openai", OPENAI_KEY), ("anthropic", ANTHROPIC_KEY)]);
+    *keys_err.fail_on_account.lock().unwrap() = Some(("anthropic".into(), "keychain".into()));
+    assert_eq!(status_with(&home_err, cat, &keys_err), Err("keychain".into()));
+    assert!(!store_path(&home_err).exists(), "partial upgrade must not persist an incomplete file");
+    let _ = std::fs::remove_dir_all(&home_err);
 }
 
 #[test]
-fn connection_store_refuses_symlinks_unknown_fields_and_oversize_files() {
+fn connection_store_refuses_corrupt_newer_duplicates_symlinks_and_rolls_back_failed_writes() {
     let cat = Catalog::builtin();
     let home = temp_home("store-safety");
     let keys = MemKeyStore::default();
     let manut_dir = home.join(".manut");
     std::fs::create_dir_all(&manut_dir).unwrap();
 
-    // Unknown field (such as a secret key) in ai-connections.json fails closed.
+    // Corrupt JSON
+    std::fs::write(store_path(&home), "{not json").unwrap();
+    assert_eq!(read_store(&home), Err("store_corrupt".into()));
+
+    // Newer schema version
+    std::fs::write(store_path(&home), r#"{"version":2,"connections":[]}"#).unwrap();
+    assert_eq!(read_store(&home), Err("store_version".into()));
+
+    // Duplicate connection ids
+    std::fs::write(
+        store_path(&home),
+        r#"{"version":1,"connections":[{"id":"openai","provider":"openai","label":"A","freeTier":false,"addedAt":"2026-12-27T00:00:00Z","limit":{"mode":"follow_key"},"tryout":null},{"id":"openai","provider":"openai","label":"B","freeTier":false,"addedAt":"2026-12-27T00:00:00Z","limit":{"mode":"follow_key"},"tryout":null}]}"#,
+    )
+    .unwrap();
+    assert_eq!(read_store(&home), Err("store_invalid".into()));
+
+    // Unknown secret field in ai-connections.json fails closed.
     std::fs::write(
         store_path(&home),
         r#"{"version":1,"connections":[{"id":"openai","provider":"openai","label":"OpenAI","freeTier":false,"addedAt":"2026-12-27T00:00:00Z","limit":{"mode":"follow_key"},"tryout":null,"key":"sk-leak"}]}"#,
@@ -630,7 +787,7 @@ fn connection_store_refuses_symlinks_unknown_fields_and_oversize_files() {
     .unwrap();
     assert!(read_store(&home).is_err());
 
-    // Symlinked ai-connections.json is refused for both read and write.
+    // Symlinked ai-connections.json is refused for both read and write, AND rolls back a new keychain write.
     #[cfg(unix)]
     {
         let _ = std::fs::remove_file(store_path(&home));
@@ -638,30 +795,47 @@ fn connection_store_refuses_symlinks_unknown_fields_and_oversize_files() {
         std::fs::write(&outside, "{}").unwrap();
         std::os::unix::fs::symlink(&outside, store_path(&home)).unwrap();
         assert!(read_store(&home).is_err());
-        assert!(save_connection_with(&home, cat, &keys, "openai", "openai", None, false, Some(OPENAI_KEY)).is_err());
+        assert!(save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some(OPENAI_KEY)).is_err());
+        assert!(keys.raw_value("openai").is_none(), "failed save must roll back new keychain item");
+
+        // Symlinked .manut directory is refused.
+        let home_sym = temp_home("sym-dir");
+        let target_dir = home_sym.join("real");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::os::unix::fs::symlink(&target_dir, home_sym.join(".manut")).unwrap();
+        assert!(read_store(&home_sym).is_err());
+        assert!(save_connection_with(&home_sym, cat, &keys, "openai", "openai", None, None, None, Some(OPENAI_KEY)).is_err());
+        let _ = std::fs::remove_dir_all(&home_sym);
+
+        // Rollback for an EXISTING connection: save first, make .manut read-only so write_store fails, verify prior key restored.
+        let home_rb = temp_home("rollback-existing");
+        let keys_rb = MemKeyStore::default();
+        save_connection_with(&home_rb, cat, &keys_rb, "openai", "openai", None, None, None, Some(OPENAI_KEY)).unwrap();
+        let expected_old = seal_key("openai", OPENAI_KEY).to_string();
+        assert_eq!(keys_rb.raw_value("openai").as_deref(), Some(expected_old.as_str()));
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(home_rb.join(".manut"), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let res = save_connection_with(&home_rb, cat, &keys_rb, "openai", "openai", None, None, None, Some(OPENAI_KEY_2));
+        std::fs::set_permissions(home_rb.join(".manut"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(res.is_err());
+        assert_eq!(keys_rb.raw_value("openai").as_deref(), Some(expected_old.as_str()), "failed update must restore prior key");
+        let _ = std::fs::remove_dir_all(&home_rb);
     }
 
-    // Check ConnectionRecord struct rejects traversal ids.
-    let bad = ConnectionRecord {
-        id: "../session".into(),
-        provider: "openai".into(),
-        label: "Bad".into(),
-        free_tier: false,
-        added_at: "2026-12-27T00:00:00Z".into(),
-        limit: LimitConfig::default(),
-        tryout: None,
-    };
-    assert!(store::upsert_connection(&home, cat, &keys, bad, Some(OPENAI_KEY)).is_err());
+    assert!(save_connection_with(&home, cat, &keys, "../session", "openai", None, None, None, Some(OPENAI_KEY)).is_err());
     let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
-fn stop_all_and_interrupted_streams_behave_cleanly() {
+fn stop_all_distinguishes_stop_from_unexpected_signal_crash() {
     let openai = Catalog::builtin().provider("openai").unwrap();
-    assert_eq!(settle(openai, Some(200), None, Some(18), ""), Out::Error(Failure::Failed));
-    assert_eq!(settle(openai, Some(200), None, Some(0), ""), Out::Error(Failure::Failed));
-    assert_eq!(settle(openai, Some(200), None, None, ""), Out::Done);
-    assert_eq!(settle(openai, Some(200), Some(Out::Done), Some(0), ""), Out::Done);
+    assert_eq!(settle(openai, Some(200), None, Some(18), false, ""), Out::Error(Failure::Failed));
+    assert_eq!(settle(openai, Some(200), None, Some(0), false, ""), Out::Error(Failure::Failed));
+    // Killed by an external signal (code == None) WITHOUT Stop: must report Failed, not Done.
+    assert_eq!(settle(openai, Some(200), None, None, false, ""), Out::Error(Failure::Failed));
+    // Stopped explicitly via Chats::stop: settles as Done.
+    assert_eq!(settle(openai, Some(200), None, None, true, ""), Out::Done);
+    assert_eq!(settle(openai, Some(200), Some(Out::Done), Some(0), false, ""), Out::Done);
 
     let chats = Chats::new();
     let mut slots = Vec::new();
@@ -684,10 +858,10 @@ fn refused_keys_and_store_errors_leave_no_orphan_records() {
     let cat = Catalog::builtin();
     let home = temp_home("refused");
     let keys = MemKeyStore::default();
-    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, false, Some("hello")), Err("refused".to_string()));
-    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, false, Some(ANTHROPIC_KEY)), Err("refused".to_string()));
-    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, false, Some("sk-admin-00000000000000000000")), Err("refused".to_string()));
-    assert_eq!(save_connection_with(&home, cat, &keys, "anthropic", "anthropic", None, false, Some("sk-ant-admin-0000000000000000")), Err("refused".to_string()));
+    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some("hello")), Err("refused".to_string()));
+    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some(ANTHROPIC_KEY)), Err("refused".to_string()));
+    assert_eq!(save_connection_with(&home, cat, &keys, "openai", "openai", None, None, None, Some("sk-admin-00000000000000000000")), Err("refused".to_string()));
+    assert_eq!(save_connection_with(&home, cat, &keys, "anthropic", "anthropic", None, None, None, Some("sk-ant-admin-0000000000000000")), Err("refused".to_string()));
     assert!(clear_with(&home, cat, &keys, "../session").is_err());
 
     *keys.fail_err.lock().unwrap() = Some("keychain".into());

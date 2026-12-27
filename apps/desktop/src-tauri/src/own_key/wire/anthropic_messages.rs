@@ -2,7 +2,7 @@
 
 use super::super::catalog::{ModelSpec, ProviderSpec, ReasoningKind};
 use super::super::{Failure, Line};
-use super::{checked_lines, finish_body, map_common_failure, Piece, Usage, Wire};
+use super::{checked_lines, finish_body, map_common_failure, merge_safe_extra_body, Piece, Usage, Wire};
 use serde_json::{json, Map, Value};
 
 pub struct AnthropicMessages;
@@ -31,14 +31,8 @@ impl Wire for AnthropicMessages {
         }
         obj.insert("system".into(), json!(system));
         obj.insert("messages".into(), Value::Array(messages));
-        for (k, v) in &provider.request_options.extra_body {
-            obj.insert(k.clone(), v.clone());
-        }
-        if let Some(Value::Object(map)) = extra {
-            for (k, v) in map {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
+        merge_safe_extra_body(&mut obj, &provider.request_options.extra_body);
+        let _ = extra;
         finish_body(Value::Object(obj))
     }
 

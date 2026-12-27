@@ -4,7 +4,7 @@
 
 use super::super::catalog::{ModelSpec, ProviderSpec, ReasoningKind};
 use super::super::{Failure, Line};
-use super::{checked_lines, finish_body, map_common_failure, Piece, Usage, Wire};
+use super::{checked_lines, finish_body, map_common_failure, map_stream_error, merge_safe_extra_body, Piece, Usage, Wire};
 use serde_json::{json, Map, Value};
 
 pub struct GeminiNative;
@@ -42,14 +42,8 @@ impl Wire for GeminiNative {
         }
         obj.insert("contents".into(), Value::Array(contents));
         obj.insert("generationConfig".into(), Value::Object(gen_cfg));
-        for (k, v) in &provider.request_options.extra_body {
-            obj.insert(k.clone(), v.clone());
-        }
-        if let Some(Value::Object(map)) = extra {
-            for (k, v) in map {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
+        merge_safe_extra_body(&mut obj, &provider.request_options.extra_body);
+        let _ = extra;
         finish_body(Value::Object(obj))
     }
 
@@ -61,8 +55,8 @@ impl Wire for GeminiNative {
             return Piece::Nothing;
         };
         if let Some(err) = v.get("error") {
-            let status = err.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok()).unwrap_or(500);
-            return Piece::Error(self.map_failure(provider, status, data));
+            let status = err.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok());
+            return Piece::Error(map_stream_error(provider, data, status));
         }
         if v.pointer("/promptFeedback/blockReason").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
             return Piece::Error(Failure::Declined);

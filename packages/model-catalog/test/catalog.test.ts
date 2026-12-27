@@ -89,27 +89,13 @@ describe("model-catalog shared cases", () => {
     expect(endpointUrl("acme", "chat", extended)).toBe("https://api.acme-ai.invalid/v1/chat/completions");
   });
 
-  it("rejects malformed or unsafe catalogue inputs", () => {
+  it("rejects malformed or unsafe catalogue inputs identically to the shared table", () => {
     expect(() => parseCatalog(null)).toThrow();
     expect(() => parseCatalog({ ...rawCatalog, version: 2 })).toThrow();
-    expect(() =>
-      parseCatalog({
-        ...rawCatalog,
-        providers: [{ ...cases.customProvider, host: "https://evil.invalid" }],
-      }),
-    ).toThrow();
-    expect(() =>
-      parseCatalog({
-        ...rawCatalog,
-        providers: [{ ...cases.customProvider, local: true, host: "localhost:11434" }],
-      }),
-    ).toThrow();
-    expect(() =>
-      parseCatalog({
-        ...rawCatalog,
-        providers: [{ ...cases.customProvider, paths: { chat: "/v1/../secret", models: "/v1/models" } }],
-      }),
-    ).toThrow();
+    for (const bad of cases.invalidProviderPatches) {
+      const patched = { ...cases.customProvider, ...bad.patch };
+      expect(() => parseCatalog({ ...rawCatalog, providers: [patched] }), bad.name).toThrow();
+    }
     expect(CATALOG.providers.length).toBeGreaterThanOrEqual(2);
   });
 });

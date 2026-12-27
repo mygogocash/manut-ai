@@ -1,16 +1,16 @@
 //! Four wire formats behind one trait (item 394): `anthropic_messages`, `openai_chat`, `gemini_native`, `ollama_chat`.
 //!
-//! Each wire builds a words-only chat request body (never offering tools unless an explicit try-out check passes one),
-//! reads one stream line, extracts provider token usage, and maps an HTTP failure to a plain [`Failure`] reason.
+//! Each wire builds a words-only chat request body (never offering tools on this road), reads one stream line,
+//! extracts provider token usage, and maps an HTTP failure to a plain [`Failure`] reason.
 
 pub mod anthropic_messages;
 pub mod gemini_native;
 pub mod ollama_chat;
 pub mod openai_chat;
 
-use super::catalog::{ModelSpec, ProviderSpec, WireKind};
+use super::catalog::{is_reserved_body_key, ModelSpec, ProviderSpec, WireKind};
 use super::{Failure, Line, MAX_BODY};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Token counts extracted from a provider's stream line. Providers split input and output across chunks (for example
 /// Anthropic sends input in `message_start` and output in `message_delta`), so [`UsageAcc`] merges partial updates.
@@ -30,10 +30,12 @@ pub struct UsageAcc {
 impl UsageAcc {
     pub fn merge(&mut self, next: Usage) {
         if let Some(i) = next.input_tokens {
-            self.input_tokens = Some(i);
+            // Never allow a later partial count (such as Anthropic message_delta without cache tokens) to shrink an
+            // earlier inclusive input token count.
+            self.input_tokens = Some(self.input_tokens.map_or(i, |prev| prev.max(i)));
         }
         if let Some(o) = next.output_tokens {
-            self.output_tokens = Some(o);
+            self.output_tokens = Some(self.output_tokens.map_or(o, |prev| prev.max(o)));
         }
     }
 
@@ -111,6 +113,44 @@ pub(crate) fn finish_body(body: Value) -> Result<String, &'static str> {
         return Err("too large");
     }
     Ok(text)
+}
+
+/// Merges provider catalogue `extra_body` entries while refusing any reserved or tool-enabling key (S6).
+pub(crate) fn merge_safe_extra_body(dst: &mut Map<String, Value>, extra_body: &std::collections::BTreeMap<String, Value>) {
+    for (k, v) in extra_body {
+        if !is_reserved_body_key(k) {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+/// Maps a mid-stream error JSON object (where `error.code` is often text rather than an HTTP status) using the
+/// provider's catalogue stop codes first.
+pub(crate) fn map_stream_error(provider: &ProviderSpec, body: &str, numeric_status: Option<u16>) -> Failure {
+    if let Some(status) = numeric_status.filter(|&s| (400..600).contains(&s)) {
+        return map_common_failure(provider, status, body);
+    }
+    let lower = body.to_ascii_lowercase();
+    let sc = &provider.stop_codes;
+    if sc.temporary402_matches.iter().any(|m| lower.contains(&m.to_ascii_lowercase())) {
+        return Failure::Busy;
+    }
+    if sc.declined_matches.iter().any(|m| lower.contains(&m.to_ascii_lowercase())) {
+        return Failure::Declined;
+    }
+    if sc.no_credit_matches.iter().any(|m| lower.contains(&m.to_ascii_lowercase())) {
+        return Failure::NoCredit;
+    }
+    if lower.contains("invalid_api_key") || lower.contains("authentication_error") || lower.contains("permission_error") {
+        return Failure::BadKey;
+    }
+    if lower.contains("rate_limit") || lower.contains("overloaded") {
+        return Failure::Busy;
+    }
+    if lower.contains("model_not_found") || (lower.contains("model") && lower.contains("not found")) {
+        return Failure::Model;
+    }
+    Failure::Failed
 }
 
 /// Shared catalog-driven stop-code lookup before wire-specific defaults.

@@ -8,8 +8,9 @@
 //! provider branches here.
 //!
 //! Connections live in `~/.manut/ai-connections.json` (mode 0600, atomic write, never holding a key; [`store`]). The
-//! keychain account under service `xyz.manut.desktop.ai` is the connection id. Legacy `openai` and `anthropic` keychain
-//! items upgrade automatically on first read so nobody pastes a key again.
+//! keychain account under service `xyz.manut.desktop.ai` is the connection id, and each written value is sealed to its
+//! provider id (`manut-key:v1:<provider>:<key>`) so tampering with `ai-connections.json` cannot send a key to another
+//! company. Legacy `openai` and `anthropic` keychain items upgrade automatically on first read without decrypting keys.
 
 pub mod catalog;
 pub mod store;
@@ -25,8 +26,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    find_connection, list_views, load_or_upgrade, now_iso_utc, remove_connection, upsert_connection, ConnectionRecord,
-    ConnectionView, KeyStore, LimitConfig, OsKeyStore,
+    find_connection, list_views, remove_connection, unseal_key, upsert_connection, ConnectionView, KeyStore,
+    LimitConfig, OsKeyStore,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -42,8 +43,26 @@ pub const MAX_BODY: usize = 200 * 1024;
 /// The most of a non-stream answer (an error) read, to tell why it failed.
 const MAX_ERROR: usize = 64 * 1024;
 /// The most bytes read for a single stream line so a hostile or broken peer cannot exhaust memory.
-const MAX_STREAM_LINE: usize = 512 * 1024;
+pub const MAX_STREAM_LINE: usize = 512 * 1024;
 const STATUS_MARK: &str = "__manut_status__:";
+
+/// Environment variables cleared before spawning curl so neither a proxy nor a planted CA certificate bundle can
+/// divert or intercept an API key request (S1).
+pub const STRIPPED_CURL_ENV: [&str; 13] = [
+    "SSLKEYLOGFILE",
+    "CURL_CA_BUNDLE",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_HOME",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
 
 /// Why a key could not answer, or why an answer ended early, in the words the page turns into plain sentences (`src/runtime/ownKey.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,22 +149,36 @@ pub fn chat_body_with(
     wire_for(provider.wire).build_body(provider, model, system, lines, max_tokens, extra)
 }
 
-/// Builds the curl stdin config for `provider`: the key goes only in the provider's declared header, wiped on drop and
-/// sized up front so no reallocation leaves a copy behind.
+/// Escapes `value` inside a curl config quoted string directly into `out`, avoiding intermediate allocations for keys.
+fn escape_curl_into(out: &mut String, value: &str) {
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+}
+
+/// Builds the curl stdin config for `provider`: the key goes only in the provider's declared header (escaped as curl
+/// expects), wiped on drop and sized up front so no reallocation leaves a copy behind.
 pub fn curl_config_for(provider: &ProviderSpec, url: &str, key: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
-    let key_len = key.map_or(0, str::len);
-    let extra_len: usize = provider.auth.extra_headers.iter().map(|(k, v)| k.len() + v.len() + 32).sum();
-    let room = 512 + url.len() + key_len + extra_len + body.map_or(0, |b| b.len() * 2);
+    let key_len = key.map_or(0, |k| k.len() * 2);
+    let extra_len: usize = provider.auth.extra_headers.iter().map(|(k, v)| k.len() + v.len() * 2 + 32).sum();
+    let room = 512 + url.len() * 2 + key_len + extra_len + body.map_or(0, |b| b.len() * 2);
     let mut config = Zeroizing::new(String::with_capacity(room));
     crate::api_link::config_line(&mut config, "url", url);
     if provider.auth.kind == "header" {
         if let (Some(header), Some(k)) = (provider.auth.header.as_deref(), key) {
             let prefix = provider.auth.prefix.as_deref().unwrap_or("");
             config.push_str("header = \"");
-            config.push_str(header);
+            escape_curl_into(&mut config, header);
             config.push_str(": ");
-            config.push_str(prefix);
-            config.push_str(k);
+            escape_curl_into(&mut config, prefix);
+            escape_curl_into(&mut config, k);
             config.push_str("\"\n");
         }
     }
@@ -188,16 +221,8 @@ pub fn curl_args_for(url: &str) -> Result<Vec<&'static str>, Failure> {
         return Err(Failure::Failed);
     };
 
-    let mut args = vec![
-        "-q",
-        "--silent",
-        "--show-error",
-        "--no-buffer",
-        "--globoff",
-    ];
+    let mut args = vec!["-q", "--silent", "--show-error", "--no-buffer", "--globoff", "--noproxy", "*"];
     if is_loopback_http {
-        args.push("--noproxy");
-        args.push("*");
         args.push("--proto");
         args.push("=http");
     } else {
@@ -224,12 +249,15 @@ fn offline_exit(code: i32) -> bool {
     matches!(code, 5 | 6 | 7 | 28 | 35 | 52 | 55 | 56)
 }
 
-/// Starts curl with `config` on its standard input. The config goes in and the pipe closes before any answer is read.
+/// Starts curl with `config` on its standard input and strips proxy/CA environment variables (S1).
 fn spawn_curl(url: &str, config: &str) -> Result<Child, Failure> {
     let args = curl_args_for(url)?;
-    let mut child = Command::new(crate::api_link::curl_program())
-        .args(args)
-        .env_remove("SSLKEYLOGFILE")
+    let mut cmd = Command::new(crate::api_link::curl_program());
+    cmd.args(args);
+    for var in STRIPPED_CURL_ENV {
+        cmd.env_remove(var);
+    }
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -305,7 +333,7 @@ impl Chats {
     }
 
     /// Lets go of request `id` once it has ended. False when Stop took it first, which is how the reading thread learns that
-    /// the person stopped it rather than the stream ending of itself.
+    /// the person stopped it rather than curl dying unexpectedly.
     pub(crate) fn release(&self, id: u32) -> bool {
         self.live.lock().map(|mut m| m.remove(&id).is_some()).unwrap_or(false)
     }
@@ -321,8 +349,8 @@ impl Chats {
 }
 
 /// Streams one answer from `provider_id` in `catalog` at `url` with `key` for `lines`, on a thread of its own, and
-/// returns its id at once. `sink` receives deltas and then one `Done` or `Error`; `on_usage` (optional) receives the
-/// accumulated provider token counts once the stream settles.
+/// returns its id at once. `sink` receives deltas and then one `Done` or `Error`; `on_usage` receives the accumulated
+/// provider token counts once the stream settles.
 #[allow(clippy::too_many_arguments)]
 pub fn chat_at_with<F, U>(
     catalog: &Catalog,
@@ -355,12 +383,9 @@ where
     let chats2 = chats.clone();
     std::thread::spawn(move || {
         let mut reader = Child2 { slot: slot.clone(), stdout: stdout_child };
-        let (final_out, usage) = reader.run(&provider, &mut sink);
+        let (final_out, usage) = reader.run(&provider, &chats2, id, &mut sink);
         on_usage(usage, &final_out);
         sink(final_out);
-        if let Ok(mut m) = chats2.live.lock() {
-            m.remove(&id);
-        }
     });
     Ok(id)
 }
@@ -372,8 +397,9 @@ struct Child2 {
 }
 
 impl Child2 {
-    fn run<F: FnMut(Out)>(&mut self, provider: &ProviderSpec, sink: &mut F) -> (Out, UsageAcc) {
+    fn run<F: FnMut(Out)>(&mut self, provider: &ProviderSpec, chats: &Chats, id: u32, sink: &mut F) -> (Out, UsageAcc) {
         let Some(stdout) = self.stdout.take() else {
+            let _ = chats.release(id);
             return (Out::Error(Failure::Failed), UsageAcc::default());
         };
         let wire = wire_for(provider.wire);
@@ -401,6 +427,11 @@ impl Child2 {
                         status = code.trim().parse().ok();
                         continue;
                     }
+                    // Keep non-SSE error text (including single-line JSON error bodies on Ollama/HTTP errors) bounded.
+                    if !line.starts_with("data:") && !line.starts_with("event:") && other.len() < MAX_ERROR {
+                        other.push_str(&line);
+                        other.push('\n');
+                    }
                     if let Some(u) = wire.read_usage(&line) {
                         usage.merge(u);
                     }
@@ -419,29 +450,33 @@ impl Child2 {
                         }
                         Piece::End => ended = Some(Out::Done),
                         Piece::Error(f) => ended = Some(Out::Error(f)),
-                        Piece::Nothing if !line.starts_with("data:") && !line.starts_with("event:") && other.len() < MAX_ERROR => {
-                            other.push_str(&line);
-                            other.push('\n');
-                        }
                         Piece::Nothing => {}
                     }
                 }
             }
         }
         let code = self.slot.lock().ok().and_then(|mut c| c.as_mut().and_then(|c| c.wait().ok())).and_then(|s| s.code());
+        let stopped = !chats.release(id);
         if line_overflow {
             return (Out::Error(Failure::Failed), usage);
         }
-        (settle(provider, status, ended, code, &other), usage)
+        (settle(provider, status, ended, code, stopped, &other), usage)
     }
 }
 
-/// How an answer ended, from its HTTP status, what its stream said, curl's exit code (none when killed by Stop) and
-/// non-stream lines.
-pub(crate) fn settle(provider: &ProviderSpec, status: Option<u16>, ended: Option<Out>, code: Option<i32>, other: &str) -> Out {
+/// How an answer ended, from its HTTP status, what its stream said, curl's exit code, whether Stop ended it, and
+/// non-stream lines. Only a Stop kill (not an unexpected signal/crash) settles as `Out::Done`.
+pub(crate) fn settle(
+    provider: &ProviderSpec,
+    status: Option<u16>,
+    ended: Option<Out>,
+    code: Option<i32>,
+    stopped: bool,
+    other: &str,
+) -> Out {
     match (status, ended) {
         (Some(200), Some(out)) => out,
-        _ if code.is_none() => Out::Done,
+        _ if stopped => Out::Done,
         (Some(s), _) if s != 200 && s != 0 => Out::Error(wire_for(provider.wire).map_failure(provider, s, other)),
         _ if code.is_some_and(offline_exit) || status == Some(0) => Out::Error(Failure::Offline),
         _ => Out::Error(Failure::Failed),
@@ -521,7 +556,9 @@ pub fn connections(home: &Path) -> Result<Vec<ConnectionView>, String> {
 }
 
 /// Keeps `key` for `provider_id` under connection id `connection_id`, updating `~/.manut/ai-connections.json` and the
-/// keychain. Refused before touching disk or keychain if the key shape does not match the catalogue.
+/// keychain (sealing the key to `provider_id`). When replacing an existing connection's key with `None` for optional
+/// metadata fields, preserves existing `label`, `free_tier`, `limit`, `tryout` and `added_at`.
+#[allow(clippy::too_many_arguments)]
 pub fn save_connection_with(
     home: &Path,
     catalog: &Catalog,
@@ -529,25 +566,17 @@ pub fn save_connection_with(
     connection_id: &str,
     provider_id: &str,
     label: Option<&str>,
-    free_tier: bool,
+    free_tier: Option<bool>,
+    limit: Option<LimitConfig>,
     key: Option<&str>,
 ) -> Result<(), String> {
-    let spec = catalog.provider(provider_id).ok_or_else(|| "refused".to_string())?;
-    let record = ConnectionRecord {
-        id: connection_id.to_owned(),
-        provider: spec.id.clone(),
-        label: label.filter(|s| !s.trim().is_empty()).unwrap_or(&spec.name).to_owned(),
-        free_tier,
-        added_at: now_iso_utc(),
-        limit: LimitConfig::default(),
-        tryout: None,
-    };
-    upsert_connection(home, catalog, keys, record, key)
+    upsert_connection(home, catalog, keys, connection_id, provider_id, label, free_tier, limit, key)
 }
 
-/// Legacy command entrypoint (`own_key_save(provider, key)`): saves connection id = `provider`.
+/// Legacy command entrypoint (`own_key_save(provider, key)`): saves connection id = `provider`, preserving any
+/// existing custom label, limit or tryout on re-save.
 pub fn save(home: &Path, provider: &str, key: &str) -> Result<(), String> {
-    save_connection_with(home, Catalog::builtin(), &OsKeyStore, provider, provider, None, false, Some(key))
+    save_connection_with(home, Catalog::builtin(), &OsKeyStore, provider, provider, None, None, None, Some(key))
 }
 
 /// Removes a connection by id (or provider id) from both the keychain and `ai-connections.json`.
@@ -559,7 +588,7 @@ pub fn clear(home: &Path, id: &str) -> Result<(), String> {
     clear_with(home, Catalog::builtin(), &OsKeyStore, id)
 }
 
-/// Tests the key kept for `id_or_provider` against its compiled-in models endpoint.
+/// Tests the key kept for `id_or_provider` against its compiled-in models endpoint after verifying provider seal (S2).
 pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<&'static str, String> {
     let conn = find_connection(home, catalog, keys, id_or_provider)?;
     let (conn_id, provider_id) = match conn {
@@ -577,7 +606,10 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
         return Ok(test_at_with(catalog, &provider_id, &url, None));
     }
     match keys.read(&conn_id)? {
-        Some(key) => Ok(test_at_with(catalog, &provider_id, &url, Some(&key))),
+        Some(stored) => {
+            let key = unseal_key(&conn_id, &provider_id, stored)?;
+            Ok(test_at_with(catalog, &provider_id, &url, Some(&key)))
+        }
         None => Ok("none"),
     }
 }
@@ -586,7 +618,8 @@ pub fn test(home: &Path, id_or_provider: &str) -> Result<&'static str, String> {
     test_with(home, Catalog::builtin(), &OsKeyStore, id_or_provider)
 }
 
-/// Streams Buddy's answer through connection `id_or_provider` to its compiled-in chat endpoint.
+/// Streams Buddy's answer through connection `id_or_provider` to its compiled-in chat endpoint after verifying the
+/// keychain item's provider seal (S2).
 pub fn chat_with<F>(
     home: &Path,
     catalog: &Catalog,
@@ -612,7 +645,8 @@ where
     let key = if spec.auth.kind == "none" {
         None
     } else {
-        Some(keys.read(&conn.id)?.ok_or("none")?)
+        let stored = keys.read(&conn.id)?.ok_or("none")?;
+        Some(unseal_key(&conn.id, &conn.provider, stored)?)
     };
     chat_at_with(
         catalog,
@@ -633,8 +667,6 @@ pub fn chat<F>(home: &Path, chats: &Arc<Chats>, id_or_provider: &str, system: &s
 where
     F: FnMut(Out) + Send + 'static,
 {
-    // Ensure legacy keychain items are upgraded before reading the connection.
-    let _ = load_or_upgrade(home, Catalog::builtin(), &OsKeyStore)?;
     chat_with(home, Catalog::builtin(), &OsKeyStore, chats, id_or_provider, system, lines, sink)
 }
 

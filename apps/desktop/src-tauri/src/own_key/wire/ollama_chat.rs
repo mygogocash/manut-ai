@@ -4,7 +4,7 @@
 
 use super::super::catalog::{ModelSpec, ProviderSpec};
 use super::super::{Failure, Line};
-use super::{checked_lines, finish_body, map_common_failure, Piece, Usage, Wire};
+use super::{checked_lines, finish_body, map_common_failure, merge_safe_extra_body, Piece, Usage, Wire};
 use serde_json::{json, Map, Value};
 
 pub struct OllamaChat;
@@ -31,20 +31,11 @@ impl Wire for OllamaChat {
         obj.insert("stream".into(), json!(true));
         obj.insert("messages".into(), Value::Array(messages));
         obj.insert("options".into(), Value::Object(options));
-        for (k, v) in &provider.request_options.extra_body {
-            obj.insert(k.clone(), v.clone());
-        }
-        if let Some(Value::Object(map)) = extra {
-            for (k, v) in map {
-                if k == "options" {
-                    if let (Some(Value::Object(dst)), Value::Object(src)) = (obj.get_mut("options"), v) {
-                        for (ok, ov) in src {
-                            dst.insert(ok.clone(), ov.clone());
-                        }
-                        continue;
-                    }
-                }
-                obj.insert(k.clone(), v.clone());
+        merge_safe_extra_body(&mut obj, &provider.request_options.extra_body);
+        // Only allow explicit `options.num_ctx` from internal callers (K6 context sizing), never tools or model overrides.
+        if let Some(num_ctx) = extra.and_then(|e| e.pointer("/options/num_ctx")).and_then(Value::as_u64) {
+            if let Some(Value::Object(dst)) = obj.get_mut("options") {
+                dst.insert("num_ctx".into(), json!(num_ctx));
             }
         }
         finish_body(Value::Object(obj))

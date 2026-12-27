@@ -2565,7 +2565,7 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// The keys never come back to the page.
 #[tauri::command]
 async fn own_key_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || own_key::status(&home)).await.map_err(|e| e.to_string())?
 }
@@ -2573,7 +2573,7 @@ async fn own_key_status(webview: tauri::Webview) -> Result<serde_json::Value, St
 /// Lists saved connection records (`~/.manut/ai-connections.json`) alongside keychain presence (`kept`), never keys.
 #[tauri::command]
 async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::store::ConnectionView>, String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || own_key::connections(&home)).await.map_err(|e| e.to_string())?
 }
@@ -2582,17 +2582,17 @@ async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::sto
 /// kept before. Not a key of that provider's shape: `refused`.
 #[tauri::command]
 async fn own_key_save(webview: tauri::Webview, provider: String, key: String) -> Result<(), String> {
-    main_only(&webview)?;
-    let home = user_home()?;
-    // wiped when this command is done with it
+    // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
     let key = Zeroizing::new(key);
+    main_window_only(webview.label())?;
+    let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || own_key::save(&home, &provider, &key)).await.map_err(|e| e.to_string())?
 }
 
 /// Remove the key and connection record kept for `provider` (or connection id).
 #[tauri::command]
 async fn own_key_clear(webview: tauri::Webview, provider: String) -> Result<(), String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || own_key::clear(&home, &provider)).await.map_err(|e| e.to_string())?
 }
@@ -2601,7 +2601,7 @@ async fn own_key_clear(webview: tauri::Webview, provider: String) -> Result<(), 
 /// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
 #[tauri::command]
 async fn own_key_test(webview: tauri::Webview, provider: String) -> Result<String, String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || own_key::test(&home, &provider).map(String::from)).await.map_err(|e| e.to_string())?
 }
@@ -2610,7 +2610,7 @@ async fn own_key_test(webview: tauri::Webview, provider: String) -> Result<Strin
 /// `system`. Events come on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
 #[tauri::command]
 async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     let home = user_home()?;
     let chats = shell.own_key.clone();
     tauri::async_runtime::spawn_blocking(move || own_key::chat(&home, &chats, &provider, &system, &lines, move |out| {
@@ -2623,7 +2623,7 @@ async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider
 /// Stop the answer `id` streaming through a key.
 #[tauri::command]
 async fn own_key_stop(webview: tauri::Webview, shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    main_only(&webview)?;
+    main_window_only(webview.label())?;
     shell.own_key.stop(id);
     Ok(())
 }
@@ -4248,6 +4248,35 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 394: every own-key command answers the main window alone before doing any work, and `own_key_save` wraps
+    /// `key` in `Zeroizing` before any fallible check so even a refused call wipes it (S3).
+    #[test]
+    fn only_the_main_window_reaches_own_key_commands() {
+        let src = include_str!("lib.rs");
+        for command in [
+            "async fn own_key_status(",
+            "async fn own_key_connections(",
+            "async fn own_key_save(",
+            "async fn own_key_clear(",
+            "async fn own_key_test(",
+            "async fn own_key_chat(",
+            "async fn own_key_stop(",
+        ] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let check = body
+                .find("main_window_only(webview.label())?;")
+                .unwrap_or_else(|| panic!("{command} does not check main_window_only"));
+            if let Some(work) = body.find("spawn_blocking").or_else(|| body.find("shell.own_key.stop")) {
+                assert!(check < work, "{command} runs work before main_window_only");
+            }
+            if command == "async fn own_key_save(" {
+                let wrap = body.find("Zeroizing::new(key)").expect("own_key_save wraps key in Zeroizing");
+                assert!(wrap < check, "own_key_save must wrap key in Zeroizing before main_window_only");
+            }
+        }
+    }
 
     /// Item 263c: the ACP registry card's keys (`acp_env_save`, `acp_env_remove`, `acp_env_kept`) answer the main window
     /// alone; each handler calls this check first.

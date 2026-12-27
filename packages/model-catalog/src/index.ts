@@ -121,9 +121,26 @@ const REASONING_KINDS: readonly ReasoningKind[] = ["openai_effort", "anthropic_e
 
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
+const CLOUD_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const IPV4_RE = /^\d+(?:\.\d+)+$/;
 const LOOPBACK_IP_RE = /^127\.0\.0\.1(?::\d{1,5})?$/;
 const SAFE_PATH_RE = /^\/[A-Za-z0-9/_.:?=&{}-]*$/;
+const RESERVED_BODY_KEYS = new Set([
+  "model",
+  "stream",
+  "messages",
+  "system",
+  "systemInstruction",
+  "contents",
+  "tools",
+  "tool_choice",
+  "functions",
+  "function_call",
+  "max_tokens",
+  "max_completion_tokens",
+  "generationConfig",
+  "options",
+]);
 const ALNUM_DASH_UNDERSCORE_RE = /^[A-Za-z0-9_-]+$/;
 const ALNUM_DASH_UNDERSCORE_DOT_RE = /^[A-Za-z0-9_.-]+$/;
 const DIVISOR = (1_000_000n * 1_000_000n) / BigInt(MILLISATANG_PER_SATANG);
@@ -186,11 +203,26 @@ export function parseCatalog(raw: unknown): Catalog {
     const wire = assertString(entry.wire, `${id}.wire`) as WireFormat;
     if (!WIRES.includes(wire)) throw new Error(`catalog: unknown wire ${wire}`);
 
-    const host = assertString(entry.host, `${id}.host`).toLowerCase();
-    if (!HOST_RE.test(host) || host.includes("://") || host.includes("/")) throw new Error(`catalog: invalid host ${host}`);
+    const host = assertString(entry.host, `${id}.host`);
     const local = entry.local === true;
-    if (local && !LOOPBACK_IP_RE.test(host)) throw new Error(`catalog: local provider ${id} must use 127.0.0.1`);
-    if (!local && host.includes(":")) throw new Error(`catalog: cloud provider ${id} host must not include port`);
+    if (local) {
+      if (!LOOPBACK_IP_RE.test(host)) throw new Error(`catalog: local provider ${id} must use 127.0.0.1`);
+      if (host.includes(":")) {
+        const port = Number(host.slice("127.0.0.1:".length));
+        if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error(`catalog: local provider ${id} port invalid`);
+      }
+    } else {
+      if (
+        !CLOUD_HOST_RE.test(host) ||
+        !host.includes(".") ||
+        host.includes("..") ||
+        host === "localhost" ||
+        host.endsWith(".localhost") ||
+        IPV4_RE.test(host)
+      ) {
+        throw new Error(`catalog: invalid cloud host ${host}`);
+      }
+    }
 
     if (!isRecord(entry.paths)) throw new Error(`catalog: ${id}.paths must be an object`);
     const chatPath = assertSafePath(entry.paths.chat, `${id}.paths.chat`);
@@ -216,10 +248,11 @@ export function parseCatalog(raw: unknown): Catalog {
     }
     let auth: AuthSpec;
     if (authKind === "header") {
+      if (local) throw new Error(`catalog: local provider ${id} cannot send auth headers over plain http`);
       const header = assertString(entry.auth.header, `${id}.auth.header`);
       if (!/^[A-Za-z0-9-]+$/.test(header)) throw new Error(`catalog: ${id}.auth.header invalid`);
       const prefix = assertString(entry.auth.prefix ?? "", `${id}.auth.prefix`, true);
-      if (/[\r\n"]/.test(prefix)) throw new Error(`catalog: ${id}.auth.prefix invalid`);
+      if (/[\r\n"\\]/.test(prefix)) throw new Error(`catalog: ${id}.auth.prefix invalid`);
       auth = Object.freeze({ kind: "header", header, prefix, extraHeaders: Object.freeze(extraHeaders) });
     } else {
       auth = Object.freeze({ kind: "none", extraHeaders: Object.freeze(extraHeaders) });
@@ -259,6 +292,9 @@ export function parseCatalog(raw: unknown): Catalog {
     }
     const extraBodyRaw = entry.requestOptions.extraBody ?? {};
     if (!isRecord(extraBodyRaw)) throw new Error(`catalog: ${id}.requestOptions.extraBody invalid`);
+    for (const key of Object.keys(extraBodyRaw)) {
+      if (RESERVED_BODY_KEYS.has(key)) throw new Error(`catalog: ${id}.requestOptions.extraBody forbids ${key}`);
+    }
     const requestOptions: RequestOptionsSpec = Object.freeze({
       tokenLimitField,
       storeFalse: entry.requestOptions.storeFalse,

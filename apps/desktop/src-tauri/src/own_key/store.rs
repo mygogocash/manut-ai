@@ -1,14 +1,16 @@
 //! Per-connection metadata store (`~/.manut/ai-connections.json`, item 394).
 //!
 //! A connection is the unit (`{id, provider, label, freeTier, addedAt, limit, tryout}`), never a provider. The file
-//! never holds a key (keys live strictly in the OS keychain under service `xyz.manut.desktop.ai`, account = connection
-//! id). Written atomically with mode 0600, refusing symlinks. Legacy `openai` and `anthropic` keychain items upgrade
-//! automatically on first load so nobody pastes an existing key again.
+//! never holds a key: keys live strictly in the OS keychain under service `xyz.manut.desktop.ai`, account = connection
+//! id, sealed with the provider id (`manut-key:v1:<provider>:<raw_key>`) so tampering with `ai-connections.json` cannot
+//! redirect a key to another company (S2). Legacy `openai` and `anthropic` raw keychain items stay valid only when the
+//! connection id equals that legacy provider id, and upgrade automatically on read using presence checks only.
 
 use super::catalog::Catalog;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -20,6 +22,8 @@ pub const STORE_FILE: &str = "ai-connections.json";
 pub const MAX_CONNECTIONS: usize = 64;
 /// Upper bound on the metadata file size in bytes.
 pub const MAX_STORE_BYTES: u64 = 256 * 1024;
+/// Prefix sealing each written keychain item to its exact provider id (S2).
+const KEY_SEAL_PREFIX: &str = "manut-key:v1:";
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -99,8 +103,8 @@ pub struct ConnectionView {
     pub kept: bool,
 }
 
-/// Keychain abstraction so tests exercise upgrade, save, remove and failure paths without touching the real macOS
-/// keychain or triggering a keychain password dialog.
+/// Keychain abstraction so tests exercise upgrade, save, remove, rollback and failure paths without touching the real
+/// macOS keychain or triggering a keychain password dialog.
 pub trait KeyStore {
     fn kept(&self, account: &str) -> Result<bool, String>;
     fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String>;
@@ -165,8 +169,42 @@ impl KeyStore for OsKeyStore {
     }
 }
 
-/// Validates a connection id: ASCII lowercase letters, digits, `-` and `_`, 1 to 64 bytes, starting with a letter or
-/// digit. Safe as a keychain account name and never collides with path traversal or `api_link`'s items.
+/// Seals `raw_key` to `provider` inside a `Zeroizing<String>` before writing to the keychain so a tampered
+/// `ai-connections.json` can never redirect a saved key to a different company (S2).
+pub fn seal_key(provider: &str, raw_key: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(KEY_SEAL_PREFIX.len() + provider.len() + 1 + raw_key.len()));
+    out.push_str(KEY_SEAL_PREFIX);
+    out.push_str(provider);
+    out.push(':');
+    out.push_str(raw_key);
+    out
+}
+
+/// Verifies a keychain item against the connection's `id` and `provider`, returning the unwrapped raw key in a
+/// `Zeroizing<String>`. Sealed items (`manut-key:v1:<provider>:<key>`) must match `conn.provider` exactly. Legacy raw
+/// items written before item 394 are accepted ONLY for `conn.id == conn.provider` when that id is `"openai"` or
+/// `"anthropic"`, so a legacy key can never be re-bound to another provider via `ai-connections.json`.
+pub fn unseal_key(conn_id: &str, expected_provider: &str, stored: Zeroizing<String>) -> Result<Zeroizing<String>, String> {
+    if let Some(rest) = stored.strip_prefix(KEY_SEAL_PREFIX) {
+        let Some((bound_provider, raw_key)) = rest.split_once(':') else {
+            return Err("refused".into());
+        };
+        if bound_provider != expected_provider || raw_key.is_empty() {
+            return Err("provider_mismatch".into());
+        }
+        let mut out = Zeroizing::new(String::with_capacity(raw_key.len()));
+        out.push_str(raw_key);
+        return Ok(out);
+    }
+    // Legacy unsealed keychain item: valid only for the two legacy provider accounts under their own provider.
+    if conn_id == expected_provider && matches!(conn_id, "openai" | "anthropic") {
+        return Ok(stored);
+    }
+    Err("provider_mismatch".into())
+}
+
+/// Validates a connection id: ASCII lowercase letter first, then lowercase letters, digits, `-` and `_`, 1 to 64 bytes.
+/// Safe as a keychain account name and never collides with path traversal or `api_link`'s items.
 pub fn valid_connection_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -207,7 +245,8 @@ pub fn format_utc_secs(secs: u64) -> String {
     format!("{yr:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
-/// Reads `~/.manut/ai-connections.json` if it exists, refusing symlinks, oversize files or unknown versions.
+/// Reads `~/.manut/ai-connections.json` if it exists, opening with `O_NOFOLLOW` on Unix to avoid symlink TOCTOU,
+/// bounding file size on the opened descriptor, and rejecting duplicate ids, unknown fields or unknown versions.
 pub fn read_store(home: &Path) -> Result<Option<ConnectionsFile>, String> {
     let dir = home.join(".manut");
     let path = store_path(home);
@@ -216,34 +255,52 @@ pub fn read_store(home: &Path) -> Result<Option<ConnectionsFile>, String> {
             return Err("store path refused".into());
         }
     }
-    let meta = match fs::symlink_metadata(&path) {
-        Ok(m) => m,
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let f = match opts.open(&path) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("store path refused".into()),
         Err(_) => return Err("store read failed".into()),
     };
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    let meta = f.metadata().map_err(|_| "store read failed".to_string())?;
+    if !meta.is_file() {
         return Err("store path refused".into());
     }
     if meta.len() > MAX_STORE_BYTES {
         return Err("store too large".into());
     }
-    let bytes = fs::read(&path).map_err(|_| "store read failed".to_string())?;
-    let file: ConnectionsFile = serde_json::from_slice(&bytes).map_err(|_| "store corrupt".to_string())?;
-    if file.version != STORE_VERSION || file.connections.len() > MAX_CONNECTIONS {
-        return Err("store invalid".into());
+    let mut bytes = Vec::new();
+    f.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "store read failed".to_string())?;
+    if (bytes.len() as u64) > MAX_STORE_BYTES {
+        return Err("store too large".into());
     }
+    let file: ConnectionsFile = serde_json::from_slice(&bytes).map_err(|_| "store_corrupt".to_string())?;
+    if file.version != STORE_VERSION {
+        return Err("store_version".into());
+    }
+    if file.connections.len() > MAX_CONNECTIONS {
+        return Err("store_invalid".into());
+    }
+    let mut seen = HashSet::with_capacity(file.connections.len());
     for conn in &file.connections {
-        if !valid_connection_id(&conn.id) {
-            return Err("store invalid".into());
+        if !valid_connection_id(&conn.id) || !seen.insert(conn.id.as_str()) {
+            return Err("store_invalid".into());
         }
     }
     Ok(Some(file))
 }
 
-/// Writes `~/.manut/ai-connections.json` atomically with mode 0600, refusing symlinks on the folder or target file.
+/// Writes `~/.manut/ai-connections.json` atomically with mode 0600, refusing symlinks on the folder or target file,
+/// tightening directory permissions and syncing both the temp file and its parent folder.
 pub fn write_store(home: &Path, file: &ConnectionsFile) -> Result<(), String> {
     if file.version != STORE_VERSION || file.connections.len() > MAX_CONNECTIONS {
-        return Err("store invalid".into());
+        return Err("store_invalid".into());
     }
     let dir = home.join(".manut");
     ensure_private_dir(&dir)?;
@@ -278,6 +335,10 @@ pub fn write_store(home: &Path, file: &ConnectionsFile) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         return Err("store write failed".into());
     }
+    // Sync the parent directory so the atomic rename survives a sudden power loss.
+    if let Ok(d) = File::open(&dir) {
+        let _ = d.sync_all();
+    }
     Ok(())
 }
 
@@ -286,6 +347,14 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_dir() {
                 return Err("store path refused".into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+                }
             }
             Ok(())
         }
@@ -303,36 +372,39 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Loads connections, upgrading legacy `openai` and `anthropic` keychain items into `ai-connections.json` on first
-/// run so an existing person never has to paste their keys again. Opening a chat never reads password data: upgrade
-/// uses `kept` (presence check) only.
+/// Loads connections and discovers any legacy `openai`/`anthropic` keychain items not yet recorded in
+/// `ai-connections.json` (using presence checks only, never decrypting passwords).
 pub fn load_or_upgrade(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<ConnectionsFile, String> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
     load_or_upgrade_locked(home, catalog, keys)
 }
 
 fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<ConnectionsFile, String> {
-    if let Some(existing) = read_store(home)? {
-        return Ok(existing);
-    }
-    let mut connections = Vec::new();
+    let existing = read_store(home)?;
+    let mut file = existing.unwrap_or_else(|| ConnectionsFile { version: STORE_VERSION, connections: Vec::new() });
+    let mut added = false;
     let now = now_iso_utc();
     for legacy_id in ["openai", "anthropic"] {
+        if file.connections.iter().any(|c| c.id == legacy_id) {
+            continue;
+        }
         let Some(spec) = catalog.provider(legacy_id) else { continue };
         if keys.kept(legacy_id)? {
-            connections.push(ConnectionRecord {
-                id: legacy_id.to_owned(),
-                provider: spec.id.clone(),
-                label: spec.name.clone(),
-                free_tier: false,
-                added_at: now.clone(),
-                limit: LimitConfig::default(),
-                tryout: None,
-            });
+            if file.connections.len() < MAX_CONNECTIONS {
+                file.connections.push(ConnectionRecord {
+                    id: legacy_id.to_owned(),
+                    provider: spec.id.clone(),
+                    label: spec.name.clone(),
+                    free_tier: false,
+                    added_at: now.clone(),
+                    limit: LimitConfig::default(),
+                    tryout: None,
+                });
+                added = true;
+            }
         }
     }
-    let file = ConnectionsFile { version: STORE_VERSION, connections };
-    if !file.connections.is_empty() {
+    if added {
         write_store(home, &file)?;
     }
     Ok(file)
@@ -361,83 +433,154 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
     Ok(out)
 }
 
-/// Inserts or updates a connection record and writes its key to the keychain under account = `record.id`.
-/// If saving the metadata file fails after writing the keychain item, the new keychain item is removed so no orphan
-/// secret stays behind.
+/// Inserts or updates a connection record and writes its provider-sealed key to the keychain under account = `id`.
+/// When updating an existing connection without explicit overrides, preserves its existing `label`, `free_tier`,
+/// `limit`, `tryout` and `added_at` so replacing a key never wipes custom limits or settings.
+/// If writing `ai-connections.json` fails after writing the keychain item, rolls back the keychain item to its exact
+/// prior state (restoring the previous sealed key for existing connections, or clearing for new connections).
+#[allow(clippy::too_many_arguments)]
 pub fn upsert_connection(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
-    record: ConnectionRecord,
+    id: &str,
+    provider_id: &str,
+    label: Option<&str>,
+    free_tier: Option<bool>,
+    limit: Option<LimitConfig>,
     key: Option<&str>,
 ) -> Result<(), String> {
-    let spec = catalog.provider(&record.provider).ok_or_else(|| "provider".to_string())?;
-    if !valid_connection_id(&record.id) {
+    let spec = catalog.provider(provider_id).ok_or_else(|| "refused".to_string())?;
+    if !valid_connection_id(id) {
         return Err("connection".into());
     }
     if spec.auth.kind != "none" {
         let k = key.ok_or_else(|| "refused".to_string())?;
-        catalog.checked_key(&record.provider, k).map_err(|_| "refused".to_string())?;
+        catalog.checked_key(provider_id, k).map_err(|_| "refused".to_string())?;
     }
 
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
     let mut file = load_or_upgrade_locked(home, catalog, keys)?;
-    let existed_idx = file.connections.iter().position(|c| c.id == record.id);
+    let existed_idx = file.connections.iter().position(|c| c.id == id);
     if existed_idx.is_none() && file.connections.len() >= MAX_CONNECTIONS {
         return Err("too many connections".into());
     }
+    // Never allow silently re-binding an existing connection id to a different provider without removing it first.
+    if let Some(idx) = existed_idx {
+        if file.connections[idx].provider != spec.id {
+            return Err("provider_mismatch".into());
+        }
+    }
+
+    let prev_secret: Option<Zeroizing<String>> = if spec.auth.kind != "none" && existed_idx.is_some() {
+        keys.read(id)?
+    } else {
+        None
+    };
 
     if spec.auth.kind != "none" {
         if let Some(k) = key {
-            keys.write(&record.id, k)?;
+            let sealed = seal_key(&spec.id, k);
+            keys.write(id, &sealed)?;
         }
     }
 
-    let id_for_rollback = record.id.clone();
     match existed_idx {
         Some(idx) => {
-            let prev_added = file.connections[idx].added_at.clone();
-            let mut updated = record;
-            updated.added_at = prev_added;
-            file.connections[idx] = updated;
+            let cur = &mut file.connections[idx];
+            if let Some(l) = label.filter(|s| !s.trim().is_empty()) {
+                cur.label = l.to_owned();
+            }
+            if let Some(ft) = free_tier {
+                cur.free_tier = ft;
+            }
+            if let Some(lim) = limit {
+                cur.limit = lim;
+            }
         }
-        None => file.connections.push(record),
+        None => file.connections.push(ConnectionRecord {
+            id: id.to_owned(),
+            provider: spec.id.clone(),
+            label: label.filter(|s| !s.trim().is_empty()).unwrap_or(&spec.name).to_owned(),
+            free_tier: free_tier.unwrap_or(false),
+            added_at: now_iso_utc(),
+            limit: limit.unwrap_or_default(),
+            tryout: None,
+        }),
     }
 
     if let Err(e) = write_store(home, &file) {
-        if existed_idx.is_none() && spec.auth.kind != "none" {
-            let _ = keys.clear(&id_for_rollback);
+        if spec.auth.kind != "none" {
+            match prev_secret {
+                Some(prev) => {
+                    let _ = keys.write(id, &prev);
+                }
+                None => {
+                    let _ = keys.clear(id);
+                }
+            }
         }
         return Err(e);
     }
     Ok(())
 }
 
-/// Removes connection `id` from `ai-connections.json` and clears its keychain item.
-pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id: &str) -> Result<(), String> {
-    if !valid_connection_id(id) {
+/// Removes connection `id` (or all connections for provider `id` when no exact connection id matches) from both
+/// `ai-connections.json` and the keychain.
+pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<(), String> {
+    if !valid_connection_id(id_or_provider) {
         return Err("connection".into());
     }
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
     let mut file = load_or_upgrade_locked(home, catalog, keys)?;
-    let had_record = file.connections.iter().any(|c| c.id == id);
-    if !had_record && catalog.provider(id).is_none() {
+    let exact = file.connections.iter().any(|c| c.id == id_or_provider);
+    if exact {
+        keys.clear(id_or_provider)?;
+        file.connections.retain(|c| c.id != id_or_provider);
+        write_store(home, &file)?;
+        return Ok(());
+    }
+    let matching_ids: Vec<String> = file
+        .connections
+        .iter()
+        .filter(|c| c.provider == id_or_provider)
+        .map(|c| c.id.clone())
+        .collect();
+    if !matching_ids.is_empty() {
+        for cid in &matching_ids {
+            keys.clear(cid)?;
+        }
+        file.connections.retain(|c| c.provider != id_or_provider);
+        write_store(home, &file)?;
+        return Ok(());
+    }
+    if catalog.provider(id_or_provider).is_none() {
         return Err("provider".into());
     }
-    keys.clear(id)?;
-    if had_record {
-        file.connections.retain(|c| c.id != id);
-        write_store(home, &file)?;
-    }
+    keys.clear(id_or_provider)?;
     Ok(())
 }
 
-/// Finds a connection by id, or falls back to an existing connection for that provider id (matching legacy `openai`
-/// and `anthropic` callers).
-pub fn find_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<Option<ConnectionRecord>, String> {
+/// Finds a connection by exact id, or falls back to the first connection for that provider whose key is actually kept
+/// in the keychain (so `status` and `chat`/`test` always agree).
+pub fn find_connection(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+) -> Result<Option<ConnectionRecord>, String> {
     let file = load_or_upgrade(home, catalog, keys)?;
     if let Some(exact) = file.connections.iter().find(|c| c.id == id_or_provider) {
         return Ok(Some(exact.clone()));
     }
-    Ok(file.connections.iter().find(|c| c.provider == id_or_provider).cloned())
+    for conn in file.connections.iter().filter(|c| c.provider == id_or_provider) {
+        let has = match catalog.provider(&conn.provider) {
+            Some(p) if p.auth.kind == "none" => true,
+            _ => keys.kept(&conn.id)?,
+        };
+        if has {
+            return Ok(Some(conn.clone()));
+        }
+    }
+    Ok(None)
 }
