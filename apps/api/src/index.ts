@@ -34,6 +34,7 @@ import { hooksResealRoute } from "./hooks-reseal";
 import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, BUDDY_HOSTED_ROUTINE_PATH, BUDDY_HOSTED_STREAM_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
 import { chatRoute, isChatPath } from "./chat";
 import { chatJobsRoute } from "./chat-jobs";
+import { chatSuggestionsRoute } from "./chat-suggestions";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
 import { ACCOUNT_DELETION_PATH, accountRoute } from "./account-deletion";
@@ -1054,6 +1055,9 @@ export default {
     // on when the person's app closes before the answer (`waitUntil`), and the job itself runs in its own object (job-run-object.ts).
     const asked = await chatJobsRoute(request, url, env, () => featureFlags(env), { waitUntil: (work) => ctx.waitUntil(work) });
     if (asked) return asked;
+    // Manut's proactive job suggestions (chat-suggestions.ts, item 383e): owner-only, behind chatJobs, zero model calls on GET.
+    const suggested = await chatSuggestionsRoute(request, url, env, () => featureFlags(env), { waitUntil: (work) => ctx.waitUntil(work) });
+    if (suggested) return suggested;
     // Buddy's chat with the owner (chat.ts): one model call per message through the gateway, under the shop's cap, from
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
     const chat = await chatRoute(request, url, env, () => featureFlags(env));

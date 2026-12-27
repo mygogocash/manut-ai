@@ -17,6 +17,7 @@ import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { askerOn, pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
 import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
+import { suggestionTenantRoute, wipeSuggestionsTenant } from "./suggestion-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
@@ -302,6 +303,10 @@ export class TenantObject extends DurableObject {
     // The workspace's answer style (item 237x, Settings › How Manut answers): tone, length and bounded instructions.
     if (url.pathname === "/answer-style") {
       return answerStyleTenantRoute(this.ctx.storage, request, url);
+    }
+    // Manut's proactive job suggestions: dismissed and started keys per workspace (item 383e).
+    if (url.pathname === "/suggestions" || url.pathname.startsWith("/suggestions/")) {
+      return suggestionTenantRoute(this.ctx.storage, request, url);
     }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange, a request
     // given to the team among them (item 383c1), and a removed thread ping the live feed (item 342a), so a phone shows Manut's
@@ -641,10 +646,11 @@ export class TenantObject extends DurableObject {
     await wipeSummaryTenant(this.ctx.storage, body.tenant);
     const wipedTenant = body.tenant;
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
-    // Persist the tombstone and delete the answer style atomically so no concurrent style PUT can commit after wipe.
+    // Persist the tombstone and delete the answer style and suggestion records atomically so no concurrent write can commit after wipe.
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.kv.put(`tomb:${wipedTenant}`, tombstone);
       wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
+      wipeSuggestionsTenant(this.ctx.storage, wipedTenant);
     });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.

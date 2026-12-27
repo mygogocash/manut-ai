@@ -780,6 +780,20 @@ export class BuddyChat {
     }
   }
 
+  /** Registers a new chat created by an accepted Manut suggestion (`POST /v1/chat/suggestions/accept`, item 383e) so
+   *  `thread.open` can open it immediately and Recents lists it while viewing `shop`. Returns its thread id, or null. */
+  acceptThread(shop: string, threadJson: unknown): string | null {
+    const view = decodeChatThread(threadJson);
+    if (!view || this.gone.has(view.id)) return null;
+    const isNew = !this.byApi.has(view.id);
+    const conv = this.remember(shop, view);
+    conv.titleGenerated = true;
+    if (isNew && this.link.viewing() === shop) {
+      this.toldOf(conv, { bot: TEAM, session: conv.id });
+    }
+    return conv.id;
+  }
+
   // ---- inside ------------------------------------------------------------------------------------------------------
 
   /** Where a message with `session` goes: no session is Buddy's main chat, and any other must be a conversation this run knows. */
