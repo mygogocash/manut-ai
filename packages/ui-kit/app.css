@@ -31,6 +31,10 @@ sc-for,sc-if{display:contents}
 --aui-blue:#4DA3FF;--aui-green:#22B455;--aui-amber:#E0B43A;--aui-red:#E5484D;
 --aui-shadow-card:0 1px 2px rgba(17,17,16,.05),0 10px 28px -14px rgba(17,17,16,.16);
 --aui-ease:cubic-bezier(.22,1.25,.36,1);
+--ease-plain:cubic-bezier(.22,1,.36,1);
+--spring-press:cubic-bezier(0.22, 1.25, 0.36, 1);
+--spring-glide:cubic-bezier(0.22, 1, 0.36, 1);
+--spring-move:cubic-bezier(0.22, 1, 0.36, 1);
 --face-ink:#1F2022;
 --mark-ground:#E3E1DB;--mark-figure:#1F2022;
 --face-mali-ground:#F6D5CB;--face-mali-figure:#3A1D15;--face-mali-wear:#CE5639;
@@ -58,6 +62,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 /* Optional pure-black OLED surface in dark mode (Gate G1) and opaque fallback when the OS asks for reduced transparency. */
 .r[data-t="dark"][data-oled="true"]{--main:var(--surface-oled);--side:var(--surface-oled)}
 @media (prefers-reduced-transparency: reduce){.r,.r[data-t="dark"]{--glass-bg:var(--aui-overlay);--glass-border:var(--aui-border)}}
+@supports (transition-timing-function: linear(0, 1)){.r{--spring-press:linear(0, 0.008 1.3%, 0.039 2.9%, 0.076 4.2%, 0.139 5.8%, 0.278 8.8%, 0.593 14.6%, 0.721 17.1%, 0.836 19.6%, 0.92 21.7%, 1.003 24.2%, 1.058 26.3%, 1.107 28.7%, 1.139 31.3%, 1.159 35%, 1.153 39.2%, 1.126 43.3%, 1.016 56.7%, 0.992 61.3%, 0.976 66.3%, 0.972 75%, 1);--spring-glide:linear(0, 0.005 1.7%, 0.025 3.8%, 0.056 5.8%, 0.096 7.9%, 0.191 12.1%, 0.495 24.2%, 0.579 27.9%, 0.654 31.7%, 0.713 35%, 0.77 38.8%, 0.855 45.8%, 0.896 50.4%, 0.929 55.4%, 0.954 60.4%, 0.973 66.3%, 0.995 79.6%, 1);--spring-move:linear(0, 0.004 1.3%, 0.019 2.9%, 0.044 4.6%, 0.085 6.7%, 0.164 10%, 0.455 21.3%, 0.54 25%, 0.616 28.7%, 0.676 32.1%, 0.733 35.8%, 0.823 43.3%, 0.867 48.3%, 0.901 53.3%, 0.93 58.8%, 0.953 65%, 0.984 79.6%, 1)}}
 
 /* shell */
 .app{min-height:100vh;display:flex;flex-wrap:wrap}
@@ -92,9 +97,9 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .tab[aria-selected="true"]{border-color:var(--ink);color:var(--ink);font-weight:500}
 
 /* controls */
-.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 12px;border-radius:var(--rad);border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;transition:background .15s,transform .2s var(--aui-ease)}
-@media (hover: hover){.btn:hover{background:var(--hov)}}
-.btn:active{transform:scale(.97)}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 12px;border-radius:var(--rad);border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;transition:background .12s var(--ease-plain),transform .42s var(--spring-press)}
+@media (hover: hover){.btn:hover{background:var(--hov);transition:background .15s var(--ease-plain),transform .42s var(--spring-press)}}
+.btn:active{transform:scale(.97);transition:transform .08s var(--ease-plain)}
 .btn.dark{border-color:var(--pri);background:var(--pri);color:var(--onpri)}
 @media (hover: hover){.btn.dark:hover{background:var(--pri);color:var(--onpri);opacity:.88}}
 .btn.ghost{border-color:transparent;background:transparent;color:var(--mut)}
@@ -137,8 +142,8 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .modes{display:inline-flex;gap:2px;padding:2px;border-radius:var(--rad-pill);border:1px solid var(--line);background:var(--soft)}
 .mode{position:relative;min-height:28px;padding:0 12px;border-radius:var(--rad-pill);font-size:13px;font-weight:500;color:var(--mut);transition:background .15s}
 .mode[aria-pressed="true"]{background:var(--bg);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-.send{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:var(--rad-pill);background:var(--pri);color:var(--onpri);transition:transform .2s var(--aui-ease)}
-.send:active{transform:scale(.94)}
+.send{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:var(--rad-pill);background:var(--pri);color:var(--onpri);transition:transform .42s var(--spring-press)}
+.send:active{transform:scale(.94);transition:transform .08s var(--ease-plain)}
 .follow{position:sticky;bottom:16px;margin-top:auto;margin-bottom:16px;width:calc(100% - 40px)}
 .wide{width:100%;max-width:696px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -483,7 +488,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 
 :focus-visible{outline:2px solid var(--aui-focus);outline-offset:2px}
 @media (max-width:920px){.toast{position:static;width:auto;margin:0 16px 16px}.side2{border-left:0;border-top:1px solid var(--line)}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.shim{color:var(--mut);background:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.shim{color:var(--mut);background:none}.r{--spring-press:linear;--spring-glide:linear;--spring-move:linear}}
 
 /* ---------- more controls (KitMore) ---------- */
 /* Accordion, drawer, date picker, slider, number stepper, radio, data table, menu extras,
