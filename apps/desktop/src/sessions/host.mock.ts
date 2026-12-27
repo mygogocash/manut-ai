@@ -28,7 +28,8 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress, type GithubR
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
-import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import { CATALOG, findProvider, providerIds, validateKeyFormat, type Catalog } from "@manut/model-catalog";
+import type { ConnectionView, KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 import { CORE_AGENTS, CORE_HELD_KEY, MOCK_PLAIN_CHAT_BASE, MockCore, readHeld } from "./mockCore";
@@ -433,6 +434,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutAcpEnvFail?: string;
   /** The browser tests can keep the shell locked across multiple retries. */
   __manutOwnKeyLocked?: boolean;
+  /** Optional override model catalogue for testing a provider added without code changes (item 394). */
+  __manutModelCatalog?: Catalog;
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -1409,11 +1412,15 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     return path;
   }
 
-  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // ---- Buddy through the person's own key: a stand-in provider driven by @manut/model-catalog ---------------------
   // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
   // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
   private ownKeys = new Map<Provider, string>();
+  private ownKeyAddedAt = new Map<Provider, string>();
   private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private modelCatalog(): Catalog {
+    return this.g.__manutModelCatalog ?? CATALOG;
+  }
   private ownKeyFailure(provider: Provider): KeyTest {
     const key = this.ownKeys.get(provider);
     if (!key) return "none";
@@ -1423,16 +1430,38 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async ownKeyStatus() {
     if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
-    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+    const cat = this.modelCatalog();
+    return Object.fromEntries(providerIds(cat).map((id) => [id, this.ownKeys.has(id)]));
+  }
+  async ownKeyConnections(): Promise<ConnectionView[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const out: ConnectionView[] = [];
+    for (const id of this.ownKeys.keys()) {
+      const spec = findProvider(id, cat);
+      if (!spec) continue;
+      out.push({
+        id,
+        provider: spec.id,
+        label: spec.name,
+        freeTier: false,
+        addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
+        limit: { mode: "follow_key" },
+        tryout: null,
+        kept: true,
+      });
+    }
+    return out;
   }
   async ownKeySave(provider: Provider, key: string) {
-    // as own_key.rs's `checked_key`
-    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
-    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    const cat = this.modelCatalog();
+    if (!validateKeyFormat(provider, key, cat)) throw new Error("refused");
     this.ownKeys.set(provider, key);
+    if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
   }
   async ownKeyClear(provider: Provider) {
     this.ownKeys.delete(provider);
+    this.ownKeyAddedAt.delete(provider);
   }
   async ownKeyTest(provider: Provider) {
     return this.ownKeyFailure(provider);
@@ -1443,7 +1472,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (found === "none") throw new Error("none");
     const id = ++this.next;
     const asked = lines[lines.length - 1]?.text ?? "";
-    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const label = findProvider(provider, this.modelCatalog())?.name ?? provider;
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${label} key. `, `You said: ${asked}`] : [];
     const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
     timers.push(setTimeout(() => {
       this.ownKeyRuns.delete(id);

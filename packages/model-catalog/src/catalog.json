@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "checkedAt": "2026-12-27",
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "wire": "openai_chat",
+      "host": "api.openai.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1/chat/completions",
+        "models": "/v1/models"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-proj-", "certain": true },
+        { "prefix": "sk-svcacct-", "certain": true },
+        { "prefix": "sk-", "certain": false }
+      ],
+      "refusedPrefixes": ["sk-admin-"],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-",
+      "keyPage": "https://platform.openai.com/api-keys",
+      "limitPage": "https://platform.openai.com/settings/organization/limits",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "openai_api_default",
+        "sourceUrl": "https://openai.com/enterprise-privacy/",
+        "checkedAt": "2026-12-27",
+        "summary": "OpenAI API requests do not train OpenAI models by default, and Manut sends store: false on every request."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_completion_tokens",
+        "storeFalse": true,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://platform.openai.com/docs/guides/error-codes",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": [
+          "insufficient_quota",
+          "api_key_spend_limit_exceeded",
+          "project_spend_limit_exceeded",
+          "organization_spend_limit_exceeded",
+          "credit_balance_exhausted",
+          "organization_usage_limit_exceeded"
+        ],
+        "declinedMatches": [
+          "misalignment_policy_violation",
+          "content_policy_violation",
+          "invalid_prompt"
+        ],
+        "temporary402Matches": []
+      },
+      "defaultModel": "gpt-6.1-terra",
+      "models": [
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "level": "save_money",
+          "inputMicrosUsd": 100000,
+          "outputMicrosUsd": 500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "level": "recommended",
+          "inputMicrosUsd": 1000000,
+          "outputMicrosUsd": 5000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "reasoning": {
+            "kind": "openai_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "level": "strongest",
+          "inputMicrosUsd": 2000000,
+          "outputMicrosUsd": 10000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "reasoning": {
+            "kind": "openai_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "wire": "anthropic_messages",
+      "host": "api.anthropic.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1/messages",
+        "models": "/v1/models"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "x-api-key",
+        "prefix": "",
+        "extraHeaders": {
+          "anthropic-version": "2026-10-21"
+        }
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-ant-", "certain": true }
+      ],
+      "refusedPrefixes": ["sk-ant-admin"],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-ant-",
+      "keyPage": "https://console.anthropic.com/settings/keys",
+      "limitPage": "https://platform.claude.com/settings/limits",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "anthropic_api_default",
+        "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/privacy",
+        "checkedAt": "2026-12-27",
+        "summary": "Anthropic commercial API requests do not train Claude models by default."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://docs.anthropic.com/en/api/errors",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": ["credit balance"],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "claude-sonnet-5-6",
+      "models": [
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "level": "save_money",
+          "inputMicrosUsd": 100000,
+          "outputMicrosUsd": 500000,
+          "longPrompt": {
+            "overInputTokens": 100000,
+            "inputMicrosUsd": 500000,
+            "outputMicrosUsd": 2500000
+          },
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "name": "Claude Sonnet 5.6",
+          "level": "recommended",
+          "inputMicrosUsd": 2000000,
+          "outputMicrosUsd": 10000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "anthropic_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "claude-opus-5-6",
+          "name": "Claude Opus 5.6",
+          "level": "strongest",
+          "inputMicrosUsd": 4000000,
+          "outputMicrosUsd": 20000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "anthropic_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    }
+  ]
+}

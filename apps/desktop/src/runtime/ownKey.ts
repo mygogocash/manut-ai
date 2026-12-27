@@ -1,52 +1,107 @@
-// Where Buddy gets its AI (item 304, docs/buddy-ai.md). Four roads, picked in Settings › Buddy's AI:
+// Where Buddy gets its AI (items 304, 388, 394; docs/buddy-ai.md). Four roads, picked in Settings › Manut's AI:
 //
 // - sample: a local Practice reply, only by explicit choice. It uses no key or agent.
 // - hosted: Manut AI's own free allowance, through apps/api (hosted.ts, item 304b). Off until the owner sets its size and
 //   prices, so it shows as "coming soon" unless the backend says it is on (`GET /v1/buddy/hosted`), and is taken only where
 //   the runtime hands `ChoosingBuddy` a hosted Buddy (Practice has no backend, so it hands none).
-// - own: the person's own OpenAI or Anthropic key, kept in the keychain by the shell (src-tauri/src/own_key.rs) and sent
-//   only to that provider, from the shell. The page never holds the key after it is pasted: it hands it to the shell once
-//   and learns only whether one is kept.
+// - own: the person's own AI key, kept in the keychain by the shell (src-tauri/src/own_key/) under its connection id and
+//   sent only to that provider's compiled-in host, from the shell. All provider metadata (names, hosts, key prefixes,
+//   links and models) comes from `@manut/model-catalog` so adding a provider requires zero branches here.
 // - agent: the coding agent on this computer (Claude Code), as before (mock/buddy.ts), for developers.
 //
 // With no choice made ("auto"), Buddy takes the first that can answer: hosted when it is on, then a kept key, then the
 // coding agent. A computer with no keychain can still use its agent. An unreadable status or a failed key send
 // stops the attempt without trying another provider. Status checks ask only whether items exist.
 //
-// On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
-// here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+// On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says
+// acts, and nothing here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+import {
+  CATALOG,
+  defaultModelOf,
+  findProvider,
+  providerIds,
+  type Catalog,
+} from "@manut/model-catalog";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
 
-/** The providers a person may bring a key for (`PROVIDERS` in own_key.rs). */
-export const PROVIDERS = ["openai", "anthropic"] as const;
-export type Provider = (typeof PROVIDERS)[number];
+/** Provider id from the compiled-in catalogue (`packages/model-catalog/src/catalog.json`). */
+export type Provider = string;
 
-/** Each provider's name, which stays the same in every language. */
-export const PROVIDER_NAME: Record<Provider, string> = { openai: "OpenAI", anthropic: "Anthropic" };
+/** The providers in the compiled-in catalogue, in catalogue order. */
+export const PROVIDERS: readonly Provider[] = providerIds(CATALOG);
 
-/** The model each provider answers with (`model_of` in own_key.rs, which is what decides it). */
-const PROVIDER_MODEL: Record<Provider, string> = { openai: "gpt-6.1-terra", anthropic: "claude-sonnet-5-6" };
+/** Each provider's display name from the compiled-in catalogue. */
+export const PROVIDER_NAME: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(CATALOG.providers.map((p) => [p.id, p.name])),
+);
 
-/** Where to make a key, for the Settings row's link. */
-export const KEY_PAGE: Record<Provider, string> = {
-  openai: "https://platform.openai.com/api-keys",
-  anthropic: "https://console.anthropic.com/settings/keys",
-};
+/** Where to make a key for each provider in the compiled-in catalogue. */
+export const KEY_PAGE: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(CATALOG.providers.map((p) => [p.id, p.keyPage])),
+);
+
+/** Looks up a provider's display name in `catalog`, falling back to its id if absent. */
+export function providerName(provider: Provider, catalog: Catalog = CATALOG): string {
+  return findProvider(provider, catalog)?.name ?? provider;
+}
+
+/** Looks up a provider's default model id in `catalog`. */
+export function providerModel(provider: Provider, catalog: Catalog = CATALOG): string {
+  const spec = findProvider(provider, catalog);
+  return (spec ? defaultModelOf(spec)?.id : undefined) ?? "";
+}
+
+/** Looks up a provider's key-creation URL in `catalog`. */
+export function keyPageOf(provider: Provider, catalog: Catalog = CATALOG): string {
+  return findProvider(provider, catalog)?.keyPage ?? "";
+}
+
+/** Looks up a provider's key-prefix hint in `catalog`. */
+export function keyHintPrefixOf(provider: Provider, catalog: Catalog = CATALOG): string {
+  return findProvider(provider, catalog)?.keyHintPrefix ?? "";
+}
+
+/** Per-connection limit settings stored in `~/.manut/ai-connections.json`. */
+export interface ConnectionLimit {
+  mode: "follow_key" | "custom" | "unlimited";
+  dailySatang?: number;
+  monthlySatang?: number;
+  dailyMessages?: number;
+}
+
+/** Per-connection try-out summary stored in `~/.manut/ai-connections.json`. */
+export interface ConnectionTryout {
+  status: string;
+  checkedAt: string;
+}
+
+/** Connection metadata returned by the shell (`own_key_connections`). Never contains a key. */
+export interface ConnectionView {
+  id: string;
+  provider: Provider;
+  label: string;
+  freeTier: boolean;
+  addedAt: string;
+  limit: ConnectionLimit;
+  tryout: ConnectionTryout | null;
+  kept: boolean;
+}
 
 /** Why a key could not answer, or why an answer ended early, as the shell words it (`Failure::word`). */
 export type KeyFailure = "bad_key" | "no_credit" | "busy" | "model" | "offline" | "declined" | "cut" | "failed";
 /** What a test of a kept key found. */
 export type KeyTest = "ok" | "none" | KeyFailure;
 
-/** One event of an answer through a key (`Out::wire` in own_key.rs). */
+/** One event of an answer through a key (`Out::wire` in own_key). */
 export type KeyEvent = { event: "delta"; text: string } | { event: "done" } | { event: "error"; kind: KeyFailure };
 
 /** What the shell does for the key's road. None of it returns a key. */
 export interface OwnKeyHost {
   ownKeyStatus(): Promise<Record<Provider, boolean>>;
+  ownKeyConnections?(): Promise<ConnectionView[]>;
   /** Keeps `key` in the keychain; refused (`refused`) when it is not a key of that provider's shape. */
   ownKeySave(provider: Provider, key: string): Promise<void>;
   ownKeyClear(provider: Provider): Promise<void>;
@@ -60,10 +115,19 @@ export type Runtime = "auto" | "hosted" | "own" | "agent" | "sample";
 export interface AiChoice {
   runtime: Runtime;
   provider: Provider;
+  /** Connection id when distinct from the provider id (defaults to `provider` for upgraded legacy records). */
+  connectionId?: string;
 }
-const DEFAULT_CHOICE: AiChoice = { runtime: "auto", provider: "openai" };
 
-/** Where the choice is kept: this page's own storage. It holds no key, only which road and which provider. */
+function defaultProvider(catalog: Catalog = CATALOG): Provider {
+  return catalog.providers[0]?.id ?? "openai";
+}
+
+function defaultChoice(catalog: Catalog = CATALOG): AiChoice {
+  return { runtime: "auto", provider: defaultProvider(catalog) };
+}
+
+/** Where the choice is kept: this page's own storage. It holds no key, only which road and which provider/connection. */
 const CHOICE_KEY = "manut.buddy.ai";
 const RUNTIMES: readonly string[] = ["auto", "hosted", "own", "agent", "sample"];
 
@@ -75,28 +139,35 @@ export function classifyKeyStatusError(e: unknown): KeyStatusError {
   return code === "keychain" ? "locked" : code === "unavailable" ? "unavailable" : "unknown";
 }
 
-export function validKeyStatus(value: unknown): value is Record<Provider, boolean> {
-  return !!value && typeof value === "object" && PROVIDERS.every((p) => typeof (value as Record<Provider, unknown>)[p] === "boolean");
+export function validKeyStatus(value: unknown, catalog: Catalog = CATALOG): value is Record<Provider, boolean> {
+  return !!value && typeof value === "object" && providerIds(catalog).every((p) => typeof (value as Record<string, unknown>)[p] === "boolean");
 }
 
 export type ChoiceStore = Pick<Storage, "getItem" | "setItem">;
 
-/** The choice kept in `raw`, each field read on its own; anything that is not one is the default. */
-export function parseChoice(raw: string | null): AiChoice {
+/** The choice kept in `raw`, each field read on its own; anything that is not one is the default.
+ *  Legacy `{ runtime, provider }` entries upgrade cleanly because connection ids match legacy provider ids. */
+export function parseChoice(raw: string | null, catalog: Catalog = CATALOG): AiChoice {
+  const fallback = defaultChoice(catalog);
   try {
     const v = JSON.parse(raw ?? "null") as Record<string, unknown> | null;
-    if (!v || typeof v !== "object") return { ...DEFAULT_CHOICE };
-    const runtime = typeof v.runtime === "string" && RUNTIMES.includes(v.runtime) ? (v.runtime as Runtime) : DEFAULT_CHOICE.runtime;
-    const provider = (PROVIDERS as readonly unknown[]).includes(v.provider) ? (v.provider as Provider) : DEFAULT_CHOICE.provider;
-    return { runtime, provider };
+    if (!v || typeof v !== "object") return { ...fallback };
+    const runtime = typeof v.runtime === "string" && RUNTIMES.includes(v.runtime) ? (v.runtime as Runtime) : fallback.runtime;
+    const ids = providerIds(catalog);
+    const provider = typeof v.provider === "string" && ids.includes(v.provider) ? v.provider : fallback.provider;
+    const connectionId =
+      typeof v.connectionId === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(v.connectionId) && v.connectionId !== provider
+        ? v.connectionId
+        : undefined;
+    return connectionId ? { runtime, provider, connectionId } : { runtime, provider };
   } catch {
-    return { ...DEFAULT_CHOICE };
+    return { ...fallback };
   }
 }
 
 /** The plain words for a key that could not answer or be tested. */
-export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "unavailable", provider: Provider): string {
-  const name = PROVIDER_NAME[provider];
+export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "unavailable", provider: Provider, catalog: Catalog = CATALOG): string {
+  const name = providerName(provider, catalog);
   switch (kind) {
     case "bad_key":
     case "refused":
@@ -106,7 +177,7 @@ export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "
     case "busy":
       return t("bai.err.busy", { provider: name });
     case "model":
-      return t("bai.err.model", { provider: name, model: PROVIDER_MODEL[provider] });
+      return t("bai.err.model", { provider: name, model: providerModel(provider, catalog) });
     case "offline":
       return t("bai.err.offline", { provider: name });
     case "declined":
@@ -134,7 +205,7 @@ function jsonBytes(text: string): number {
 }
 
 /** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
- *  person, as both providers want. */
+ *  person, as providers expect. */
 export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
   const kept: BuddyLine[] = [];
   let size = jsonBytes(text);
@@ -187,7 +258,8 @@ export class KeyBuddy implements BuddyMind {
 
   constructor(
     private readonly host: () => OwnKeyHost,
-    provider: Provider = "openai",
+    provider: Provider = defaultProvider(CATALOG),
+    private readonly catalog: Catalog = CATALOG,
   ) {
     this.provider = provider;
   }
@@ -201,7 +273,7 @@ export class KeyBuddy implements BuddyMind {
   }
 
   who(): BuddyWho {
-    return { model: t("bai.who", { provider: PROVIDER_NAME[this.provider] }), provider: this.provider };
+    return { model: t("bai.who", { provider: providerName(this.provider, this.catalog) }), provider: this.provider };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);
@@ -233,7 +305,7 @@ export class KeyBuddy implements BuddyMind {
           } else if (ev.event === "done") {
             finish((o) => {
               if (said.trim()) o.say(said);
-              else o.say(failureSaid("failed", provider));
+              else o.say(failureSaid("failed", provider, this.catalog));
               o.end(said.trim() ? "done" : "error");
             });
           } else if (ev.kind === "declined") {
@@ -241,21 +313,21 @@ export class KeyBuddy implements BuddyMind {
               // Replace any partial streamed text with the plain notice, omit the refused turn from later model
               // context so subsequent messages are not repeatedly refused, and end as done so the thread does not
               // append a red "No answer came." line or a Retry button that resends the refused prompt.
-              o.say(failureSaid("declined", provider), { omitFromHistory: true });
+              o.say(failureSaid("declined", provider, this.catalog), { omitFromHistory: true });
               o.end("done");
             });
           } else if (ev.kind === "cut") {
             finish((o) => {
               // Keep the text that arrived (closing any open code fence so the notice renders as prose) and end as
               // done so the thread does not append a red "No answer came." line below the kept answer.
-              if (said.trim()) o.say(`${closeOpenFence(said)}\n\n${failureSaid("cut", provider)}`);
-              else o.say(t("bai.err.cutEmpty", { provider: PROVIDER_NAME[provider] }));
+              if (said.trim()) o.say(`${closeOpenFence(said)}\n\n${failureSaid("cut", provider, this.catalog)}`);
+              else o.say(t("bai.err.cutEmpty", { provider: providerName(provider, this.catalog) }));
               o.end("done");
             });
           } else {
             finish((o) => {
               // what came before the failure stays, and the reason follows it
-              o.say(said.trim() ? `${said}\n\n${failureSaid(ev.kind, provider)}` : failureSaid(ev.kind, provider));
+              o.say(said.trim() ? `${said}\n\n${failureSaid(ev.kind, provider, this.catalog)}` : failureSaid(ev.kind, provider, this.catalog));
               o.end("error");
             });
           }
@@ -274,7 +346,7 @@ export class KeyBuddy implements BuddyMind {
                   ? "locked"
                   : "failed";
         finish((o) => {
-          o.say(failureSaid(kind, provider));
+          o.say(failureSaid(kind, provider, this.catalog));
           o.end("error");
         });
         return 0;
@@ -301,11 +373,11 @@ export class KeyBuddy implements BuddyMind {
   }
 
   box(_key: string): AgentBox {
-    const model = PROVIDER_MODEL[this.provider];
+    const model = providerModel(this.provider, this.catalog);
     return {
       agent: this.provider,
       label: this.who().model,
-      models: [{ id: model, label: model }],
+      models: model ? [{ id: model, label: model }] : [],
       model,
       running: model,
       efforts: [],
@@ -455,6 +527,7 @@ export class ChoosingBuddy implements BuddyMind {
     private readonly roads: Roads,
     private readonly hostedMind: BuddyMind | null = null,
     private readonly sampleMind: BuddyMind | null = null,
+    private readonly catalog: Catalog = CATALOG,
   ) {
     this.road = agent;
     for (const m of [agent, key, hostedMind, sampleMind].filter((x): x is BuddyMind => x !== null)) {
@@ -488,12 +561,13 @@ export class ChoosingBuddy implements BuddyMind {
     }
     const hostedOn = this.hostedMind && (choice.runtime === "auto" || choice.runtime === "hosted") ? await this.roads.hosted().catch(() => false) : false;
     const wantsKeys = (choice.runtime === "auto" && !hostedOn) || choice.runtime === "own";
-    let keys: Record<Provider, boolean> = { openai: false, anthropic: false };
+    const ids = providerIds(this.catalog);
+    let keys: Record<Provider, boolean> = Object.fromEntries(ids.map((id) => [id, false]));
     let keyError: KeyStatusError | null = null;
     if (wantsKeys) {
       try {
         const result = await this.roads.keys();
-        if (validKeyStatus(result)) keys = result;
+        if (validKeyStatus(result, this.catalog)) keys = result;
         else keyError = "unknown";
       } catch (e: unknown) {
         const error = classifyKeyStatusError(e);
@@ -511,7 +585,7 @@ export class ChoosingBuddy implements BuddyMind {
       if (seq === this.picks) this.key.use(choice.provider);
       next = this.key;
     } else {
-      const provider = keys[choice.provider] ? choice.provider : PROVIDERS.find((p) => keys[p]);
+      const provider = keys[choice.provider] ? choice.provider : ids.find((p) => keys[p]);
       if (provider) {
         if (seq === this.picks) this.key.use(provider);
         next = this.key;
@@ -694,16 +768,20 @@ export function decodeByFeature(json: unknown): FeatureSpend[] | "unknown" {
 }
 
 /** The choice as page storage keeps it, read and written safely: a storage that is missing or refused keeps the default. */
-export function readChoice(store: ChoiceStore | undefined): AiChoice {
+export function readChoice(store: ChoiceStore | undefined, catalog: Catalog = CATALOG): AiChoice {
   try {
-    return parseChoice(store?.getItem(CHOICE_KEY) ?? null);
+    return parseChoice(store?.getItem(CHOICE_KEY) ?? null, catalog);
   } catch {
-    return { ...DEFAULT_CHOICE };
+    return defaultChoice(catalog);
   }
 }
 export function writeChoice(store: ChoiceStore | undefined, choice: AiChoice): void {
   try {
-    store?.setItem(CHOICE_KEY, JSON.stringify({ runtime: choice.runtime, provider: choice.provider }));
+    const payload: Record<string, string> = { runtime: choice.runtime, provider: choice.provider };
+    if (choice.connectionId && choice.connectionId !== choice.provider) {
+      payload.connectionId = choice.connectionId;
+    }
+    store?.setItem(CHOICE_KEY, JSON.stringify(payload));
   } catch {
     /* the choice lasts for this run */
   }

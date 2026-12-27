@@ -22,7 +22,7 @@ import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk,
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
-import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { ConnectionView, KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
 // ---- Tauri ----------------------------------------------------------------------------------
@@ -232,6 +232,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async ownKeyStatus() {
     const { invoke } = await this.core();
     return invoke<Record<Provider, boolean>>("own_key_status");
+  }
+  async ownKeyConnections() {
+    const { invoke } = await this.core();
+    return invoke<ConnectionView[]>("own_key_connections");
   }
   async ownKeySave(provider: Provider, key: string) {
     const { invoke } = await this.core();

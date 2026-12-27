@@ -833,6 +833,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
 | started `feat/replace-own-key-models` | 388. Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`), Anthropic `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`), 8,000-token output limit, and plain-words `declined` and `cut` endings in all five languages. Size S | | Opus |
+| started `feat/model-catalog` | 394. One model catalogue (`packages/model-catalog/src/catalog.json`, shared by TypeScript and Rust via `include_str!` with shared cases), four wire modules behind one Rust `Wire` trait (`anthropic_messages`, `openai_chat`, `gemini_native`, `ollama_chat`), per-connection records in `~/.manut/ai-connections.json` (mode 0600, atomic write, legacy keychain upgrade), strict HTTPS-only/no-redirect curl args, and command-review refusal for reading `xyz.manut.*` keychain services (`docs/buddy-ai.md`, `docs/decisions/394-model-catalog.md`). Size M | 388 | Opus |
 
 ## Queue for cloud routines
 

@@ -50,14 +50,15 @@ describe("Manut's chat in the app", () => {
     const key = "sk-made-up-0000000000000000";
     await h.ownKeySave("openai", key);
     await h.ownKeyStatus();
+    await h.ownKeyConnections();
     await h.ownKeyTest("openai");
     await h.ownKeyChat("openai", "You are Buddy.", [{ role: "user", text: "hi" }], () => {});
     await h.ownKeyStop(3);
     await h.ownKeyClear("openai");
-    expect(h.calls.map(([cmd]) => cmd)).toEqual(["own_key_save", "own_key_status", "own_key_test", "own_key_chat", "own_key_stop", "own_key_clear"]);
+    expect(h.calls.map(([cmd]) => cmd)).toEqual(["own_key_save", "own_key_status", "own_key_connections", "own_key_test", "own_key_chat", "own_key_stop", "own_key_clear"]);
     expect(h.calls[0][1]).toEqual({ provider: "openai", key });
     for (const [cmd, args] of h.calls.slice(1)) expect(JSON.stringify(args ?? {}), cmd).not.toContain(key);
-    expect(Object.keys(h.calls[3][1] ?? {}).sort()).toEqual(["lines", "onEvent", "provider", "system"]);
+    expect(Object.keys(h.calls[4][1] ?? {}).sort()).toEqual(["lines", "onEvent", "provider", "system"]);
   });
 });
 

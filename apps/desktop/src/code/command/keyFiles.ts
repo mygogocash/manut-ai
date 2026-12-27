@@ -73,3 +73,18 @@ export function namesKeyFile(line: string, where: Pick<Where, "cwd" | "home">): 
     // a wildcard is read with its signs taken out too, so `.env*` reads as the `.env` it matches first
     .some((w) => w !== "" && (keyFile(w, where) || keyFile(w.replace(/[*?[\]]/g, ""), where)));
 }
+
+/** Keychain-reading tools and APIs that could extract secrets stored under `xyz.manut.*` (security requirement S4). */
+const KEYCHAIN_READ_HINT =
+  /(?:^|[\s;|&()/'"])(?:security|secret-tool|kwallet-query|keychain|keyring|keytar)(?:$|[\s;|&()'"./-])|find-(?:generic|internet)-password|dump-keychain|seckeychain|secitemcopymatching|get_password/i;
+const DUMP_KEYCHAIN = /\bsecurity\b[^;\n|&]*\bdump-keychain\b/i;
+
+/** Whether a command attempts to read any `xyz.manut.*` keychain service (S4). Strips quotes and backslash escapes
+ *  before inspecting so `"xyz."manut.desktop.ai` or `xyz\.manut.desktop.ai` cannot slip past. Ordinary repo searches
+ *  (such as `grep xyz.manut.desktop`) do not invoke keychain tools and remain allowed. */
+export function readsManutKeychain(line: string): boolean {
+  const plain = line.replace(/["'`\\]/g, "").toLowerCase();
+  if (DUMP_KEYCHAIN.test(plain)) return true;
+  const namesManutService = /(?:^|[^a-z0-9_])xyz\.manut(?:\.[a-z0-9._*-]*|\*)/.test(plain);
+  return namesManutService && KEYCHAIN_READ_HINT.test(plain);
+}

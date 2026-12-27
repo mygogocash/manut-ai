@@ -1,6 +1,9 @@
 // Buddy's AI (item 304): the choice as kept, the plain words for each failure, the conversation sent, Buddy answering
 // through a key with streaming, and the choosing Buddy taking the road the person picked.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseCatalog } from "@manut/model-catalog";
+import rawCatalog from "../../../../packages/model-catalog/src/catalog.json";
+import catalogCases from "../../../../packages/model-catalog/test/catalog.cases.json";
 import { setLang, t } from "../i18n";
 import { turnEnds } from "../chat/parts/turnEnd";
 import { createStore } from "../state/store";
@@ -678,5 +681,48 @@ describe("the stand-in shell", () => {
     await r.ended;
     expect(r.seen.end).toBe("error");
     expect(r.seen.said[0]).toContain("keychain is locked");
+  });
+
+  it("saves, tests and chats through a made-up provider in a test catalogue with no code changes (item 394)", async () => {
+    const extended = parseCatalog({ ...rawCatalog, providers: [...rawCatalog.providers, catalogCases.customProvider] });
+    const host = new MockHost({ __manutModelCatalog: extended });
+    const key = "sk-acme-madeup-0000000000000000";
+    // Refuses wrong prefix and admin key, accepts the made-up provider's prefix.
+    await expect(host.ownKeySave("acme", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", "sk-acme-admin-0000000000000000")).rejects.toThrow("refused");
+    await host.ownKeySave("acme", key);
+    expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false, acme: true });
+    expect(await host.ownKeyTest("acme")).toBe("ok");
+    const conns = await host.ownKeyConnections();
+    expect(conns).toHaveLength(1);
+    expect(conns[0]).toMatchObject({ id: "acme", provider: "acme", label: "Acme AI", freeTier: false, kept: true });
+    expect(JSON.stringify(conns)).not.toContain(key);
+
+    const buddy = new ChoosingBuddy(
+      agentMind(false),
+      new KeyBuddy(() => host, "openai", extended),
+      { choice: () => ({ runtime: "auto", provider: "openai" }), keys: () => host.ownKeyStatus(), hosted: async () => false },
+      null,
+      null,
+      extended,
+    );
+    const r = recorder();
+    buddy.send(turn("hello acme"), r.out);
+    await r.ended;
+    expect(r.seen.end).toBe("done");
+    expect(r.seen.said[0]).toContain("through your Acme AI key");
+    expect(r.seen.said[0]).toContain("You said: hello acme");
+    expect(buddy.who()).toEqual({ model: "Acme AI (your key)", provider: "acme" });
+    expect(buddy.box("buddy").model).toBe("acme-smart");
+  });
+
+  it("upgrades legacy page storage {runtime, provider} seamlessly without losing the chosen provider", () => {
+    const kept = new Map<string, string>([["manut.buddy.ai", JSON.stringify({ runtime: "own", provider: "anthropic" })]]);
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+    const upgraded = readChoice(store);
+    expect(upgraded).toEqual({ runtime: "own", provider: "anthropic" });
+    // Writing back a distinct connection id preserves it; matching provider keeps the compact legacy form.
+    writeChoice(store, { runtime: "own", provider: "anthropic", connectionId: "work-ant" });
+    expect(readChoice(store)).toEqual({ runtime: "own", provider: "anthropic", connectionId: "work-ant" });
   });
 });

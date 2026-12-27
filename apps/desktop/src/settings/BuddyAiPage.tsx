@@ -1,14 +1,11 @@
-// Settings › Buddy's AI (item 304, docs/buddy-ai.md): where Buddy's answers come from, and the person's own AI key.
+// Settings › Manut's AI (items 304, 394; docs/buddy-ai.md): where Manut's answers come from, and the person's own AI key.
 //
-// The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming soon
-// until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`, item 304b)
-// and, when it is on, says how much of this month's allowance is used, and this month's spend by what made each call (item
-// 304f), from the same read; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
-// Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the keychain, and the field is
-// emptied: the page never holds it after that and is never handed it back, only whether one is kept.
+// All provider metadata (ids, names, prefix hints and key-creation URLs) comes directly from `@manut/model-catalog`,
+// so adding a provider to the catalogue draws it here with no new branches.
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CATALOG, type Catalog } from "@manut/model-catalog";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -20,11 +17,10 @@ import {
   validKeyStatus,
   type KeyStatusError,
   failureSaid,
-  KEY_PAGE,
+  keyPageOf,
   keysChanged,
   onAiChoice,
-  PROVIDER_NAME,
-  PROVIDERS,
+  providerName,
   setAiChoice,
   METER_FEATURES,
   type AiChoice,
@@ -42,12 +38,12 @@ import type { RuntimeSetting } from "../runtime/setting";
 import { ownerLinkFor } from "../runtime/http";
 import { hostedLink, type HostedRead } from "../runtime/http/hostedLink";
 
-const PREFIX: Record<Provider, string> = { openai: "sk-", anthropic: "sk-ant-" };
-
 /** What a provider's row says under its buttons after the last thing done there. */
 export type KeyNote = { kind: "ok" | "error"; text: string } | null;
 
 export interface BuddyAiViewProps {
+  /** Catalogue of providers to draw; defaults to the built-in catalogue. */
+  catalog?: Catalog;
   choice: AiChoice;
   hostedOn: boolean;
   /** this month's allowance and spend, in whole satang, where the backend said it is on (Connected), and the spend by
@@ -111,6 +107,8 @@ export function FeatureSpendList({ byFeature }: { byFeature: FeatureSpend[] | "u
 const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
 
 export function BuddyAiView(p: BuddyAiViewProps) {
+  const catalog = p.catalog ?? CATALOG;
+  const providers = catalog.providers;
   const roads: { value: Runtime; label: string }[] = [
     { value: "auto", label: t("bai.auto") },
     ...(p.hostedOn ? [{ value: "hosted" as const, label: t("bai.hosted") }] : []),
@@ -166,8 +164,8 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           <Modes
             label={t("bai.provider")}
             value={p.choice.provider}
-            onChange={(v) => p.onProvider(v as Provider)}
-            options={PROVIDERS.map((x) => ({ value: x, label: PROVIDER_NAME[x] }))}
+            onChange={(v) => p.onProvider(v)}
+            options={providers.map((spec) => ({ value: spec.id, label: spec.name }))}
             testId="bai-provider"
           />
         </Row>
@@ -179,17 +177,19 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         </div>
       ) : (
         <div className="st-grp">
-          {PROVIDERS.map((x) => {
-            const name = PROVIDER_NAME[x];
+          {providers.map((spec) => {
+            const x = spec.id;
+            const name = spec.name;
             const has = !!kept?.[x];
-            const note = p.notes[x];
+            const draft = p.drafts[x] ?? "";
+            const note = p.notes[x] ?? null;
             return (
               <div key={x} data-testid={`bai-key-${x}`} data-kept={String(has)}>
                 {/* The provider's name heads its part, not a row: a name is no setting to search for (search/entries.ts). */}
                 <div className="st-row">
                   <div className="st-k">
                     <b>{name}</b>
-                    <span>{t("bai.keyHint", { prefix: PREFIX[x], provider: name })}</span>
+                    <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
                   </div>
                   <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
                     {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
@@ -200,7 +200,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                   <input
                     type="password"
                     className="dev-in"
-                    value={p.drafts[x]}
+                    value={draft}
                     placeholder={t("bai.paste", { provider: name })}
                     aria-label={t("bai.paste", { provider: name })}
                     autoComplete="off"
@@ -209,7 +209,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                     onChange={(e) => p.onDraft(x, e.target.value)}
                     data-testid={`bai-draft-${x}`}
                   />
-                  <button type="button" className="st-btn" disabled={!p.drafts[x].trim() || p.busy !== null} onClick={() => p.onSave(x)} data-testid={`bai-save-${x}`}>
+                  <button type="button" className="st-btn" disabled={!draft.trim() || p.busy !== null} onClick={() => p.onSave(x)} data-testid={`bai-save-${x}`}>
                     {t("bai.save")}
                   </button>
                   <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
@@ -218,9 +218,11 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                   <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
                     {t("bai.remove")}
                   </button>
-                  <button type="button" className="st-btn" onClick={() => p.onGetKey(x)} data-testid={`bai-get-${x}`}>
-                    {t("bai.getKey", { provider: name })}
-                  </button>
+                  {spec.keyPage && (
+                    <button type="button" className="st-btn" onClick={() => p.onGetKey(x)} data-testid={`bai-get-${x}`}>
+                      {t("bai.getKey", { provider: name })}
+                    </button>
+                  )}
                 </div>
                 {(p.busy === x || note) && (
                   <div className="st-note" role="status" data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
@@ -236,15 +238,12 @@ export function BuddyAiView(p: BuddyAiViewProps) {
   );
 }
 
-const none: Record<Provider, string> = { openai: "", anthropic: "" };
-const noNotes: Record<Provider, KeyNote> = { openai: null, anthropic: null };
-
 /** The words for what the shell answered a Save, a Test or a Remove with. */
-export function noteOf(provider: Provider, found: KeyTest | "saved" | "removed" | "refused"): KeyNote {
-  if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: PROVIDER_NAME[provider] }) };
+export function noteOf(provider: Provider, found: KeyTest | "saved" | "removed" | "refused", catalog: Catalog = CATALOG): KeyNote {
+  if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
-  return { kind: "error", text: failureSaid(found, provider) };
+  return { kind: "error", text: failureSaid(found, provider, catalog) };
 }
 
 /** The read of the allowance for the runtime this page started with: Connected reads it with the shown workspace's owner session
@@ -262,7 +261,17 @@ export function connectedHosted(setting: RuntimeSetting = startedRuntime()): (()
 }
 
 /** The page, over `host` (the shell in the app, the stand-in in a browser). */
-export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = connectedHosted() }: { host?: OwnKeyHost; hostedOn?: boolean; hosted?: (() => Promise<HostedRead>) | null }) {
+export function BuddyAiPage({
+  host = getHost(),
+  catalog = CATALOG,
+  hostedOn = false,
+  hosted = connectedHosted(),
+}: {
+  host?: OwnKeyHost;
+  catalog?: Catalog;
+  hostedOn?: boolean;
+  hosted?: (() => Promise<HostedRead>) | null;
+}) {
   const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
   const [read0, setRead0] = useState<HostedRead | null>(null);
   // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
@@ -290,8 +299,8 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
   }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
-  const [drafts, setDrafts] = useState(none);
-  const [notes, setNotes] = useState(noNotes);
+  const [drafts, setDrafts] = useState<Record<Provider, string>>({});
+  const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
   useEffect(() => onAiChoice(() => setChoice(aiChoice())), []);
   const generation = useRef(0);
@@ -299,14 +308,16 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     const mine = ++generation.current;
     try {
       const result = await host.ownKeyStatus();
-      if (mine === generation.current) setKept(validKeyStatus(result) ? result : "unknown");
+      if (mine === generation.current) setKept(validKeyStatus(result, catalog) ? result : "unknown");
     } catch (error) {
       if (mine === generation.current) setKept(classifyKeyStatusError(error));
     }
-  }, [host]);
+  }, [host, catalog]);
   useEffect(() => {
     void read();
-    const invalidate = () => { generation.current += 1; };
+    const invalidate = () => {
+      generation.current += 1;
+    };
     return invalidate;
   }, [read]);
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
@@ -314,11 +325,11 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     setBusy(x);
     note(x, null);
     try {
-      note(x, noteOf(x, await work()));
+      note(x, noteOf(x, await work(), catalog));
     } catch (e) {
       const word = String(e instanceof Error ? e.message : e);
       // a keychain this computer lacks shows as the keys' own note once `read` below finds it
-      note(x, noteOf(x, word === "refused" ? "refused" : "failed"));
+      note(x, noteOf(x, word === "refused" ? "refused" : "failed", catalog));
     } finally {
       setBusy(null);
       await read();
@@ -327,6 +338,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
   };
   return (
     <BuddyAiView
+      catalog={catalog}
       choice={choice}
       hostedOn={hostedOn || !!hostedUse}
       hostedUse={hostedUse}
@@ -341,7 +353,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
       onProvider={(provider) => setAiChoice({ ...choice, provider })}
       onDraft={(x, value) => setDrafts((all) => ({ ...all, [x]: value }))}
       onSave={(x) => {
-        const key = drafts[x].trim();
+        const key = (drafts[x] ?? "").trim();
         // the field is emptied at once: the page keeps no copy of the key once it is on its way to the keychain
         setDrafts((all) => ({ ...all, [x]: "" }));
         void run(x, async () => {
@@ -358,7 +370,10 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
           return "removed";
         })
       }
-      onGetKey={(x) => void openExternal(KEY_PAGE[x])}
+      onGetKey={(x) => {
+        const page = keyPageOf(x, catalog);
+        if (page) void openExternal(page);
+      }}
     />
   );
 }

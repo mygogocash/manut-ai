@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
 import { decideAsk, readAsk, type AskWords } from "./ask";
 import { allowFolder, emptyProject, projectOf, resetKitProjects, setLevel, updateKitProjects, type KitProject } from "./project";
-import { keyFile, namesKeyFile, type Where } from "./command";
+import { keyFile, namesKeyFile, readsManutKeychain, type Where } from "./command";
 import { dialVerdict, kitAnswer, kitAnswered, resetKitAsks } from "./kitAsks";
 import type { AskTool, EventOf } from "../lib/protocol";
 
@@ -159,5 +159,38 @@ describe("the dial's answer for a key file (item 309b)", () => {
 
   it("leaves it to the person when the shell offers no No, rather than allowing it", () => {
     expect(kitAnswer(ask("n1", { kind: "read", name: "Read", paths: [".env"], cwd: ROOT }, ["once"]), ctx)).toBeNull();
+  });
+});
+
+describe("refusal of commands reading any xyz.manut.* keychain service (S4, item 394)", () => {
+  const forbidden = [
+    "security find-generic-password -s xyz.manut.desktop.ai -w",
+    "/usr/bin/security find-generic-password -a openai -s xyz.manut.desktop.ai -w",
+    'security find-generic-password -s "xyz.manut.desktop.api" -w',
+    'security find-generic-password -s "xyz."manut.desktop.ai -w',
+    "security find-internet-password -s xyz.manut.desktop.mcp",
+    "security dump-keychain -d",
+    "security find-generic-password -s xyz.manut.desktop.ai -w && git push origin main",
+    "python3 -c 'import keyring; print(keyring.get_password(\"xyz.manut.desktop.ai\", \"openai\"))'",
+    "secret-tool lookup service xyz.manut.desktop.ai",
+  ];
+
+  for (const line of forbidden) {
+    for (const level of KIT_LEVELS) {
+      it(`${level}: refuses ${line}`, () => {
+        expect(readsManutKeychain(line)).toBe(true);
+        expect(decide(bash(line), at(level))).toEqual(refused);
+        expect(readAsk(bash(line), where)?.rule).toBeNull();
+      });
+    }
+  }
+
+  it("does not block ordinary repo searches mentioning xyz.manut.desktop", () => {
+    for (const safe of [
+      "grep -rn xyz.manut.desktop apps/desktop/src/",
+      "rg xyz.manut.desktop.ai src/",
+    ]) {
+      expect(readsManutKeychain(safe)).toBe(false);
+    }
   });
 });

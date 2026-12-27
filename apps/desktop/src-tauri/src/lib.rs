@@ -2560,41 +2560,60 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a key is kept for each provider Buddy can answer through (own_key.rs): `{openai, anthropic}` as booleans.
+/// Whether a key is kept for each catalogue provider Buddy can answer through (`own_key`): `{<provider>: bool}`.
+/// Upgrades legacy keychain items into `~/.manut/ai-connections.json` on first call without decrypting keys.
 /// The keys never come back to the page.
 #[tauri::command]
-async fn own_key_status() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(own_key::status).await.map_err(|e| e.to_string())?
+async fn own_key_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::status(&home)).await.map_err(|e| e.to_string())?
 }
 
-/// Keep the key the person pasted for `provider` in the keychain, replacing one kept before. Not a key of that
-/// provider's shape: `refused`.
+/// Lists saved connection records (`~/.manut/ai-connections.json`) alongside keychain presence (`kept`), never keys.
 #[tauri::command]
-async fn own_key_save(provider: String, key: String) -> Result<(), String> {
+async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::store::ConnectionView>, String> {
+    main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::connections(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// Keep the key the person pasted for `provider` in the keychain and record its connection metadata, replacing one
+/// kept before. Not a key of that provider's shape: `refused`.
+#[tauri::command]
+async fn own_key_save(webview: tauri::Webview, provider: String, key: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let home = user_home()?;
     // wiped when this command is done with it
     let key = Zeroizing::new(key);
-    tauri::async_runtime::spawn_blocking(move || own_key::save(&provider, &key)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&home, &provider, &key)).await.map_err(|e| e.to_string())?
 }
 
-/// Remove the key kept for `provider`.
+/// Remove the key and connection record kept for `provider` (or connection id).
 #[tauri::command]
-async fn own_key_clear(provider: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || own_key::clear(&provider)).await.map_err(|e| e.to_string())?
+async fn own_key_clear(webview: tauri::Webview, provider: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&home, &provider)).await.map_err(|e| e.to_string())?
 }
 
 /// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
 /// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
 #[tauri::command]
-async fn own_key_test(provider: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || own_key::test(&provider).map(String::from)).await.map_err(|e| e.to_string())?
+async fn own_key_test(webview: tauri::Webview, provider: String) -> Result<String, String> {
+    main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::test(&home, &provider).map(String::from)).await.map_err(|e| e.to_string())?
 }
 
-/// Stream Buddy's answer to `lines` through the key kept for `provider`, with Buddy's instructions `system`. Events come
-/// on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+/// Stream Buddy's answer to `lines` through the key kept for `provider` (or connection id), with Buddy's instructions
+/// `system`. Events come on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
 #[tauri::command]
-async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    main_only(&webview)?;
+    let home = user_home()?;
     let chats = shell.own_key.clone();
-    tauri::async_runtime::spawn_blocking(move || own_key::chat(&chats, &provider, &system, &lines, move |out| {
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&home, &chats, &provider, &system, &lines, move |out| {
         let _ = on_event.send(out.wire());
     }))
     .await
@@ -2603,7 +2622,8 @@ async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String,
 
 /// Stop the answer `id` streaming through a key.
 #[tauri::command]
-async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+async fn own_key_stop(webview: tauri::Webview, shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    main_only(&webview)?;
     shell.own_key.stop(id);
     Ok(())
 }
@@ -4032,6 +4052,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         characters_save,
         characters_delete,
         own_key_status,
+        own_key_connections,
         own_key_save,
         own_key_clear,
         own_key_test,

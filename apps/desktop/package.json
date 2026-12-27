@@ -24,6 +24,7 @@
     "@manut/machine-client": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
     "@manut/member-grants": "workspace:*",
+    "@manut/model-catalog": "workspace:*",
     "@manut/notify-rules": "workspace:*",
     "@manut/people-rules": "workspace:*",
     "@manut/preview-command": "workspace:*",

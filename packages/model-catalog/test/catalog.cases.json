@@ -1,0 +1,109 @@
+{
+  "about": "Shared test table run by both packages/model-catalog/test/catalog.test.ts and apps/desktop/src-tauri/src/own_key/catalog.rs so TypeScript and Rust agree on every prefix, key shape, endpoint and integer millisatang price.",
+  "validateKey": [
+    { "provider": "openai", "key": "sk-test-0000000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-proj-0000000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-svcacct-00000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-admin-000000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-ant-test-000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-short", "ok": false },
+    { "provider": "openai", "key": "pk-0000000000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-0000000000000000000000 x", "ok": false },
+    { "provider": "openai", "key": "sk-000000000000000000000\"\nurl = \"https://evil.invalid/", "ok": false },
+    { "provider": "anthropic", "key": "sk-ant-test-000000000000000000", "ok": true },
+    { "provider": "anthropic", "key": "sk-ant-admin-00000000000000000", "ok": false },
+    { "provider": "anthropic", "key": "sk-test-0000000000000000000000", "ok": false },
+    { "provider": "anthropic", "key": "sk-proj-0000000000000000000000", "ok": false },
+    { "provider": "unknown", "key": "sk-test-0000000000000000000000", "ok": false }
+  ],
+  "detectPrefix": [
+    { "key": "sk-ant-test-000000000000000000", "kind": "certain", "provider": "anthropic" },
+    { "key": "sk-ant-admin-00000000000000000", "kind": "refused", "provider": "anthropic" },
+    { "key": "sk-proj-0000000000000000000000", "kind": "certain", "provider": "openai" },
+    { "key": "sk-svcacct-00000000000000000000", "kind": "certain", "provider": "openai" },
+    { "key": "sk-admin-000000000000000000000", "kind": "refused", "provider": "openai" },
+    { "key": "sk-generic-0000000000000000000", "kind": "uncertain", "providers": ["openai"] },
+    { "key": "pk-other-000000000000000000000", "kind": "unknown", "providers": [] },
+    { "key": "", "kind": "unknown", "providers": [] }
+  ],
+  "endpoints": [
+    { "provider": "openai", "what": "chat", "url": "https://api.openai.com/v1/chat/completions" },
+    { "provider": "openai", "what": "models", "url": "https://api.openai.com/v1/models" },
+    { "provider": "openai", "what": "limit", "url": null },
+    { "provider": "anthropic", "what": "chat", "url": "https://api.anthropic.com/v1/messages" },
+    { "provider": "anthropic", "what": "models", "url": "https://api.anthropic.com/v1/models" },
+    { "provider": "anthropic", "what": "limit", "url": null },
+    { "provider": "manut", "what": "chat", "url": null }
+  ],
+  "costMillisatang": [
+    { "provider": "openai", "model": "gpt-6.1-terra", "inputTokens": 0, "outputTokens": 0, "satangPerUsd": 3500, "expected": 0 },
+    { "provider": "openai", "model": "gpt-6.1-terra", "inputTokens": 1000, "outputTokens": 500, "satangPerUsd": 3500, "expected": 12250 },
+    { "provider": "openai", "model": "gpt-6-luna", "inputTokens": 1, "outputTokens": 0, "satangPerUsd": 3500, "expected": 1 },
+    { "provider": "anthropic", "model": "claude-haiku-5-5", "inputTokens": 100000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 36750 },
+    { "provider": "anthropic", "model": "claude-haiku-5-5", "inputTokens": 100001, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 183752 },
+    { "provider": "anthropic", "model": "claude-sonnet-5-6", "inputTokens": 2000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 49000 },
+    { "provider": "anthropic", "model": "claude-opus-5-6", "inputTokens": 1000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 84000 }
+  ],
+  "customProvider": {
+    "id": "acme",
+    "name": "Acme AI",
+    "wire": "openai_chat",
+    "host": "api.acme-ai.invalid",
+    "local": false,
+    "paths": {
+      "chat": "/v1/chat/completions",
+      "models": "/v1/models"
+    },
+    "auth": {
+      "kind": "header",
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "extraHeaders": {
+        "x-acme-client": "manut"
+      }
+    },
+    "keyPrefixes": [
+      { "prefix": "sk-acme-", "certain": true }
+    ],
+    "refusedPrefixes": ["sk-acme-admin-"],
+    "keyChars": "alnum_dash_underscore",
+    "keyHintPrefix": "sk-acme-",
+    "keyPage": "https://acme-ai.invalid/keys",
+    "limitPage": "https://acme-ai.invalid/limits",
+    "limitReader": "none",
+    "dataNote": {
+      "id": "acme_api_default",
+      "sourceUrl": "https://acme-ai.invalid/privacy",
+      "checkedAt": "2026-12-27",
+      "summary": "Acme AI API requests do not train models."
+    },
+    "requestOptions": {
+      "tokenLimitField": "max_tokens",
+      "storeFalse": false,
+      "includeUsage": true,
+      "extraBody": {}
+    },
+    "stopCodes": {
+      "sourceUrl": "https://acme-ai.invalid/errors",
+      "checkedAt": "2026-12-27",
+      "noCreditHttp": [402],
+      "noCreditMatches": ["acme_quota_empty"],
+      "declinedMatches": ["acme_blocked"],
+      "temporary402Matches": []
+    },
+    "defaultModel": "acme-smart",
+    "models": [
+      {
+        "id": "acme-smart",
+        "name": "Acme Smart",
+        "level": "recommended",
+        "inputMicrosUsd": 500000,
+        "outputMicrosUsd": 1500000,
+        "maxOutputTokens": 8000,
+        "contextTokens": 128000,
+        "sourceUrl": "https://acme-ai.invalid/pricing",
+        "checkedAt": "2026-12-27"
+      }
+    ]
+  }
+}

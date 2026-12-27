@@ -2,6 +2,9 @@
 // on, each provider's key row, and the words after a Save, a Test or a Remove, in every language.
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
+import { parseCatalog } from "@manut/model-catalog";
+import rawCatalog from "../../../../packages/model-catalog/src/catalog.json";
+import catalogCases from "../../../../packages/model-catalog/test/catalog.cases.json";
 import { setLang } from "../i18n";
 import { BuddyAiView, noteOf, type BuddyAiViewProps } from "./BuddyAiPage";
 
@@ -88,5 +91,25 @@ describe("Settings › Manut's AI", () => {
       expect(text).not.toContain("Coming soon");
       expect(text).toContain("OpenAI");
     }
+  });
+
+  it("draws a made-up provider added to a test catalogue with no code changes (item 394)", () => {
+    const extended = parseCatalog({ ...rawCatalog, providers: [...rawCatalog.providers, catalogCases.customProvider] });
+    const html = draw({
+      catalog: extended,
+      choice: { runtime: "own", provider: "acme" },
+      kept: { openai: false, anthropic: false, acme: true },
+      drafts: { openai: "", anthropic: "", acme: "" },
+      notes: { openai: null, anthropic: null, acme: noteOf("acme", "ok", extended) },
+    });
+    expect(html).toContain('data-testid="bai-key-acme" data-kept="true"');
+    expect(html).toContain('data-testid="bai-draft-acme"');
+    expect(html).toContain('data-testid="bai-save-acme"');
+    expect(html).toContain('data-testid="bai-test-acme"');
+    expect(html).toContain('data-testid="bai-remove-acme"');
+    expect(html).toContain('data-testid="bai-get-acme"');
+    expect(words(html)).toContain("Acme AI");
+    expect(words(html)).toContain("Paste a key that starts with sk-acme-.");
+    expect(words(html)).toContain("The key works. Manut can answer through Acme AI.");
   });
 });

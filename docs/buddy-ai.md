@@ -39,18 +39,33 @@ or choose a compatible agent before sending.
 
 ## Your own key
 
-- **Kept in the OS keychain, by the shell.** `src-tauri/src/own_key.rs` keeps one generic password per provider (service
-  `xyz.manut.desktop.ai`, account `openai` or `anthropic`), through `api_link`'s one keychain reader and writer, apart from
-  the API session's item. The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is
-  never handed it back: `own_key_status` checks only for the presence of each item with `kept_in`, without reading its password. No other command carries the key
-  (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture (tests use made-up keys and a scratch
-  keychain) or a URL.
-- **Checked before it is kept.** A key must have its provider's shape (`sk-`, Anthropic's `sk-ant-`, then letters, digits,
-  `-` and `_`, 20 to 512 characters), so nothing that would need escaping in a header or curl's config gets through.
-- **Sent only to that provider, from the shell, never through our backend.** The page names a provider, never a host: the
-  addresses are fixed per provider in `own_key.rs` (`endpoint`), over https. The shell runs the system's curl with the
-  request as a config on its standard input, as `api_link` reaches apps/api, so the key travels in the provider's own header
-  (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
+- **One compiled-in catalogue (`packages/model-catalog/src/catalog.json`, item 394).** Both TypeScript (`@manut/model-catalog`)
+  and Rust (`src-tauri/src/own_key/catalog.rs`, via `include_str!`) read the same JSON file and run the same cases table
+  (`packages/model-catalog/test/catalog.cases.json`). Each provider row declares its wire format, compiled-in host, paths,
+  auth header, key prefixes (certain or uncertain), refused admin prefixes, key-creation and spend-limit URLs, limit reader,
+  data note, stop codes, and models with integer prices in millionths of a USD per million tokens. Four wire modules behind
+  one Rust `Wire` trait (`anthropic_messages`, `openai_chat`, `gemini_native`, `ollama_chat`) build bodies, read stream
+  lines, extract token usage and map failures. Adding a provider adds one catalogue row plus fixtures with no new provider
+  branches in `own_key`, `ownKey.ts` or `BuddyAiPage.tsx`.
+- **Per-connection record and OS keychain, by the shell.** Connection metadata `{id, provider, label, freeTier, addedAt, limit, tryout}`
+  lives in `~/.manut/ai-connections.json` (version 1, mode 0600, atomic write, refusing symlinks and unknown fields; `own_key/store.rs`)
+  and never holds a key. Keys stay in the OS keychain under service `xyz.manut.desktop.ai` with account = connection id
+  through `api_link`'s keychain helper, apart from the API session's item. Legacy `openai` and `anthropic` keychain items
+  upgrade into `ai-connections.json` on first status read using presence checks (`kept_in`) without decrypting passwords.
+  The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is never handed it back;
+  every `own_key_*` command is restricted to the main window by both the shell's caller guard and `main_only`, and desktop
+  command review refuses coding-agent commands that read any `xyz.manut.*` keychain service (`code/command/keyFiles.ts`).
+  No other command carries the key (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture
+  (tests use made-up keys and an in-memory or scratch keychain) or a URL.
+- **Checked before it is kept.** A key must match its provider's catalogue prefix and safe character set (20 to 512 bytes),
+  must not match a refused admin prefix (`sk-admin-`, `sk-ant-admin`), and must not match another provider's certain prefix,
+  so nothing that would need escaping in a header or curl's config gets through.
+- **Sent only to that provider, from the shell, never through our backend.** The page names a provider or connection id, never
+  a host: addresses come strictly from the compiled-in catalogue, never from environment variables or project files. Remote
+  calls enforce `--proto =https` and `--max-redirs 0` (redirects fail closed); plain `--proto =http` with `--noproxy *` is
+  permitted only to `127.0.0.1:<port>` for local models and tests. The shell runs the system's curl with the request as a
+  config on its standard input (`Zeroizing` buffer), so the key travels only in the provider's own header and never on a
+  command line.
 - **Fixed models.** OpenAI answers with `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`),
   Anthropic with `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`, no sampling
   parameters), at most 8,000 output tokens (which includes thinking tokens). The page cannot ask for a costlier one; a
