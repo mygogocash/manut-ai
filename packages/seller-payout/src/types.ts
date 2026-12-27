@@ -93,6 +93,11 @@ export interface PaidOrder {
   fees: FeeLine[];
   /** The file's own figure. Can be negative. Must never be computed from the other fields. */
   paidOutSatang: number;
+  /**
+   * Optional parser marker: `false` when the source file had no explicit per-order payout column
+   * and `paidOutSatang` was inferred from ledger rows (e.g. a Lazada fee-ledger export).
+   */
+  hasExplicitPayoutTotal?: boolean;
 }
 
 /** A batch of payout rows imported from a single marketplace income file. */
@@ -105,6 +110,8 @@ export interface PayoutFile {
   importedAt: number;
   /** Optional statement or export date in epoch milliseconds; takes precedence over `importedAt` when picking the newer file. */
   statementAt?: number;
+  /** Optional file-level fallback when per-order `hasExplicitPayoutTotal` is omitted. */
+  hasExplicitPayoutTotal?: boolean;
   orders: readonly PaidOrder[];
 }
 

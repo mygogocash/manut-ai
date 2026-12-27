@@ -49,7 +49,7 @@ export interface MismatchedOrder {
   readonly fileId: string;
   readonly fileName: string;
   readonly importedAt: number;
-  readonly reason: "mismatch" | "invalid_order" | "duplicate_in_file";
+  readonly reason: "mismatch" | "invalid_order" | "duplicate_in_file" | "inferred_cross_file_conflict";
   readonly order: PaidOrder;
   readonly netFeesSatang: number | null;
   readonly expectedPaidOutSatang: number | null;
@@ -232,7 +232,8 @@ function effectiveOrderFileTime(file: OrderFile): number {
  */
 export function reconcilePayouts(input: ReconcileInput): ReconcileResult {
   const files = buildInputFiles(input);
-  const { active, unkeyed, sameFileConflicts, repeated } = deduplicatePayoutFiles(files);
+  const { active, unkeyed, sameFileConflicts, inferredCrossFileConflicts, repeated } =
+    deduplicatePayoutFiles(files);
 
   const verifiedOrders: VerifiedOrder[] = [];
   const verifiedChecks: Array<{ checked: Extract<OrderCheckResult, { ok: true }>; occ: OrderOccurrence }> = [];
@@ -282,7 +283,22 @@ export function reconcilePayouts(input: ReconcileInput): ReconcileResult {
       importedAt: occ.importedAt,
       reason: "duplicate_in_file",
       order: occ.order,
-      netFeesSatang: checked.ok ? checked.netFeesSatang : checked.netFeesSatang,
+      netFeesSatang: checked.netFeesSatang,
+      expectedPaidOutSatang: checked.expectedPaidOutSatang,
+      paidOutSatang: checked.ok ? occ.order.paidOutSatang : checked.paidOutSatang,
+      differenceSatang: checked.differenceSatang,
+    });
+  }
+  for (const occ of inferredCrossFileConflicts) {
+    const checked = checkPaidOrder(occ.order);
+    doesNotAddUp.push({
+      key: checked.key,
+      fileId: occ.fileId,
+      fileName: occ.fileName,
+      importedAt: occ.importedAt,
+      reason: "inferred_cross_file_conflict",
+      order: occ.order,
+      netFeesSatang: checked.netFeesSatang,
       expectedPaidOutSatang: checked.expectedPaidOutSatang,
       paidOutSatang: checked.ok ? occ.order.paidOutSatang : checked.paidOutSatang,
       differenceSatang: checked.differenceSatang,

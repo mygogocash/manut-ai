@@ -135,6 +135,7 @@ export const payout = {
   "payout.mismatch.reasonMismatch": "账目对不上",
   "payout.mismatch.reasonInvalid": "字段无效",
   "payout.mismatch.reasonDuplicate": "同一文件内存在冲突行",
+  "payout.mismatch.reasonInferredConflict": "无账单总额列的文件间存在冲突",
   "payout.drill.title": "{label} 对应的订单",
   "payout.drill.close": "关闭",
   "payout.drill.empty": "该分组没有订单。",

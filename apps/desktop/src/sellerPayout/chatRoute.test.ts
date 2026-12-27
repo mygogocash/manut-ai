@@ -56,7 +56,23 @@ describe("chatRoute helpers", () => {
 
     expect(isMarketplaceCsvContent("foo.csv", "Order ID,Original Price,Buyer Name\nSHP-1,290,CANARY-BUYER\n")).toBe(true);
     expect(isMarketplaceCsvContent("foo.csv", "Item,Phone Number\nMug,089-555-0199\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "Item,Email Address\nMug,alice@example.invalid\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "Item,e-mail\nMug,alice@example.invalid\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "Item,Mobile,Address\nMug,089-555-0199,99 Soi 1\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "Item,Tel,Shipping_Address\nMug,089-555-0199,99 Soi 1\n")).toBe(true);
+    expect(isMarketplaceCsvContent("foo.csv", "สินค้า,อีเมล,เบอร์มือถือ\nแก้ว,alice@example.invalid,089-555-0199\n")).toBe(true);
+    // More than 5 preamble lines before a buyer PII or marketplace header must still be blocked.
+    const preamble = Array.from({ length: 10 }, (_, i) => `Report Line ${i + 1},Generated 2026-12-27`).join("\n");
+    expect(isMarketplaceCsvContent("foo.csv", `${preamble}\nRef,Email Address,Recipient\n1,alice@example.invalid,Nida\n`)).toBe(true);
+    expect(
+      isMarketplaceCsvContent(
+        "foo.csv",
+        `${preamble}\n${preamble}\n"Order ID","Original Price"\nSHP-1,290.00\n`,
+      ),
+    ).toBe(true);
+    // Plain non-PII CSVs stay allowed.
     expect(isMarketplaceCsvContent("prices.csv", "rice,48\neggs,5\n")).toBe(false);
+    expect(isMarketplaceCsvContent("menu.csv", "Item,Price\nCeramic Mug,290\nTea Cup,150\n")).toBe(false);
 
     expect(isMoneyReceivedChatRequest("Check my money received from Shopee")).toBe(true);
     expect(isMoneyReceivedChatRequest("เช็คยอดโอนจริง Shopee เดือนนี้")).toBe(true);

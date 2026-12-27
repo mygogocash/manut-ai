@@ -135,6 +135,7 @@ export const payout = {
   "payout.mismatch.reasonMismatch": "Does not add up",
   "payout.mismatch.reasonInvalid": "Invalid fields",
   "payout.mismatch.reasonDuplicate": "Conflicting rows in one file",
+  "payout.mismatch.reasonInferredConflict": "Conflicting files without statement total",
   "payout.drill.title": "Orders behind {label}",
   "payout.drill.close": "Close",
   "payout.drill.empty": "No orders in this group.",

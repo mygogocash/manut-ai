@@ -560,6 +560,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         fileName: f.fileName,
         importedAt: f.importedAt,
         ...(f.statementAt !== undefined ? { statementAt: f.statementAt } : {}),
+        hasExplicitPayoutTotal: f.hasExplicitPayoutTotal,
         orders: f.orders,
       })),
       orderFiles: orderFiles.map((f) => ({
@@ -572,6 +573,17 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
       costs,
     });
   }, [incomeFiles, orderFiles, costs]);
+
+  const activeConflictingRepeats = useMemo(() => {
+    if (!reconciled) return [];
+    const excluded = new Set<OrderKey>();
+    for (const m of reconciled.doesNotAddUp) {
+      if (m.key && (m.reason === "inferred_cross_file_conflict" || m.reason === "duplicate_in_file")) {
+        excluded.add(m.key);
+      }
+    }
+    return reconciled.conflictingRepeats.filter((r) => !excluded.has(r.key));
+  }, [reconciled]);
 
   const verifiedByKey = useMemo(() => {
     const map = new Map<OrderKey, VerifiedOrder>();
@@ -889,9 +901,9 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                 </div>
               )}
 
-              {reconciled.conflictingRepeats.length > 0 && (
+              {activeConflictingRepeats.length > 0 && (
                 <div className="mp-banner mp-banner-warn" role="note" data-testid="mp-repeats-banner">
-                  <p>{t("payout.repeatsNotice", { count: reconciled.conflictingRepeats.length })}</p>
+                  <p>{t("payout.repeatsNotice", { count: activeConflictingRepeats.length })}</p>
                   <button
                     type="button"
                     className="mp-link-btn"
@@ -900,7 +912,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         {
                           kind: "repeats",
                           label: t("payout.repeatsTitle"),
-                          items: reconciled.conflictingRepeats,
+                          items: activeConflictingRepeats,
                         },
                         e.currentTarget,
                       )
@@ -1441,7 +1453,9 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                                 ? t("payout.mismatch.reasonMismatch")
                                 : item.reason === "duplicate_in_file"
                                   ? t("payout.mismatch.reasonDuplicate")
-                                  : t("payout.mismatch.reasonInvalid");
+                                  : item.reason === "inferred_cross_file_conflict"
+                                    ? t("payout.mismatch.reasonInferredConflict")
+                                    : t("payout.mismatch.reasonInvalid");
                             return (
                               <tr key={`${item.key ?? "bad"}-${idx}`} data-testid={`mp-mismatch-row-${item.order.orderId || idx}`}>
                                 <td>
