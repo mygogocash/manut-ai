@@ -1,10 +1,10 @@
 // K4 (item 396): the one key box, <= 3 clicks from paste to first answer, keyboard + screen-reader flow,
-// chat paste guard (S11), S7 no-remote-image CSP proof, and screenshots of all 7 states in English and Thai.
+// chat paste guard (S11), S7 no-remote-image CSP proof in real chat timeline, and all 7 states in English and Thai.
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { openSettings } from "./start";
+import { chatResume, openSettings } from "./start";
 
 const SHOT_DIR = process.env.K4_SHOT_DIR || "";
 const GOOD_OPENAI = "sk-proj-good00000000000000000000";
@@ -13,37 +13,73 @@ const OFFLINE_OPENAI = "sk-proj-offline00000000000000000";
 const UNSURE_KEY = "sk-generic0000000000000000000000";
 const GEMINI_AQ = "AQ.Ab8RN6TestKey0000000000000000";
 
-test("certain key goes from paste to saved and works by keyboard with ARIA labels (<= 3 clicks)", async ({ page }) => {
+test("certain key goes from paste to first answer in <= 3 clicks and works by keyboard with ARIA labels", async ({ page }) => {
+  await page.addInitScript((resume) => {
+    localStorage.setItem("manut.resume", resume);
+  }, chatResume("buddy"));
   await page.goto("/");
   await openSettings(page, "ai");
 
   const input = page.getByTestId("one-key-box-input");
   await expect(input).toHaveAttribute("aria-label", "Paste any supported AI key");
-  await expect(input).toHaveAttribute("aria-describedby", "one-key-box-desc");
+  await expect(input).toHaveAttribute("aria-describedby", /one-key-box-desc/);
 
-  // Paste a certain OpenAI key: detected locally, consent shown, 1 click saves + tests + selects own OpenAI.
+  // Paste a certain OpenAI key: detected locally, consent shown and linked via aria-describedby.
   await input.focus();
   await input.fill(GOOD_OPENAI);
   await expect(page.getByTestId("one-key-box-detected")).toHaveAttribute("role", "status");
   await expect(page.getByTestId("one-key-consent")).toBeVisible();
+  await expect(input).toHaveAttribute("aria-describedby", /one-key-consent/);
 
-  // Click 1: Agree & save (then at most 2 more clicks to return to chat and send -> <= 3 clicks total).
+  // Count clicks from paste to first answer in Buddy chat (must be <= 3).
+  let clicks = 0;
+  // Click 1: Agree & save
   await page.getByTestId("one-key-box-save").click();
+  clicks += 1;
   await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
 
-  // Keyboard-only flow for Gemini AQ. key: fill, verify radiogroup, press Enter to save with default Free ("Not sure").
+  // Click 2: Close Settings -> returns straight to Buddy chat
+  await page.getByTestId("settings-close").click();
+  clicks += 1;
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+
+  // Type a message and Click 3: Send -> verify real first answer renders through the saved OpenAI key
+  const composer = page.getByTestId("composer");
+  await composer.fill("Hello from K4");
+  await page.getByTestId("send").click();
+  clicks += 1;
+  expect(clicks).toBeLessThanOrEqual(3);
+  await expect(page.locator(".tl, [data-testid='timeline'], main")).toContainText(
+    "This is a sample answer through your OpenAI key. You said: Hello from K4",
+  );
+
+  // Keyboard-only flow for Gemini AQ. key: first Enter moves focus to explicit consent button, second Enter confirms & saves.
+  await openSettings(page, "ai");
   await input.focus();
   await input.fill(GEMINI_AQ);
   await expect(page.getByTestId("one-key-gemini-tier")).toHaveAttribute("role", "radiogroup");
   await expect(page.getByTestId("one-key-tier-unsure")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Enter");
+  await expect(page.getByTestId("one-key-box-save")).toBeFocused();
+  await expect(page.getByTestId("bai-kept-gemini")).toHaveText("No key yet");
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("bai-kept-gemini")).toHaveText("Key saved");
   await expect(page.getByTestId("bai-free-gemini")).toHaveText("Free tier");
+  await expect(input).toBeFocused();
 });
 
-test("chat paste guard catches pasted API keys before entering draft or localStorage (S11)", async ({ page }) => {
+test("chat paste guard catches pasted API keys before entering draft or localStorage and sends masked (S11)", async ({ page }) => {
+  await page.addInitScript((resume) => {
+    localStorage.setItem("manut.resume", resume);
+  }, chatResume("buddy"));
   await page.goto("/");
-  const box = page.locator("textarea").first();
+  await openSettings(page, "ai");
+  await page.getByTestId("one-key-box-input").fill(GOOD_OPENAI);
+  await page.getByTestId("one-key-box-save").click();
+  await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
+  await page.getByTestId("settings-close").click();
+
+  const box = page.getByTestId("composer");
   await expect(box).toBeVisible();
   await box.focus();
 
@@ -62,12 +98,15 @@ test("chat paste guard catches pasted API keys before entering draft or localSto
   const storageBefore = await page.evaluate(() => JSON.stringify({ ...localStorage }));
   expect(storageBefore).not.toContain(GEMINI_AQ);
 
+  // Clicking "Send with key hidden" actually sends the masked message without ever storing the raw key.
   await page.getByTestId("paste-guard-send-hidden").click();
   await expect(guard).toBeHidden();
-  expect(await box.inputValue()).toContain("••••");
-  expect(await box.inputValue()).not.toContain(GEMINI_AQ);
+  await expect(page.locator("main")).toContainText("please use ••••");
+  expect(await page.content()).not.toContain(GEMINI_AQ);
+  const storageAfter = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(storageAfter).not.toContain(GEMINI_AQ);
 
-  await box.fill("");
+  // Pasting another key and choosing "Open key box" opens Settings › Manut's AI with focus in the key box.
   await box.evaluate((el, secret) => {
     const dt = new DataTransfer();
     dt.setData("text/plain", secret);
@@ -80,14 +119,11 @@ test("chat paste guard catches pasted API keys before entering draft or localSto
   await expect(page.getByTestId("one-key-box-input")).toBeFocused();
 });
 
-test("S7: an answer carrying a remote image makes zero network requests under app CSP", async ({ page }) => {
+test("S7: a real chat answer carrying a remote image makes zero network requests under app CSP", async ({ page }) => {
   const conf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8")) as {
     app: { security: { csp: Record<string, string> } };
   };
   expect(conf.app.security.csp["img-src"]).toBe("'self' data: blob:");
-  const appCsp = Object.entries(conf.app.security.csp)
-    .map(([k, v]) => `${k} ${v}`)
-    .join("; ");
 
   let remoteHits = 0;
   const server = createServer((_req, res) => {
@@ -100,15 +136,34 @@ test("S7: an answer carrying a remote image makes zero network requests under ap
   const port = typeof addr === "object" && addr ? addr.port : 0;
 
   try {
-    await page.route("**/s7-csp-check", (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "text/html; charset=utf-8",
-        headers: { "content-security-policy": appCsp },
-        body: `<!doctype html><body><div class="answer"><img src="http://127.0.0.1:${port}/smuggle.png" alt="smuggle"></div></body>`,
-      }),
-    );
-    await page.goto("/s7-csp-check");
+    // Enforce tauri.conf.json's img-src CSP on the real app document while rendering a real chat reply.
+    await page.route("**/*", async (route) => {
+      if (route.request().resourceType() === "document") {
+        const res = await route.fetch();
+        await route.fulfill({
+          response: res,
+          headers: {
+            ...res.headers(),
+            "content-security-policy": `img-src ${conf.app.security.csp["img-src"]}`,
+          },
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.addInitScript((resume) => {
+      localStorage.setItem("manut.resume", resume);
+    }, chatResume("buddy"));
+    await page.goto("/");
+    await openSettings(page, "ai");
+    await page.getByTestId("one-key-box-input").fill(GOOD_OPENAI);
+    await page.getByTestId("one-key-box-save").click();
+    await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
+    await page.getByTestId("settings-close").click();
+
+    await page.getByTestId("composer").fill(`See ![smuggle](http://127.0.0.1:${port}/smuggle.png) now`);
+    await page.getByTestId("send").click();
+    await expect(page.locator("main")).toContainText("This is a sample answer through your OpenAI key.");
     await page.waitForTimeout(300);
     expect(remoteHits).toBe(0);
   } finally {

@@ -260,6 +260,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
       ...(consentWords !== undefined ? { consentWords } : {}),
     });
   }
+  async ownKeyCancelSave(provider: Provider) {
+    const { invoke } = await this.core();
+    await invoke("own_key_cancel_save", { provider });
+  }
   async ownKeySave(provider: Provider, key: string) {
     const { invoke } = await this.core();
     await invoke("own_key_save", { provider, key });

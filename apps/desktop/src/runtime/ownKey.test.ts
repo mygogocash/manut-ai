@@ -1,7 +1,7 @@
 // Buddy's AI (item 304): the choice as kept, the plain words for each failure, the conversation sent, Buddy answering
 // through a key with streaming, and the choosing Buddy taking the road the person picked.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseCatalog } from "@manut/model-catalog";
+import { CATALOG, parseCatalog } from "@manut/model-catalog";
 import rawCatalog from "../../../../packages/model-catalog/src/catalog.json";
 import catalogCases from "../../../../packages/model-catalog/test/catalog.cases.json";
 import { setLang, t } from "../i18n";
@@ -771,5 +771,90 @@ describe("the stand-in shell", () => {
     expect(r3.seen.said[0]).toContain("10 minutes");
     expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "anthropic", reason: "rate_brake" });
     clearAllKeyLimitNotices();
+  });
+
+  it("clears a stale stop card on a subsequent successful turn, maps thread keys, and handles pre-stream no_credit", async () => {
+    clearAllKeyLimitNotices();
+    const stopHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("no_credit");
+      },
+    };
+    const r1 = recorder();
+    new KeyBuddy(() => stopHost, "openai").send({ ...turn("hi"), key: "buddy\u0000t1" }, r1.out);
+    await r1.ended;
+    expect(r1.seen.said[0]).toContain("spending limit");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "stop", provider: "openai", reason: "no_credit" });
+
+    // A later successful turn clears the stale stop notice and allows an 80% warning to appear.
+    const okHost = shell([
+      { event: "delta", text: "ok" },
+      { event: "warning", kind: "near_limit" },
+      { event: "done" },
+    ]);
+    const r2 = recorder();
+    new KeyBuddy(() => okHost, "openai").send({ ...turn("again"), key: "buddy\u0000t1" }, r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("done");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "warn", provider: "openai" });
+    clearAllKeyLimitNotices();
+  });
+
+  it("handles local model prompt_too_long, old_version, saved model metadata, and keyless who() labels (item 397)", async () => {
+    expect(failureSaid("prompt_too_long", "ollama")).toContain("context window");
+    expect(failureSaid("old_version", "ollama")).toContain("0.17.1");
+    expect(failureSaid("model", "ollama", CATALOG, "gemma4:26b")).toContain("(gemma4:26b)");
+    expect(failureSaid("model", "ollama")).not.toContain("()");
+
+    const localHost: OwnKeyHost = {
+      ...shell([{ event: "delta", text: "local ok" }, { event: "done" }]),
+      ownKeyConnections: async () => [
+        {
+          id: "ollama",
+          provider: "ollama",
+          label: "Ollama (gemma4:26b)",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "unlimited" },
+          tryout: null,
+          model: "gemma4:26b",
+          contextTokens: 32768,
+          cloudBacked: false,
+          kept: true,
+        },
+      ],
+    };
+    const kb = new KeyBuddy(() => localHost, "ollama");
+    expect(kb.who().model).toBe("Ollama (on this computer)");
+    const rOk = recorder();
+    kb.send(turn("hi local"), rOk.out);
+    await rOk.ended;
+    expect(rOk.seen.end).toBe("done");
+    expect(kb.box("buddy").model).toBe("gemma4:26b");
+
+    const tooLongHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("prompt_too_long");
+      },
+    };
+    const rLong = recorder();
+    new KeyBuddy(() => tooLongHost, "ollama").send(turn("too long"), rLong.out);
+    await rLong.ended;
+    expect(rLong.seen.end).toBe("error");
+    expect(rLong.seen.said[0]).toContain("context window");
+
+    const oldVerHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("old_version");
+      },
+    };
+    const rOld = recorder();
+    new KeyBuddy(() => oldVerHost, "ollama").send(turn("old"), rOld.out);
+    await rOld.ended;
+    expect(rOld.seen.end).toBe("error");
+    expect(rOld.seen.said[0]).toContain("0.17.1");
   });
 });

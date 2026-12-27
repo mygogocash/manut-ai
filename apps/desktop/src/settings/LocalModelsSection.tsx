@@ -14,12 +14,15 @@ import type {
   Provider,
 } from "../runtime/ownKey";
 
+export type LocalKeyNote = { kind: "ok" | "error"; text: string } | null;
+
 export interface LocalModelsSectionProps {
   scan: LocalScanResult | null;
   scanning: boolean;
   scanError: string | null;
   connections: Record<Provider, ConnectionView>;
   consents: readonly CompanyConsent[];
+  notes?: Record<Provider, LocalKeyNote>;
   busy: Provider | null;
   onScan: () => void;
   onSaveLocal: (args: {
@@ -69,6 +72,7 @@ export function LocalModelsSection({
   scanError,
   connections,
   consents,
+  notes,
   busy,
   onScan,
   onSaveLocal,
@@ -80,7 +84,8 @@ export function LocalModelsSection({
     model: LocalModelInfo;
   } | null>(null);
 
-  const hasCloudConsent = (provider: Provider) => consents.some((c) => c.provider === provider);
+  const hasCloudConsent = (provider: Provider) =>
+    consents.some((c) => c.provider === provider && c.noteId === "ollama_cloud");
   const savedLocal = (["ollama", "lmstudio"] as const)
     .map((id) => connections[id])
     .filter((c): c is ConnectionView => !!c && c.kept);
@@ -156,7 +161,7 @@ export function LocalModelsSection({
                   onClick={() => onTest(conn.provider)}
                   data-testid={`bai-test-${conn.provider}`}
                 >
-                  {t("bai.test")}
+                  {t("bai.local.testModel")}
                 </button>
                 <button
                   type="button"
@@ -165,12 +170,28 @@ export function LocalModelsSection({
                   onClick={() => onRemove(conn.provider)}
                   data-testid={`bai-remove-${conn.provider}`}
                 >
-                  {t("bai.remove")}
+                  {t("bai.local.removeModel")}
                 </button>
               </div>
             </div>
           </div>
         ))}
+
+        {(["ollama", "lmstudio"] as const).map((provider) => {
+          const note = notes?.[provider] ?? null;
+          if (busy !== provider && !note) return null;
+          return (
+            <div
+              key={`note-${provider}`}
+              className="st-note"
+              role={note?.kind === "error" ? "alert" : "status"}
+              data-testid={`bai-note-${provider}`}
+              data-kind={busy === provider ? "busy" : note?.kind}
+            >
+              {busy === provider ? t("bai.testing") : note?.text}
+            </div>
+          );
+        })}
 
         {scan?.servers.map((server) => {
           const meta = SERVER_META[server.provider];
@@ -249,7 +270,7 @@ export function LocalModelsSection({
                           onClick={() => pickModel(server.provider, model)}
                           data-testid={`bai-local-use-${server.provider}-${idx}`}
                         >
-                          {isActive ? t("bai.kept") : t("bai.local.useModel")}
+                          {isActive ? t("bai.local.activeTag") : t("bai.local.useModel")}
                         </button>
                       </div>
                     </div>

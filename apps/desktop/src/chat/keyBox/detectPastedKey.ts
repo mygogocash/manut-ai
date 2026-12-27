@@ -10,7 +10,7 @@ export interface PastedKeyMatch {
   maskedText: string;
 }
 
-const TOKEN_RE = /[^\s"'`<>()[\]{},;]+/g;
+const TOKEN_RE = /[^\s"'`<>()[\]{},;=:]+/g;
 
 /** Checks pasted text for any AI provider key shape from `@manut/model-catalog` or secret recognized by `maskSecrets`.
  *  Pure, local, and linear-time in a single pass: nothing leaves the computer. */

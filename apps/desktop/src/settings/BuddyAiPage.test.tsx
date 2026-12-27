@@ -176,6 +176,20 @@ describe("Settings › Manut's AI", () => {
     expect(text).toContain("60 calls in 10 minutes");
   });
 
+  it("shows unread state rather than zero when usage read fails, and uses limit-saved note instead of keychain-saved", () => {
+    const html = draw({
+      kept: { openai: true, anthropic: false },
+      usageError: true,
+      notes: { openai: noteOf("openai", "limit_saved"), anthropic: noteOf("anthropic", "invalid_limit") },
+      onSaveLimit: noop,
+    });
+    const text = words(html);
+    expect(text).toContain("Could not read OpenAI's limit right now.");
+    expect(text).not.toContain("No usage recorded in Manut yet.");
+    expect(text).toContain("Usage limit saved.");
+    expect(text).toContain("Enter a whole number of satang or messages.");
+  });
+
   it("shows local model discovery with old-version refusal, LAN warning, cloud vs local badges and RAM suggestions (item 397)", () => {
     const html = draw({
       localScan: {
@@ -244,6 +258,39 @@ describe("Settings › Manut's AI", () => {
     expect(words(oldHtml)).toContain("CVE-2026-7482");
     expect(words(oldHtml)).toContain("best for sorting and short summaries only");
     expect(words(oldHtml)).toContain("Not running on 127.0.0.1:1234.");
+
+    // Local models render their own status/error notes, keyless button copy, and remain selectable when keychain is unavailable.
+    const savedLocalHtml = draw({
+      kept: "unavailable",
+      connections: {
+        ollama: {
+          id: "ollama",
+          provider: "ollama",
+          label: "Ollama (gemma4:26b)",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "unlimited" },
+          tryout: null,
+          model: "gemma4:26b",
+          contextTokens: 32768,
+          cloudBacked: false,
+          kept: true,
+        },
+      },
+      notes: { ollama: noteOf("ollama", "old_version"), lmstudio: noteOf("lmstudio", "local_saved") },
+      onLocalScan: noop,
+      onLocalSave: noop,
+    });
+    const savedText = words(savedLocalHtml);
+    expect(savedLocalHtml).toContain('data-testid="bai-note-ollama"');
+    expect(savedLocalHtml).toContain('role="alert"');
+    expect(savedText).toContain("0.17.1");
+    expect(savedText).toContain("Local model saved.");
+    expect(savedText).toContain("Test model");
+    expect(savedText).toContain("Remove model");
+    expect(savedText).not.toContain("Test key");
+    expect(savedText).not.toContain("Remove key");
+    expect(noteOf("ollama", "local_removed")?.text).toBe("Local model removed.");
   });
 
   it("shows three model levels and the 5-check try-out smoke test without calling it a quality score (item 398)", () => {

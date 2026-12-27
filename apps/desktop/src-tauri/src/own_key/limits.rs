@@ -127,8 +127,8 @@ pub fn worst_case_millisatang(model: &ModelSpec, system: &str, lines: &[Line], m
     model.cost_millisatang(input, clamped_out, DEFAULT_SATANG_PER_USD)
 }
 
-/// Validates user-supplied `LimitConfig` bounds.
-pub fn validate_limit_config(limit: &LimitConfig) -> Result<(), &'static str> {
+/// Validates user-supplied `LimitConfig` bounds and ensures `Custom` mode sets at least one applicable cap.
+pub fn validate_limit_config_for(limit: &LimitConfig, free_tier: bool) -> Result<(), &'static str> {
     if let Some(d) = limit.daily_satang {
         if d > MAX_CAP_SATANG {
             return Err("invalid_limit");
@@ -141,6 +141,15 @@ pub fn validate_limit_config(limit: &LimitConfig) -> Result<(), &'static str> {
     }
     if let Some(msg) = limit.daily_messages {
         if msg > MAX_DAILY_MESSAGES {
+            return Err("invalid_limit");
+        }
+    }
+    if limit.mode == LimitMode::Custom {
+        if free_tier {
+            if !limit.daily_messages.is_some_and(|m| m > 0) || limit.daily_satang.is_some() || limit.monthly_satang.is_some() {
+                return Err("invalid_limit");
+            }
+        } else if (limit.daily_satang.is_none() && limit.monthly_satang.is_none()) || limit.daily_messages.is_some() {
             return Err("invalid_limit");
         }
     }
@@ -182,17 +191,30 @@ pub struct ConnectionLedger {
     pub today_bump: Option<TodayBump>,
 }
 
+/// In-flight hold persisted to disk so a quit or crash mid-call settles at worst-case cost on restart.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedHold {
+    pub hold_id: u64,
+    pub conn_id: String,
+    pub day: String,
+    pub month: String,
+    pub worst_msat: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LedgerFile {
     pub version: u32,
     #[serde(default)]
     pub connections: BTreeMap<String, ConnectionLedger>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_holds: Vec<PersistedHold>,
 }
 
 impl Default for LedgerFile {
     fn default() -> Self {
-        Self { version: LEDGER_VERSION, connections: BTreeMap::new() }
+        Self { version: LEDGER_VERSION, connections: BTreeMap::new(), pending_holds: Vec::new() }
     }
 }
 
@@ -210,21 +232,27 @@ struct Hold {
 struct CachedProviderLimit {
     checked_at_ms: u64,
     state: ProviderLimitState,
+    spent_since_msat: u64,
+    msgs_since: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReserveDeny {
     CapReached,
+    ProviderCapReached,
     RateBrake,
     ChatBusy,
+    LedgerError,
 }
 
 impl ReserveDeny {
     pub fn word(self) -> &'static str {
         match self {
             ReserveDeny::CapReached => "cap_reached",
+            ReserveDeny::ProviderCapReached => "no_credit",
             ReserveDeny::RateBrake => "rate_brake",
             ReserveDeny::ChatBusy => "chat_busy",
+            ReserveDeny::LedgerError => "failed",
         }
     }
 }
@@ -264,6 +292,7 @@ pub struct ConnectionUsageView {
     pub effective_daily_cap_satang: Option<u64>,
     pub effective_monthly_cap_satang: Option<u64>,
     pub effective_daily_messages: Option<u32>,
+    pub default_daily_cap_satang: u64,
     pub today_bump_satang: u64,
     pub near_limit: bool,
     pub at_limit: bool,
@@ -276,10 +305,12 @@ struct MeterInner {
     next_hold_id: u64,
     loaded_home: Option<PathBuf>,
     ledger: LedgerFile,
+    ledger_dirty: bool,
     holds: HashMap<u64, Hold>,
     active_chats: HashMap<String, u64>,
     call_times: HashMap<String, VecDeque<u64>>,
     provider_limits: HashMap<String, CachedProviderLimit>,
+    inflight_refresh_ms: HashMap<String, u64>,
 }
 
 impl Default for MeterInner {
@@ -288,10 +319,12 @@ impl Default for MeterInner {
             next_hold_id: 1,
             loaded_home: None,
             ledger: LedgerFile::default(),
+            ledger_dirty: false,
             holds: HashMap::new(),
             active_chats: HashMap::new(),
             call_times: HashMap::new(),
             provider_limits: HashMap::new(),
+            inflight_refresh_ms: HashMap::new(),
         }
     }
 }
@@ -319,7 +352,11 @@ impl KeyMeter {
         at_ms: u64,
     ) -> Result<ReserveGrant, ReserveDeny> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.ensure_loaded(home);
+        inner.ensure_loaded(home).map_err(|_| ReserveDeny::LedgerError)?;
+        if inner.ledger_dirty {
+            write_ledger(home, &inner.ledger).map_err(|_| ReserveDeny::LedgerError)?;
+            inner.ledger_dirty = false;
+        }
         inner.expire_stale_holds(home, at_ms);
 
         // 1. Runaway brake: ALWAYS enforced in every mode (including `unlimited`), with no switch.
@@ -335,15 +372,17 @@ impl KeyMeter {
             let day = bangkok_day(at_ms);
             let month = bangkok_month(at_ms);
             inner.bump_refused(&conn.id, &day, &month);
-            let _ = write_ledger(home, &inner.ledger);
+            if write_ledger(home, &inner.ledger).is_err() {
+                inner.ledger_dirty = true;
+            }
             return Err(ReserveDeny::RateBrake);
         }
 
         // 2. Cap enforcement (local models have no money cap; brake above still applies).
         let day = bangkok_day(at_ms);
         let month = bangkok_month(at_ms);
-        let provider_limit = inner.provider_limits.get(&conn.id).map(|c| &c.state);
-        let caps = effective_caps(conn, is_local, provider_limit, &day, inner.ledger.connections.get(&conn.id));
+        let cached_provider = inner.provider_limits.get(&conn.id);
+        let caps = effective_caps(conn, is_local, cached_provider, &day, inner.ledger.connections.get(&conn.id));
 
         let (day_spent, day_msgs) = inner
             .ledger
@@ -357,17 +396,31 @@ impl KeyMeter {
             .get(&conn.id)
             .and_then(|c| c.months.get(&month))
             .map_or(0, |t| t.spent_millisatang);
-        let (day_held_msat, day_held_msgs, month_held_msat) = inner.held_totals(&conn.id, &day, &month);
+        let (day_held_msat, day_held_msgs, month_held_msat, all_held_msat, all_held_msgs) =
+            inner.held_totals(&conn.id, &day, &month);
 
         if caps.provider_exhausted {
             inner.bump_refused(&conn.id, &day, &month);
-            let _ = write_ledger(home, &inner.ledger);
-            return Err(ReserveDeny::CapReached);
+            if write_ledger(home, &inner.ledger).is_err() {
+                inner.ledger_dirty = true;
+            }
+            return Err(ReserveDeny::ProviderCapReached);
+        }
+        if let Some(rem_free) = caps.provider_free_remaining {
+            if all_held_msgs.saturating_add(1) > rem_free {
+                inner.bump_refused(&conn.id, &day, &month);
+                if write_ledger(home, &inner.ledger).is_err() {
+                    inner.ledger_dirty = true;
+                }
+                return Err(ReserveDeny::ProviderCapReached);
+            }
         }
         if let Some(max_msgs) = caps.daily_messages {
             if day_msgs.saturating_add(day_held_msgs).saturating_add(1) > max_msgs {
                 inner.bump_refused(&conn.id, &day, &month);
-                let _ = write_ledger(home, &inner.ledger);
+                if write_ledger(home, &inner.ledger).is_err() {
+                    inner.ledger_dirty = true;
+                }
                 return Err(ReserveDeny::CapReached);
             }
         }
@@ -378,7 +431,9 @@ impl KeyMeter {
                 .saturating_add(worst_msat as u128);
             if needed > cap_msat {
                 inner.bump_refused(&conn.id, &day, &month);
-                let _ = write_ledger(home, &inner.ledger);
+                if write_ledger(home, &inner.ledger).is_err() {
+                    inner.ledger_dirty = true;
+                }
                 return Err(ReserveDeny::CapReached);
             }
         }
@@ -389,22 +444,37 @@ impl KeyMeter {
                 .saturating_add(worst_msat as u128);
             if needed > cap_msat {
                 inner.bump_refused(&conn.id, &day, &month);
-                let _ = write_ledger(home, &inner.ledger);
+                if write_ledger(home, &inner.ledger).is_err() {
+                    inner.ledger_dirty = true;
+                }
                 return Err(ReserveDeny::CapReached);
             }
         }
-        if let Some(rem_satang) = caps.provider_remaining_satang {
-            let rem_msat = (rem_satang as u128).saturating_mul(MILLISATANG_PER_SATANG as u128);
-            let needed = (day_held_msat as u128).saturating_add(worst_msat as u128);
+        if let Some(rem_msat) = caps.provider_remaining_msat {
+            let needed = (all_held_msat as u128).saturating_add(worst_msat as u128);
             if needed > rem_msat {
                 inner.bump_refused(&conn.id, &day, &month);
-                let _ = write_ledger(home, &inner.ledger);
-                return Err(ReserveDeny::CapReached);
+                if write_ledger(home, &inner.ledger).is_err() {
+                    inner.ledger_dirty = true;
+                }
+                return Err(ReserveDeny::ProviderCapReached);
             }
         }
 
-        // 3. Commit hold and brake timestamp atomically inside the same lock.
+        // 3. Persist the hold first (fail closed on full disk) and commit in-memory slots atomically under the lock.
         let hold_id = inner.next_hold_id;
+        inner.ledger.pending_holds.push(PersistedHold {
+            hold_id,
+            conn_id: conn.id.clone(),
+            day: day.clone(),
+            month: month.clone(),
+            worst_msat,
+        });
+        if write_ledger(home, &inner.ledger).is_err() {
+            inner.ledger.pending_holds.pop();
+            return Err(ReserveDeny::LedgerError);
+        }
+
         inner.next_hold_id = inner.next_hold_id.saturating_add(1);
         inner.holds.insert(
             hold_id,
@@ -427,13 +497,16 @@ impl KeyMeter {
     /// Settles `hold_id` once (idempotent). Returns `true` if settled usage has reached or passed 80% of the cap.
     pub fn settle(&self, home: &Path, conn: &ConnectionRecord, is_local: bool, hold_id: u64, outcome: SettleOutcome, at_ms: u64) -> bool {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.ensure_loaded(home);
+        if inner.ensure_loaded(home).is_err() {
+            return false;
+        }
         let Some(hold) = inner.holds.remove(&hold_id) else {
             return false;
         };
         if inner.active_chats.get(&hold.chat_key) == Some(&hold_id) {
             inner.active_chats.remove(&hold.chat_key);
         }
+        inner.ledger.pending_holds.retain(|p| p.hold_id != hold_id);
 
         let (charge_msat, input_tokens, output_tokens, count_msg) = match outcome {
             SettleOutcome::Exact { input_tokens, output_tokens, millisatang } => (millisatang, input_tokens, output_tokens, true),
@@ -456,12 +529,22 @@ impl KeyMeter {
             }
         }
         prune_old_periods(entry);
-        let _ = write_ledger(home, &inner.ledger);
+        if let Some(cached) = inner.provider_limits.get_mut(&hold.conn_id) {
+            cached.spent_since_msat = cached.spent_since_msat.saturating_add(charge_msat);
+            if count_msg {
+                cached.msgs_since = cached.msgs_since.saturating_add(1);
+            }
+        }
+        if write_ledger(home, &inner.ledger).is_err() {
+            inner.ledger_dirty = true;
+        } else {
+            inner.ledger_dirty = false;
+        }
 
         let day = bangkok_day(at_ms);
         let month = bangkok_month(at_ms);
-        let provider_limit = inner.provider_limits.get(&conn.id).map(|c| &c.state);
-        let caps = effective_caps(conn, is_local, provider_limit, &day, inner.ledger.connections.get(&conn.id));
+        let cached_provider = inner.provider_limits.get(&conn.id);
+        let caps = effective_caps(conn, is_local, cached_provider, &day, inner.ledger.connections.get(&conn.id));
         let (day_spent, day_msgs) = inner
             .ledger
             .connections
@@ -497,8 +580,10 @@ impl KeyMeter {
             }
         }
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.ensure_loaded(home);
+        inner.ensure_loaded(home)?;
         let day = bangkok_day(at_ms);
+        let existed = inner.ledger.connections.contains_key(conn_id);
+        let prev_bump = inner.ledger.connections.get(conn_id).and_then(|e| e.today_bump.clone());
         let entry = inner.ledger.connections.entry(conn_id.to_owned()).or_default();
         let next = match &entry.today_bump {
             Some(prev) if prev.day == day => TodayBump {
@@ -519,7 +604,17 @@ impl KeyMeter {
             _ => TodayBump { day, extra_satang, extra_messages },
         };
         entry.today_bump = Some(next);
-        write_ledger(home, &inner.ledger)
+        if let Err(e) = write_ledger(home, &inner.ledger) {
+            if existed {
+                if let Some(ent) = inner.ledger.connections.get_mut(conn_id) {
+                    ent.today_bump = prev_bump;
+                }
+            } else {
+                inner.ledger.connections.remove(conn_id);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Checks whether a provider limit read is allowed right now (at most once per minute per connection unless forced
@@ -529,55 +624,113 @@ impl KeyMeter {
         if force {
             return true;
         }
+        if let Some(&inflight) = inner.inflight_refresh_ms.get(conn_id) {
+            if at_ms.saturating_sub(inflight) < PROVIDER_LIMIT_CACHE_MS {
+                return false;
+            }
+        }
         match inner.provider_limits.get(conn_id) {
             Some(cached) => at_ms.saturating_sub(cached.checked_at_ms) >= PROVIDER_LIMIT_CACHE_MS,
             None => true,
         }
     }
 
+    /// Atomically claims the per-connection 1-minute refresh window under the meter mutex to prevent concurrent HTTP bursts.
+    pub fn try_claim_provider_limit_refresh(&self, conn_id: &str, at_ms: u64, force: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !force {
+            if let Some(&inflight) = inner.inflight_refresh_ms.get(conn_id) {
+                if at_ms.saturating_sub(inflight) < PROVIDER_LIMIT_CACHE_MS {
+                    return false;
+                }
+            }
+            if let Some(cached) = inner.provider_limits.get(conn_id) {
+                if at_ms.saturating_sub(cached.checked_at_ms) < PROVIDER_LIMIT_CACHE_MS {
+                    return false;
+                }
+            }
+        }
+        inner.inflight_refresh_ms.insert(conn_id.to_owned(), at_ms);
+        true
+    }
+
+    /// Returns `true` when `FollowKey` mode currently sees an exhausted/depleted cached provider limit AND the 1-minute
+    /// refresh window has elapsed, so a top-up on the provider's site unblocks chat automatically.
+    pub fn needs_provider_refresh_before_chat(&self, conn: &ConnectionRecord, is_local: bool, at_ms: u64) -> bool {
+        if is_local || conn.limit.mode != LimitMode::FollowKey {
+            return false;
+        }
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(cached) = inner.provider_limits.get(&conn.id) else {
+            return false;
+        };
+        if at_ms.saturating_sub(cached.checked_at_ms) < PROVIDER_LIMIT_CACHE_MS {
+            return false;
+        }
+        let day = bangkok_day(at_ms);
+        let caps = effective_caps(conn, is_local, Some(cached), &day, inner.ledger.connections.get(&conn.id));
+        caps.provider_exhausted || caps.provider_remaining_msat == Some(0) || caps.provider_free_remaining == Some(0)
+    }
+
     /// Records the latest provider limit read result (including `Unread` on failure, never zero/free).
     pub fn record_provider_limit(&self, conn_id: &str, state: ProviderLimitState, at_ms: u64) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.provider_limits.insert(conn_id.to_owned(), CachedProviderLimit { checked_at_ms: at_ms, state });
+        inner.inflight_refresh_ms.remove(conn_id);
+        inner.provider_limits.insert(
+            conn_id.to_owned(),
+            CachedProviderLimit { checked_at_ms: at_ms, state, spent_since_msat: 0, msgs_since: 0 },
+        );
     }
 
     /// Drops cached provider limit when a key is cleared or replaced.
     pub fn clear_provider_limit(&self, conn_id: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.provider_limits.remove(conn_id);
+        inner.inflight_refresh_ms.remove(conn_id);
     }
 
-    /// Returns a read-only usage snapshot for `conn` at `at_ms`.
-    pub fn snapshot(
+    /// Returns a read-only usage snapshot for `conn` at `at_ms`, failing closed if the ledger cannot be read.
+    pub fn snapshot_checked(
         &self,
         home: &Path,
         conn: &ConnectionRecord,
         is_local: bool,
         has_limit_reader: bool,
         at_ms: u64,
-    ) -> ConnectionUsageView {
+    ) -> Result<ConnectionUsageView, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.ensure_loaded(home);
+        inner.ensure_loaded(home)?;
         inner.expire_stale_holds(home, at_ms);
 
         let day = bangkok_day(at_ms);
         let month = bangkok_month(at_ms);
-        let provider_limit = inner.provider_limits.get(&conn.id).map(|c| c.state.clone()).unwrap_or(
-            if has_limit_reader {
-                ProviderLimitState::Unread
-            } else {
-                ProviderLimitState::Unsupported
-            },
-        );
+        let fallback_cached;
+        let cached_opt = match inner.provider_limits.get(&conn.id) {
+            Some(c) => Some(c),
+            None => {
+                fallback_cached = CachedProviderLimit {
+                    checked_at_ms: 0,
+                    state: if has_limit_reader {
+                        ProviderLimitState::Unread
+                    } else {
+                        ProviderLimitState::Unsupported
+                    },
+                    spent_since_msat: 0,
+                    msgs_since: 0,
+                };
+                Some(&fallback_cached)
+            }
+        };
+        let provider_limit = cached_opt.map(|c| c.state.clone()).unwrap_or(ProviderLimitState::Unsupported);
         let ledger_entry = inner.ledger.connections.get(&conn.id);
-        let caps = effective_caps(conn, is_local, Some(&provider_limit), &day, ledger_entry);
+        let caps = effective_caps(conn, is_local, cached_opt, &day, ledger_entry);
         let (day_spent_msat, day_messages) = ledger_entry
             .and_then(|c| c.days.get(&day))
             .map_or((0, 0), |t| (t.spent_millisatang, t.messages));
         let month_spent_msat = ledger_entry
             .and_then(|c| c.months.get(&month))
             .map_or(0, |t| t.spent_millisatang);
-        let (day_held_msat, _, _) = inner.held_totals(&conn.id, &day, &month);
+        let (day_held_msat, _, _, _, _) = inner.held_totals(&conn.id, &day, &month);
         let today_bump_satang = ledger_entry
             .and_then(|c| c.today_bump.as_ref())
             .filter(|b| b.day == day)
@@ -593,7 +746,7 @@ impl KeyMeter {
         let at_limit = is_at_limit(day_spent_msat, month_spent_msat, day_messages, &caps);
         let near_limit = !at_limit && is_near_limit(day_spent_msat, month_spent_msat, day_messages, &caps);
 
-        ConnectionUsageView {
+        Ok(ConnectionUsageView {
             id: conn.id.clone(),
             provider: conn.provider.clone(),
             label: conn.label.clone(),
@@ -608,33 +761,67 @@ impl KeyMeter {
             effective_daily_cap_satang: caps.daily_satang,
             effective_monthly_cap_satang: caps.monthly_satang,
             effective_daily_messages: caps.daily_messages,
+            default_daily_cap_satang: DEFAULT_PAID_DAILY_CAP_SATANG,
             today_bump_satang,
             near_limit,
             at_limit,
             provider_limit,
             brake_used,
             brake_limit: BRAKE_MAX_CALLS,
-        }
+        })
+    }
+
+    /// Convenience snapshot for tests (expects a readable ledger).
+    #[cfg(test)]
+    pub fn snapshot(
+        &self,
+        home: &Path,
+        conn: &ConnectionRecord,
+        is_local: bool,
+        has_limit_reader: bool,
+        at_ms: u64,
+    ) -> ConnectionUsageView {
+        self.snapshot_checked(home, conn, is_local, has_limit_reader, at_ms).expect("readable test ledger")
     }
 }
 
 impl MeterInner {
-    fn ensure_loaded(&mut self, home: &Path) {
+    fn ensure_loaded(&mut self, home: &Path) -> Result<(), String> {
         if self.loaded_home.as_deref() == Some(home) {
-            return;
+            return Ok(());
         }
-        self.ledger = read_ledger(home).unwrap_or_default();
+        let mut loaded = read_ledger(home)?;
+        if !loaded.pending_holds.is_empty() {
+            // Settle any in-flight holds persisted before an unexpected exit/crash at worst-case cost.
+            for h in loaded.pending_holds.drain(..) {
+                let entry = loaded.connections.entry(h.conn_id).or_default();
+                for period in [entry.days.entry(h.day).or_default(), entry.months.entry(h.month).or_default()] {
+                    period.spent_millisatang = period.spent_millisatang.saturating_add(h.worst_msat);
+                    period.calls_abandoned = period.calls_abandoned.saturating_add(1);
+                    period.messages = period.messages.saturating_add(1);
+                }
+                prune_old_periods(entry);
+            }
+            write_ledger(home, &loaded)?;
+        }
+        self.ledger = loaded;
         self.loaded_home = Some(home.to_path_buf());
+        self.ledger_dirty = false;
+        Ok(())
     }
 
-    fn held_totals(&self, conn_id: &str, day: &str, month: &str) -> (u64, u32, u64) {
+    fn held_totals(&self, conn_id: &str, day: &str, month: &str) -> (u64, u32, u64, u64, u32) {
         let mut day_msat = 0u64;
         let mut day_msgs = 0u32;
         let mut month_msat = 0u64;
+        let mut all_msat = 0u64;
+        let mut all_msgs = 0u32;
         for h in self.holds.values() {
             if h.conn_id != conn_id {
                 continue;
             }
+            all_msat = all_msat.saturating_add(h.worst_msat);
+            all_msgs = all_msgs.saturating_add(1);
             if h.day == day {
                 day_msat = day_msat.saturating_add(h.worst_msat);
                 day_msgs = day_msgs.saturating_add(1);
@@ -643,7 +830,7 @@ impl MeterInner {
                 month_msat = month_msat.saturating_add(h.worst_msat);
             }
         }
-        (day_msat, day_msgs, month_msat)
+        (day_msat, day_msgs, month_msat, all_msat, all_msgs)
     }
 
     fn bump_refused(&mut self, conn_id: &str, day: &str, month: &str) {
@@ -662,9 +849,14 @@ impl MeterInner {
             return;
         }
         for id in expired {
+            self.ledger.pending_holds.retain(|p| p.hold_id != id);
             if let Some(h) = self.holds.remove(&id) {
                 if self.active_chats.get(&h.chat_key) == Some(&id) {
                     self.active_chats.remove(&h.chat_key);
+                }
+                if let Some(cached) = self.provider_limits.get_mut(&h.conn_id) {
+                    cached.spent_since_msat = cached.spent_since_msat.saturating_add(h.worst_msat);
+                    cached.msgs_since = cached.msgs_since.saturating_add(1);
                 }
                 let entry = self.ledger.connections.entry(h.conn_id).or_default();
                 for period in [entry.days.entry(h.day).or_default(), entry.months.entry(h.month).or_default()] {
@@ -674,7 +866,9 @@ impl MeterInner {
                 }
             }
         }
-        let _ = write_ledger(home, &self.ledger);
+        if write_ledger(home, &self.ledger).is_err() {
+            self.ledger_dirty = true;
+        }
     }
 }
 
@@ -682,15 +876,17 @@ struct EffectiveCaps {
     daily_satang: Option<u64>,
     monthly_satang: Option<u64>,
     daily_messages: Option<u32>,
-    provider_limit_satang: Option<u64>,
-    provider_remaining_satang: Option<u64>,
+    provider_limit_msat: Option<u128>,
+    provider_remaining_msat: Option<u128>,
+    provider_free_limit: Option<u32>,
+    provider_free_remaining: Option<u32>,
     provider_exhausted: bool,
 }
 
 fn effective_caps(
     conn: &ConnectionRecord,
     is_local: bool,
-    provider_limit: Option<&ProviderLimitState>,
+    cached_provider: Option<&CachedProviderLimit>,
     day: &str,
     ledger: Option<&ConnectionLedger>,
 ) -> EffectiveCaps {
@@ -699,14 +895,19 @@ fn effective_caps(
             daily_satang: None,
             monthly_satang: None,
             daily_messages: None,
-            provider_limit_satang: None,
-            provider_remaining_satang: None,
+            provider_limit_msat: None,
+            provider_remaining_msat: None,
+            provider_free_limit: None,
+            provider_free_remaining: None,
             provider_exhausted: false,
         };
     }
     let bump = ledger.and_then(|l| l.today_bump.as_ref()).filter(|b| b.day == day);
     let extra_satang = bump.and_then(|b| b.extra_satang).unwrap_or(0);
     let extra_msgs = bump.and_then(|b| b.extra_messages).unwrap_or(0);
+    let provider_limit = cached_provider.map(|c| &c.state);
+    let spent_since_msat = cached_provider.map_or(0, |c| c.spent_since_msat) as u128;
+    let msgs_since = cached_provider.map_or(0, |c| c.msgs_since);
 
     match conn.limit.mode {
         LimitMode::Unlimited => unreachable!(),
@@ -723,47 +924,60 @@ fn effective_caps(
                 daily_satang,
                 monthly_satang,
                 daily_messages,
-                provider_limit_satang: None,
-                provider_remaining_satang: None,
+                provider_limit_msat: None,
+                provider_remaining_msat: None,
+                provider_free_limit: None,
+                provider_free_remaining: None,
                 provider_exhausted: false,
             }
         }
         LimitMode::FollowKey => {
             if conn.free_tier {
-                let provider_free_cap = match provider_limit {
-                    Some(ProviderLimitState::Known(ProviderLimitInfo { free_daily_limit: Some(lim), .. })) => {
-                        Some(lim.saturating_add(extra_msgs).min(MAX_DAILY_MESSAGES))
+                let (free_lim, free_rem, free_exhausted) = match provider_limit {
+                    Some(ProviderLimitState::Known(info)) => {
+                        let rem = info.free_daily_remaining.map(|r| r.saturating_sub(msgs_since));
+                        let exhausted = info.exhausted || rem == Some(0);
+                        (info.free_daily_limit, rem, exhausted)
                     }
-                    _ => None,
+                    _ => (None, None, false),
                 };
                 return EffectiveCaps {
                     daily_satang: None,
                     monthly_satang: None,
-                    daily_messages: provider_free_cap,
-                    provider_limit_satang: None,
-                    provider_remaining_satang: None,
-                    provider_exhausted: matches!(
-                        provider_limit,
-                        Some(ProviderLimitState::Known(ProviderLimitInfo { exhausted: true, .. }))
-                    ),
+                    daily_messages: free_lim.map(|lim| lim.saturating_add(extra_msgs).min(MAX_DAILY_MESSAGES)),
+                    provider_limit_msat: None,
+                    provider_remaining_msat: None,
+                    provider_free_limit: free_lim,
+                    provider_free_remaining: free_rem,
+                    provider_exhausted: free_exhausted,
                 };
             }
             match provider_limit {
-                Some(ProviderLimitState::Known(info)) if info.has_provider_cap => EffectiveCaps {
-                    daily_satang: None,
-                    monthly_satang: None,
-                    daily_messages: None,
-                    provider_limit_satang: info.limit_satang,
-                    provider_remaining_satang: info.remaining_satang,
-                    provider_exhausted: info.exhausted,
-                },
+                Some(ProviderLimitState::Known(info)) if info.has_provider_cap => {
+                    let lim_msat = info.limit_satang.map(|s| (s as u128).saturating_mul(MILLISATANG_PER_SATANG as u128));
+                    let rem_msat = info
+                        .remaining_satang
+                        .map(|s| (s as u128).saturating_mul(MILLISATANG_PER_SATANG as u128).saturating_sub(spent_since_msat));
+                    EffectiveCaps {
+                        daily_satang: None,
+                        monthly_satang: None,
+                        daily_messages: None,
+                        provider_limit_msat: lim_msat,
+                        provider_remaining_msat: rem_msat,
+                        provider_free_limit: None,
+                        provider_free_remaining: None,
+                        provider_exhausted: info.exhausted || rem_msat == Some(0),
+                    }
+                }
                 // OpenRouter null limit, unreadable limit, or provider with no readable limit: fall back to Manut's daily cap.
                 _ => EffectiveCaps {
                     daily_satang: Some(DEFAULT_PAID_DAILY_CAP_SATANG.saturating_add(extra_satang).min(MAX_CAP_SATANG)),
                     monthly_satang: None,
                     daily_messages: None,
-                    provider_limit_satang: None,
-                    provider_remaining_satang: None,
+                    provider_limit_msat: None,
+                    provider_remaining_msat: None,
+                    provider_free_limit: None,
+                    provider_free_remaining: None,
                     provider_exhausted: matches!(
                         provider_limit,
                         Some(ProviderLimitState::Known(ProviderLimitInfo { exhausted: true, .. }))
@@ -792,7 +1006,7 @@ fn is_at_limit(day_spent: u64, month_spent: u64, day_msgs: u32, caps: &Effective
     if caps.provider_exhausted {
         return true;
     }
-    if caps.provider_remaining_satang == Some(0) {
+    if caps.provider_remaining_msat == Some(0) || caps.provider_free_remaining == Some(0) {
         return true;
     }
     if let Some(d) = caps.daily_satang {
@@ -829,12 +1043,21 @@ fn is_near_limit(day_spent: u64, month_spent: u64, day_msgs: u32, caps: &Effecti
             return true;
         }
     }
-    if let (Some(lim), Some(rem)) = (caps.provider_limit_satang, caps.provider_remaining_satang) {
+    if let (Some(lim), Some(rem)) = (caps.provider_limit_msat, caps.provider_remaining_msat) {
         if lim == 0 {
             return true;
         }
         let used = lim.saturating_sub(rem);
-        if (used as u128).saturating_mul(100) >= (lim as u128).saturating_mul(WARN_PERCENT as u128) {
+        if used.saturating_mul(100) >= lim.saturating_mul(WARN_PERCENT as u128) {
+            return true;
+        }
+    }
+    if let (Some(lim), Some(rem)) = (caps.provider_free_limit, caps.provider_free_remaining) {
+        if lim == 0 {
+            return true;
+        }
+        let used = lim.saturating_sub(rem);
+        if reaches_percent_count(used, lim, WARN_PERCENT) {
             return true;
         }
     }

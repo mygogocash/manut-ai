@@ -30,12 +30,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use store::{
-    find_connection, has_consent, list_consents, list_views, load_or_upgrade, record_consent, remove_connection,
-    set_connection_untested, unseal_key, update_connection_level, update_connection_limit, upsert_connection,
-    upsert_connection_with_untested, CompanyConsent, ConnectionRecord, ConnectionView, KeyStore, LimitConfig,
-    OsKeyStore, TryoutSummary,
+    find_connection, has_consent, has_consent_for_note, list_consents, list_views, load_or_upgrade, record_consent,
+    remove_connection, set_connection_untested, unseal_key, update_connection_level, update_connection_limit,
+    upsert_connection, upsert_connection_with_untested, CompanyConsent, ConnectionRecord, ConnectionView, KeyStore,
+    LimitConfig, OsKeyStore, TryoutSummary,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -413,16 +413,16 @@ impl Chats {
 ///   missing usage chunks, Stop without usage).
 /// - Zero (`ReleasedFailed`) when the provider refused or was unreachable before answering.
 pub(crate) fn settle_outcome_for(model: &ModelSpec, info: &StreamInfo) -> SettleOutcome {
-    if let Some((input_tokens, output_tokens)) = info.usage.complete() {
-        match model.cost_millisatang(input_tokens, output_tokens, DEFAULT_SATANG_PER_USD) {
-            Ok(millisatang) => return SettleOutcome::Exact { input_tokens, output_tokens, millisatang },
-            Err(_) => return SettleOutcome::Unreadable,
+    let completed_cleanly = !info.stopped && matches!(info.final_out, Out::Done | Out::Error(Failure::Cut | Failure::Declined));
+    if completed_cleanly {
+        if let Some((input_tokens, output_tokens)) = info.usage.complete() {
+            match model.cost_millisatang(input_tokens, output_tokens, DEFAULT_SATANG_PER_USD) {
+                Ok(millisatang) => return SettleOutcome::Exact { input_tokens, output_tokens, millisatang },
+                Err(_) => return SettleOutcome::Unreadable,
+            }
         }
     }
-    if info.status == Some(200)
-        || info.saw_delta
-        || matches!(info.final_out, Out::Done | Out::Error(Failure::Cut | Failure::Declined))
-    {
+    if info.status == Some(200) || info.saw_delta || info.stopped || completed_cleanly {
         return SettleOutcome::Unreadable;
     }
     SettleOutcome::ReleasedFailed
@@ -557,7 +557,8 @@ where
     } else {
         worst_case_millisatang(&model, system, lines, max_tokens).map_err(String::from)?
     };
-    let effective_chat_key = if chat_key.trim().is_empty() { conn.id.as_str() } else { chat_key };
+    let trimmed_chat = chat_key.trim();
+    let effective_chat_key = if trimmed_chat.is_empty() { conn.id.as_str() } else { trimmed_chat };
 
     let grant = meter
         .reserve(home, conn, provider.local, effective_chat_key, worst_msat, at_ms)
@@ -588,6 +589,9 @@ where
         }
     };
     let chats2 = chats.clone();
+    let was_untested = conn.untested;
+    let untested_conn_id = conn.id.clone();
+    let untested_home = home.to_path_buf();
     std::thread::spawn(move || {
         if grant.near_limit {
             sink(Out::Warning("near_limit"));
@@ -596,15 +600,19 @@ where
         let info = reader.run(&provider, &chats2, id, &mut sink);
         let outcome = settle_outcome_for(&model, &info);
         let post_near = guard.settle(outcome, at_ms);
+        if info.final_out == Out::Done && was_untested {
+            let _ = set_connection_untested(&untested_home, &untested_conn_id, false);
+        }
         if post_near && !grant.near_limit && matches!(info.final_out, Out::Done | Out::Error(Failure::Cut)) {
             sink(Out::Warning("near_limit"));
         }
-        if info.final_out == Out::Error(Failure::NoCredit) {
+        let is_no_credit = info.final_out == Out::Error(Failure::NoCredit);
+        sink(info.final_out);
+        if is_no_credit {
             if let Some(refresh) = on_no_credit {
                 refresh();
             }
         }
-        sink(info.final_out);
     });
     Ok(id)
 }
@@ -716,8 +724,71 @@ pub(crate) fn settle(
     }
 }
 
-/// Tests `key` against `provider_id` in `catalog` at `url` with a request that costs nothing (models list).
+/// Per-(home, provider) generation and active test child map so cancelling Settings, removing a key, or starting a
+/// newer save immediately stops an in-flight test curl and prevents a stale result from persisting (item 396).
+static SAVE_APPLY_LOCK: Mutex<()> = Mutex::new(());
+static SAVE_GEN: OnceLock<Mutex<HashMap<(PathBuf, String), u64>>> = OnceLock::new();
+static TEST_CHILDREN: OnceLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<Child>>>>>> = OnceLock::new();
+
+fn save_gen_map() -> &'static Mutex<HashMap<(PathBuf, String), u64>> {
+    SAVE_GEN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn test_children_map() -> &'static Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<Child>>>>> {
+    TEST_CHILDREN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bump_save_gen_locked(home: &Path, provider: &str) -> u64 {
+    let key = (home.to_path_buf(), provider.to_owned());
+    let next = {
+        let mut gens = save_gen_map().lock().unwrap_or_else(|e| e.into_inner());
+        let entry = gens.entry(key.clone()).or_insert(0);
+        *entry += 1;
+        *entry
+    };
+    let old_slot = {
+        let mut kids = test_children_map().lock().unwrap_or_else(|e| e.into_inner());
+        kids.remove(&key)
+    };
+    if let Some(slot) = old_slot {
+        if let Ok(mut guard) = slot.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+    next
+}
+
+fn current_save_gen(home: &Path, provider: &str) -> u64 {
+    let key = (home.to_path_buf(), provider.to_owned());
+    save_gen_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Cancels any in-flight `own_key_save_box` test for `provider` under `home` so closing Settings or removing a key
+/// kills the test curl immediately and prevents stale persistence.
+pub fn cancel_save_box(home: &Path, provider: &str) {
+    let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = bump_save_gen_locked(home, provider);
+}
+
+/// Tests `key` against `provider_id` in `catalog` at `url` with a request that costs nothing.
 pub fn test_at_with(catalog: &Catalog, provider_id: &str, url: &str, key: Option<&str>) -> &'static str {
+    test_at_with_slot(catalog, provider_id, url, key, None)
+}
+
+fn test_at_with_slot(
+    catalog: &Catalog,
+    provider_id: &str,
+    url: &str,
+    key: Option<&str>,
+    slot: Option<Arc<Mutex<Option<Child>>>>,
+) -> &'static str {
     let Some(provider) = catalog.provider(provider_id) else {
         return Failure::BadKey.word();
     };
@@ -733,10 +804,38 @@ pub fn test_at_with(catalog: &Catalog, provider_id: &str, url: &str, key: Option
         Err(f) => return f.word(),
     };
     drop(config);
+    let stdout = child.stdout.take();
+    if let Some(ref s) = slot {
+        if let Ok(mut guard) = s.lock() {
+            *guard = Some(child);
+        }
+    } else {
+        let mut status = None;
+        let mut other = String::new();
+        if let Some(out) = stdout {
+            let mut reader = BufReader::new(out);
+            while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_STREAM_LINE) {
+                if let Some(code) = line.strip_prefix(STATUS_MARK) {
+                    status = code.trim().parse::<u16>().ok();
+                } else if other.len() < MAX_ERROR {
+                    other.push_str(&line);
+                }
+            }
+        }
+        let code = child.wait().ok().and_then(|s| s.code());
+        return match status {
+            Some(200) => "ok",
+            Some(0) | None if code.is_some_and(offline_exit) => Failure::Offline.word(),
+            Some(0) => Failure::Offline.word(),
+            Some(s) => wire_for(provider.wire).map_failure(provider, s, &other).word(),
+            None => Failure::Failed.word(),
+        };
+    }
+
     let mut status = None;
     let mut other = String::new();
-    if let Some(stdout) = child.stdout.take() {
-        let mut reader = BufReader::new(stdout);
+    if let Some(out) = stdout {
+        let mut reader = BufReader::new(out);
         while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_STREAM_LINE) {
             if let Some(code) = line.strip_prefix(STATUS_MARK) {
                 status = code.trim().parse::<u16>().ok();
@@ -745,7 +844,8 @@ pub fn test_at_with(catalog: &Catalog, provider_id: &str, url: &str, key: Option
             }
         }
     }
-    let code = child.wait().ok().and_then(|s| s.code());
+    let child_opt = slot.as_ref().and_then(|s| s.lock().ok().and_then(|mut g| g.take()));
+    let code = child_opt.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
     match status {
         Some(200) => "ok",
         Some(0) | None if code.is_some_and(offline_exit) => Failure::Offline.word(),
@@ -819,7 +919,7 @@ pub fn refresh_provider_limit_at(
     if spec.limit_reader == LimitReaderKind::None {
         return Some(ProviderLimitState::Unsupported);
     }
-    if !meter.should_refresh_provider_limit(conn_id, at_ms, force) {
+    if !meter.try_claim_provider_limit_refresh(conn_id, at_ms, force) {
         return None;
     }
     let state = fetch_provider_limit_at(spec, url, key);
@@ -873,9 +973,9 @@ pub struct SaveBoxResult {
     pub untested: bool,
 }
 
-/// Lists all per-company consents recorded in `~/.manut/ai-connections.json` (S9, item 396).
-pub fn consents_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Vec<CompanyConsent>, String> {
-    list_consents(home, catalog, keys)
+/// Lists all per-company consents recorded in `~/.manut/ai-consents.json` (S9, item 396).
+pub fn consents_with(home: &Path, _catalog: &Catalog, _keys: &dyn KeyStore) -> Result<Vec<CompanyConsent>, String> {
+    list_consents(home)
 }
 
 pub fn consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
@@ -885,10 +985,11 @@ pub fn consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
 /// K4 one-box save-and-test flow (item 396):
 /// 1. Validates key format locally against `provider_id` (refuses admin keys and cross-provider prefixes).
 /// 2. Enforces per-company consent (S9): records `consent_words` with UTC date, or refuses `consent_required` when
-///    the person has not yet agreed for this company.
-/// 3. Tests the key against THAT ONE provider (`models` endpoint, free).
-/// 4. Keeps the key ONLY on `"ok"` (`untested: false`) or `"offline"` (`untested: true`, "not tested yet"). A refused
-///    key is never persisted to keychain or `ai-connections.json`.
+///    the person has not yet agreed for this company (or its current data-note id).
+/// 3. Tests the key against THAT ONE provider (`test` endpoint, falling back to `models`, free).
+/// 4. Keeps the key ONLY on `"ok"` (`untested: false`) or `"offline"` (`untested: true`, "not tested yet"), and never
+///    persists if superseded by a newer save, removal, or cancel while the test was running. A refused key is never
+///    persisted to keychain or `ai-connections.json`.
 #[allow(clippy::too_many_arguments)]
 pub fn save_box_at_with(
     home: &Path,
@@ -904,20 +1005,51 @@ pub fn save_box_at_with(
     let Some(spec) = catalog.provider(provider_id) else {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     };
+    if spec.local {
+        return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
+    }
     if spec.auth.kind != "none" && catalog.checked_key(provider_id, key).is_err() {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     }
     if let Some(words) = consent_words.map(str::trim).filter(|w| !w.is_empty()) {
-        record_consent(home, catalog, keys, provider_id, &spec.data_note.id, words)?;
-    } else if !has_consent(home, catalog, keys, provider_id)? {
+        record_consent(home, catalog, provider_id, &spec.data_note.id, words)?;
+    } else if !has_consent(home, catalog, provider_id)? {
         return Err("consent_required".into());
     }
 
     let url = match test_url_override {
         Some(u) => u.to_owned(),
-        None => catalog.endpoint_url(provider_id, "models", None).ok_or_else(|| "provider".to_string())?,
+        None => catalog.endpoint_url(provider_id, "test", None).ok_or_else(|| "provider".to_string())?,
     };
-    let test_result = test_at_with(catalog, provider_id, &url, if spec.auth.kind == "none" { None } else { Some(key) });
+    let slot = Arc::new(Mutex::new(None));
+    let my_gen = {
+        let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let g = bump_save_gen_locked(home, provider_id);
+        test_children_map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((home.to_path_buf(), provider_id.to_owned()), slot.clone());
+        g
+    };
+    let test_result = test_at_with_slot(
+        catalog,
+        provider_id,
+        &url,
+        if spec.auth.kind == "none" { None } else { Some(key) },
+        Some(slot.clone()),
+    );
+    {
+        let mut kids = test_children_map().lock().unwrap_or_else(|e| e.into_inner());
+        let map_key = (home.to_path_buf(), provider_id.to_owned());
+        if kids.get(&map_key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
+            kids.remove(&map_key);
+        }
+    }
+
+    let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if current_save_gen(home, provider_id) != my_gen {
+        return Ok(SaveBoxResult { kept: false, test: "cancelled".into(), untested: false });
+    }
     match test_result {
         "ok" => {
             upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(false), Some(key))?;
@@ -947,18 +1079,41 @@ pub fn save_box(
     save_box_at_with(home, Catalog::builtin(), &OsKeyStore, meter, provider_id, key, free_tier, consent_words, None)
 }
 
-/// Legacy command entrypoint (`own_key_save(provider, key)`): saves connection id = `provider`, preserving any
-/// existing custom label, limit or tryout on re-save, clears any cached provider limit and reads a fresh one if the
-/// provider exposes a limit endpoint.
+/// Legacy command entrypoint (`own_key_save(provider, key)`): requires S9 consent for cloud providers, saves
+/// connection id = `provider`, preserving any existing custom label, limit or tryout on re-save, clears any cached
+/// provider limit and reads a fresh one if the provider exposes a limit endpoint.
 pub fn save(home: &Path, meter: &KeyMeter, provider: &str, key: &str) -> Result<(), String> {
-    save_connection_with(home, Catalog::builtin(), &OsKeyStore, provider, provider, None, None, None, Some(key))?;
+    let cat = Catalog::builtin();
+    if cat.provider(provider).is_none_or(|p| p.local) {
+        return Err("refused".into());
+    }
+    if !has_consent(home, cat, provider)? {
+        return Err("consent_required".into());
+    }
+    {
+        let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = bump_save_gen_locked(home, provider);
+        save_connection_with(home, cat, &OsKeyStore, provider, provider, None, None, None, Some(key))?;
+    }
     meter.clear_provider_limit(provider);
-    refresh_provider_limit_with(home, Catalog::builtin(), &OsKeyStore, meter, provider, true, now_ms());
+    refresh_provider_limit_with(home, cat, &OsKeyStore, meter, provider, true, now_ms());
     Ok(())
 }
 
-/// Removes a connection by id (or provider id) from both the keychain and `ai-connections.json`.
+/// Removes a connection by id (or provider id) from both the keychain and `ai-connections.json`, cancelling any
+/// in-flight save-box test for that provider so a slow test cannot resurrect a removed key.
 pub fn clear_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id: &str) -> Result<(), String> {
+    let _apply = SAVE_APPLY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let providers_to_bump: Vec<String> = find_connection(home, catalog, keys, id)
+        .ok()
+        .flatten()
+        .map(|c| c.provider)
+        .into_iter()
+        .chain(std::iter::once(id.to_owned()))
+        .collect();
+    for p in providers_to_bump {
+        let _ = bump_save_gen_locked(home, &p);
+    }
     remove_connection(home, catalog, keys, id)
 }
 
@@ -1000,7 +1155,7 @@ pub fn usage_with(
         if refresh && has_reader && meter.should_refresh_provider_limit(&conn.id, at_ms, false) {
             refresh_provider_limit_with(home, catalog, keys, meter, &conn.id, false, at_ms);
         }
-        out.push(meter.snapshot(home, conn, spec.local, has_reader, at_ms));
+        out.push(meter.snapshot_checked(home, conn, spec.local, has_reader, at_ms)?);
     }
     Ok(out)
 }
@@ -1070,8 +1225,15 @@ pub fn bump_today(
     bump_today_with(home, Catalog::builtin(), &OsKeyStore, meter, id_or_provider, extra_satang, extra_messages, now_ms())
 }
 
-/// Tests the key kept for `id_or_provider` against its compiled-in models endpoint after verifying provider seal (S2).
-pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<&'static str, String> {
+/// Tests the key kept for `id_or_provider` against its compiled-in test endpoint (`paths.test` or `paths.models`)
+/// after verifying provider seal (S2) and per-company consent (S9). Local providers use the 2-second probe.
+pub(crate) fn test_with_origin(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    origin_override: Option<&str>,
+) -> Result<&'static str, String> {
     let conn = find_connection(home, catalog, keys, id_or_provider)?;
     let (conn_id, provider_id) = match conn {
         Some(c) => (c.id, c.provider),
@@ -1082,22 +1244,26 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
             return Ok("none");
         }
     };
-    let url = catalog.endpoint_url(&provider_id, "models", None).ok_or("provider")?;
     let spec = catalog.provider(&provider_id).ok_or("provider")?;
+    if spec.local {
+        return Ok(local::test_local_at(catalog, &provider_id, origin_override));
+    }
+    let url = catalog.endpoint_url(&provider_id, "test", None).ok_or("provider")?;
     if spec.auth.kind == "none" {
-        if spec.id == "ollama" {
-            if let Err(f) = local::verify_ollama_version_at(local::OLLAMA_ORIGIN) {
-                return Ok(f.word());
-            }
+        if !has_consent(home, catalog, &provider_id)? {
+            return Err("consent_required".into());
         }
         return Ok(test_at_with(catalog, &provider_id, &url, None));
     }
     match keys.read(&conn_id)? {
         Some(stored) => {
             let key = unseal_key(&conn_id, &provider_id, stored)?;
+            if !has_consent(home, catalog, &provider_id)? {
+                return Err("consent_required".into());
+            }
             let res = test_at_with(catalog, &provider_id, &url, Some(&key));
             if res == "ok" {
-                let _ = set_connection_untested(home, catalog, keys, &conn_id, false);
+                let _ = set_connection_untested(home, &conn_id, false);
             }
             Ok(res)
         }
@@ -1105,14 +1271,19 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
     }
 }
 
+pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_provider: &str) -> Result<&'static str, String> {
+    test_with_origin(home, catalog, keys, id_or_provider, None)
+}
+
 pub fn test(home: &Path, id_or_provider: &str) -> Result<&'static str, String> {
     test_with(home, Catalog::builtin(), &OsKeyStore, id_or_provider)
 }
 
 /// Streams Buddy's answer through connection `id_or_provider` to its compiled-in chat endpoint after verifying the
-/// keychain item's provider seal (S2) and enforcing the per-key meter and runaway brake (item 395).
+/// keychain item's provider seal (S2), per-company consent (S9), Ollama 0.17.1 + authoritative `/api/tags` cloud
+/// check (S8/S9), and the per-key meter and runaway brake (item 395).
 #[allow(clippy::too_many_arguments)]
-pub fn chat_with<F>(
+pub(crate) fn chat_with_origin<F>(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
@@ -1123,12 +1294,13 @@ pub fn chat_with<F>(
     system: &str,
     lines: &[Line],
     at_ms: u64,
+    origin_override: Option<&str>,
     sink: F,
 ) -> Result<u32, String>
 where
     F: FnMut(Out) + Send + 'static,
 {
-    let conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| {
+    let mut conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| {
         if catalog.provider(id_or_provider).is_some() {
             "none".to_string()
         } else {
@@ -1137,16 +1309,37 @@ where
     })?;
     let spec = catalog.provider(&conn.provider).ok_or("provider")?;
     if spec.id == "ollama" {
-        local::verify_ollama_version_at(local::OLLAMA_ORIGIN).map_err(|f| f.word().to_string())?;
+        let model_id = conn.model.as_deref().ok_or_else(|| "model".to_string())?;
+        let origin = origin_override.unwrap_or(local::OLLAMA_ORIGIN);
+        let (server_cloud, server_ctx) =
+            local::verify_ollama_model_at(origin, model_id).map_err(|f| f.word().to_string())?;
+        if server_cloud || conn.cloud_backed {
+            if !has_consent_for_note(home, "ollama", "ollama_cloud")? {
+                return Err("consent_required".into());
+            }
+        }
+        conn.cloud_backed = server_cloud;
+        if conn.context_tokens.is_none() {
+            conn.context_tokens = server_ctx;
+        }
     }
     let resolved = resolve_model_spec(spec, conn.model.as_deref(), conn.level, conn.context_tokens).map_err(String::from)?;
-    let url = catalog.endpoint_url(&conn.provider, "chat", Some(&resolved.id)).ok_or("provider")?;
+    let url = match (origin_override, spec.local) {
+        (Some(orig), true) => format!("{}{}", orig.trim_end_matches('/'), spec.paths.chat),
+        _ => catalog.endpoint_url(&conn.provider, "chat", Some(&resolved.id)).ok_or("provider")?,
+    };
     let key = if spec.auth.kind == "none" {
         None
     } else {
         let stored = keys.read(&conn.id)?.ok_or("none")?;
         Some(unseal_key(&conn.id, &conn.provider, stored)?)
     };
+    if !spec.local && !has_consent(home, catalog, &conn.provider)? {
+        return Err("consent_required".into());
+    }
+    if spec.limit_reader != LimitReaderKind::None && meter.needs_provider_refresh_before_chat(&conn, spec.local, at_ms) {
+        refresh_provider_limit_with(home, catalog, keys, meter, &conn.id, false, at_ms);
+    }
     let on_no_credit: Option<Box<dyn FnOnce() + Send>> = if spec.limit_reader != LimitReaderKind::None {
         let home_clone = home.to_path_buf();
         let meter_clone = meter.clone();
@@ -1175,6 +1368,26 @@ where
         sink,
         on_no_credit,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn chat_with<F>(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    chats: &Arc<Chats>,
+    meter: &Arc<KeyMeter>,
+    id_or_provider: &str,
+    chat_key: &str,
+    system: &str,
+    lines: &[Line],
+    at_ms: u64,
+    sink: F,
+) -> Result<u32, String>
+where
+    F: FnMut(Out) + Send + 'static,
+{
+    chat_with_origin(home, catalog, keys, chats, meter, id_or_provider, chat_key, system, lines, at_ms, None, sink)
 }
 
 #[allow(clippy::too_many_arguments)]

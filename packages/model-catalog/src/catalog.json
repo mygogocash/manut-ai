@@ -400,6 +400,7 @@
       "paths": {
         "chat": "/api/v1/chat/completions",
         "models": "/api/v1/models",
+        "test": "/api/v1/key",
         "limit": "/api/v1/key"
       },
       "auth": {

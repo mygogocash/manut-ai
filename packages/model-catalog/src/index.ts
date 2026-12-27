@@ -26,6 +26,7 @@ export interface AuthSpec {
 export interface PathsSpec {
   readonly chat: string;
   readonly models: string;
+  readonly test?: string;
   readonly limit?: string;
 }
 
@@ -227,10 +228,12 @@ export function parseCatalog(raw: unknown): Catalog {
     if (!isRecord(entry.paths)) throw new Error(`catalog: ${id}.paths must be an object`);
     const chatPath = assertSafePath(entry.paths.chat, `${id}.paths.chat`);
     const modelsPath = assertSafePath(entry.paths.models, `${id}.paths.models`);
+    const testPath = entry.paths.test === undefined ? undefined : assertSafePath(entry.paths.test, `${id}.paths.test`);
     const limitPath = entry.paths.limit === undefined ? undefined : assertSafePath(entry.paths.limit, `${id}.paths.limit`);
     const paths: PathsSpec = Object.freeze({
       chat: chatPath,
       models: modelsPath,
+      ...(testPath !== undefined ? { test: testPath } : {}),
       ...(limitPath !== undefined ? { limit: limitPath } : {}),
     });
 
@@ -516,17 +519,25 @@ export function validateKeyFormat(providerId: string, key: string, catalog: Cata
   return true;
 }
 
-/** Builds the compiled-in endpoint URL for `providerId` and endpoint `what` (`chat`, `models`, `limit`).
+/** Builds the compiled-in endpoint URL for `providerId` and endpoint `what` (`chat`, `models`, `test`, `limit`).
+ *  `test` uses `paths.test` when set and falls back to `paths.models`.
  *  Cloud providers always use https://; only `local: true` providers on 127.0.0.1 use http://. */
 export function endpointUrl(
   providerId: string,
-  what: "chat" | "models" | "limit",
+  what: "chat" | "models" | "test" | "limit",
   catalog: Catalog = CATALOG,
   modelId?: string,
 ): string | null {
   const provider = findProvider(providerId, catalog);
   if (!provider) return null;
-  const rawPath = what === "chat" ? provider.paths.chat : what === "models" ? provider.paths.models : provider.paths.limit;
+  const rawPath =
+    what === "chat"
+      ? provider.paths.chat
+      : what === "models"
+        ? provider.paths.models
+        : what === "test"
+          ? (provider.paths.test ?? provider.paths.models)
+          : provider.paths.limit;
   if (!rawPath) return null;
   let path = rawPath;
   if (path.includes("{model}")) {

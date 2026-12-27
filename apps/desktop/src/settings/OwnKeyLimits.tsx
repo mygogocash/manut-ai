@@ -7,6 +7,8 @@ import { Modes } from "../ui/Modes";
 import { satangText } from "../pages/job";
 import {
   DEFAULT_PAID_DAILY_CAP_SATANG,
+  MAX_CAP_SATANG,
+  MAX_DAILY_MESSAGES,
   type ConnectionLimit,
   type ConnectionUsageView,
   type ProviderLimitState,
@@ -15,6 +17,7 @@ import {
 export interface OwnKeyLimitsProps {
   spec: ProviderSpec;
   usage: ConnectionUsageView | null;
+  usageError?: boolean;
   busy: boolean;
   onSaveLimit: (limit: ConnectionLimit) => void;
   onOpenLimitPage?: () => void;
@@ -31,13 +34,25 @@ function parseOptionalWholeNumber(raw: string): number | undefined | null {
   return n;
 }
 
-function providerLimitSummary(spec: ProviderSpec, state: ProviderLimitState): string {
+function providerLimitSummary(
+  spec: ProviderSpec,
+  state: ProviderLimitState,
+  freeTier: boolean,
+  defaultCapSatang: number,
+): string {
   if (state.kind === "unread") return t("bai.lim.providerUnread", { provider: spec.name });
   if (state.kind === "unsupported") {
-    return t("bai.lim.providerNone", { provider: spec.name, cap: satangText(DEFAULT_PAID_DAILY_CAP_SATANG) });
+    return t("bai.lim.providerNone", { provider: spec.name, cap: satangText(defaultCapSatang) });
+  }
+  if (freeTier && state.freeDailyLimit !== null && state.freeDailyRemaining !== null) {
+    return t("bai.lim.providerFreeRemaining", {
+      provider: spec.name,
+      remaining: String(state.freeDailyRemaining),
+      limit: String(state.freeDailyLimit),
+    });
   }
   if (!state.hasProviderCap) {
-    return t("bai.lim.providerNoCap", { provider: spec.name, cap: satangText(DEFAULT_PAID_DAILY_CAP_SATANG) });
+    return t("bai.lim.providerNoCap", { provider: spec.name, cap: satangText(defaultCapSatang) });
   }
   if (state.remainingSatang !== null && state.limitSatang !== null) {
     return t("bai.lim.providerRemainingOf", {
@@ -52,7 +67,7 @@ function providerLimitSummary(spec: ProviderSpec, state: ProviderLimitState): st
   return t("bai.lim.providerUnread", { provider: spec.name });
 }
 
-export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }: OwnKeyLimitsProps) {
+export function OwnKeyLimits({ spec, usage, usageError = false, busy, onSaveLimit, onOpenLimitPage }: OwnKeyLimitsProps) {
   const currentLimit: ConnectionLimit = usage?.limit ?? { mode: "follow_key" };
   const [mode, setMode] = useState<LimitMode>(currentLimit.mode);
   const [dailySatang, setDailySatang] = useState<string>(
@@ -100,7 +115,7 @@ export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }
     setError(null);
     if (freeTier) {
       const msgs = parseOptionalWholeNumber(dailyMessages);
-      if (msgs === null || msgs === undefined || msgs <= 0) {
+      if (msgs === null || msgs === undefined || msgs <= 0 || msgs > MAX_DAILY_MESSAGES) {
         setError(t("bai.lim.invalid"));
         return;
       }
@@ -109,7 +124,13 @@ export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }
     }
     const day = parseOptionalWholeNumber(dailySatang);
     const month = parseOptionalWholeNumber(monthlySatang);
-    if (day === null || month === null || (day === undefined && month === undefined)) {
+    if (
+      day === null ||
+      month === null ||
+      (day === undefined && month === undefined) ||
+      (day !== undefined && day > MAX_CAP_SATANG) ||
+      (month !== undefined && month > MAX_CAP_SATANG)
+    ) {
       setError(t("bai.lim.invalid"));
       return;
     }
@@ -119,6 +140,8 @@ export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }
       ...(month !== undefined ? { monthlySatang: month } : {}),
     });
   };
+
+  const defaultCapSatang = usage?.defaultDailyCapSatang ?? DEFAULT_PAID_DAILY_CAP_SATANG;
 
   return (
     <div className="st-note" data-testid={`bai-limits-${x}`} style={{ marginTop: 6 }}>
@@ -131,7 +154,9 @@ export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }
                   today: satangText(usage.daySpentSatang),
                   month: satangText(usage.monthSpentSatang),
                 })
-            : t("bai.lim.usageNone")}
+            : usageError
+              ? t("bai.lim.providerUnread", { provider: spec.name })
+              : t("bai.lim.usageNone")}
         </span>
         {usage?.atLimit && (
           <span className="st-tag" data-testid={`bai-limit-at-${x}`}>
@@ -149,7 +174,7 @@ export function OwnKeyLimits({ spec, usage, busy, onSaveLimit, onOpenLimitPage }
       </div>
       {usage && (
         <div data-testid={`bai-provider-limit-${x}`} style={{ marginTop: 2 }}>
-          {providerLimitSummary(spec, usage.providerLimit)}
+          {providerLimitSummary(spec, usage.providerLimit, freeTier, defaultCapSatang)}
         </div>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>

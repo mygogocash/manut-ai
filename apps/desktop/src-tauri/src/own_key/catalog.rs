@@ -88,6 +88,8 @@ pub struct PathsSpec {
     pub chat: String,
     pub models: String,
     #[serde(default)]
+    pub test: Option<String>,
+    #[serde(default)]
     pub limit: Option<String>,
 }
 
@@ -247,6 +249,11 @@ impl Catalog {
                     return Err(format!("catalog: unsafe path {path} for {}", p.id));
                 }
             }
+            if let Some(test_path) = &p.paths.test {
+                if !safe_path(test_path) {
+                    return Err(format!("catalog: unsafe test path {test_path} for {}", p.id));
+                }
+            }
             if let Some(limit) = &p.paths.limit {
                 if !safe_path(limit) {
                     return Err(format!("catalog: unsafe limit path {limit} for {}", p.id));
@@ -368,13 +375,15 @@ impl Catalog {
         PrefixDetection::Unknown
     }
 
-    /// Compiled-in endpoint URL for `provider_id` and `what` (`chat`, `models`, `limit`).
+    /// Compiled-in endpoint URL for `provider_id` and `what` (`chat`, `models`, `test`, `limit`).
+    /// `test` uses `paths.test` when set and falls back to `paths.models`.
     /// Always `https://` for cloud providers; `http://127.0.0.1[:port]` only for `local: true` providers.
     pub fn endpoint_url(&self, provider_id: &str, what: &str, model_id: Option<&str>) -> Option<String> {
         let p = self.provider(provider_id)?;
         let raw_path = match what {
             "chat" => p.paths.chat.as_str(),
             "models" => p.paths.models.as_str(),
+            "test" => p.paths.test.as_deref().unwrap_or(p.paths.models.as_str()),
             "limit" => p.paths.limit.as_deref()?,
             _ => return None,
         };
