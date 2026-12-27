@@ -22,12 +22,14 @@ import { getStore, setNotifyEnabled } from "../state/store";
 import { HOUR_MS, parseBangkokTime } from "./deadlines";
 import {
   beginDisputeSession,
+  buildDisputeRoleEntries,
   isDisputeSessionShut,
   MockDisputesHost,
   nextDisputeRoleSyncSeq,
   observeDisputeShops,
   resetDisputeRoleSyncCache,
   resetDisputeSessionForTest,
+  resolveDisputeScope,
   retryPendingDisputeClear,
   setDisputesHostForTest,
   shutDisputeSession,
@@ -926,5 +928,16 @@ describe("dispute reminders, role sync, and sign-out suspension", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stays fail-closed when shops.list is omitted from a partial store snapshot", () => {
+    expect(resolveDisputeScope({ current: "ws-a" }, true)).toEqual({
+      workspace: "ws-a",
+      role: "helper",
+      owner: false,
+      pending: false,
+    });
+    expect(buildDisputeRoleEntries({ current: "ws-a" }, true)).toEqual([]);
+    expect(buildDisputeRoleEntries({ current: null }, false)).toEqual([{ workspace: "local", role: "owner" }]);
   });
 });

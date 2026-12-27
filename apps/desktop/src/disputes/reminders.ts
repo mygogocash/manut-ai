@@ -422,6 +422,11 @@ export function triggerDisputeReminderCheck(): void {
   void engine().checkOnce();
 }
 
+function currentStoreShops(): unknown {
+  const store = getStore();
+  return store && typeof store.getState === "function" ? store.getState().shops : undefined;
+}
+
 /**
  * Suspend all dispute access immediately, cancel any in-flight reminder work, revoke shell roles with a higher
  * monotonic sequence number, and wipe mounted UI state. Stays shut until a new authenticated sign-in starts.
@@ -429,7 +434,7 @@ export function triggerDisputeReminderCheck(): void {
 export function clearDisputeSessionState(): void {
   selectedCaseFromNotification = null;
   sharedEngine?.reset();
-  void shutDisputeSession(getDisputesHost(), getStore().getState().shops);
+  void shutDisputeSession(getDisputesHost(), currentStoreShops());
   notifySignOutListeners();
 }
 
@@ -439,7 +444,7 @@ onForgetShop(() => {
   clearDisputeSessionState();
 });
 onSignedIn(() => {
-  beginDisputeSession(getStore().getState().shops);
+  beginDisputeSession(currentStoreShops());
 });
 
 /** Start the background reminder loop once while the main window runs; syncs workspace roles from app start. */
