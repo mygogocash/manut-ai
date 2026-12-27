@@ -361,7 +361,7 @@ fn seal_line(key: &[u8; KEY_BYTES], chat: &str, seq: u64, plaintext: &[u8]) -> R
         n: BASE64URL_NOPAD.encode(&nonce_bytes),
         c: BASE64URL_NOPAD.encode(&buf),
     };
-    serde_json::to_string(&env).map_err(|e| e.to_string())
+    serde_json::to_string(&env).map_err(|_| "encode".to_string())
 }
 
 fn open_line(key: &[u8; KEY_BYTES], chat: &str, raw_line: &str) -> Result<(u64, Value), OpenErr> {
@@ -756,7 +756,7 @@ pub fn append(home: &Path, keys: &dyn KeyStore, input: AppendInput) -> Result<Va
         entry_map.insert("model".into(), m);
     }
     let entry_val = Value::Object(entry_map);
-    let plain = serde_json::to_vec(&entry_val).map_err(|e| e.to_string())?;
+    let plain = serde_json::to_vec(&entry_val).map_err(|_| "encode".to_string())?;
     let sealed = seal_line(&key, &input.chat, seq, &plain)?;
     if sealed.len() > MAX_LINE_BYTES {
         return Err("entry_too_large".into());
@@ -1022,6 +1022,9 @@ mod tests {
         }
         fn unavailable() -> Self {
             Self { key: Mutex::new(None), status: StorageStatus::Unavailable }
+        }
+        fn locked() -> Self {
+            Self { key: Mutex::new(None), status: StorageStatus::Locked }
         }
         fn has_key(&self) -> bool {
             self.key.lock().unwrap().is_some()
@@ -1520,6 +1523,94 @@ mod tests {
         .unwrap();
         assert_eq!(saved.pointer("/what/type").and_then(Value::as_str), Some("job"));
         assert!(!saved.pointer("/what/note").and_then(Value::as_str).unwrap().contains(canary));
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn no_chat_text_reaches_any_error_message() {
+        let sentinel = "PRIVATE_CHAT_SENTINEL_492817";
+        let h = temp_home("no-leak");
+        let keys = MemKeys::new();
+
+        // Collect errors from every refusal and failure path carrying `sentinel` in the chat payload.
+        let mut errors: Vec<String> = Vec::new();
+        errors.push(append(&h, &keys, owner_input("../bad", "e-1", 1000, sentinel)).unwrap_err());
+        errors.push(append(&h, &keys, owner_input("c-ok", "", 1000, sentinel)).unwrap_err());
+        errors.push(
+            append(
+                &h,
+                &keys,
+                AppendInput {
+                    chat: "c-ok".into(),
+                    id: "e-place".into(),
+                    at: 1000,
+                    place: "mars".into(),
+                    by: json!({ "kind": "owner" }),
+                    what: json!({ "type": "message", "text": sentinel }),
+                    model: None,
+                },
+            )
+            .unwrap_err(),
+        );
+        errors.push(
+            append(
+                &h,
+                &keys,
+                AppendInput {
+                    chat: "c-ok".into(),
+                    id: "e-by".into(),
+                    at: 1000,
+                    place: "computer".into(),
+                    by: json!({ "kind": "stranger" }),
+                    what: json!({ "type": "message", "text": sentinel }),
+                    model: None,
+                },
+            )
+            .unwrap_err(),
+        );
+        let oversized = format!("{sentinel} {}", "x".repeat(MAX_LINE_BYTES + 1024));
+        errors.push(append(&h, &keys, owner_input("c-ok", "e-big", 1000, &oversized)).unwrap_err());
+        errors.push(append(&h, &MemKeys::unavailable(), owner_input("c-ok", "e-unavail", 1000, sentinel)).unwrap_err());
+        errors.push(append(&h, &MemKeys::locked(), owner_input("c-ok", "e-lock", 1000, sentinel)).unwrap_err());
+
+        // Corrupt and newer-version files on disk refuse append and read without echoing chat text.
+        append(&h, &keys, owner_input("c-corrupt", "e-1", 1000, sentinel)).unwrap();
+        let path = root(&h).join("c-corrupt.jsonl");
+        let mut raw = fs::read(&path).unwrap();
+        let mid = raw.len() / 2;
+        raw[mid] ^= 0xff;
+        fs::write(&path, raw).unwrap();
+        errors.push(append(&h, &keys, owner_input("c-corrupt", "e-2", 2000, sentinel)).unwrap_err());
+        if let ReadResult::Unreadable { reason } = read_page(&h, &keys, "c-corrupt", None, None).unwrap() {
+            errors.push(reason);
+        } else {
+            panic!("expected unreadable corrupt file");
+        }
+
+        // Future version v2 file refuses without leaking text.
+        let v2_path = root(&h).join("c-v2.jsonl");
+        fs::write(&v2_path, "{\"v\":2,\"seq\":1,\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"AAAAAAAAAAAAAAAAAAAAAA\"}\n").unwrap();
+        errors.push(append(&h, &keys, owner_input("c-v2", "e-1", 1000, sentinel)).unwrap_err());
+        if let ReadResult::Unreadable { reason } = read_page(&h, &keys, "c-v2", None, None).unwrap() {
+            errors.push(reason);
+        } else {
+            panic!("expected unreadable v2 file");
+        }
+
+        // Copied file opened on another computer (fresh key) refuses with only a static reason code.
+        append(&h, &keys, owner_input("c-copy", "e-1", 1000, sentinel)).unwrap();
+        let other_keys = MemKeys::new();
+        other_keys.get(true).unwrap();
+        if let ReadResult::Unreadable { reason } = read_page(&h, &other_keys, "c-copy", None, None).unwrap() {
+            errors.push(reason);
+        } else {
+            panic!("expected unreadable on another computer's key");
+        }
+
+        assert!(!errors.is_empty());
+        for err in &errors {
+            assert!(!err.contains(sentinel), "chat text leaked into error: {err}");
+        }
         let _ = fs::remove_dir_all(&h);
     }
 

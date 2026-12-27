@@ -8,6 +8,8 @@ import { StandInBuddyHost } from "./mock/buddyKit";
 import { SampleBuddy } from "./ownKey";
 import { decodeChatPage } from "./http/chat";
 import { historyEntriesToMsgs } from "./historyReader";
+import { clearErrors, recentErrors, recordError } from "../report/errors";
+import { buildReport } from "../report/report";
 import {
   createMemoryChatLogHost,
   deleteAllLocalChats,
@@ -288,5 +290,96 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     await deleteAllLocalChats(liveMem);
     const listedAfterAll = (await host2.handle("thread.list", { bot: "buddy" })) as { threads: ThreadRow[] };
     expect(listedAfterAll.threads).toEqual([]);
+  });
+
+  it("keeps chat text out of error messages, console logs, and Settings > Report a problem", async () => {
+    const sentinel = "PRIVATE_ORDER_NOTE_774411";
+    clearErrors();
+    const consoleCalls: unknown[][] = [];
+    const spies = (["log", "warn", "error", "info", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        consoleCalls.push(args);
+      }),
+    );
+
+    const mind: BuddyMind = {
+      who: () => ({ model: "claude", provider: "claude" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "coding_agent", maker: "claude", name: "claude" } }),
+      send: () => {},
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "claude", label: "Claude", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "claude", label: "Claude", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+
+    try {
+      const failureModes = [
+        "chat_full",
+        "chats_full",
+        "keychain",
+        "corrupt",
+        "unsupported_version",
+        `unexpected shell failure echoing ${sentinel}`,
+      ];
+      const caughtMessages: string[] = [];
+
+      for (const mode of failureModes) {
+        resetLocalChatUiState();
+        const failingLog: ChatLogHost = {
+          chatLogStatus: async () => "ready",
+          chatLogAppend: async () => {
+            throw new Error(mode);
+          },
+          chatLogRead: async () => ({ status: "unreadable", reason: "corrupt" }),
+          chatLogList: async () => ({ status: "ok", chats: [] }),
+          chatLogDelete: async () => {},
+          chatLogDeleteAll: async () => {},
+        };
+        const host = new MockHost({ now: () => T0, pace: 0, buddy: mind, chatLog: failingLog });
+        try {
+          await host.handle("chat.send", { bot: "buddy", text: `Customer note: ${sentinel}` });
+          throw new Error("expected chat.send to reject");
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          caughtMessages.push(msg);
+          // Mirror createStore.ts (`send.failed` / `chat.failed`), which feeds Settings > Report a problem.
+          recordError("chat", msg, T0 * 1000);
+        }
+        await host.handle("chat.open", { bot: "buddy" });
+      }
+
+      const report = buildReport({
+        app: "0.1.2",
+        edition: "github",
+        macos: "15.4",
+        chip: "Apple M2",
+        agents: [],
+        git: { installed: true, version: "2.45.0" },
+        errors: recentErrors(),
+        switches: [],
+        home: "/Users/test",
+      });
+
+      expect(caughtMessages.length).toBe(failureModes.length);
+      for (const msg of caughtMessages) {
+        expect(msg).not.toContain(sentinel);
+      }
+      for (const err of recentErrors()) {
+        expect(err.text).not.toContain(sentinel);
+      }
+      expect(report).not.toContain(sentinel);
+      expect(JSON.stringify(consoleCalls)).not.toContain(sentinel);
+    } finally {
+      clearErrors();
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });
