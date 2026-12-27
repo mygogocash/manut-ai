@@ -44,7 +44,7 @@ import {
 } from "../disputes/host";
 import { emitDisputeDataChanged, triggerDisputeReminderCheck } from "../disputes/reminders";
 import { buildThaiStatement } from "../disputes/statement";
-import type { DisputeCase, Marketplace as DisputeMarketplace } from "../disputes/types";
+import type { DisputeCase, FactId, Marketplace as DisputeMarketplace } from "../disputes/types";
 import {
   emitSellerPayoutDataChanged,
   getSellerPayoutHost,
@@ -241,6 +241,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
   const [appealTarget, setAppealTarget] = useState<ParcelOrderRecord | null>(null);
   const [pickupTimeInput, setPickupTimeInput] = useState("");
   const [deadlineInput, setDeadlineInput] = useState("");
+  const [confirmPackedReady, setConfirmPackedReady] = useState(false);
   const [appealCase, setAppealCase] = useState<DisputeCase | null>(null);
   const [appealBusy, setAppealBusy] = useState(false);
   const [appealError, setAppealError] = useState<string | null>(null);
@@ -273,6 +274,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     setAppealCase(null);
     setPickupTimeInput("");
     setDeadlineInput("");
+    setConfirmPackedReady(false);
     setAppealBusy(false);
     setAppealError(null);
     setAppealNotice(null);
@@ -633,6 +635,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
       setAppealCase(null);
       setPickupTimeInput("");
       setDeadlineInput("");
+      setConfirmPackedReady(false);
 
       if (!scope.owner || isDisputeSessionShut()) return;
       const myWs = scope.workspace;
@@ -667,6 +670,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
           setAppealCase(existing);
           setPickupTimeInput(extractPickupTimeFromCase(existing));
           setDeadlineInput(existing.manualDeadline ?? "");
+          setConfirmPackedReady((existing.tickedFacts ?? []).includes("parcels_ready_at_pickup_time"));
         }
       } catch {
         // Keep panel open so owner can still create a new appeal case.
@@ -721,6 +725,10 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
         noteParts.push(t("parcels.appeal.noteTracking", { tracking: appealTarget.trackingNumber }));
       }
 
+      const tickedFacts: FactId[] = confirmPackedReady
+        ? ["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"]
+        : ["carrier_did_not_arrive_pickup"];
+
       const saved = await dHost.save(myWs, "owner", {
         ...(appealCase ? { id: appealCase.id } : {}),
         marketplace: mkt,
@@ -737,7 +745,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
         outcome: appealCase?.outcome ?? "open",
         amountSatang: appealCase?.amountSatang ?? null,
         notes: noteParts.join(" | ").slice(0, 1000) || appealCase?.notes || "",
-        tickedFacts: ["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"],
+        tickedFacts,
       });
       if (
         appealGenRef.current !== myAppealGen ||
@@ -768,7 +776,16 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
         setAppealBusy(false);
       }
     }
-  }, [appealTarget, appealCase, pickupTimeInput, deadlineInput, scope.owner, scope.workspace, connected]);
+  }, [
+    appealTarget,
+    appealCase,
+    pickupTimeInput,
+    deadlineInput,
+    confirmPackedReady,
+    scope.owner,
+    scope.workspace,
+    connected,
+  ]);
 
   const handleAddAppealPhoto = useCallback(async () => {
     if (!appealCase || !scope.owner || isDisputeSessionShut()) return;
@@ -1258,6 +1275,16 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                       />
                     </label>
                   </div>
+
+                  <label className="mp-check-row">
+                    <input
+                      type="checkbox"
+                      checked={confirmPackedReady}
+                      onChange={(e) => setConfirmPackedReady(e.target.checked)}
+                      data-testid="parcels-appeal-confirm-ready"
+                    />
+                    <span>{t("parcels.appeal.confirmReadyLabel")}</span>
+                  </label>
 
                   {appealError && (
                     <p className="mp-loss" role="alert" data-testid="parcels-appeal-error">

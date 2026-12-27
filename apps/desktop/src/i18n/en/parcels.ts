@@ -59,6 +59,7 @@ export const parcels = {
   "parcels.appeal.pickupTimePlaceholder": "For example 2026-12-27 16:30",
   "parcels.appeal.deadlineLabel": "Appeal deadline from seller centre (Asia/Bangkok)",
   "parcels.appeal.deadlinePlaceholder": "YYYY-MM-DD HH:mm",
+  "parcels.appeal.confirmReadyLabel": "Confirm parcels were packed and ready at the scheduled pickup time",
   "parcels.appeal.save": "Save appeal in evidence pack",
   "parcels.appeal.saving": "Saving appeal...",
   "parcels.appeal.saved": "Pickup appeal saved in the dispute evidence pack.",

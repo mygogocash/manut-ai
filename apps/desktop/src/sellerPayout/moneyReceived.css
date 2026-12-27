@@ -408,3 +408,18 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.mp-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.mp-check-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}

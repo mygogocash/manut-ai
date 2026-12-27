@@ -59,6 +59,7 @@ export const parcels = {
   "parcels.appeal.pickupTimePlaceholder": "例如 2026-12-27 16:30",
   "parcels.appeal.deadlineLabel": "卖家中心申诉截止时间 (Asia/Bangkok)",
   "parcels.appeal.deadlinePlaceholder": "YYYY-MM-DD HH:mm",
+  "parcels.appeal.confirmReadyLabel": "确认在约定揽收时间前包裹已打包并准备好交寄",
   "parcels.appeal.save": "保存到纠纷证据包",
   "parcels.appeal.saving": "正在保存申诉...",
   "parcels.appeal.saved": "已将未揽收申诉保存到纠纷证据包。",

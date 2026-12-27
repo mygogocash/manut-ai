@@ -15,6 +15,7 @@ import {
   setDisputesHostForTest,
   syncDisputeRoles,
 } from "../disputes/host";
+import { buildThaiStatement } from "../disputes/statement";
 import {
   MockSellerFilesHost,
   setSellerFilesHostForTests,
@@ -285,11 +286,33 @@ describe("ParcelsAttentionSection", () => {
     await click(container.querySelector('[data-testid="parcels-appeal-save"]'));
 
     // Saved directly into DisputesHost with carrier_no_pickup and typed seller centre deadline.
+    // Readiness fact is NOT ticked by default unless the owner explicitly confirms it.
     const listed = await disputesHost.list("ws-own", "owner");
     expect(listed.cases).toHaveLength(1);
     expect(listed.cases[0]?.reason).toBe("carrier_no_pickup");
     expect(listed.cases[0]?.orderNumber).toBe("SHP-SEND-1");
     expect(listed.cases[0]?.manualDeadline).toBe("2026-12-29T18:00");
+    expect(listed.cases[0]?.tickedFacts).toEqual(["carrier_did_not_arrive_pickup"]);
+
+    // Direct check: buildThaiStatement must NOT claim packed/ready unless parcels_ready_at_pickup_time is confirmed.
+    const unconfirmedStmt = buildThaiStatement({
+      reason: "carrier_no_pickup",
+      tickedFacts: ["carrier_did_not_arrive_pickup"],
+      factValues: {},
+      evidence: [],
+      requestAt: "2026-12-27T16:30",
+    });
+    expect(unconfirmedStmt.text).toContain("ขนส่งไม่ได้เข้ารับพัสดุตามเวลานัดหมาย (2026-12-27 16:30 น.)");
+    expect(unconfirmedStmt.text).not.toContain("พัสดุแพ็กพร้อมส่งมอบ");
+
+    const confirmedStmt = buildThaiStatement({
+      reason: "carrier_no_pickup",
+      tickedFacts: ["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"],
+      factValues: {},
+      evidence: [],
+      requestAt: "2026-12-27T16:30",
+    });
+    expect(confirmedStmt.text).toContain("พัสดุแพ็กพร้อมส่งมอบ");
 
     // Attach pickup photo via dispute evidence pack OS picker mock.
     disputesHost.control.pickQueue = [
@@ -307,26 +330,44 @@ describe("ParcelsAttentionSection", () => {
       expect(container.querySelector('[data-testid="parcels-appeal-photos-count"]')?.textContent).toContain("1");
     });
 
-    // Thai statement comes from item 391 builder: includes validated pickup time, NO false photo claim before photo,
-    // and neutral Thai slot label once photo is attached, with zero polite particles.
+    // Thai statement comes from item 391 builder: includes validated pickup time, NO unconfirmed packed/ready claim,
+    // NO false photo claim before photo, and neutral Thai slot label once photo is attached, with zero polite particles.
     const stmt = container.querySelector('[data-testid="parcels-appeal-statement"]')?.textContent ?? "";
-    expect(stmt).toContain("พัสดุแพ็กพร้อมส่งมอบ");
+    expect(stmt).not.toContain("พัสดุแพ็กพร้อมส่งมอบ");
     expect(stmt).toContain("2026-12-27 16:30 น.");
     expect(stmt).not.toContain("บันทึกภาพพร้อมเวลาไว้เป็นหลักฐาน");
     expect(stmt).toContain("แนบหลักฐานที่ 1: ภาพพัสดุที่แพ็กรอรับตามเวลานัดรับสินค้า");
     expect(stmt).not.toMatch(/ค่ะ|คะ|ครับ/);
 
-    // Reopening the appeal panel restores the pickup time and re-saving preserves it.
+    // Reopening the appeal panel restores pickup time and unchecked readiness; ticking it adds the packed/ready fact.
     await click(container.querySelector('[data-testid="parcels-appeal-close"]'));
     await click(container.querySelector('[data-testid="parcels-appeal-btn-to_send_24h-SHP-SEND-1"]'));
     expect((container.querySelector('[data-testid="parcels-appeal-time"]') as HTMLInputElement).value).toBe(
       "2026-12-27 16:30",
     );
+    expect(
+      (container.querySelector('[data-testid="parcels-appeal-confirm-ready"]') as HTMLInputElement).checked,
+    ).toBe(false);
+    await click(container.querySelector('[data-testid="parcels-appeal-confirm-ready"]'));
     await setInput(container.querySelector('[data-testid="parcels-appeal-deadline"]'), "2026-12-30 18:00");
     await click(container.querySelector('[data-testid="parcels-appeal-save"]'));
     const updated = await disputesHost.list("ws-own", "owner");
     expect(updated.cases[0]?.requestAt).toBe("2026-12-27T16:30");
     expect(updated.cases[0]?.notes).toContain("2026-12-27 16:30");
+    expect(updated.cases[0]?.tickedFacts).toEqual([
+      "parcels_ready_at_pickup_time",
+      "carrier_did_not_arrive_pickup",
+    ]);
+    expect(container.querySelector('[data-testid="parcels-appeal-statement"]')?.textContent).toContain(
+      "พัสดุแพ็กพร้อมส่งมอบ",
+    );
+
+    // Reopening again restores the confirmed readiness checkbox as ticked.
+    await click(container.querySelector('[data-testid="parcels-appeal-close"]'));
+    await click(container.querySelector('[data-testid="parcels-appeal-btn-to_send_24h-SHP-SEND-1"]'));
+    expect(
+      (container.querySelector('[data-testid="parcels-appeal-confirm-ready"]') as HTMLInputElement).checked,
+    ).toBe(true);
 
     // Open folder invokes DisputesHost.openCaseFolder.
     await click(container.querySelector('[data-testid="parcels-appeal-open-folder"]'));

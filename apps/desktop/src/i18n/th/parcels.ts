@@ -59,6 +59,7 @@ export const parcels = {
   "parcels.appeal.pickupTimePlaceholder": "เช่น 2026-12-27 16:30",
   "parcels.appeal.deadlineLabel": "เส้นตายยื่นอุทธรณ์จากหน้าผู้ขาย (Asia/Bangkok)",
   "parcels.appeal.deadlinePlaceholder": "YYYY-MM-DD HH:mm",
+  "parcels.appeal.confirmReadyLabel": "ยืนยันว่าพัสดุแพ็กพร้อมส่งมอบครบตามเวลานัดรับสินค้า",
   "parcels.appeal.save": "บันทึกในชุดหลักฐานข้อพิพาท",
   "parcels.appeal.saving": "กำลังบันทึกเรื่องอุทธรณ์...",
   "parcels.appeal.saved": "บันทึกเรื่องขนส่งไม่มารับไว้ในชุดหลักฐานข้อพิพาทแล้ว",

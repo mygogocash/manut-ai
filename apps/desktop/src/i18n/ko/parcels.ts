@@ -59,6 +59,7 @@ export const parcels = {
   "parcels.appeal.pickupTimePlaceholder": "예: 2026-12-27 16:30",
   "parcels.appeal.deadlineLabel": "셀러 센터 이의제기 마감 기한 (Asia/Bangkok)",
   "parcels.appeal.deadlinePlaceholder": "YYYY-MM-DD HH:mm",
+  "parcels.appeal.confirmReadyLabel": "예정된 수거 시각까지 택배 포장과 인계 준비가 완료되었음을 확인",
   "parcels.appeal.save": "증빙 팩에 저장",
   "parcels.appeal.saving": "저장 중...",
   "parcels.appeal.saved": "미수거 이의제기를 분쟁 증빙 팩에 저장했습니다.",

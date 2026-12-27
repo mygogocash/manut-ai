@@ -59,6 +59,7 @@ export const parcels = {
   "parcels.appeal.pickupTimePlaceholder": "例: 2026-12-27 16:30",
   "parcels.appeal.deadlineLabel": "セラーセンターの異議申立締切 (Asia/Bangkok)",
   "parcels.appeal.deadlinePlaceholder": "YYYY-MM-DD HH:mm",
+  "parcels.appeal.confirmReadyLabel": "集荷予定時刻までに荷物の梱包と引き渡し準備が完了していたことを確認する",
   "parcels.appeal.save": "証拠パックに保存",
   "parcels.appeal.saving": "保存中...",
   "parcels.appeal.saved": "集荷不履行アピールを証拠パックに保存しました。",

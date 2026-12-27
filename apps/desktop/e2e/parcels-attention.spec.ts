@@ -178,11 +178,13 @@ test("displays all four lists, editable thresholds, overlapping order, carrier d
 
   // Carrier did not come -> save into dispute evidence pack, attach photo, verify Thai statement & open folder.
   await page.getByTestId("parcels-appeal-btn-to_send_24h-SHP-SEND-1").click();
+  await expect(page.getByTestId("parcels-appeal-confirm-ready")).not.toBeChecked();
   await page.getByTestId("parcels-appeal-time").fill("2026-12-27 16:30");
   await page.getByTestId("parcels-appeal-deadline").fill("2026-12-29 18:00");
   await page.getByTestId("parcels-appeal-save").click();
   await expect(page.getByTestId("parcels-appeal-statement")).toContainText("ขนส่งไม่ได้เข้ารับพัสดุ");
   await expect(page.getByTestId("parcels-appeal-statement")).toContainText("2026-12-27 16:30 น.");
+  await expect(page.getByTestId("parcels-appeal-statement")).not.toContainText("พัสดุแพ็กพร้อมส่งมอบ");
   await expect(page.getByTestId("parcels-appeal-statement")).not.toContainText("บันทึกภาพพร้อมเวลาไว้เป็นหลักฐาน");
 
   await page.getByTestId("parcels-appeal-add-photo").click();
