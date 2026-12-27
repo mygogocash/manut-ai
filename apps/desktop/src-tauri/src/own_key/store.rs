@@ -158,7 +158,7 @@ pub struct ConnectionsFile {
 /// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents, offline-untested ids,
 /// local-model metadata, and model-level overrides so older builds reading v1 `ai-connections.json` never fail.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ConsentsFile {
     pub version: u32,
     #[serde(default)]
@@ -599,12 +599,7 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
             continue;
         }
         let Some(spec) = catalog.provider(legacy_id) else { continue };
-        let kept = match keys.kept(legacy_id) {
-            Ok(v) => v,
-            Err(e) if e == "unavailable" => false,
-            Err(e) => return Err(e),
-        };
-        if kept {
+        if keys.kept(legacy_id)? {
             if file.connections.len() < MAX_CONNECTIONS {
                 file.connections.push(ConnectionRecord {
                     id: legacy_id.to_owned(),

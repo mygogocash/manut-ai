@@ -865,13 +865,21 @@ pub fn test_at(provider: &str, url: &str, key: &str) -> &'static str {
 
 /// Whether each provider in `catalog` has at least one saved key kept in `keys` (`{<provider>: bool}`).
 /// Upgrades legacy `openai`/`anthropic` keychain items into `ai-connections.json` on first call without reading
-/// password values.
+/// password values. Fails closed on OS keychain errors (`"keychain"`, `"unavailable"`), while `connections_with`
+/// still exposes saved keyless local connections.
 pub fn status_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result<Value, String> {
-    let views = list_views(home, catalog, keys)?;
+    let file = load_or_upgrade(home, catalog, keys)?;
+    let mut kept_providers = std::collections::HashSet::new();
+    for conn in &file.connections {
+        let is_keyless = catalog.provider(&conn.provider).is_some_and(|p| p.auth.kind == "none");
+        let has = if is_keyless { true } else { keys.kept(&conn.id)? };
+        if has {
+            kept_providers.insert(conn.provider.as_str());
+        }
+    }
     let mut out = serde_json::Map::new();
     for p in &catalog.providers {
-        let has = views.iter().any(|v| v.provider == p.id && v.kept);
-        out.insert(p.id.clone(), Value::Bool(has));
+        out.insert(p.id.clone(), Value::Bool(kept_providers.contains(p.id.as_str())));
     }
     Ok(Value::Object(out))
 }
