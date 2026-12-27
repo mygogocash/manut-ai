@@ -632,6 +632,7 @@ pub fn test_local_at(catalog: &Catalog, provider_id: &str, origin_override: Opti
 
 /// Scans an Ollama server at `origin` (always `127.0.0.1:<port>`), enforcing the 0.17.1 minimum version, checking LAN
 /// exposure on `lan_probe_origin`, flagging cloud models (`remote_host`/`remote_model`), and reading context windows.
+#[cfg(test)]
 pub fn scan_ollama_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -> LocalServerReport {
     let probes: Vec<(String, Option<Ipv4Addr>)> = lan_probe_origin
         .map(|o| vec![(o.to_owned(), allow_lan_ipv4)])
@@ -804,6 +805,7 @@ pub fn parse_lmstudio_models(body: &str) -> Option<Vec<LocalModelInfo>> {
 
 /// Scans an LM Studio server at `origin` (always `127.0.0.1:<port>`), trying `/api/v0/models` for context metadata
 /// before falling back to `/v1/models`, and probing LAN exposure on `lan_probe_origin`.
+#[cfg(test)]
 pub fn scan_lmstudio_at(origin: &str, lan_probe_origin: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -> LocalServerReport {
     let probes: Vec<(String, Option<Ipv4Addr>)> = lan_probe_origin
         .map(|o| vec![(o.to_owned(), allow_lan_ipv4)])
