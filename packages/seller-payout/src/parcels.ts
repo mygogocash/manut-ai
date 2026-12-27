@@ -724,7 +724,8 @@ export function buildCarrierMessage(
   const carrier = sanitizeSingleLine(parcel.carrier, 80);
   const tracking = sanitizeSingleLine(parcel.trackingNumber, 80);
   const pickupTime = sanitizeSingleLine(opts.pickupTime, 60);
-  const hasDelivered = typeof parcel.deliveredAt === "number" && Number.isFinite(parcel.deliveredAt);
+  const deliveredAt =
+    typeof parcel.deliveredAt === "number" && Number.isFinite(parcel.deliveredAt) ? parcel.deliveredAt : null;
 
   if (opts.lang === "th") {
     const lines: string[] = [];
@@ -746,8 +747,8 @@ export function buildCarrierMessage(
     lines.push(`แพลตฟอร์ม: ${mkt}`);
     lines.push(`หมายเลขคำสั่งซื้อ: ${orderId}`);
     if (tracking) lines.push(`หมายเลขพัสดุ: ${tracking}`);
-    if (hasDelivered) {
-      lines.push(`วันที่ส่งมอบตามระบบ: ${formatDayBangkok(parcel.deliveredAt!)}`);
+    if (deliveredAt !== null) {
+      lines.push(`วันที่ส่งมอบตามระบบ: ${formatDayBangkok(deliveredAt)}`);
     } else if (parcel.shippedAt !== null) {
       const shippedDay = formatDayBangkok(parcel.shippedAt);
       const elapsed =
@@ -766,7 +767,7 @@ export function buildCarrierMessage(
       lines.push(`สถานะการคืนสินค้า: ${sanitizeSingleLine(parcel.returnStatus, 80)}`);
     }
     lines.push(
-      hasDelivered
+      deliveredAt !== null
         ? "ขอให้ตรวจสอบหลักฐานการนำส่ง (POD) หรือสถานะการสแกนล่าสุด"
         : "ขอให้ตรวจสอบสถานะล่าสุดและแจ้งกำหนดนำส่งที่ชัดเจน",
     );
@@ -793,8 +794,8 @@ export function buildCarrierMessage(
   lines.push(`Marketplace: ${mkt}`);
   lines.push(`Order ID: ${orderId}`);
   if (tracking) lines.push(`Tracking number: ${tracking}`);
-  if (hasDelivered) {
-    lines.push(`Delivered date in order file: ${formatDayBangkok(parcel.deliveredAt!)}.`);
+  if (deliveredAt !== null) {
+    lines.push(`Delivered date in order file: ${formatDayBangkok(deliveredAt)}.`);
   } else if (parcel.shippedAt !== null) {
     const shippedDay = formatDayBangkok(parcel.shippedAt);
     const elapsed =
@@ -813,7 +814,7 @@ export function buildCarrierMessage(
     lines.push(`Return status: ${sanitizeSingleLine(parcel.returnStatus, 80)}.`);
   }
   lines.push(
-    hasDelivered
+    deliveredAt !== null
       ? "Please check proof of delivery (POD) or the latest scan status."
       : "Please check the latest scan and confirm the delivery schedule.",
   );

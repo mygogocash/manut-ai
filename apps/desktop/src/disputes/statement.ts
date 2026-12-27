@@ -215,7 +215,7 @@ function formatPickupTimeThai(raw: string | null | undefined): string | null {
   if (typeof raw !== "string") return null;
   const m = SAFE_BANGKOK_TS.exec(raw.trim());
   if (!m) return null;
-  return m[2] ? `${m[1]} ${m[2]} น.` : m[1]!;
+  return m[2] ? `${m[1]} ${m[2]} น.` : m[1];
 }
 
 /**
