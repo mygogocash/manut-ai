@@ -407,7 +407,7 @@ describe("a month, hold and record written before item 412", () => {
     expect(read.totals.features).toEqual({ manut_chat: { spentMillisatang: 9_000, calls: 3 } });
     expect(read.calls).toEqual([expect.objectContaining({ id: "call-pre-412", feature: "manut_chat", member: "before_members" })]);
     expect(read.holds).toEqual([expect.objectContaining({ callId: "call-hold-pre-412", feature: "team_work", member: "before_members" })]);
-    const legacyExport = (await tenantExport(bindings, tenant)) as {
+    const legacyExport = (await (await tenantExport(bindings, tenant)).json()) as {
       model: { months: { members: MemberShares }[]; calls: MeterRecord[]; holds: { callId: string; feature?: string; member?: string }[] };
     };
     expect(legacyExport.model.months[0]!.members).toEqual({ before_members: { spentMillisatang: 9_000, calls: 3 } });

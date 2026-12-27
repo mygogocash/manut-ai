@@ -351,7 +351,7 @@ function readHolds(kv: SyncKvStorage, tenant: string): MeterHold[] {
 /// threshold the charge took the month to. Every way a call ends goes through
 /// here, so a call is counted once, and both breakdowns move with the whole in
 /// the same write.
-function close(kv: SyncKvStorage, tenant: string, hold: Hold, record: MeterRecord, nowMs: number): void {
+function close(kv: SyncKvStorage, tenant: string, hold: Hold | MeterHold, record: MeterRecord, nowMs: number): void {
   const totals = readTotals(kv, tenant, hold.month);
   const features = featureShares(totals);
   const share = features[record.feature] ?? { spentMillisatang: 0, calls: 0 };
