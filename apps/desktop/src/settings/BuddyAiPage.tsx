@@ -21,10 +21,13 @@ import {
   aiChoice,
   classifyKeyStatusError,
   validKeyStatus,
+  type ConnectionLimit,
+  type ConnectionUsageView,
   type KeyStatusError,
   failureSaid,
   keyPageOf,
   keysChanged,
+  limitPageOf,
   onAiChoice,
   providerName,
   setAiChoice,
@@ -37,6 +40,7 @@ import {
   type Provider,
   type Runtime,
 } from "../runtime/ownKey";
+import { OwnKeyLimits } from "./OwnKeyLimits";
 import { Row } from "./DevRow";
 import { satangText } from "../pages/job";
 import { runtimeKind, startedRuntime } from "../runtime";
@@ -66,6 +70,8 @@ export interface BuddyAiViewProps {
   sampleOn?: boolean;
   /** Whether Connected mode is active: shows a note that Connected chats currently use Manut AI's workspace service (PROV-03). */
   connectedNote?: boolean;
+  /** Per-connection own-key usage & spending limits, keyed by provider id. Separate from `hostedUse`. */
+  usage?: Record<Provider, ConnectionUsageView>;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onDraft: (provider: Provider, value: string) => void;
@@ -73,6 +79,8 @@ export interface BuddyAiViewProps {
   onTest: (provider: Provider) => void;
   onRemove: (provider: Provider) => void;
   onGetKey: (provider: Provider) => void;
+  onSaveLimit?: (provider: Provider, limit: ConnectionLimit) => void;
+  onOpenLimitPage?: (provider: Provider) => void;
 }
 
 /** Each feature's name on the page (item 304f). */
@@ -235,6 +243,15 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                     {p.busy === x ? t("bai.testing") : note?.text}
                   </div>
                 )}
+                {has && p.onSaveLimit && (
+                  <OwnKeyLimits
+                    spec={spec}
+                    usage={p.usage?.[x] ?? null}
+                    busy={p.busy !== null}
+                    onSaveLimit={(limit) => p.onSaveLimit?.(x, limit)}
+                    onOpenLimitPage={spec.limitPage && p.onOpenLimitPage ? () => p.onOpenLimitPage?.(x) : undefined}
+                  />
+                )}
               </div>
             );
           })}
@@ -305,22 +322,39 @@ export function BuddyAiPage({
   }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
+  const [usage, setUsage] = useState<Record<Provider, ConnectionUsageView>>({});
   const [drafts, setDrafts] = useState<Record<Provider, string>>({});
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
   useEffect(() => onAiChoice(() => setChoice(aiChoice(catalog))), [catalog]);
   const generation = useRef(0);
-  const read = useCallback(async () => {
-    const mine = ++generation.current;
-    try {
-      const result = await host.ownKeyStatus();
-      if (mine === generation.current) setKept(validKeyStatus(result, catalog) ? result : "unknown");
-    } catch (error) {
-      if (mine === generation.current) setKept(classifyKeyStatusError(error));
-    }
-  }, [host, catalog]);
+  const read = useCallback(
+    async (refreshLimits = false) => {
+      const mine = ++generation.current;
+      try {
+        const result = await host.ownKeyStatus();
+        if (mine !== generation.current) return;
+        const ok = validKeyStatus(result, catalog);
+        setKept(ok ? result : "unknown");
+        if (ok && host.ownKeyUsage) {
+          const list = await host.ownKeyUsage(refreshLimits).catch(() => null);
+          if (mine === generation.current && Array.isArray(list)) {
+            const byProvider: Record<Provider, ConnectionUsageView> = {};
+            for (const row of list) {
+              if (!byProvider[row.provider]) byProvider[row.provider] = row;
+            }
+            setUsage(byProvider);
+          }
+        }
+      } catch (error) {
+        if (mine === generation.current) setKept(classifyKeyStatusError(error));
+      }
+    },
+    [host, catalog],
+  );
   useEffect(() => {
-    void read();
+    // Refresh provider limits when Settings opens (rate-limited to at most once a minute in the shell).
+    void read(true);
     const invalidate = () => {
       generation.current += 1;
     };
@@ -352,6 +386,7 @@ export function BuddyAiPage({
       sampleOn={!hosted && runtimeKind() === "mock"}
       connectedNote={!!hosted || runtimeKind() === "http"}
       kept={kept}
+      usage={usage}
       drafts={drafts}
       notes={notes}
       busy={busy}
@@ -378,6 +413,20 @@ export function BuddyAiPage({
       }
       onGetKey={(x) => {
         const page = keyPageOf(x, catalog);
+        if (page) void openExternal(page);
+      }}
+      onSaveLimit={
+        host.ownKeySetLimit
+          ? (x, limit) => {
+              void run(x, async () => {
+                await host.ownKeySetLimit?.(x, limit);
+                return "saved";
+              });
+            }
+          : undefined
+      }
+      onOpenLimitPage={(x) => {
+        const page = limitPageOf(x, catalog);
         if (page) void openExternal(page);
       }}
     />

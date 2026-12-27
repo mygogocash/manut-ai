@@ -155,8 +155,10 @@ struct Shell {
     /// Buddy's chats through the person's own coding agent (buddy_chat.rs), kept apart from the coding sessions' so a
     /// coding session's reset never stops one and the page can send them only what a conversation needs.
     buddy: Arc<ChatSessions>,
-    /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
+    /// Buddy's answers through the person's own AI key (own_key), so Stop can end one.
     own_key: Arc<own_key::Chats>,
+    /// Per-key usage meter and runaway brake (item 395), behind one lock before `curl` starts.
+    own_key_meter: Arc<own_key::limits::KeyMeter>,
     /// The allowance's streamed answers (api_stream.rs), so Stop can end one. A registry of its own, so an id of the key's
     /// road can never stop one of these.
     hosted_streams: Arc<own_key::Chats>,
@@ -2581,20 +2583,22 @@ async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::sto
 /// Keep the key the person pasted for `provider` in the keychain and record its connection metadata, replacing one
 /// kept before. Not a key of that provider's shape: `refused`.
 #[tauri::command]
-async fn own_key_save(webview: tauri::Webview, provider: String, key: String) -> Result<(), String> {
+async fn own_key_save(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, key: String) -> Result<(), String> {
     // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
     let key = Zeroizing::new(key);
     main_window_only(webview.label())?;
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || own_key::save(&home, &provider, &key)).await.map_err(|e| e.to_string())?
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&home, &meter, &provider, &key)).await.map_err(|e| e.to_string())?
 }
 
 /// Remove the key and connection record kept for `provider` (or connection id).
 #[tauri::command]
-async fn own_key_clear(webview: tauri::Webview, provider: String) -> Result<(), String> {
+async fn own_key_clear(webview: tauri::Webview, shell: State<'_, Shell>, provider: String) -> Result<(), String> {
     main_window_only(webview.label())?;
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || own_key::clear(&home, &provider)).await.map_err(|e| e.to_string())?
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&home, &meter, &provider)).await.map_err(|e| e.to_string())?
 }
 
 /// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
@@ -2607,13 +2611,16 @@ async fn own_key_test(webview: tauri::Webview, provider: String) -> Result<Strin
 }
 
 /// Stream Buddy's answer to `lines` through the key kept for `provider` (or connection id), with Buddy's instructions
-/// `system`. Events come on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+/// `system`, behind the per-key usage meter and runaway brake. Events come on `on_event`: `{event:"delta", text}`,
+/// optional `{event:"warning", kind:"near_limit"}`, and then one `{event:"done"}` or `{event:"error", kind}`.
 #[tauri::command]
-async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, chat_key: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     main_window_only(webview.label())?;
     let home = user_home()?;
     let chats = shell.own_key.clone();
-    tauri::async_runtime::spawn_blocking(move || own_key::chat(&home, &chats, &provider, &system, &lines, move |out| {
+    let meter = shell.own_key_meter.clone();
+    let chat_key = chat_key.unwrap_or_else(|| provider.clone());
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&home, &chats, &meter, &provider, &chat_key, &system, &lines, move |out| {
         let _ = on_event.send(out.wire());
     }))
     .await
@@ -2626,6 +2633,33 @@ async fn own_key_stop(webview: tauri::Webview, shell: State<'_, Shell>, id: u32)
     main_window_only(webview.label())?;
     shell.own_key.stop(id);
     Ok(())
+}
+
+/// Per-connection own-key usage, caps and provider limit snapshot (item 395). Separate from the API gateway ledger.
+#[tauri::command]
+async fn own_key_usage(webview: tauri::Webview, shell: State<'_, Shell>, refresh: Option<bool>) -> Result<Vec<own_key::limits::ConnectionUsageView>, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    let refresh = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || own_key::usage(&home, &meter, refresh)).await.map_err(|e| e.to_string())?
+}
+
+/// Updates a saved connection's spending/message limit configuration without touching its key (item 395).
+#[tauri::command]
+async fn own_key_set_limit(webview: tauri::Webview, provider: String, limit: own_key::store::LimitConfig) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::set_limit(&home, &provider, limit)).await.map_err(|e| e.to_string())?
+}
+
+/// Raises a saved connection's cap for TODAY ONLY (current Bangkok day) without changing tomorrow's limit (item 395).
+#[tauri::command]
+async fn own_key_bump_today(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, extra_satang: Option<u64>, extra_messages: Option<u32>) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::bump_today(&home, &meter, &provider, extra_satang, extra_messages)).await.map_err(|e| e.to_string())?
 }
 
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
@@ -3644,6 +3678,7 @@ pub fn run() {
                 chats,
                 buddy: ChatSessions::new(),
                 own_key: own_key::Chats::new(),
+                own_key_meter: own_key::limits::KeyMeter::new(),
                 hosted_streams: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
@@ -4058,6 +4093,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         own_key_test,
         own_key_chat,
         own_key_stop,
+        own_key_usage,
+        own_key_set_limit,
+        own_key_bump_today,
         session_reveal,
         session_open_terminal,
         editors_installed,
@@ -4262,6 +4300,9 @@ mod tests {
             "async fn own_key_test(",
             "async fn own_key_chat(",
             "async fn own_key_stop(",
+            "async fn own_key_usage(",
+            "async fn own_key_set_limit(",
+            "async fn own_key_bump_today(",
         ] {
             let body = &src[src.find(command).unwrap()..];
             let body = &body[..body.find("\n}\n").unwrap()];

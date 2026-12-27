@@ -112,4 +112,49 @@ describe("Settings › Manut's AI", () => {
     expect(words(html)).toContain("Paste a key that starts with sk-acme-.");
     expect(words(html)).toContain("The key works. Manut can answer through Acme AI.");
   });
+
+  it("shows separate per-key usage limits with honest label, unread state, 80% warning and provider limit link (item 395)", () => {
+    const html = draw({
+      hostedOn: true,
+      hostedUse: { allowanceSatang: 5000, spentSatang: 300, byFeature: [] },
+      kept: { openai: true, anthropic: false },
+      usage: {
+        openai: {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI",
+          freeTier: false,
+          limit: { mode: "follow_key" },
+          day: "2026-12-27",
+          month: "2026-12",
+          daySpentSatang: 4200,
+          monthSpentSatang: 4200,
+          dayMessages: 12,
+          heldSatang: 0,
+          effectiveDailyCapSatang: 5000,
+          effectiveMonthlyCapSatang: null,
+          effectiveDailyMessages: null,
+          todayBumpSatang: 0,
+          nearLimit: true,
+          atLimit: false,
+          providerLimit: { kind: "unread" },
+          brakeUsed: 2,
+          brakeLimit: 60,
+        },
+      },
+      onSaveLimit: noop,
+      onOpenLimitPage: noop,
+    });
+    const text = words(html);
+    // Hosted allowance (฿3) and own-key spend (฿42) are shown separately, never added to ฿45.
+    expect(text).toContain("฿3 of ฿50 used this month.");
+    expect(text).toContain("Used in Manut: ฿42 today, ฿42 this month.");
+    expect(text).not.toContain("฿45");
+    expect(text).toContain("Counts only what Manut used. The same key may be used elsewhere.");
+    expect(text).toContain("Near limit (80%+)");
+    expect(text).toContain("Could not read OpenAI's limit right now.");
+    expect(html).toContain('data-testid="bai-limit-page-openai"');
+    expect(text).toContain("Set a limit at OpenAI");
+    expect(text).toContain("60 calls in 10 minutes");
+  });
 });

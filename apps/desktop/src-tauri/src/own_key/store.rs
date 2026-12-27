@@ -584,3 +584,24 @@ pub fn find_connection(
     }
     Ok(None)
 }
+
+/// Updates the `LimitConfig` on an existing connection in `~/.manut/ai-connections.json` without touching its key.
+pub fn update_connection_limit(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    limit: LimitConfig,
+) -> Result<(), String> {
+    super::limits::validate_limit_config(&limit).map_err(String::from)?;
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let idx = file
+        .connections
+        .iter()
+        .position(|c| c.id == id_or_provider)
+        .or_else(|| file.connections.iter().position(|c| c.provider == id_or_provider))
+        .ok_or_else(|| "none".to_string())?;
+    file.connections[idx].limit = limit;
+    write_store(home, &file)
+}

@@ -76,14 +76,29 @@ or choose a compatible agent before sending.
 - **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.
 - **Streaming.** The provider's server-sent events are read line by line and reach the page as `delta` events on a Tauri
   channel, then one `done` or `error`. Stop kills the request.
-- **Plain-words errors and early endings.** A refusal or early end is read into one of eight words (`bad_key`, `no_credit`,
-  `busy`, `model`, `offline`, `declined`, `cut`, `failed`), and the page says each in plain words (`bai.err.*`). `declined`
-  covers Anthropic `stop_reason: "refusal"` and OpenAI `finish_reason: "content_filter"` (plus model refusal deltas and
-  policy-violation HTTP refusals): any partial streamed text is replaced by the plain notice, and the refused turn is
-  omitted from later model context so subsequent messages are not repeatedly refused. `cut` covers Anthropic
-  `stop_reason: "max_tokens"` and OpenAI `finish_reason: "length"`, keeping any text that arrived (closing any open code
-  fence before the notice), or saying when the limit was reached before any visible words were written. The provider's own
-  error or refusal text is never passed on, since OpenAI's answer to a wrong key repeats part of it.
+- **Plain-words errors and early endings.** A refusal or early end is read into plain words (`bad_key`, `no_credit`,
+  `busy`, `model`, `offline`, `declined`, `cut`, `cap_reached`, `rate_brake`, `chat_busy`, `failed`), and the page says each
+  in plain words (`bai.err.*`). `declined` covers Anthropic `stop_reason: "refusal"` and OpenAI `finish_reason: "content_filter"`
+  (plus model refusal deltas and policy-violation HTTP refusals): any partial streamed text is replaced by the plain notice,
+  and the refused turn is omitted from later model context so subsequent messages are not repeatedly refused. `cut` covers
+  Anthropic `stop_reason: "max_tokens"` and OpenAI `finish_reason: "length"`, keeping any text that arrived (closing any open
+  code fence before the notice), or saying when the limit was reached before any visible words were written. The provider's
+  own error or refusal text is never passed on, since OpenAI's answer to a wrong key repeats part of it.
+- **Per-key usage limits and runaway brake (item 395).** Enforced in the desktop shell behind one mutex (`own_key/limits.rs`,
+  `KeyMeter`) BEFORE `curl` starts, so the page cannot skip it and two concurrent calls racing at the cap serialize cleanly.
+  Three modes per connection: `follow_key` (default: uses readable provider limits such as OpenRouter `GET /api/v1/key` or
+  DeepSeek `GET /user/balance`, falling back to Manut's daily cap of 5,000 satang/day when none can be read or OpenRouter's
+  `limit` is null), `custom` (whole satang per Bangkok day, Bangkok month, or both; or daily messages for a free key), and
+  `unlimited` (no money cap, usage still counted and shown). Accounting uses integer millisatang at 3,500 satang/USD, holds
+  the worst case before sending, settles at provider counts when readable, settles at the hold when a stream breaks or omits
+  usage, and releases at 0 when the provider refuses before answering. Spend lives in a separate atomic mode-0600 ledger at
+  `~/.manut/ai-usage.json`, shown separately from Manut AI's hosted allowance (never added together) with the label
+  "Counts only what Manut used. The same key may be used elsewhere." Provider limits are read on save, Settings open and after
+  a `no_credit` stop at most once a minute; any failed read reports "could not tell", never zero and never "free". In every
+  mode (including `unlimited`), the runaway brake limits each connection to 60 calls in 10 minutes, one answer at a time per
+  chat, and 8,000 output tokens per call. Crossing 80% warns without cutting an in-flight answer; reaching 100% opens a stop
+  card offering a higher cap for today only, choosing another saved connection (never silent switching), opening the
+  provider's limit page, or waiting.
 
 ## The hosted allowance
 

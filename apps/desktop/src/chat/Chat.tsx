@@ -22,6 +22,7 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
 
@@ -107,6 +108,7 @@ export function Chat() {
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
+        <KeyLimitStopCard chatKey={bot.name} />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}

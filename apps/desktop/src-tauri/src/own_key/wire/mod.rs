@@ -39,7 +39,6 @@ impl UsageAcc {
         }
     }
 
-    #[cfg(test)]
     pub fn complete(&self) -> Option<(u64, u64)> {
         Some((self.input_tokens?, self.output_tokens?))
     }

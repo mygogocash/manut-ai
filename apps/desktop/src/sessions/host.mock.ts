@@ -29,7 +29,15 @@ import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjec
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import { CATALOG, findProvider, providerIds, validateKeyFormat, type Catalog } from "@manut/model-catalog";
-import type { ConnectionView, KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type {
+  ConnectionLimit,
+  ConnectionUsageView,
+  ConnectionView,
+  KeyEvent,
+  KeyTest,
+  OwnKeyHost,
+  Provider,
+} from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 import { CORE_AGENTS, CORE_HELD_KEY, MOCK_PLAIN_CHAT_BASE, MockCore, readHeld } from "./mockCore";
@@ -1417,6 +1425,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
   private ownKeys = new Map<Provider, string>();
   private ownKeyAddedAt = new Map<Provider, string>();
+  private ownKeyLimits = new Map<Provider, ConnectionLimit>();
+  private ownKeyDaySpent = new Map<Provider, number>();
+  private ownKeyBumpSatang = new Map<Provider, number>();
   private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
   private modelCatalog(): Catalog {
     return this.g.__manutModelCatalog ?? CATALOG;
@@ -1446,7 +1457,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         label: spec.name,
         freeTier: false,
         addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
-        limit: { mode: "follow_key" },
+        limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
         tryout: null,
         kept: true,
       });
@@ -1462,12 +1473,89 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async ownKeyClear(provider: Provider) {
     this.ownKeys.delete(provider);
     this.ownKeyAddedAt.delete(provider);
+    this.ownKeyLimits.delete(provider);
+    this.ownKeyDaySpent.delete(provider);
+    this.ownKeyBumpSatang.delete(provider);
   }
   async ownKeyTest(provider: Provider) {
     return this.ownKeyFailure(provider);
   }
-  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+  async ownKeyUsage(_refresh?: boolean): Promise<ConnectionUsageView[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const out: ConnectionUsageView[] = [];
+    for (const id of this.ownKeys.keys()) {
+      const spec = findProvider(id, cat);
+      if (!spec) continue;
+      const limit = this.ownKeyLimits.get(id) ?? { mode: "follow_key" };
+      const bump = this.ownKeyBumpSatang.get(id) ?? 0;
+      const spent = this.ownKeyDaySpent.get(id) ?? 0;
+      const effDay =
+        limit.mode === "unlimited"
+          ? null
+          : limit.mode === "custom"
+            ? limit.dailySatang !== undefined
+              ? limit.dailySatang + bump
+              : null
+            : 5000 + bump;
+      const effMonth =
+        limit.mode === "custom" && limit.monthlySatang !== undefined ? limit.monthlySatang + bump : null;
+      const atLimit = (effDay !== null && spent >= effDay) || (effMonth !== null && spent >= effMonth);
+      const nearLimit =
+        !atLimit &&
+        ((effDay !== null && spent * 100 >= effDay * 80) || (effMonth !== null && spent * 100 >= effMonth * 80));
+      out.push({
+        id,
+        provider: spec.id,
+        label: spec.name,
+        freeTier: false,
+        limit,
+        day: "2026-12-27",
+        month: "2026-12",
+        daySpentSatang: spent,
+        monthSpentSatang: spent,
+        dayMessages: 0,
+        heldSatang: 0,
+        effectiveDailyCapSatang: effDay,
+        effectiveMonthlyCapSatang: effMonth,
+        effectiveDailyMessages: null,
+        todayBumpSatang: bump,
+        nearLimit,
+        atLimit,
+        providerLimit: spec.limitReader === "none" ? { kind: "unsupported" } : { kind: "unread" },
+        brakeUsed: 0,
+        brakeLimit: 60,
+      });
+    }
+    return out;
+  }
+  async ownKeySetLimit(provider: Provider, limit: ConnectionLimit) {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyLimits.set(provider, limit);
+  }
+  async ownKeyBumpToday(provider: Provider, extraSatang = 5000) {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyBumpSatang.set(provider, (this.ownKeyBumpSatang.get(provider) ?? 0) + extraSatang);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void, _chatKey?: string) {
     this.log({ op: "own_key_chat" });
+    const key = this.ownKeys.get(provider);
+    if (!key) throw new Error("none");
+    const limit = this.ownKeyLimits.get(provider) ?? { mode: "follow_key" };
+    const bump = this.ownKeyBumpSatang.get(provider) ?? 0;
+    const spent = this.ownKeyDaySpent.get(provider) ?? 0;
+    const effDay =
+      limit.mode === "unlimited"
+        ? null
+        : limit.mode === "custom"
+          ? limit.dailySatang !== undefined
+            ? limit.dailySatang + bump
+            : null
+          : 5000 + bump;
+    if ((key.includes("atcap") && bump === 0) || (effDay !== null && spent >= effDay)) {
+      throw new Error("cap_reached");
+    }
+    if (key.includes("brake")) throw new Error("rate_brake");
     const found = this.ownKeyFailure(provider);
     if (found === "none") throw new Error("none");
     const id = ++this.next;
@@ -1477,7 +1565,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
     timers.push(setTimeout(() => {
       this.ownKeyRuns.delete(id);
-      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+      if (found === "ok") {
+        this.ownKeyDaySpent.set(provider, spent + 25);
+        if (key.includes("nearlimit")) onEvent({ event: "warning", kind: "near_limit" });
+        onEvent({ event: "done" });
+      } else {
+        onEvent({ event: "error", kind: found });
+      }
     }, 60 * (parts.length + 1)));
     this.ownKeyRuns.set(id, timers);
     return id;

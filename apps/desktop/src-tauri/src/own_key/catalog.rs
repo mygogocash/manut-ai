@@ -10,10 +10,9 @@ use std::sync::OnceLock;
 
 pub const MIN_KEY: usize = 20;
 pub const MAX_KEY: usize = 512;
-#[cfg(test)]
 pub const MILLISATANG_PER_SATANG: u64 = 1_000;
-#[cfg(test)]
-pub const COST_DIVISOR: u128 = (1_000_000u128 * 1_000_000u128) / (MILLISATANG_PER_SATANG as u128);
+pub const DEFAULT_SATANG_PER_USD: u64 = 3_500;
+const COST_DIVISOR: u128 = (1_000_000u128 * 1_000_000u128) / (MILLISATANG_PER_SATANG as u128);
 
 const BUILTIN_JSON: &str = include_str!("../../../../../packages/model-catalog/src/catalog.json");
 
@@ -406,7 +405,6 @@ impl ProviderSpec {
     }
 }
 
-#[cfg(test)]
 impl ModelSpec {
     /// Exact integer cost in millisatang, rounded up once for the whole call (matches `packages/model-catalog` and
     /// `apps/api/src/model-price.ts`).

@@ -26,6 +26,7 @@ import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
+import { reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
 
 /** Provider id from the compiled-in catalogue (`packages/model-catalog/src/catalog.json`). */
 export type Provider = string;
@@ -54,9 +55,18 @@ export function providerModel(provider: Provider, catalog: Catalog = CATALOG): s
   return (spec ? defaultModelOf(spec)?.id : undefined) ?? "";
 }
 
+/** TODO(owner): default daily cap in whole satang (5,000 satang = 50 baht/day) when a paid key's provider limit
+ *  cannot be read. Mirrors `DEFAULT_PAID_DAILY_CAP_SATANG` in `src-tauri/src/own_key/limits.rs`. */
+export const DEFAULT_PAID_DAILY_CAP_SATANG = 5_000;
+
 /** Looks up a provider's key-creation URL in `catalog`. */
 export function keyPageOf(provider: Provider, catalog: Catalog = CATALOG): string {
   return findProvider(provider, catalog)?.keyPage ?? "";
+}
+
+/** Looks up a provider's spending-limit URL in `catalog` (S10). */
+export function limitPageOf(provider: Provider, catalog: Catalog = CATALOG): string {
+  return findProvider(provider, catalog)?.limitPage ?? "";
 }
 
 /** Looks up a provider's key-prefix hint in `catalog`. */
@@ -90,13 +100,70 @@ export interface ConnectionView {
   kept: boolean;
 }
 
+/** Provider-reported key limit/balance normalized into whole satang (item 395). */
+export interface ProviderLimitInfo {
+  hasProviderCap: boolean;
+  limitSatang: number | null;
+  remainingSatang: number | null;
+  usageDailySatang: number | null;
+  freeDailyLimit: number | null;
+  freeDailyUsed: number | null;
+  freeDailyRemaining: number | null;
+  exhausted: boolean;
+  currency: string | null;
+}
+
+export type ProviderLimitState =
+  | ({ kind: "known" } & ProviderLimitInfo)
+  | { kind: "unsupported" }
+  | { kind: "unread" };
+
+/** Per-connection usage and cap snapshot from the shell (separate from the API gateway ledger). */
+export interface ConnectionUsageView {
+  id: string;
+  provider: Provider;
+  label: string;
+  freeTier: boolean;
+  limit: ConnectionLimit;
+  day: string;
+  month: string;
+  daySpentSatang: number;
+  monthSpentSatang: number;
+  dayMessages: number;
+  heldSatang: number;
+  effectiveDailyCapSatang: number | null;
+  effectiveMonthlyCapSatang: number | null;
+  effectiveDailyMessages: number | null;
+  todayBumpSatang: number;
+  nearLimit: boolean;
+  atLimit: boolean;
+  providerLimit: ProviderLimitState;
+  brakeUsed: number;
+  brakeLimit: number;
+}
+
 /** Why a key could not answer, or why an answer ended early, as the shell words it (`Failure::word`). */
-export type KeyFailure = "bad_key" | "no_credit" | "busy" | "model" | "offline" | "declined" | "cut" | "failed";
+export type KeyFailure =
+  | "bad_key"
+  | "no_credit"
+  | "busy"
+  | "model"
+  | "offline"
+  | "declined"
+  | "cut"
+  | "cap_reached"
+  | "rate_brake"
+  | "chat_busy"
+  | "failed";
 /** What a test of a kept key found. */
 export type KeyTest = "ok" | "none" | KeyFailure;
 
 /** One event of an answer through a key (`Out::wire` in own_key). */
-export type KeyEvent = { event: "delta"; text: string } | { event: "done" } | { event: "error"; kind: KeyFailure };
+export type KeyEvent =
+  | { event: "delta"; text: string }
+  | { event: "warning"; kind: "near_limit" }
+  | { event: "done" }
+  | { event: "error"; kind: KeyFailure };
 
 /** What the shell does for the key's road. None of it returns a key. */
 export interface OwnKeyHost {
@@ -106,8 +173,11 @@ export interface OwnKeyHost {
   ownKeySave(provider: Provider, key: string): Promise<void>;
   ownKeyClear(provider: Provider): Promise<void>;
   ownKeyTest(provider: Provider): Promise<KeyTest>;
-  ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void): Promise<number>;
+  ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void, chatKey?: string): Promise<number>;
   ownKeyStop(id: number): Promise<void>;
+  ownKeyUsage?(refresh?: boolean): Promise<ConnectionUsageView[]>;
+  ownKeySetLimit?(provider: Provider, limit: ConnectionLimit): Promise<void>;
+  ownKeyBumpToday?(provider: Provider, extraSatang?: number, extraMessages?: number): Promise<void>;
 }
 
 /** The roads, and "auto" for no choice made. "sample" keeps Practice local with zero provider calls (UX G03, #1112). */
@@ -184,6 +254,12 @@ export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "
       return t("bai.err.declined", { provider: name });
     case "cut":
       return t("bai.err.cut");
+    case "cap_reached":
+      return t("bai.err.capReached", { provider: name });
+    case "rate_brake":
+      return t("bai.err.rateBrake", { provider: name });
+    case "chat_busy":
+      return t("bai.err.chatBusy");
     case "none":
       return t("bai.err.none", { provider: name });
     case "locked":
@@ -297,41 +373,54 @@ export class KeyBuddy implements BuddyMind {
     };
     run.id = Promise.resolve()
       .then(() =>
-        this.host().ownKeyChat(provider, turn.prompt, linesFor(turn.before, turn.text), (ev) => {
-          if (!run.out) return;
-          if (ev.event === "delta") {
-            said += ev.text;
-            run.out.step("delta", { text: ev.text });
-          } else if (ev.event === "done") {
-            finish((o) => {
-              if (said.trim()) o.say(said);
-              else o.say(failureSaid("failed", provider, this.catalog));
-              o.end(said.trim() ? "done" : "error");
-            });
-          } else if (ev.kind === "declined") {
-            finish((o) => {
-              // Replace any partial streamed text with the plain notice, omit the refused turn from later model
-              // context so subsequent messages are not repeatedly refused, and end as done so the thread does not
-              // append a red "No answer came." line or a Retry button that resends the refused prompt.
-              o.say(failureSaid("declined", provider, this.catalog), { omitFromHistory: true });
-              o.end("done");
-            });
-          } else if (ev.kind === "cut") {
-            finish((o) => {
-              // Keep the text that arrived (closing any open code fence so the notice renders as prose) and end as
-              // done so the thread does not append a red "No answer came." line below the kept answer.
-              if (said.trim()) o.say(`${closeOpenFence(said)}\n\n${failureSaid("cut", provider, this.catalog)}`);
-              else o.say(t("bai.err.cutEmpty", { provider: providerName(provider, this.catalog) }));
-              o.end("done");
-            });
-          } else {
-            finish((o) => {
-              // what came before the failure stays, and the reason follows it
-              o.say(said.trim() ? `${said}\n\n${failureSaid(ev.kind, provider, this.catalog)}` : failureSaid(ev.kind, provider, this.catalog));
-              o.end("error");
-            });
-          }
-        }),
+        this.host().ownKeyChat(
+          provider,
+          turn.prompt,
+          linesFor(turn.before, turn.text),
+          (ev) => {
+            if (!run.out) return;
+            if (ev.event === "warning" && ev.kind === "near_limit") {
+              reportKeyLimitWarning(turn.key, provider);
+              return;
+            }
+            if (ev.event === "delta") {
+              said += ev.text;
+              run.out.step("delta", { text: ev.text });
+            } else if (ev.event === "done") {
+              finish((o) => {
+                if (said.trim()) o.say(said);
+                else o.say(failureSaid("failed", provider, this.catalog));
+                o.end(said.trim() ? "done" : "error");
+              });
+            } else if (ev.kind === "declined") {
+              finish((o) => {
+                // Replace any partial streamed text with the plain notice, omit the refused turn from later model
+                // context so subsequent messages are not repeatedly refused, and end as done so the thread does not
+                // append a red "No answer came." line or a Retry button that resends the refused prompt.
+                o.say(failureSaid("declined", provider, this.catalog), { omitFromHistory: true });
+                o.end("done");
+              });
+            } else if (ev.kind === "cut") {
+              finish((o) => {
+                // Keep the text that arrived (closing any open code fence so the notice renders as prose) and end as
+                // done so the thread does not append a red "No answer came." line below the kept answer.
+                if (said.trim()) o.say(`${closeOpenFence(said)}\n\n${failureSaid("cut", provider, this.catalog)}`);
+                else o.say(t("bai.err.cutEmpty", { provider: providerName(provider, this.catalog) }));
+                o.end("done");
+              });
+            } else {
+              if (ev.kind === "cap_reached" || ev.kind === "no_credit" || ev.kind === "rate_brake") {
+                reportKeyLimitStop(turn.key, provider, ev.kind);
+              }
+              finish((o) => {
+                // what came before the failure stays, and the reason follows it
+                o.say(said.trim() ? `${said}\n\n${failureSaid(ev.kind, provider, this.catalog)}` : failureSaid(ev.kind, provider, this.catalog));
+                o.end("error");
+              });
+            }
+          },
+          turn.key,
+        ),
       )
       .catch((e: unknown) => {
         const word = String(e instanceof Error ? e.message : e);
@@ -340,11 +429,20 @@ export class KeyBuddy implements BuddyMind {
             ? "none"
             : word === "refused"
               ? "refused"
-              : word === "unavailable"
-                ? "unavailable"
-                : classifyKeyStatusError(e) === "locked"
-                  ? "locked"
-                  : "failed";
+              : word === "cap_reached"
+                ? "cap_reached"
+                : word === "rate_brake"
+                  ? "rate_brake"
+                  : word === "chat_busy"
+                    ? "chat_busy"
+                    : word === "unavailable"
+                      ? "unavailable"
+                      : classifyKeyStatusError(e) === "locked"
+                        ? "locked"
+                        : "failed";
+        if (kind === "cap_reached" || kind === "rate_brake") {
+          reportKeyLimitStop(turn.key, provider, kind);
+        }
         finish((o) => {
           o.say(failureSaid(kind, provider, this.catalog));
           o.end("error");

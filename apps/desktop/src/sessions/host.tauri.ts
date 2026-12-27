@@ -22,7 +22,15 @@ import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk,
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
-import type { ConnectionView, KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type {
+  ConnectionLimit,
+  ConnectionUsageView,
+  ConnectionView,
+  KeyEvent,
+  KeyTest,
+  OwnKeyHost,
+  Provider,
+} from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
 // ---- Tauri ----------------------------------------------------------------------------------
@@ -249,15 +257,31 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return invoke<KeyTest>("own_key_test", { provider });
   }
-  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void, chatKey?: string) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<KeyEvent>();
     ch.onmessage = (ev) => onEvent(ev);
-    return invoke<number>("own_key_chat", { provider, system, lines, onEvent: ch });
+    return invoke<number>("own_key_chat", { provider, system, lines, ...(chatKey ? { chatKey } : {}), onEvent: ch });
   }
   async ownKeyStop(id: number) {
     const { invoke } = await this.core();
     await invoke("own_key_stop", { id });
+  }
+  async ownKeyUsage(refresh?: boolean) {
+    const { invoke } = await this.core();
+    return invoke<ConnectionUsageView[]>("own_key_usage", { ...(refresh !== undefined ? { refresh } : {}) });
+  }
+  async ownKeySetLimit(provider: Provider, limit: ConnectionLimit) {
+    const { invoke } = await this.core();
+    await invoke("own_key_set_limit", { provider, limit });
+  }
+  async ownKeyBumpToday(provider: Provider, extraSatang?: number, extraMessages?: number) {
+    const { invoke } = await this.core();
+    await invoke("own_key_bump_today", {
+      provider,
+      ...(extraSatang !== undefined ? { extraSatang } : {}),
+      ...(extraMessages !== undefined ? { extraMessages } : {}),
+    });
   }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();

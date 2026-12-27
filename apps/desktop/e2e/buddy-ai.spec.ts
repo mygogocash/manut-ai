@@ -41,3 +41,21 @@ test("a pasted key is kept by the shell, tested, and never left on the page", as
   expect(await page.content()).not.toContain(KEY);
   if (SHOT) await view.screenshot({ path: SHOT });
 });
+
+test("per-key usage limits show the honest label, provider limit link, and save custom caps (item 395)", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page, "ai");
+  await page.getByTestId("bai-draft-openai").fill(KEY);
+  await page.getByTestId("bai-save-openai").click();
+  await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
+
+  const limits = page.getByTestId("bai-limits-openai");
+  await expect(limits).toBeVisible();
+  await expect(page.getByTestId("bai-limit-honest-openai")).toContainText("Counts only what Manut used");
+  await expect(page.getByTestId("bai-limit-page-openai")).toBeVisible();
+
+  await page.getByTestId("bai-limit-mode-openai").getByText("Custom cap").click();
+  await page.getByTestId("bai-limit-day-openai").fill("1500");
+  await page.getByTestId("bai-limit-save-openai").click();
+  await expect(page.getByTestId("bai-note-openai")).toHaveText("Saved in this computer's keychain.");
+});

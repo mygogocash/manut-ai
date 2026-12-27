@@ -11,6 +11,7 @@ import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
 import { MockHost as MockPracticeHost, MockRuntime } from "./mock";
 import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
+import { clearAllKeyLimitNotices, getKeyLimitNotice } from "../chat/keyLimit/keyLimitState";
 import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, closeOpenFence, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
@@ -724,5 +725,50 @@ describe("the stand-in shell", () => {
     // Writing back a distinct connection id preserves it; matching provider keeps the compact legacy form.
     writeChoice(store, { runtime: "own", provider: "anthropic", connectionId: "work-ant" });
     expect(readChoice(store)).toEqual({ runtime: "own", provider: "anthropic", connectionId: "work-ant" });
+  });
+
+  it("handles 80% warning without cutting an answer, and raises stop notices for cap_reached and rate_brake (item 395)", async () => {
+    clearAllKeyLimitNotices();
+    const warnHost = shell([
+      { event: "delta", text: "full " },
+      { event: "warning", kind: "near_limit" },
+      { event: "delta", text: "reply" },
+      { event: "done" },
+    ]);
+    const r1 = recorder();
+    new KeyBuddy(() => warnHost, "openai").send(turn("hi"), r1.out);
+    await r1.ended;
+    expect(r1.seen.end).toBe("done");
+    expect(r1.seen.said).toEqual(["full reply"]);
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "warn", provider: "openai" });
+
+    clearAllKeyLimitNotices();
+    const capHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("cap_reached");
+      },
+    };
+    const r2 = recorder();
+    new KeyBuddy(() => capHost, "openai").send(turn("hi"), r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("error");
+    expect(r2.seen.said[0]).toContain("spending limit for OpenAI in Manut has been reached");
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "openai", reason: "cap_reached" });
+
+    clearAllKeyLimitNotices();
+    const brakeHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("rate_brake");
+      },
+    };
+    const r3 = recorder();
+    new KeyBuddy(() => brakeHost, "anthropic").send(turn("hi"), r3.out);
+    await r3.ended;
+    expect(r3.seen.end).toBe("error");
+    expect(r3.seen.said[0]).toContain("10 minutes");
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "anthropic", reason: "rate_brake" });
+    clearAllKeyLimitNotices();
   });
 });

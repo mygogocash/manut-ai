@@ -703,7 +703,7 @@ fn s2_key_provider_seal_refuses_tampered_connections_file_and_resave_preserves_s
     store::write_store(&home, &tampered).unwrap();
     assert_eq!(test_with(&home, &cat, &keys, "work-openai"), Err("provider_mismatch".into()));
     assert_eq!(
-        chat_with(&home, &cat, &keys, &Chats::new(), "work-openai", "sys", &hello(), |_| {}),
+        chat_with(&home, &cat, &keys, &Chats::new(), &KeyMeter::new(), "work-openai", "chat-1", "sys", &hello(), 1_700_000_000_000, |_| {}),
         Err("provider_mismatch".into())
     );
 
@@ -866,6 +866,549 @@ fn refused_keys_and_store_errors_leave_no_orphan_records() {
 
     *keys.fail_err.lock().unwrap() = Some("keychain".into());
     assert_eq!(status_with(&home, cat, &keys), Err("keychain".into()));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+// ---- K3 (item 395): per-key usage limits, Bangkok boundaries, provider limit readers, runaway brake ----------------
+
+fn make_conn(id: &str, provider: &str, free_tier: bool, limit: LimitConfig) -> ConnectionRecord {
+    ConnectionRecord {
+        id: id.into(),
+        provider: provider.into(),
+        label: provider.into(),
+        free_tier,
+        added_at: "2026-12-27T00:00:00Z".into(),
+        limit,
+        tryout: None,
+    }
+}
+
+fn provider_test_catalog() -> Catalog {
+    let raw = json!({
+        "version": 1,
+        "checkedAt": "2026-12-27",
+        "providers": [
+            {
+                "id": "openrouter",
+                "name": "OpenRouter",
+                "wire": "openai_chat",
+                "host": "openrouter.ai",
+                "local": false,
+                "paths": { "chat": "/api/v1/chat/completions", "models": "/api/v1/models", "limit": "/api/v1/key" },
+                "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": {} },
+                "keyPrefixes": [{ "prefix": "sk-or-", "certain": true }],
+                "refusedPrefixes": [],
+                "keyChars": "alnum_dash_underscore",
+                "keyHintPrefix": "sk-or-",
+                "keyPage": "https://openrouter.ai/settings/keys",
+                "limitPage": "https://openrouter.ai/settings/keys",
+                "limitReader": "openrouter_key",
+                "dataNote": { "id": "or", "sourceUrl": "https://openrouter.ai/privacy", "checkedAt": "2026-12-27", "summary": "Deny data collection." },
+                "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": { "provider": { "data_collection": "deny" } } },
+                "stopCodes": {
+                    "sourceUrl": "https://openrouter.ai/docs/api-reference/errors",
+                    "checkedAt": "2026-12-27",
+                    "noCreditHttp": [402],
+                    "noCreditMatches": [],
+                    "declinedMatches": [],
+                    "temporary402Matches": ["openrouter_in_flight_budget"]
+                },
+                "defaultModel": "anthropic/claude-sonnet-5.6",
+                "models": [{
+                    "id": "anthropic/claude-sonnet-5.6",
+                    "name": "Sonnet",
+                    "level": "recommended",
+                    "inputMicrosUsd": 2000000,
+                    "outputMicrosUsd": 10000000,
+                    "maxOutputTokens": 8000,
+                    "contextTokens": 1000000,
+                    "sourceUrl": "https://openrouter.ai/models",
+                    "checkedAt": "2026-12-27"
+                }]
+            },
+            {
+                "id": "deepseek",
+                "name": "DeepSeek",
+                "wire": "openai_chat",
+                "host": "api.deepseek.com",
+                "local": false,
+                "paths": { "chat": "/v1/chat/completions", "models": "/v1/models", "limit": "/user/balance" },
+                "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": {} },
+                "keyPrefixes": [{ "prefix": "sk-", "certain": false }],
+                "refusedPrefixes": [],
+                "keyChars": "alnum_dash_underscore",
+                "keyHintPrefix": "sk-",
+                "keyPage": "https://platform.deepseek.com/api_keys",
+                "limitPage": "https://platform.deepseek.com/top_up",
+                "limitReader": "deepseek_balance",
+                "dataNote": { "id": "ds", "sourceUrl": "https://api-docs.deepseek.com/", "checkedAt": "2026-12-27", "summary": "DeepSeek API." },
+                "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": {} },
+                "stopCodes": {
+                    "sourceUrl": "https://api-docs.deepseek.com/quick_start/error_codes",
+                    "checkedAt": "2026-12-27",
+                    "noCreditHttp": [402],
+                    "noCreditMatches": [],
+                    "declinedMatches": [],
+                    "temporary402Matches": []
+                },
+                "defaultModel": "deepseek-flash",
+                "models": [{
+                    "id": "deepseek-flash",
+                    "name": "DeepSeek Flash",
+                    "level": "recommended",
+                    "inputMicrosUsd": 300000,
+                    "outputMicrosUsd": 1200000,
+                    "maxOutputTokens": 8000,
+                    "contextTokens": 1000000,
+                    "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+                    "checkedAt": "2026-12-27"
+                }]
+            },
+            {
+                "id": "gemini",
+                "name": "Google Gemini",
+                "wire": "gemini_native",
+                "host": "generativelanguage.googleapis.com",
+                "local": false,
+                "paths": { "chat": "/v1beta/models/{model}:streamGenerateContent?alt=sse", "models": "/v1beta/models" },
+                "auth": { "kind": "header", "header": "x-goog-api-key", "prefix": "", "extraHeaders": {} },
+                "keyPrefixes": [{ "prefix": "AIza", "certain": true }, { "prefix": "AQ.", "certain": true }],
+                "refusedPrefixes": [],
+                "keyChars": "alnum_dash_underscore_dot",
+                "keyHintPrefix": "AIza",
+                "keyPage": "https://aistudio.google.com/apikey",
+                "limitPage": "https://aistudio.google.com/spend",
+                "limitReader": "none",
+                "dataNote": { "id": "gm", "sourceUrl": "https://ai.google.dev/gemini-api/terms", "checkedAt": "2026-12-27", "summary": "Gemini paid API." },
+                "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": {} },
+                "stopCodes": {
+                    "sourceUrl": "https://ai.google.dev/gemini-api/docs/troubleshooting",
+                    "checkedAt": "2026-12-27",
+                    "noCreditHttp": [402],
+                    "noCreditMatches": ["RESOURCE_EXHAUSTED"],
+                    "declinedMatches": [],
+                    "temporary402Matches": []
+                },
+                "defaultModel": "gemini-4-hydrogen",
+                "models": [{
+                    "id": "gemini-4-hydrogen",
+                    "name": "Gemini 4 Hydrogen",
+                    "level": "recommended",
+                    "inputMicrosUsd": 1500000,
+                    "outputMicrosUsd": 7500000,
+                    "maxOutputTokens": 8000,
+                    "contextTokens": 1000000,
+                    "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+                    "checkedAt": "2026-12-27"
+                }]
+            }
+        ]
+    });
+    Catalog::from_json(&raw.to_string()).unwrap()
+}
+
+fn serve_raw(reply: String) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/v1/test", listener.local_addr().unwrap().port());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (url, rx)
+}
+
+fn drain_outs(rx: &mpsc::Receiver<Out>) -> Vec<Out> {
+    let mut out = Vec::new();
+    while let Ok(ev) = rx.recv_timeout(Duration::from_secs(20)) {
+        let terminal = matches!(ev, Out::Done | Out::Error(_));
+        out.push(ev);
+        if terminal {
+            break;
+        }
+    }
+    out
+}
+
+#[test]
+fn meter_blocks_race_of_two_calls_at_the_cap_behind_one_lock() {
+    use limits::{KeyMeter, ReserveDeny};
+    use std::sync::Barrier;
+
+    let home = temp_home("meter-race");
+    let meter = KeyMeter::new();
+    let conn = make_conn(
+        "openai",
+        "openai",
+        false,
+        LimitConfig { mode: store::LimitMode::Custom, daily_satang: Some(200), monthly_satang: None, daily_messages: None },
+    );
+    // Worst-case hold is 150 satang (150_000 millisatang): one call fits inside 200 satang, two together (300) do not.
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for i in 0..2 {
+        let m = meter.clone();
+        let h = home.clone();
+        let c = conn.clone();
+        let b = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            m.reserve(&h, &c, false, &format!("chat-{i}"), 150_000, 1_766_800_000_000)
+        }));
+    }
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let ok_count = results.iter().filter(|r| r.is_ok()).count();
+    let denied_count = results.iter().filter(|r| matches!(r, Err(ReserveDeny::CapReached))).count();
+    assert_eq!(ok_count, 1, "exactly one racing call may reserve the remaining cap");
+    assert_eq!(denied_count, 1, "the second racing call must be denied with CapReached");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn meter_turns_day_and_month_in_bangkok_time_utc_plus_7() {
+    use limits::{bangkok_day, bangkok_month, KeyMeter, ReserveDeny, SettleOutcome};
+
+    // 2026-12-31T16:59:59Z is 2026-12-31 23:59:59+07 (still December 2026 in Bangkok).
+    // 2026-12-31T17:00:00Z is 2027-01-01 00:00:00+07 (January 2027 in Bangkok).
+    let before_midnight_bkk: u64 = 1_798_736_399_000;
+    let at_midnight_bkk: u64 = 1_798_736_400_000;
+    assert_eq!(bangkok_day(before_midnight_bkk), "2026-12-31");
+    assert_eq!(bangkok_month(before_midnight_bkk), "2026-12");
+    assert_eq!(bangkok_day(at_midnight_bkk), "2027-01-01");
+    assert_eq!(bangkok_month(at_midnight_bkk), "2027-01");
+
+    let home = temp_home("meter-bkk");
+    let meter = KeyMeter::new();
+    let conn = make_conn(
+        "openai",
+        "openai",
+        false,
+        LimitConfig { mode: store::LimitMode::Custom, daily_satang: None, monthly_satang: Some(100), daily_messages: None },
+    );
+
+    // Spend the entire December monthly cap 1 second before Bangkok midnight.
+    let g = meter.reserve(&home, &conn, false, "c1", 100_000, before_midnight_bkk).unwrap();
+    meter.settle(&home, &conn, false, g.hold_id, SettleOutcome::Exact { input_tokens: 100, output_tokens: 100, millisatang: 100_000 }, before_midnight_bkk);
+    assert_eq!(
+        meter.reserve(&home, &conn, false, "c1", 1_000, before_midnight_bkk),
+        Err(ReserveDeny::CapReached),
+        "monthly cap must block at 23:59:59 Bangkok time"
+    );
+
+    // One second later (00:00:00 Bangkok time, 17:00:00 UTC), the new Bangkok month starts fresh.
+    let g2 = meter.reserve(&home, &conn, false, "c1", 50_000, at_midnight_bkk).expect("new Bangkok month resets monthly cap");
+    meter.settle(&home, &conn, false, g2.hold_id, SettleOutcome::Exact { input_tokens: 10, output_tokens: 10, millisatang: 10_000 }, at_midnight_bkk);
+    let snap = meter.snapshot(&home, &conn, false, false, at_midnight_bkk);
+    assert_eq!(snap.day, "2027-01-01");
+    assert_eq!(snap.month, "2027-01");
+    assert_eq!(snap.month_spent_satang, 10);
+
+    // Today bump raises today only and clears on the next Bangkok day.
+    let day_conn = make_conn(
+        "openai-day",
+        "openai",
+        false,
+        LimitConfig { mode: store::LimitMode::Custom, daily_satang: Some(100), monthly_satang: None, daily_messages: None },
+    );
+    let gd = meter.reserve(&home, &day_conn, false, "c2", 100_000, before_midnight_bkk).unwrap();
+    meter.settle(&home, &day_conn, false, gd.hold_id, SettleOutcome::Exact { input_tokens: 1, output_tokens: 1, millisatang: 100_000 }, before_midnight_bkk);
+    assert_eq!(meter.reserve(&home, &day_conn, false, "c2", 50_000, before_midnight_bkk), Err(ReserveDeny::CapReached));
+    meter.bump_today(&home, "openai-day", Some(200), None, before_midnight_bkk).unwrap();
+    let gb = meter.reserve(&home, &day_conn, false, "c2", 50_000, before_midnight_bkk).expect("bump raises today's cap");
+    meter.settle(&home, &day_conn, false, gb.hold_id, SettleOutcome::ReleasedFailed, before_midnight_bkk);
+    let next_snap = meter.snapshot(&home, &day_conn, false, false, at_midnight_bkk);
+    assert_eq!(next_snap.effective_daily_cap_satang, Some(100), "today bump must not persist into next Bangkok day");
+    assert_eq!(next_snap.today_bump_satang, 0);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn meter_settles_broken_stream_and_unreadable_usage_at_worst_case_hold_and_warns_at_80_without_cutting() {
+    use limits::{ceil_satang, worst_case_millisatang, KeyMeter};
+
+    let cat = Catalog::builtin();
+    let model = cat.provider("openai").unwrap().default_model_spec().unwrap();
+    let home = temp_home("meter-settle");
+    let meter = KeyMeter::new();
+    let chats = Chats::new();
+    let now: u64 = 1_766_800_000_000;
+    let lines = hello();
+    let expected_hold = worst_case_millisatang(model, "sys", &lines, model.max_output_tokens).unwrap();
+
+    // 1. Stream that breaks mid-way (TCP drops after partial delta, no [DONE], no usage) settles at worst-case hold.
+    let conn = make_conn("openai", "openai", false, LimitConfig { mode: store::LimitMode::Unlimited, ..Default::default() });
+    let broken_body = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+    let (url_broken, _) = serve_raw(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{broken_body}",
+        broken_body.len() + 500
+    ));
+    let (tx, rx) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter, &conn, None, &url_broken, Some(OPENAI_KEY), "chat-broken", "sys", &lines, None, now,
+        move |o| { let _ = tx.send(o); }, None::<fn()>,
+    ).unwrap();
+    let evs = drain_outs(&rx);
+    assert!(evs.contains(&Out::Delta("half".into())));
+    assert!(matches!(evs.last(), Some(Out::Error(Failure::Failed | Failure::Offline))));
+    let snap1 = meter.snapshot(&home, &conn, false, false, now);
+    assert_eq!(snap1.day_spent_satang, ceil_satang(expected_hold), "broken stream must settle at worst-case hold, never 0");
+
+    // 2. HTTP 200 stream that completes with unreadable/missing usage also settles at worst-case hold.
+    let no_usage_sse = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n";
+    let (origin_no_usage, h2) = serve_once(200, "text/event-stream", "", no_usage_sse.into());
+    let (tx2, rx2) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter, &conn, None, &format!("{origin_no_usage}/v1/chat/completions"), Some(OPENAI_KEY), "chat-no-usage", "sys", &lines, None, now + 1000,
+        move |o| { let _ = tx2.send(o); }, None::<fn()>,
+    ).unwrap();
+    let evs2 = drain_outs(&rx2);
+    let _ = h2.join();
+    assert_eq!(evs2, vec![Out::Delta("done".into()), Out::Done]);
+    let snap2 = meter.snapshot(&home, &conn, false, false, now + 1000);
+    assert_eq!(snap2.day_spent_satang, ceil_satang(expected_hold * 2), "unreadable usage must settle at worst-case hold");
+
+    // 3. Pre-answer 401 failure releases the hold at 0 (no extra spend charged).
+    let (origin_401, h3) = serve_once(401, "application/json", "", r#"{"error":{"type":"invalid_request_error"}}"#.into());
+    let (tx3, rx3) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter, &conn, None, &format!("{origin_401}/v1/chat/completions"), Some(OPENAI_KEY), "chat-401", "sys", &lines, None, now + 2000,
+        move |o| { let _ = tx3.send(o); }, None::<fn()>,
+    ).unwrap();
+    let evs3 = drain_outs(&rx3);
+    let _ = h3.join();
+    assert_eq!(evs3, vec![Out::Error(Failure::BadKey)]);
+    let snap3 = meter.snapshot(&home, &conn, false, false, now + 2000);
+    assert_eq!(snap3.day_spent_satang, snap2.day_spent_satang, "pre-answer refusal must release hold at 0");
+
+    // 4. Crossing 80% emits Out::Warning("near_limit") WITHOUT cutting an answer already being written.
+    let conn_warn = make_conn(
+        "openai-warn",
+        "openai",
+        false,
+        LimitConfig { mode: store::LimitMode::Custom, daily_satang: Some(200), monthly_satang: None, daily_messages: None },
+    );
+    // Exact cost of 1000 in ($1/M) + 9000 out ($5/M) = (1_000*1_000_000 + 9_000*5_000_000) * 3500 / 1_000_000_000 = 161_000 msat = 161 satang (80.5% of 200).
+    let warn_sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"full answer \"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"kept intact\"}}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":9000}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (origin_warn, h4) = serve_once(200, "text/event-stream", "", warn_sse.into());
+    let (tx4, rx4) = mpsc::channel();
+    chat_metered_at_with(
+        &home, cat, &chats, &meter, &conn_warn, None, &format!("{origin_warn}/v1/chat/completions"), Some(OPENAI_KEY), "chat-warn", "sys", &lines, None, now + 3000,
+        move |o| { let _ = tx4.send(o); }, None::<fn()>,
+    ).unwrap();
+    let evs4 = drain_outs(&rx4);
+    let _ = h4.join();
+    assert_eq!(
+        evs4,
+        vec![
+            Out::Delta("full answer ".into()),
+            Out::Delta("kept intact".into()),
+            Out::Warning("near_limit"),
+            Out::Done,
+        ],
+        "80% crossing warns without ever cutting the answer"
+    );
+    let snap_warn = meter.snapshot(&home, &conn_warn, false, false, now + 3000);
+    assert!(snap_warn.near_limit);
+    assert!(!snap_warn.at_limit);
+    assert_eq!(snap_warn.day_spent_satang, 161);
+
+    // Ledger file on disk is mode 0600 and never contains any key.
+    let ledger_raw = std::fs::read_to_string(limits::ledger_path(&home)).unwrap();
+    assert!(!ledger_raw.contains(OPENAI_KEY));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(limits::ledger_path(&home)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn meter_enforces_runaway_brake_in_unlimited_mode_with_no_switch() {
+    use limits::{KeyMeter, ReserveDeny, SettleOutcome, BRAKE_MAX_CALLS, BRAKE_WINDOW_MS};
+
+    let home = temp_home("meter-brake");
+    let meter = KeyMeter::new();
+    let conn = make_conn("openai", "openai", false, LimitConfig { mode: store::LimitMode::Unlimited, ..Default::default() });
+    let t0: u64 = 1_766_800_000_000;
+
+    // 1. One answer at a time per chat: second concurrent call on the same chat_key is refused with ChatBusy.
+    let held = meter.reserve(&home, &conn, false, "buddy", 1_000, t0).unwrap();
+    assert_eq!(meter.reserve(&home, &conn, false, "buddy", 1_000, t0 + 1), Err(ReserveDeny::ChatBusy));
+    meter.settle(&home, &conn, false, held.hold_id, SettleOutcome::ReleasedFailed, t0 + 2);
+
+    // 2. 60 calls in 10 minutes succeed; 61st in the same 10-minute window is refused even in `unlimited` mode.
+    for i in 1..BRAKE_MAX_CALLS {
+        let g = meter.reserve(&home, &conn, false, "buddy", 1_000, t0 + (i as u64) * 100).unwrap();
+        meter.settle(&home, &conn, false, g.hold_id, SettleOutcome::ReleasedFailed, t0 + (i as u64) * 100 + 1);
+    }
+    assert_eq!(
+        meter.reserve(&home, &conn, false, "buddy", 1_000, t0 + 10_000),
+        Err(ReserveDeny::RateBrake),
+        "61st call within 10 minutes must hit runaway brake even in unlimited mode"
+    );
+
+    // 3. After the 10-minute window slides past the first call, a new call is allowed again.
+    let after = t0 + BRAKE_WINDOW_MS + 1;
+    let g_after = meter.reserve(&home, &conn, false, "buddy", 1_000, after).expect("brake resets after 10-minute window");
+    meter.settle(&home, &conn, false, g_after.hold_id, SettleOutcome::ReleasedFailed, after + 1);
+
+    // 4. Output tokens are always capped at MAX_TOKENS (8,000) in request bodies.
+    let body: Value = serde_json::from_str(&chat_body_with(Catalog::builtin(), "openai", None, "sys", &hello(), None).unwrap()).unwrap();
+    assert_eq!(body["max_completion_tokens"], json!(MAX_TOKENS));
+    assert_eq!(MAX_TOKENS, 8000);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn k3_stop_codes_and_provider_limit_readers_cover_all_five_providers() {
+    use limits::{KeyMeter, DEFAULT_PAID_DAILY_CAP_SATANG, PROVIDER_LIMIT_CACHE_MS};
+    use provider_limits::{fetch_provider_limit_at, parse_deepseek_balance, parse_openrouter_key, ProviderLimitState};
+
+    assert_eq!(DEFAULT_PAID_DAILY_CAP_SATANG, 5_000);
+
+    let builtin = Catalog::builtin();
+    let openai = builtin.provider("openai").unwrap();
+    let anthropic = builtin.provider("anthropic").unwrap();
+    let extra_cat = provider_test_catalog();
+    let openrouter = extra_cat.provider("openrouter").unwrap();
+    let deepseek = extra_cat.provider("deepseek").unwrap();
+    let gemini = extra_cat.provider("gemini").unwrap();
+
+    // OpenAI: 429 spend limits must map to NoCredit (NOT Busy); ordinary 429 maps to Busy.
+    for code in [
+        "insufficient_quota",
+        "api_key_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "organization_spend_limit_exceeded",
+    ] {
+        assert_eq!(
+            wire::wire_for(openai.wire).map_failure(openai, 429, &format!(r#"{{"error":{{"code":"{code}"}}}}"#)),
+            Failure::NoCredit,
+            "OpenAI 429 {code} must read as limit reached (no_credit)"
+        );
+    }
+    assert_eq!(wire::wire_for(openai.wire).map_failure(openai, 429, r#"{"error":{"code":"rate_limit_exceeded"}}"#), Failure::Busy);
+
+    // Anthropic: 400 credit balance -> NoCredit; 429 with retry-after -> Busy.
+    assert_eq!(
+        wire::wire_for(anthropic.wire).map_failure(anthropic, 400, r#"{"error":{"message":"Your credit balance is too low"}}"#),
+        Failure::NoCredit
+    );
+    assert_eq!(wire::wire_for(anthropic.wire).map_failure(anthropic, 429, r#"{"error":{"type":"rate_limit_error"}}"#), Failure::Busy);
+
+    // Gemini: 429 RESOURCE_EXHAUSTED -> NoCredit.
+    assert_eq!(
+        wire::wire_for(gemini.wire).map_failure(gemini, 429, r#"{"error":{"status":"RESOURCE_EXHAUSTED"}}"#),
+        Failure::NoCredit
+    );
+
+    // DeepSeek: 402 -> NoCredit.
+    assert_eq!(wire::wire_for(deepseek.wire).map_failure(deepseek, 402, r#"{"error":{"message":"Insufficient Balance"}}"#), Failure::NoCredit);
+
+    // OpenRouter: 402 with openrouter_in_flight_budget -> Busy (temporary); other 402 -> NoCredit.
+    assert_eq!(
+        wire::wire_for(openrouter.wire).map_failure(
+            openrouter,
+            402,
+            r#"{"error":{"code":402,"metadata":{"limit_source":"openrouter_in_flight_budget"}}}"#
+        ),
+        Failure::Busy
+    );
+    assert_eq!(
+        wire::wire_for(openrouter.wire).map_failure(
+            openrouter,
+            402,
+            r#"{"error":{"code":402,"metadata":{"limit_source":"api_key_limit"}}}"#
+        ),
+        Failure::NoCredit
+    );
+
+    // OpenRouter GET /api/v1/key parser: null limit => has_provider_cap = false => falls back to Manut's 5,000 satang/day cap.
+    let or_null = parse_openrouter_key(
+        r#"{"data":{"limit":null,"limit_remaining":null,"usage_daily":1.5,"free_model_daily_requests":{"limit":50,"used":3,"remaining":47}}}"#,
+    );
+    match &or_null {
+        ProviderLimitState::Known(info) => {
+            assert!(!info.has_provider_cap, "null OpenRouter limit means no provider cap");
+            assert_eq!(info.limit_satang, None);
+            assert_eq!(info.usage_daily_satang, Some(5_250));
+            assert_eq!(info.free_daily_limit, Some(50));
+            assert_eq!(info.free_daily_remaining, Some(47));
+        }
+        other => panic!("expected Known, got {other:?}"),
+    }
+    let home = temp_home("meter-or-fallback");
+    let meter = KeyMeter::new();
+    let or_conn = make_conn("openrouter", "openrouter", false, LimitConfig::default());
+    meter.record_provider_limit("openrouter", or_null, 1_766_800_000_000);
+    let snap_or_null = meter.snapshot(&home, &or_conn, false, true, 1_766_800_000_000);
+    assert_eq!(snap_or_null.effective_daily_cap_satang, Some(DEFAULT_PAID_DAILY_CAP_SATANG));
+
+    // OpenRouter non-null limit => uses provider cap instead of Manut's default daily cap.
+    let or_capped = parse_openrouter_key(r#"{"data":{"limit":10.0,"limit_remaining":1.5,"usage_daily":8.5,"free_model_daily_requests":20}}"#);
+    match &or_capped {
+        ProviderLimitState::Known(info) => {
+            assert!(info.has_provider_cap);
+            assert_eq!(info.limit_satang, Some(35_000));
+            assert_eq!(info.remaining_satang, Some(5_250));
+            assert_eq!(info.free_daily_limit, Some(20));
+        }
+        other => panic!("expected Known, got {other:?}"),
+    }
+    meter.record_provider_limit("openrouter", or_capped, 1_766_800_060_000);
+    let snap_or_capped = meter.snapshot(&home, &or_conn, false, true, 1_766_800_060_000);
+    assert_eq!(snap_or_capped.effective_daily_cap_satang, None);
+    assert!(snap_or_capped.near_limit, "85% used on OpenRouter cap must warn at 80%");
+
+    // DeepSeek GET /user/balance parser.
+    let ds_ok = parse_deepseek_balance(r#"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"4.00"}]}"#);
+    match ds_ok {
+        ProviderLimitState::Known(info) => {
+            assert!(info.has_provider_cap);
+            assert_eq!(info.remaining_satang, Some(14_000));
+            assert!(!info.exhausted);
+        }
+        other => panic!("expected Known, got {other:?}"),
+    }
+    let ds_empty = parse_deepseek_balance(r#"{"is_available":false,"balance_infos":[{"currency":"USD","total_balance":"0.00"}]}"#);
+    assert!(matches!(ds_empty, ProviderLimitState::Known(ref i) if i.exhausted));
+
+    // Stand-in HTTP test: failed limit read returns Unread (never zero, never free), and refresh is rate-limited to once a minute.
+    let (origin_err, herr) = serve_once(500, "text/plain", "", "boom".into());
+    let unread = fetch_provider_limit_at(openrouter, &format!("{origin_err}/api/v1/key"), "sk-or-v1-test0000000000000000");
+    let _ = herr.join();
+    assert_eq!(unread, ProviderLimitState::Unread);
+    let (origin_ok, hok) = serve_once(200, "application/json", "", r#"{"data":{"limit":5.0,"limit_remaining":4.0,"usage_daily":1.0}}"#.into());
+    let url_ok = format!("{origin_ok}/api/v1/key");
+    let meter2 = KeyMeter::new();
+    let t0 = 1_766_800_000_000;
+    let first = refresh_provider_limit_at(&meter2, "openrouter", openrouter, &url_ok, "sk-or-v1-test0000000000000000", false, t0);
+    assert!(matches!(first, Some(ProviderLimitState::Known(_))));
+    let seen_req = hok.join().unwrap();
+    assert!(seen_req.contains("GET /api/v1/key"));
+    // Within 1 minute: skipped (returns None, makes no HTTP call).
+    assert_eq!(
+        refresh_provider_limit_at(&meter2, "openrouter", openrouter, &url_ok, "sk-or-v1-test0000000000000000", false, t0 + PROVIDER_LIMIT_CACHE_MS - 1),
+        None
+    );
+    // At 1 minute: allowed again.
+    assert!(meter2.should_refresh_provider_limit("openrouter", t0 + PROVIDER_LIMIT_CACHE_MS, false));
+
     let _ = std::fs::remove_dir_all(&home);
 }
 

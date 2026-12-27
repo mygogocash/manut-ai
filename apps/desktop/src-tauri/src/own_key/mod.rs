@@ -13,21 +13,25 @@
 //! company. Legacy `openai` and `anthropic` keychain items upgrade automatically on first read without decrypting keys.
 
 pub mod catalog;
+pub mod limits;
+pub mod provider_limits;
 pub mod store;
 pub mod wire;
 
-use catalog::{Catalog, ModelSpec, ProviderSpec};
+use catalog::{Catalog, LimitReaderKind, ModelSpec, ProviderSpec, DEFAULT_SATANG_PER_USD};
+use limits::{now_ms, worst_case_millisatang, ConnectionUsageView, KeyMeter, SettleOutcome};
+use provider_limits::{fetch_provider_limit_at, ProviderLimitState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    find_connection, list_views, remove_connection, unseal_key, upsert_connection, ConnectionView, KeyStore,
-    LimitConfig, OsKeyStore,
+    find_connection, list_views, load_or_upgrade, remove_connection, unseal_key, update_connection_limit,
+    upsert_connection, ConnectionRecord, ConnectionView, KeyStore, LimitConfig, OsKeyStore,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -111,6 +115,7 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
     Delta(String),
+    Warning(&'static str),
     Done,
     Error(Failure),
 }
@@ -119,10 +124,21 @@ impl Out {
     pub fn wire(&self) -> Value {
         match self {
             Out::Delta(text) => json!({"event": "delta", "text": text}),
+            Out::Warning(kind) => json!({"event": "warning", "kind": kind}),
             Out::Done => json!({"event": "done"}),
             Out::Error(f) => json!({"event": "error", "kind": f.word()}),
         }
     }
+}
+
+/// Final outcome and usage summary collected by the streaming reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamInfo {
+    pub final_out: Out,
+    pub usage: UsageAcc,
+    pub status: Option<u16>,
+    pub saw_delta: bool,
+    pub stopped: bool,
 }
 
 /// The compiled-in endpoint for `provider` and `what` (`chat`, `models`, `limit`).
@@ -348,9 +364,57 @@ impl Chats {
     }
 }
 
+/// Decides how a settled stream should be charged against a reserved hold (item 395):
+/// - Exact provider token counts when both input and output tokens were reported.
+/// - Worst-case hold (`Unreadable`) when HTTP 200 ran or deltas arrived without readable usage (broken streams,
+///   missing usage chunks, Stop without usage).
+/// - Zero (`ReleasedFailed`) when the provider refused or was unreachable before answering.
+pub(crate) fn settle_outcome_for(model: &ModelSpec, info: &StreamInfo) -> SettleOutcome {
+    if let Some((input_tokens, output_tokens)) = info.usage.complete() {
+        match model.cost_millisatang(input_tokens, output_tokens, DEFAULT_SATANG_PER_USD) {
+            Ok(millisatang) => return SettleOutcome::Exact { input_tokens, output_tokens, millisatang },
+            Err(_) => return SettleOutcome::Unreadable,
+        }
+    }
+    if info.status == Some(200)
+        || info.saw_delta
+        || matches!(info.final_out, Out::Done | Out::Error(Failure::Cut | Failure::Declined))
+    {
+        return SettleOutcome::Unreadable;
+    }
+    SettleOutcome::ReleasedFailed
+}
+
+/// Panic-safe guard around a reserved meter hold so an unexpected thread exit always settles and frees `active_chats`.
+struct HoldGuard {
+    meter: Arc<KeyMeter>,
+    home: PathBuf,
+    conn: ConnectionRecord,
+    is_local: bool,
+    hold_id: Option<u64>,
+}
+
+impl HoldGuard {
+    fn settle(&mut self, outcome: SettleOutcome, at_ms: u64) -> bool {
+        if let Some(id) = self.hold_id.take() {
+            return self.meter.settle(&self.home, &self.conn, self.is_local, id, outcome, at_ms);
+        }
+        false
+    }
+}
+
+impl Drop for HoldGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.hold_id.take() {
+            self.meter.settle(&self.home, &self.conn, self.is_local, id, SettleOutcome::Unreadable, now_ms());
+        }
+    }
+}
+
 /// Streams one answer from `provider_id` in `catalog` at `url` with `key` for `lines`, on a thread of its own, and
 /// returns its id at once. `sink` receives deltas and then one `Done` or `Error`; `on_usage` receives the accumulated
 /// provider token counts once the stream settles.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn chat_at_with<F, U>(
     catalog: &Catalog,
@@ -383,9 +447,103 @@ where
     let chats2 = chats.clone();
     std::thread::spawn(move || {
         let mut reader = Child2 { slot: slot.clone(), stdout: stdout_child };
-        let (final_out, usage) = reader.run(&provider, &chats2, id, &mut sink);
-        on_usage(usage, &final_out);
-        sink(final_out);
+        let info = reader.run(&provider, &chats2, id, &mut sink);
+        on_usage(info.usage, &info.final_out);
+        sink(info.final_out);
+    });
+    Ok(id)
+}
+
+/// Metered chat streaming (item 395): validates inputs, reserves worst-case budget and runaway-brake slots behind
+/// `meter`'s single lock BEFORE `curl` starts, streams deltas without ever cutting an in-flight answer for an 80%
+/// warning, settles exact / unreadable / failed usage when the stream ends, and runs `on_no_credit` after a provider
+/// `NoCredit` stop so provider limits can be refreshed at most once a minute.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_metered_at_with<F, R>(
+    home: &Path,
+    catalog: &Catalog,
+    chats: &Arc<Chats>,
+    meter: &Arc<KeyMeter>,
+    conn: &ConnectionRecord,
+    model_id: Option<&str>,
+    url: &str,
+    key: Option<&str>,
+    chat_key: &str,
+    system: &str,
+    lines: &[Line],
+    extra: Option<&Value>,
+    at_ms: u64,
+    mut sink: F,
+    on_no_credit: Option<R>,
+) -> Result<u32, String>
+where
+    F: FnMut(Out) + Send + 'static,
+    R: FnOnce() + Send + 'static,
+{
+    let provider = catalog.provider(&conn.provider).ok_or_else(|| "provider".to_string())?.clone();
+    if provider.auth.kind != "none" {
+        let k = key.ok_or_else(|| "none".to_string())?;
+        catalog.checked_key(&provider.id, k).map_err(String::from)?;
+    }
+    let model = match model_id {
+        Some(mid) => provider.models.iter().find(|m| m.id == mid).ok_or_else(|| "model".to_string())?.clone(),
+        None => provider.default_model_spec().ok_or_else(|| "model".to_string())?.clone(),
+    };
+    let max_tokens = model.max_output_tokens.min(MAX_TOKENS);
+    let body = chat_body_with(catalog, &provider.id, Some(&model.id), system, lines, extra).map_err(String::from)?;
+    let worst_msat = if provider.local {
+        0
+    } else {
+        worst_case_millisatang(&model, system, lines, max_tokens).map_err(String::from)?
+    };
+    let effective_chat_key = if chat_key.trim().is_empty() { conn.id.as_str() } else { chat_key };
+
+    let grant = meter
+        .reserve(home, conn, provider.local, effective_chat_key, worst_msat, at_ms)
+        .map_err(|deny| deny.word().to_string())?;
+    let mut guard = HoldGuard {
+        meter: meter.clone(),
+        home: home.to_path_buf(),
+        conn: conn.clone(),
+        is_local: provider.local,
+        hold_id: Some(grant.hold_id),
+    };
+
+    let config = curl_config_for(&provider, url, key, Some(&body));
+    let mut child = match spawn_curl(url, &config) {
+        Ok(c) => c,
+        Err(f) => {
+            guard.settle(SettleOutcome::ReleasedFailed, at_ms);
+            return Err(f.word().to_string());
+        }
+    };
+    drop(config);
+    let stdout_child = child.stdout.take();
+    let (id, slot) = match chats.hold(child) {
+        Ok(held) => held,
+        Err(e) => {
+            guard.settle(SettleOutcome::ReleasedFailed, at_ms);
+            return Err(e);
+        }
+    };
+    let chats2 = chats.clone();
+    std::thread::spawn(move || {
+        if grant.near_limit {
+            sink(Out::Warning("near_limit"));
+        }
+        let mut reader = Child2 { slot: slot.clone(), stdout: stdout_child };
+        let info = reader.run(&provider, &chats2, id, &mut sink);
+        let outcome = settle_outcome_for(&model, &info);
+        let post_near = guard.settle(outcome, at_ms);
+        if post_near && !grant.near_limit && matches!(info.final_out, Out::Done | Out::Error(Failure::Cut)) {
+            sink(Out::Warning("near_limit"));
+        }
+        if info.final_out == Out::Error(Failure::NoCredit) {
+            if let Some(refresh) = on_no_credit {
+                refresh();
+            }
+        }
+        sink(info.final_out);
     });
     Ok(id)
 }
@@ -397,10 +555,16 @@ struct Child2 {
 }
 
 impl Child2 {
-    fn run<F: FnMut(Out)>(&mut self, provider: &ProviderSpec, chats: &Chats, id: u32, sink: &mut F) -> (Out, UsageAcc) {
+    fn run<F: FnMut(Out)>(&mut self, provider: &ProviderSpec, chats: &Chats, id: u32, sink: &mut F) -> StreamInfo {
         let Some(stdout) = self.stdout.take() else {
             let _ = chats.release(id);
-            return (Out::Error(Failure::Failed), UsageAcc::default());
+            return StreamInfo {
+                final_out: Out::Error(Failure::Failed),
+                usage: UsageAcc::default(),
+                status: None,
+                saw_delta: false,
+                stopped: false,
+            };
         };
         let wire = wire_for(provider.wire);
         let mut reader = BufReader::new(stdout);
@@ -409,6 +573,7 @@ impl Child2 {
         let mut ended: Option<Out> = None;
         let mut usage = UsageAcc::default();
         let mut line_overflow = false;
+        let mut saw_delta = false;
 
         loop {
             match read_bounded_line(&mut reader, MAX_STREAM_LINE) {
@@ -439,12 +604,17 @@ impl Child2 {
                         continue;
                     }
                     match wire.read_stream_line(provider, &line) {
-                        Piece::Text(text) => sink(Out::Delta(text)),
+                        Piece::Text(text) => {
+                            saw_delta = true;
+                            sink(Out::Delta(text));
+                        }
                         Piece::TextAndEnd(text) => {
+                            saw_delta = true;
                             sink(Out::Delta(text));
                             ended = Some(Out::Done);
                         }
                         Piece::TextAndError(text, f) => {
+                            saw_delta = true;
                             sink(Out::Delta(text));
                             ended = Some(Out::Error(f));
                         }
@@ -457,10 +627,12 @@ impl Child2 {
         }
         let code = self.slot.lock().ok().and_then(|mut c| c.as_mut().and_then(|c| c.wait().ok())).and_then(|s| s.code());
         let stopped = !chats.release(id);
-        if line_overflow {
-            return (Out::Error(Failure::Failed), usage);
-        }
-        (settle(provider, status, ended, code, stopped, &other), usage)
+        let final_out = if line_overflow {
+            Out::Error(Failure::Failed)
+        } else {
+            settle(provider, status, ended, code, stopped, &other)
+        };
+        StreamInfo { final_out, usage, status, saw_delta, stopped }
     }
 }
 
@@ -573,10 +745,71 @@ pub fn save_connection_with(
     upsert_connection(home, catalog, keys, connection_id, provider_id, label, free_tier, limit, key)
 }
 
+/// Refreshes the cached provider limit at `url` when due (at most once per minute unless `force` is true).
+pub fn refresh_provider_limit_at(
+    meter: &KeyMeter,
+    conn_id: &str,
+    spec: &ProviderSpec,
+    url: &str,
+    key: &str,
+    force: bool,
+    at_ms: u64,
+) -> Option<ProviderLimitState> {
+    if spec.limit_reader == LimitReaderKind::None {
+        return Some(ProviderLimitState::Unsupported);
+    }
+    if !meter.should_refresh_provider_limit(conn_id, at_ms, force) {
+        return None;
+    }
+    let state = fetch_provider_limit_at(spec, url, key);
+    meter.record_provider_limit(conn_id, state.clone(), at_ms);
+    Some(state)
+}
+
+/// Refreshes a saved connection's provider limit from its compiled-in limit endpoint when due.
+pub fn refresh_provider_limit_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    meter: &KeyMeter,
+    id_or_provider: &str,
+    force: bool,
+    at_ms: u64,
+) {
+    let Ok(Some(conn)) = find_connection(home, catalog, keys, id_or_provider) else {
+        return;
+    };
+    let Some(spec) = catalog.provider(&conn.provider) else {
+        return;
+    };
+    if spec.limit_reader == LimitReaderKind::None {
+        return;
+    }
+    if !meter.should_refresh_provider_limit(&conn.id, at_ms, force) {
+        return;
+    }
+    let Some(url) = catalog.endpoint_url(&conn.provider, "limit", None) else {
+        meter.record_provider_limit(&conn.id, ProviderLimitState::Unread, at_ms);
+        return;
+    };
+    match keys.read(&conn.id).ok().flatten().and_then(|s| unseal_key(&conn.id, &conn.provider, s).ok()) {
+        Some(raw) => {
+            let _ = refresh_provider_limit_at(meter, &conn.id, spec, &url, &raw, force, at_ms);
+        }
+        None => {
+            meter.record_provider_limit(&conn.id, ProviderLimitState::Unread, at_ms);
+        }
+    }
+}
+
 /// Legacy command entrypoint (`own_key_save(provider, key)`): saves connection id = `provider`, preserving any
-/// existing custom label, limit or tryout on re-save.
-pub fn save(home: &Path, provider: &str, key: &str) -> Result<(), String> {
-    save_connection_with(home, Catalog::builtin(), &OsKeyStore, provider, provider, None, None, None, Some(key))
+/// existing custom label, limit or tryout on re-save, clears any cached provider limit and reads a fresh one if the
+/// provider exposes a limit endpoint.
+pub fn save(home: &Path, meter: &KeyMeter, provider: &str, key: &str) -> Result<(), String> {
+    save_connection_with(home, Catalog::builtin(), &OsKeyStore, provider, provider, None, None, None, Some(key))?;
+    meter.clear_provider_limit(provider);
+    refresh_provider_limit_with(home, Catalog::builtin(), &OsKeyStore, meter, provider, true, now_ms());
+    Ok(())
 }
 
 /// Removes a connection by id (or provider id) from both the keychain and `ai-connections.json`.
@@ -584,8 +817,91 @@ pub fn clear_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id: &str)
     remove_connection(home, catalog, keys, id)
 }
 
-pub fn clear(home: &Path, id: &str) -> Result<(), String> {
-    clear_with(home, Catalog::builtin(), &OsKeyStore, id)
+pub fn clear(home: &Path, meter: &KeyMeter, id: &str) -> Result<(), String> {
+    let matching_ids: Vec<String> = load_or_upgrade(home, Catalog::builtin(), &OsKeyStore)
+        .map(|f| {
+            f.connections
+                .into_iter()
+                .filter(|c| c.id == id || c.provider == id)
+                .map(|c| c.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    clear_with(home, Catalog::builtin(), &OsKeyStore, id)?;
+    meter.clear_provider_limit(id);
+    for cid in matching_ids {
+        meter.clear_provider_limit(&cid);
+    }
+    Ok(())
+}
+
+/// Usage and limit snapshot for every saved connection (separate from the API gateway ledger). When `refresh` is
+/// true, queries provider limit endpoints at most once a minute per connection.
+pub fn usage_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    meter: &KeyMeter,
+    refresh: bool,
+    at_ms: u64,
+) -> Result<Vec<ConnectionUsageView>, String> {
+    let file = load_or_upgrade(home, catalog, keys)?;
+    let mut out = Vec::with_capacity(file.connections.len());
+    for conn in &file.connections {
+        let Some(spec) = catalog.provider(&conn.provider) else {
+            continue;
+        };
+        let has_reader = spec.limit_reader != LimitReaderKind::None;
+        if refresh && has_reader && meter.should_refresh_provider_limit(&conn.id, at_ms, false) {
+            refresh_provider_limit_with(home, catalog, keys, meter, &conn.id, false, at_ms);
+        }
+        out.push(meter.snapshot(home, conn, spec.local, has_reader, at_ms));
+    }
+    Ok(out)
+}
+
+pub fn usage(home: &Path, meter: &KeyMeter, refresh: bool) -> Result<Vec<ConnectionUsageView>, String> {
+    usage_with(home, Catalog::builtin(), &OsKeyStore, meter, refresh, now_ms())
+}
+
+/// Updates the spending/message limit configuration for one saved connection without modifying its key.
+pub fn set_limit_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id_or_provider: &str,
+    limit: LimitConfig,
+) -> Result<(), String> {
+    update_connection_limit(home, catalog, keys, id_or_provider, limit)
+}
+
+pub fn set_limit(home: &Path, id_or_provider: &str, limit: LimitConfig) -> Result<(), String> {
+    set_limit_with(home, Catalog::builtin(), &OsKeyStore, id_or_provider, limit)
+}
+
+/// Raises the cap for TODAY ONLY (current Bangkok calendar day) for a saved connection.
+pub fn bump_today_with(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    meter: &KeyMeter,
+    id_or_provider: &str,
+    extra_satang: Option<u64>,
+    extra_messages: Option<u32>,
+    at_ms: u64,
+) -> Result<(), String> {
+    let conn = find_connection(home, catalog, keys, id_or_provider)?.ok_or_else(|| "none".to_string())?;
+    meter.bump_today(home, &conn.id, extra_satang, extra_messages, at_ms)
+}
+
+pub fn bump_today(
+    home: &Path,
+    meter: &KeyMeter,
+    id_or_provider: &str,
+    extra_satang: Option<u64>,
+    extra_messages: Option<u32>,
+) -> Result<(), String> {
+    bump_today_with(home, Catalog::builtin(), &OsKeyStore, meter, id_or_provider, extra_satang, extra_messages, now_ms())
 }
 
 /// Tests the key kept for `id_or_provider` against its compiled-in models endpoint after verifying provider seal (S2).
@@ -619,15 +935,19 @@ pub fn test(home: &Path, id_or_provider: &str) -> Result<&'static str, String> {
 }
 
 /// Streams Buddy's answer through connection `id_or_provider` to its compiled-in chat endpoint after verifying the
-/// keychain item's provider seal (S2).
+/// keychain item's provider seal (S2) and enforcing the per-key meter and runaway brake (item 395).
+#[allow(clippy::too_many_arguments)]
 pub fn chat_with<F>(
     home: &Path,
     catalog: &Catalog,
     keys: &dyn KeyStore,
     chats: &Arc<Chats>,
+    meter: &Arc<KeyMeter>,
     id_or_provider: &str,
+    chat_key: &str,
     system: &str,
     lines: &[Line],
+    at_ms: u64,
     sink: F,
 ) -> Result<u32, String>
 where
@@ -648,26 +968,50 @@ where
         let stored = keys.read(&conn.id)?.ok_or("none")?;
         Some(unseal_key(&conn.id, &conn.provider, stored)?)
     };
-    chat_at_with(
+    let on_no_credit: Option<Box<dyn FnOnce() + Send>> = if spec.limit_reader != LimitReaderKind::None {
+        let home_clone = home.to_path_buf();
+        let meter_clone = meter.clone();
+        let conn_id = conn.id.clone();
+        Some(Box::new(move || {
+            refresh_provider_limit_with(&home_clone, Catalog::builtin(), &OsKeyStore, &meter_clone, &conn_id, false, now_ms());
+        }))
+    } else {
+        None
+    };
+    chat_metered_at_with(
+        home,
         catalog,
         chats,
-        &conn.provider,
+        meter,
+        &conn,
         None,
         &url,
         key.as_deref().map(String::as_str),
+        chat_key,
         system,
         lines,
         None,
+        at_ms,
         sink,
-        |_, _| {},
+        on_no_credit,
     )
 }
 
-pub fn chat<F>(home: &Path, chats: &Arc<Chats>, id_or_provider: &str, system: &str, lines: &[Line], sink: F) -> Result<u32, String>
+#[allow(clippy::too_many_arguments)]
+pub fn chat<F>(
+    home: &Path,
+    chats: &Arc<Chats>,
+    meter: &Arc<KeyMeter>,
+    id_or_provider: &str,
+    chat_key: &str,
+    system: &str,
+    lines: &[Line],
+    sink: F,
+) -> Result<u32, String>
 where
     F: FnMut(Out) + Send + 'static,
 {
-    chat_with(home, Catalog::builtin(), &OsKeyStore, chats, id_or_provider, system, lines, sink)
+    chat_with(home, Catalog::builtin(), &OsKeyStore, chats, meter, id_or_provider, chat_key, system, lines, now_ms(), sink)
 }
 
 #[cfg(test)]
