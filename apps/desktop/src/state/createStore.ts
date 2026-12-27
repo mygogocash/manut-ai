@@ -2018,6 +2018,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     sendRefusal: (shop) => refusal(shop ?? draftShop()),
     async sendAway(bot, text, files, shop) {
       if (!text.trim() && !files?.length) return;
+      if (maybeRouteMoneyReceived(bot, text, files)) return;
       // the workspace it is sent in, looked at again after each wait (item 375)
       const scope = scopeOf(files, shop);
       // the chat is read first when it never was, so its answer lands in a chat that knows its history

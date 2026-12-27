@@ -5,6 +5,7 @@
 import { inTauri } from "../lib/tauri";
 import type { ShopRow } from "../lib/protocol";
 import { isWorkspaceOwner } from "../lib/shops";
+import { onForgetShop } from "../runtime/http";
 import type { ParsedOrderLine, SellerCallerRole } from "../sellerFiles/host";
 import type { Marketplace, PaidOrder, ProductCost } from "../../../../packages/seller-payout/src/index";
 
@@ -21,6 +22,7 @@ export interface StoredIncomeFile {
   readonly marketplace: Marketplace;
   readonly checked: boolean;
   readonly source: string;
+  readonly presentColumns?: readonly string[];
   readonly unmappedHeaders: readonly string[];
   readonly hasExplicitPayoutTotal: boolean;
   readonly orders: readonly PaidOrder[];
@@ -35,6 +37,7 @@ export interface StoredOrderFile {
   readonly marketplace: Marketplace;
   readonly checked: boolean;
   readonly source: string;
+  readonly presentColumns?: readonly string[];
   readonly unmappedHeaders: readonly string[];
   readonly lines: readonly ParsedOrderLine[];
 }
@@ -93,8 +96,11 @@ export function resolveSellerScope(
     loaded: shops?.loaded,
   };
   const pending = connected && safeShops.loaded === false;
-  const hook = browserMockSellerPayout();
-  const owner = hook?.forceRole ? hook.forceRole === "owner" : !pending && isWorkspaceOwner(safeShops, connected);
+  // When connected with no active workspace selected yet, fail closed rather than granting local owner access.
+  const owner =
+    !pending &&
+    !(connected && safeShops.current === null) &&
+    isWorkspaceOwner(safeShops, connected);
   const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }
@@ -110,16 +116,21 @@ export function buildSellerRoleEntries(
     workspace: s.id,
     role: s.role === "owner" ? "owner" : "helper",
   }));
-  if (!connected && entries.length === 0) {
-    entries.push({ workspace: "local", role: "owner" });
+  const current = shops?.current ?? null;
+  if (!connected && (entries.length === 0 || current === null)) {
+    if (!entries.some((e) => e.workspace === "local")) {
+      entries.push({ workspace: "local", role: "owner" });
+    }
   }
   return entries;
 }
 
-let roleSyncSeq = 0;
+// Seed from epoch milliseconds * 1000 so a webview reload strictly exceeds prior shell `last_seq` values.
+let roleSyncSeq = Date.now() * 1000;
 
 export function nextSellerRoleSyncSeq(): number {
-  roleSyncSeq += 1;
+  const floor = Date.now() * 1000;
+  roleSyncSeq = Math.max(roleSyncSeq + 1, floor);
   return roleSyncSeq;
 }
 
@@ -156,6 +167,9 @@ export function clearSellerPayoutSession(): void {
   const host = getSellerPayoutHost();
   void host.syncRoles([], true, nextSellerRoleSyncSeq()).catch(() => undefined);
 }
+
+// Keep payout access shut on non-deliberate session expiry / account switch too (`forgetShop`), not only deliberate sign-out.
+onForgetShop(clearSellerPayoutSession);
 
 function createTauriSellerPayoutHost(): SellerPayoutHost {
   return {
@@ -204,8 +218,6 @@ export interface BrowserMockSellerPayout {
   damaged?: Record<string, string>;
   exportResult?: "saved" | "cancelled";
   exportedCsvs?: Array<{ name: string; text: string }>;
-  /** Optional override for workspace owner role in browser tests (e.g. helper session test). */
-  forceRole?: SellerCallerRole;
 }
 
 function browserMockSellerPayout(): BrowserMockSellerPayout | null {
@@ -284,6 +296,10 @@ export class MockSellerPayoutHost implements SellerPayoutHost {
 
   async save(payload: SavePayoutPayload): Promise<SellerPayoutStoreState> {
     this.assertOwner(payload.workspace, payload.role);
+    const hook = browserMockSellerPayout();
+    if (this.damaged.has(payload.workspace) || hook?.damaged?.[payload.workspace]) {
+      throw new Error("damaged_store");
+    }
     const next: SellerPayoutStoreState = {
       version: SELLER_PAYOUT_STORE_VERSION,
       retentionMonths: SELLER_PAYOUT_RETENTION_MONTHS,
@@ -292,10 +308,7 @@ export class MockSellerPayoutHost implements SellerPayoutHost {
       orderFiles: payload.orderFiles.map((f) => ({ ...f })),
       costs: { ...payload.costs },
     };
-    this.damaged.delete(payload.workspace);
     this.states.set(payload.workspace, next);
-    const hook = browserMockSellerPayout();
-    if (hook?.damaged) delete hook.damaged[payload.workspace];
     if (hook?.byWorkspace) hook.byWorkspace[payload.workspace] = next;
     return next;
   }

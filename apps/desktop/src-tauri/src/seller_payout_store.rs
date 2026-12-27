@@ -141,6 +141,8 @@ pub struct StoredIncomeFile {
     pub marketplace: Marketplace,
     pub checked: bool,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub present_columns: Vec<String>,
     #[serde(default)]
     pub unmapped_headers: Vec<String>,
     pub has_explicit_payout_total: bool,
@@ -159,6 +161,8 @@ pub struct StoredOrderFile {
     pub marketplace: Marketplace,
     pub checked: bool,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub present_columns: Vec<String>,
     #[serde(default)]
     pub unmapped_headers: Vec<String>,
     pub lines: Vec<ParsedOrderLine>,
@@ -397,6 +401,24 @@ fn sanitize_basename_str(raw: &str) -> String {
     }
 }
 
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: u32,
+}
+
+fn parse_state_checked(raw: &[u8]) -> Result<SellerPayoutStoreState, &'static str> {
+    if let Ok(hdr) = serde_json::from_slice::<VersionHeader>(raw) {
+        if hdr.version != STORE_VERSION {
+            return Err("unsupported_version");
+        }
+    }
+    let state: SellerPayoutStoreState = serde_json::from_slice(raw).map_err(|_| "corrupt_json")?;
+    if state.version != STORE_VERSION {
+        return Err("unsupported_version");
+    }
+    Ok(state)
+}
+
 fn prune_for_retention(
     mut income_files: Vec<StoredIncomeFile>,
     mut order_files: Vec<StoredOrderFile>,
@@ -409,8 +431,13 @@ fn prune_for_retention(
     });
     for f in &mut income_files {
         f.file_name = sanitize_basename_str(&f.file_name);
+        let had_orders = !f.orders.is_empty();
         f.orders.retain(|o| o.paid_at.map_or(true, |t| t >= cutoff));
+        if had_orders && f.orders.is_empty() {
+            f.imported_at = i64::MIN;
+        }
     }
+    income_files.retain(|f| f.imported_at != i64::MIN);
     order_files.retain(|f| {
         let ts = f.exported_at.unwrap_or(f.imported_at);
         ts >= cutoff
@@ -465,11 +492,21 @@ fn write_atomic_0600(dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), &'st
     Ok(())
 }
 
-/// Load the kept payout state for one workspace (owner-only, fail-closed).
+/// Load the kept payout state for one workspace (owner-only, fail-closed), pruning any expired data on load.
 pub fn load_with(
     home: &Path,
     gate: &SellerRoleGate,
     req: LoadPayoutRequest,
+) -> Result<LoadPayoutOutcome, &'static str> {
+    load_with_now(home, gate, req, now_epoch_ms())
+}
+
+/// Testable load entrypoint taking an explicit current timestamp for 13-month retention enforcement on restart.
+pub fn load_with_now(
+    home: &Path,
+    gate: &SellerRoleGate,
+    req: LoadPayoutRequest,
+    now_ms: i64,
 ) -> Result<LoadPayoutOutcome, &'static str> {
     gate.check_owner(&req.workspace, &req.role)?;
     let _guard = io_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -514,23 +551,43 @@ pub fn load_with(
         });
     }
 
-    let state: SellerPayoutStoreState = match serde_json::from_slice(&raw) {
+    let mut state = match parse_state_checked(&raw) {
         Ok(s) => s,
-        Err(_) => {
+        Err(code) => {
             return Ok(LoadPayoutOutcome::Damaged {
-                code: "corrupt_json".to_string(),
+                code: code.to_string(),
             });
         }
     };
-    if state.version != STORE_VERSION {
-        return Ok(LoadPayoutOutcome::Damaged {
-            code: "unsupported_version".to_string(),
-        });
+
+    let before_income = state.income_files.clone();
+    let before_orders = state.order_files.clone();
+    let (pruned_income, pruned_orders) = prune_for_retention(state.income_files, state.order_files, now_ms);
+    let changed = pruned_income != before_income || pruned_orders != before_orders;
+    state.income_files = pruned_income;
+    state.order_files = pruned_orders;
+
+    if changed {
+        if state.income_files.is_empty() && state.order_files.is_empty() && state.costs.is_empty() {
+            let _ = fs::remove_file(&state_path);
+            let _ = fs::remove_dir(&dir);
+            return Ok(LoadPayoutOutcome::Empty {
+                retention_months: RETENTION_MONTHS,
+            });
+        }
+        state.updated_at_ms = now_ms;
+        if let Ok(bytes) = serde_json::to_vec(&state) {
+            if bytes.len() as u64 <= MAX_STORE_BYTES {
+                let _ = write_atomic_0600(&dir, &state_path, &bytes);
+            }
+        }
     }
+
     Ok(LoadPayoutOutcome::Loaded { state })
 }
 
 /// Save one workspace's payout state atomically at mode `0600` after pruning entries older than `RETENTION_MONTHS`.
+/// Refuses to overwrite an existing damaged or newer-version `state.json` until explicitly deleted.
 pub fn save_with(
     home: &Path,
     gate: &SellerRoleGate,
@@ -579,6 +636,36 @@ pub fn save_with(
     ensure_private_dir_0700(home, &dir)?;
     let target = dir.join("state.json");
     check_no_symlink_chain(home, &target)?;
+
+    // Never silently overwrite an existing damaged or newer-version store file; require explicit delete first.
+    if target.exists() {
+        let meta = fs::symlink_metadata(&target).map_err(|_| "io_failed")?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("symlink_refused");
+        }
+        if meta.len() > MAX_STORE_BYTES {
+            return Err("damaged_store");
+        }
+        #[cfg(unix)]
+        let existing_file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&target)
+                .map_err(|_| "io_failed")?
+        };
+        #[cfg(not(unix))]
+        let existing_file = fs::File::open(&target).map_err(|_| "io_failed")?;
+        let mut existing_raw = Vec::new();
+        if existing_file.take(MAX_STORE_BYTES + 1).read_to_end(&mut existing_raw).is_err() {
+            return Err("damaged_store");
+        }
+        if existing_raw.len() as u64 > MAX_STORE_BYTES || parse_state_checked(&existing_raw).is_err() {
+            return Err("damaged_store");
+        }
+    }
+
     write_atomic_0600(&dir, &target, &bytes)?;
     Ok(state)
 }
@@ -718,6 +805,7 @@ mod tests {
                         marketplace: Marketplace::Shopee,
                         checked: false,
                         source: "https://example.invalid".to_string(),
+                        present_columns: vec![],
                         unmapped_headers: vec![],
                         has_explicit_payout_total: true,
                         orders: vec![],
@@ -731,6 +819,7 @@ mod tests {
                         marketplace: Marketplace::Shopee,
                         checked: false,
                         source: "https://example.invalid".to_string(),
+                        present_columns: vec![],
                         unmapped_headers: vec![],
                         has_explicit_payout_total: true,
                         orders: vec![],
@@ -768,16 +857,37 @@ mod tests {
             assert_eq!(dir_mode, 0o700, "payouts dir must be mode 0700");
         }
 
-        let loaded = load_with(
+        let loaded = load_with_now(
             &home,
             &gate,
             LoadPayoutRequest {
                 workspace: "pilot:shop-a".to_string(),
                 role: "owner".to_string(),
             },
+            now_ms,
         )
         .unwrap();
         assert_eq!(loaded, LoadPayoutOutcome::Loaded { state: saved });
+
+        // Restart 15 months later prunes expired files on load automatically.
+        let future_ms = days_from_civil(2028, 3, 27) * 86_400_000;
+        let pruned_on_load = load_with_now(
+            &home,
+            &gate,
+            LoadPayoutRequest {
+                workspace: "pilot:shop-a".to_string(),
+                role: "owner".to_string(),
+            },
+            future_ms,
+        )
+        .unwrap();
+        match pruned_on_load {
+            LoadPayoutOutcome::Loaded { state } => {
+                assert!(state.income_files.is_empty());
+                assert!(state.costs.contains_key("SKU-1"));
+            }
+            other => panic!("expected Loaded with pruned income_files, got {other:?}"),
+        }
 
         // Delete must leave nothing behind.
         delete_with(
@@ -873,7 +983,8 @@ mod tests {
             Err("owner_only")
         );
 
-        // Newer seq=3 grants owner, then unknown version file returns Damaged without overwriting.
+        // Newer seq=3 grants owner, then unknown version file with extra future fields returns
+        // Damaged(unsupported_version) AND save_with refuses to overwrite it (`damaged_store`).
         gate.sync(SellerSyncRolesRequest {
             entries: vec![SellerWorkspaceRoleEntry {
                 workspace: "ws-1".to_string(),
@@ -885,7 +996,8 @@ mod tests {
         .unwrap();
         let dir = payouts_dir(&home, "ws-1").unwrap();
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("state.json"), r#"{"version":99,"retentionMonths":13,"updatedAtMs":0,"incomeFiles":[],"orderFiles":[],"costs":{}}"#).unwrap();
+        let v2_json = r#"{"version":99,"futureField":true,"currency":"THB","retentionMonths":13,"updatedAtMs":0,"incomeFiles":[],"orderFiles":[],"costs":{}}"#;
+        fs::write(dir.join("state.json"), v2_json).unwrap();
         assert_eq!(
             load_with(
                 &home,
@@ -899,6 +1011,22 @@ mod tests {
                 code: "unsupported_version".to_string()
             })
         );
+        assert_eq!(
+            save_with(
+                &home,
+                &gate,
+                SavePayoutRequest {
+                    workspace: "ws-1".to_string(),
+                    role: "owner".to_string(),
+                    income_files: vec![],
+                    order_files: vec![],
+                    costs: HashMap::new(),
+                },
+                days_from_civil(2026, 12, 27) * 86_400_000,
+            ),
+            Err("damaged_store")
+        );
+        assert_eq!(fs::read_to_string(dir.join("state.json")).unwrap(), v2_json);
 
         let _ = fs::remove_dir_all(&home);
     }
@@ -925,16 +1053,21 @@ mod tests {
             },
             ReaderCaps::default(),
         );
-        let (order_lines, unmapped_headers, map_id, marketplace, checked, source) = match outcome {
+        let ipc_json = serde_json::to_string(&outcome).unwrap();
+        for canary in ["CANARY-BUYER-NIDA", "081-555-0142", "42 Canary Road", "1100800987654"] {
+            assert!(!ipc_json.contains(canary), "canary `{canary}` leaked in IPC outcome");
+        }
+        let (order_lines, present_columns, unmapped_headers, map_id, marketplace, checked, source) = match outcome {
             SellerReadOutcome::Ok {
                 order_lines,
+                present_columns,
                 unmapped_headers,
                 map_id,
                 marketplace,
                 checked,
                 source,
                 ..
-            } => (order_lines, unmapped_headers, map_id, marketplace, checked, source),
+            } => (order_lines, present_columns, unmapped_headers, map_id, marketplace, checked, source),
             other => panic!("expected Ok, got {other:?}"),
         };
 
@@ -955,6 +1088,7 @@ mod tests {
                     marketplace,
                     checked,
                     source,
+                    present_columns,
                     unmapped_headers,
                     lines: order_lines,
                 }],
@@ -969,6 +1103,18 @@ mod tests {
             assert!(!disk_bytes.contains(canary), "canary `{canary}` leaked to disk");
         }
         assert!(disk_bytes.contains("Buyer Name"));
+
+        // Sign-out clears the role gate and blocks subsequent loads.
+        gate.sync(SellerSyncRolesRequest { entries: vec![], clear: true, seq: 2 }).unwrap();
+        assert_eq!(
+            load_with_now(
+                &home,
+                &gate,
+                LoadPayoutRequest { workspace: "ws-canary".to_string(), role: "owner".to_string() },
+                now_ms,
+            ),
+            Err("owner_only")
+        );
 
         let _ = fs::remove_dir_all(&home);
     }

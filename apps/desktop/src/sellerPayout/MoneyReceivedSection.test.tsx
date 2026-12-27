@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-// Money Received screen tests (item 405, S3): verifies section order, worked numbers,
+// Money Received screen tests (item 405): verifies section order, worked numbers,
 // refusal without ฿0.00, wrong file refusal, unset cost handling, 1-satang mismatch isolation,
-// drill-down with Escape focus restoration, 30-day suggested price, helper refusal,
-// formula-safe CSV export, markup/prompt-injection inert rendering, sign-out clearing,
-// workspace isolation, delete leaving nothing, and zero canary leaks into page storage.
+// drill-down on every number with Escape focus restoration, 30-day suggested price, helper refusal,
+// formula-safe CSV export, markup/prompt-injection inert rendering, sign-out/forgetShop clearing,
+// workspace isolation, damaged store protection, delete leaving nothing, and zero canary leaks.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { clearHalfDone } from "../app/signOutClear";
+import { forgetShop } from "../runtime/http";
 import { getStore } from "../state/store";
 import {
   MockSellerFilesHost,
@@ -16,7 +17,14 @@ import {
   type SellerReadOk,
   type SellerReadOutcome,
 } from "../sellerFiles/host";
-import { MockSellerPayoutHost, setSellerPayoutHostForTests } from "./host";
+import { isMarketplaceCsvContent } from "./chatRoute";
+import {
+  buildSellerRoleEntries,
+  MockSellerPayoutHost,
+  nextSellerRoleSyncSeq,
+  resolveSellerScope,
+  setSellerPayoutHostForTests,
+} from "./host";
 import { MoneyReceivedSection } from "./MoneyReceivedSection";
 
 const AS_OF = Date.UTC(2026, 11, 27, 5, 0, 0);
@@ -441,5 +449,283 @@ describe("MoneyReceivedSection", () => {
     expect(box).toContain("฿308");
     expect(box).toContain("10 orders");
     expect(box.toLowerCase()).toContain("estimate");
+  });
+
+  it("hides stale totals and shows readFailed when readFile throws", async () => {
+    filesHost.enqueue(makeIncomeOutcome());
+    await mount();
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    expect(container.querySelector('[data-testid="mp-metric-paidOut"]')?.textContent).toContain("฿226.23");
+
+    const origRead = filesHost.readFile.bind(filesHost);
+    filesHost.readFile = async () => {
+      throw new Error("io_failed");
+    };
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    filesHost.readFile = origRead;
+
+    expect(container.querySelector('[data-testid="mp-summary"]')).toBeNull();
+    expect(container.textContent).not.toContain("฿226.23");
+    expect(container.textContent).not.toContain("฿0.00");
+    expect(container.querySelector('[data-testid="mp-error"]')?.textContent).toContain("Could not read");
+  });
+
+  it("disables reads on damaged store, shows localized reason, preserves damaged banner, and refuses save overwrite", async () => {
+    payoutHost.setDamaged("ws-own", "unsupported_version");
+    await mount();
+
+    expect(container.querySelector('[data-testid="mp-damaged"]')?.textContent).toContain("newer version of Manut");
+    expect((container.querySelector('[data-testid="mp-read-income"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((container.querySelector('[data-testid="mp-read-orders"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('[data-testid="mp-delete-all"]')).not.toBeNull();
+
+    // Even direct save attempts against a damaged workspace refuse to overwrite.
+    await expect(
+      payoutHost.save({
+        workspace: "ws-own",
+        role: "owner",
+        incomeFiles: [],
+        orderFiles: [],
+        costs: {},
+      }),
+    ).rejects.toThrow("damaged_store");
+  });
+
+  it("disables reads when initial load fails so existing kept files are never overwritten", async () => {
+    const origLoad = payoutHost.load.bind(payoutHost);
+    payoutHost.load = async () => {
+      throw new Error("io_failed");
+    };
+    await mount();
+    payoutHost.load = origLoad;
+
+    expect(container.querySelector('[data-testid="mp-error"]')).not.toBeNull();
+    expect((container.querySelector('[data-testid="mp-read-income"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((container.querySelector('[data-testid="mp-read-orders"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("opens backing orders from every money figure, focuses cost input, closes one panel per Escape, and restores focus after delete", async () => {
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        paidOrders: [
+          ...makeIncomeOutcome().paidOrders,
+          {
+            marketplace: "shopee",
+            orderId: "SHP-OFF-1",
+            paidAt: AS_OF - 86_400_000,
+            grossSatang: 10_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "commission", label: "Commission Fee", satang: 500, credit: false }],
+            paidOutSatang: 9_501,
+          },
+        ],
+      }),
+    );
+    filesHost.enqueue(makeOrderOutcome());
+    await mount();
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    await click(container.querySelector('[data-testid="mp-read-orders"]'));
+
+    // Fee amount cell is a clickable button with descriptive aria-label.
+    const feeAmtBtn = container.querySelector('[data-testid="mp-fee-amount-commission"]') as HTMLButtonElement;
+    expect(feeAmtBtn).not.toBeNull();
+    expect(feeAmtBtn.getAttribute("aria-label")).toContain("Open 1 order");
+    await click(feeAmtBtn);
+    expect(container.querySelector('[data-testid="mp-drill-order-SHP-WORKED-1"]')).not.toBeNull();
+
+    // Open cost editor while drill is open -> cost input gets focus; first Escape closes ONLY cost editor, second closes drill.
+    await click(container.querySelector('[data-testid="mp-edit-cost-SKU-MUG-1"]'));
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="mp-cost-input"]'));
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="mp-cost-form"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mp-drill"]')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="mp-drill"]')).toBeNull();
+
+    // Mismatch amount cell also opens drill-down.
+    const mismatchAmountBtn = container.querySelector(
+      '[data-testid="mp-mismatch-row-SHP-OFF-1"] td.mp-loss button.mp-link-btn',
+    ) as HTMLButtonElement;
+    expect(mismatchAmountBtn).not.toBeNull();
+    await click(mismatchAmountBtn);
+    expect(container.querySelector('[data-testid="mp-drill"]')?.textContent).toContain("SHP-OFF-1");
+    await click(container.querySelector('[data-testid="mp-drill-close"]'));
+
+    // Deleting all kept data moves focus to Read income file (never stranded on document.body).
+    await click(container.querySelector('[data-testid="mp-delete-all"]'));
+    await click(container.querySelector('[data-testid="mp-delete-yes"]'));
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="mp-read-income"]'));
+  });
+
+  it("marks absent optional columns as Not in file, warns on missing explicit payout total, surfaces unattributed orders, and uses order paidAt for statementAt", async () => {
+    const olderPaidAt = AS_OF - 40 * 86_400_000;
+    const newerPaidAt = AS_OF - 5 * 86_400_000;
+    // Older statement re-downloaded later (newer mtime) vs newer statement downloaded earlier (older mtime).
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        fileName: "tiktok-min-dec.xlsx",
+        fileModifiedAtMs: AS_OF - 10 * 86_400_000,
+        marketplace: "tiktok",
+        mapId: "tiktok-income-v1",
+        presentColumns: ["orderId", "gross", "buyerShipping", "paidOut"],
+        hasExplicitPayoutTotal: false,
+        paidOrders: [
+          {
+            marketplace: "tiktok",
+            orderId: "TT-1",
+            paidAt: newerPaidAt,
+            grossSatang: 20_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "other", label: "   ", satang: 1_000, credit: false }],
+            paidOutSatang: 19_000,
+          },
+          {
+            marketplace: "tiktok",
+            orderId: "TT-UNMATCHED",
+            paidAt: newerPaidAt,
+            grossSatang: 10_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [],
+            paidOutSatang: 10_000,
+          },
+        ],
+      }),
+    );
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        fileName: "tiktok-min-nov-redownloaded.xlsx",
+        fileModifiedAtMs: AS_OF,
+        marketplace: "tiktok",
+        mapId: "tiktok-income-v1",
+        presentColumns: ["orderId", "gross", "buyerShipping", "paidOut"],
+        hasExplicitPayoutTotal: false,
+        paidOrders: [
+          {
+            marketplace: "tiktok",
+            orderId: "TT-1",
+            paidAt: olderPaidAt,
+            grossSatang: 20_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "other", label: "   ", satang: 500, credit: false }],
+            paidOutSatang: 19_500,
+          },
+        ],
+      }),
+    );
+    filesHost.enqueue(
+      makeOrderOutcome({
+        marketplace: "tiktok",
+        mapId: "tiktok-orders-v1",
+        orderLines: [
+          {
+            marketplace: "tiktok",
+            orderId: "TT-1",
+            sku: "SKU-TT-1",
+            productName: "Tea Cup",
+            quantity: 1,
+            grossSatang: 20_000,
+            sellerDiscountSatang: 0,
+          },
+        ],
+      }),
+    );
+
+    await mount();
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    await click(container.querySelector('[data-testid="mp-read-orders"]'));
+
+    // Newer paidAt (19,000) must beat re-downloaded older statement (19,500), so total = 190 + 100 = ฿290.00.
+    expect(container.querySelector('[data-testid="mp-metric-paidOut"]')?.textContent).toContain("฿290.00");
+    // Absent optional columns show "Not in file", never ฿0.00.
+    expect(container.querySelector('[data-testid="mp-metric-sellerDiscount"]')?.textContent).toContain("Not in file");
+    expect(container.querySelector('[data-testid="mp-metric-refunds"]')?.textContent).toContain("Not in file");
+    expect(container.querySelector('[data-testid="mp-metric-platformSupport"]')?.textContent).toContain("Not in file");
+    // Missing explicit payout total shows warning banner and does NOT claim "Every order added up to the satang".
+    expect(container.querySelector('[data-testid="mp-no-explicit-total"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mp-no-mismatch"]')?.textContent).not.toContain("added up to the satang");
+    // Unattributed verified order TT-UNMATCHED surfaces banner and qualifies "no losing products".
+    expect(container.querySelector('[data-testid="mp-unattributed-banner"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mp-no-losing"]')?.textContent).toContain("could not be attributed");
+    // Repeats drill heading uses noun phrase, not the imperative button label.
+    await click(container.querySelector('[data-testid="mp-repeats-open"]'));
+    expect(container.querySelector('[data-testid="mp-drill"]')?.textContent).toContain("orders with differing copies");
+    expect(container.querySelector('[data-testid="mp-drill"]')?.textContent).not.toContain("behind Show both versions");
+  });
+
+  it("localizes unknown blank fee names and damaged reasons in Thai, clears on forgetShop, and enforces scope/seq invariants", async () => {
+    setLang("th");
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        paidOrders: [
+          {
+            marketplace: "shopee",
+            orderId: "SHP-TH-1",
+            paidAt: AS_OF - 86_400_000,
+            grossSatang: 10_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "other", label: "", satang: 500, credit: false }],
+            paidOutSatang: 9_500,
+          },
+        ],
+      }),
+    );
+    await mount();
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+
+    expect(container.querySelector('[data-testid="mp-fee-row-other"]')?.textContent).toContain("ไม่มีชื่อในไฟล์");
+    expect(container.querySelector('[data-testid="mp-fee-row-other"]')?.textContent).not.toContain("(no name in file)");
+
+    // Session expiry / forgetShop drops mounted numbers immediately.
+    await act(async () => {
+      await forgetShop();
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="mp-summary"]')).toBeNull();
+
+    // Connected with current === null fails closed; offline with current === null includes "local".
+    const connectedNull = resolveSellerScope(
+      { list: [{ id: "ws-1", name: "Nora", role: "owner", owner: "Nora" }], current: null, loaded: true },
+      true,
+    );
+    expect(connectedNull.owner).toBe(false);
+    const offlineNull = buildSellerRoleEntries(
+      { list: [{ id: "ws-1", name: "Nora", role: "owner", owner: "Nora" }], current: null, loaded: true },
+      false,
+    );
+    expect(offlineNull?.some((e) => e.workspace === "local" && e.role === "owner")).toBe(true);
+
+    // Role sync seq is epoch-seeded so reloads stay strictly monotonic above small counters.
+    const seq1 = nextSellerRoleSyncSeq();
+    const seq2 = nextSellerRoleSyncSeq();
+    expect(seq1).toBeGreaterThan(1_000_000_000_000);
+    expect(seq2).toBeGreaterThan(seq1);
+
+    // Raw buyer-canary CSV with generic filename is caught by chat CSV sniffing.
+    const rawCanaryCsv =
+      "Order ID,Buyer Name,Phone Number,Delivery Address,Original Price\r\n" +
+      "SHP-1,CANARY-BUYER-NIDA,089-555-0199,99 Canary Road Chiang Mai,290.00\r\n";
+    expect(isMarketplaceCsvContent("export.csv", rawCanaryCsv)).toBe(true);
   });
 });
