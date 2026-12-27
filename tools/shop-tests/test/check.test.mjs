@@ -1,7 +1,7 @@
 // Unit tests for pure grading logic (`src/check.mjs`).
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MAX_ANSWER_CHARS, checkAnswer } from "../src/check.mjs";
+import { MAX_ANSWER_CHARS, MAX_CHECK_INPUT_CHARS, checkAnswer } from "../src/check.mjs";
 
 function sampleOwnerJob(overrides = {}) {
   return {
@@ -44,9 +44,10 @@ function sampleOwnerJob(overrides = {}) {
 }
 
 describe("checkAnswer pure grading rules", () => {
-  it("refuses unknown job versions and non-string answers", () => {
+  it("refuses unknown job versions, non-string answers, and answers exceeding MAX_CHECK_INPUT_CHARS", () => {
     assert.throws(() => checkAnswer(sampleOwnerJob({ v: 2 }), "คำตอบ"), RangeError);
     assert.throws(() => checkAnswer(sampleOwnerJob(), null), RangeError);
+    assert.throws(() => checkAnswer(sampleOwnerJob(), "ก".repeat(MAX_CHECK_INPUT_CHARS + 1)), RangeError);
   });
 
   it("scores 1 when all hard and soft rules pass, and zeroes score when any hard rule fails", () => {

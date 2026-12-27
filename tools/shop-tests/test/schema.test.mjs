@@ -1,6 +1,10 @@
-// Unit tests for schema validation and version refusal (`src/schema.mjs`).
+// Unit tests for schema validation, version refusal (`src/schema.mjs`), and safe file loading (`src/loader.mjs`).
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { loadJobFile } from "../src/loader.mjs";
 import {
   MAX_JOB_BYTES,
   SUPPORTED_VERSION,
@@ -115,5 +119,28 @@ describe("job schema validation and version refusal", () => {
     assert.equal(validateAnswersFixture({ ...validAnswers, jobId: "999-other" }, job).ok, false);
     // Missing coverage for `required_facts`.
     assert.equal(validateAnswersFixture({ ...validAnswers, bad: validAnswers.bad.slice(0, 3) }, job).ok, false);
+  });
+
+  it("loadJobFile refuses symlinks, mismatched filenames, and unsupported versions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "shop-tests-loader-"));
+    try {
+      const validPath = join(dir, "900-sample-price-job.json");
+      writeFileSync(validPath, JSON.stringify(baseJob()));
+      assert.equal(loadJobFile(validPath).id, "900-sample-price-job");
+
+      const wrongName = join(dir, "999-wrong-name.json");
+      writeFileSync(wrongName, JSON.stringify(baseJob()));
+      assert.throws(() => loadJobFile(wrongName), /Filename mismatch/);
+
+      const v2Path = join(dir, "900-sample-price-job-v2.json");
+      writeFileSync(v2Path, JSON.stringify(baseJob({ v: 2 })));
+      assert.throws(() => loadJobFile(v2Path), /unsupported job version/);
+
+      const linkPath = join(dir, "link-job.json");
+      symlinkSync(validPath, linkPath);
+      assert.throws(() => loadJobFile(linkPath), /refusing non-regular or symlink/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

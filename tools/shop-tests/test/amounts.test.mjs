@@ -118,8 +118,8 @@ describe("extractAmountsSatang ignores non-money numbers and extracts real amoun
     ].join("\n");
     assert.deepEqual(extractAmountsSatang(prose), [8439, 120561, 129000]);
 
-    const csv = "date,ref,kind,channel_or_category,amount,before_vat,vat\n2027-02-20,RCP-2027-0110,sale,shop,783.00,731.78,51.22";
-    assert.deepEqual(extractAmountsSatang(csv), [5122, 73178, 78300]);
+    const csv = 'date,ref,kind,channel_or_category,amount,before_vat,vat\n2027-02-20,RCP-2027-0110,sale,shop,"1,290.00","1,205.61",84.39';
+    assert.deepEqual(extractAmountsSatang(csv), [8439, 120561, 129000]);
 
     const thaiDigits = "ยอดโอน ๔๓๐ บาท จากยอดออเดอร์ ๔๕๐.- ขาดอีก ๒๐ บาท";
     assert.deepEqual(extractAmountsSatang(thaiDigits), [2000, 43000, 45000]);

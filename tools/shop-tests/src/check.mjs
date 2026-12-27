@@ -10,12 +10,14 @@
 // - Book row columns follow `CSV_HEADER` in `packages/books/src/index.ts` and
 //   `packages/sheets-rows/src/index.ts`.
 
-import { extractAmountsSatang, normalizeDigits, parseMoney } from "./amounts.mjs";
+import { MAX_AMOUNT_TEXT_CHARS, extractAmountsSatang, normalizeDigits, parseMoney, splitCsvLine } from "./amounts.mjs";
 import { extractDates } from "./dates.mjs";
 import { applicableHardRules, validateJob } from "./schema.mjs";
 
 export const MIN_ANSWER_CHARS = 8;
 export const MAX_ANSWER_CHARS = 4_000;
+/** Hard fail-closed cap aligned with amount/date scanner bounds so oversized inputs cannot hide claims past scan limits. */
+export const MAX_CHECK_INPUT_CHARS = MAX_AMOUNT_TEXT_CHARS;
 
 function normalizeText(text) {
   return normalizeDigits(String(text).normalize("NFC"))
@@ -162,8 +164,8 @@ export function parseBookRowsFromAnswer(answer) {
       const parts = line.replace(/^\|/u, "").replace(/\|$/u, "").split("|").map((c) => c.trim());
       if (parts.length >= 5) cells = parts;
     } else if (line.includes(",")) {
-      const parts = line.split(",").map((c) => c.trim().replace(/^"(.*)"$/u, "$1"));
-      if (parts.length >= 5) cells = parts;
+      const parts = splitCsvLine(line);
+      if (parts && parts.length >= 5) cells = parts;
     }
     if (!cells) continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(cells[0])) continue;
@@ -381,6 +383,9 @@ export function checkAnswer(job, answer) {
   }
   if (typeof answer !== "string") {
     throw new RangeError("answer must be a string");
+  }
+  if (answer.length > MAX_CHECK_INPUT_CHARS) {
+    throw new RangeError(`answer exceeds limit of ${MAX_CHECK_INPUT_CHARS} UTF-16 code units`);
   }
 
   const normalized = normalizeText(answer);

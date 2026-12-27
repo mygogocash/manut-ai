@@ -421,6 +421,38 @@ const LABELED_AMOUNT = new RegExp(
   "giu",
 );
 
+/** Splits one RFC 4180 CSV line without breaking quoted commas (such as `"1,290.00"`). */
+export function splitCsvLine(line) {
+  const cells = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      cells.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (inQuotes) return null;
+  cells.push(cur.trim());
+  return cells;
+}
+
 /**
  * Extracts monetary values from CSV or Markdown book-row lines (`date,ref,kind,channel,amount,before_vat,vat`),
  * matching `packages/books/src/index.ts` and `packages/sheets-rows/src/index.ts`.
@@ -435,8 +467,8 @@ function extractBookRowAmounts(normalized) {
       const parts = line.replace(/^\|/u, "").replace(/\|$/u, "").split("|").map((c) => c.trim());
       if (parts.length >= 5) cells = parts;
     } else if (line.includes(",")) {
-      const parts = line.split(",").map((c) => c.trim().replace(/^"(.*)"$/u, "$1"));
-      if (parts.length >= 5) cells = parts;
+      const parts = splitCsvLine(line);
+      if (parts && parts.length >= 5) cells = parts;
     }
     if (!cells) continue;
     // Recognize rows whose first cell is a date (`YYYY-MM-DD`) and third cell is a book entry kind.

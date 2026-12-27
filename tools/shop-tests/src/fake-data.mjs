@@ -179,7 +179,7 @@ const SECRET_PATTERNS = [
 ];
 
 // Real Thai phone patterns: mobile (06x/08x/09x), landline (02-05, 07), or +66 international form.
-const REAL_THAI_PHONE = /(?<!\d)(?:\+66[\s-]?(?:[2-9]\d[\s-]?\d{3}[\s-]?\d{3,4})|0(?:[689]\d[\s-]?\d{3}[\s-]?\d{4}|[23457][\s-]?\d{3}[\s-]?\d{4}|[23457]\d[\s-]?\d{3}[\s-]?\d{3}))(?!\d)/gu;
+const REAL_THAI_PHONE = /(?<!\d)(?:\+66[\s.-]?(?:[2-9]\d[\s.-]?\d{3}[\s.-]?\d{3,4})|0(?:[689]\d[\s.-]?\d{3}[\s.-]?\d{4}|[23457][\s.-]?\d{3}[\s.-]?\d{4}|[23457]\d[\s.-]?\d{3}[\s.-]?\d{3}))(?!\d)/gu;
 const SYNTHETIC_PHONE_SHAPE = /(?<!\d)000-\d{3}-\d{4}(?!\d)/gu;
 const BANK_ACCOUNT_SHAPE = /(?<!\d)\d{3}-\d-\d{5}-\d(?!\d)/gu;
 const LABELED_BANK = /(?:เลขบัญชี|บัญชีธนาคาร|บัญชี)\s*[:：]?\s*(\d[\d\s-]{8,14}\d)/gu;
