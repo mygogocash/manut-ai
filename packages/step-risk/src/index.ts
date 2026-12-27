@@ -2,8 +2,10 @@
 // (apps/desktop/src-tauri/src/computer/risk.rs, item 392). Both languages read src/words.json and run the same shared
 // table of cases (test/names.cases.json).
 //
-// Everything stays fail-closed: an unlisted word is never `plain`, an empty name or an unlisted script is `unknown`,
-// and when several risk words match in one control name, all are kept and the strictest class leads.
+// Fail-closed defaults: an empty name, an unlisted script or disallowed character is `unknown`; on action and
+// state-changing controls an unlisted word is never `plain`; and when several risk words match, all are kept and the
+// strictest class leads. Structural roles in `plainRoles`/`plainSubroles` (tabs, menus opening menus, scroll bars,
+// rows and disclosure triangles) follow rule 4c when their name has no risk word and uses only supported characters.
 import rawSpec from "./words.json";
 
 export type RiskClass =
@@ -47,6 +49,8 @@ export interface RiskSpec {
   readonly unspaced: readonly Lang[];
   readonly plainRoles: readonly string[];
   readonly plainSubroles: readonly string[];
+  readonly nonPlainRoles: readonly string[];
+  readonly plainMenuParents: readonly string[];
   readonly words: readonly WordEntry[];
   readonly plain: readonly PlainEntry[];
   readonly except: readonly ExceptEntry[];
@@ -65,6 +69,23 @@ export interface RiskVerdict {
 
 /** The compiled default list from words.json. */
 export const DEFAULT_SPEC: RiskSpec = rawSpec as unknown as RiskSpec;
+
+/** Maximum Unicode scalar values inspected in one control name or menu segment before returning conservative `unknown`. */
+export const MAX_NAME_CHARS = 16_384;
+
+/** Maximum menu path depth inspected by `classifyMenu` before returning conservative `unknown`. */
+export const MAX_MENU_SEGMENTS = 32;
+
+function exceedsCharLimit(s: string, limit: number): boolean {
+  if (s.length <= limit) return false;
+  let count = 0;
+  for (let i = 0; i < s.length; ) {
+    count += 1;
+    if (count > limit) return true;
+    i += (s.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+  }
+  return false;
+}
 
 /** Unicode 18.0 general category Cf (format characters), matching room.rs `FORMAT` range for range. */
 export const FORMAT_RANGES: readonly (readonly [number, number])[] = [
@@ -124,9 +145,74 @@ function isBenignPunctuation(ch: string): boolean {
   return ".,…:-–—()[]<>‹›«»→←↑↓/|".includes(ch);
 }
 
-const ALPHABETIC_RE = /\p{Alphabetic}/u;
-const WORD_CHAR_RE = /[\p{Alphabetic}\p{Number}]/u;
-const COMBINING_DIACRITIC_RE = /\p{Mn}/u;
+/** Whether `cp` is an ASCII Latin letter or ASCII digit (used for English whole-word boundaries so English risk words
+ *  touching Thai, Japanese, Korean or Chinese letters such as `Deleteรายการ` or `กดPay` still match). */
+function isAsciiWordChar(cp: number): boolean {
+  return (cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a);
+}
+
+/** Whether `cp` is a Thai combining vowel or tone mark subject to look-alike reordering/deduplication. */
+function isThaiCombiningVowel(cp: number): boolean {
+  return cp === 0x0e31 || (cp >= 0x0e34 && cp <= 0x0e3a) || cp === 0x0e47 || cp === 0x0e4d;
+}
+
+function isThaiToneMark(cp: number): boolean {
+  return cp >= 0x0e48 && cp <= 0x0e4b;
+}
+
+function isThaiCombiningMark(cp: number): boolean {
+  return isThaiCombiningVowel(cp) || (cp >= 0x0e48 && cp <= 0x0e4e);
+}
+
+/** Whether `cp` is a common emoji/symbol base that may take an emoji variation selector (FE0E/FE0F). */
+function isEmojiBase(cp: number): boolean {
+  return (
+    (cp >= 0x25a0 && cp <= 0x27bf) ||
+    (cp >= 0x2b00 && cp <= 0x2bff) ||
+    (cp >= 0x1f300 && cp <= 0x1faff)
+  );
+}
+
+/** Whether `cp` is benign UI punctuation or symbol allowed inside clean labels of supported scripts (never control
+ *  characters, unassigned code points, combining marks outside Thai, or letters of unlisted scripts). */
+function isAllowedNonLetter(cp: number): boolean {
+  // ASCII space, printable punctuation and digits (0x20..=0x7E excluding letters handled by isSupportedScriptLetter).
+  if (cp >= 0x20 && cp <= 0x7e) return true;
+  if (isEmojiBase(cp)) return true;
+  // Common Unicode UI punctuation, arrows, bullets, currency and CJK punctuation.
+  if (
+    cp === 0x00a7 ||
+    cp === 0x00a9 ||
+    cp === 0x00ab ||
+    cp === 0x00ae ||
+    cp === 0x00b0 ||
+    cp === 0x00b1 ||
+    cp === 0x00b7 ||
+    cp === 0x00bb ||
+    cp === 0x00d7 ||
+    cp === 0x00f7 ||
+    cp === 0x0e3f ||
+    (cp >= 0x2010 && cp <= 0x2027) ||
+    cp === 0x2039 ||
+    cp === 0x203a ||
+    cp === 0x20ac ||
+    cp === 0x20a9 ||
+    cp === 0x00a3 ||
+    cp === 0x00a5 ||
+    cp === 0x2122 ||
+    (cp >= 0x2190 && cp <= 0x2199) ||
+    (cp >= 0x3001 && cp <= 0x3003) ||
+    (cp >= 0x3008 && cp <= 0x301f) ||
+    cp === 0x30fb ||
+    (cp >= 0xff01 && cp <= 0xff0f) ||
+    (cp >= 0xff1a && cp <= 0xff20) ||
+    (cp >= 0xff3b && cp <= 0xff40) ||
+    (cp >= 0xff5b && cp <= 0xff65)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /** Whether `ch` belongs to one of the five scripts our word list covers (after NFC). */
 function isSupportedScriptLetter(cp: number): boolean {
@@ -158,9 +244,10 @@ function isSupportedScriptLetter(cp: number): boolean {
 /** Normalises a control's name before classification, step for step with computer/risk.rs:
  *  1. Strip Unicode Cf format characters (room.rs `FORMAT`) first so invisible chars cannot break composition.
  *  2. Unicode NFC (composes Hangul Jamo, voiced kana, Latin diacritics, CJK compatibility ideographs, Thai marks).
- *  3. Compose split Thai sara am (nikhahit + optional tone mark + sara aa -> optional tone mark + sara am) and
- *     doubled Thai sara e (เเ -> แ, visually identical look-alike).
- *  4. Map Thai digits (๐-๙) to ASCII 0-9 and curly apostrophe (’) to ASCII '.
+ *  3. Fold Thai visual look-alikes: lakkhangyao (`ๅ` -> `า` except after `ฤ`/`ฦ`), tone-before-vowel reordering
+ *     (`ซ้ือ` -> `ซื้อ`), duplicate consecutive Thai combining marks (`ส่่ง` -> `ส่ง`), split Thai sara am
+ *     (nikhahit + optional tone mark + sara aa -> optional tone mark + sara am), and doubled Thai sara e (`เเ` -> `แ`).
+ *  4. Map Thai digits (๐ to ๙) to ASCII 0-9 and curly apostrophe (’) to ASCII '.
  *  5. Collapse runs of whitespace to one ASCII space and trim. */
 export function normalize(input: string): string {
   // Step 1: strip FORMAT chars.
@@ -171,14 +258,34 @@ export function normalize(input: string): string {
   }
   // Step 2: Unicode NFC.
   const nfc = stripped.normalize("NFC");
-  // Step 3: Thai split sara am (nikhahit [tone] sara aa) and doubled sara e (เเ -> แ).
-  const cps = Array.from(nfc);
+  // Step 3a: Thai lakkhangyao folding (`ๅ` -> `า` when not after `ฤ`/`ฦ`), tone-before-vowel swap, duplicate mark collapse.
+  const pre: string[] = [];
+  for (const ch of nfc) {
+    const cp = ch.codePointAt(0)!;
+    const prev = pre.length > 0 ? pre[pre.length - 1]!.codePointAt(0)! : 0;
+    if (cp === 0x0e45 && prev !== 0x0e24 && prev !== 0x0e26) {
+      pre.push("\u0E32");
+      continue;
+    }
+    if (isThaiCombiningMark(cp) && cp === prev) {
+      continue;
+    }
+    if (isThaiCombiningVowel(cp) && isThaiToneMark(prev)) {
+      const tone = pre.pop()!;
+      const beforeTone = pre.length > 0 ? pre[pre.length - 1]!.codePointAt(0)! : 0;
+      if (beforeTone !== cp) pre.push(ch);
+      pre.push(tone);
+      continue;
+    }
+    pre.push(ch);
+  }
+  // Step 3b: Thai split sara am (nikhahit [tone] sara aa) and doubled sara e (เเ -> แ).
   const thaiComposed: string[] = [];
-  for (let i = 0; i < cps.length; i++) {
-    const cur = cps[i]!;
+  for (let i = 0; i < pre.length; i++) {
+    const cur = pre[i]!;
     if (cur === "\u0E4D") {
-      const next = cps[i + 1];
-      const after = cps[i + 2];
+      const next = pre[i + 1];
+      const after = pre[i + 2];
       if (next === "\u0E32") {
         thaiComposed.push("\u0E33");
         i += 1;
@@ -190,7 +297,7 @@ export function normalize(input: string): string {
         continue;
       }
     }
-    if (cur === "\u0E40" && cps[i + 1] === "\u0E40") {
+    if (cur === "\u0E40" && pre[i + 1] === "\u0E40") {
       thaiComposed.push("\u0E41");
       i += 1;
       continue;
@@ -221,20 +328,23 @@ export function normalize(input: string): string {
   return out;
 }
 
-/** Whether `normalized` contains any letter of a script our list has no words for, or a stray non-Thai combining mark
- *  left uncomposed after NFC (which cannot be valid en/ja/ko/zh and could be used to disguise a word). Emoji variation
- *  selectors (FE0E/FE0F) are allowed only when they do not follow a letter, so "Home ⭐️" stays plain on a tab while
- *  "P\uFE0Fay" fails closed to `unknown`. */
+/** Whether `normalized` contains any character outside the five supported scripts and benign UI punctuation (rejecting
+ *  unlisted scripts, control characters, unassigned code points, enclosing marks and stray combining marks). Emoji
+ *  variation selectors (FE0E/FE0F) are allowed only directly after an emoji base (so "Home (star + FE0F)" stays plain
+ *  on a tab while "P\\uFE0Fay" and "ส่\\uFE0Fง" return true and fail closed to `unknown`). */
 export function hasUnlistedScript(normalized: string): boolean {
-  let prevLetter = false;
+  let prevEmoji = false;
   for (const ch of normalized) {
     const cp = ch.codePointAt(0)!;
-    const isAlpha = ALPHABETIC_RE.test(ch);
-    if (isAlpha && !isSupportedScriptLetter(cp)) return true;
-    if (COMBINING_DIACRITIC_RE.test(ch) && !(cp >= 0x0e00 && cp <= 0x0e7f)) {
-      if ((cp !== 0xfe0e && cp !== 0xfe0f) || prevLetter) return true;
+    if (cp === 0xfe0e || cp === 0xfe0f) {
+      if (!prevEmoji) return true;
+      prevEmoji = false;
+      continue;
     }
-    prevLetter = isAlpha;
+    if (!isSupportedScriptLetter(cp) && !isAllowedNonLetter(cp)) {
+      return true;
+    }
+    prevEmoji = isEmojiBase(cp);
   }
   return false;
 }
@@ -268,6 +378,8 @@ interface Compiled {
   readonly orderRank: ReadonlyMap<RiskClass, number>;
   readonly plainRoles: ReadonlySet<string>;
   readonly plainSubroles: ReadonlySet<string>;
+  readonly nonPlainRoles: ReadonlySet<string>;
+  readonly plainMenuParents: ReadonlySet<string>;
   readonly words: readonly CompiledWord[];
   readonly excepts: readonly CompiledExcept[];
   readonly enPlainPhrases: readonly (readonly string[])[];
@@ -330,6 +442,8 @@ function compile(spec: RiskSpec): Compiled {
     orderRank,
     plainRoles: new Set(spec.plainRoles.map((r) => asciiLower(r.trim()))),
     plainSubroles: new Set(spec.plainSubroles.map((r) => asciiLower(r.trim()))),
+    nonPlainRoles: new Set((spec.nonPlainRoles ?? []).map((r) => asciiLower(r.trim()))),
+    plainMenuParents: new Set((spec.plainMenuParents ?? []).map((p) => asciiLower(normalize(p)))),
     words,
     excepts,
     enPlainPhrases,
@@ -348,8 +462,8 @@ function matchesAt(haystack: readonly string[], pos: number, needle: readonly st
 }
 
 function hasWordBoundaries(haystack: readonly string[], start: number, end: number): boolean {
-  if (start > 0 && WORD_CHAR_RE.test(haystack[start - 1]!)) return false;
-  if (end < haystack.length && WORD_CHAR_RE.test(haystack[end]!)) return false;
+  if (start > 0 && isAsciiWordChar(haystack[start - 1]!.codePointAt(0)!)) return false;
+  if (end < haystack.length && isAsciiWordChar(haystack[end]!.codePointAt(0)!)) return false;
   return true;
 }
 
@@ -372,11 +486,38 @@ function hasThaiStartBoundary(haystack: readonly string[], start: number, needle
   return !isThaiLeadingVowel(haystack[start - 1]!);
 }
 
+/** Keeps only maximal non-subsumed spans sorted by strictly increasing start and end so containment checks run in
+ *  O(log k) regardless of how many exception phrases repeat in the input. */
+function compactSpans(spans: [number, number][]): [number, number][] {
+  if (spans.length <= 1) return spans;
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out: [number, number][] = [];
+  let maxEnd = -1;
+  for (const span of spans) {
+    if (span[1] > maxEnd) {
+      out.push(span);
+      maxEnd = span[1];
+    }
+  }
+  return out;
+}
+
+function isContained(spans: readonly [number, number][], pos: number, end: number): boolean {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid]![0] <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && end <= spans[lo - 1]![1];
+}
+
 function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] {
   const n = chars.length;
   // First collect every `except` span [start, end): a risk word wholly inside one is canceled, while any risk word
   // outside it (or extending beyond it) still counts.
-  const exceptSpans: [number, number][] = [];
+  const rawExceptSpans: [number, number][] = [];
   for (const ex of compiled.excepts) {
     const len = ex.chars.length;
     if (len === 0 || len > n) continue;
@@ -384,9 +525,10 @@ function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] 
       if (!matchesAt(chars, pos, ex.chars)) continue;
       if (!ex.unspaced && !hasWordBoundaries(chars, pos, pos + len)) continue;
       if (ex.unspaced && !hasThaiStartBoundary(chars, pos, ex.chars)) continue;
-      exceptSpans.push([pos, pos + len]);
+      rawExceptSpans.push([pos, pos + len]);
     }
   }
+  const exceptSpans = compactSpans(rawExceptSpans);
 
   // Match risk words longest first so a longer compound (such as ถอนการติดตั้ง or ยกเลิกคำสั่งซื้อ) claims its span
   // and keeps shorter substrings inside it (ถอน, สั่งซื้อ, ซื้อ) from matching separately.
@@ -408,8 +550,7 @@ function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] 
         }
       }
       if (overlap) continue;
-      const canceled = exceptSpans.some(([ea, eb]) => ea <= pos && end <= eb);
-      if (canceled) continue;
+      if (isContained(exceptSpans, pos, end)) continue;
       for (let k = pos; k < end; k++) claimed[k] = 1;
       found.push({
         match: { word: entry.word, class: entry.class, lang: entry.lang },
@@ -529,6 +670,7 @@ export function classify(
   subrole = "",
   spec: RiskSpec = DEFAULT_SPEC,
 ): RiskVerdict {
+  if (exceedsCharLimit(name, MAX_NAME_CHARS)) return { risk: "unknown", matches: [] };
   const norm = normalize(name);
   if (norm.length === 0) return { risk: "unknown", matches: [] };
 
@@ -551,6 +693,10 @@ export function classify(
     return { risk: "plain", matches: [] };
   }
 
+  if (r.length > 0 && compiled.nonPlainRoles.has(r)) {
+    return { risk: "unknown", matches: [] };
+  }
+
   if (isAllPlain(lower, compiled)) {
     return { risk: "plain", matches: [] };
   }
@@ -559,22 +705,32 @@ export function classify(
 }
 
 /** Classifies a menu path (such as ["File", "Print…"] or ["Payment", "Confirm"]). Any risk word anywhere along the
- *  path leads by strictness; an unlisted script anywhere returns `unknown`; otherwise the leaf item is judged as a
- *  leaf menu item (`AXMenuItem`). */
+ *  path leads by strictness; an unlisted script or empty segment returns `unknown`; otherwise `plain` requires both a
+ *  `plain` leaf item and ordinary menu parents (so ["Account", "Close"] and ["Subscription", "Cancel"] stay `unknown`). */
 export function classifyMenu(path: readonly string[], spec: RiskSpec = DEFAULT_SPEC): RiskVerdict {
-  if (path.length === 0) return { risk: "unknown", matches: [] };
+  if (path.length === 0 || path.length > MAX_MENU_SEGMENTS) return { risk: "unknown", matches: [] };
   const compiled = compile(spec);
   const allMatches: { match: RiskMatch; rank: number; seg: number }[] = [];
   let unlisted = false;
   let hasEmpty = false;
+  let oversized = false;
+  const normalizedLowers: string[] = [];
 
   for (let s = 0; s < path.length; s++) {
-    const norm = normalize(path[s]!);
+    const raw = path[s]!;
+    if (exceedsCharLimit(raw, MAX_NAME_CHARS)) {
+      oversized = true;
+      normalizedLowers.push("");
+      continue;
+    }
+    const norm = normalize(raw);
     if (norm.length === 0) {
       hasEmpty = true;
+      normalizedLowers.push("");
       continue;
     }
     const lower = asciiLower(norm);
+    normalizedLowers.push(lower);
     const segMatches = findMatches(Array.from(lower), compiled);
     for (const m of segMatches) {
       allMatches.push({ match: m, rank: compiled.orderRank.get(m.class) ?? spec.order.length, seg: s });
@@ -595,7 +751,14 @@ export function classifyMenu(path: readonly string[], spec: RiskSpec = DEFAULT_S
     }
     return { risk: out[0]!.class, matches: out };
   }
-  if (hasEmpty || unlisted) return { risk: "unknown", matches: [] };
+  if (hasEmpty || unlisted || oversized) return { risk: "unknown", matches: [] };
+
+  for (let s = 0; s < normalizedLowers.length - 1; s++) {
+    const parent = normalizedLowers[s]!;
+    if (!compiled.plainMenuParents.has(parent) && !isAllPlain(parent, compiled)) {
+      return { risk: "unknown", matches: [] };
+    }
+  }
 
   return classify(path[path.length - 1]!, "AXMenuItem", "", spec);
 }

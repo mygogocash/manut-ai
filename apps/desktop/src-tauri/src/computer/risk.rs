@@ -17,6 +17,19 @@ use super::room::{format_char, Node};
 /// The shared word list, read at compile time from `@manut/step-risk`.
 const WORDS_JSON: &str = include_str!("../../../../../packages/step-risk/src/words.json");
 
+/// Maximum Unicode scalar values inspected in one control name or menu segment before returning conservative `unknown`.
+pub const MAX_NAME_CHARS: usize = 16_384;
+
+/// Maximum menu path depth inspected by `classify_menu` before returning conservative `unknown`.
+pub const MAX_MENU_SEGMENTS: usize = 32;
+
+fn exceeds_char_limit(s: &str, limit: usize) -> bool {
+    if s.len() <= limit {
+        return false;
+    }
+    s.chars().nth(limit).is_some()
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawSpec {
@@ -25,6 +38,10 @@ struct RawSpec {
     unspaced: Vec<String>,
     plain_roles: Vec<String>,
     plain_subroles: Vec<String>,
+    #[serde(default)]
+    non_plain_roles: Vec<String>,
+    #[serde(default)]
+    plain_menu_parents: Vec<String>,
     words: Vec<RawWord>,
     plain: Vec<RawPlain>,
     except: Vec<RawExcept>,
@@ -81,6 +98,8 @@ struct Compiled {
     order_rank: HashMap<String, usize>,
     plain_roles: HashSet<String>,
     plain_subroles: HashSet<String>,
+    non_plain_roles: HashSet<String>,
+    plain_menu_parents: HashSet<String>,
     words: Vec<CompiledWord>,
     excepts: Vec<CompiledExcept>,
     en_plain_phrases: Vec<Vec<String>>,
@@ -156,6 +175,8 @@ fn compile(spec: &RawSpec) -> Compiled {
         order_rank,
         plain_roles: spec.plain_roles.iter().map(|r| r.trim().to_ascii_lowercase()).collect(),
         plain_subroles: spec.plain_subroles.iter().map(|r| r.trim().to_ascii_lowercase()).collect(),
+        non_plain_roles: spec.non_plain_roles.iter().map(|r| r.trim().to_ascii_lowercase()).collect(),
+        plain_menu_parents: spec.plain_menu_parents.iter().map(|p| normalize(p).to_ascii_lowercase()).collect(),
         words,
         excepts,
         en_plain_phrases,
@@ -200,27 +221,104 @@ fn is_supported_script_letter(c: char) -> bool {
     )
 }
 
+/// Whether `c` is a Thai combining vowel or tone mark subject to look-alike reordering/deduplication.
+fn is_thai_combining_vowel(cp: u32) -> bool {
+    cp == 0x0E31 || (0x0E34..=0x0E3A).contains(&cp) || cp == 0x0E47 || cp == 0x0E4D
+}
+
+fn is_thai_tone_mark(cp: u32) -> bool {
+    (0x0E48..=0x0E4B).contains(&cp)
+}
+
+fn is_thai_combining_mark(cp: u32) -> bool {
+    is_thai_combining_vowel(cp) || (0x0E48..=0x0E4E).contains(&cp)
+}
+
+fn is_emoji_base(cp: u32) -> bool {
+    (0x25A0..=0x27BF).contains(&cp) || (0x2B00..=0x2BFF).contains(&cp) || (0x1F300..=0x1FAFF).contains(&cp)
+}
+
+fn is_allowed_non_letter(cp: u32) -> bool {
+    if (0x20..=0x7E).contains(&cp) || is_emoji_base(cp) {
+        return true;
+    }
+    matches!(
+        cp,
+        0x00A3
+            | 0x00A5
+            | 0x00A7
+            | 0x00A9
+            | 0x00AB
+            | 0x00AE
+            | 0x00B0
+            | 0x00B1
+            | 0x00B7
+            | 0x00BB
+            | 0x00D7
+            | 0x00F7
+            | 0x0E3F
+            | 0x2010..=0x2027
+            | 0x2039
+            | 0x203A
+            | 0x20A9
+            | 0x20AC
+            | 0x2122
+            | 0x2190..=0x2199
+            | 0x3001..=0x3003
+            | 0x3008..=0x301F
+            | 0x30FB
+            | 0xFF01..=0xFF0F
+            | 0xFF1A..=0xFF20
+            | 0xFF3B..=0xFF40
+            | 0xFF5B..=0xFF65
+    )
+}
+
 /// Normalises a control's name before classification, step for step with `packages/step-risk/src/index.ts`:
 /// 1. Strip invisible format characters (`room::format_char`) so they cannot break composition.
 /// 2. Unicode 18.0 NFC (`nfc::nfc`).
-/// 3. Compose split Thai sara am (nikhahit + optional tone mark + sara aa) and doubled Thai sara e (เเ -> แ).
-/// 4. Map Thai digits (๐-๙) to ASCII 0-9 and curly apostrophe (’) to ASCII '.
+/// 3. Fold Thai visual look-alikes: lakkhangyao (`ๅ` -> `า` except after `ฤ`/`ฦ`), tone-before-vowel reordering
+///    (`ซ้ือ` -> `ซื้อ`), duplicate consecutive Thai combining marks (`ส่่ง` -> `ส่ง`), split Thai sara am
+///    (nikhahit + optional tone mark + sara aa), and doubled Thai sara e (`เเ` -> `แ`).
+/// 4. Map Thai digits (๐ to ๙) to ASCII 0-9 and curly apostrophe (’) to ASCII '.
 /// 5. Collapse whitespace runs to one ASCII space and trim.
 pub fn normalize(input: &str) -> String {
     let stripped: String = input.chars().filter(|c| !format_char(*c)).collect();
     let composed = nfc::nfc(&stripped);
-    let cps: Vec<char> = composed.chars().collect();
-    let mut thai = Vec::with_capacity(cps.len());
+    let mut pre: Vec<char> = Vec::with_capacity(composed.len());
+    for ch in composed.chars() {
+        let cp = ch as u32;
+        let prev = pre.last().map_or(0, |&c| c as u32);
+        if cp == 0x0E45 && prev != 0x0E24 && prev != 0x0E26 {
+            pre.push('\u{0E32}');
+            continue;
+        }
+        if is_thai_combining_mark(cp) && cp == prev {
+            continue;
+        }
+        if is_thai_combining_vowel(cp) && is_thai_tone_mark(prev) {
+            if let Some(tone) = pre.pop() {
+                let before_tone = pre.last().map_or(0, |&c| c as u32);
+                if before_tone != cp {
+                    pre.push(ch);
+                }
+                pre.push(tone);
+                continue;
+            }
+        }
+        pre.push(ch);
+    }
+    let mut thai = Vec::with_capacity(pre.len());
     let mut i = 0;
-    while i < cps.len() {
-        let cur = cps[i];
+    while i < pre.len() {
+        let cur = pre[i];
         if cur == '\u{0E4D}' {
-            if cps.get(i + 1) == Some(&'\u{0E32}') {
+            if pre.get(i + 1) == Some(&'\u{0E32}') {
                 thai.push('\u{0E33}');
                 i += 2;
                 continue;
             }
-            if let (Some(&tone), Some(&'\u{0E32}')) = (cps.get(i + 1), cps.get(i + 2)) {
+            if let (Some(&tone), Some(&'\u{0E32}')) = (pre.get(i + 1), pre.get(i + 2)) {
                 if ('\u{0E48}'..='\u{0E4B}').contains(&tone) {
                     thai.push(tone);
                     thai.push('\u{0E33}');
@@ -229,7 +327,7 @@ pub fn normalize(input: &str) -> String {
                 }
             }
         }
-        if cur == '\u{0E40}' && cps.get(i + 1) == Some(&'\u{0E40}') {
+        if cur == '\u{0E40}' && pre.get(i + 1) == Some(&'\u{0E40}') {
             thai.push('\u{0E41}');
             i += 2;
             continue;
@@ -262,20 +360,24 @@ pub fn normalize(input: &str) -> String {
     out
 }
 
-/// Whether `normalized` contains any letter of a script our list has no words for, or a stray non-Thai combining mark
-/// left uncomposed after NFC. Emoji variation selectors (FE0E/FE0F) are allowed only when not following a letter.
+/// Whether `normalized` contains any character outside the five supported scripts and benign UI punctuation (rejecting
+/// unlisted scripts, control characters, unassigned code points, enclosing marks and stray combining marks). Emoji
+/// variation selectors (FE0E/FE0F) are allowed only directly after an emoji base.
 pub fn has_unlisted_script(normalized: &str) -> bool {
-    let mut prev_letter = false;
+    let mut prev_emoji = false;
     for ch in normalized.chars() {
         let cp = ch as u32;
-        let is_alpha = ch.is_alphabetic();
-        if is_alpha && !is_supported_script_letter(ch) {
+        if cp == 0xFE0E || cp == 0xFE0F {
+            if !prev_emoji {
+                return true;
+            }
+            prev_emoji = false;
+            continue;
+        }
+        if !is_supported_script_letter(ch) && !is_allowed_non_letter(cp) {
             return true;
         }
-        if nfc::is_non_alpha_mn(ch) && !(0x0E00..=0x0E7F).contains(&cp) && ((cp != 0xFE0E && cp != 0xFE0F) || prev_letter) {
-            return true;
-        }
-        prev_letter = is_alpha;
+        prev_emoji = is_emoji_base(cp);
     }
     false
 }
@@ -285,10 +387,10 @@ fn matches_at(haystack: &[char], pos: usize, needle: &[char]) -> bool {
 }
 
 fn has_word_boundaries(haystack: &[char], start: usize, end: usize) -> bool {
-    if start > 0 && haystack[start - 1].is_alphanumeric() {
+    if start > 0 && haystack[start - 1].is_ascii_alphanumeric() {
         return false;
     }
-    if end < haystack.len() && haystack[end].is_alphanumeric() {
+    if end < haystack.len() && haystack[end].is_ascii_alphanumeric() {
         return false;
     }
     true
@@ -307,9 +409,30 @@ fn has_thai_start_boundary(haystack: &[char], start: usize, needle: &[char]) -> 
     !(0x0E40..=0x0E44).contains(&(haystack[start - 1] as u32))
 }
 
+fn compact_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    if spans.len() <= 1 {
+        return spans;
+    }
+    spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    let mut max_end: Option<usize> = None;
+    for span in spans {
+        if max_end.is_none_or(|m| span.1 > m) {
+            out.push(span);
+            max_end = Some(span.1);
+        }
+    }
+    out
+}
+
+fn is_contained(spans: &[(usize, usize)], pos: usize, end: usize) -> bool {
+    let idx = spans.partition_point(|&(start, _)| start <= pos);
+    idx > 0 && end <= spans[idx - 1].1
+}
+
 fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
     let n = chars.len();
-    let mut except_spans: Vec<(usize, usize)> = Vec::new();
+    let mut raw_except_spans: Vec<(usize, usize)> = Vec::new();
     for ex in &compiled.excepts {
         let len = ex.chars.len();
         if len == 0 || len > n {
@@ -325,9 +448,10 @@ fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
             if ex.unspaced && !has_thai_start_boundary(chars, pos, &ex.chars) {
                 continue;
             }
-            except_spans.push((pos, pos + len));
+            raw_except_spans.push((pos, pos + len));
         }
     }
+    let except_spans = compact_spans(raw_except_spans);
 
     let mut claimed = vec![false; n];
     let mut found: Vec<(RiskMatch, usize, usize)> = Vec::new();
@@ -350,7 +474,7 @@ fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
             if claimed[pos..end].iter().any(|&c| c) {
                 continue;
             }
-            if except_spans.iter().any(|&(ea, eb)| ea <= pos && end <= eb) {
+            if is_contained(&except_spans, pos, end) {
                 continue;
             }
             for c in &mut claimed[pos..end] {
@@ -454,6 +578,9 @@ fn is_all_plain(lower_norm: &str, compiled: &Compiled) -> bool {
 }
 
 fn classify_with(name: &str, role: &str, subrole: &str, compiled: &Compiled) -> RiskVerdict {
+    if exceeds_char_limit(name, MAX_NAME_CHARS) {
+        return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
+    }
     let norm = normalize(name);
     if norm.is_empty() {
         return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
@@ -472,6 +599,9 @@ fn classify_with(name: &str, role: &str, subrole: &str, compiled: &Compiled) -> 
     if (!r.is_empty() && compiled.plain_roles.contains(&r)) || (!sr.is_empty() && compiled.plain_subroles.contains(&sr)) {
         return RiskVerdict { risk: "plain".into(), matches: Vec::new() };
     }
+    if !r.is_empty() && compiled.non_plain_roles.contains(&r) {
+        return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
+    }
     if is_all_plain(&lower, compiled) {
         return RiskVerdict { risk: "plain".into(), matches: Vec::new() };
     }
@@ -484,25 +614,35 @@ pub fn classify(name: &str, role: &str, subrole: &str) -> RiskVerdict {
 }
 
 /// Classifies a menu path (such as `["File", "Print…"]` or `["Payment", "Confirm"]`). Any risk word along the path
-/// leads by strictness; an empty segment or unlisted script returns `unknown`; otherwise the leaf item is judged as a
-/// leaf menu item (`AXMenuItem`).
+/// leads by strictness; an empty segment or unlisted script returns `unknown`; otherwise `plain` requires both a
+/// `plain` leaf item and ordinary menu parents (so `["Account", "Close"]` and `["Subscription", "Cancel"]` stay
+/// `unknown`).
 pub fn classify_menu(path: &[String]) -> RiskVerdict {
-    if path.is_empty() {
+    if path.is_empty() || path.len() > MAX_MENU_SEGMENTS {
         return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
     }
     let compiled = default_compiled();
     let mut all_matches: Vec<(RiskMatch, usize, usize)> = Vec::new();
     let mut unlisted = false;
     let mut has_empty = false;
+    let mut oversized = false;
+    let mut lowers: Vec<String> = Vec::with_capacity(path.len());
 
     for (seg_idx, seg) in path.iter().enumerate() {
+        if exceeds_char_limit(seg, MAX_NAME_CHARS) {
+            oversized = true;
+            lowers.push(String::new());
+            continue;
+        }
         let norm = normalize(seg);
         if norm.is_empty() {
             has_empty = true;
+            lowers.push(String::new());
             continue;
         }
         let lower = norm.to_ascii_lowercase();
         let chars: Vec<char> = lower.chars().collect();
+        lowers.push(lower);
         for m in find_matches(&chars, compiled) {
             let rank = *compiled.order_rank.get(&m.class).unwrap_or(&usize::MAX);
             all_matches.push((m, rank, seg_idx));
@@ -523,8 +663,13 @@ pub fn classify_menu(path: &[String]) -> RiskVerdict {
         }
         return RiskVerdict { risk: out[0].class.clone(), matches: out };
     }
-    if has_empty || unlisted {
+    if has_empty || unlisted || oversized {
         return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
+    }
+    for parent in &lowers[..lowers.len() - 1] {
+        if !compiled.plain_menu_parents.contains(parent) && !is_all_plain(parent, compiled) {
+            return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
+        }
     }
     classify_with(path.last().map(String::as_str).unwrap_or(""), "AXMenuItem", "", compiled)
 }
@@ -553,8 +698,17 @@ pub fn classify_key(chord: &Chord, focused: Option<&Node>) -> String {
             }
             return focus_risk.unwrap_or_else(|| "unknown".into());
         }
-        if matches!(chord.key, "escape" | "tab" | "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown") {
+        if matches!(chord.key, "escape" | "tab") {
             return "plain".into();
+        }
+        if matches!(chord.key, "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown") {
+            let compiled = default_compiled();
+            let value_changing = focused.is_some_and(|n| {
+                let r = n.role.trim().to_ascii_lowercase();
+                let sr = n.subrole.trim().to_ascii_lowercase();
+                !compiled.plain_subroles.contains(&sr) && compiled.non_plain_roles.contains(&r)
+            });
+            return if value_changing { "unknown".into() } else { "plain".into() };
         }
         if chord.key == "forwarddelete" {
             return "delete".into();
@@ -675,6 +829,9 @@ mod tests {
     fn classifies_menus_and_keys_conservatively() {
         let m = |items: &[&str]| classify_menu(&items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
         assert_eq!(m(&["File", "Open"]).risk, "plain");
+        assert_eq!(m(&["ไฟล์", "เปิด"]).risk, "plain");
+        assert_eq!(m(&["Account", "Close"]).risk, "unknown");
+        assert_eq!(m(&["Subscription", "Cancel"]).risk, "unknown");
         assert_eq!(m(&["File", "Save…"]).risk, "unknown");
         assert_eq!(m(&["File", "Print…"]).risk, "print");
         assert_eq!(m(&["File", "Move to Trash"]).risk, "delete");
@@ -687,6 +844,8 @@ mod tests {
         let btn = |label: &str| Node { depth: 1, role: "AXButton".into(), subrole: String::new(), label: label.into(), value: None, enabled: true, address: None, handle: Arc::new(()) };
         let pay_btn = btn("ชำระเงิน");
         let name_field = Node { role: "AXTextField".into(), label: "Name".into(), ..btn("") };
+        let stepper = Node { role: "AXIncrementor".into(), label: "Quantity".into(), ..btn("") };
+        let radio = Node { role: "AXRadioGroup".into(), label: "Plan".into(), ..btn("") };
         assert_eq!(classify_key(&keys::parse("Return").unwrap(), Some(&pay_btn)), "pay");
         assert_eq!(classify_key(&keys::parse("Space").unwrap(), Some(&pay_btn)), "pay");
         assert_eq!(classify_key(&keys::parse("Return").unwrap(), Some(&name_field)), "unknown");
@@ -704,6 +863,21 @@ mod tests {
         assert_eq!(classify_key(&keys::parse("Tab").unwrap(), None), "plain");
         assert_eq!(classify_key(&keys::parse("Shift+Tab").unwrap(), None), "plain");
         assert_eq!(classify_key(&keys::parse("Down").unwrap(), None), "plain");
+        assert_eq!(classify_key(&keys::parse("Up").unwrap(), Some(&stepper)), "unknown");
+        assert_eq!(classify_key(&keys::parse("Right").unwrap(), Some(&radio)), "unknown");
         assert_eq!(classify_key(&keys::parse("Cmd+S").unwrap(), None), "unknown");
+        // Repeated exception spans stay linear/log-linear and still catch trailing risk words.
+        let repeated = "order history ".repeat(500);
+        assert_eq!(classify(&repeated, "", "").risk, "unknown");
+        assert_eq!(classify(&format!("{repeated}pay"), "", "").risk, "pay");
+        // Oversized control names and menu paths return conservative `unknown` before scanning (never `plain`).
+        let over_plain = "open ".repeat(MAX_NAME_CHARS / 5 + 2);
+        assert_eq!(classify(&over_plain, "AXButton", "").risk, "unknown");
+        assert_eq!(classify(&"a".repeat(MAX_NAME_CHARS + 1), "AXTab", "").risk, "unknown");
+        assert_eq!(classify(&"a".repeat(MAX_NAME_CHARS), "AXTab", "").risk, "plain");
+        assert_eq!(classify_menu(&["File".into(), over_plain.clone()]).risk, "unknown");
+        assert_eq!(classify_menu(&["Pay".into(), over_plain]).risk, "pay");
+        let deep_menu: Vec<String> = (0..=MAX_MENU_SEGMENTS).map(|_| "File".to_string()).collect();
+        assert_eq!(classify_menu(&deep_menu).risk, "unknown");
     }
 }

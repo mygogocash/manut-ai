@@ -336,6 +336,23 @@
     { "name": "O\u212A", "risk": "vague", "matches": ["ok"] },
     { "name": "P\uFE0Fay", "role": "AXTab", "risk": "unknown" },
     { "name": "P\u0308ay", "role": "AXTab", "risk": "unknown" },
-    { "name": "Home ⭐\uFE0F", "role": "AXTab", "risk": "plain" }
+    { "name": "P\u0001ay", "role": "AXTab", "risk": "unknown" },
+    { "name": "P\u2065ay", "role": "AXTab", "risk": "unknown" },
+    { "name": "P\u20DDay", "role": "AXTab", "risk": "unknown" },
+    { "name": "ส\u0E48\uFE0Fง", "role": "AXTab", "risk": "unknown", "lang": "th" },
+    { "name": "Home ⭐\uFE0F", "role": "AXTab", "risk": "plain" },
+    { "name": "ซ\u0E49\u0E37อ", "risk": "pay", "matches": ["ซื้อ"], "lang": "th" },
+    { "name": "ส\u0E48\u0E48ง", "risk": "send", "matches": ["ส่ง"], "lang": "th" },
+    { "name": "จ\u0E48\u0E45ย", "risk": "pay", "matches": ["จ่าย"], "lang": "th" },
+    { "name": "ยืนยันรายการสั่งซื้อ", "risk": "pay", "matches": ["ยืนยันรายการสั่งซื้อ"], "lang": "th" },
+    { "name": "ทำรายการสั่งซื้อ", "risk": "pay", "matches": ["ทำรายการสั่งซื้อ"], "lang": "th" },
+    { "name": "ยกเลิกรายการ", "risk": "delete", "matches": ["ยกเลิกรายการ"], "lang": "th" },
+    { "name": "กลับรายการ", "risk": "delete", "matches": ["กลับรายการ"], "lang": "th" },
+    { "name": "Deleteรายการ", "risk": "delete", "matches": ["delete"], "lang": "th" },
+    { "name": "กดPay", "risk": "pay", "matches": ["pay"], "lang": "th" },
+    { "name": "เปิด", "role": "AXCheckBox", "risk": "unknown", "lang": "th" },
+    { "name": "ปิด", "role": "AXSwitch", "risk": "unknown", "lang": "th" },
+    { "name": "เปิด", "role": "AXRadioButton", "risk": "unknown", "lang": "th" },
+    { "name": "Open", "role": "AXCheckBox", "risk": "unknown", "lang": "en" }
   ]
 }

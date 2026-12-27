@@ -5,6 +5,8 @@ import {
   DEFAULT_SPEC,
   hasUnlistedScript,
   isFormatCodePoint,
+  MAX_MENU_SEGMENTS,
+  MAX_NAME_CHARS,
   normalize,
   type RiskSpec,
 } from "../src/index";
@@ -118,7 +120,7 @@ describe("step-risk (one list of risk words shared with computer/risk.rs)", () =
     }
   });
 
-  it("never classifies a control with an unlisted word as plain", () => {
+  it("never classifies an action or state-changing control with an unlisted word as plain", () => {
     const unlisted = [
       "Save",
       "Export",
@@ -163,6 +165,10 @@ describe("step-risk (one list of risk words shared with computer/risk.rs)", () =
     expect(normalize("ส\u0E48\u0E4D\u0E32")).toBe("ส\u0E48\u0E33");
     expect(normalize("เเชร์")).toBe("แชร์");
     expect(normalize("เเทนที่")).toBe("แทนที่");
+    expect(normalize("ซ\u0E49\u0E37อ")).toBe("ซื้อ");
+    expect(normalize("ส\u0E48\u0E48ง")).toBe("ส่ง");
+    expect(normalize("จ\u0E48\u0E45ย")).toBe("จ่าย");
+    expect(normalize("ฤๅ")).toBe("ฤๅ");
     expect(normalize("๐๑๒๓๔๕๖๗๘๙")).toBe("0123456789");
     expect(normalize("Don\u2019t\u200B  Save\uFEFF")).toBe("Don't Save");
     expect(normalize("コ\u200B\u3099ミ箱")).toBe("ゴミ箱");
@@ -177,10 +183,17 @@ describe("step-risk (one list of risk words shared with computer/risk.rs)", () =
     expect(hasUnlistedScript("ชำระเงิน")).toBe(false);
     expect(hasUnlistedScript("Home ⭐\uFE0F")).toBe(false);
     expect(hasUnlistedScript("P\uFE0Fay")).toBe(true);
+    expect(hasUnlistedScript("P\u0001ay")).toBe(true);
+    expect(hasUnlistedScript("P\u2065ay")).toBe(true);
+    expect(hasUnlistedScript("P\u20DDay")).toBe(true);
+    expect(hasUnlistedScript("ส\u0E48\uFE0Fง")).toBe(true);
   });
 
-  it("classifies menu paths across every segment", () => {
+  it("classifies menu paths across every segment and handles repeated exception spans efficiently", () => {
     expect(classifyMenu(["File", "Open"]).risk).toBe("plain");
+    expect(classifyMenu(["ไฟล์", "เปิด"]).risk).toBe("plain");
+    expect(classifyMenu(["Account", "Close"]).risk).toBe("unknown");
+    expect(classifyMenu(["Subscription", "Cancel"]).risk).toBe("unknown");
     expect(classifyMenu(["File", "Save…"]).risk).toBe("unknown");
     expect(classifyMenu(["File", "Print…"]).risk).toBe("print");
     expect(classifyMenu(["File", "Move to Trash"]).risk).toBe("delete");
@@ -191,5 +204,17 @@ describe("step-risk (one list of risk words shared with computer/risk.rs)", () =
     expect(classifyMenu(["Файл", "Open"]).risk).toBe("unknown");
     expect(classifyMenu(["", "Delete"]).risk).toBe("delete");
     expect(classifyMenu([]).risk).toBe("unknown");
+    // Repeated exception phrases stay fast (O(n log k)) and still catch trailing risk words.
+    const repeated = "order history ".repeat(500);
+    expect(classify(repeated).risk).toBe("unknown");
+    expect(classify(`${repeated}pay`).risk).toBe("pay");
+    // Oversized names and menu paths return conservative `unknown` before normalization or scanning (never `plain`).
+    const overPlain = "open ".repeat(Math.floor(MAX_NAME_CHARS / 5) + 2);
+    expect(classify(overPlain, "AXButton").risk).toBe("unknown");
+    expect(classify("a".repeat(MAX_NAME_CHARS + 1), "AXTab").risk).toBe("unknown");
+    expect(classify("a".repeat(MAX_NAME_CHARS), "AXTab").risk).toBe("plain");
+    expect(classifyMenu(["File", overPlain]).risk).toBe("unknown");
+    expect(classifyMenu(["Pay", overPlain]).risk).toBe("pay");
+    expect(classifyMenu(Array.from({ length: MAX_MENU_SEGMENTS + 1 }, () => "File")).risk).toBe("unknown");
   });
 });
