@@ -58,6 +58,9 @@ export const SUGGESTED_PRICE_WINDOW_MS = SUGGESTED_PRICE_WINDOW_DAYS * 24 * 60 *
 /** Maximum valid epoch millisecond timestamp supported by ECMAScript Date. */
 export const MAX_EPOCH_MS = 8.64e15;
 
+/** Fallback label used when an unknown fee row arrives from a file with a blank name. */
+export const UNKNOWN_FEE_FALLBACK_LABEL = "(no name in file)";
+
 /** One fee line inside a marketplace payout row. */
 export interface FeeLine {
   kind: FeeKind;
@@ -69,7 +72,14 @@ export interface FeeLine {
   credit: boolean;
 }
 
-/** Every amount is a positive size in satang; the field says which way it goes. */
+/**
+ * Every amount is a positive size in satang; the field says which way it goes.
+ *
+ * Contract for file parsers: `paidOutSatang` must be copied directly from the
+ * marketplace file's own payout figure. Callers must never compute `paidOutSatang`
+ * from the other fields and must never synthesize a balancing `adjustment` or `other`
+ * fee to force an order to pass verification.
+ */
 export interface PaidOrder {
   marketplace: Marketplace;
   orderId: string;
@@ -81,7 +91,7 @@ export interface PaidOrder {
   buyerShippingSatang: number;
   /** `label` is the fee's name as the file writes it. A credit is `credit: true`. */
   fees: FeeLine[];
-  /** The file's own figure. Can be negative. */
+  /** The file's own figure. Can be negative. Must never be computed from the other fields. */
   paidOutSatang: number;
 }
 
@@ -89,10 +99,12 @@ export interface PaidOrder {
 export interface PayoutFile {
   /** Caller-assigned opaque identifier for the file (never a full filesystem path). */
   fileId: string;
-  /** Display name (basename) shown to the person. */
+  /** Display name (basename only, never a full filesystem path) shown to the person. */
   fileName: string;
-  /** Milliseconds since epoch when the file was exported or imported, used to select the newer file on repeats. */
+  /** Milliseconds since epoch when the file was imported. */
   importedAt: number;
+  /** Optional statement or export date in epoch milliseconds; takes precedence over `importedAt` when picking the newer file. */
+  statementAt?: number;
   orders: readonly PaidOrder[];
 }
 
@@ -112,6 +124,19 @@ export interface OrderLine {
   sellerDiscountSatang: number;
 }
 
+/** A batch of product lines imported from a single marketplace order file. */
+export interface OrderFile {
+  /** Caller-assigned opaque identifier for the file (never a full filesystem path). */
+  fileId: string;
+  /** Display name (basename only, never a full filesystem path). */
+  fileName: string;
+  /** Milliseconds since epoch when the file was imported. */
+  importedAt: number;
+  /** Optional export timestamp in epoch milliseconds; takes precedence over `importedAt` when picking the newer file. */
+  exportedAt?: number;
+  lines: readonly OrderLine[];
+}
+
 /** Per-unit product and packing costs entered by the owner. Null means not set, never zero. */
 export interface ProductCost {
   productCostSatang: number | null;
@@ -124,6 +149,12 @@ export type OrderKey = string;
 /** Build the canonical key `(marketplace, orderId)` used to match orders across files. */
 export function orderKey(marketplace: Marketplace, orderId: string): OrderKey {
   return `${marketplace}:${orderId.trim()}`;
+}
+
+/** Strip any Unix or Windows directory segments so only a safe basename is kept. */
+export function safeBasename(name: string): string {
+  const parts = name.split(/[/\\]/);
+  return parts[parts.length - 1] ?? "";
 }
 
 /** Returns whether a fee kind is treated as proportional to selling price. */

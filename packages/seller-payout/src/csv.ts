@@ -3,13 +3,15 @@
 // product name, order ID, or fee label as a formula.
 
 import { plainBaht } from "@manut/format";
+import { safeBasename } from "./types";
 import type { MismatchedOrder, ProductProfitRow, VerifiedOrder } from "./reconcile";
 
 /**
  * Leading characters that spreadsheets can evaluate as a formula (including optional
- * leading whitespace before `=`, `+`, `-`, `@`, plus raw tab/CR as in `booksCsv`).
+ * leading whitespace such as spaces, NBSP, or ideographic space before ASCII or full-width
+ * `=`, `+`, `-`, `@`, plus raw tab/CR as in `booksCsv`).
  */
-const FORMULA_START = /^[\t\r ]*[=+\-@]|^[\t\r]/;
+const FORMULA_START = /^[\s\u00a0\u3000]*[=+\-@＝＋－＠]|^[\t\r]/;
 
 /** Guard one text cell against spreadsheet formula injection and apply RFC 4180 quoting. */
 export function csvTextCell(value: string): string {
@@ -36,6 +38,7 @@ export const PAYOUT_ORDERS_CSV_HEADER = [
   "platform_support_thb",
   "buyer_shipping_thb",
   "net_fees_thb",
+  "expected_paid_out_thb",
   "paid_out_thb",
   "difference_thb",
   "source_file",
@@ -62,8 +65,9 @@ export function payoutOrdersCsv(
         csvMoneyCell(o.buyerShippingSatang),
         csvMoneyCell(item.netFeesSatang),
         csvMoneyCell(o.paidOutSatang),
+        csvMoneyCell(o.paidOutSatang),
         csvMoneyCell(0),
-        csvTextCell(item.fileName),
+        csvTextCell(safeBasename(item.fileName)),
       ].join(","),
     );
   }
@@ -82,10 +86,11 @@ export function payoutOrdersCsv(
         csvMoneyCell(safeOrNull(o?.refundSatang)),
         csvMoneyCell(safeOrNull(o?.platformSupportSatang)),
         csvMoneyCell(safeOrNull(o?.buyerShippingSatang)),
-        "",
+        csvMoneyCell(item.netFeesSatang),
+        csvMoneyCell(item.expectedPaidOutSatang),
         csvMoneyCell(item.paidOutSatang),
         csvMoneyCell(item.differenceSatang),
-        csvTextCell(item.fileName),
+        csvTextCell(safeBasename(item.fileName)),
       ].join(","),
     );
   }

@@ -16,7 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
-| 403 | `feat/seller-payout` | Pure integer-satang marketplace payout reconciliation in `packages/seller-payout` (`docs/decisions/403-seller-payout.md`): satang-exact verification, cross-file ... | Gemini 4 Neon |
+| 403 | `feat/seller-payout` | Pure whole-satang math for what each marketplace order really paid in `packages/seller-payout` (`docs/decisions/403-seller-payout.md`): check each order to the satang ... | Gemini 4 Neon |
 
 ## Ready to build (2)
 

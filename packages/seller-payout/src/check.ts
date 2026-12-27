@@ -1,6 +1,6 @@
 // Satang-exact verification and cross-file deduplication for marketplace payout rows.
-// An order that fails the arithmetic check by even one satang is never adjusted and is
-// kept out of verified totals and profit.
+// An order that fails the arithmetic check by even one satang, or has conflicting rows
+// inside a single file, is never adjusted and stays out of verified totals and profit.
 
 import {
   isFeeKind,
@@ -36,6 +36,7 @@ export type OrderCheckResult =
       readonly reason: "mismatch" | "invalid_order";
       readonly order: PaidOrder;
       readonly key: OrderKey | null;
+      readonly netFeesSatang: number | null;
       /** Null when the row itself failed field validation so no expected total exists. */
       readonly expectedPaidOutSatang: number | null;
       /** File's reported paid-out amount, or null if not a safe integer. */
@@ -51,10 +52,11 @@ export interface OrderOccurrence {
   readonly fileId: string;
   readonly fileName: string;
   readonly importedAt: number;
+  readonly effectiveAt: number;
   readonly order: PaidOrder;
 }
 
-/** Record of an order appearing more than once across (or within) payout files. */
+/** Record of an order appearing more than once across payout files. */
 export interface RepeatedOrder {
   readonly key: OrderKey;
   /** True when at least two occurrences carry different financial amounts, dates, or fees. */
@@ -66,11 +68,13 @@ export interface RepeatedOrder {
 }
 
 export interface DeduplicationResult {
-  /** Active occurrences after collapsing repeats (one per `(marketplace, orderId)`). */
+  /** Active occurrences after collapsing repeats across files (one per `(marketplace, orderId)`). */
   readonly active: readonly OrderOccurrence[];
   /** Invalid occurrences whose marketplace or orderId cannot be keyed at all. */
   readonly unkeyed: readonly OrderOccurrence[];
-  /** Every order that appeared more than once, flagging whether the copies differed. */
+  /** Conflicting rows for the same `(marketplace, orderId)` inside one file; refused fail-closed. */
+  readonly sameFileConflicts: readonly OrderOccurrence[];
+  /** Every order that appeared more than once across files (or identically within one file). */
   readonly repeated: readonly RepeatedOrder[];
 }
 
@@ -81,6 +85,7 @@ function validateOrderShape(order: PaidOrder): string | null {
   if (!isValidPaidAt(order.paidAt)) return "paidAt";
   if (!isNonNegativeSatang(order.grossSatang)) return "grossSatang";
   if (!isNonNegativeSatang(order.sellerDiscountSatang)) return "sellerDiscountSatang";
+  if (order.sellerDiscountSatang > order.grossSatang) return "sellerDiscountSatang";
   if (!isNonNegativeSatang(order.refundSatang)) return "refundSatang";
   if (!isNonNegativeSatang(order.platformSupportSatang)) return "platformSupportSatang";
   if (!isNonNegativeSatang(order.buyerShippingSatang)) return "buyerShippingSatang";
@@ -122,6 +127,7 @@ export function checkPaidOrder(order: PaidOrder): OrderCheckResult {
       reason: "invalid_order",
       order,
       key,
+      netFeesSatang: null,
       expectedPaidOutSatang: null,
       paidOutSatang,
       differenceSatang: null,
@@ -164,6 +170,7 @@ export function checkPaidOrder(order: PaidOrder): OrderCheckResult {
   const key = orderKey(order.marketplace, order.orderId);
 
   try {
+    const netFeesSatang = toSafeSatang(netFees, "netFeesSatang");
     const expectedSatang = toSafeSatang(expected, "expectedPaidOutSatang");
     const differenceSatang = toSafeSatang(diff, "differenceSatang");
     if (diff !== 0n) {
@@ -172,6 +179,7 @@ export function checkPaidOrder(order: PaidOrder): OrderCheckResult {
         reason: "mismatch",
         order,
         key,
+        netFeesSatang,
         expectedPaidOutSatang: expectedSatang,
         paidOutSatang: order.paidOutSatang,
         differenceSatang,
@@ -181,7 +189,7 @@ export function checkPaidOrder(order: PaidOrder): OrderCheckResult {
       ok: true,
       order,
       key,
-      netFeesSatang: toSafeSatang(netFees, "netFeesSatang"),
+      netFeesSatang,
       priceBasedFeesSatang: toSafeSatang(priceBasedFees, "priceBasedFeesSatang"),
       fixedFeesSatang: toSafeSatang(fixedFees, "fixedFeesSatang"),
       chargedFeesSatang: toSafeSatang(chargedFees, "chargedFeesSatang"),
@@ -195,6 +203,7 @@ export function checkPaidOrder(order: PaidOrder): OrderCheckResult {
       reason: "invalid_order",
       order,
       key,
+      netFeesSatang: null,
       expectedPaidOutSatang: null,
       paidOutSatang: order.paidOutSatang,
       differenceSatang: null,
@@ -244,19 +253,34 @@ interface IndexedOccurrence {
   readonly rowIndex: number;
 }
 
+function effectiveFileTime(file: PayoutFile): number {
+  if (typeof file.statementAt === "number" && Number.isFinite(file.statementAt)) {
+    return file.statementAt;
+  }
+  return Number.isFinite(file.importedAt) ? file.importedAt : -Infinity;
+}
+
 function compareNewerFirst(a: IndexedOccurrence, b: IndexedOccurrence): number {
-  const aTime = Number.isFinite(a.occurrence.importedAt) ? a.occurrence.importedAt : -Infinity;
-  const bTime = Number.isFinite(b.occurrence.importedAt) ? b.occurrence.importedAt : -Infinity;
-  if (aTime !== bTime) return bTime - aTime;
+  if (a.occurrence.effectiveAt !== b.occurrence.effectiveAt) {
+    return b.occurrence.effectiveAt - a.occurrence.effectiveAt;
+  }
+  const aImp = Number.isFinite(a.occurrence.importedAt) ? a.occurrence.importedAt : -Infinity;
+  const bImp = Number.isFinite(b.occurrence.importedAt) ? b.occurrence.importedAt : -Infinity;
+  if (aImp !== bImp) return bImp - aImp;
   if (a.fileIndex !== b.fileIndex) return b.fileIndex - a.fileIndex;
   return b.rowIndex - a.rowIndex;
 }
 
 /**
  * Collapse repeated `(marketplace, orderId)` entries across payout files so every order
- * counts once. When multiple copies exist, the newer file wins (by `importedAt`, then
- * later file/row order), and every version is preserved in `repeated` so differing copies
- * can be displayed side by side.
+ * counts once.
+ *
+ * - Across different files: the newer file wins (by `statementAt`, then `importedAt`, then
+ *   later file index), and every version is preserved in `repeated` so differing copies
+ *   can be shown side by side.
+ * - Inside the SAME file: identical repeated rows collapse once; differing rows for the
+ *   same order inside one file are never allowed to overwrite each other and go to
+ *   `sameFileConflicts` (fail-closed into "Does not add up").
  */
 export function deduplicatePayoutFiles(files: readonly PayoutFile[]): DeduplicationResult {
   const groups = new Map<OrderKey, IndexedOccurrence[]>();
@@ -265,11 +289,13 @@ export function deduplicatePayoutFiles(files: readonly PayoutFile[]): Deduplicat
 
   files.forEach((file, fileIndex) => {
     const orders = Array.isArray(file.orders) ? file.orders : [];
+    const effectiveAt = effectiveFileTime(file);
     orders.forEach((order, rowIndex) => {
       const occurrence: OrderOccurrence = {
         fileId: file.fileId,
         fileName: file.fileName,
         importedAt: file.importedAt,
+        effectiveAt,
         order,
       };
       if (
@@ -294,6 +320,7 @@ export function deduplicatePayoutFiles(files: readonly PayoutFile[]): Deduplicat
   });
 
   const active: OrderOccurrence[] = [];
+  const sameFileConflicts: OrderOccurrence[] = [];
   const repeated: RepeatedOrder[] = [];
 
   for (const key of keyOrder) {
@@ -302,13 +329,42 @@ export function deduplicatePayoutFiles(files: readonly PayoutFile[]): Deduplicat
       active.push(entries[0]!.occurrence);
       continue;
     }
-    const sorted = [...entries].sort(compareNewerFirst);
-    const selected = sorted[0]!.occurrence;
+
+    // Check each file separately for conflicting rows inside the same file.
+    const byFile = new Map<number, IndexedOccurrence[]>();
+    for (const entry of entries) {
+      const list = byFile.get(entry.fileIndex);
+      if (list) list.push(entry);
+      else byFile.set(entry.fileIndex, [entry]);
+    }
+
+    const sortedAll = [...entries].sort(compareNewerFirst);
+    const winnerFileIndex = sortedAll[0]!.fileIndex;
+    const winnerFileRows = byFile.get(winnerFileIndex)!;
+    const winnerHasSameFileConflict =
+      winnerFileRows.length > 1 &&
+      winnerFileRows.some((row) => !paidOrdersEqual(winnerFileRows[0]!.occurrence.order, row.occurrence.order));
+
+    if (winnerHasSameFileConflict) {
+      for (const row of winnerFileRows) {
+        sameFileConflicts.push(row.occurrence);
+      }
+      const versions = sortedAll.map((entry) => entry.occurrence);
+      repeated.push({
+        key,
+        differs: true,
+        selected: sortedAll[0]!.occurrence,
+        versions,
+      });
+      continue;
+    }
+
+    const selected = sortedAll[0]!.occurrence;
     active.push(selected);
-    const versions = sorted.map((entry) => entry.occurrence);
+    const versions = sortedAll.map((entry) => entry.occurrence);
     const differs = versions.some((version) => !paidOrdersEqual(selected.order, version.order));
     repeated.push({ key, differs, selected, versions });
   }
 
-  return { active, unkeyed, repeated };
+  return { active, unkeyed, sameFileConflicts, repeated };
 }

@@ -1,5 +1,5 @@
 // Exact integer satang allocation across order lines using the largest-remainder rule
-// (Hamilton's method) so line shares always sum to the order total to the exact satang.
+// so line shares always sum to the order total to the exact satang.
 
 import {
   isMarketplace,
@@ -15,21 +15,27 @@ export interface AllocatedOrderLine {
   readonly line: OrderLine;
   readonly sellingPriceSatang: number;
   /**
+   * Line share of the order's total seller discount (including any order-level voucher),
+   * so `line.grossSatang - allocatedSellerDiscountSatang === allocatedPriceAfterDiscountSatang`.
+   */
+  readonly allocatedSellerDiscountSatang: number;
+  /**
    * Line share of the order's selling price after all seller discounts (including any
-   * order-level seller voucher recorded in the income file). Equals `sellingPriceSatang`
-   * whenever line prices already sum to `order.grossSatang - order.sellerDiscountSatang`.
+   * order-level seller voucher recorded in the income file).
    */
   readonly allocatedPriceAfterDiscountSatang: number;
   readonly allocatedFeesSatang: number;
   readonly allocatedPriceBasedFeesSatang: number;
   readonly allocatedFixedFeesSatang: number;
+  /** Line share of `order.buyerShippingSatang`, used to offset shipping fees in suggested prices. */
+  readonly allocatedBuyerShippingSatang: number;
   /** Exact share of the order's verified `paidOutSatang` (`sum === order.paidOutSatang`). */
   readonly allocatedPaidOutSatang: number;
 }
 
 /**
  * Split an integer satang total across non-negative integer weights using the
- * largest-remainder rule (Hamilton's method) with exact BigInt arithmetic.
+ * largest-remainder rule with exact BigInt arithmetic.
  *
  * Guarantees:
  * - `sum(result) === totalSatang` for positive, zero, and negative totals.
@@ -124,6 +130,7 @@ export function allocateOrderLines(
   if (lines.length === 0) return [];
   const sellingPrices: number[] = [];
   let sumSellingPrices = 0n;
+  let sumLineDiscounts = 0n;
   const quantities: number[] = [];
 
   for (const line of lines) {
@@ -134,33 +141,38 @@ export function allocateOrderLines(
     const selling = line.grossSatang - line.sellerDiscountSatang;
     sellingPrices.push(selling);
     sumSellingPrices += BigInt(selling);
+    sumLineDiscounts += BigInt(line.sellerDiscountSatang);
     quantities.push(line.quantity);
   }
 
   const weights = sumSellingPrices > 0n ? sellingPrices : quantities;
 
   // Allocate price-based and fixed fees separately by largest-remainder so each bucket
-  // sums to its exact order total without the Alabama paradox (where subtracting two
-  // Hamilton allocations could turn a non-negative fixed fee negative on one line).
+  // sums to its exact order total and a non-negative bucket never goes negative on a line.
   const priceBasedShares = allocateByLargestRemainder(checked.priceBasedFeesSatang, weights);
   const fixedShares = allocateByLargestRemainder(checked.fixedFeesSatang, weights);
   const feeShares = priceBasedShares.map((pb, i) =>
     toSafeSatang(BigInt(pb) + BigInt(fixedShares[i]!), "allocatedFeesSatang"),
   );
+  const buyerShippingShares = allocateByLargestRemainder(checked.order.buyerShippingSatang, weights);
 
-  // Share the order's net selling price after order-level seller vouchers across lines so
-  // fee rates in suggested-price estimates reflect order-level vouchers too.
-  const orderPriceAfterDiscountBig = BigInt(checked.order.grossSatang) - BigInt(checked.order.sellerDiscountSatang);
-  const allocatedPriceAfterDiscountShares =
-    orderPriceAfterDiscountBig === sumSellingPrices
-      ? sellingPrices
-      : orderPriceAfterDiscountBig > 0n
-        ? allocateByLargestRemainder(toSafeSatang(orderPriceAfterDiscountBig, "orderPriceAfterDiscount"), weights)
-        : sellingPrices.map(() => 0);
+  // Share any order-level seller discount difference across lines so line gross minus
+  // allocated seller discount equals allocated price after discount.
+  const extraOrderDiscount = toSafeSatang(
+    BigInt(checked.order.sellerDiscountSatang) - sumLineDiscounts,
+    "order sellerDiscount delta",
+  );
+  const extraDiscountShares = allocateByLargestRemainder(extraOrderDiscount, weights);
+  const allocatedDiscounts = lines.map((line, i) =>
+    toSafeSatang(BigInt(line.sellerDiscountSatang) + BigInt(extraDiscountShares[i]!), "allocatedSellerDiscount"),
+  );
+  const allocatedPriceAfterDiscountShares = lines.map((line, i) =>
+    toSafeSatang(BigInt(line.grossSatang) - BigInt(allocatedDiscounts[i]!), "allocatedPriceAfterDiscount"),
+  );
 
   // Any difference between the sum of line selling prices and the order's pre-fee net
-  // (order-level seller vouchers, refunds, platform support, buyer shipping) is shared
-  // across lines by the same weights so sum(allocatedPaidOutSatang) === order.paidOutSatang.
+  // (order-level seller vouchers, single-line refunds, platform support, buyer shipping)
+  // is shared across lines by the same weights so sum(allocatedPaidOutSatang) === order.paidOutSatang.
   const orderPreFeeNet =
     BigInt(checked.order.grossSatang) -
     BigInt(checked.order.sellerDiscountSatang) -
@@ -180,10 +192,12 @@ export function allocateOrderLines(
     return {
       line,
       sellingPriceSatang,
+      allocatedSellerDiscountSatang: allocatedDiscounts[i]!,
       allocatedPriceAfterDiscountSatang: allocatedPriceAfterDiscountShares[i]!,
       allocatedFeesSatang,
       allocatedPriceBasedFeesSatang: priceBasedShares[i]!,
       allocatedFixedFeesSatang: fixedShares[i]!,
+      allocatedBuyerShippingSatang: buyerShippingShares[i]!,
       allocatedPaidOutSatang,
     };
   });

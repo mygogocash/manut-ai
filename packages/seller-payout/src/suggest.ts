@@ -1,8 +1,8 @@
 // Suggested selling price after discount:
 //   ceil_to_baht((cost + packing + fixedFees + wantedProfit) / (1 - rate))
 // where `rate` is the product's price-based fees over its selling price after discount
-// across verified orders in the trailing 30 days. Requires at least 10 orders, always
-// carries the exact period and `isEstimate: true`, and uses exact BigInt arithmetic.
+// across verified, non-refunded orders in the trailing 30 days. Requires at least 10
+// orders, always carries the exact period and `isEstimate: true`, and uses exact BigInt arithmetic.
 
 import {
   isNonNegativeSatang,
@@ -25,6 +25,8 @@ export interface SuggestedPriceOk {
   readonly minOrders: number;
   readonly periodStartMs: number;
   readonly periodEndMs: number;
+  /** Which marketplaces contributed orders to this rate estimate. */
+  readonly marketplaces: readonly Marketplace[];
   /** Observed price-based fee rate rounded to integer basis points (e.g. 1621 = 16.21%). */
   readonly feeRateBasisPoints: number;
   readonly priceBasedFeesSatang: number;
@@ -62,6 +64,7 @@ export interface EstimatePriceHistoryInput {
   readonly fixedFeesSatang: number;
   readonly periodStartMs: number;
   readonly periodEndMs: number;
+  readonly marketplaces?: readonly Marketplace[];
 }
 
 /**
@@ -173,15 +176,28 @@ export function estimatePriceFromHistory(input: EstimatePriceHistoryInput): Sugg
     BigInt(input.productCostSatang) +
     BigInt(input.packingCostSatang) +
     BigInt(input.wantedProfitSatang);
+  const totalNumeratorUnits = basePerUnit * units + effectiveFixedFees;
+  if (totalNumeratorUnits <= 0n) {
+    return {
+      ok: false,
+      isEstimate: true,
+      reason: "invalid_input",
+      orderCount: input.orderCount,
+      minOrders,
+      periodStartMs,
+      periodEndMs,
+    };
+  }
+
   const denomFactor = priceAfterDiscount - effectiveRateFees;
 
   // Exact rational satang price:
   //   exact = ((basePerUnit * units + effectiveFixedFees) * priceAfterDiscount) / (units * denomFactor)
   // Rounded up to whole baht (SATANG_PER_BAHT = 100):
   //   wholeBaht = ceil(exact / 100) = (numerator + step - 1) / step
-  const numerator = (basePerUnit * units + effectiveFixedFees) * priceAfterDiscount;
+  const numerator = totalNumeratorUnits * priceAfterDiscount;
   const step = BigInt(SATANG_PER_BAHT) * units * denomFactor;
-  const wholeBaht = numerator <= 0n ? 0n : (numerator + step - 1n) / step;
+  const wholeBaht = (numerator + step - 1n) / step;
   const suggestedBig = wholeBaht * BigInt(SATANG_PER_BAHT);
 
   if (suggestedBig > BigInt(Number.MAX_SAFE_INTEGER)) {
@@ -208,6 +224,7 @@ export function estimatePriceFromHistory(input: EstimatePriceHistoryInput): Sugg
     minOrders,
     periodStartMs,
     periodEndMs,
+    marketplaces: input.marketplaces ? [...input.marketplaces] : [],
     feeRateBasisPoints: Number(feeRateBps),
     priceBasedFeesSatang: Number(effectiveRateFees),
     priceAfterDiscountSatang: input.priceAfterDiscountSatang,
@@ -227,12 +244,13 @@ export interface SuggestProductPriceInput {
 }
 
 /**
- * Compute the suggested selling price after discount for one SKU using its verified
- * orders over the last 30 days `[asOfMs - 30d, asOfMs]`.
+ * Compute the suggested selling price after discount for one SKU using its verified,
+ * non-refunded orders over the last 30 days `[asOfMs - 30d, asOfMs]`.
  *
  * Excludes orders that failed the satang check, orders without a known `paidAt`,
- * orders outside the 30-day window, and fully refunded orders (whose fee refunds would
- * artificially deflate the observed fee rate).
+ * orders outside the 30-day window, and refunded orders (`refundSatang > 0`, whose fee
+ * rebates would understate the normal selling fee rate). Offsets buyer-paid shipping
+ * against fixed fees so pass-through buyer shipping does not inflate the price.
  */
 export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedPriceResult {
   const minOrders = SUGGESTED_PRICE_MIN_ORDERS;
@@ -265,10 +283,11 @@ export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedP
   }
 
   const qualifyingOrders = new Set<string>();
+  const seenMarketplaces = new Set<Marketplace>();
   let totalUnits = 0n;
   let totalPriceAfterDiscount = 0n;
   let totalPriceBasedFees = 0n;
-  let totalFixedFees = 0n;
+  let totalNetSellerFixedFees = 0n;
 
   for (const verified of input.reconciled.verifiedOrders) {
     const order = verified.order;
@@ -276,9 +295,10 @@ export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedP
     if (order.paidAt === null) continue;
     if (order.paidAt < periodStartMs || order.paidAt > periodEndMs) continue;
 
-    // Fully refunded orders carry refunded commissions and distort the selling fee rate.
+    // Exclude refunded orders (part or full) because fee credits on refunds lower the
+    // observed rate and would suggest a selling price too low for normal orders.
     const orderPriceAfterDiscount = order.grossSatang - order.sellerDiscountSatang;
-    if (orderPriceAfterDiscount <= 0 || order.refundSatang >= orderPriceAfterDiscount) continue;
+    if (orderPriceAfterDiscount <= 0 || order.refundSatang > 0) continue;
 
     const allocated = input.reconciled.allocatedLinesByOrder.get(verified.key);
     if (!allocated) continue;
@@ -291,10 +311,14 @@ export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedP
       totalUnits += BigInt(entry.line.quantity);
       totalPriceAfterDiscount += BigInt(entry.allocatedPriceAfterDiscountSatang);
       totalPriceBasedFees += BigInt(entry.allocatedPriceBasedFeesSatang);
-      totalFixedFees += BigInt(entry.allocatedFixedFeesSatang);
+      // Offset buyer-paid shipping against fixed shipping deductions so pass-through
+      // shipping does not overstate seller fixed cost per unit.
+      const netLineFixed = BigInt(entry.allocatedFixedFeesSatang) - BigInt(entry.allocatedBuyerShippingSatang);
+      totalNetSellerFixedFees += netLineFixed;
     }
     if (matchedThisOrder) {
       qualifyingOrders.add(verified.key);
+      seenMarketplaces.add(order.marketplace);
     }
   }
 
@@ -305,8 +329,8 @@ export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedP
     totalPriceAfterDiscount > maxSafe ||
     totalPriceBasedFees > maxSafe ||
     totalPriceBasedFees < minSafe ||
-    totalFixedFees > maxSafe ||
-    totalFixedFees < minSafe
+    totalNetSellerFixedFees > maxSafe ||
+    totalNetSellerFixedFees < minSafe
   ) {
     return {
       ok: false,
@@ -327,8 +351,9 @@ export function suggestProductPrice(input: SuggestProductPriceInput): SuggestedP
     unitCount: Number(totalUnits),
     priceAfterDiscountSatang: Number(totalPriceAfterDiscount),
     priceBasedFeesSatang: Number(totalPriceBasedFees),
-    fixedFeesSatang: Number(totalFixedFees),
+    fixedFeesSatang: Number(totalNetSellerFixedFees),
     periodStartMs,
     periodEndMs,
+    marketplaces: [...seenMarketplaces],
   });
 }
