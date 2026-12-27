@@ -1,5 +1,5 @@
 // Shared rules for reports to the Manut team (item 401): closed lists, versioned wire format, cadence rules, and
-// privacy scrubber. Every surface (desktop, API, operator console, tests) imports from here.
+// privacy scrubber. Every surface (app, server, tests) imports from here.
 export {
   isReportArea,
   isReportStuckAt,
@@ -23,14 +23,21 @@ export {
 } from "./telemetryScrub";
 
 export {
+  collectManutSpans,
+  isSafeErrorCode,
   MAX_ERROR_CODE_CHARS,
   MAX_KNOWN_VALUE_CHARS,
   MAX_KNOWN_VALUES,
   MAX_SCRUB_INPUT_CHARS,
   normalizeSensitive,
+  normalizeSensitiveWithMeta,
+  projectForMatching,
   scrubErrorCode,
   scrubReportField,
   scrubReportText,
+  truncateClean,
+  type KnownTerm,
+  type NormalizedSensitive,
   type ScrubContext,
   type ScrubResult,
   type ScrubSensitiveInput,
@@ -67,6 +74,7 @@ export {
   isReportPreference,
   isReportTrigger,
   parseReportLocalState,
+  readReportPreferenceFailClosed,
   recordProblemOffer,
   REPORT_LOCAL_STORE_VERSION,
   REPORT_MAX_COOLDOWN_ENTRIES,

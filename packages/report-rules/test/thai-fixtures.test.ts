@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildReportPayload,
   parseReportJson,
+  projectForMatching,
   REPORT_MAX_BODY_BYTES,
   REPORT_MAX_TEXT_CHARS,
   scrubReportText,
@@ -9,13 +10,32 @@ import {
 } from "../src/index";
 import { THAI_FIXTURES } from "./thai-fixtures";
 
+function isValidThaiCitizenIdChecksum(digits: string): boolean {
+  if (!/^\d{13}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i += 1) sum += (digits.charCodeAt(i) - 48) * (13 - i);
+  return (11 - (sum % 11)) % 10 === digits.charCodeAt(12) - 48;
+}
+
 describe("200 Thai fixtures with made-up private details", () => {
-  it("contains at least 200 distinct Thai texts with unique ids", () => {
+  it("contains at least 200 distinct Thai texts with unique ids and synthetic invalid-checksum 13-digit IDs", () => {
     expect(THAI_FIXTURES.length).toBeGreaterThanOrEqual(200);
     const ids = new Set(THAI_FIXTURES.map((f) => f.id));
     expect(ids.size).toBe(THAI_FIXTURES.length);
     const texts = new Set(THAI_FIXTURES.map((f) => f.text));
     expect(texts.size).toBe(THAI_FIXTURES.length);
+
+    // Confirm no made-up 13-digit citizen ID in the fixtures passes the real Thai ID checksum.
+    for (const fixture of THAI_FIXTURES) {
+      const proj = projectForMatching(fixture.text.replaceAll("\u200B", ""));
+      for (const m of proj.matchAll(/\d(?:[ -.]?\d){12}/gu)) {
+        const digits = m[0].replace(/\D/gu, "");
+        if (digits.length === 13 && !digits.startsWith("0")) {
+          expect(isValidThaiCitizenIdChecksum(digits), `fixture #${fixture.id} has checksum-valid 13-digit ID ${digits}`).toBe(false);
+        }
+      }
+      expect(fixture.text, `fixture #${fixture.id} uses unreserved domain`).not.toContain("example.co.th");
+    }
   });
 
   it("removes every private detail from all 200 Thai texts, stays idempotent, and produces valid wire payloads", () => {

@@ -1,6 +1,6 @@
-// Closed lists for reports to the Manut team (item 401). The desktop app, the API, the operator console, and the
-// tests all read these exact identifiers so free text can never enter a category field. User-facing words for every
-// id live in the app's five dictionaries (en, th, ja, ko, zh).
+// Closed lists for reports to the Manut team (item 401). The app, the server, and the tests all read these exact
+// identifiers so free text can never enter a category field. User-facing words for every id live in the app's five
+// dictionaries (en, th, ja, ko, zh).
 
 /** What went wrong with what the person asked Manut AI to do. */
 export const REPORT_TYPES = [

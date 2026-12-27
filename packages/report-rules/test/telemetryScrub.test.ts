@@ -1,6 +1,7 @@
 // Lifted from T3 Code (pingdotgg/t3code, packages/shared/src/telemetryScrub.test.ts, commit
 // 3fd3773d7fbd77f9c52a99f2aea0563bd8cdb146), MIT License, Copyright (c) 2026 T3 Tools Inc.
-// Only the test runner import (`@effect/vitest` -> `vitest`) and relative module path changed.
+// Adapted for vitest (import path and runner) with an added overlapping-match regression test for our
+// lookbehind-free adaptation.
 import { describe, expect, it } from "vitest";
 import { extractAppStackFrames, scrubFeedback, scrubModelId } from "../src/telemetryScrub";
 
@@ -107,6 +108,9 @@ describe("scrubFeedback", () => {
     expect(scrubFeedback(`see ${url} now`, [], 1_000)).toBe("[redacted]");
     expect(scrubFeedback(`kept\nsee ${url} now`, [], 1_000)).toBe("kept\n[redacted]");
     expect(scrubFeedback(`${"b\n".repeat(2_000)}tail`, [], 1_000)).toBe("b\n".repeat(500));
+  });
+  it("matches overlapping known values after a rejected left boundary without lookbehind", () => {
+    expect(scrubFeedback("xab-ab-ab end", ["ab-ab"])).toBe("xab-[redacted] end");
   });
 });
 

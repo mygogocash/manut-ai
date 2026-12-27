@@ -1,9 +1,10 @@
 // Pure preference, offer-cadence, and versioned local-record rules for reports to the Manut team (item 401).
-// Every persisted record carries a version and refuses a newer one, so a downgrade never misreads a newer shape.
+// Every persisted record carries a version and refuses a newer one, failing closed to `"never"` on unreadable
+// or newer-version local state so a user who chose Never never gets prompted after a downgrade or partial corruption.
 import { isReportArea, isReportStuckAt, isReportType, type ReportArea, type ReportStuckAt, type ReportType } from "./lists";
 import { parseReport, REPORT_FORMAT_VERSION, type ManutReport } from "./format";
 
-/** Allowed Settings choices for sending problem reports to the Manut team. Default is `"ask"`. */
+/** Allowed Settings choices for sending problem reports to the Manut team. Default on a fresh computer is `"ask"`. */
 export const REPORT_PREFERENCES = ["ask", "never"] as const;
 export type ReportPreference = (typeof REPORT_PREFERENCES)[number];
 export const DEFAULT_REPORT_PREFERENCE: ReportPreference = "ask";
@@ -41,8 +42,13 @@ export interface ReportLocalState {
 }
 
 export type ReportLocalStateRead =
-  | { readonly ok: true; readonly state: ReportLocalState }
-  | { readonly ok: false; readonly error: "invalid_json" | "invalid_shape" | "unsupported_version" };
+  | { readonly ok: true; readonly state: ReportLocalState; readonly droppedCopies: number }
+  | {
+      readonly ok: false;
+      readonly error: "invalid_json" | "invalid_shape" | "unsupported_version";
+      /** Fail-closed preference when the persisted record cannot be read or is a newer version. */
+      readonly fallbackPreference: "never";
+    };
 
 const PREFERENCE_SET: ReadonlySet<string> = new Set(REPORT_PREFERENCES);
 const TRIGGER_SET: ReadonlySet<string> = new Set(REPORT_TRIGGERS);
@@ -56,10 +62,10 @@ export function isReportTrigger(value: unknown): value is ReportTrigger {
 }
 
 /** Default empty local state on a fresh computer ("Ask me each time", no cooldowns, no sent copies). */
-export function emptyReportLocalState(): ReportLocalState {
+export function emptyReportLocalState(preference: ReportPreference = DEFAULT_REPORT_PREFERENCE): ReportLocalState {
   return {
     version: REPORT_LOCAL_STORE_VERSION,
-    preference: DEFAULT_REPORT_PREFERENCE,
+    preference,
     offeredAtByProblem: {},
     sent: [],
   };
@@ -86,7 +92,7 @@ export type OfferDecision =
 /**
  * Decides whether Manut may offer a report card right now:
  * - Never when preference is `"never"`.
- * - Never after 3 offers in this session.
+ * - Never after 3 offers in this session (or when `sessionOfferCount` is non-finite/negative).
  * - Never for the same problem key within 24 hours on this computer.
  */
 export function shouldOfferReport(params: {
@@ -97,11 +103,22 @@ export function shouldOfferReport(params: {
   readonly nowMs: number;
 }): OfferDecision {
   if (params.preference === "never") return { offer: false, reason: "preference_never" };
-  if (params.sessionOfferCount >= REPORT_MAX_OFFERS_PER_SESSION) return { offer: false, reason: "session_cap" };
+  if (
+    !Number.isFinite(params.sessionOfferCount) ||
+    params.sessionOfferCount < 0 ||
+    params.sessionOfferCount >= REPORT_MAX_OFFERS_PER_SESSION
+  ) {
+    return { offer: false, reason: "session_cap" };
+  }
   const last = Object.hasOwn(params.offeredAtByProblem, params.problemKey)
     ? params.offeredAtByProblem[params.problemKey]
     : undefined;
-  if (typeof last === "number" && Number.isFinite(last) && params.nowMs - last < REPORT_SAME_PROBLEM_COOLDOWN_MS) {
+  if (
+    typeof last === "number" &&
+    Number.isFinite(last) &&
+    Number.isFinite(params.nowMs) &&
+    params.nowMs - last < REPORT_SAME_PROBLEM_COOLDOWN_MS
+  ) {
     return { offer: false, reason: "daily_cooldown" };
   }
   return { offer: true };
@@ -137,73 +154,89 @@ export function appendSentCopy(
 }
 
 /**
- * Reads a persisted `ReportLocalState` JSON string. Refuses any version newer than `REPORT_LOCAL_STORE_VERSION`
- * rather than silently dropping newer fields or misinterpreting them.
+ * Reads a persisted `ReportLocalState` JSON string.
+ * - Refuses any top-level version newer than `REPORT_LOCAL_STORE_VERSION` and returns `fallbackPreference: "never"`.
+ * - When the top-level version and `preference` are valid, preserves `preference` even if an individual saved
+ *   copy in `sent[]` or a cooldown entry is corrupt (dropping the bad copy and reporting `droppedCopies`) so one
+ *   malformed history record can never reset a person's `"never"` preference back to `"ask"`.
  */
 export function parseReportLocalState(raw: string): ReportLocalStateRead {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, error: "invalid_json" };
+    return { ok: false, error: "invalid_json", fallbackPreference: "never" };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, error: "invalid_shape" };
+    return { ok: false, error: "invalid_shape", fallbackPreference: "never" };
   }
   const obj = parsed as Record<string, unknown>;
   const version = obj.version;
   if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
-    return { ok: false, error: "invalid_shape" };
+    return { ok: false, error: "invalid_shape", fallbackPreference: "never" };
   }
   if (version > REPORT_LOCAL_STORE_VERSION) {
-    return { ok: false, error: "unsupported_version" };
+    return { ok: false, error: "unsupported_version", fallbackPreference: "never" };
   }
   if (!isReportPreference(obj.preference)) {
-    return { ok: false, error: "invalid_shape" };
+    return { ok: false, error: "invalid_shape", fallbackPreference: "never" };
   }
-  if (
-    typeof obj.offeredAtByProblem !== "object" ||
-    obj.offeredAtByProblem === null ||
-    Array.isArray(obj.offeredAtByProblem)
-  ) {
-    return { ok: false, error: "invalid_shape" };
-  }
+
   const offeredAtByProblem: Record<string, number> = {};
-  for (const [k, v] of Object.entries(obj.offeredAtByProblem as Record<string, unknown>)) {
-    if (typeof v !== "number" || !Number.isFinite(v)) return { ok: false, error: "invalid_shape" };
-    if (Object.keys(offeredAtByProblem).length < REPORT_MAX_COOLDOWN_ENTRIES) {
-      offeredAtByProblem[k] = v;
+  if (
+    typeof obj.offeredAtByProblem === "object" &&
+    obj.offeredAtByProblem !== null &&
+    !Array.isArray(obj.offeredAtByProblem)
+  ) {
+    for (const [k, v] of Object.entries(obj.offeredAtByProblem as Record<string, unknown>)) {
+      if (typeof v !== "number" || !Number.isFinite(v)) continue;
+      if (Object.keys(offeredAtByProblem).length < REPORT_MAX_COOLDOWN_ENTRIES) {
+        offeredAtByProblem[k] = v;
+      }
     }
   }
-  if (!Array.isArray(obj.sent)) {
-    return { ok: false, error: "invalid_shape" };
-  }
+
   const sent: SentReportCopy[] = [];
-  for (const item of obj.sent.slice(0, REPORT_MAX_LOCAL_HISTORY)) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      return { ok: false, error: "invalid_shape" };
+  let droppedCopies = 0;
+  if (Array.isArray(obj.sent)) {
+    for (const item of obj.sent.slice(0, REPORT_MAX_LOCAL_HISTORY)) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        droppedCopies += 1;
+        continue;
+      }
+      const copy = item as Record<string, unknown>;
+      if (
+        typeof copy.version !== "number" ||
+        !Number.isInteger(copy.version) ||
+        copy.version < 1 ||
+        copy.version > REPORT_LOCAL_STORE_VERSION
+      ) {
+        droppedCopies += 1;
+        continue;
+      }
+      if (
+        typeof copy.id !== "string" ||
+        !copy.id ||
+        typeof copy.sentAtMs !== "number" ||
+        !Number.isFinite(copy.sentAtMs)
+      ) {
+        droppedCopies += 1;
+        continue;
+      }
+      const parsedReport = parseReport(copy.report);
+      if (!parsedReport.ok) {
+        droppedCopies += 1;
+        continue;
+      }
+      sent.push({
+        version: REPORT_LOCAL_STORE_VERSION,
+        id: copy.id,
+        sentAtMs: copy.sentAtMs,
+        report: parsedReport.report,
+      });
     }
-    const copy = item as Record<string, unknown>;
-    if (typeof copy.version !== "number" || !Number.isInteger(copy.version) || copy.version < 1) {
-      return { ok: false, error: "invalid_shape" };
-    }
-    if (copy.version > REPORT_LOCAL_STORE_VERSION) {
-      return { ok: false, error: "unsupported_version" };
-    }
-    if (typeof copy.id !== "string" || !copy.id || typeof copy.sentAtMs !== "number" || !Number.isFinite(copy.sentAtMs)) {
-      return { ok: false, error: "invalid_shape" };
-    }
-    const parsedReport = parseReport(copy.report);
-    if (!parsedReport.ok) {
-      return { ok: false, error: parsedReport.error === "unsupported_version" ? "unsupported_version" : "invalid_shape" };
-    }
-    sent.push({
-      version: REPORT_LOCAL_STORE_VERSION,
-      id: copy.id,
-      sentAtMs: copy.sentAtMs,
-      report: parsedReport.report,
-    });
   }
+
   return {
     ok: true,
     state: {
@@ -212,7 +245,19 @@ export function parseReportLocalState(raw: string): ReportLocalStateRead {
       offeredAtByProblem,
       sent,
     },
+    droppedCopies,
   };
+}
+
+/**
+ * Reads only the user's report preference with fail-closed semantics:
+ * - `null` (fresh computer, no saved record yet) -> `DEFAULT_REPORT_PREFERENCE` (`"ask"`).
+ * - Any corrupt or newer-version stored record -> `"never"`.
+ */
+export function readReportPreferenceFailClosed(raw: string | null): ReportPreference {
+  if (raw === null) return DEFAULT_REPORT_PREFERENCE;
+  const parsed = parseReportLocalState(raw);
+  return parsed.ok ? parsed.state.preference : parsed.fallbackPreference;
 }
 
 /** Validates a partial draft's closed-list ids before offering a card. */

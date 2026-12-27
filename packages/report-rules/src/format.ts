@@ -1,12 +1,19 @@
 // Versioned wire format, strict parser, and canonical byte-for-byte serializer for reports to the Manut team
-// (item 401). Both the desktop card and `POST /v1/reports` share this contract so:
+// (item 401). Both the desktop card and the server route share this contract so:
 // - every new record carries a version and a reader refuses any newer version;
 // - free words in a closed list, unknown fields, and payloads over 4 KB are refused;
 // - the exact JSON bytes drawn on the card are the exact bytes sent on the wire.
 import { maskSpans } from "@manut/mask-secrets";
 import { isReportArea, isReportStuckAt, isReportType, type ReportArea, type ReportStuckAt, type ReportType } from "./lists";
-import { MAX_ERROR_CODE_CHARS, scrubErrorCode, scrubReportText, type ScrubSensitiveInput } from "./scrub";
-import { EMAIL, FEEDBACK_TEXT_MAX_CHARS, JWT, matchPatternSpans, scrubModelId, TOKEN_PREFIX } from "./telemetryScrub";
+import {
+  isSafeErrorCode,
+  MAX_ERROR_CODE_CHARS,
+  scrubErrorCode,
+  scrubReportText,
+  truncateClean,
+  type ScrubSensitiveInput,
+} from "./scrub";
+import { FEEDBACK_TEXT_MAX_CHARS, scrubModelId } from "./telemetryScrub";
 
 /** Current wire format version. Any reader seeing a higher version refuses the record. */
 export const REPORT_FORMAT_VERSION = 1 as const;
@@ -20,7 +27,7 @@ export const REPORT_MAX_ERROR_CODE_CHARS = MAX_ERROR_CODE_CHARS;
 export const REPORT_MAX_APP_VERSION_CHARS = 32;
 /** Maximum length of `model`. */
 export const REPORT_MAX_MODEL_CHARS = 128;
-/** Days the server keeps report texts before deleting them and retaining only aggregate counts. */
+/** Days report texts are retained before pruning to aggregate counts only (owner-approved retention rule). */
 export const REPORT_RETENTION_DAYS = 90;
 
 /** The exact keys allowed on a v1 report object, in canonical serialization order. */
@@ -88,10 +95,41 @@ export type ReportParseResult =
   | { readonly ok: false; readonly error: ReportValidationError; readonly field?: string };
 
 const APP_VERSION_SHAPE = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$/u;
-const ERROR_CODE_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/u;
-// ASCII control characters (except `\n` and `\t`), DEL, and bidi/zero-width marks are refused on the wire.
-const DISALLOWED_WIRE_CHARS =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+/** Checks for disallowed wire code units (control chars other than `\n`/`\t`, CR, DEL, bidi/invisible/variation
+ *  selectors, or unpaired UTF-16 surrogates) in one linear pass without RegExp lookbehind. */
+function hasDisallowedWireChars(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return true;
+    if (
+      (code >= 0x0000 && code <= 0x0008) ||
+      (code >= 0x000b && code <= 0x001f) ||
+      code === 0x007f ||
+      code === 0x00ad ||
+      code === 0x034f ||
+      code === 0x061c ||
+      code === 0x180e ||
+      (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      code === 0x2060 ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0x3164 ||
+      (code >= 0xfe00 && code <= 0xfe0f) ||
+      code === 0xfeff
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const utf8Encoder = new TextEncoder();
 
@@ -132,7 +170,8 @@ export function serializeReport(report: ManutReport): string {
 
 /**
  * Builds a scrubbed `ManutReport` and its canonical wire bytes from a draft and the workspace's known sensitive terms.
- * Also reports whether any field was redacted or truncated so the card can inform the person clearly.
+ * Refuses free words in any closed list by throwing `RangeError` (callers map untrusted defaults via
+ * `coerceTriggerDefaults`), and reports whether any text was redacted, truncated, or had its known-name list capped.
  */
 export function buildReportPayload(
   draft: ReportDraft,
@@ -142,20 +181,25 @@ export function buildReportPayload(
   readonly wire: string;
   readonly redacted: boolean;
   readonly cut: boolean;
+  readonly namesTruncated: boolean;
 } {
+  if (!isReportType(draft.type)) throw new RangeError("Invalid report type");
+  if (!isReportArea(draft.area)) throw new RangeError("Invalid report area");
+  if (!isReportStuckAt(draft.stuckAt)) throw new RangeError("Invalid report stuckAt");
+
   const expected = scrubReportText(draft.expected ?? "", sensitive, REPORT_MAX_TEXT_CHARS);
   const happened = scrubReportText(draft.happened ?? "", sensitive, REPORT_MAX_TEXT_CHARS);
   const workaround = scrubReportText(draft.workaround ?? "", sensitive, REPORT_MAX_TEXT_CHARS);
 
   const model = typeof draft.model === "string" && draft.model.trim() ? (scrubModelId(draft.model) ?? null) : null;
-  const errorCode = scrubErrorCode(draft.errorCode ?? null);
+  const errorCode = scrubErrorCode(draft.errorCode ?? null, sensitive);
   const appVersion = scrubAppVersion(draft.appVersion);
 
   const report: ManutReport = {
     version: REPORT_FORMAT_VERSION,
-    type: isReportType(draft.type) ? draft.type : "other",
-    area: isReportArea(draft.area) ? draft.area : "other",
-    stuckAt: isReportStuckAt(draft.stuckAt) ? draft.stuckAt : "other",
+    type: draft.type,
+    area: draft.area,
+    stuckAt: draft.stuckAt,
     errorCode,
     appVersion,
     model,
@@ -166,8 +210,10 @@ export function buildReportPayload(
 
   let wire = serializeReport(report);
   let extraCut = false;
-  // Every valid report already fits under 4 KB (worst-case 3 * 300 4-byte emoji + overhead is ~4,056 bytes), but
-  // fail closed by trimming `workaround`, `happened`, then `expected` if escaping ever pushes the wire past 4 KB.
+  const namesTruncated = expected.namesTruncated || happened.namesTruncated || workaround.namesTruncated;
+
+  // Fail closed if JSON escaping or 4-byte code points ever push the serialized body past 4 KB, trimming cleanly
+  // without leaving a torn `[redacted]` tag and re-scrubbing the cut field.
   if (utf8ByteLength(wire) > REPORT_MAX_BODY_BYTES) {
     const mutable: { expected: string; happened: string; workaround: string } = {
       expected: report.expected,
@@ -176,8 +222,9 @@ export function buildReportPayload(
     };
     for (const key of ["workaround", "happened", "expected"] as const) {
       while (utf8ByteLength(wire) > REPORT_MAX_BODY_BYTES && mutable[key].length > 0) {
-        const chars = Array.from(mutable[key]);
-        mutable[key] = chars.slice(0, Math.max(0, chars.length - 16)).join("");
+        const nextLimit = Math.max(0, Array.from(mutable[key]).length - 16);
+        const cutField = truncateClean(mutable[key], nextLimit).text;
+        mutable[key] = scrubReportText(cutField, sensitive, nextLimit).text;
         wire = serializeReport({ ...report, ...mutable });
         extraCut = true;
       }
@@ -187,6 +234,7 @@ export function buildReportPayload(
       wire,
       redacted: expected.redacted || happened.redacted || workaround.redacted,
       cut: expected.cut || happened.cut || workaround.cut || extraCut,
+      namesTruncated,
     };
   }
 
@@ -195,13 +243,13 @@ export function buildReportPayload(
     wire,
     redacted: expected.redacted || happened.redacted || workaround.redacted,
     cut: expected.cut || happened.cut || workaround.cut,
+    namesTruncated,
   };
 }
 
 function validateTextField(value: unknown): ReportValidationError | null {
   if (typeof value !== "string") return "invalid_text";
-  if (DISALLOWED_WIRE_CHARS.test(value)) return "invalid_text";
-  // Code points count matches textarea/scrubber limits; also guard UTF-16 length before iterating.
+  if (hasDisallowedWireChars(value)) return "invalid_text";
   if (value.length > REPORT_MAX_TEXT_CHARS * 2) return "text_too_long";
   if (Array.from(value).length > REPORT_MAX_TEXT_CHARS) return "text_too_long";
   return null;
@@ -250,14 +298,7 @@ export function parseReport(input: unknown): ReportParseResult {
 
   const rawErrorCode = record.errorCode;
   if (rawErrorCode !== null) {
-    if (
-      typeof rawErrorCode !== "string" ||
-      rawErrorCode.length === 0 ||
-      rawErrorCode.length > REPORT_MAX_ERROR_CODE_CHARS ||
-      !ERROR_CODE_SHAPE.test(rawErrorCode) ||
-      maskSpans(rawErrorCode).length > 0 ||
-      matchPatternSpans(rawErrorCode, [TOKEN_PREFIX, JWT, EMAIL]).length > 0
-    ) {
+    if (typeof rawErrorCode !== "string" || !isSafeErrorCode(rawErrorCode)) {
       return { ok: false, error: "invalid_error_code", field: "errorCode" };
     }
   }
@@ -311,11 +352,12 @@ export function parseReport(input: unknown): ReportParseResult {
 }
 
 /**
- * Parses and validates raw JSON request text for `POST /v1/reports`. Checks the 4 KB UTF-8 byte limit BEFORE
- * calling `JSON.parse` so an oversized body spends only its byte count.
+ * Parses and validates raw JSON request text for `POST /v1/reports`. Checks the 4 KB cap before UTF-8 encoding
+ * and before calling `JSON.parse` so an oversized body spends O(1) work.
  */
 export function parseReportJson(raw: string): ReportParseResult {
-  if (utf8ByteLength(raw) > REPORT_MAX_BODY_BYTES) {
+  // Every UTF-16 code unit encodes to at least 1 UTF-8 byte, so `raw.length > 4096` always exceeds 4096 UTF-8 bytes.
+  if (raw.length > REPORT_MAX_BODY_BYTES || utf8ByteLength(raw) > REPORT_MAX_BODY_BYTES) {
     return { ok: false, error: "body_too_large" };
   }
   let parsed: unknown;
@@ -328,9 +370,8 @@ export function parseReportJson(raw: string): ReportParseResult {
 }
 
 /**
- * Re-scrubs an already validated `ManutReport` as defense-in-depth on the server so an unauthenticated caller who
- * bypassed the desktop card cannot store raw keys, phones, IDs, bank accounts, or amounts. Idempotent for reports
- * already built by `buildReportPayload`.
+ * Re-scrubs a validated `ManutReport` as defense-in-depth on the server so private details cannot be stored even if
+ * a caller bypassed client scrubbing. Idempotent for reports built by `buildReportPayload`.
  */
 export function scrubValidatedReport(report: ManutReport, sensitive?: ScrubSensitiveInput): ManutReport {
   return {
@@ -338,7 +379,7 @@ export function scrubValidatedReport(report: ManutReport, sensitive?: ScrubSensi
     type: report.type,
     area: report.area,
     stuckAt: report.stuckAt,
-    errorCode: scrubErrorCode(report.errorCode),
+    errorCode: scrubErrorCode(report.errorCode, sensitive),
     appVersion: scrubAppVersion(report.appVersion),
     model: report.model === null ? null : (scrubModelId(report.model) ?? null),
     expected: scrubReportText(report.expected, sensitive, REPORT_MAX_TEXT_CHARS).text,
@@ -347,7 +388,7 @@ export function scrubValidatedReport(report: ManutReport, sensitive?: ScrubSensi
   };
 }
 
-/** Whether a stored report's texts have aged past the 90-day retention window and must be purged to counts only. */
+/** Whether a stored report's texts have aged past the 90-day retention window and must be pruned to counts only. */
 export function isReportTextExpired(receivedAtMs: number, nowMs: number): boolean {
   return nowMs >= receivedAtMs + REPORT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 }

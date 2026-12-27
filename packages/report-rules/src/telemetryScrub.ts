@@ -1,9 +1,10 @@
 // Lifted from T3 Code (pingdotgg/t3code, packages/shared/src/telemetryScrub.ts, commit
 // 3fd3773d7fbd77f9c52a99f2aea0563bd8cdb146), MIT License, Copyright (c) 2026 T3 Tools Inc.
 //
-// Adaptation for Manut AI: the four RegExp negative lookbehinds in the upstream source are implemented as explicit
-// preceding-character boundary checks so macOS 11 WKWebView (checked by bundleCompatibility.test.ts) can parse the
-// desktop bundle. All upstream behavior and tests are preserved verbatim.
+// Adaptation for Manut AI: the four RegExp negative lookbehinds in the upstream source are replaced with explicit
+// preceding-character boundary checks (advancing `lastIndex` by 1 on boundary rejection so overlapping occurrences are
+// still found) for macOS 11 WKWebView compatibility (checked by bundleCompatibility.test.ts). Helper functions are
+// exported for reuse by `scrub.ts`.
 
 export const FEEDBACK_TEXT_MAX_CHARS = 300;
 
@@ -27,27 +28,34 @@ const URL_QUERY_OR_HASH = /(\bhttps?:\/\/[^\s?#]+)[?#][^\s"`<>]*/giu;
 const REDACTED_URL_QUERY_OR_HASH = /(\[redacted\])[?#][^\s"`<>]+/gu;
 
 // Where an absolute path starts: `/a/`, `~/` or `~\`, `file://`, a drive, UNC, or a redacted known prefix.
-const pathStart = (outside: string): string =>
-  String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
+const pathStart = (outside: string, includeRedactedPrefix: boolean): string =>
+  includeRedactedPrefix
+    ? String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`
+    : String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\)`;
 
 // A path inside quotes, spaces included, up to the quote that opened it.
-const QUOTED_PATH = new RegExp(
-  ['"', "'", "`"]
-    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*${quote}`)
-    .join("|"),
-  "gu",
-);
+const buildQuotedPath = (includeRedactedPrefix: boolean): RegExp =>
+  new RegExp(
+    ['"', "'", "`"]
+      .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`, includeRedactedPrefix)}[^${quote}\n]*${quote}`)
+      .join("|"),
+    "gu",
+  );
+
+const QUOTED_PATH_WITH_REDACTED = buildQuotedPath(true);
+const QUOTED_PATH_WITHOUT_REDACTED = buildQuotedPath(false);
 
 // Unquoted path triggers without lookbehind: each carries the character class that must NOT stand immediately before
-// the match, matching T3 Code's PATH_START rules exactly.
-const PATH_TRIGGERS: readonly { readonly re: RegExp; readonly forbidBefore: RegExp | null }[] = [
-  { re: /\[redacted\](?=:\/\/|[\\/])(?::\/\/)?/gu, forbidBefore: null },
+// the match, matching T3 Code's PATH_START rules.
+const PATH_TRIGGER_REDACTED = { re: /\[redacted\](?=:\/\/|[\\/])(?::\/\/)?/gu, forbidBefore: null } as const;
+const PATH_TRIGGERS_BASE: readonly { readonly re: RegExp; readonly forbidBefore: RegExp | null }[] = [
   { re: /\/[^\s/\\"'`<>(){},;:|]+\/(?=\S)/gu, forbidBefore: /[\w.:/~-]/u },
   { re: /~[\\/]/gu, forbidBefore: /[\w~-]/u },
   { re: /\bfile:\/\//gu, forbidBefore: null },
   { re: /\b[A-Za-z]:[\\/]/gu, forbidBefore: null },
   { re: /\\\\[^\s\\/]+\\/gu, forbidBefore: /[\w\\]/u },
 ];
+const PATH_TRIGGERS_ALL = [PATH_TRIGGER_REDACTED, ...PATH_TRIGGERS_BASE];
 
 // Runs last: a long run that already holds a redaction goes whole, whatever is left of it.
 const LONG_RUN = /(?:[A-Za-z0-9_+=-]|\[redacted\])+/gu;
@@ -103,16 +111,24 @@ export function matchPatternSpans(text: string, patterns: readonly RegExp[]): Re
 const redactAll = (text: string, patterns: readonly RegExp[]): string =>
   redactSpans(text, matchPatternSpans(text, patterns));
 
-/** Collects spans for known sensitive values matched as whole ASCII words without RegExp lookbehind. */
+/**
+ * Collects spans for known sensitive values matched as whole ASCII words without RegExp lookbehind.
+ * Advances `lastIndex` by 1 when a match fails the left boundary so an overlapping later match (such as
+ * `ab-ab` in `xab-ab-ab`) is still found, matching upstream lookbehind semantics.
+ */
 function matchKnownWordSpans(text: string, values: readonly string[]): RedactSpan[] {
   const spans: RedactSpan[] = [];
   for (const value of values) {
     const pattern = new RegExp(`${escapeRegExp(value)}(?![A-Za-z0-9_])`, "gu");
-    for (const match of text.matchAll(pattern)) {
+    let match: RegExpExecArray | null = pattern.exec(text);
+    while (match !== null) {
       const start = match.index;
-      if (start === undefined) continue;
-      if (start > 0 && ASCII_WORD_CHAR.test(text[start - 1]!)) continue;
-      spans.push([start, start + match[0].length]);
+      if (start > 0 && ASCII_WORD_CHAR.test(text[start - 1]!)) {
+        pattern.lastIndex = start + 1;
+      } else {
+        spans.push([start, start + match[0].length]);
+      }
+      match = pattern.exec(text);
     }
   }
   return spans;
@@ -125,14 +141,20 @@ export function stripUrlQueryAndHash(text: string): string {
     .replaceAll(REDACTED_URL_QUERY_OR_HASH, "$1");
 }
 
-/** Replaces quoted paths and unquoted paths to end-of-line without RegExp lookbehind. */
-export function redactPaths(text: string): string {
-  const withQuoted = text.replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}${quoted[0]}`);
+/**
+ * Replaces quoted paths and unquoted paths to end-of-line without RegExp lookbehind.
+ * When `includeRedactedPrefix` is false, `[redacted]/...` is not treated as a path start (so a redacted
+ * amount like `[redacted]/ชิ้น` does not wipe the rest of the line).
+ */
+export function redactPaths(text: string, includeRedactedPrefix = true): string {
+  const quoted = includeRedactedPrefix ? QUOTED_PATH_WITH_REDACTED : QUOTED_PATH_WITHOUT_REDACTED;
+  const triggers = includeRedactedPrefix ? PATH_TRIGGERS_ALL : PATH_TRIGGERS_BASE;
+  const withQuoted = text.replaceAll(quoted, (m) => `${m[0]}${REDACTED}${m[0]}`);
   const lines = withQuoted.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     let earliest = -1;
-    for (const { re, forbidBefore } of PATH_TRIGGERS) {
+    for (const { re, forbidBefore } of triggers) {
       re.lastIndex = 0;
       let match: RegExpExecArray | null = re.exec(line);
       while (match !== null) {
@@ -227,7 +249,7 @@ const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
 const MODEL_ID = /^[A-Za-z0-9_$][A-Za-z0-9_.:/+@-]{0,127}$/u;
 
 /**
- * A custom model name for telemetry or reports, or undefined when it cannot be sent. Routed IDs such as
+ * A custom model name for Full telemetry, or undefined when it cannot be sent. Routed IDs such as
  * `openrouter/qwen/qwen3-coder` pass. A local path keeps only its file name. URLs and names
  * with spaces, unusual characters or a secret-shaped part are dropped whole.
  */
@@ -256,7 +278,7 @@ const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
 
 /**
- * The app frames of an error's stack as `file:line`, never its message. A message can hold
+ * The T3 Code frames of an error's stack as `file:line`, never its message. A message can hold
  * lines shaped like frames, such as a stack a tool printed, so it is cut out by its own text
  * first. Only the frame lines at the end of what is left are read.
  */
