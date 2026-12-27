@@ -25,6 +25,7 @@
 // computer's page storage and put back when Buddy is made (`PickKeeping`), checked as `set` checks them: an approval level
 // only from `BUDDY_MODES`, a model or an effort only while the agent lists it. Practice makes its threads afresh at every
 // start, so only Buddy's main chat is such a conversation; a thread's choices last as long as the thread does.
+import type { HistoryModel } from "@manut/agent-events";
 import type { AgentBox, AskTool, ClarifyAnswers, ClarifyQuestion, TurnUsage } from "../../lib/protocol";
 import { isObj } from "../../lib/guards";
 import { readUsage } from "../../state/usage";
@@ -229,6 +230,9 @@ export interface BuddyMind {
   saveFile(name: string, data: Uint8Array): Promise<string>;
   /** Returns MCP server names reported by the local agent (excluding internal computer-use server), if known. */
   knownMcpServers?(): string[];
+  /** Describes whether the active road for `key` calls a real AI (and which model metadata to record in `HistoryEntryV1`).
+   *  Sample replies and unavailable roads return `{ real: false }` so nothing is written to `~/.manut/chats`. */
+  describeRoad?(key: string): Promise<{ real: boolean; model?: HistoryModel }>;
 }
 
 /** The MCP servers a Bypass card names: `names`, and whether the agent connected more than the card lists. */
@@ -448,6 +452,20 @@ export class AgentBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return { ...this.current };
+  }
+
+  async describeRoad(key: string): Promise<{ real: boolean; model?: HistoryModel }> {
+    await this.ready();
+    if (!this.current.provider) return { real: false };
+    const b = this.box(key);
+    return {
+      real: true,
+      model: {
+        road: "coding_agent",
+        maker: this.current.provider,
+        name: b.running || b.model || this.current.model || this.current.provider,
+      },
+    };
   }
 
   onWho(fn: () => void): () => void {

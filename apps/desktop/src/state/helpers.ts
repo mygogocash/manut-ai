@@ -108,7 +108,9 @@ export function newTurn(chat: Chat, bot: string, now: number, status = "", rowId
   const id = rowId && !chat.items.some((i) => i.id === rowId || i.id === `${rowId}-a`) ? rowId : `${bot}-t${seq}`;
   const turn: Turn = { id, startedAt: now, status, steps: [], skills: [], streaming: "" };
   const item: ActivityItem = { kind: "activity", id: turn.id, ts: now / 1000, turn };
-  return [{ ...withItems(chat, [...chat.items, item]), turn, turnSeq: seq }, turn];
+  // Once a new turn starts (for example after the person clicks Try again), clear any stale cutShort marker from earlier rows.
+  const cleaned = chat.items.map((i) => ((i.kind === "user" || i.kind === "assistant") && i.cutShort ? { ...i, cutShort: undefined } : i));
+  return [{ ...withItems(chat, [...cleaned, item]), turn, turnSeq: seq }, turn];
 }
 
 export function patchTurn(chat: Chat, fn: (t: Turn) => Turn): Chat {
@@ -423,6 +425,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.job && m.role === "assistant" ? { job: { id: m.job.id, draft: m.job.draft, ...(m.job.who ? { who: m.job.who } : {}) } } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
+    ...(m.cut_short ? { cutShort: true as const } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
   // steer at the time of the bot's first words after it); in a turn still running, its last row did too. A line that says who
@@ -473,10 +476,11 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   });
   // what the read says of older messages replaces what the chat knew: a chat read again shows its newest page, so the older rows a
   // press of Show older added are not kept (above), and the cursor is the page's own
-  const { older: _older, ...held } = withItems(chat, mergeByTs(server, keep));
+  const { older: _older, unreadable: _unreadable, ...held } = withItems(chat, mergeByTs(server, keep));
   let next: Chat = {
     ...held,
     ...(res.older !== undefined ? { older: res.older } : {}),
+    ...(res.unreadable ? { unreadable: true as const } : {}),
     model: res.model,
     provider: res.provider,
     reasoning: res.reasoning,

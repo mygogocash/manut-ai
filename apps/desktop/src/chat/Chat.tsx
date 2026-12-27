@@ -24,6 +24,8 @@ import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { RouteStatusBar } from "./RouteStatusBar";
+import { LocalChatBanners } from "./LocalChatBanners";
+import { MAIN_BUDDY_CHAT_ID } from "../runtime/localChatLog";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
 
@@ -89,6 +91,11 @@ export function Chat() {
             </Banner>
           </div>
         )}
+        <LocalChatBanners
+          botName={bot.name}
+          chatId={MAIN_BUDDY_CHAT_ID}
+          onNewChat={bot.host || bot.status === "offline" ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         {/* a replay of words already in this chat (Regenerate, Try again) is not the next message the box's "Reply there" chip was set for:
             it goes without the chip, which stays for that message */}
         <Timeline

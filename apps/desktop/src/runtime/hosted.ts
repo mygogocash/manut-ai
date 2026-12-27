@@ -18,6 +18,7 @@
 //   delta and then the whole message (304b).
 // - A streamed message carries an id of its own (`requestId`), made once when it is sent, so the API refuses a second
 //   delivery of it (`already_sent`) rather than spend the allowance twice.
+import type { HistoryModel } from "@manut/agent-events";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
@@ -232,6 +233,9 @@ export class HostedBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return { model: t("bai.hosted"), provider: "manut" };
+  }
+  async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
+    return { real: true, model: { road: "manut", maker: "manut", name: this.who().model } };
   }
   onWho(_fn: () => void): () => void {
     // Who answers on this road never changes.

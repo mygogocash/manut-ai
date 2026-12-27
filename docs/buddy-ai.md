@@ -118,6 +118,26 @@ or choose a compatible agent before sending.
   summary, the allowance's answers whole and streamed, routines read from the owner's words, and spend from before features
   were counted. A month with no call says nothing was spent; a breakdown it cannot read (missing, or naming a feature this
   app does not know) says it could not tell, never zero.
+
+## Chats kept on this computer (item 400)
+
+Chats with Manut outside a signed-in workspace that a real AI answered (own key, hosted allowance, or coding agent) are
+kept on this computer in `~/.manut/chats/<chat id>.jsonl` (`apps/desktop/src-tauri/src/chat_log.rs`), using the shared
+`HistoryEntryV1` contract (`packages/agent-events/src/history.ts`). Sample workspace scripted turns are never written to
+disk.
+
+- **Sealed and masked.** Each line runs through `mask_secrets` before sealing with AES-256-GCM (`ring::aead`), a fresh
+  random 96-bit nonce, and AAD binding version `1`, the chat id, and the entry's sequence number. Files are mode `0600`
+  inside a mode `0700` folder, append-only, with a 32 MiB hard cap per chat (full is refused and offers a new chat;
+  nothing is trimmed).
+- **Keychain key stays in Rust.** The 256-bit key is stored in the macOS login keychain (`xyz.manut.desktop.api`,
+  account `chat-log-key`) and never reaches the page. On platforms without keychain support yet (Windows, Linux),
+  nothing is written to disk and the chat displays a notice that it goes when the app closes.
+- **When written and cut-short recovery.** The owner's message is written before the model is called; the answer is
+  written once when the turn ends. After a restart, a message with no answer shows "This answer was cut short." and a
+  manual "Try again" control (nothing is resent automatically).
+- **Deletion.** Removing a chat deletes its `.jsonl` file. Settings › General › "Delete all chats on this computer"
+  removes every saved chat file and the keychain key.
 - **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
   Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
   own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept

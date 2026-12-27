@@ -15,6 +15,7 @@
 //
 // On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
 // here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+import type { HistoryModel } from "@manut/agent-events";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
@@ -179,6 +180,9 @@ export class KeyBuddy implements BuddyMind {
   who(): BuddyWho {
     return { model: t("bai.who", { provider: PROVIDER_NAME[this.provider] }), provider: this.provider };
   }
+  async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
+    return { real: true, model: { road: "own_key", maker: this.provider, name: PROVIDER_MODEL[this.provider] } };
+  }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);
     return () => this.whoListeners.delete(fn);
@@ -300,6 +304,9 @@ export class SampleBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return { model: t("bai.sampleWho"), provider: "sample" };
+  }
+  async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
+    return { real: false };
   }
   onWho(_fn: () => void): () => void {
     return noop;
@@ -491,6 +498,15 @@ export class ChoosingBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return this.road.who();
+  }
+  async describeRoad(key: string): Promise<{ real: boolean; model?: HistoryModel }> {
+    const road = await this.pick();
+    if (typeof road === "string" || road === null) return { real: false };
+    if (road.describeRoad) return road.describeRoad(key);
+    const w = road.who();
+    return w.provider && w.provider !== "sample"
+      ? { real: true, model: { road: "this_computer", maker: w.provider, name: w.model || w.provider } }
+      : { real: false };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);

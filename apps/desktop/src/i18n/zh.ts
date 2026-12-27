@@ -82,6 +82,7 @@ import { kit } from "./zh/kit";
 import { lane } from "./zh/lane";
 import { lang } from "./zh/lang";
 import { later } from "./zh/later";
+import { lchat } from "./zh/lchat";
 import { linkcode } from "./zh/linkcode";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
@@ -297,6 +298,7 @@ export const zh: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...lchat,
   ...linkcode,
   ...list,
   ...live,

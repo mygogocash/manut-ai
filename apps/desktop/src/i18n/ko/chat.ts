@@ -82,4 +82,11 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.suggest.stale": "이 제안은 더 이상 유효하지 않습니다.",
   "chat.suggest.unconfirmed": "일이 시작되었는지 확인하지 못했습니다. 다시 시도하기 전에 팀을 확인해 주세요.",
   "chat.suggest.dismissFailed": "지금은 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  "chat.cutShort": "이 답변이 중간에 끊겼습니다.",
+  "chat.notKeptHere": "이 컴퓨터에는 아직 채팅을 저장할 수 없습니다. 앱을 닫으면 이 채팅은 사라집니다.",
+  "chat.localFull": "이 채팅이 32 MB 한도에 도달했습니다. 대화를 계속하려면 새 채팅을 시작하세요.",
+  "chat.localChatsFull": "이 컴퓨터에 저장된 채팅이 이미 500개입니다. 새 채팅을 시작하기 전에 하나를 삭제하세요.",
+  "chat.newChat": "새 채팅",
+  "chat.localUnreadable": "이 채팅을 읽을 수 없습니다. 파일이 변경되었거나 키가 없을 수 있습니다.",
+  "chat.localWriteFailed": "이 메시지를 이 컴퓨터에 저장할 수 없었습니다. 다시 시도하세요.",
 };

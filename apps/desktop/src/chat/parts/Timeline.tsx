@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Banner } from "@manut/ui-kit";
+import { Icon } from "../../ui/icons";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type ApprovalItem, type TimelineItem } from "../../state/store";
@@ -524,6 +526,13 @@ export function Timeline({
           {t("tl.unreachable", { bot: bot.display_name, error: chat.openError })}
         </div>
       )}
+      {chat?.unreadable && (
+        <div className="chat-banner">
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="chat-unreadable">
+            {t("chat.localUnreadable")}
+          </Banner>
+        </div>
+      )}
       {connectionNotice && bot.status === "offline" && (
         <div className="day note rs-note" data-testid="chat-offline">
           <span>{t("tl.offline", { bot: bot.display_name })}</span> <RestartAction bot={bot} start testId="chat-start" />
@@ -538,7 +547,7 @@ export function Timeline({
           {t("tl.noModel", { bot: bot.display_name })}
         </div>
       )}
-      {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <Greeting bot={bot} />)}
+      {chat?.loaded && !chat.openError && !chat.unreadable && items.length === 0 && (emptyHint ?? <Greeting bot={bot} />)}
       {items.map((it, i) => {
         // how the turn that ended on this row ended, when it was stopped or failed: its line goes after the row, and stays when the
         // row itself is not drawn
@@ -548,6 +557,31 @@ export function Timeline({
             <TurnEndLine end={end} member={member} onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined} />
           </div>
         );
+        // A persisted chat reopened with an unanswered message or a cut answer shows "This answer was cut short" and manual Try again (item 400).
+        const cutRetryText =
+          !end && !chat?.turn && (it.kind === "user" || it.kind === "assistant") && it.cutShort && !(it.kind === "assistant" && it.partial)
+            ? it.kind === "user"
+              ? it.text
+              : [...items.slice(0, i)].reverse().find((x): x is MessageItem => x.kind === "user" && !!x.text.trim())?.text
+            : undefined;
+        const cutLine =
+          !end && !chat?.turn && (it.kind === "user" || it.kind === "assistant") && it.cutShort && !(it.kind === "assistant" && it.partial) ? (
+            <div className="row row-turnend" data-kind="turnend" data-row={`${it.id}-cut`}>
+              <div className="turn-failed" data-testid="answer-cut-short" role="status">
+                <span>{t("chat.cutShort")}</span>
+                {cutRetryText?.trim() && onRegenerate && (
+                  <button
+                    type="button"
+                    className="turn-retry"
+                    onClick={() => onRegenerate(cutRetryText)}
+                    data-testid="cut-short-retry"
+                  >
+                    {t("ans.tryAgain")}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : null;
         // a replaced answer and the message sent again for it are not drawn: the answer that replaced it carries both (answerVersions.ts)
         if (versions.hidden.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         // subsequent replies in a grouped reply card are drawn inside the first reply's card (item 383d)
@@ -577,6 +611,7 @@ export function Timeline({
               </ErrorBoundary>
             </div>
             {endLine}
+            {cutLine}
           </Fragment>
         );
       })}

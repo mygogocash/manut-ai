@@ -81,4 +81,12 @@ export const chat = {
   "chat.suggest.stale": "This suggestion is no longer current.",
   "chat.suggest.unconfirmed": "Manut couldn't confirm whether the job started. Check the team before trying again.",
   "chat.suggest.dismissFailed": "Couldn't save that right now. Try again in a moment.",
+  // Chats kept on this computer (item 400)
+  "chat.cutShort": "This answer was cut short.",
+  "chat.notKeptHere": "Chats are not kept on this computer yet. This chat goes when the app closes.",
+  "chat.localFull": "This chat reached its 32 MB limit. Start a new chat to keep talking.",
+  "chat.localChatsFull": "This computer already holds 500 saved chats. Delete one before starting another.",
+  "chat.newChat": "New chat",
+  "chat.localUnreadable": "This chat could not be read. Its file may have been changed or its key is missing.",
+  "chat.localWriteFailed": "Could not save this message on this computer. Try again.",
 };

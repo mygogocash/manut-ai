@@ -33,6 +33,7 @@ import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { LocalChatBanners } from "../chat/LocalChatBanners";
 import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
 import { rowExtra } from "../sidebar/ChatList";
 import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
@@ -128,6 +129,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
             </Banner>
           </div>
         )}
+        <LocalChatBanners
+          botName={bot.name}
+          chatId={thread}
+          onNewChat={bot.host || bot.status === "offline" ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         <Timeline
           bot={as}
           face={<Avatar bot={bot.name} size={ANSWER_FACE} />}

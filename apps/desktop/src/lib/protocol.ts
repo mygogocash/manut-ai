@@ -139,6 +139,9 @@ export interface Msg {
   /** assistant rows that are no answer (item 383c3a): the message before this one was given to a member of the team as a job. The row
    *  has no words of its own and `job` says which job it is; the chat draws it as one quiet line that shows the member at work. */
   given?: MsgGiven;
+  /** item 400: a user message with no answer after a restart, or an answer cut short before finishing. Shows "This answer was cut short"
+   *  and a manual "Try again" control without resending automatically. */
+  cut_short?: true;
 }
 
 /** What a request was given out as: the kind of work and the member who has it, by the codes the API knows them by. */
@@ -430,6 +433,8 @@ export interface ChatOpenResult {
   /** A thread's `thread.open` says here that there are older messages than `messages`, as the cursor `thread.older` reads from (item
    *  102l-6, threads/types.ts). A main chat's result has none. */
   older?: string;
+  /** item 400: true when a local sealed chat file could not be read (tampered, renamed, missing key, or newer version). */
+  unreadable?: true;
 }
 
 /** A Hermes chat the bridge created in a picked folder (SESSIONS > oh-my-hermes). */

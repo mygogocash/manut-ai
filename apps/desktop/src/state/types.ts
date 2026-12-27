@@ -159,6 +159,8 @@ export type MessageItem = {
    *  answer's row offers Try again in Regenerate's place. A finished answer has none. Kept for this run only: a history read back from
    *  the runtime holds what the runtime kept. */
   partial?: "stopped" | "failed";
+  /** item 400: a message with no answer after a restart, or an answer cut short before finishing. */
+  cutShort?: true;
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
   /** user rows only, with `error`: its answer was lost or could not be read, so nobody knows whether it was taken (item 383c3b). `error` says
@@ -475,6 +477,8 @@ export interface Chat {
   older?: string;
   /** Set when chat.open failed (bot offline, gateway refused); the timeline shows it instead of loading forever. */
   openError?: string | null;
+  /** item 400: set when a local sealed chat file could not be read (tampered, renamed, missing key, or newer version). */
+  unreadable?: true;
   /** A status that came while no turn ran (Hermes says "Resuming interrupted turn…" just before the turn starts):
    *  never shown on its own; a turn that starts within EARLY_STATUS_MS opens with it. */
   early?: { text: string; at: number } | null;
