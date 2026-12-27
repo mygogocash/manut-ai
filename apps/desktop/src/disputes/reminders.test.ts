@@ -823,6 +823,11 @@ describe("dispute reminders, role sync, and sign-out suspension", () => {
       save: (w, r, i) => backing.save(w, r, i),
       markReminded: (w, r, id, d, b) => backing.markReminded(w, r, id, d, b),
       delete: (w, r, id) => backing.delete(w, r, id),
+      pickEvidence: (w, r, id, s) => backing.pickEvidence(w, r, id, s),
+      removeEvidence: (w, r, id, fid) => backing.removeEvidence(w, r, id, fid),
+      deleteEvidenceFiles: (w, r, id) => backing.deleteEvidenceFiles(w, r, id),
+      dismissRetention: (w, r, id) => backing.dismissRetention(w, r, id),
+      openCaseFolder: (w, r, id) => backing.openCaseFolder(w, r, id),
     };
 
     const ownerShops = {

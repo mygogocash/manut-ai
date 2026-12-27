@@ -168,6 +168,7 @@ export const THAI_SLOT_LABEL: Readonly<Record<EvidenceSlot, string>> = {
 
 /** Facts whose Thai sentence mentions attaching a file, used to show a gentle non-blocking warning when 0 files are attached. */
 export const ATTACHMENT_MENTION_FACTS: ReadonlySet<FactId> = new Set<FactId>([
+  "returned_item_shows_use_or_damage",
   "purchase_docs_attached",
   "tracking_status_captured",
 ]);

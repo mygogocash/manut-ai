@@ -16,6 +16,8 @@ import {
   resetDisputeRoleSyncCache,
   resetDisputeSessionForTest,
   setDisputesHostForTest,
+  syncDisputeRoles,
+  type DisputesHost,
   type MockPickedFile,
 } from "./host";
 import type { DisputeCase } from "./types";
@@ -512,5 +514,219 @@ describe("EvidencePanel UI, privacy canary, and 90-day retention", () => {
       await Promise.resolve();
     });
     expect(el.querySelector('[data-testid="dispute-evidence-panel"]')).toBeTruthy();
+  });
+
+  it("blocks a waiting S5 action when a slow owner sync is superseded by a failing downgrade sync or unmount, and preserves both facts on two rapid checkbox ticks", async () => {
+    const backing = new MockDisputesHost({});
+    await backing.syncRoles([{ workspace: "ws-race", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    let current = await backing.save("ws-race", "owner", {
+      marketplace: "shopee",
+      step: "shopee_return_decision",
+      orderNumber: "SHP-RAPID-1",
+      reason: "wrong_item",
+      requestAt: "2026-12-26T09:00",
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: "2026-12-26T10:00",
+      staffAskedAt: null,
+      manualDeadline: null,
+      outcome: "open",
+      amountSatang: 50_000,
+      notes: "",
+    });
+
+    // Part A (P2-1): slow owner sync #1 superseded by failing downgrade sync #2 blocks waiting S5 action.
+    const slowSyncStarted = deferred();
+    const slowSyncRelease = deferred();
+    let syncAttempt = 0;
+    const racyHost: DisputesHost = {
+      kind: "mock",
+      async syncRoles(entries, clear, seq) {
+        syncAttempt += 1;
+        if (syncAttempt === 1) {
+          slowSyncStarted.resolve();
+          await slowSyncRelease.promise;
+          return backing.syncRoles(entries, clear, seq);
+        }
+        if (syncAttempt === 2) throw new Error("io_failed");
+        return backing.syncRoles(entries, clear, seq);
+      },
+      list: (w, r) => backing.list(w, r),
+      get: (w, r, id) => backing.get(w, r, id),
+      save: (w, r, i) => backing.save(w, r, i),
+      markReminded: (w, r, id, d, b) => backing.markReminded(w, r, id, d, b),
+      delete: (w, r, id) => backing.delete(w, r, id),
+      pickEvidence: (w, r, id, s) => backing.pickEvidence(w, r, id, s),
+      removeEvidence: (w, r, id, fid) => backing.removeEvidence(w, r, id, fid),
+      deleteEvidenceFiles: (w, r, id) => backing.deleteEvidenceFiles(w, r, id),
+      dismissRetention: (w, r, id) => backing.dismissRetention(w, r, id),
+      openCaseFolder: (w, r, id) => backing.openCaseFolder(w, r, id),
+    };
+
+    const ownerShops = {
+      list: [{ id: "ws-race", name: "Race", owner: "Fon", role: "owner" as const }],
+      current: "ws-race",
+      loaded: true,
+    };
+    const helperShops = {
+      list: [{ id: "ws-race", name: "Race", owner: "Fon", role: "helper" as const }],
+      current: "ws-race",
+      loaded: true,
+    };
+    let liveOwner = true;
+    backing.control.calls.length = 0;
+
+    const el = mount(
+      <EvidencePanel
+        workspace="ws-race"
+        item={current}
+        host={racyHost}
+        nowMs={Date.UTC(2026, 11, 27)}
+        syncRoles={() => syncDisputeRoles(racyHost, ownerShops, true)}
+        isOwner={() => liveOwner}
+        onCaseUpdated={(u) => {
+          current = u;
+        }}
+      />,
+    );
+
+    // Trigger Open folder -> starts slow owner sync #1.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-open-folder"]')!.click();
+    });
+    await slowSyncStarted.promise;
+
+    // Downgrade arrives while sync #1 is in flight and sync #2 fails.
+    await expect(syncDisputeRoles(racyHost, helperShops, true)).rejects.toThrow("io_failed");
+
+    // Slow owner sync #1 finishes -> action MUST NOT call openCaseFolder!
+    await act(async () => {
+      slowSyncRelease.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(backing.control.calls).toEqual([]);
+    expect(el.querySelector('[data-testid="dispute-ev-error"]')?.textContent).toContain(
+      "Could not check who may see this. Try again.",
+    );
+
+    // Also verify unmount during an in-flight sync prevents the shell call from firing.
+    liveOwner = true;
+    const unmountSync = deferred();
+    act(() => {
+      root!.render(
+        <EvidencePanel
+          workspace="ws-race"
+          item={current}
+          host={backing}
+          nowMs={Date.UTC(2026, 11, 27)}
+          syncRoles={() => unmountSync.promise}
+          isOwner={() => liveOwner}
+          onCaseUpdated={(u) => {
+            current = u;
+          }}
+        />,
+      );
+    });
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-open-folder"]')!.click();
+    });
+    act(() => {
+      root!.unmount();
+    });
+    root = null;
+    await act(async () => {
+      unmountSync.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(backing.control.calls).toEqual([]);
+
+    // Part B (P2-4): two rapid checkbox ticks with a slow first save MUST preserve BOTH facts!
+    const firstSaveStarted = deferred();
+    const firstSaveGate = deferred();
+    const secondSaveDone = deferred();
+    let saveCalls = 0;
+    const slowSaveHost: DisputesHost = {
+      kind: "mock",
+      syncRoles: (e, c, s) => backing.syncRoles(e, c, s),
+      list: (w, r) => backing.list(w, r),
+      get: (w, r, id) => backing.get(w, r, id),
+      async save(w, r, input) {
+        saveCalls += 1;
+        const callNo = saveCalls;
+        if (callNo === 1) {
+          firstSaveStarted.resolve();
+          await firstSaveGate.promise;
+        }
+        const saved = await backing.save(w, r, input);
+        if (callNo === 2) secondSaveDone.resolve();
+        return saved;
+      },
+      markReminded: (w, r, id, d, b) => backing.markReminded(w, r, id, d, b),
+      delete: (w, r, id) => backing.delete(w, r, id),
+      pickEvidence: (w, r, id, s) => backing.pickEvidence(w, r, id, s),
+      removeEvidence: (w, r, id, fid) => backing.removeEvidence(w, r, id, fid),
+      deleteEvidenceFiles: (w, r, id) => backing.deleteEvidenceFiles(w, r, id),
+      dismissRetention: (w, r, id) => backing.dismissRetention(w, r, id),
+      openCaseFolder: (w, r, id) => backing.openCaseFolder(w, r, id),
+    };
+
+    const rerender = (u: DisputeCase) => {
+      current = u;
+      act(() => {
+        root!.render(
+          <EvidencePanel
+            workspace="ws-race"
+            item={current}
+            host={slowSaveHost}
+            nowMs={Date.UTC(2026, 11, 27)}
+            syncRoles={() => Promise.resolve()}
+            onCaseUpdated={rerender}
+          />,
+        );
+      });
+    };
+    const el2 = mount(
+      <EvidencePanel
+        workspace="ws-race"
+        item={current}
+        host={slowSaveHost}
+        nowMs={Date.UTC(2026, 11, 27)}
+        syncRoles={() => Promise.resolve()}
+        onCaseUpdated={rerender}
+      />,
+    );
+
+    // Tick fact 1 (wait until save #1 is in flight), then immediately tick fact 2 while save #1 is still held.
+    await act(async () => {
+      el2.querySelector<HTMLInputElement>('[data-testid="dispute-fact-packed_correct_item_before_ship"]')!.click();
+      await firstSaveStarted.promise;
+    });
+    act(() => {
+      el2.querySelector<HTMLInputElement>('[data-testid="dispute-fact-returned_item_differs_from_sent"]')!.click();
+    });
+    // Release save #1 -> serialized follow-up save #2 runs immediately and writes BOTH facts in order!
+    await act(async () => {
+      firstSaveGate.resolve();
+      await secondSaveDone.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const stored = await backing.get("ws-race", "owner", current.id);
+    expect(stored?.tickedFacts).toEqual([
+      "packed_correct_item_before_ship",
+      "returned_item_differs_from_sent",
+    ]);
+    expect(current.tickedFacts).toEqual([
+      "packed_correct_item_before_ship",
+      "returned_item_differs_from_sent",
+    ]);
+    const finalText = el2.querySelector('[data-testid="dispute-statement-text"]')?.textContent ?? "";
+    expect(finalText).toContain("ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องตรงตามรายการคำสั่งซื้อ");
+    expect(finalText).toContain("สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป");
   });
 });

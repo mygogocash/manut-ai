@@ -11,7 +11,7 @@ import {
   sanitizeOrderSlug,
 } from "./evidence";
 import { MockDisputesHost, nextDisputeRoleSyncSeq, sha256Hex } from "./host";
-import { buildThaiStatement, REASON_FACTS } from "./statement";
+import { ATTACHMENT_MENTION_FACTS, buildThaiStatement, REASON_FACTS } from "./statement";
 import { DISPUTE_REASONS, type DisputeReason } from "./types";
 
 const enc = new TextEncoder();
@@ -338,6 +338,11 @@ describe("S5 evidence pack and Thai statement across all six reasons", () => {
     });
     expect(clipOnly.text).not.toContain("แบบต่อเนื่อง");
     expect(clipOnly.text).not.toContain("ความเสียหาย");
+
+    // Every fact sentence that references attached files/photos appears in the no-attachment warning set.
+    expect(ATTACHMENT_MENTION_FACTS.has("returned_item_shows_use_or_damage")).toBe(true);
+    expect(ATTACHMENT_MENTION_FACTS.has("purchase_docs_attached")).toBe(true);
+    expect(ATTACHMENT_MENTION_FACTS.has("tracking_status_captured")).toBe(true);
 
     // Formatting helpers.
     expect(formatFileSize(512)).toBe("512 B");

@@ -292,8 +292,11 @@ struct RoleGateState {
 ///   `io_lock()` -> `WorkspaceRoleGate::state`.
 /// No code path ever acquires `io_lock()` while holding `WorkspaceRoleGate::state`.
 /// `sync` applies and releases `state` first, then acquires and releases `io_lock()` as a drain barrier (holding no
-/// other lock) so that once a revoke returns, no earlier call can still read or write files and every queued call
-/// waiting on `io_lock()` observes the revocation when it re-checks `check_owner` under `io_lock()`.
+/// other lock) so that once a revoke returns, no earlier locked call can still read or write files and every queued
+/// call waiting on `io_lock()` observes the revocation when it re-checks `check_owner` under `io_lock()`.
+/// Streaming evidence copies (`dispute_evidence::pick_evidence_with`) run outside `io_lock()` to avoid blocking other
+/// commands, and re-check `check_owner` on every 64 KiB chunk (as well as under `io_lock()` before rename), aborting
+/// and removing the temp file on revocation.
 #[derive(Default)]
 pub struct WorkspaceRoleGate {
     state: Mutex<RoleGateState>,

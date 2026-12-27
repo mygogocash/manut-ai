@@ -51,6 +51,8 @@ export interface EvidencePanelProps {
   onCaseUpdated: (updated: DisputeCase) => void;
   /** Synchronizes workspace roles before any S5 shell call; failures block the action and surface a retry message. */
   syncRoles?: () => Promise<void>;
+  /** Live ownership check evaluated after awaits so a role downgrade stops waiting actions immediately. */
+  isOwner?: () => boolean;
   /** Extension slot for optional own-key wording polish (Commit 2 of S5). */
   renderPolishSlot?: (args: PolishSlotArgs) => ReactNode;
 }
@@ -180,6 +182,7 @@ export function EvidencePanel({
   nowMs,
   onCaseUpdated,
   syncRoles,
+  isOwner,
   renderPolishSlot,
 }: EvidencePanelProps) {
   const sessionPhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
@@ -189,25 +192,53 @@ export function EvidencePanel({
   const [confirmRetention, setConfirmRetention] = useState(false);
   const [polishedText, setPolishedText] = useState<string | null>(null);
   const [numDraft, setNumDraft] = useState<Record<FactNumericField, string>>(() => valuesToDraft(item.factValues));
+  const [localTicked, setLocalTicked] = useState<FactId[]>(() => [...(item.tickedFacts ?? [])]);
 
   const genRef = useRef(0);
   const factSaveGenRef = useRef(0);
+  const factSaveRunningRef = useRef(false);
+  const factSaveDirtyRef = useRef(false);
+  const pendingFactSavesRef = useRef(0);
+  const latestFactsRef = useRef<{ tickedFacts: FactId[]; factValues: FactValues }>({
+    tickedFacts: [...(item.tickedFacts ?? [])],
+    factValues: { ...item.factValues },
+  });
+  const persistedItemRef = useRef(item);
+  persistedItemRef.current = item;
+  const isOwnerRef = useRef(isOwner);
+  isOwnerRef.current = isOwner;
   const retentionAskBtnRef = useRef<HTMLButtonElement>(null);
   const wasConfirmingRet = useRef(false);
 
+  const liveAllowed = useCallback(
+    () => !isDisputeSessionShut() && (isOwnerRef.current ? isOwnerRef.current() : true),
+    [],
+  );
+
   const ensureSynced = useCallback((): Promise<void> => {
-    if (isDisputeSessionShut()) return Promise.reject(new Error("signed_out"));
+    if (!liveAllowed()) return Promise.reject(new Error("owner_only"));
     if (syncRoles) return syncRoles();
     const state = getStore().getState();
     const connected = runtimeKind(startedRuntime()) === "http";
     return syncDisputeRoles(host, state.shops, connected);
-  }, [syncRoles, host]);
+  }, [syncRoles, host, liveAllowed]);
+
+  // Invalidate any in-flight async work immediately if the panel unmounts (e.g. role downgrade to owner_only).
+  useEffect(() => {
+    return () => {
+      genRef.current += 1;
+      factSaveGenRef.current += 1;
+    };
+  }, []);
 
   // Shut down immediately on sign-out or session suspension even if mounted standalone without DisputesSection.
   useEffect(() => {
     const clearAll = () => {
       genRef.current += 1;
       factSaveGenRef.current += 1;
+      factSaveRunningRef.current = false;
+      factSaveDirtyRef.current = false;
+      pendingFactSavesRef.current = 0;
       setBusy(false);
       setError(null);
       setNotice(null);
@@ -227,20 +258,42 @@ export function EvidencePanel({
   useEffect(() => {
     genRef.current += 1;
     factSaveGenRef.current += 1;
+    factSaveRunningRef.current = false;
+    factSaveDirtyRef.current = false;
+    pendingFactSavesRef.current = 0;
+    const initTicked = [...(item.tickedFacts ?? [])];
+    const initValues: FactValues = { ...item.factValues };
+    latestFactsRef.current = { tickedFacts: initTicked, factValues: initValues };
+    setLocalTicked(initTicked);
     setBusy(false);
     setError(null);
     setNotice(null);
     setConfirmRetention(false);
     setPolishedText(null);
     setNumDraft(valuesToDraft(item.factValues));
-    // Re-initialize numeric drafts only on workspace or case switch; value-level sync runs separately below.
+    // Re-initialize local drafts only on workspace or case switch; value-level sync runs separately below.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace, item.id]);
+
+  // Sync ticked facts from persisted props only when no rapid local fact save is in flight.
+  const persistedTickedKey = JSON.stringify(item.tickedFacts ?? []);
+  useEffect(() => {
+    if (pendingFactSavesRef.current === 0) {
+      const synced = [...(item.tickedFacts ?? [])];
+      latestFactsRef.current = { ...latestFactsRef.current, tickedFacts: synced };
+      setLocalTicked(synced);
+    }
+    // Intentionally keyed by serialized ticked facts so rapid consecutive ticks are preserved until settled.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistedTickedKey]);
 
   // Sync numeric drafts only when the persisted values themselves actually change (not on a background list reload
   // with identical values), so a reminder refresh never wipes a half-typed number.
   const persistedValuesKey = JSON.stringify(valuesToDraft(item.factValues));
   useEffect(() => {
+    if (pendingFactSavesRef.current === 0) {
+      latestFactsRef.current = { ...latestFactsRef.current, factValues: { ...item.factValues } };
+    }
     setNumDraft(valuesToDraft(item.factValues));
     // Intentionally keyed by serialized values so identical object refreshes keep half-typed input intact.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -256,10 +309,10 @@ export function EvidencePanel({
 
   const progress = useMemo(() => checklistProgress(item.reason, item.evidence), [item.reason, item.evidence]);
   const facts = REASON_FACTS[item.reason];
-  const tickedSet = useMemo(() => new Set<FactId>(item.tickedFacts ?? []), [item.tickedFacts]);
+  const tickedSet = useMemo(() => new Set<FactId>(localTicked), [localTicked]);
   const showRetention = needsRetentionPrompt(item, nowMs);
 
-  // Build live Thai statement from persisted ticked facts + live valid numbers + attached evidence.
+  // Build live Thai statement from local ticked facts + live valid numbers + attached evidence.
   const liveFactValues = useMemo<FactValues>(() => {
     const out: FactValues = { ...item.factValues };
     for (const field of ["sentWeightGrams", "receivedWeightGrams", "expectedQty", "receivedQty"] as const) {
@@ -274,11 +327,11 @@ export function EvidencePanel({
     () =>
       buildThaiStatement({
         reason: item.reason,
-        tickedFacts: item.tickedFacts,
+        tickedFacts: localTicked,
         factValues: liveFactValues,
         evidence: item.evidence,
       }),
-    [item.reason, item.tickedFacts, liveFactValues, item.evidence],
+    [item.reason, localTicked, liveFactValues, item.evidence],
   );
 
   // Clear any accepted polished text if the underlying deterministic statement changes (e.g. facts or files edited).
@@ -293,10 +346,10 @@ export function EvidencePanel({
   const activeStatement = polishedText ?? built.text;
 
   const handlePick = async (slot: EvidenceSlot) => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -324,10 +377,10 @@ export function EvidencePanel({
   };
 
   const handleRemoveFile = async (fileId: string) => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -352,89 +405,134 @@ export function EvidencePanel({
     }
   };
 
-  const persistFacts = async (nextTicked: FactId[], nextValues: FactValues) => {
-    if (isDisputeSessionShut()) return;
+  const flushFactSaves = async () => {
+    if (!liveAllowed()) return;
+    if (factSaveRunningRef.current) {
+      factSaveDirtyRef.current = true;
+      return;
+    }
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const saveGen = ++factSaveGenRef.current;
-    const stale = () =>
-      gen !== genRef.current || saveGen !== factSaveGenRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    factSaveRunningRef.current = true;
+    pendingFactSavesRef.current += 1;
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
+    const rollback = () => {
+      const persisted = persistedItemRef.current;
+      const prevTicked = [...(persisted.tickedFacts ?? [])];
+      const prevValues: FactValues = { ...persisted.factValues };
+      latestFactsRef.current = { tickedFacts: prevTicked, factValues: prevValues };
+      setLocalTicked(prevTicked);
+    };
     setError(null);
     setNotice(null);
     try {
-      try {
-        await ensureSynced();
-      } catch {
-        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
-        return;
-      }
-      if (stale()) return;
-      const updated = await host.save(workspace, "owner", {
-        id: item.id,
-        marketplace: item.marketplace,
-        step: item.step,
-        orderNumber: item.orderNumber,
-        reason: item.reason,
-        requestAt: item.requestAt,
-        noticeAt: item.noticeAt,
-        refundAt: item.refundAt,
-        returnSentAt: item.returnSentAt,
-        returnArrivedAt: item.returnArrivedAt,
-        staffAskedAt: item.staffAskedAt,
-        manualDeadline: item.manualDeadline,
-        outcome: item.outcome,
-        outcomeAt: item.outcomeAt,
-        amountSatang: item.amountSatang,
-        notes: item.notes,
-        tickedFacts: nextTicked,
-        factValues: nextValues,
-      });
-      if (stale()) return;
-      onCaseUpdated(updated);
+      do {
+        factSaveDirtyRef.current = false;
+        const saveGen = ++factSaveGenRef.current;
+        const snapshot = {
+          tickedFacts: [...latestFactsRef.current.tickedFacts],
+          factValues: { ...latestFactsRef.current.factValues },
+        };
+        try {
+          await ensureSynced();
+        } catch {
+          if (!stale()) {
+            rollback();
+            setError(t("dispute.err.roleSyncFailed"));
+          }
+          return;
+        }
+        if (stale()) return;
+        const liveItem = persistedItemRef.current;
+        const updated = await host.save(workspace, "owner", {
+          id: liveItem.id,
+          marketplace: liveItem.marketplace,
+          step: liveItem.step,
+          orderNumber: liveItem.orderNumber,
+          reason: liveItem.reason,
+          requestAt: liveItem.requestAt,
+          noticeAt: liveItem.noticeAt,
+          refundAt: liveItem.refundAt,
+          returnSentAt: liveItem.returnSentAt,
+          returnArrivedAt: liveItem.returnArrivedAt,
+          staffAskedAt: liveItem.staffAskedAt,
+          manualDeadline: liveItem.manualDeadline,
+          outcome: liveItem.outcome,
+          outcomeAt: liveItem.outcomeAt,
+          amountSatang: liveItem.amountSatang,
+          notes: liveItem.notes,
+          tickedFacts: snapshot.tickedFacts,
+          factValues: snapshot.factValues,
+        });
+        if (stale()) return;
+        // Only overwrite local state once no newer rapid edit arrived while this save was in flight.
+        if (!factSaveDirtyRef.current && saveGen === factSaveGenRef.current) {
+          latestFactsRef.current = {
+            tickedFacts: [...(updated.tickedFacts ?? [])],
+            factValues: { ...updated.factValues },
+          };
+          setLocalTicked([...(updated.tickedFacts ?? [])]);
+        }
+        onCaseUpdated(updated);
+      } while (factSaveDirtyRef.current && !stale());
     } catch (e) {
       if (stale()) return;
+      rollback();
       const code = e instanceof Error ? e.message : "io_failed";
       setError(t("dispute.err.saveFailed", { code }));
+    } finally {
+      if (gen === genRef.current) {
+        factSaveRunningRef.current = false;
+        pendingFactSavesRef.current = Math.max(0, pendingFactSavesRef.current - 1);
+      }
     }
   };
 
   const handleToggleFact = (factId: FactId, checked: boolean) => {
-    if (busy || isDisputeSessionShut()) return;
-    const cur = item.tickedFacts ?? [];
-    const next: FactId[] = checked ? (cur.includes(factId) ? [...cur] : [...cur, factId]) : cur.filter((f) => f !== factId);
-    void persistFacts(next, liveFactValues);
+    if (busy || !liveAllowed()) return;
+    const cur = latestFactsRef.current.tickedFacts;
+    const next: FactId[] = checked
+      ? cur.includes(factId)
+        ? [...cur]
+        : [...cur, factId]
+      : cur.filter((f) => f !== factId);
+    const nextValues: FactValues = { ...latestFactsRef.current.factValues, ...liveFactValues };
+    latestFactsRef.current = { tickedFacts: next, factValues: nextValues };
+    setLocalTicked(next);
+    void flushFactSaves();
   };
 
   const handleCommitNumber = (field: FactNumericField) => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const { min, max } = fieldBounds(field);
     const parsed = parseOptionalInt(numDraft[field], min, max);
     if (parsed === "invalid") {
       setError(t("dispute.ev.err.badNumber"));
       return;
     }
-    const prevVal = item.factValues?.[field] ?? null;
+    const prevVal = latestFactsRef.current.factValues[field] ?? null;
     if (parsed === prevVal) return;
-    const nextValues: FactValues = { ...item.factValues, [field]: parsed };
-    void persistFacts(item.tickedFacts ?? [], nextValues);
+    const nextValues: FactValues = { ...latestFactsRef.current.factValues, [field]: parsed };
+    latestFactsRef.current = { ...latestFactsRef.current, factValues: nextValues };
+    void flushFactSaves();
   };
 
   const handleCopyStatement = async () => {
-    if (!activeStatement || isDisputeSessionShut()) return;
+    if (!activeStatement || !liveAllowed()) return;
     setError(null);
     try {
       await navigator.clipboard.writeText(activeStatement);
-      if (!isDisputeSessionShut()) setNotice(t("dispute.stmt.copied"));
+      if (liveAllowed()) setNotice(t("dispute.stmt.copied"));
     } catch {
-      if (!isDisputeSessionShut()) setError(t("dispute.stmt.copyFailed"));
+      if (liveAllowed()) setError(t("dispute.stmt.copyFailed"));
     }
   };
 
   const handleOpenFolder = async () => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -459,10 +557,10 @@ export function EvidencePanel({
   };
 
   const handleConfirmDeleteEvidence = async () => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -489,10 +587,10 @@ export function EvidencePanel({
   };
 
   const handleDismissRetention = async () => {
-    if (busy || isDisputeSessionShut()) return;
+    if (busy || !liveAllowed()) return;
     const gen = genRef.current;
     const epoch = disputeSessionEpoch();
-    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || !liveAllowed();
     setBusy(true);
     setError(null);
     setNotice(null);

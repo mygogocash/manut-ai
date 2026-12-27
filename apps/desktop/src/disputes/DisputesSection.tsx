@@ -1577,6 +1577,11 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
     [host, connected],
   );
 
+  const checkLiveOwner = useCallback(
+    () => scopeRef.current.owner && !scopeRef.current.pending && scopeRef.current.workspace === scope.workspace,
+    [scope.workspace],
+  );
+
   const defaultRenderCaseExtra = useCallback(
     (item: DisputeCase) => (
       <EvidencePanel
@@ -1586,10 +1591,11 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
         nowMs={nowMs}
         onCaseUpdated={handleCaseUpdated}
         syncRoles={syncOwnerRoles}
+        isOwner={checkLiveOwner}
         renderPolishSlot={renderPolishSlot ?? defaultRenderPolishSlot}
       />
     ),
-    [scope.workspace, host, nowMs, handleCaseUpdated, syncOwnerRoles, renderPolishSlot, defaultRenderPolishSlot],
+    [scope.workspace, host, nowMs, handleCaseUpdated, syncOwnerRoles, checkLiveOwner, renderPolishSlot, defaultRenderPolishSlot],
   );
 
   return (

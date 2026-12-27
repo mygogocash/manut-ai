@@ -382,20 +382,25 @@ fn sweep_stale_temp_files(case_dir: &Path) {
     }
 }
 
+/// Stream-copy from `reader` to `writer` while computing SHA-256, enforcing file/case byte limits, and re-checking
+/// ownership on every 64 KiB chunk so a concurrent revocation aborts the copy immediately and removes the temp file.
 fn copy_and_hash_stream<R: Read, W: Write>(
     reader: &mut R,
     writer: &mut W,
     max_file_bytes: u64,
     remaining_case_bytes: u64,
+    check_owner: &mut dyn FnMut() -> Result<(), &'static str>,
 ) -> Result<(u64, String), &'static str> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total: u64 = 0;
     loop {
+        check_owner()?;
         let n = reader.read(&mut buf).map_err(|_| "unreadable_file")?;
         if n == 0 {
             break;
         }
+        check_owner()?;
         total = total.saturating_add(n as u64);
         if total > max_file_bytes {
             return Err("file_too_large");
@@ -668,8 +673,10 @@ fn parse_webm_info(info: &[u8]) -> Option<u64> {
 
 /// Core testable implementation of `dispute_pick_evidence`.
 /// Checks owner gate before the dialog, runs the dialog and stream-copy outside `io_lock()` so large files never
-/// stall reminders or saves, preserves the original's modified timestamp, probes clip length on the temp file before
-/// rename, then re-checks the owner gate under `io_lock()` before atomically renaming and persisting `case.json`.
+/// stall reminders or saves (while re-checking the owner gate on every 64 KiB chunk so a concurrent revoke aborts
+/// the copy and removes the temp file immediately), preserves the original's modified timestamp, probes clip length
+/// on the temp file before rename, then re-checks the owner gate under `io_lock()` before atomically renaming and
+/// persisting `case.json`.
 pub fn pick_evidence_with<P, C, M>(
     home: &Path,
     gate: &WorkspaceRoleGate,
@@ -682,7 +689,13 @@ pub fn pick_evidence_with<P, C, M>(
 ) -> Result<PickEvidenceResult, &'static str>
 where
     P: FnOnce() -> Option<PathBuf>,
-    C: FnOnce(&mut fs::File, &mut fs::File, u64, u64) -> Result<(u64, String), &'static str>,
+    C: FnOnce(
+        &mut fs::File,
+        &mut fs::File,
+        u64,
+        u64,
+        &mut dyn FnMut() -> Result<(), &'static str>,
+    ) -> Result<(u64, String), &'static str>,
     M: FnOnce(&Path, &DisputeCase) -> Result<(), &'static str>,
 {
     static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -781,7 +794,14 @@ where
     std::os::unix::fs::OpenOptionsExt::mode(&mut open_tmp, 0o600);
     let mut tmp_file = open_tmp.open(&tmp).map_err(|_| "io_failed")?;
 
-    let (copied_bytes, sha256) = match copy_fn(&mut src_file, &mut tmp_file, max_file_bytes, initial_remaining_bytes) {
+    let mut check_chunk_owner = || gate.check_owner(&req.workspace, &req.role);
+    let (copied_bytes, sha256) = match copy_fn(
+        &mut src_file,
+        &mut tmp_file,
+        max_file_bytes,
+        initial_remaining_bytes,
+        &mut check_chunk_owner,
+    ) {
         Ok(res) => res,
         Err(e) => {
             drop(tmp_file);
@@ -1486,7 +1506,7 @@ mod tests {
             MAX_EVIDENCE_FILE_BYTES,
             MAX_EVIDENCE_CASE_BYTES,
             || Some(src.clone()),
-            |_r, w, _, _| {
+            |_r, w, _, _, _chk| {
                 let _ = w.write_all(b"halfway");
                 Err("io_failed")
             },
@@ -1536,9 +1556,9 @@ mod tests {
                 .unwrap();
                 Some(src.clone())
             },
-            |r, w, mf, mc| {
+            |r, w, mf, mc, chk| {
                 copy_called = true;
-                copy_and_hash_stream(r, w, mf, mc)
+                copy_and_hash_stream(r, w, mf, mc, chk)
             },
             write_case_atomic,
         )
@@ -1931,8 +1951,8 @@ mod tests {
             MAX_EVIDENCE_FILE_BYTES,
             MAX_EVIDENCE_CASE_BYTES,
             || Some(src.clone()),
-            move |r, w, mf, mc| {
-                let res = copy_and_hash_stream(r, w, mf, mc);
+            move |r, w, mf, mc, chk| {
+                let res = copy_and_hash_stream(r, w, mf, mc, chk);
                 g_copy
                     .sync(SyncRolesRequest {
                         entries: vec![],
@@ -1946,6 +1966,57 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err_lock2, "owner_only");
+
+        // Also verify mid-copy revocation aborts on the very next 64 KiB chunk inside copy_and_hash_stream and
+        // removes the partial temp file immediately.
+        seq += 2;
+        gate.sync(SyncRolesRequest {
+            entries: vec![WorkspaceRoleEntry {
+                workspace: "local".into(),
+                role: "owner".into(),
+            }],
+            clear: true,
+            seq,
+        })
+        .unwrap();
+        let big_src = home.join("large_clip.mp4");
+        fs::write(&big_src, vec![0x42u8; 200 * 1024]).unwrap();
+        let mid_revoke_seq = seq + 1;
+        let g_mid = gate.clone();
+        let mut chunk_checks = 0usize;
+        let err_mid = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                slot: "packing_evidence".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(big_src.clone()),
+            move |r, w, mf, mc, chk| {
+                let mut wrapped = || {
+                    chunk_checks += 1;
+                    // After the first chunk is read and written, revoke ownership mid-stream!
+                    if chunk_checks == 3 {
+                        g_mid
+                            .sync(SyncRolesRequest {
+                                entries: vec![],
+                                clear: true,
+                                seq: mid_revoke_seq,
+                            })
+                            .unwrap();
+                    }
+                    chk()
+                };
+                copy_and_hash_stream(r, w, mf, mc, &mut wrapped)
+            },
+            write_case_atomic,
+        )
+        .unwrap_err();
+        assert_eq!(err_mid, "owner_only");
         let mut names: Vec<String> = fs::read_dir(&case_dir)
             .unwrap()
             .flatten()
