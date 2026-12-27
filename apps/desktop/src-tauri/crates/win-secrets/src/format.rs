@@ -35,7 +35,8 @@ pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 
 /// Maximum allowed ciphertext length that fits inside `MAX_FILE_BYTES`.
-pub const MAX_CIPHERTEXT_BYTES: usize = MAX_FILE_BYTES - HEADER_LEN;
+#[cfg(any(windows, test))]
+pub(crate) const MAX_CIPHERTEXT_BYTES: usize = MAX_FILE_BYTES - HEADER_LEN;
 
 #[cfg(any(windows, test))]
 fn envelope_digest(version_le: [u8; 2], len_le: [u8; 4], ciphertext: &[u8]) -> [u8; 32] {
@@ -50,7 +51,10 @@ fn envelope_digest(version_le: [u8; 2], len_le: [u8; 4], ciphertext: &[u8]) -> [
 /// Encodes `ciphertext` into a versioned envelope ready to write to disk.
 #[cfg(any(windows, test))]
 pub(crate) fn encode_envelope(ciphertext: &[u8]) -> Result<Vec<u8>, StoreError> {
-    if ciphertext.is_empty() || ciphertext.len() > MAX_CIPHERTEXT_BYTES {
+    if ciphertext.is_empty() {
+        return Err(StoreError::Corrupt);
+    }
+    if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
         return Err(StoreError::FileTooLarge);
     }
     let version_le = FORMAT_VERSION.to_le_bytes();
@@ -124,7 +128,10 @@ mod tests {
     #[test]
     fn refuses_empty_truncated_oversized_and_wrong_length_envelopes() {
         assert_eq!(decode_envelope(&[]), Err(StoreError::Corrupt));
-        assert_eq!(decode_envelope(&[0u8; HEADER_LEN - 1]), Err(StoreError::Corrupt));
+        assert_eq!(
+            decode_envelope(&[0u8; HEADER_LEN - 1]),
+            Err(StoreError::Corrupt)
+        );
 
         let encoded = encode_envelope(b"hello").unwrap();
         assert_eq!(
@@ -138,7 +145,10 @@ mod tests {
 
         let mut wrong_ver = encoded.clone();
         wrong_ver[8..10].copy_from_slice(&2u16.to_le_bytes());
-        assert_eq!(decode_envelope(&wrong_ver), Err(StoreError::UnsupportedVersion));
+        assert_eq!(
+            decode_envelope(&wrong_ver),
+            Err(StoreError::UnsupportedVersion)
+        );
 
         let too_large = vec![0u8; MAX_FILE_BYTES + 1];
         assert_eq!(decode_envelope(&too_large), Err(StoreError::FileTooLarge));

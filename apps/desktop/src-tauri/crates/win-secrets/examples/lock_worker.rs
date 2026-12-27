@@ -48,7 +48,9 @@ fn run_windows() -> Result<(), String> {
     match args[1].as_str() {
         "write" => {
             if args.len() != 7 {
-                return Err("expected: write <dir> <account> <worker_tag> <iters> <go_file>".into());
+                return Err(
+                    "expected: write <dir> <account> <worker_tag> <iters> <go_file>".into(),
+                );
             }
             let dir = PathBuf::from(&args[2]);
             let account = &args[3];

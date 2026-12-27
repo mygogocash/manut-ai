@@ -21,7 +21,9 @@ use windows_sys::Win32::Foundation::{
     STATUS_SUCCESS,
 };
 use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
-use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
@@ -125,11 +127,18 @@ fn find_only_sealed_file(dir: &Path) -> PathBuf {
                 .is_some_and(|n| n.starts_with("s-") && n.ends_with(".sealed"))
         })
         .collect();
-    assert_eq!(files.len(), 1, "expected 1 sealed file in {dir:?}, got {files:?}");
+    assert_eq!(
+        files.len(),
+        1,
+        "expected 1 sealed file in {dir:?}, got {files:?}"
+    );
     files.into_iter().next().unwrap()
 }
 
 fn make_thai_payload(exact_bytes: usize) -> String {
+    if exact_bytes == 0 {
+        return String::new();
+    }
     if exact_bytes == 1 {
         return "a".to_string();
     }
@@ -191,13 +200,20 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
@@ -342,8 +358,7 @@ fn assert_dacl_is_only_current_user_and_system(path: &Path) {
         assert_ne!(unsafe { GetAce(dacl, i, &mut ace_ptr) }, 0);
         let header = unsafe { ptr::read_unaligned(ace_ptr as *const ACE_HEADER) };
         assert_eq!(
-            header.AceType,
-            ACCESS_ALLOWED_ACE_TYPE as u8,
+            header.AceType, ACCESS_ALLOWED_ACE_TYPE as u8,
             "unexpected ACE type"
         );
         assert_eq!(
@@ -377,10 +392,10 @@ fn roundtrip_write_read_replace_clear_for_1_2560_64kib_and_256kib_with_thai_and_
     let root = TempRoot::new("roundtrip");
     let store = SecretStore::open(root.path().join("vault")).expect("open store");
 
-    for size in [1usize, 2_560, 64 * 1024, 256 * 1024] {
+    for size in [0usize, 1, 2_560, 64 * 1024, 256 * 1024] {
         let account = format!("xyz.manut.desktop.api/size-{size}");
         let initial = make_thai_payload(size);
-        let replacement = if size == 1 {
+        let replacement = if size <= 1 {
             "b".to_string()
         } else {
             let mut r = make_thai_payload(size);
@@ -394,11 +409,17 @@ fn roundtrip_write_read_replace_clear_for_1_2560_64kib_and_256kib_with_thai_and_
 
         store.write(&account, &initial).expect("write initial");
         assert_eq!(store.kept(&account), Ok(true));
-        let got = store.read(&account).expect("read initial").expect("present");
+        let got = store
+            .read(&account)
+            .expect("read initial")
+            .expect("present");
         assert_eq!(got.as_str(), initial.as_str(), "mismatch at size {size}");
 
         store.write(&account, &replacement).expect("write replace");
-        let got2 = store.read(&account).expect("read replace").expect("present");
+        let got2 = store
+            .read(&account)
+            .expect("read replace")
+            .expect("present");
         assert_eq!(
             got2.as_str(),
             replacement.as_str(),
@@ -487,7 +508,13 @@ fn refuses_a_cut_file() {
     let file_path = find_only_sealed_file(&dir);
     let original = fs::read(&file_path).expect("read raw");
 
-    for cut_len in [1usize, HEADER_LEN - 1, HEADER_LEN, HEADER_LEN + 1, original.len() - 1] {
+    for cut_len in [
+        1usize,
+        HEADER_LEN - 1,
+        HEADER_LEN,
+        HEADER_LEN + 1,
+        original.len() - 1,
+    ] {
         fs::write(&file_path, &original[..cut_len]).expect("write cut");
         assert_eq!(
             store.read("acct"),
@@ -535,11 +562,15 @@ fn refuses_a_file_copied_to_another_accounts_name() {
     let dir = root.path().join("vault");
     let store = SecretStore::open(&dir).expect("open store");
 
-    store.write("account-alpha", "alpha-secret").expect("write alpha");
+    store
+        .write("account-alpha", "alpha-secret")
+        .expect("write alpha");
     let alpha_path = find_only_sealed_file(&dir);
     let alpha_bytes = fs::read(&alpha_path).expect("read alpha raw");
 
-    store.write("account-beta", "beta-secret").expect("write beta");
+    store
+        .write("account-beta", "beta-secret")
+        .expect("write beta");
     let beta_path: PathBuf = fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())
@@ -576,7 +607,10 @@ fn refuses_an_unknown_version() {
     let file_path = find_only_sealed_file(&dir);
     let original = fs::read(&file_path).expect("read raw");
     assert_eq!(&original[0..8], MAGIC);
-    assert_eq!(u16::from_le_bytes([original[8], original[9]]), FORMAT_VERSION);
+    assert_eq!(
+        u16::from_le_bytes([original[8], original[9]]),
+        FORMAT_VERSION
+    );
 
     for bad_ver in [0u16, 2u16, 99u16, u16::MAX] {
         let mut modified = original.clone();
@@ -630,7 +664,9 @@ fn refuses_bad_account_backslash() {
 fn refuses_bad_account_reserved_name() {
     let root = TempRoot::new("bad-reserved");
     let store = SecretStore::open(root.path().join("vault")).expect("open");
-    for bad in ["CON", "con", "CON.txt", "PRN", "AUX", "NUL", "COM1", "LPT9", "svc/CON"] {
+    for bad in [
+        "CON", "con", "CON.txt", "PRN", "AUX", "NUL", "COM1", "LPT9", "svc/CON",
+    ] {
         assert_eq!(store.kept(bad), Err(StoreError::InvalidAccount));
         assert_eq!(store.read(bad), Err(StoreError::InvalidAccount));
         assert_eq!(store.write(bad, "x"), Err(StoreError::InvalidAccount));
@@ -655,15 +691,27 @@ fn two_accounts_differing_only_in_letter_case_keep_two_values() {
     let root = TempRoot::new("case-distinct");
     let store = SecretStore::open(root.path().join("vault")).expect("open");
 
-    store.write("OpenAI/Key", "upper-secret").expect("write upper");
-    store.write("openai/key", "lower-secret").expect("write lower");
+    store
+        .write("OpenAI/Key", "upper-secret")
+        .expect("write upper");
+    store
+        .write("openai/key", "lower-secret")
+        .expect("write lower");
 
     assert_eq!(
-        store.read("OpenAI/Key").unwrap().as_deref().map(String::as_str),
+        store
+            .read("OpenAI/Key")
+            .unwrap()
+            .as_deref()
+            .map(String::as_str),
         Some("upper-secret")
     );
     assert_eq!(
-        store.read("openai/key").unwrap().as_deref().map(String::as_str),
+        store
+            .read("openai/key")
+            .unwrap()
+            .as_deref()
+            .map(String::as_str),
         Some("lower-secret")
     );
 
@@ -672,7 +720,11 @@ fn two_accounts_differing_only_in_letter_case_keep_two_values() {
     assert_eq!(store.kept("OpenAI/Key"), Ok(false));
     assert_eq!(store.kept("openai/key"), Ok(true));
     assert_eq!(
-        store.read("openai/key").unwrap().as_deref().map(String::as_str),
+        store
+            .read("openai/key")
+            .unwrap()
+            .as_deref()
+            .map(String::as_str),
         Some("lower-secret")
     );
 }
@@ -791,7 +843,9 @@ fn writer_lock_returns_locked_error_after_waiting_and_succeeds_once_released() {
     let status = holder.wait();
     assert!(status.success(), "lock holder exited with {status}");
 
-    store.write("acct", "after-release").expect("write after unlock");
+    store
+        .write("acct", "after-release")
+        .expect("write after unlock");
     assert_eq!(
         store.read("acct").unwrap().as_deref().map(String::as_str),
         Some("after-release")
@@ -908,10 +962,7 @@ fn marked_secret_appears_in_no_error_no_debug_and_no_file_in_the_clear() {
 
     // Check every file in the store directory for plaintext UTF-8 or UTF-16LE.
     let utf8_needle = marker.as_bytes();
-    let utf16_needle: Vec<u8> = marker
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    let utf16_needle: Vec<u8> = marker.encode_utf16().flat_map(u16::to_le_bytes).collect();
 
     for entry in fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -957,4 +1008,114 @@ fn marked_secret_appears_in_no_error_no_debug_and_no_file_in_the_clear() {
         assert!(!text.contains(marker));
         assert!(!text.contains(&dir.display().to_string()));
     }
+}
+
+#[test]
+fn refuses_hardlink_in_account_files_place() {
+    let root = TempRoot::new("hardlink");
+    let dir = root.path().join("vault");
+    let store = SecretStore::open(&dir).expect("open");
+    store.write("acct", "secret-val").expect("write");
+
+    let sealed = find_only_sealed_file(&dir);
+    let alias = root.path().join("hardlink-alias.bin");
+    fs::hard_link(&sealed, &alias).expect("create hard link");
+
+    assert_eq!(store.kept("acct"), Err(StoreError::InvalidFolder));
+    assert_eq!(store.read("acct"), Err(StoreError::InvalidFolder));
+    assert_eq!(store.clear("acct"), Err(StoreError::InvalidFolder));
+
+    fs::remove_file(&alias).expect("remove hard link alias");
+    assert_eq!(store.kept("acct"), Ok(true));
+    let val = store.read("acct").expect("read after unlink");
+    assert_eq!(val.as_deref().map(String::as_str), Some("secret-val"));
+}
+
+#[test]
+fn refuses_relative_unc_drive_root_and_regular_file_store_paths() {
+    let root = TempRoot::new("bad-paths");
+
+    for bad in [
+        "",
+        "vault",
+        "sub\\vault",
+        "C:vault",
+        "\\vault",
+        "C:\\",
+        "\\\\localhost\\share\\vault",
+    ] {
+        assert_eq!(
+            SecretStore::open(bad).unwrap_err(),
+            StoreError::InvalidFolder,
+            "path {bad:?} must be refused"
+        );
+    }
+
+    let file_path = root.path().join("not-a-dir");
+    fs::write(&file_path, b"plain").expect("create regular file");
+    assert_eq!(
+        SecretStore::open(&file_path).unwrap_err(),
+        StoreError::InvalidFolder
+    );
+}
+
+#[test]
+fn store_lock_dacl_is_tightened_when_preexisting_with_wider_access() {
+    let root = TempRoot::new("lock-dacl");
+    let dir = root.path().join("vault");
+    fs::create_dir(&dir).expect("create dir with inherited ACL");
+    let lock_path = dir.join("store.lock");
+    fs::write(&lock_path, b"").expect("pre-create store.lock with inherited ACL");
+
+    let store = SecretStore::open(&dir).expect("open store");
+    store.write("acct", "after-lock-tighten").expect("write");
+
+    assert_dacl_is_only_current_user_and_system(&dir);
+    assert_dacl_is_only_current_user_and_system(&lock_path);
+}
+
+#[test]
+fn concurrent_reader_succeeds_during_writes() {
+    let root = TempRoot::new("concurrent-read");
+    let dir = root.path().join("vault");
+    let go_file = root.path().join("go.signal");
+    let store = SecretStore::open(&dir).expect("open store");
+    let worker = lock_worker_exe();
+
+    let mut writer = ChildGuard::new(
+        Command::new(&worker)
+            .args([
+                "write",
+                dir.to_str().unwrap(),
+                "live-account",
+                "W",
+                "50",
+                go_file.to_str().unwrap(),
+            ])
+            .spawn()
+            .expect("spawn writer"),
+    );
+
+    fs::write(&go_file, b"go").expect("signal go");
+
+    let mut seen_some = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Some(val) = store.read("live-account").expect("concurrent read") {
+            let text = val.as_str();
+            assert!(text.starts_with("worker:W:iter:"));
+            assert!(text.contains(":thai:ร้านมะลิ:"));
+            seen_some += 1;
+            if text.starts_with("worker:W:iter:0049:") {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    let status = writer.wait();
+    assert!(status.success(), "writer failed: {status}");
+    assert!(seen_some > 0, "expected at least one concurrent read");
+    let last = store.read("live-account").expect("final read").unwrap();
+    assert!(last.as_str().starts_with("worker:W:iter:0049:"));
 }

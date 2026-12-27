@@ -150,9 +150,8 @@ impl SecretStore {
         let dir = dir.into();
         #[cfg(windows)]
         {
-            let store = Self { dir };
-            win::ensure_store_dir(&store.dir)?;
-            Ok(store)
+            let normalized = win::ensure_store_dir(&dir)?;
+            Ok(Self { dir: normalized })
         }
         #[cfg(not(windows))]
         {

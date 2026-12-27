@@ -38,7 +38,10 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("SocketAddr", "socket address"),
     ("IpAddr", "IP address"),
     ("Win32_Networking", "Win32 networking feature"),
-    ("Win32_NetworkManagement", "Win32 network management feature"),
+    (
+        "Win32_NetworkManagement",
+        "Win32 network management feature",
+    ),
     ("WinHttp", "WinHTTP client"),
     ("WinInet", "WinINet client"),
     ("InternetOpen", "WinINet networking"),
@@ -71,7 +74,10 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     // DPAPI local-machine flag (must always be per-user)
     ("CRYPTPROTECT_LOCAL_MACHINE", "DPAPI local-machine flag"),
     // Windows Credential Manager (explicitly not used: 2,560-byte cap)
-    ("Win32_Security_Credentials", "Win32 Credential Manager feature"),
+    (
+        "Win32_Security_Credentials",
+        "Win32 Credential Manager feature",
+    ),
     ("CredWrite", "Win32 Credential Manager write"),
     ("CredRead", "Win32 Credential Manager read"),
     ("CredDelete", "Win32 Credential Manager delete"),
@@ -87,9 +93,17 @@ const FORBIDDEN_SUBSTRINGS: &[(&str, &str)] = &[
     ("std::process", "Rust standard library process module"),
     ("Command::new", "process execution via Command"),
     ("extern \"C\"", "raw C FFI block"),
+    ("extern \"C-unwind\"", "raw C-unwind FFI block"),
     ("extern \"system\"", "raw system FFI block"),
+    ("extern \"system-unwind\"", "raw system-unwind FFI block"),
     ("extern \"stdcall\"", "raw stdcall FFI block"),
+    ("extern \"win64\"", "raw win64 FFI block"),
     ("#[link(", "raw native link attribute"),
+    ("println!", "stdout logging macro"),
+    ("eprintln!", "stderr logging macro"),
+    ("print!", "stdout printing macro"),
+    ("eprint!", "stderr printing macro"),
+    ("dbg!", "debug printing macro"),
     ("ws2_32", "Winsock DLL reference"),
     ("winhttp", "WinHTTP DLL reference"),
     ("wininet", "WinINet DLL reference"),
@@ -227,8 +241,13 @@ fn char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     if bytes[start + 1] == b'\\' {
-        // Escaped char literal: '\n', '\'', '\"', '\x7f', '\u{...}'
-        let mut j = start + 2;
+        // Escaped char literal: '\n', '\'', '\"', '\x7f', '\u{...}'.
+        // Start at `start + 3` so an escaped single quote `'\''` skips the
+        // escaped character at `start + 2`.
+        if start + 3 >= len {
+            return None;
+        }
+        let mut j = start + 3;
         while j < len && j < start + 14 {
             if bytes[j] == b'\'' {
                 return Some(j + 1);
@@ -307,6 +326,69 @@ fn collapse_path_spaces(src: &str) -> String {
     out
 }
 
+/// Parses every `CryptProtectData(...)` and `CryptUnprotectData(...)` call
+/// across newlines and requires its 6th argument (`dwFlags`) to be literally
+/// `CRYPTPROTECT_UI_FORBIDDEN`, blocking numeric flags (`0x4`, `4`, `5`),
+/// bitwise combinations, or indirect flag variables.
+fn audit_dpapi_calls(label: &str, normalized: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    let bytes = normalized.as_bytes();
+    for fn_name in ["CryptProtectData", "CryptUnprotectData"] {
+        let mut search = 0;
+        while let Some(rel) = normalized[search..].find(fn_name) {
+            let pos = search + rel;
+            let left_ok = pos == 0 || !is_ident_char(bytes[pos - 1]);
+            let after = pos + fn_name.len();
+            let right_ok = after >= bytes.len() || !is_ident_char(bytes[after]);
+            search = after;
+            if !left_ok || !right_ok {
+                continue;
+            }
+            let mut cursor = after;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if cursor >= bytes.len() || bytes[cursor] != b'(' {
+                // Import or reference rather than a call expression.
+                continue;
+            }
+            let args_start = cursor + 1;
+            let mut depth = 1usize;
+            let mut i = args_start;
+            let mut args = Vec::new();
+            let mut arg_start = args_start;
+            while i < bytes.len() && depth > 0 {
+                match bytes[i] {
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' | b']' | b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            args.push(normalized[arg_start..i].trim());
+                        }
+                    }
+                    b',' if depth == 1 => {
+                        args.push(normalized[arg_start..i].trim());
+                        arg_start = i + 1;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth != 0 || args.len() < 7 {
+                hits.push(format!("{label}: malformed {fn_name} call"));
+                continue;
+            }
+            let flags_arg = args[5];
+            if flags_arg != "CRYPTPROTECT_UI_FORBIDDEN" {
+                hits.push(format!(
+                    "{label}: {fn_name} dwFlags must be literally CRYPTPROTECT_UI_FORBIDDEN, got `{flags_arg}`"
+                ));
+            }
+        }
+    }
+    hits
+}
+
 fn scan_source(label: &str, source: &str) -> Vec<String> {
     let stripped = strip_comments(source);
     let normalized = collapse_path_spaces(&stripped);
@@ -322,18 +404,7 @@ fn scan_source(label: &str, source: &str) -> Vec<String> {
             hits.push(format!("{label}: forbidden pattern `{needle}` ({reason})"));
         }
     }
-
-    // Verify no DPAPI call passes numeric bit 0x4 (local-machine flag) directly.
-    for (idx, line) in normalized.lines().enumerate() {
-        if (line.contains("CryptProtectData") || line.contains("CryptUnprotectData"))
-            && (line.contains("0x4") || line.contains("0x04") || line.contains("4u32"))
-        {
-            hits.push(format!(
-                "{label}:{}: numeric DPAPI flag 0x4 is forbidden",
-                idx + 1
-            ));
-        }
-    }
+    hits.extend(audit_dpapi_calls(label, &normalized));
 
     hits
 }
@@ -615,16 +686,43 @@ fn source_audit_scanner_catches_every_forbidden_category() {
         ("use std::net::TcpStream;", "std::net"),
         ("use std :: net :: TcpStream;", "std::net"),
         ("let _ = WinHttpOpen();", "WinHttp"),
-        ("let _ = std::process::Command::new(\"cmd\");", "std::process"),
-        ("let _ = std :: process :: Command :: new(\"cmd\");", "std::process"),
-        ("let q = '\"'; unsafe { CreateProcessW(a, b) };", "CreateProcess"),
+        (
+            "let _ = std::process::Command::new(\"cmd\");",
+            "std::process",
+        ),
+        (
+            "let _ = std :: process :: Command :: new(\"cmd\");",
+            "std::process",
+        ),
+        (
+            "let q = '\"'; unsafe { CreateProcessW(a, b) };",
+            "CreateProcess",
+        ),
+        (
+            "let pair = ('\\'', '\"'); unsafe { CreateProcessW(a, b) };",
+            "CreateProcess",
+        ),
         ("unsafe { ShellExecuteW(a, b) };", "ShellExecute"),
         ("unsafe { RegOpenKeyExW(a, b) };", "RegOpenKey"),
         ("let _ = HKEY_CURRENT_USER;", "HKEY_"),
-        ("let _ = CRYPTPROTECT_LOCAL_MACHINE;", "CRYPTPROTECT_LOCAL_MACHINE"),
-        ("CryptProtectData(a, b, c, d, e, 0x4, f);", "0x4"),
+        (
+            "let _ = CRYPTPROTECT_LOCAL_MACHINE;",
+            "CRYPTPROTECT_LOCAL_MACHINE",
+        ),
+        ("CryptProtectData(a, b, c, d, e, 0x4, f);", "dwFlags"),
+        (
+            "CryptProtectData(\n    a,\n    b,\n    c,\n    d,\n    e,\n    CRYPTPROTECT_UI_FORBIDDEN | 4,\n    f,\n);",
+            "dwFlags",
+        ),
+        (
+            "CryptUnprotectData(\n    a,\n    b,\n    c,\n    d,\n    e,\n    flags_var,\n    f,\n);",
+            "dwFlags",
+        ),
         ("unsafe { CredWriteW(a, 0) };", "CredWrite"),
         ("extern \"system\" { fn Foo(); }", "extern \"system\""),
+        ("extern \"C-unwind\" { fn Foo(); }", "extern \"C-unwind\""),
+        ("println!(\"{secret}\");", "println!"),
+        ("dbg!(&secret);", "dbg!"),
         ("unsafe { LoadLibraryW(p) };", "LoadLibrary"),
     ];
     for (snippet, expected) in samples {
@@ -634,6 +732,10 @@ fn source_audit_scanner_catches_every_forbidden_category() {
             "scanner missed `{expected}` in `{snippet}`; got {hits:?}"
         );
     }
+
+    // Valid multiline DPAPI call with literal `CRYPTPROTECT_UI_FORBIDDEN` passes.
+    let valid_dpapi = "CryptProtectData(\n    &a,\n    ptr::null(),\n    &e,\n    ptr::null(),\n    ptr::null(),\n    CRYPTPROTECT_UI_FORBIDDEN,\n    &mut out,\n);";
+    assert!(scan_source("ok.rs", valid_dpapi).is_empty());
 
     // Extra dependency in Cargo.toml is caught.
     let bad_toml = r#"
@@ -659,7 +761,11 @@ features = [
 "#;
     let toml_errs = audit_cargo_toml(bad_toml);
     assert!(toml_errs.iter().any(|e| e.contains("reqwest")));
-    assert!(toml_errs.iter().any(|e| e.contains("Win32_Networking_WinHttp")));
+    assert!(
+        toml_errs
+            .iter()
+            .any(|e| e.contains("Win32_Networking_WinHttp"))
+    );
 
     // Extra crate, version drift, or checksum drift in Cargo.lock is caught.
     let app = r#"

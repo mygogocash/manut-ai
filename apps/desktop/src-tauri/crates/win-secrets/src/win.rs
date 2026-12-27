@@ -1,18 +1,19 @@
 //! Windows DPAPI, NTFS ACL, reparse-point refusal, locking, and atomic swap.
 
 use std::ffi::{OsStr, c_void};
+use std::marker::PhantomData;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::ptr::{self, NonNull};
+use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
-    ERROR_INSUFFICIENT_BUFFER, ERROR_LOCK_VIOLATION, ERROR_NO_MORE_FILES, ERROR_PATH_NOT_FOUND,
-    ERROR_SHARING_VIOLATION, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-    HLOCAL, INVALID_HANDLE_VALUE, LocalFree, STATUS_SUCCESS,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_LOCK_VIOLATION, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION,
+    ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    LocalFree, STATUS_SUCCESS,
 };
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SET_ACCESS,
@@ -26,12 +27,13 @@ use windows_sys::Win32::Security::Cryptography::{
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-    GetLengthSid, GetSecurityDescriptorControl, GetTokenInformation, INHERITED_ACE,
-    InitializeSecurityDescriptor, IsValidSid, NO_INHERITANCE, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PRESENT,
-    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner,
-    TokenUser, WinLocalSystemSid,
+    GetLengthSid, GetSecurityDescriptorControl, GetTokenInformation, INHERIT_ONLY_ACE,
+    INHERITED_ACE, InitializeSecurityDescriptor, IsValidSid, NO_INHERITANCE,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_PRESENT, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+    SECURITY_MAX_SID_SIZE, SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetSecurityDescriptorControl,
+    SetSecurityDescriptorDacl, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
+    WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, DeleteFileW,
@@ -267,8 +269,8 @@ fn query_token_buffer(token: HANDLE, class: i32) -> Result<Vec<usize>, StoreErro
     }
     let word_count = (needed as usize).div_ceil(size_of::<usize>());
     let mut buf = vec![0usize; word_count];
-    let byte_len = u32::try_from(word_count * size_of::<usize>())
-        .map_err(|_| StoreError::PermissionDenied)?;
+    let byte_len =
+        u32::try_from(word_count * size_of::<usize>()).map_err(|_| StoreError::PermissionDenied)?;
     // SAFETY: `buf` is pointer-aligned and holds at least `needed` writable bytes.
     if unsafe {
         GetTokenInformation(
@@ -381,22 +383,44 @@ impl StrictAcl {
     }
 }
 
-fn init_protected_sd(acl: &StrictAcl) -> Result<SECURITY_DESCRIPTOR, StoreError> {
-    let mut sd = SECURITY_DESCRIPTOR::default();
-    let sd_ptr = (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>() as PSECURITY_DESCRIPTOR;
-    // SAFETY: `sd` is a properly aligned stack-allocated `SECURITY_DESCRIPTOR`.
-    if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
-        return Err(StoreError::PermissionDenied);
+/// Absolute `SECURITY_DESCRIPTOR` whose lifetime is bound at compile time to
+/// the backing [`StrictAcl`].
+struct ProtectedSd<'a> {
+    sd: SECURITY_DESCRIPTOR,
+    _acl: PhantomData<&'a StrictAcl>,
+}
+
+impl<'a> ProtectedSd<'a> {
+    fn new(acl: &'a StrictAcl) -> Result<Self, StoreError> {
+        let mut sd = SECURITY_DESCRIPTOR::default();
+        let sd_ptr = (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>() as PSECURITY_DESCRIPTOR;
+        // SAFETY: `sd` is a properly aligned stack-allocated `SECURITY_DESCRIPTOR`.
+        if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
+            return Err(StoreError::PermissionDenied);
+        }
+        // SAFETY: `acl` is borrowed for `'a`, outliving `Self`.
+        if unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, acl.as_ptr(), 0) } == 0 {
+            return Err(StoreError::PermissionDenied);
+        }
+        // SAFETY: marks the DACL protected against parent inheritance.
+        if unsafe { SetSecurityDescriptorControl(sd_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED) }
+            == 0
+        {
+            return Err(StoreError::PermissionDenied);
+        }
+        Ok(Self {
+            sd,
+            _acl: PhantomData,
+        })
     }
-    // SAFETY: `acl` outlives `sd` at every call site.
-    if unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, acl.as_ptr(), 0) } == 0 {
-        return Err(StoreError::PermissionDenied);
+
+    fn as_security_attributes(&mut self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: (&mut self.sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>(),
+            bInheritHandle: 0,
+        }
     }
-    // SAFETY: marks the DACL protected against parent inheritance.
-    if unsafe { SetSecurityDescriptorControl(sd_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED) } == 0 {
-        return Err(StoreError::PermissionDenied);
-    }
-    Ok(sd)
 }
 
 struct SecurityAudit {
@@ -496,7 +520,7 @@ fn verify_strict_dacl(
         if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 {
             return Ok(false);
         }
-        if (header.AceFlags as u32 & INHERITED_ACE) != 0 {
+        if (header.AceFlags as u32 & (INHERITED_ACE | INHERIT_ONLY_ACE)) != 0 {
             return Ok(false);
         }
         if (header.AceSize as usize) < size_of::<ACCESS_ALLOWED_ACE>() {
@@ -504,10 +528,19 @@ fn verify_strict_dacl(
         }
 
         let allowed = ace_ptr as *const ACCESS_ALLOWED_ACE;
+        // Require full access so restricted or partial ACEs trigger tightening.
+        let mask = unsafe { ptr::addr_of!((*allowed).Mask).read_unaligned() };
+        if (mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS {
+            return Ok(false);
+        }
         // SAFETY: `header.AceSize >= size_of::<ACCESS_ALLOWED_ACE>()` and `SidStart`
         // is the first DWORD of the inline SID inside the ACE.
         let sid = unsafe { ptr::addr_of!((*allowed).SidStart) } as PSID;
         if unsafe { IsValidSid(sid) } == 0 {
+            return Ok(false);
+        }
+        let sid_len = unsafe { GetLengthSid(sid) } as usize;
+        if 8usize.saturating_add(sid_len) > header.AceSize as usize {
             return Ok(false);
         }
 
@@ -538,21 +571,32 @@ fn to_wide(path: &Path) -> Result<Vec<u16>, StoreError> {
 
 /// Normalizes and validates the caller-provided store directory path.
 ///
-/// Refuses empty paths, parent-dir traversal (`..`), UNC/device prefixes, and
-/// bare drive roots so we never mutate ACLs on a network share or drive root.
+/// Requires an absolute local-disk path (drive prefix + root dir) and refuses
+/// empty paths, relative/drive-relative/root-relative paths, parent-dir
+/// traversal (`..`), UNC/device prefixes, and bare drive roots so ancestor
+/// reparse-point checks are complete and we never mutate ACLs on a network
+/// share or drive root.
 fn validate_store_path(dir: &Path) -> Result<PathBuf, StoreError> {
     if dir.as_os_str().is_empty() {
         return Err(StoreError::InvalidFolder);
     }
     let mut normalized = PathBuf::new();
+    let mut has_disk_prefix = false;
+    let mut has_root = false;
     let mut has_normal = false;
     for comp in dir.components() {
         match comp {
             Component::Prefix(p) => match p.kind() {
-                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => normalized.push(comp.as_os_str()),
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {
+                    has_disk_prefix = true;
+                    normalized.push(comp.as_os_str());
+                }
                 _ => return Err(StoreError::InvalidFolder),
             },
-            Component::RootDir => normalized.push(comp.as_os_str()),
+            Component::RootDir => {
+                has_root = true;
+                normalized.push(comp.as_os_str());
+            }
             Component::Normal(part) => {
                 if part.is_empty() {
                     return Err(StoreError::InvalidFolder);
@@ -564,25 +608,33 @@ fn validate_store_path(dir: &Path) -> Result<PathBuf, StoreError> {
             Component::ParentDir => return Err(StoreError::InvalidFolder),
         }
     }
-    if !has_normal || normalized.parent().is_none() {
+    if !has_disk_prefix || !has_root || !has_normal || normalized.parent().is_none() {
         return Err(StoreError::InvalidFolder);
     }
     Ok(normalized)
 }
 
 /// Refuses any existing non-root ancestor directory that is a reparse point
-/// (NTFS junction or symbolic link).
+/// (NTFS junction or symbolic link), failing closed if ancestor attributes
+/// cannot be queried for any reason other than missing path.
 fn reject_reparse_ancestors(path: &Path) -> Result<(), StoreError> {
     let mut cur = path.parent();
     while let Some(ancestor) = cur {
-        // Stop at bare drive roots (`C:\`) or empty relative parent.
+        // Stop at bare drive roots (`C:\`).
         if ancestor.as_os_str().is_empty() || ancestor.parent().is_none() {
             break;
         }
         let wide = to_wide(ancestor)?;
         // SAFETY: `wide` is NUL-terminated UTF-16.
         let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
-        if attrs != INVALID_FILE_ATTRIBUTES {
+        if attrs == INVALID_FILE_ATTRIBUTES {
+            let err = unsafe { GetLastError() };
+            match err {
+                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => {}
+                ERROR_ACCESS_DENIED => return Err(StoreError::PermissionDenied),
+                _ => return Err(StoreError::Io),
+            }
+        } else {
             if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
                 return Err(StoreError::InvalidFolder);
             }
@@ -760,12 +812,8 @@ pub(crate) fn ensure_store_dir(raw_dir: &Path) -> Result<PathBuf, StoreError> {
     if open_existing_dir_no_follow(&dir, READ_CONTROL | FILE_LIST_DIRECTORY)?.is_none() {
         create_missing_parents(&dir)?;
         let strict_acl = StrictAcl::build(&sids, SUB_CONTAINERS_AND_OBJECTS_INHERIT)?;
-        let mut sd = init_protected_sd(&strict_acl)?;
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>(),
-            bInheritHandle: 0,
-        };
+        let mut sd = ProtectedSd::new(&strict_acl)?;
+        let sa = sd.as_security_attributes();
         let wide = to_wide(&dir)?;
         // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` references live `sd`/`strict_acl`.
         if unsafe { CreateDirectoryW(wide.as_ptr(), &sa) } == 0 {
@@ -850,31 +898,81 @@ fn verify_regular_file_handle(handle: HANDLE) -> Result<BY_HANDLE_FILE_INFORMATI
     Ok(info)
 }
 
+fn tighten_file_dacl(
+    path_wide: &[u16],
+    expected_id: (u32, u32, u32),
+    sids: &ProcessSids,
+    strict_acl: &StrictAcl,
+) -> Result<WinHandle, StoreError> {
+    // SAFETY: opens the verified file without following reparse points so we
+    // can tighten its DACL directly on the handle.
+    let raw = unsafe {
+        CreateFileW(
+            path_wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE | READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    let handle = WinHandle::from_raw(raw).ok_or(StoreError::PermissionDenied)?;
+    let info = verify_regular_file_handle(handle.raw())?;
+    let current_id = (
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    );
+    if current_id != expected_id {
+        return Err(StoreError::InvalidFolder);
+    }
+
+    let status = unsafe {
+        SetSecurityInfo(
+            handle.raw(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            strict_acl.as_ptr(),
+            ptr::null(),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(StoreError::PermissionDenied);
+    }
+
+    let recheck = inspect_handle_security(handle.raw(), sids)?;
+    if !recheck.owner_is_ours || !recheck.dacl_is_strict {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(handle)
+}
+
 fn acquire_write_lock(dir: &Path, sids: &ProcessSids) -> Result<WriteLock, StoreError> {
     let lock_path = dir.join(LOCK_FILE_NAME);
     let wide = to_wide(&lock_path)?;
 
     let strict_acl = StrictAcl::build(sids, NO_INHERITANCE)?;
-    let mut sd = init_protected_sd(&strict_acl)?;
-    let sa = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>(),
-        bInheritHandle: 0,
-    };
+    let mut sd = ProtectedSd::new(&strict_acl)?;
+    let sa = sd.as_security_attributes();
 
     // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` points to live `sd`.
+    // `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` lets us open
+    // a junction/directory in `store.lock`'s place and refuse it cleanly.
     let raw = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
+            GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             &sa,
             OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             ptr::null_mut(),
         )
     };
-    let handle = WinHandle::from_raw(raw).ok_or_else(|| {
+    let mut handle = WinHandle::from_raw(raw).ok_or_else(|| {
         let err = unsafe { GetLastError() };
         if err == ERROR_ACCESS_DENIED {
             StoreError::PermissionDenied
@@ -883,7 +981,20 @@ fn acquire_write_lock(dir: &Path, sids: &ProcessSids) -> Result<WriteLock, Store
         }
     })?;
 
-    verify_regular_file_handle(handle.raw())?;
+    let info = verify_regular_file_handle(handle.raw())?;
+    let audit = inspect_handle_security(handle.raw(), sids)?;
+    if !audit.owner_is_ours {
+        return Err(StoreError::PermissionDenied);
+    }
+    if !audit.dacl_is_strict {
+        let id = (
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        );
+        drop(handle);
+        handle = tighten_file_dacl(&wide, id, sids, &strict_acl)?;
+    }
 
     let deadline = Instant::now() + LOCK_TIMEOUT;
     let mut delay = Duration::from_millis(5);
@@ -958,7 +1069,7 @@ fn cleanup_leftover_temps(dir: &Path) {
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 ptr::null(),
                                 OPEN_EXISTING,
-                                FILE_FLAG_OPEN_REPARSE_POINT,
+                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                                 ptr::null_mut(),
                             )
                         };
@@ -982,10 +1093,7 @@ fn cleanup_leftover_temps(dir: &Path) {
 
         // SAFETY: `search.0` is an open handle from `FindFirstFileW`.
         if unsafe { FindNextFileW(search.0, &mut data) } == 0 {
-            let err = unsafe { GetLastError() };
-            if err == ERROR_NO_MORE_FILES || err != ERROR_SUCCESS {
-                break;
-            }
+            break;
         }
     }
 }
@@ -1020,12 +1128,13 @@ fn dpapi_seal(account: &str, value: &str) -> Result<Vec<u8>, StoreError> {
     }
 
     let mut plain = Zeroizing::new(value.as_bytes().to_vec());
+    let mut empty_byte = [0u8; 1];
     let mut entropy = build_entropy(account);
 
     let data_in = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(plain.len()).map_err(|_| StoreError::ValueTooLarge)?,
         pbData: if plain.is_empty() {
-            NonNull::dangling().as_ptr()
+            empty_byte.as_mut_ptr()
         } else {
             plain.as_mut_ptr()
         },
@@ -1141,9 +1250,10 @@ fn read_bounded_handle(handle: HANDLE, expected_size: usize) -> Result<Vec<u8>, 
         }
         let to_read = chunk.len().min(remaining) as u32;
         let mut got: u32 = 0;
+        let ptr = chunk.as_mut_ptr();
         // SAFETY: `chunk` has at least `to_read` writable bytes.
-        if unsafe { ReadFile(handle, chunk.as_mut_ptr(), to_read, &mut got, ptr::null_mut()) } == 0
-        {
+        let ok = unsafe { ReadFile(handle, ptr, to_read, &mut got, ptr::null_mut()) };
+        if ok == 0 {
             return Err(StoreError::Io);
         }
         if got == 0 {
@@ -1166,25 +1276,36 @@ pub(crate) fn kept(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
     let wide = to_wide(&target)?;
 
     // Open metadata-only without following reparse points and without reading bytes.
-    let raw = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,
-            ptr::null_mut(),
-        )
-    };
-    let Some(handle) = WinHandle::from_raw(raw) else {
-        let err = unsafe { GetLastError() };
-        return match err {
-            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
-            ERROR_ACCESS_DENIED => Err(StoreError::PermissionDenied),
-            _ => Err(StoreError::Io),
+    // `FILE_FLAG_BACKUP_SEMANTICS` allows opening a directory or junction at `target`
+    // so `verify_regular_file_handle` refuses it with `StoreError::InvalidFolder`.
+    let mut handle = None;
+    for attempt in 0..=READ_OPEN_RETRIES {
+        let raw = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                ptr::null_mut(),
+            )
         };
-    };
+        if let Some(h) = WinHandle::from_raw(raw) {
+            handle = Some(h);
+            break;
+        }
+        let err = unsafe { GetLastError() };
+        match err {
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(false),
+            ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED if attempt < READ_OPEN_RETRIES => {
+                thread::sleep(READ_OPEN_RETRY_DELAY);
+            }
+            ERROR_ACCESS_DENIED => return Err(StoreError::PermissionDenied),
+            _ => return Err(StoreError::Io),
+        }
+    }
+    let handle = handle.ok_or(StoreError::Io)?;
 
     verify_regular_file_handle(handle.raw())?;
     Ok(true)
@@ -1200,8 +1321,9 @@ pub(crate) fn read(raw_dir: &Path, account: &str) -> Result<Option<Zeroizing<Str
 
     let mut handle = None;
     for attempt in 0..=READ_OPEN_RETRIES {
-        // SAFETY: `wide` is NUL-terminated UTF-16; `FILE_FLAG_OPEN_REPARSE_POINT`
-        // refuses symlinks/reparse points.
+        // SAFETY: `wide` is NUL-terminated UTF-16; `FILE_FLAG_BACKUP_SEMANTICS`
+        // plus `FILE_FLAG_OPEN_REPARSE_POINT` opens a junction/directory handle
+        // directly so `verify_regular_file_handle` refuses it as `InvalidFolder`.
         let raw = unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -1209,7 +1331,7 @@ pub(crate) fn read(raw_dir: &Path, account: &str) -> Result<Option<Zeroizing<Str
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 ptr::null(),
                 OPEN_EXISTING,
-                FILE_FLAG_OPEN_REPARSE_POINT,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                 ptr::null_mut(),
             )
         };
@@ -1285,12 +1407,8 @@ fn write_inner(
     let envelope = encode_envelope(&ciphertext)?;
 
     let file_acl = StrictAcl::build(&sids, NO_INHERITANCE)?;
-    let mut sd = init_protected_sd(&file_acl)?;
-    let sa = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>(),
-        bInheritHandle: 0,
-    };
+    let mut sd = ProtectedSd::new(&file_acl)?;
+    let sa = sd.as_security_attributes();
 
     // Create a brand-new randomly named temp file in the same folder.
     let (tmp_wide, tmp_handle) = {
@@ -1434,7 +1552,7 @@ pub(crate) fn clear(raw_dir: &Path, account: &str) -> Result<bool, StoreError> {
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             ptr::null(),
             OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             ptr::null_mut(),
         )
     };
@@ -1489,7 +1607,9 @@ mod tests {
     fn write_stopped_before_swap_leaves_old_value_readable_and_cleans_up_on_next_write() {
         let dir = temp_dir("stop-before-swap");
         let store = SecretStore::open(&dir).expect("open store");
-        store.write("acct", "old-secret-value").expect("initial write");
+        store
+            .write("acct", "old-secret-value")
+            .expect("initial write");
 
         // Stop right after writing and flushing the temp file, before MoveFileExW.
         write_inner(&dir, "acct", "interrupted-new-value", true)
@@ -1510,10 +1630,15 @@ mod tests {
 
         // Reading ignores the leftover and returns the old value intact.
         let read_back = store.read("acct").expect("read after interrupted write");
-        assert_eq!(read_back.as_deref().map(String::as_str), Some("old-secret-value"));
+        assert_eq!(
+            read_back.as_deref().map(String::as_str),
+            Some("old-secret-value")
+        );
 
         // The next write removes the leftover temp file and commits the new value.
-        store.write("acct", "committed-next-value").expect("next write");
+        store
+            .write("acct", "committed-next-value")
+            .expect("next write");
         assert_eq!(
             store.read("acct").unwrap().as_deref().map(String::as_str),
             Some("committed-next-value")
